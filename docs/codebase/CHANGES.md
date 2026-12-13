@@ -1,5 +1,9 @@
 # Codebase change records
 
+## 2026-12-13 — Legacy assimilation browser fixture correction
+
+- `web/frontend/tests/native-routing.spec.js`: Target actual sibling GenUI sections instead of Markdown-only containers, explicitly select the authenticated fixture conversation, and keep the shared-state and restored mixed-layout assertions intact.
+
 ## 2026-12-13 — Unified versioned GenUI component catalog and composition qualification
 
 - `web/frontend/src/component-contracts.js`: Declare schema versions, placement, state, source and interactions of every existing GenUI renderer; reject incompatible nested reply placements.

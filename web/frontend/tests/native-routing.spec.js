@@ -3145,7 +3145,8 @@ test("legacy GenUI calculator opens in the adaptive workspace with one shared li
  await page.route("**/dz/v2/personal/workflows",r=>r.fulfill({json:{workflows:[]}}));
  await page.route("**/dz/v2/personal/goals",r=>r.fulfill({json:{goals:[]}}));
  await page.goto("/app");
- const inline=page.locator(".message-content").getByRole("region",{name:"Legacy budget",exact:true});
+ await page.locator("#sidebar").getByRole("button",{name:"Worksheet conversation",exact:true}).click();
+ const inline=page.locator(".v4-generated-ui[aria-label=\"Legacy budget\"]").filter({has:page.getByRole("button",{name:"Open in workspace",exact:true})});
  await expect(inline.getByRole("spinbutton",{name:"Units"})).toHaveValue("2");
  await inline.getByRole("spinbutton",{name:"Units"}).fill("5");
  await inline.getByRole("button",{name:"Open in workspace",exact:true}).click();
@@ -3159,11 +3160,12 @@ test("legacy GenUI calculator opens in the adaptive workspace with one shared li
  const tasks=page.locator(".dz-application-pane").filter({has:page.getByRole("checkbox",{name:"Inspect inputs"})});
  await expect(tasks.getByRole("checkbox",{name:"Inspect inputs"})).toBeVisible();
  await tasks.getByRole("checkbox",{name:"Inspect inputs"}).check();
- await expect(page.locator(".message-content").getByRole("checkbox",{name:"Inspect inputs"})).toBeChecked();
+ await expect(page.locator(".v4-generated-ui[aria-label=\"Review tasks\"]").filter({has:page.getByRole("button",{name:"Open in workspace",exact:true})}).getByRole("checkbox",{name:"Inspect inputs"})).toBeChecked();
  await expect(pane.locator("output")).toHaveText("100");
  await page.getByRole("button",{name:"Keep for this chat",exact:true}).click();
  await expect.poll(()=>snapshot.layout?.bindings?.length).toBe(2);
  await page.reload();
+ await page.locator("#sidebar").getByRole("button",{name:"Worksheet conversation",exact:true}).click();
  await expect(page.locator(".dz-application-pane").filter({has:page.getByRole("checkbox",{name:"Inspect inputs"})})).toBeVisible();
  expect(chatWrites).toBe(1);expect(writes).toBe(0);
 });
