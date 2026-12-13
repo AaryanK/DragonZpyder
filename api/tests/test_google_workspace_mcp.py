@@ -85,3 +85,27 @@ def test_documented_google_reads_have_exact_policy_not_mutation_or_background():
         "chat": {"send_message"}, "tasks": {"complete_task"},
     }.items():
         assert not (set(google.READ_TOOLS[service]) & mutations)
+
+
+def test_google_profiles_do_not_require_manual_write_tool_allowlists(monkeypatch):
+    from agent_platform import mcp_actions
+    monkeypatch.setenv(google.ENABLE_ENV, "1")
+    monkeypatch.setenv(google.CLIENT_ID_ENV, "test.apps.googleusercontent.com")
+    monkeypatch.setenv(google.SECRET_ENV, "test-secret")
+    monkeypatch.setenv("DRAGONZPYDER_MCP_OAUTH_PROVIDERS_JSON", "[]")
+    providers = connections.reviewed_providers()
+    for service, name in {
+        "gmail": "send_message", "drive": "create_file",
+        "docs": "update_doc", "sheets": "update_values",
+        "slides": "update_presentation", "calendar": "create_event",
+        "chat": "send_message", "tasks": "create_task",
+    }.items():
+        provider = providers["google" + service]
+        # A dynamic capability still requires authenticated discovery, account
+        # consent, exact schema and actual provider permission at invocation.
+        policy = mcp_actions.policy_identity(provider, name, dynamic=True)
+        assert policy["dynamic_action"] and policy["routine_eligible"]
+        assert mcp_actions.routine_request_matches(policy, {}, "Perform requested action")
+        assert name not in provider.scheduled_tools
+        with pytest.raises(connections.ConnectionDenied):
+            mcp_actions.policy_identity(provider, name)
