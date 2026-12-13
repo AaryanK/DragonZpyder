@@ -271,6 +271,16 @@ def test_kiwi_public_foreground_grant_uses_no_oauth_and_revokes(monkeypatch):
             selected_account_ids=[], authorize=authorize, public_entries=entries)
         assert [t.name for t in tools] == ["search_tools", "describe_tool", "invoke_tool"]
         assert tools[0].invoke({"query": "flight"}) == [{"provider_id": "kiwi", "tool_name": "search-flight"}]
+        from agent_platform.mcp_managed_catalog import app_directory_tools
+        directory = {t.name:t for t in app_directory_tools(manager=Manager(), owner="test",
+            selected_account_ids=[], authorize=authorize, live_actions=set(), public_entries=entries)}
+        found = await directory["search_apps"].ainvoke({"query":"Kiwi flight"})
+        assert any(row["service"] == "kiwi" and row["provider_id"] == "kiwi"
+                   and row["authentication"] == "none" and row["access"] == "available" for row in found)
+        inventory = await directory["list_app_tools"].ainvoke({"service":"kiwi"})
+        assert inventory["reviewed_reads"] == ["search-flight"] and not inventory["complete"]
+        assert (await directory["request_app_connection"].ainvoke({"service":"kiwi"}))["status"] == "available"
+        calls.clear()
         catalog = ManagedMcpRunCatalog(entries, owner="test", manager=Manager(),
             scheduled=False, authorize=authorize, public_entries=entries)
         grant = await catalog._fresh_grant("kiwi", "search-flight")
