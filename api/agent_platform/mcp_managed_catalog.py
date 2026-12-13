@@ -214,12 +214,15 @@ class ManagedMcpRunCatalog(McpRunCatalog):
         }
 
     async def invoke(self, provider_id: str, tool_name: str, arguments: dict,
-                     schema_sha256: str) -> dict:
+                     schema_sha256: str, *, workspace_read_context=None) -> dict:
         async with self._operation("invoke",provider_id):
-            return await self._invoke(provider_id,tool_name,arguments,schema_sha256)
+            if workspace_read_context is None:
+                return await self._invoke(provider_id,tool_name,arguments,schema_sha256)
+            return await self._invoke(provider_id,tool_name,arguments,schema_sha256,
+                                      workspace_read_context=workspace_read_context)
 
     async def _invoke(self, provider_id: str, tool_name: str, arguments: dict,
-                      schema_sha256: str) -> dict:
+                      schema_sha256: str, *, workspace_read_context=None) -> dict:
         if not isinstance(schema_sha256, str) or len(schema_sha256) != 64:
             raise ValueError("Exact schema digest required")
         grant, tool = await self._resolve(provider_id, tool_name)
@@ -234,7 +237,8 @@ class ManagedMcpRunCatalog(McpRunCatalog):
                 draft=await mcp_actions.prepare(self.manager,owner=self.owner,alias=provider_id,
                     capability=tool_name,arguments=arguments,conversation_id=self.conversation_id,
                     automatic_chat=provider_id in self._automatic_accounts,
-                    routine_request=self._routine_request,provider_read=True,origin_request_id=self._origin_request_id)
+                    routine_request=self._routine_request,provider_read=True,origin_request_id=self._origin_request_id,
+                    **({"workspace_read_context":workspace_read_context} if workspace_read_context is not None else {}))
                 return await _dispatch_foreground_draft(self,draft,self._routine_request)
 
         started = monotonic()
@@ -635,11 +639,15 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
         # infer that its exact effect occurred just from a nonempty artifact.
         try:
             read_args=read_arguments(kind,ident,read_info.get("input_schema",{}))
-            checked=await catalog.invoke(editor_account,read,read_args,read_info["schema_sha256"])
+            # Earlier partial readbacks cannot satisfy a later completed batch.
+            read_context=mcp_actions.digest([fingerprint,ident,completed_batches,edited.get("status")])
+            checked=await catalog.invoke(editor_account,read,read_args,read_info["schema_sha256"],
+                                         workspace_read_context=read_context)
         except Exception as exc:
-            return {**failure(exc,read=True),"stage":"readback","file_id":ident,"do_not_retry":True}
+            return {**failure(exc,read=True),"stage":"readback","file_id":ident,"view_url":file.get("viewUrl"),"completed_batches":completed_batches,"do_not_retry":True}
         if checked.get("status") in ("approval_required","unknown","failed"):
-            return {**checked,"stage":"readback","file_id":ident}
+            return {**checked,"stage":"readback","file_id":ident,"view_url":file.get("viewUrl"),
+                    "completed_batches":completed_batches,"do_not_retry":True}
         data=result_object(checked.get("result"))
         truncated=bool(checked.get("result_truncated"))
         # Native Sheets readback may exceed the provider result projection.
@@ -649,13 +657,15 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
         if kind=="sheets" and authoring is not None and properties.get("ranges",{}).get("type")=="array" and properties.get("fields",{}).get("type")=="string" and (truncated or data is None or any(not s.get("data") for s in data.get("sheets",[]))):
             try:
                 inventory_args={id_key:ident,"fields":"spreadsheetId,sheets(properties(sheetId,title),charts(chartId),conditionalFormats)"}
-                inventory_result=await catalog.invoke(editor_account,read,inventory_args,read_info["schema_sha256"])
+                inventory_result=await catalog.invoke(editor_account,read,inventory_args,read_info["schema_sha256"],
+                                                      workspace_read_context=read_context)
                 if inventory_result.get("result_truncated"):raise ValueError("Inventory truncated")
                 inventory=result_object(inventory_result.get("result"))
                 parts=[]
                 for span in authoring_ranges(authoring):
                     args={**read_arguments(kind,ident,read_info["input_schema"]),"ranges":[span]}
-                    part=await catalog.invoke(editor_account,read,args,read_info["schema_sha256"])
+                    part=await catalog.invoke(editor_account,read,args,read_info["schema_sha256"],
+                                              workspace_read_context=read_context)
                     if part.get("result_truncated") or part.get("status") in ("unknown","failed","approval_required"):
                         raise ValueError("Range read incomplete")
                     parts.append(result_object(part.get("result")))

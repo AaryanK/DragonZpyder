@@ -149,10 +149,12 @@ def _approval_arguments(payload):
     return preview_arguments(payload["arguments"],payload["artifact_binding"])
 
 
-async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=None,automatic_chat=False,routine_request=None,dynamic=False,app_view=None,provider_read=False,origin_request_id=None,operation_key=None,workspace_plan_digest=None,artifact_ids=None,artifact_context=None,artifact_bindings=None):
+async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=None,automatic_chat=False,routine_request=None,dynamic=False,app_view=None,provider_read=False,origin_request_id=None,operation_key=None,workspace_plan_digest=None,workspace_read_context=None,artifact_ids=None,artifact_context=None,artifact_bindings=None):
     require_action_gate()
     if type(arguments) is not dict or len(canonical(arguments))>16000:
         raise ConnectionDenied("Action arguments exceed bound")
+    if workspace_read_context is not None and (not provider_read or not isinstance(workspace_read_context,str) or len(workspace_read_context)!=64 or any(ch not in "0123456789abcdef" for ch in workspace_read_context)):
+        raise ConnectionDenied("Invalid Workspace verification read context")
     if app_view is not None and (routine_request is not None or dynamic):
         raise ConnectionDenied("App action requires exact review")
     record,policy,grant,tool=await resolve(manager,owner,alias,capability,
@@ -217,6 +219,8 @@ async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=Non
         # in the same turn reuses its existing one-shot receipt.
         payload["routine_request_id"]=str(UUID(str(routine_request[0])))
         payload["routine_automatic_chat"]=bool(automatic_chat)
+        if workspace_read_context is not None:
+            payload["workspace_read_context"]=workspace_read_context
         stable={**payload,"origin_request_id":payload["routine_request_id"]}
         if operation_key is not None:
             if operation_key not in ("workspace-create","workspace-populate") and operation_key not in {"workspace-populate-"+str(i) for i in range(1,17)}:

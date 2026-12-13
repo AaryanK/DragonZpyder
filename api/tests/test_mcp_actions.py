@@ -425,3 +425,41 @@ def test_app_action_uses_exact_review_and_returns_result_once(monkeypatch):
         finally:
             await pool.close()
     asyncio.run(exercise())
+
+
+@pytest.mark.skipif(not os.getenv("MCP_TEST_DATABASE_URL"),reason="requires isolated MCP PostgreSQL CI")
+def test_workspace_plan_fence_and_ordered_stage_ids(monkeypatch):
+    import asyncpg
+    monkeypatch.setattr(actions,"require_action_gate",lambda:None)
+    alias="c"+"b"*30
+    schema={"type":"object","properties":{"value":{"type":"integer"}},"required":["value"]}
+    policy={"provider":"github","tool":"create_or_update_file","routine_eligible":True,
+            "required_scopes":[],"required_app_permissions":["contents:write"]}
+    tool=SimpleNamespace(name=broker.tool_alias(alias,policy["tool"]),args_schema=schema,description="Create file")
+    grant=broker.McpGrant(alias,"https://example.com/mcp",frozenset({"example.com"}),
+        {"Authorization":"Bearer synthetic-test-secret"},frozenset({policy["tool"]}),"sdk_auto")
+    account={"label":"Example account","automatic_actions":True}
+    monkeypatch.setattr(actions,"resolve",AsyncMock(return_value=(account,policy,grant,tool)))
+    async def exercise():
+        pool=await asyncpg.create_pool(os.environ["MCP_TEST_DATABASE_URL"],min_size=1,max_size=4)
+        try:
+            async with pool.acquire() as db:
+                await db.execute((Path(__file__).resolve().parents[1]/"agent_platform/migrations/20261205_mcp_action_approvals.sql").read_text())
+            manager=SimpleNamespace(pool=pool,cipher=connections.CredentialCipher(Fernet.generate_key().decode()))
+            owner=str(uuid4()); conversation=uuid4(); routine=(uuid4(),"Create the requested file")
+            async def prepare(stage,fingerprint,value=1):
+                return await actions.prepare(manager,owner=owner,alias=alias,capability=policy["tool"],
+                    arguments={"value":value},conversation_id=conversation,routine_request=routine,
+                    operation_key=stage,workspace_plan_digest=fingerprint)
+            first=await prepare("workspace-create","a"*64)
+            assert first["action_id"]==(await prepare("workspace-create","a"*64))["action_id"]
+            with pytest.raises(connections.ConnectionDenied):
+                await prepare("workspace-create","b"*64)
+            second=await prepare("workspace-populate","a"*64)
+            third=await prepare("workspace-populate-1","a"*64)
+            assert len({first["action_id"],second["action_id"],third["action_id"]})==3
+            with pytest.raises(connections.ConnectionDenied):
+                await prepare("workspace-populate-1","a"*64,value=2)
+        finally:
+            await pool.close()
+    asyncio.run(exercise())

@@ -1,5 +1,13 @@
 # Codebase change records
 
+## 2026-12-13 — Native Workspace authoring, readback and recovery
+
+- `api/agent_platform/workspace_authoring.py`: Compile structured Docs, Sheets and Slides authoring plans; bound ordered provider batches and freeze the exact plan digest.
+- `api/agent_platform/workspace_quality.py`, `api/agent_platform/workspace_cell_checks.py`: Inspect native structures, compare planned content and independently specified expected cell values, detect calculation errors and out-of-page elements; bounded spreadsheet readback.
+- `api/agent_platform/mcp_managed_catalog.py`, `api/agent_platform/mcp_actions.py`: Retain known file identities and completed stages, separate partial and final verification reads, use exact stage receipts and do not replay uncertain writes; existing-file verification.
+- `api/tests/test_workspace_quality.py`, `api/tests/test_mcp_actions.py`, `.github/workflows/mcp-connections.yml`: Regression and persistent ledger tests in CI.
+- `docs/workspace-authoring-qualification.md`: Production regression evidence and remaining authenticated/visual/effect qualification gates.
+
 ## 2026-12-13 — Google Workspace reconnect recovery
 
 - `web/frontend/src/NativeMcpCenter.jsx`: Expose reconnect on inactive Google accounts when no active connection exists for that service; focus its explicit scope chooser and reset the authorization selection to that service only. Do not start OAuth or grant scopes until the user confirms.
