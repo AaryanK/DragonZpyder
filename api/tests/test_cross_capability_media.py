@@ -1,0 +1,106 @@
+"""Regression checks for the audio/video/attachment execution boundary."""
+import asyncio
+import json
+import shutil
+import subprocess
+import sys
+from uuid import uuid4
+
+import pytest
+
+from agent_platform import artifacts
+from agent_platform.media_composition import media_program
+
+
+def test_run_artifact_scope(monkeypatch):
+    owner, other_owner = "owner", "other"
+    run_id, other_run = uuid4(), uuid4()
+    selected, generated, unrelated, upload, foreign = [uuid4() for _ in range(5)]
+    rows = {
+        generated: (owner, run_id, "generated", "ready"),
+        unrelated: (owner, other_run, "generated", "ready"),
+        upload: (owner, run_id, "upload", "ready"),
+        foreign: (other_owner, run_id, "generated", "ready"),
+    }
+
+    class DB:
+        async def fetchval(self, sql, actual_owner, fid, actual_run):
+            assert "direction='generated'" in sql and "storage_state='ready'" in sql
+            return rows.get(fid) == (actual_owner, actual_run, "generated", "ready")
+
+    reads = []
+    async def fake_get(db, *, owner, file_id):
+        reads.append((owner, file_id))
+        return {"id": str(file_id)}, b"data"
+
+    monkeypatch.setattr(artifacts, "get", fake_get)
+    async def resolve(fid):
+        return await artifacts.get_for_run(DB(), owner=owner, file_id=fid,
+                                          selected_ids={selected}, run_id=run_id)
+
+    for fid in (selected, generated):
+        assert asyncio.run(resolve(fid))[1] == b"data"
+    for fid in (unrelated, upload, foreign, uuid4()):
+        with pytest.raises(PermissionError):
+            asyncio.run(resolve(fid))
+    assert reads == [(owner, selected), (owner, generated)]
+
+
+@pytest.mark.parametrize("path", ["../escape.mp4", "/tmp/escape.mp4", "."])
+def test_media_paths_are_scoped(path):
+    with pytest.raises(Exception):
+        media_program("probe", path=path)
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg") or not shutil.which("ffprobe"), reason="FFmpeg required")
+def test_real_media_timeline_and_decode(tmp_path):
+    def ffmpeg(*args):
+        subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", *args],
+                       cwd=tmp_path, check=True, capture_output=True, timeout=20)
+
+    def execute(operation, **paths):
+        completed = subprocess.run([sys.executable, "-c", media_program(operation, **paths)],
+                                   cwd=tmp_path, text=True, capture_output=True, timeout=60, check=True)
+        return json.loads(completed.stdout)
+
+    ffmpeg("-f", "lavfi", "-i", "color=c=blue:s=160x120:r=12:d=1",
+           "-c:v", "libx264", "video.mp4")
+    ffmpeg("-f", "lavfi", "-i", "sine=frequency=440:duration=2", "long.wav")
+    ffmpeg("-f", "lavfi", "-i", "sine=frequency=440:duration=1", "audio.wav")
+    assert execute("probe", path="video.mp4")["streams"][0]["codec_type"] == "video"
+    mismatch = execute("mux", video="video.mp4", audio="long.wav", output="bad.mp4")
+    assert mismatch["status"] == "duration_mismatch"
+    assert not (tmp_path / "bad.mp4").exists()
+    output = execute("mux", video="video.mp4", audio="audio.wav", output="good.mp4")
+    assert output["status"] == "validated" and output["decode_checked"]
+    assert {s["codec_type"] for s in output["streams"]} == {"video", "audio"}
+    assert output["semantic_sync_verified"] is False
+
+
+def test_rejected_inference_repair_is_bounded(monkeypatch):
+    from agent_platform import execution_contract
+    from agent_platform.harness import bounded_inference_recovery
+    monkeypatch.setattr(execution_contract, "inference_failure_code",
+                        lambda exc: "INFERENCE_OUTPUT_LIMIT_REACHED")
+    class Request:
+        messages = []
+        def override(self, **kwargs):
+            result = Request()
+            result.messages = kwargs["messages"]
+            return result
+
+    middleware = bounded_inference_recovery()
+    calls = []
+    async def handler(request):
+        calls.append(request)
+        if len(calls) < 3:
+            raise ValueError("output limit")
+        return "recovered"
+    assert asyncio.run(middleware.awrap_model_call(Request(), handler)) == "recovered"
+    assert len(calls) == 3
+    async def fails(request):
+        calls.append(request)
+        raise ValueError("output limit")
+    with pytest.raises(ValueError):
+        asyncio.run(middleware.awrap_model_call(Request(), fails))
+    assert len(calls) == 5  # Only the remaining graph-wide repair.

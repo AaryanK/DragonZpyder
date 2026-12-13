@@ -278,49 +278,59 @@ def compact_duplicate_research():
 
 
 def bounded_inference_recovery(telemetry=None):
-    """Retry one transient model invocation per graph, never replay tools.
+    """Repair rejected inference steps within a bounded graph-wide allowance.
 
-    Reuse the authorized gateway and the original outer execution deadline.
-    Rate limits, budget denials, cancellations and unrelated errors are not retried.
+    One transport retry per graph; up to three rejected-output repairs, at most
+    two for a single invocation. Reuse the original gateway, configured token
+    ceiling and deadline. Never replay tools or retry denials/unknown errors.
     """
     from langchain.agents.middleware import wrap_model_call
     from .execution_contract import inference_failure_code
 
-    retried = False
+    transport_retried = False
+    remaining_repairs = 3
 
     @wrap_model_call
     async def retry_provider_failure(request, handler):
-        nonlocal retried
-        try:
-            return await handler(request)
-        except Exception as exc:
-            code = inference_failure_code(exc)
-            repair = code in {"INFERENCE_OUTPUT_LIMIT_REACHED", "INFERENCE_INVALID_TOOL_ARGUMENTS"}
-            if retried or (not repair and code != "INFERENCE_PROVIDER_UNAVAILABLE"):
-                raise
-            retried = True
-            retry_request = request
-            if repair:
-                # Gateway rejected the entire response before dispatch. Only
-                # regenerate the model step, using trusted transient guidance.
-                from langchain_core.messages import SystemMessage
-                instruction = SystemMessage(content=(
-                    "The previous model response was rejected before any of its tool calls executed. "
-                    "Generate complete valid JSON arguments and keep each call within the output budget. "
-                    "For long artifacts, use smaller supported incremental file operations and then deliver "
-                    "the finished file. Do not repeat completed operations from the existing history. "
-                    "If tools are unavailable, provide only an honest account of completed work."
-                ))
-                retry_request = request.override(messages=[instruction, *request.messages])
-            if telemetry is not None:
-                telemetry.record_boundary("model_provider_retry","attempted")
+        nonlocal transport_retried, remaining_repairs
+        attempt = request
+        repairs = 0
+        retrying = False
+        while True:
             try:
-                result=await handler(retry_request)
-            except BaseException:
-                if telemetry is not None:
+                result = await handler(attempt)
+            except Exception as exc:
+                if retrying and telemetry is not None:
                     telemetry.record_boundary("model_provider_retry","unconfirmed")
-                raise
-            if telemetry is not None:
+                code = inference_failure_code(exc)
+                repair = code in {"INFERENCE_OUTPUT_LIMIT_REACHED", "INFERENCE_INVALID_TOOL_ARGUMENTS"}
+                if repair:
+                    if remaining_repairs <= 0 or repairs >= 2:
+                        raise
+                    remaining_repairs -= 1
+                    repairs += 1
+                    # The gateway rejected this model output before dispatch.
+                    # Completed tools in the checkpoint must not be replayed.
+                    from langchain_core.messages import SystemMessage
+                    instruction = SystemMessage(content=(
+                        "The last model response was rejected before dispatch. "
+                        "Make exactly one small, complete tool call for the next unfinished dependency, "
+                        "or a brief truthful final response if no further action is possible. "
+                        "Never emit binary bytes, base64 files, full prior tool results or huge inline scripts. "
+                        "Use authorized artifact IDs, existing workspace paths and incremental file writes. "
+                        "Do not regenerate completed work or retry an uncertain external mutation."
+                        + (" This is the final repair for this step; use only compact arguments." if repairs == 2 else "")
+                    ))
+                    attempt = request.override(messages=[instruction, *request.messages])
+                elif code == "INFERENCE_PROVIDER_UNAVAILABLE" and not transport_retried:
+                    transport_retried = True
+                else:
+                    raise
+                retrying = True
+                if telemetry is not None:
+                    telemetry.record_boundary("model_provider_retry","attempted")
+                continue
+            if retrying and telemetry is not None:
                 telemetry.record_boundary("model_provider_retry","returned")
             return result
 
@@ -542,6 +552,9 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
         if not isinstance(computer_artifacts, ComputerArtifacts) or computer_artifacts.run is not computer_run:
             raise ValueError("Artifact binding must belong to the authorized computer run")
         native_computer_tools.extend(computer_artifact_tools(computer_artifacts))
+        from .media_composition import computer_media_tools
+        native_computer_tools.extend(computer_media_tools(computer_artifacts))
+        prompt += "\nPass artifact IDs and workspace paths between authorized tools, never inline file bytes or base64. A generated artifact from this run can be imported directly by ID. For narrated videos measure narration first, render a matching storyboard timeline, probe streams with computer_probe_media, then use computer_mux_media to compose and decode-check the final MP4. Resolve duration mismatch by re-rendering the timeline, not by truncating narration. Publish only requested final outputs, not draft versions or intermediate assets. Validate the final file before sending it through an external service."
         prompt += "\nUse computer_inspect_attachment for bounded format-aware reading of selected PDFs, Office documents, images, ZIP inventories and Parquet schemas. Follow source locations and pagination; distinguish extraction from visual review and do not infer unread pages or cells. When specialized extraction is needed, use computer_import_attachment and the reviewed format guidance to process the actual input in the isolated VM. Use computer_publish_file for completed downloadable outputs. Inspect and verify output content before publishing."
     artifact_tools = list(artifact_tools or [])
     if artifact_tools:
