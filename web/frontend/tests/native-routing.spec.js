@@ -3149,3 +3149,54 @@ test("Independent chart survives failed execution reconciliation and conversatio
   await panel.getByText("View data values",{exact:true}).click();
   await expect(panel.getByRole("cell",{name:"12",exact:true})).toBeVisible();
 });
+
+
+test("Scientific view shares parameters across vector diagrams, function plots and computed MathML",async({page})=>{
+ const id="00000000-0000-4000-8000-000000000915";
+ const rid="00000000-0000-4000-8000-000000000916";
+ const science={version:7,type:"scientific_view",title:"Interactive force model",columns:1,controls:[{id:"force",label:"Force",min:0,max:40,step:5,initial:20,unit:"N"},{id:"mass",label:"Mass",min:1,max:10,step:1,initial:5,unit:"kg"}],panels:[
+  {kind:"scene",title:"Force diagram",width:320,height:140,shapes:[{kind:"rect",color:"blue",x:60,y:45,w:80,h:50},{kind:"arrow",color:"red",x1:140,y1:70,x2:["add",145,["mul",2,"force"]],y2:70},{kind:"text",color:"ink",x:100,y:75,text:"Mass"}]},
+  {kind:"value",title:"Acceleration",expr:["div","force","mass"],unit:"m/s²"},
+  {kind:"plot",title:"Position over time",xLabel:"Time (s)",yLabel:"Position (m)",domain:[0,5],range:[0,100],series:[{label:"Position",color:"teal",expr:["mul",["div","force",["mul",2,"mass"]],["pow","x",2]]}]}
+ ]};
+ const invalid={...science,title:"Invalid expression widget",panels:[{kind:"value",title:"Invalid operation",expr:["constructor",1],unit:""}]};
+ const line={version:7,type:"line",title:"FDI history",unit:"NPR billion",xLabel:"Fiscal year",items:[{label:"2021",value:19.5},{label:"2022",value:18.5},{label:"2023",value:6}]};
+ const fence=d=>["\x60\x60\x60dz-ui",JSON.stringify(d),"\x60\x60\x60"].join("\n");
+ const answer="The diagram and graph share the same parameters.\n\n"+[science,line,invalid].map(fence).join("\n\n");
+ await page.context().addCookies([{name:"__Host-dz_csrf",value:"test",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
+ await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+ await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{request_ledger_enabled:true,artifacts_enabled:true}}));
+ await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+ await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{id:"science-owner",display_name:"Science fixture"}}));
+ await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id,title:"Science conversation"}]}}));
+ await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+ await page.route("**/dz/v2/personal/conversations/"+id+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",widget_request_id:rid,content:answer}]}}));
+ await page.route("**/dz/v2/personal/projects",r=>r.fulfill({json:{projects:[]}}));
+ await page.route("**/dz/v2/personal/conversations/"+id+"/layout",r=>r.fulfill({json:{revision:0,layout:null,previous_layout:null}}));
+ await page.goto("/app");
+ const view=page.getByRole("region",{name:science.title,exact:true});
+ await expect(view).toBeVisible();
+ const accel=view.getByRole("region",{name:"Acceleration",exact:true});
+ await expect(accel.locator("output")).toHaveText("4 m/s²");
+ await expect(accel.locator("math mfrac")).toHaveCount(1);
+ const diagram=view.getByRole("img",{name:"Force diagram diagram"});
+ await expect(diagram.locator("line[marker-end]")).toHaveAttribute("x2","185");
+ const plot=view.getByRole("img",{name:"Position over time function plot"});
+ const original=await plot.locator("g[clip-path] path").getAttribute("d");
+ await view.getByRole("slider",{name:"Force",exact:true}).fill("40");
+ await expect(accel.locator("output")).toHaveText("8 m/s²");
+ await expect(diagram.locator("line[marker-end]")).toHaveAttribute("x2","225");
+ await expect.poll(()=>plot.locator("g[clip-path] path").getAttribute("d")).not.toBe(original);
+ await view.getByRole("button",{name:"Reset parameters",exact:true}).click();
+ await expect(accel.locator("output")).toHaveText("4 m/s²");
+ const chart=page.getByRole("region",{name:"FDI history",exact:true});
+ await expect(chart).toBeVisible();
+ await chart.getByRole("combobox",{name:"Inspect data point"}).selectOption("1");
+ await expect(chart.getByRole("status")).toContainText("18.5 NPR billion");
+ await expect(page.getByRole("region",{name:invalid.title,exact:true})).toHaveCount(0);
+ await page.setViewportSize({width:390,height:844});
+ await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
+ await page.reload();
+ await expect(view).toBeVisible();
+ await expect(accel.locator("output")).toHaveText("4 m/s²");
+});
