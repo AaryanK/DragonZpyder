@@ -161,6 +161,7 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false,
   const providers=catalog?.providers||[],connections=catalog?.connections||[];
   const selection=workspace.selectedMcpConnections;
   const [busy,setBusy]=useState(false),[localError,setError]=useState(""),[success,setSuccess]=useState("");
+  const [googleModes,setGoogleModes]=useState({});
   const [appQuery,setAppQuery]=useState(()=>{const p=initialProvider||new URLSearchParams(location.search).get("provider");return providerValid(p)?p:"";});
   const read=useRef(null),mounted=useRef(false),mutation=useRef(null);
   const live=()=>Boolean(session&&workspaceState.session===session&&workspaceState.firstParty);
@@ -207,11 +208,11 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false,
     };
   },[refresh,activePage,session]);
   const invalidateMutation=()=>{if(!live())return;const prior=catalogFor(session);patchWorkspace({mcpCatalog:{...prior,status:prior.lastVerifiedAt?"stale":"unavailable",error:"Change not confirmed. Refresh accounts before acting again."}});};
-  const connect=async(provider)=>{
+  const connect=async(provider,actions=true)=>{
     if(busy||mutation.current||!live()||!ready||!providers.some(p=>p.provider_id===provider))return;
     mutation.current=session;setBusy(true);setError("");setSuccess("");
     try{
-      const response=await nativeRequest("/dz/internal/mcp/connections/"+encodeURIComponent(provider)+"/start",{method:"POST",body:{label:"",automatic_chat:true,automatic_actions:true}});
+      const response=await nativeRequest("/dz/internal/mcp/connections/"+encodeURIComponent(provider)+"/start",{method:"POST",body:{label:"",automatic_chat:true,automatic_actions:actions}});
       let url;try{url=new URL(response.authorization_url);}catch{throw Error("OAuth provider did not supply an approved authorization link.");}
       if(url.protocol!=="https:"||url.username||url.password)throw Error("OAuth provider did not supply an approved authorization link.");
       if(live()&&mounted.current)window.location.assign(url.href);
@@ -303,8 +304,9 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false,
           <div className={embedded?"v4-app-grid":"dz-center-list"}>{providers.filter(p=>(!embedded||appMatch(p.provider_id,p.description))&&!connections.some(a=>a.provider_id===p.provider_id&&a.status==="active")).map(p => <div className={"dz-center-row"+(embedded?" v4-app-card":"")} key={p.provider_id}>
             <div className={embedded?"v4-app-symbol":"dz-center-provider-symbol"}><ProviderIcon provider={p.provider_id}/>{embedded&&<span>Available</span>}</div>
             <div className="dz-center-row-body"><strong>{providerName(p.provider_id)}</strong>
-              <small>{p.description || "MCP provider"}</small><ScopeDetails scopes={p.requested_scopes} requested/></div>
-            <button className="dz-center-small-button" type="button" disabled={busy||!ready} onClick={() => void connect(p.provider_id)}>Connect</button>
+              <small>{p.description || "MCP provider"}</small><ScopeDetails scopes={p.requested_scopes} requested/>
+              {/^google(gmail|drive|docs|sheets|slides|calendar|people|tasks|chat)$/.test(p.provider_id)&&<label>DragonZpyder chat access <select value={googleModes[p.provider_id]||"read"} disabled={busy||!ready} onChange={e=>setGoogleModes(m=>({...m,[p.provider_id]:e.target.value}))}><option value="read">Read only</option>{p.provider_id!=="googlepeople"&&<option value="write">Read and requested writes</option>}</select><small>Google's separate consent screen determines OAuth scopes; this setting limits local chat access.</small></label>}</div>
+            <button className="dz-center-small-button" type="button" disabled={busy||!ready} onClick={() => void connect(p.provider_id,!/^google(gmail|drive|docs|sheets|slides|calendar|people|tasks|chat)$/.test(p.provider_id)||googleModes[p.provider_id]==="write")}>Connect</button>
           </div>)}</div>
           {embedded&&!busy&&!error&&appQuery.trim()&&!connections.some(x=>appMatch(x.label,x.provider_id))&&!providers.some(x=>appMatch(x.provider_id,x.description))&&<p role="status">No matching accounts or providers.</p>}
           <McpActionReview/>
