@@ -376,7 +376,7 @@ async def _dispatch_foreground_draft(catalog,draft,routine):
         return {"action_id":str(aid),"state":"pending_user_approval","status":"approval_required",
                 "tool_name":draft["tool_name"],"executed":False,"expires_at":draft["expires_at"],
                 "review_location":"Connected Apps > Pending actions"}
-    if state=="completed" and not provider_result and catalog.conversation_id is not None:
+    if state=="completed" and not provider_result and draft.get("interactive_form") and getattr(catalog,"conversation_id",None) is not None:
         record=await mcp_actions.conversation_receipt(catalog.manager,owner=catalog.owner,
             conversation_id=catalog.conversation_id,aid=aid,
             allowed_actions={(draft["connection_id"],draft["tool_name"])})
