@@ -742,6 +742,33 @@ async def _inference(prefix: str, request: Request, stream_sink=None):
         return JSONResponse({"status": "created", "job_id": item["job_id"],
                              "atomic_gateway_enforced": True})
 
+    if path == "/internal/admin/assistant":
+        if not admin_authorized(request):
+            return denied(401, "Admin service authentication required")
+        if request.method != "POST":
+            return denied(405, "POST required")
+        actor=request.headers.get("x-dz-admin-actor","")
+        if not re.fullmatch(r"[a-f0-9]{24}",actor):
+            return denied(403,"Trusted administrator actor required")
+        from agent_platform.admin_assistant import parse_question, investigate
+        try:
+            raw=bytearray()
+            async for chunk in request.stream():
+                raw.extend(chunk)
+                if len(raw)>100000:
+                    return denied(413,"Admin question too large")
+            question,history=parse_question(raw)
+        except (ValueError,TypeError,UnicodeDecodeError):
+            return denied(400,"Invalid admin question")
+        try:
+            result=await investigate(request,ledger,actor,question,history)
+        except TimeoutError:
+            return denied(504,"Admin investigation timed out; no complete answer verified")
+        except Exception:
+            log.warning("Admin investigation unavailable")
+            return denied(503,"Admin investigation unavailable")
+        return JSONResponse(result,headers={"cache-control":"no-store"})
+
     if path == "/internal/admin/config":
         if not admin_authorized(request):
             return denied(401, "Admin service authentication required")
