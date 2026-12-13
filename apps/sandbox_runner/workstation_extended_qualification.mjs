@@ -11,6 +11,7 @@ assert.throws(()=>parseToolArguments("terminal.exec",{background:true},120));
 if(process.env.DRAGONZPYDER_NAMESPACE_QUALIFY_ONLY!=="1")throw new Error("Dedicated qualification only");
 
 const probes={
+  limits: `/usr/bin/python3 -c "import resource; assert resource.getrlimit(resource.RLIMIT_AS)==(3*1024**3,3*1024**3); assert resource.getrlimit(resource.RLIMIT_NPROC)==(96,96); assert resource.getrlimit(resource.RLIMIT_FSIZE)==(32*1024**2,32*1024**2); assert resource.getrlimit(resource.RLIMIT_CORE)==(0,0)"`,
   wheelhouse: `/opt/operly-py/bin/python -m pip --isolated install --no-index --only-binary=:all: --find-links=/opt/dz-wheelhouse --target ./deps humanize==4.11.0 && /usr/bin/python3 -c "import sys; sys.path.insert(0,'deps'); import humanize; assert humanize.__version__=='4.11.0'"`,
   blender: `blender -b --factory-startup -t 1 --python-expr "import bpy; bpy.ops.mesh.primitive_cube_add(); bpy.ops.wm.save_as_mainfile(filepath='/workspace/work/probe.blend')" && test -s probe.blend`,
   openscad: `printf 'cube([2,3,4]);' > probe.scad && QT_QPA_PLATFORM=offscreen openscad -o probe.stl probe.scad && test -s probe.stl`,
