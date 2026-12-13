@@ -59,15 +59,47 @@ def requirements(kind, supplied, updates):
     return result
 
 
+def field_argument(schema, mask):
+    """Native Google MCP uses repeated string masks; retain older string schemas."""
+    props=schema.get("properties",{}) if isinstance(schema,dict) else {}
+    fields=props.get("fields",{})
+    if fields.get("type")=="string":return mask
+    if fields.get("type")=="array" and fields.get("items",{}).get("type")=="string":
+        # Split only top-level commas, preserving nested REST field selections.
+        parts=[]; start=depth=0
+        for index,ch in enumerate(mask):
+            if ch=="(":depth+=1
+            elif ch==")":depth-=1
+            elif ch=="," and depth==0:
+                parts.append(mask[start:index]);start=index+1
+        parts.append(mask[start:])
+        if depth!=0:raise ValueError("Invalid field mask")
+        return parts
+    return None
+
+
 def read_arguments(kind, ident, schema):
     """Use only optional properties actually advertised by the read schema."""
     result = {IDS[kind]: ident}
     props = schema.get("properties", {}) if isinstance(schema, dict) else {}
     if kind == "sheets" and props.get("includeGridData", {}).get("type") == "boolean":
         result["includeGridData"] = True
-    if props.get("fields", {}).get("type") == "string":
-        result["fields"] = MASKS[kind]
+    mask=field_argument(schema,MASKS[kind])
+    if mask is not None:result["fields"]=mask
     return result
+
+
+def resource(kind, raw):
+    """Unwrap only the documented provider content object, never arbitrary nested IDs."""
+    from .workspace_results import result_object
+    if not isinstance(raw,dict) or raw.get("isError") is True:return None
+    data=result_object(raw)
+    if not isinstance(data,dict) or data.get("isError") is True or "error" in data:return None
+    key=IDS[kind]
+    if key in data:return data
+    wrapped=data.get("content")
+    if isinstance(wrapped,dict) and key in wrapped and "error" not in wrapped:return wrapped
+    return None
 
 
 def inspect(kind, ident, data, minima, *, truncated=False):

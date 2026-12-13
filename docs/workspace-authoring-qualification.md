@@ -16,3 +16,13 @@ Production regression (2026-12-13): spreadsheet with 211 formulas, 46 error cell
 3. Full authoring capabilities: native Docs tables and diagrams, page layout and pagination; presentation visual variety, actual rendering and bounded repair; richer Sheets formula-generation and independent scenario perturbation/calculation oracles.
 4. Verify actual rendered pixels from provider export or equivalent authoritative render using approved compute/vision; structural and geometry checks are not visual approval.
 5. Exact external-effect reconciliation on timeout after commit, including lost create identity, provider-specific proof and recovery. Integrate #404 and transport/media work before merge. No automatic uncertain mutation replay, permission expansion or deployment.
+
+
+## Provider contracts
+
+The official MCP references document repeated string field masks for Sheets and Slides, and nested content resources for editor reads. The verifier handles these shapes while checking the exact live schema. Docs does not currently advertise a field-mask input. Drive create supports Office uploads, but native conversion with full visual verification requires the separately qualified artifact-binding path in #404; native pre-generated IDs are not supported. References:
+
+- https://developers.google.com/workspace/sheets/api/reference/mcp/tools_list/get_spreadsheet
+- https://developers.google.com/workspace/slides/api/reference/mcp/tools_list/read_presentation
+- https://developers.google.com/workspace/docs/api/reference/mcp/tools_list/read_doc
+- https://developers.google.com/workspace/drive/api/reference/mcp/tools_list/create_file

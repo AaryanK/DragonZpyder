@@ -133,3 +133,17 @@ def test_off_canvas_affine_geometry():
     assert off_canvas(element,page)
     element["transform"]["translateX"]=500
     assert not off_canvas(element,page)
+
+
+def test_documented_google_mcp_array_masks_and_content_wrapper():
+    from agent_platform.workspace_quality import field_argument, resource
+    schema={"properties":{"fields":{"type":"array","items":{"type":"string"}},
+                          "includeGridData":{"type":"boolean"}}}
+    args=read_arguments("sheets","book",schema)
+    assert isinstance(args["fields"],list) and args["fields"][0]=="spreadsheetId"
+    assert args["includeGridData"] is True
+    assert field_argument(schema,"a,b(c,d(e,f)),g")==["a","b(c,d(e,f))","g"]
+    assert resource("sheets",{"structuredContent":{"content":{"spreadsheetId":"book","sheets":[]}}})["spreadsheetId"]=="book"
+    assert resource("docs",{"structuredContent":{"content":{"documentId":"doc","body":{}}}})["documentId"]=="doc"
+    assert resource("slides",{"isError":True,"structuredContent":{"content":{"presentationId":"deck"}}}) is None
+    assert resource("slides",{"structuredContent":{"unrelated":{"presentationId":"deck"}}}) is None

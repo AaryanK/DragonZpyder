@@ -534,7 +534,7 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
         Preserve existing file IDs on partial failure; never replay uncertain writes.
         """
         from .workspace_results import result_object,failure
-        from .workspace_quality import inspect, requirements, read_arguments, authoring_ranges, merge_sheet_readbacks, compare_authoring
+        from .workspace_quality import inspect, requirements, read_arguments, authoring_ranges, merge_sheet_readbacks, compare_authoring, field_argument, resource
         from .workspace_authoring import compile_authoring, partition, plan_digest
         from .workspace_cell_checks import validate_checks, compare_checks
         from .google_workspace_mcp import endpoint
@@ -648,19 +648,20 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
         if checked.get("status") in ("approval_required","unknown","failed"):
             return {**checked,"stage":"readback","file_id":ident,"view_url":file.get("viewUrl"),
                     "completed_batches":completed_batches,"do_not_retry":True}
-        data=result_object(checked.get("result"))
+        data=resource(kind,checked.get("result"))
         truncated=bool(checked.get("result_truncated"))
         # Native Sheets readback may exceed the provider result projection.
         # Use schema-advertised range reads for a structured authoring plan;
         # never count a partial or truncated range as a complete verification.
         properties=read_info.get("input_schema",{}).get("properties",{})
-        if kind=="sheets" and authoring is not None and properties.get("ranges",{}).get("type")=="array" and properties.get("fields",{}).get("type")=="string" and (truncated or data is None or any(not s.get("data") for s in data.get("sheets",[]))):
+        if kind=="sheets" and authoring is not None and properties.get("ranges",{}).get("type")=="array" and field_argument(read_info.get("input_schema",{}),"spreadsheetId") is not None and (truncated or data is None or any(not s.get("data") for s in data.get("sheets",[]))):
             try:
-                inventory_args={id_key:ident,"fields":"spreadsheetId,sheets(properties(sheetId,title),charts(chartId),conditionalFormats)"}
+                inventory_args={id_key:ident,"fields":field_argument(read_info["input_schema"],
+                    "spreadsheetId,sheets(properties(sheetId,title),charts(chartId),conditionalFormats)")}
                 inventory_result=await catalog.invoke(editor_account,read,inventory_args,read_info["schema_sha256"],
                                                       workspace_read_context=read_context)
                 if inventory_result.get("result_truncated"):raise ValueError("Inventory truncated")
-                inventory=result_object(inventory_result.get("result"))
+                inventory=resource(kind,inventory_result.get("result"))
                 parts=[]
                 for span in authoring_ranges(authoring):
                     args={**read_arguments(kind,ident,read_info["input_schema"]),"ranges":[span]}
@@ -668,7 +669,7 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
                                               workspace_read_context=read_context)
                     if part.get("result_truncated") or part.get("status") in ("unknown","failed","approval_required"):
                         raise ValueError("Range read incomplete")
-                    parts.append(result_object(part.get("result")))
+                    parts.append(resource(kind,part.get("result")))
                 data=merge_sheet_readbacks(ident,inventory,parts)
                 truncated=False
             except Exception:
@@ -704,7 +705,7 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
             This never mutates a resource. Use the exact connected account and resource ID.
             Reports structural checks and optional numeric expected-cell assertions, not visual approval.
             """
-            from .workspace_quality import IDS, inspect, requirements, read_arguments
+            from .workspace_quality import IDS, inspect, requirements, read_arguments, resource
             from .workspace_cell_checks import validate_checks, compare_checks
             from .workspace_results import result_object, failure
             from .google_workspace_mcp import endpoint
@@ -722,7 +723,7 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
                 result=await catalog.invoke(editor_account,names[kind],read_arguments(kind,file_id,info.get("input_schema",{})),info["schema_sha256"])
                 if result.get("status") in ("unknown","failed","approval_required"):
                     return {**result,"file_id":file_id}
-                data=result_object(result.get("result"))
+                data=resource(kind,result.get("result"))
                 report=inspect(kind,file_id,data,minima,truncated=bool(result.get("result_truncated")))
                 if report["status"]!="incomplete":
                     report["expected_cells"]=compare_checks(data,checks)
