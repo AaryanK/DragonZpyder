@@ -182,7 +182,15 @@ def explicit_artifact_requirements(prompt: str) -> list[dict[str, str]]:
         converted=_CONVERSION_FORMAT.search(clause)
         if converted and converted.group(1).lower()=="mp4":
             kind="mp4"
-    return [{"format": _FORMAT_ALIASES.get(kind, kind)}]
+    kinds=[_FORMAT_ALIASES.get(kind,kind)]
+    # Once a direct creation is established, capture expressly requested
+    # companion outputs, not incidental mentions of source formats.
+    extra=re.compile(r"(?:[.!?;\n]|,|\band\b|\balso\b)\s*(?:also\s+)?(?:create|generate|make|produce|export|provide|send|attach|include)\s+(?:(?:some|a|an|the|additional|companion|supporting|further|downloadable)\s+){0,5}("+_FORMAT_WORD+r")\b",re.I)
+    for item in extra.finditer(prompt[:12000]):
+        fmt=_FORMAT_ALIASES.get(item.group(1).lower(),item.group(1).lower())
+        if fmt not in kinds:
+            kinds.append(fmt)
+    return [{"format":fmt} for fmt in kinds[:30]]
 
 
 def artifact_matches(requirement: dict[str, str], file: dict) -> bool:
@@ -214,6 +222,18 @@ def explicit_native_structure(prompt: str, requirements: list[dict]) -> dict:
     if re.search(r"\b(?:no|without|exclude|do not include)\s+(?:a\s+|any\s+)?(?:tables?|charts?|slides?)\b",text,re.I):
         return {}
     result = {}
+    for kind in kinds & {"video","mp4","webm","mov","mkv","avi","m4v"}:
+        metrics={"decode_checked":True}
+        if (re.search(r"\b(?:narrated|narration|spoken audio|voiceover|voice-over|with audio|with sound)\b",text,re.I)
+                and not re.search(r"\b(?:no|without|exclude)\s+(?:audio|sound|narration)\b",text,re.I)):
+            metrics["audio_stream"]=True
+        span=re.search(r"\b(\d{1,2})\s*(?:-|–|to)\s*(\d{1,2})\s*(minutes?|mins?|seconds?|secs?)\b",text,re.I)
+        if span:
+            lo,hi=map(int,span.groups()[:2])
+            unit=60000 if span.group(3).lower().startswith("min") else 1000
+            if 0<lo<=hi and hi*unit<=600000:
+                metrics.update(min_duration_ms=lo*unit,max_duration_ms=hi*unit)
+        result[kind]=metrics
     for kind in kinds & {"pdf","docx"}:
         if re.search(r"\b(?:include|use|with|containing)\b[^.!?\n]{0,120}\b(?:real |numeric |native |structured )?tables?\b",text,re.I):
             result[kind] = {"table_sections_requested" if kind=="pdf" else "tables":1}
@@ -241,12 +261,23 @@ def native_structure_evidence(prompt, requirements, verified_files, quality_rece
         metrics=expected.get(kind,{})
         if not metrics: continue
         matches=[f for f in verified_files if artifact_matches(req,f)]
+        def meets(f,metric,target):
+            q=quality_receipts.get(f.get("id"),{})
+            if q.get("structural_readback") is not True:
+                return False
+            video=kind in {"video","mp4","webm","mov","mkv","avi","m4v"}
+            if video and (not isinstance(f.get("sha256"),str) or q.get("sha256")!=f["sha256"]):
+                return False
+            observed=q.get("duration_ms" if metric in ("min_duration_ms","max_duration_ms") else metric)
+            if target is True:
+                return observed is True
+            return type(observed) is int and (observed<=target if metric=="max_duration_ms" else observed>=target)
+        # For a video, do not assemble a passing result from separate drafts:
+        # one exact published digest must satisfy every structural constraint.
+        if kind in {"video","mp4","webm","mov","mkv","avi","m4v"}:
+            matches=[f for f in matches if all(meets(f,m,t) for m,t in metrics.items())]
         for metric,target in metrics.items():
-            def meets(f):
-                q=quality_receipts.get(f.get("id"),{})
-                observed=q.get(metric)
-                return q.get("structural_readback") is True and (observed is True if target is True else type(observed) is int and observed>=target)
-            matching_ids=[f["id"] for f in matches if isinstance(f.get("id"),str) and meets(f)]
+            matching_ids=[f["id"] for f in matches if isinstance(f.get("id"),str) and meets(f,metric,target)]
             if matching_ids:
                 verified.append({"output":req.get("filename",kind),"metric":metric,"minimum":target})
             else:
