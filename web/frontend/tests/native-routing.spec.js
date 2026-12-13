@@ -2371,3 +2371,45 @@ test("adaptive desk accepts optional registered panels and never auto-opens hist
  await controls.getByRole("button",{name:"Cancel",exact:true}).click();
  await expect(controls).toHaveCount(0);
 });
+
+
+test("fresh native response adapts the workspace without a click and cancel respects the user lock",async({page})=>{
+ const cid="00000000-0000-4000-8000-000000000621";
+ const layout={panels:[{id:"chat",size:3},{id:"files",size:2},{id:"activity",size:1}]};
+ const fence=["\x60\x60\x60dz-ui",JSON.stringify({version:7,type:"workspace_layout_auto",title:"Task workspace",layout}),"\x60\x60\x60"].join("\n");
+ let dispatches=0;
+ await page.context().addCookies([{name:"__Host-dz_csrf",value:"test",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
+ await page.setViewportSize({width:1560,height:900});
+ await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+ await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{request_ledger_enabled:true,agent_stream_enabled:true,automatic_tools_enabled:true}}));
+ await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+ await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{id:"fresh-desk-owner",display_name:"Fresh desk fixture"}}));
+ await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id:cid,title:"Fresh task"}]}}));
+ await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+ await page.route("**/dz/v2/personal/projects",r=>r.fulfill({json:{projects:[]}}));
+ await page.route("**/dz/v2/personal/conversations/"+cid+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",content:"Original conversation"}]}}));
+ await page.route("**/dz/v2/personal/workflows",r=>r.fulfill({json:{workflows:[]}}));
+ await page.route("**/dz/v2/personal/goals",r=>r.fulfill({json:{goals:[]}}));
+ await page.route("**/dz/v2/personal/chat/stream",r=>{
+   const body=r.request().postDataJSON();
+   expect(body.conversation_id).toBe(cid);
+   dispatches++;
+   return r.fulfill({contentType:"text/event-stream",body:"data: "+JSON.stringify({type:"done",response:{dispatch:"dragonzpyder_first_party",conversation_id:cid,request_id:body.request_id,status:"completed",message:"Task result "+dispatches+"\n\n"+fence}})+"\n\n"});
+ });
+ await page.goto("/app");
+ await expect(page.getByText("Original conversation",{exact:true})).toBeVisible();
+ const controls=page.getByRole("region",{name:"Workspace layout controls"});
+ const composer=page.locator("#composer"),input=page.locator("#message-input");
+ const send=async message=>{await input.fill(message);await composer.evaluate(form=>form.requestSubmit());};
+ await send("Show files and execution evidence.");
+ await expect(controls).toContainText("Automatic task layout");
+ await expect(page.getByRole("region",{name:"Files",exact:true})).toBeVisible();
+ await expect(page.getByRole("region",{name:"Activity",exact:true})).toBeVisible();
+ await controls.getByRole("button",{name:"Cancel",exact:true}).click();
+ await expect(controls).toHaveCount(0);
+ await expect(page.getByRole("button",{name:"Manual",exact:true})).toBeVisible();
+ await send("Show the next task.");
+ await expect(page.getByText("Task result 2",{exact:true})).toBeVisible();
+ await expect(controls).toHaveCount(0);
+ expect(dispatches).toBe(2);
+});
