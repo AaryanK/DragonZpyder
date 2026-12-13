@@ -115,7 +115,7 @@ def parse_input_required(raw,round_number,secret=""):
         fail()
     params=request.get("params")
     if (not isinstance(params,dict) or params.get("mode","form")!="form"
-            or set(params)-{"mode","message","requestedSchema"}):
+            or set(params)-{"mode","message","requestedSchema","_meta"}):
         fail()
     message=plain(params.get("message"),1000)
     if SENSITIVE.search(message):
