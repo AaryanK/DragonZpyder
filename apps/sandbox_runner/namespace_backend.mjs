@@ -68,7 +68,7 @@ export async function runNamespace(input,{timeoutSeconds=90,ownerDisk=null}={}){
   if(Boolean(ownerDisk)!==(input?.persistent===true))throw fail("Namespace disk mode mismatch");
   const raw=Buffer.from(JSON.stringify(input));
   if(raw.length>MAX_PACKET)throw fail("Namespace request exceeds bound");
-  if(!Number.isInteger(timeoutSeconds)||timeoutSeconds<10||timeoutSeconds>95)throw fail("Invalid namespace deadline");
+  if(!Number.isInteger(timeoutSeconds)||timeoutSeconds<10||timeoutSeconds>155)throw fail("Invalid namespace deadline");
   return new Promise((resolve,reject)=>{
     // GNU timeout is a separate watchdog. bwrap ties guest PID 1 to its
     // parent's lifetime. Closing the PID namespace kills all descendants.
@@ -170,6 +170,7 @@ export class NamespaceComputerBackend{
     this.host=host;this.db=coordination;this.executeNamespace=execute;this.boot=crypto.randomUUID();
     if(personalFilesKey!==null&&(!Buffer.isBuffer(personalFilesKey)||personalFilesKey.length!==32))throw fail("Personal filesystem key unavailable");
     this.personalFilesKey=personalFilesKey;this.prepareDisk=prepareDisk;
+    this.maxDeadline=process.env.DRAGONZPYDER_COMPUTER_EXTENDED_COMMANDS_ENABLED==="1"?120:60;
     this.maxSessions=maxSessions;this.sessions=new Map();this.busy=new Set();this.creating=new Set();
   }
   expected(scope){return namespaceId(this.host,scope);}
@@ -232,10 +233,10 @@ export class NamespaceComputerBackend{
        Object.keys(payload).some(k=>!["scope","tool","arguments"].includes(k)))throw fail("Personal process request rejected",422);
     const scope=parseScope(payload.scope),tool=payload.tool;
     if(scope.scopeKind!=="personal")throw fail("Personal process scope rejected",403);
-    const args=parseToolArguments(tool,payload.arguments);
+    const args=parseToolArguments(tool,payload.arguments,this.maxDeadline);
     // The signed per-operation scope is an execution lease, not a computer.
     // Existing durable claims enforce the physical slot and no replay.
-    const allocation=await this.create({scope,profile:"coding",ttlSeconds:180,personalFiles:true});
+    const allocation=await this.create({scope,profile:"coding",ttlSeconds:240,personalFiles:true});
     let output;
     try{
       output=await this.execute(allocation.id,scope,tool,args);
@@ -277,20 +278,21 @@ export class NamespaceComputerBackend{
     }finally{this.busy.delete(id);}
   }
   async execute(id,scope,tool,rawArgs){
-    const hash=this.identity(id,scope),args=parseToolArguments(tool,rawArgs),session=this.sessions.get(id);
+    const hash=this.identity(id,scope),args=parseToolArguments(tool,rawArgs,this.maxDeadline),session=this.sessions.get(id);
     if(this.busy.has(id)||!session||session.hash!==hash)throw fail("Namespace operation unavailable",409);
     this.busy.add(id);let token=null,exited=false;
     try{
       token=await this.db.beginNamespaceTool(id,hash,this.boot);
       const started=performance.now();
       let result;
+      const timeoutSeconds=Math.max(90,(args.timeout_seconds??30)+30);
       if(session.ownerKey){
         const ownerDisk=await this.prepareDisk(session.ownerKey);
         // No owner-wide lock, filesystem snapshot, or restore/capture cycle.
         // Each invocation has its own PID namespace and private temporary state.
-        result=await this.executeNamespace({tool,arguments:args,persistent:true},{ownerDisk});
+        result=await this.executeNamespace({tool,arguments:args,persistent:true},{ownerDisk,timeoutSeconds});
       }else{
-        result=await this.executeNamespace({tool,arguments:args,workspace:session.workspace});
+        result=await this.executeNamespace({tool,arguments:args,workspace:session.workspace},{timeoutSeconds});
       }
       exited=true;
       if(result?.cleanup!==true||typeof result.packet?.ok!=="boolean"||
