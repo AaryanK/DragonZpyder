@@ -3615,3 +3615,19 @@ Qualification gaps: production Drive/People/Calendar/Docs/Sheets/Slides/Gmail ca
 - `api/agent_platform/mcp_connection_http.py`: Accept selected scopes in connection start requests.
 - `web/frontend/src/WorkspaceResultCards.jsx`: Render verified provider fields using native cards.
 - `docs/codebase/FILE_INDEX.md`: Index newly added Workspace modules.
+
+
+### Workspace qualification — individual path records
+
+- `api/agent_platform/mcp_host.py`: Add bounded stateless Google MCP transport, schema validation and exact interactive continuation.
+- `api/agent_platform/mcp_network_boundary.py`: Carry fixed provider error codes across signed isolated runner receipts.
+- `api/agent_platform/runtime.py`: Project pending provider approval identity from the current turn.
+- `api/agent_platform/tool_outcomes.py`: Classify Workspace creation and approval outcomes for native continuation.
+- `api/tests/test_first_party_chat.py`: Exercise exact original request recovery, authorization scope and transcript restoration.
+- `api/tests/test_mcp_interactive.py`: Cover Google stateless transport, approval labels, typed errors and Calendar result validation.
+- `web/frontend/src/McpActionReview.jsx`: Render exact provider approval choices and resume the originating request.
+- `web/frontend/src/NativeMcpCenter.jsx`: Consolidate service and OAuth scope selection, and bind connection continuation to request identity.
+- `web/frontend/src/PersonalTemplate.jsx`: Render provider-derived cards and exact continuation controls in the transcript.
+- `web/frontend/src/transcript-store.js`: Preserve server-issued action continuation identity when updating receipts.
+- `web/frontend/src/workspace-controller.js`: Submit server-bound continuation without artificial user messages and restore provider cards.
+- `web/frontend/tests/native-routing.spec.js`: Verify exact browser continuation request identity and hidden synthetic input.
