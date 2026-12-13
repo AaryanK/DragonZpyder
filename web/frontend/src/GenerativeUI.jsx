@@ -221,10 +221,79 @@ function ScienceView({data,origin,path}){
  {!!data.controls.length&&<><div className="dz-sheet-actions"><span role="status">{saved.status} · simulation parameters only</span><button type="button" disabled={!saved.canSave||playing} onClick={saved.save}>Save parameters</button><button type="button" disabled={!saved.canReload} onClick={()=>{setPlaying(false);saved.reload();}}>Reload saved parameters</button></div><p className="v4-generated-caption">Changes are local until explicitly saved to this conversation; no external record changes.</p></>}</>;
 }
 
+
+// A single data-driven renderer for categorical, numeric and distribution charts.
+// Data and format are declarative; the renderer owns axes, controls and styles.
+const chartKinds=["line","area","bar","stacked_bar","scatter","histogram","donut"];
+const chartPalette=["#2877b5","#d97706","#25865a","#9666c6","#be4567","#0d9488"];
+function validChart(d){
+ if(!exact(d,["version","type","title","kind","xLabel","yLabel","series"])||!chartKinds.includes(d.kind)||!label(d.xLabel,80)||!label(d.yLabel,80)||!bounded(d.series,1,6))return false;
+ const cat=["bar","stacked_bar","donut"].includes(d.kind);
+ if((d.kind==="donut"||d.kind==="histogram")&&d.series.length!==1)return false;
+ if(!d.series.every(s=>exact(s,["label","points"])&&label(s.label,80)&&bounded(s.points,1,100)&&s.points.every(p=>exact(p,["x","y"])&&(cat?label(p.x,80):number(p.x))&&number(p.y)&&(!["donut","stacked_bar"].includes(d.kind)||p.y>=0))))return false;
+ if(new Set(d.series.map(s=>s.label)).size!==d.series.length)return false;
+ if(cat&&d.series.some(s=>new Set(s.points.map(p=>p.x)).size!==s.points.length))return false;
+ if(d.kind==="stacked_bar"&&d.series.some(s=>s.points.length!==d.series[0].points.length||s.points.some((p,i)=>p.x!==d.series[0].points[i].x)))return false;
+ if(d.kind==="donut"&&!d.series[0].points.some(p=>p.y>0))return false;
+ if(d.kind==="histogram"&&(d.series[0].points.length<2||d.series[0].points.some((p,i,a)=>p.y<0||i>0&&(p.x<=a[i-1].x||Math.abs((p.x-a[i-1].x)-(a[1].x-a[0].x))>1e-7*Math.max(1,Math.abs(a[1].x-a[0].x))))))return false;
+ if(["line","area"].includes(d.kind)&&d.series.some(s=>s.points.length<2||s.points.some((p,i,a)=>i>0&&p.x<=a[i-1].x)))return false;
+ return d.series.reduce((n,s)=>n+s.points.length,0)<=240;
+}
+function NativeChart({data}){
+ const [hidden,setHidden]=React.useState([]),[selected,setSelected]=React.useState("");
+ const active=data.series.map((s,i)=>({...s,index:i})).filter(s=>!hidden.includes(s.index));
+ const cat=["bar","stacked_bar","donut"].includes(data.kind);
+ const rows=data.series.flatMap((s,i)=>s.points.map((p,j)=>({series:s.label,index:i,id:i+":"+j,x:p.x,y:p.y})));
+ const all=active.flatMap(s=>s.points);
+ const cats=[...new Set(data.series.flatMap(s=>s.points.map(p=>p.x)))];
+ const bar=["bar","stacked_bar","histogram"].includes(data.kind);
+ const zero=bar||data.kind==="area";
+ const bw=data.kind==="histogram"?data.series[0].points[1].x-data.series[0].points[0].x:0;
+ const xmin=cat?0:Math.min(...all.map(p=>p.x))-bw/2,xmax=cat?cats.length:Math.max(...all.map(p=>p.x))+bw/2;
+ const stacks=data.kind==="stacked_bar"?cats.map(c=>active.reduce((n,s)=>n+(s.points.find(p=>p.x===c)?.y||0),0)):[];
+ let ymin=Math.min(...all.map(p=>p.y),...(zero?[0]:[])),ymax=Math.max(...all.map(p=>p.y),...stacks,...(zero?[0]:[]));
+ if(ymin===ymax){const p=Math.max(Math.abs(ymax)*.1,1);ymin-=p;ymax+=p;}
+ else if(!zero){const p=(ymax-ymin)*.05;ymin-=p;ymax+=p;}
+ const sx=x=>66+(x-xmin)/(xmax-xmin||1)*386,sy=y=>184-(y-ymin)/(ymax-ymin)*160;
+ const ci=x=>cats.indexOf(x),dx=386/Math.max(cats.length,1);
+ const fmt=v=>new Intl.NumberFormat(undefined,{maximumSignificantDigits:5}).format(v);
+ const chosen=rows.find(r=>r.id===selected&&!hidden.includes(r.index));
+ const zeroY=sy(Math.max(ymin,Math.min(ymax,0)));
+ if(data.kind==="donut")return <Donut items={data.series[0].points.map(p=>({label:p.x,value:p.y}))}/>;
+ const xTicks=cat?cats.map((v,i)=>[v,sx(i+.5)]).filter((_,i)=>i%Math.ceil(cats.length/7)===0):Array.from({length:5},(_,i)=>[fmt(xmin+(xmax-xmin)*i/4),sx(xmin+(xmax-xmin)*i/4)]);
+ return <><div style={{display:"flex",flexWrap:"wrap",gap:8}}>{data.series.map((s,i)=><button key={i} type="button" aria-pressed={!hidden.includes(i)} disabled={!hidden.includes(i)&&active.length===1} onClick={()=>{setHidden(old=>old.includes(i)?old.filter(n=>n!==i):[...old,i]);setSelected("");}}><span style={{color:chartPalette[i]}}>● </span>{s.label}</button>)}</div>
+ <svg viewBox="0 0 470 228" width="100%" role="img" aria-label={data.title+" "+data.kind+" chart"} style={{display:"block",maxHeight:340}}>
+ {Array.from({length:5},(_,i)=>{const y=ymin+(ymax-ymin)*i/4;return <g key={i} fill="currentColor" fontSize="10"><line x1="66" x2="452" y1={sy(y)} y2={sy(y)} stroke="currentColor" opacity=".13"/><text x="60" y={sy(y)+3} textAnchor="end">{fmt(y)}</text></g>;})}
+ <line x1="66" x2="452" y1={zeroY} y2={zeroY} stroke="currentColor" opacity=".5"/><line x1="66" x2="66" y1="24" y2="184" stroke="currentColor" opacity=".5"/>
+ {xTicks.map(([t,x],i)=><text key={i} x={x} y="200" textAnchor="middle" fontSize="10" fill="currentColor">{String(t).slice(0,12)}</text>)}
+ <text x="260" y="222" textAnchor="middle" fontSize="11" fill="currentColor">{data.xLabel}</text><text x="12" y="104" transform="rotate(-90 12 104)" textAnchor="middle" fontSize="11" fill="currentColor">{data.yLabel}</text>
+ {active.map((s,k)=>{
+ const color=chartPalette[s.index];
+ const pts=s.points.map(p=>[sx(cat?ci(p.x)+.5:p.x),sy(p.y)]);
+ return <g key={s.index}>
+ {data.kind==="area"&&<polygon fill={color} fillOpacity=".13" points={[[pts[0][0],zeroY],...pts,[pts.at(-1)[0],zeroY]].map(p=>p.join(",")).join(" ")}/>}
+ {["line","area"].includes(data.kind)&&<polyline points={pts.map(p=>p.join(",")).join(" ")} stroke={color} strokeWidth="2" fill="none"/>}
+ {s.points.map((p,j)=>{const id=s.index+":"+j,on=selected===id,px=pts[j][0],py=pts[j][1];const attrs={onPointerEnter:()=>setSelected(id),onClick:()=>setSelected(id)};
+ const tip=<title>{s.label}: {p.x}, {format(p.y)}</title>;
+ if(bar){
+ const stacked=data.kind==="stacked_bar",base=stacked?active.slice(0,k).reduce((n,a)=>n+(a.points.find(z=>z.x===p.x)?.y||0),0):0;
+ const w=data.kind==="histogram"?Math.max(1,386*bw/(xmax-xmin)*.93):Math.max(1,dx*.76/(stacked?1:active.length));
+ const x=px-(data.kind==="histogram"||stacked?w/2:dx*.38-k*w);
+ return <rect key={id} {...attrs} x={x} y={Math.min(sy(base),sy(base+p.y))} width={w} height={Math.max(0,Math.abs(sy(base)-sy(base+p.y)))} fill={color} opacity={on?1:.82}>{tip}</rect>;
+ }
+ return <circle key={id} {...attrs} cx={px} cy={py} r={on?6:3.5} fill={color}>{tip}</circle>;
+ })}
+ </g>;})}
+ </svg><label>Inspect point <select aria-label="Inspect chart point" value={chosen?selected:""} onChange={e=>setSelected(e.target.value)}><option value="">Select a value</option>{rows.filter(r=>!hidden.includes(r.index)).map(r=><option key={r.id} value={r.id}>{r.series} · {r.x}</option>)}</select></label>
+ {chosen&&<p role="status">{chosen.series}: {chosen.x} · {format(chosen.y)} {data.yLabel}</p>}
+ <details className="v4-generated-details"><summary>View data values</summary><DataTable columns={["Series",data.xLabel,data.yLabel]} rows={rows.map(r=>[r.series,r.x,r.y])}/></details></>;
+}
+
 export function validGenerativeUI(x,nested=false,depth=nested?1:0){
   if(depth>3||!object(x)||![1,2,3,4,5,6,7].includes(x.version)||!label(x.title))return false;
   if(x.version===7){
     if(x.type==="scientific_view")return validScience(x);
+    if(x.type==="chart")return validChart(x);
     if(["workspace_layout","workspace_layout_auto"].includes(x.type))return !nested&&exact(x,["version","type","title","layout"])&&!x.layout?.application&&validDeskLayout(x.layout);
     if(applicationTypes.includes(x.type))return !nested&&validApplication(x);
     if(x.type==="app_result")return exact(x,["version","type","title","result_id"])&&typeof x.result_id==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(x.result_id);
@@ -265,10 +334,10 @@ export function validGenerativeUI(x,nested=false,depth=nested?1:0){
 
 const previewTypes=new Set(["metrics","bar","table","line","donut","timeline","cards","text","scatter","progress","multi_line"]);
 // Charge for data density and nested children, retaining byte and depth bounds.
-const renderCost=d=>1+(d.type==="scientific_view"?d.panels.reduce((n,p)=>n+2+(p.kind==="scene"?Math.ceil(p.shapes.length/8):p.kind==="plot"?p.series.length*2:0),0)+d.controls.length:0)+(d.type==="appearance_editor"?8:0)+Math.ceil(Math.max(d.items?.length||0,d.rows?.length||0,d.fields?.length||0,d.points?.length||0,d.options?.length||0,d.inputs?.length||0,d.type==="multi_line"?d.labels.length*d.series.length:0)/8)+(applicationTypes.includes(d.type)?d.components.reduce((n,c)=>n+(c.widget?renderCost(c.widget):1),0)+d.datasets.reduce((n,x)=>n+Math.ceil(x.items.length/8),0):0)+(d.type==="layout"?d.children.reduce((n,c)=>n+renderCost(c),0):d.type==="tabs"?d.tabs.reduce((n,t)=>n+renderCost(t.child),0):0);
+const renderCost=d=>1+(d.type==="chart"?Math.ceil(d.series.reduce((n,s)=>n+s.points.length,0)/8):0)+(d.type==="scientific_view"?d.panels.reduce((n,p)=>n+2+(p.kind==="scene"?Math.ceil(p.shapes.length/8):p.kind==="plot"?p.series.length*2:0),0)+d.controls.length:0)+(d.type==="appearance_editor"?8:0)+Math.ceil(Math.max(d.items?.length||0,d.rows?.length||0,d.fields?.length||0,d.points?.length||0,d.options?.length||0,d.inputs?.length||0,d.type==="multi_line"?d.labels.length*d.series.length:0)/8)+(applicationTypes.includes(d.type)?d.components.reduce((n,c)=>n+(c.widget?renderCost(c.widget):1),0)+d.datasets.reduce((n,x)=>n+Math.ceil(x.items.length/8),0):0)+(d.type==="layout"?d.children.reduce((n,c)=>n+renderCost(c),0):d.type==="tabs"?d.tabs.reduce((n,t)=>n+renderCost(t.child),0):0);
 const responseRenderBudget=64;
 const previewSafe=d=>previewTypes.has(d.type)||d.type==="layout"&&d.children.every(previewSafe);
-const recoveryTypes=new Set(["bar","line","donut","scatter","multi_line","table","data_grid","metrics","text","timeline","cards","accordion","progress","scientific_view"]);
+const recoveryTypes=new Set(["bar","line","donut","scatter","multi_line","table","data_grid","metrics","text","timeline","cards","accordion","progress","scientific_view","chart"]);
 export function extractGenerativeUI(input,{preview=false,recovery=false}={}){
   // Preserve the top-level token order; use only reviewed, bounded JSON.
   const original=String(input||"");
@@ -625,7 +694,7 @@ function WorkspaceLayoutWidget({data,origin,onPreview,path}){
  const titleFor=id=>data.components?.find(c=>c.id===id)?.title||DESK_COMPONENTS[id]?.title||id;
  return <div className="dz-layout-option"><div className="dz-layout-thumbnail dz-layout-tree-thumbnail" aria-label="Layout diagram"><LayoutThumbnail node={deskTree(data.layout)} titleFor={titleFor}/></div><p>Preview {data.layout.panels.map(p=>titleFor(p.id)).join(" · ")}. Nothing is saved until you choose a scope.</p><button type="button" disabled={!layout||!same(state)} onClick={()=>{if(layout&&same(workspaceState))onPreview(layout);}}>Preview workspace layout</button></div>;
 }
-const renderers={scientific_view:(d,onStage,origin,onNavigate,path)=><ScienceView data={d} origin={origin} path={path}/>,workspace_application:(d,onStage,origin,onNavigate,path,evidence)=><WorkspaceLayoutWidget data={d} origin={origin} path={path} onPreview={evidence?.onLayoutPreview}/>,workspace_application_auto:(d,onStage,origin,onNavigate,path,evidence)=><WorkspaceLayoutWidget data={d} origin={origin} path={path} onPreview={evidence?.onLayoutPreview}/>,app_result:(d,onStage,origin,onNavigate,path,evidence)=><AppResultWidget data={d} origin={origin} evidence={evidence}/>,workspace_sheet:(d,onStage,origin,onNavigate,path)=><WorkspaceSheet data={d} origin={origin} path={path}/>,workspace_layout_auto:(d,onStage,origin,onNavigate,path,evidence)=><WorkspaceLayoutWidget data={d} origin={origin} onPreview={evidence?.onLayoutPreview}/>,workspace_layout:(d,onStage,origin,onNavigate,path,evidence)=><WorkspaceLayoutWidget data={d} origin={origin} onPreview={evidence?.onLayoutPreview}/>,appearance_editor:(d,onStage,origin,onNavigate,path,evidence)=><AppearanceEditorWidget origin={origin} account={evidence?.appearance} onNavigate={onNavigate}/>,tabs:(d,onStage,origin,onNavigate,path,evidence)=><WidgetTabs data={d} onStage={onStage} origin={origin} onNavigate={onNavigate} path={path} evidence={evidence}/>,data_grid:d=><DataGrid data={d}/>,multi_line:d=><MultiLine data={d}/>,artifact_preview:(d,onStage,origin,onNavigate,path,evidence)=><ArtifactPreviewWidget data={d} artifacts={evidence?.artifacts} origin={origin}/>,text:d=><p>{d.body}</p>,scatter:d=><Scatter data={d}/>,progress:d=><DataProgress data={d}/>,metrics:d=><Metrics items={d.items}/>,bar:d=><Bars items={d.items}/>,checklist:(d,onStage,origin,onNavigate,path)=><Checklist data={d} origin={origin} path={path}/>,table:d=><DataTable columns={d.columns} rows={d.rows}/>,line:d=><Line items={d.items} unit={d.unit} xLabel={d.xLabel}/>,donut:d=><Donut items={d.items}/>,timeline:d=><Timeline items={d.items}/>,cards:d=><Cards items={d.items}/>,accordion:d=><Accordion items={d.items}/>,form:(d,onStage,origin,onNavigate,path)=><LocalForm data={d} origin={origin} path={path}/>,reply_form:(d,onStage,origin,onNavigate,path)=><LocalForm data={d} onStage={onStage} origin={origin} path={path}/>,reply_choices:(d,onStage,origin,onNavigate,path)=><ReplyChoices data={d} onStage={onStage} origin={origin} path={path}/>,reply_checklist:(d,onStage,origin,onNavigate,path)=><ReplyChecklist data={d} onStage={onStage} origin={origin} path={path}/>,calculator:(d,onStage,origin,onNavigate,path)=><Calculator data={d} origin={origin} path={path}/>,live_records:(d,onStage,origin,onNavigate)=><LiveRecords source={d.source} origin={origin} onNavigate={onNavigate}/>,action_review:(d,onStage,origin)=><McpActionReview inline origin={origin}/>,execution_records:(d,onStage,origin,onNavigate,path,evidence)=><ExecutionRecords store={evidence?.store} receipt={evidence?.receipt}/>,layout:(d,onStage,origin,onNavigate,path,evidence)=><div className={"v4-generated-layout v4-generated-cols-"+d.columns}>{d.children.map((child,i)=><GenerativeUI key={i} data={child} nested onStage={onStage} origin={origin} onNavigate={onNavigate} path={path+"."+i} evidence={evidence}/>)}</div>};
+const renderers={chart:d=><NativeChart data={d}/>,scientific_view:(d,onStage,origin,onNavigate,path)=><ScienceView data={d} origin={origin} path={path}/>,workspace_application:(d,onStage,origin,onNavigate,path,evidence)=><WorkspaceLayoutWidget data={d} origin={origin} path={path} onPreview={evidence?.onLayoutPreview}/>,workspace_application_auto:(d,onStage,origin,onNavigate,path,evidence)=><WorkspaceLayoutWidget data={d} origin={origin} path={path} onPreview={evidence?.onLayoutPreview}/>,app_result:(d,onStage,origin,onNavigate,path,evidence)=><AppResultWidget data={d} origin={origin} evidence={evidence}/>,workspace_sheet:(d,onStage,origin,onNavigate,path)=><WorkspaceSheet data={d} origin={origin} path={path}/>,workspace_layout_auto:(d,onStage,origin,onNavigate,path,evidence)=><WorkspaceLayoutWidget data={d} origin={origin} onPreview={evidence?.onLayoutPreview}/>,workspace_layout:(d,onStage,origin,onNavigate,path,evidence)=><WorkspaceLayoutWidget data={d} origin={origin} onPreview={evidence?.onLayoutPreview}/>,appearance_editor:(d,onStage,origin,onNavigate,path,evidence)=><AppearanceEditorWidget origin={origin} account={evidence?.appearance} onNavigate={onNavigate}/>,tabs:(d,onStage,origin,onNavigate,path,evidence)=><WidgetTabs data={d} onStage={onStage} origin={origin} onNavigate={onNavigate} path={path} evidence={evidence}/>,data_grid:d=><DataGrid data={d}/>,multi_line:d=><MultiLine data={d}/>,artifact_preview:(d,onStage,origin,onNavigate,path,evidence)=><ArtifactPreviewWidget data={d} artifacts={evidence?.artifacts} origin={origin}/>,text:d=><p>{d.body}</p>,scatter:d=><Scatter data={d}/>,progress:d=><DataProgress data={d}/>,metrics:d=><Metrics items={d.items}/>,bar:d=><Bars items={d.items}/>,checklist:(d,onStage,origin,onNavigate,path)=><Checklist data={d} origin={origin} path={path}/>,table:d=><DataTable columns={d.columns} rows={d.rows}/>,line:d=><Line items={d.items} unit={d.unit} xLabel={d.xLabel}/>,donut:d=><Donut items={d.items}/>,timeline:d=><Timeline items={d.items}/>,cards:d=><Cards items={d.items}/>,accordion:d=><Accordion items={d.items}/>,form:(d,onStage,origin,onNavigate,path)=><LocalForm data={d} origin={origin} path={path}/>,reply_form:(d,onStage,origin,onNavigate,path)=><LocalForm data={d} onStage={onStage} origin={origin} path={path}/>,reply_choices:(d,onStage,origin,onNavigate,path)=><ReplyChoices data={d} onStage={onStage} origin={origin} path={path}/>,reply_checklist:(d,onStage,origin,onNavigate,path)=><ReplyChecklist data={d} onStage={onStage} origin={origin} path={path}/>,calculator:(d,onStage,origin,onNavigate,path)=><Calculator data={d} origin={origin} path={path}/>,live_records:(d,onStage,origin,onNavigate)=><LiveRecords source={d.source} origin={origin} onNavigate={onNavigate}/>,action_review:(d,onStage,origin)=><McpActionReview inline origin={origin}/>,execution_records:(d,onStage,origin,onNavigate,path,evidence)=><ExecutionRecords store={evidence?.store} receipt={evidence?.receipt}/>,layout:(d,onStage,origin,onNavigate,path,evidence)=><div className={"v4-generated-layout v4-generated-cols-"+d.columns}>{d.children.map((child,i)=><GenerativeUI key={i} data={child} nested onStage={onStage} origin={origin} onNavigate={onNavigate} path={path+"."+i} evidence={evidence}/>)}</div>};
 export function GenerativeUI({data,nested=false,onStage,origin,onNavigate,path="0",evidence}){
   if(!validGenerativeUI(data,nested))return null;
   return <section className={"v4-generated-ui"+(nested?" v4-generated-nested":"")} aria-label={data.title}>
