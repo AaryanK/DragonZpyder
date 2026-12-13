@@ -3298,3 +3298,8 @@ Source-grounded discovery only, not native interactive GenUI or signed APK accep
 - `api/agent_platform/mcp_connections.py`: Integrate pinned Google profiles with existing owner/session-bound PKCE, encrypted token persistence and refresh; preserve generic provider discovery and resource parameters. Offline regression checks added; live grant and callback tests pending.
 - `api/agent_platform/mcp_network_boundary.py`: Admit the exact Google token POST endpoint only for a pinned Workspace provider, preserving unrelated issuer rules and signed namespace execution. Test unreviewed host/path/method rejection; live execution-host verification pending.
 - `api/tests/test_google_workspace_mcp.py`: Exercise opt-in registry behavior, scopes, offline parameters and token endpoint restrictions without real secrets or network calls. API and MCP security CI passed on initial revision; latest checks pending.
+
+## 2026-12-13 — Google Workspace foreground read authorization
+
+- `api/agent_platform/google_workspace_mcp.py`: Register exact provider-documented read-only capability IDs for all nine Workspace services. Production Gmail discovery succeeded but the empty reviewed read set prevented ordinary search. Preserve existing OAuth scopes, owner/session checks, live schema and provider authorization; do not grant scheduled permissions or classify write tools as reads. Source: https://developers.google.com/workspace/guides/mcp-server-tools (2026-12-12). Live read execution pending.
+- `api/tests/test_google_workspace_mcp.py`: Require registered read sets and verify common read tools, explicit mutation exclusions and absence of background grants. CI and end-to-end testing pending.
