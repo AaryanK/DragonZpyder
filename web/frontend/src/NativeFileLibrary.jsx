@@ -39,7 +39,27 @@ const safeFileId=id=>typeof id==="string"&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}
 const extension=file=>String(file.filename||"").split(".").pop().toLowerCase();
 /** Type-specific, local presentation; actual media preview uses the existing authorized reader. */
 const fileVisual=file=>{const ext=extension(file);if(/^(png|jpe?g|webp|gif)$/.test(ext))return ["image","Image"];if(/^(mp4|webm)$/.test(ext))return ["video","Video"];if(/^(mp3|wav|ogg)$/.test(ext))return ["audio","Audio"];if(/^(xlsx|csv|tsv)$/.test(ext))return ["sheet","Spreadsheet"];if(/^(pptx|ppt)$/.test(ext))return ["slide","Presentation"];if(/^(py|js|jsx|ts|tsx|json|html|css|sh)$/.test(ext))return ["code","Code"];return ["file",ext==="pdf"?"PDF document":ext==="docx"?"Document":"File"];};
-function FileTileVisual({file}){const [icon,type]=fileVisual(file);return <div className="v4-file-thumb fe15-file-visual" data-file-kind={icon} aria-hidden="true"><UiIcon name={icon} size={32}/><span>{type}</span><small>{(extension(file)||"file").slice(0,8).toUpperCase()}</small></div>;}
+function FileTileVisual({file}){
+ const [icon,type]=fileVisual(file),node=useRef(null),[thumb,setThumb]=useState(null);
+ const session=useWorkspaceState().session;
+ // Only small static images in view; existing owner-scoped, bounded and integrity-checked reader.
+ useEffect(()=>{
+   setThumb(null);
+   if(!session||!safeFileId(file.id)||!(/^(png|jpe?g|webp)$/.test(extension(file)))||!Number.isSafeInteger(file.size)||file.size<1||file.size>524288||typeof IntersectionObserver!=="function"||!node.current)return;
+   const c=new AbortController();let url=null,started=false;
+   const observer=new IntersectionObserver(entries=>{
+     if(started||!entries.some(e=>e.isIntersecting))return;
+     started=true;observer.disconnect();
+     void readArtifactPreview(file,c.signal).then(result=>{
+       if(c.signal.aborted||workspaceState.session!==session||!result.blob||result.blob.size>524288)return;
+       url=URL.createObjectURL(result.blob);setThumb(url);
+     }).catch(()=>{});
+   });
+   observer.observe(node.current);
+   return()=>{observer.disconnect();c.abort();if(url)URL.revokeObjectURL(url);};
+ },[file.id,file.size,file.filename,file.sha256,session]);
+ return <div ref={node} className="v4-file-thumb fe15-file-visual" data-file-kind={icon} aria-hidden="true">{thumb?<img src={thumb} alt="" onError={()=>setThumb(null)}/>:<><UiIcon name={icon} size={32}/><span>{type}</span></>}<small>{(extension(file)||"file").slice(0,8).toUpperCase()}</small></div>;
+}
 
 const mediaTypes={png:"image/png",jpg:"image/jpeg",jpeg:"image/jpeg",webp:"image/webp",gif:"image/gif",mp4:"video/mp4",webm:"video/webm",mp3:"audio/mpeg",wav:"audio/wav",ogg:"audio/ogg"};
 const structuredTypes=new Set(["pdf","docx","xlsx","pptx"]);
