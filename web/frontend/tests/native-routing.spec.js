@@ -2719,3 +2719,50 @@ test("UI08 Markdown preview renders formatting without executable or external el
   await library.getByRole("button",{name:"Cancel edit",exact:true}).click();
   expect(writes).toHaveLength(0);
 });
+
+
+test("nested worksheet shares working state between chat and work area without account mutation",async({page})=>{
+ const cid="00000000-0000-4000-8000-000000000811",other="00000000-0000-4000-8000-000000000812",rid="00000000-0000-4000-8000-000000000813";
+ const sheet={version:7,type:"workspace_sheet",title:"Live values",items:[{label:"January",value:12},{label:"February",value:18},{label:"March",value:15}]};
+ const nested={version:7,type:"layout",title:"Working results",columns:1,children:[sheet,{version:7,type:"data_grid",title:"Comparison",columns:["Item","Value"],rows:[["A",7],["B",8]]}]};
+ const proposal={version:7,type:"workspace_layout",title:"Worksheet layout",layout:{panels:[{id:"work",size:3},{id:"chat",size:2}]}};
+ const fence=d=>["\x60\x60\x60dz-ui",JSON.stringify(d),"\x60\x60\x60"].join("\n");
+ let writes=0;
+ await page.setViewportSize({width:1560,height:900});
+ await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+ await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{request_ledger_enabled:true,artifacts_enabled:true}}));
+ await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+ await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{id:"worksheet-owner",display_name:"Worksheet fixture"}}));
+ await page.route("**/dz/v2/personal/appearance",r=>{
+   if(r.request().method()!=="GET")writes++;
+   return r.fulfill({json:{revision:0,preferences:{workspacePreset:"auto"}}});
+ });
+ await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id:cid,title:"Worksheet conversation"},{id:other,title:"Unrelated conversation"}]}}));
+ await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+ await page.route("**/dz/v2/personal/projects",r=>r.fulfill({json:{projects:[]}}));
+ await page.route("**/dz/v2/personal/conversations/"+cid+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",widget_request_id:rid,content:fence(proposal)+"\n\n"+fence(nested)}]}}));
+ await page.route("**/dz/v2/personal/conversations/"+other+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",content:"Unrelated chat."}]}}));
+ await page.route("**/dz/v2/personal/workflows",r=>r.fulfill({json:{workflows:[]}}));
+ await page.route("**/dz/v2/personal/goals",r=>r.fulfill({json:{goals:[]}}));
+ await page.goto("/app");
+ const preview=page.getByRole("button",{name:"Preview workspace layout",exact:true});
+ await expect(preview).toBeVisible();
+ await preview.click();
+ const work=page.getByRole("region",{name:"Work Area",exact:true});
+ const chat=page.locator(".workspace");
+ await expect(work.getByRole("textbox",{name:"Value row 1"})).toHaveValue("7");
+ const points=work.locator("polyline").getAttribute("points");
+ const before=await points;
+ await work.getByRole("spinbutton",{name:"January value"}).fill("30");
+ await expect(work.getByLabel("Worksheet total")).toHaveText("63");
+ await expect(chat.getByRole("spinbutton",{name:"January value"})).toHaveValue("30");
+ await expect(chat.getByLabel("Worksheet total")).toHaveText("63");
+ await expect(work.locator("polyline")).not.toHaveAttribute("points",before);
+ await page.getByRole("button",{name:"Keep for this chat",exact:true}).click();
+ await page.locator("#sidebar").getByRole("button",{name:"Unrelated conversation",exact:true}).click();
+ await expect(page.getByText("Unrelated chat.",{exact:true})).toBeVisible();
+ await expect(page.getByRole("region",{name:"Workspace layout controls"})).toHaveCount(0);
+ await page.locator("#sidebar").getByRole("button",{name:"Worksheet conversation",exact:true}).click();
+ await expect(work.getByRole("spinbutton",{name:"January value"})).toHaveValue("30");
+ expect(writes).toBe(0);
+});

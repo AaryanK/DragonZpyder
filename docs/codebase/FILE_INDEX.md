@@ -1038,3 +1038,8 @@ Existing paths: `web/main.py`, `web/frontend/src/runtime.jsx`, `web/frontend/src
 
 - [`api/agent_platform/external_workflows.py`](../../api/agent_platform/external_workflows.py) — Caller-owned renewable grant and durable workflow ledger adapter.
 - [`api/tests/test_external_workflows.py`](../../api/tests/test_external_workflows.py) — Exact grant and external workflow scope regression tests.
+
+
+### Reactive workspace foundation
+
+- [`web/frontend/src/workspace-state.js`](../../web/frontend/src/workspace-state.js) — Bounded shared session-local numeric worksheet state with conversation and response scope.

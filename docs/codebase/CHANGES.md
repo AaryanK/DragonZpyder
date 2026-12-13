@@ -1,5 +1,12 @@
 # Codebase change records
 
+## 2026-12-13 — Reactive workspace foundation (increment 1)
+
+- `api/agent_platform/product_appearance.py`, `first_party_chat.py`: fence foreground task layout requests from account-wide workspace preset writes. Explicit global defaults and manual Customize remain available; existing approved durable workflow scope is unchanged.
+- `api/agent_platform/surfaces/web.py`, `web/frontend/src/GenerativeUI.jsx`, `WorkspaceDesk.jsx`, `workspace-state.js`: add bounded numeric worksheet with shared chart/table/total state, promote nested response widgets into Work Area, and preview actual registered panel order. Scope working values to authenticated session/conversation/request/widget path. Values are session-local, not durable file revisions; refresh clears them.
+- `web/frontend/src/design-tokens.css`: improve layout preview thumbnails and narrow workspace header behavior.
+- Add regression cases for task/global separation and nested worksheet synchronization. CI and live acceptance pending. No Google provider changes, no generic layout tree, no full workbook engine or server-side widget persistence in this increment.
+
 ## 2026-12-13 — UI integration reconciliation with durable capability registry
 
 - Reconcile develop's external workflow delegation, live MCP discovery and safe wire diagnostics with result-bound Apps, native workspace layouts, and editor changes. Retain literal appearance patch validation, exact finite-plan confirmation and live Personal session checks; allow upstream's explicitly approved bounded deterministic recurring/event appearance changes, and use the shared durable registry for binding. No production qualification inferred from reconciliation.
