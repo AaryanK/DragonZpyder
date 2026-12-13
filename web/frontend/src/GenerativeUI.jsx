@@ -2,7 +2,7 @@ import React from "react";
 import {AppearanceEditor} from "./AppearanceSettings.jsx";
 import {useWorkspaceState,workspaceState} from "./runtime.jsx";
 import {marked} from "marked";
-import {validDeskLayout,validApplicationLayout,componentId,DESK_COMPONENTS,deskTree,bindingKey,projectRecordedDataset} from "./workspace-layout.js";
+import {validDeskLayout,validApplicationLayout,componentId,DESK_COMPONENTS,deskTree,bindingKey,projectRecordedDataset,deriveNumericDataset} from "./workspace-layout.js";
 import {useSharedWorksheet} from "./workspace-state.js";
 import {LiveRecords,validLiveSource} from "./LiveRecords.jsx";
 import {useRememberedWidget,RememberWidget} from "./WidgetState.jsx";
@@ -44,6 +44,9 @@ function validApplication(x){
   if(exact(c,["id","title","widget"]))return validGenerativeUI(c.widget,true,1)&&!["reply_form","reply_choices","reply_checklist"].includes(c.widget.type);
   if(exact(c,["id","title","dataset","view","result_id","path","label_key","value_key"])){
    return c.view==="import"&&ds.some(d=>d.id===c.dataset)&&typeof c.result_id==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(c.result_id)&&Array.isArray(c.path)&&c.path.length<=8&&c.path.every(bindingKey)&&bindingKey(c.label_key)&&bindingKey(c.value_key)&&c.label_key!==c.value_key;
+  }
+  if(exact(c,["id","title","datasets","view","operation"])){
+   return c.view==="compare"&&Array.isArray(c.datasets)&&c.datasets.length===2&&new Set(c.datasets).size===2&&c.datasets.every(id=>ds.some(d=>d.id===id&&d.kind==="numeric"))&&["sum","difference","ratio"].includes(c.operation);
   }
   if(!exact(c,["id","title","dataset","view"]))return false;
   const d=ds.find(d=>d.id===c.dataset);
@@ -405,10 +408,18 @@ function RecordedDatasetImport({dataset,binding,origin,evidence,setValues}){
  if(!projected)return <p role="status">Matching recorded structured data unavailable. No values imported.</p>;
  return <div><p>Recorded {record.tool_name} result. This is a snapshot, not a live provider query.</p><dl className="dz-bound-records">{dataset.items.map((item,i)=><React.Fragment key={i}><dt>{item.label}</dt><dd>{projected[i]}</dd></React.Fragment>)}</dl><button type="button" onClick={()=>{if(current())setValues(projected);}}>Use recorded values in application</button><small>Review and save using the shared dataset editor. No external app changes.</small></div>;
 }
+function DerivedDatasetView({application,component,origin,index}){
+ const [left,right]=component.datasets.map(id=>application.datasets.find(d=>d.id===id));
+ const a=useSharedWorksheet({version:7,type:"workspace_sheet",title:left.title,items:left.items},origin,index+"."+application.datasets.indexOf(left));
+ const b=useSharedWorksheet({version:7,type:"workspace_sheet",title:right.title,items:right.items},origin,index+"."+application.datasets.indexOf(right));
+ const items=deriveNumericDataset(left,right,a.values,b.values,component.operation);
+ if(!items)return <p role="status">Matching valid numeric values are required in both datasets.</p>;
+ return <div><p>{left.title} · {component.operation} · {right.title}</p><dl className="dz-bound-records">{items.map(item=><React.Fragment key={item.label}><dt>{item.label}</dt><dd>{format(item.value)}</dd></React.Fragment>)}</dl><Line items={items}/></div>;
+}
 export function ApplicationPane({application,component,origin,index,evidence}){
  const dataset=application.datasets.find(d=>d.id===component.dataset);
  const ci=application.components.indexOf(component),di=application.datasets.indexOf(dataset);
- return <section className="dz-application-pane" aria-label={component.title}><h3>{component.title}</h3>{component.widget?<GenerativeUI data={component.widget} nested origin={origin} path={index+"."+ci} evidence={evidence}/>:<BoundDatasetView dataset={dataset} view={component.view} origin={origin} path={index+"."+di} binding={component} evidence={evidence}/>}</section>;
+ return <section className="dz-application-pane" aria-label={component.title}><h3>{component.title}</h3>{component.widget?<GenerativeUI data={component.widget} nested origin={origin} path={index+"."+ci} evidence={evidence}/>:component.view==="compare"?<DerivedDatasetView application={application} component={component} origin={origin} index={index}/>:<BoundDatasetView dataset={dataset} view={component.view} origin={origin} path={index+"."+di} binding={component} evidence={evidence}/>}</section>;
 }
 function LayoutThumbnail({node,titleFor=id=>DESK_COMPONENTS[id]?.title||id}){
  if(node.type==="panel")return <div className="dz-layout-thumb-leaf">{titleFor(node.id)}</div>;
