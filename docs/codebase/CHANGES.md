@@ -3237,3 +3237,8 @@ Production evidence: session starts and one canonical turn succeeded; a subseque
 - `web/frontend/package-lock.json`: commit the actual npm-generated lockfile, verified against the CI SHA-256 4df1d70394fa41b5996aa72edb48ac7cc179b98987baac5fa2fe5a923a787e8d and unchanged root package manifest.
 - `.github/workflows/web.yml`: use npm ci consistently in Linux and Windows build and browser qualification; remove the temporary lock generation step.
 - `web/Dockerfile`: copy the manifest and lockfile before npm ci so the production build resolves the same dependency graph.
+
+## 2026-12-13 — FE00 production Web image qualification
+- `web/frontend/scripts/check-build.mjs`: keep cross-service font-enum parity mandatory in full repository CI and validate all bundled fonts and local assets in the explicit web-only image build.
+- `web/Dockerfile`: declare its restricted build context explicitly for the tests instead of attempting to read API source outside the image context.
+- `.github/workflows/web.yml`: build the actual production Docker image from the deployed web/ service root on CI to catch context-only build failures.

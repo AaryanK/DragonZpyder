@@ -160,3 +160,13 @@ jobs:
           path: |
             web/frontend/test-results/
           retention-days: 7
+
+  production-web-image:
+    name: Production Web Docker context build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build from the deployed service root
+        run: docker build --tag dragonzpyder-web-ci:${{ github.sha }} web

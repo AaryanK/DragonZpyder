@@ -4,7 +4,7 @@ WORKDIR /src
 COPY frontend/package.json frontend/package-lock.json frontend/
 RUN npm ci --prefix frontend --no-audit --no-fund
 COPY . .
-RUN npm run build --prefix frontend && npm run test --prefix frontend
+RUN npm run build --prefix frontend && DZ_WEB_BUILD_CONTEXT=web-only npm run test --prefix frontend
 
 FROM python:3.12-slim
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
