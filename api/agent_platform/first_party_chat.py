@@ -451,6 +451,62 @@ async def computer_allocations(request: Request):
     }
 
 
+@router.get("/computer/sessions")
+async def computer_sessions(request: Request):
+    """Bounded, on-demand signed status probes for the caller's recorded allocations."""
+    owner = await _owner(request, changing=False)
+    from .computer import ComputerScope, ScopedComputerTransport
+    async with _conversation_db() as db:
+        rows = await db.fetch(
+            """SELECT run_id, owner_id, client_session_id, sandbox_id, runtime_backend,
+                      state, warm_until
+               FROM dz_computer_allocations
+               WHERE owner_id=$1 AND state IN ('active','uncertain') AND sandbox_id IS NOT NULL
+               ORDER BY updated_at DESC LIMIT 5""", owner, timeout=5)
+    async def probe(row):
+        result = {"run_id": str(row["run_id"]), "recorded_state": row["state"],
+                  "idle_record": row["warm_until"] is not None,
+                  "live_verified": False, "live_state": None, "expires_at": None}
+        try:
+            scope = ComputerScope("personal", owner, row["client_session_id"])
+            transport = ScopedComputerTransport.from_backend(row["runtime_backend"])
+            async with asyncio.timeout(8):
+                status = await transport.status(row["sandbox_id"], scope=scope)
+            if (status.get("id") != row["sandbox_id"]
+                    or status.get("state") not in ("active", "expired", "stopped", "pending", "running", "failed", "terminated", "destroyed", "creating", "ready", "busy")):
+                return result
+            result.update(live_verified=True, live_state=status["state"])
+            expires = status.get("expires_at")
+            if isinstance(expires, str):
+                try:
+                    parsed = datetime.fromisoformat(expires.replace("Z", "+00:00"))
+                    if parsed.tzinfo is not None:
+                        result["expires_at"] = parsed.isoformat()
+                except ValueError:
+                    pass
+        except Exception:
+            # Failure does not prove absence, and raw runner data is never forwarded.
+            pass
+        return result
+    sessions = await asyncio.gather(*(probe(row) for row in rows[:4]))
+    return {"sessions": sessions, "truncated": len(rows) > 4,
+            "observed_at": datetime.now(timezone.utc).isoformat()}
+
+
+@router.post("/computer/reclaim")
+async def computer_reclaim(request: Request):
+    """Reconcile at most one owner-scoped idle or stale allocation; never stop active work."""
+    owner = await _owner(request, changing=True)
+    from .computer import ScopedComputerTransport
+    from .computer_admission import reconcile_stale_allocations
+    try:
+        transport = ScopedComputerTransport.from_environment()
+        return await reconcile_stale_allocations(_conversation_db, transport,
+                                                  owner_id=owner, reclaim_idle=True)
+    except (ValueError, KeyError, OSError, RuntimeError, asyncpg.PostgresError, TimeoutError):
+        raise HTTPException(503, "Computer cleanup not confirmed") from None
+
+
 @router.get("/session")
 async def session(request: Request):
     # Authentication is independent of the agent rollout. Do not make a valid
