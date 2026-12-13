@@ -332,7 +332,7 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false,
             <div className={embedded?"v4-app-symbol":"dz-center-provider-symbol"}><ProviderIcon provider={account.provider_id}/>{embedded&&<span>{statusLabel(account.status)}</span>}</div>
             <div className="dz-center-row-body">
               <strong className="fe15-app-name">{providerName(account.provider_id)}</strong>
-              <label className="fe15-permission"><input type="checkbox" disabled={busy||!ready||account.status!=="active"||(!selection.includes(account.connection_id)&&selection.length>=10)}
+              <label className="fe15-permission"><input type="checkbox" aria-label={account.label||providerName(account.provider_id)} disabled={busy||!ready||account.status!=="active"||(!selection.includes(account.connection_id)&&selection.length>=10)}
                 checked={selection.includes(account.connection_id)}
                 onChange={e=>toggle(account.connection_id,e.target.checked)}/>
                 {" "} Select for this chat</label>
