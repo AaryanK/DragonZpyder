@@ -311,7 +311,7 @@ export function QuickAddMenu({ camera, navigateCenter=openCenter }) {
   const providers=inventory?.session===session?inventory.providers:[];
   const accounts=inventory?.session===session?inventory.connections:[];
   const nameOf=providerName;
-  const visible=providers.filter(p=>(nameOf(p.provider_id)+" "+(p.description||"")).toLowerCase().includes(query.trim().toLowerCase()));
+  const visible=providers.filter(p=>(nameOf(p.provider_id)+" "+p.provider_id+" "+(p.description||"")).toLowerCase().includes(query.trim().toLowerCase())).sort((a,b)=>Number(accounts.some(x=>x.provider_id===b.provider_id))-Number(accounts.some(x=>x.provider_id===a.provider_id)));
   const choose=p=>{
     if(workspaceState.session!==session||!eligible)return;
     const matching=accounts.filter(x=>x.provider_id===p.provider_id);
@@ -350,16 +350,16 @@ export function QuickAddMenu({ camera, navigateCenter=openCenter }) {
       <ScreenCapture />
       {eligible&&<>
         <button type="button" className="dz-menu-action" onClick={()=>{setOpen(false);navigateCenter("tasks");}}><span aria-hidden="true"><UiIcon name="tasks"/></span><span><strong>Tasks &amp; workflows</strong><small>Manage scheduled and background work</small></span></button>
-        <div className="dz-menu-label">Apps</div>
+        <div className="dz-menu-label">Apps · connected first</div>
         <input className="dz-menu-search" type="search" aria-label="Search apps and tools" placeholder="Search apps" value={query} onChange={e=>setQuery(e.target.value)}/>
-        {loading?<small className="dz-menu-message" role="status">Loading available apps…</small>:!inventory?<small className="dz-menu-message" role="status">App catalog unavailable. Open Apps to retry.</small>:visible.length===0?<small className="dz-menu-message">No matching apps</small>:visible.map(p=>{
+        <div className="fe15-menu-apps" aria-label="Available apps">{loading?<small className="dz-menu-message" role="status">Loading available apps…</small>:!inventory?<small className="dz-menu-message" role="status">App catalog unavailable. Open Apps to retry.</small>:visible.length===0?<small className="dz-menu-message">No matching apps</small>:visible.map(p=>{
           const matches=accounts.filter(x=>x.provider_id===p.provider_id);
           const selected=matches.length===1&&state.selectedMcpConnections.includes(matches[0].connection_id);
           return <button type="button" key={p.provider_id} className="dz-menu-action dz-provider-option" aria-pressed={matches.length===1?selected:undefined} onClick={()=>choose(p)}>
             <span aria-hidden="true"><ProviderIcon provider={p.provider_id}/></span><span><strong>{nameOf(p.provider_id)}</strong>{typeof p.description==="string"&&p.description&&<small className="dz-provider-description" title={p.description.slice(0,320)}>{p.description.slice(0,160)}</small>}<small className="dz-provider-state">{selected?"Selected for chat":matches.length?"Connected · "+(matches.length>1?"Choose account":"select for chat"):"Connect to use"}</small></span>
           </button>;
-        })}
-        <button type="button" className="dz-menu-action" onClick={()=>{setOpen(false);navigateCenter("connections");}}><span aria-hidden="true"><UiIcon name="settings"/></span><span><strong>Manage apps</strong><small>Account access and permissions</small></span></button>
+        })}</div>
+        <button type="button" className="dz-menu-action fe15-manage-apps" onClick={()=>{setOpen(false);navigateCenter("connections");}}><span aria-hidden="true"><UiIcon name="settings"/></span><span><strong>Manage apps</strong><small>Account access and permissions</small></span></button>
       </>}
 
     </div>
