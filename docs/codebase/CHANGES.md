@@ -3268,3 +3268,16 @@ Source-grounded discovery only, not native interactive GenUI or signed APK accep
 - `web/frontend/src/admin.jsx`: validate correlation identifiers and date range locally before submitting read-only evidence requests.
 - `web/frontend/scripts/live-acceptance.mjs`: opt-in staging-only frontend case for returning login, draft reload, local appearance edits, revision readback, cross-owner isolation and cleanup.
 - `web/frontend/tests/native-routing.spec.js`: regression that prevents replaying uncertain workflow stop and requires refreshed records.
+
+
+## 2026-12-12 — Research desk workspace composer, first candidate
+- `api/agent_platform/first_party_chat.py`: additive owner/project layout records, validated three-panel schema, revision checks, prior layout, and current project conversation membership check inside the existing project lock; uses canonical browser session/CSRF and no execution grants.
+- `api/agent_platform/surfaces/web.py`: Web-only bounded workspace layout proposal guidance; explicit preview and user scope choice, no model CSS or mutation.
+- `api/tests/test_product_appearance.py`: mocked DB regression for layout validation, membership, owner/project isolation, revisions and undo.
+- `api/tests/test_fastapi_gateway.py`: route inventory for the new first-party project layout GET/PATCH.
+- `web/frontend/src/workspace-layout.js`: pure validator, bounded panel edits and existing recorded-source hash verification factored for reuse.
+- `web/frontend/src/WorkspaceDesk.jsx`: compose three trusted panes around the existing chat, local draft and chat override, explicit project save/undo, conflict handling, editable response tables and hash-matched sources. No new execution state or file system.
+- `web/frontend/src/PersonalTemplate.jsx`: preserve the chat subtree; wire exact final-response proposals and a manual preview control; share recorded-source verification.
+- `web/frontend/src/GenerativeUI.jsx`: exact version-seven top-level workspace layout schema and origin-bound preview action; no automatic mutation.
+- `web/frontend/src/design-tokens.css`: bounded workspace panel grid and mobile stack, focus and resize/move control styles.
+- `web/frontend/tests/native-routing.spec.js`: mocked browser journey for proposal, invalid layout, keyboard arrangement, local edits, draft, source evidence, cancellation, project save, reload, undo and project separation. CI/live signed-in evidence pending.
