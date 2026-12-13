@@ -3389,3 +3389,16 @@ Source-grounded discovery only, not native interactive GenUI or signed APK accep
 - `api/agent_platform/external_workflows.py`: support caller-neutral scoped proof, optional durable conversation checkpoints and verified receipts without widening Personal authority.
 - `api/agent_platform/mcp_network_boundary.py`: support caller-neutral scoped proof, optional durable conversation checkpoints and verified receipts without widening Personal authority.
 - `api/tests/test_external_callers.py`: support caller-neutral scoped proof, optional durable conversation checkpoints and verified receipts without widening Personal authority.
+
+## 2026-12-13 — Google Workspace foreground read authorization
+
+- `api/agent_platform/google_workspace_mcp.py`: Register exact provider-documented read-only capability IDs for all nine Workspace services. Production Gmail discovery succeeded but the empty reviewed read set prevented ordinary search. Preserve existing OAuth scopes, owner/session checks, live schema and provider authorization; do not grant scheduled permissions or classify write tools as reads. Source: https://developers.google.com/workspace/guides/mcp-server-tools (2026-12-12). Live read execution pending.
+- `api/tests/test_google_workspace_mcp.py`: Require registered read sets and verify common read tools, explicit mutation exclusions and absence of background grants. CI and end-to-end testing pending.
+
+## 2026-12-13 — Consistent full foreground MCP discovery
+
+- `api/agent_platform/mcp_managed_catalog.py`: Include currently discovered exact dynamic actions in the action discovery tool as well as the app inventory; direct the harness to the existing describe/prepare path for user-authorized writes. No new grants, no scheduled-write authority, no provider approval bypass; live scope, ownership and schema revalidation remain mandatory.
+- `api/tests/test_mcp_connections.py`: Extend connected-provider inventory regression to exercise action discovery after live enumeration, exclusion of reviewed reads and unrelated accounts, and the full synthetic inventory after foreground write consent.
+
+- `.github/workflows/mcp-connections.yml`: Explicitly trigger security CI for Workspace profile changes and run Workspace tests in the offline job.
+- `api/tests/test_google_workspace_mcp.py`: Exercise dynamic foreground action policy for representative Workspace write capabilities, without expanding OAuth scope or authorizing scheduled writes. This is policy-level coverage, not live provider acceptance.
