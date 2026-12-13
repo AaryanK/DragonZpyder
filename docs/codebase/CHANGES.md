@@ -1,5 +1,9 @@
 # Codebase change records
 
+## 2026-12-13 — Reviewed FE15 reference for intentional accessibility expansion
+
+- `.github/workflows/web.yml`: Move the fallback fixed visual reference from run `49096087046` to inspected run `49108590996` (head `98e24f5ae06fb2c4fb73ccdcbae8b52c3d978ff4`). All 122 browser functional tests passed at that head. Reviewed baseline artifact `16668861368`, candidate `16673609617` and pixel report `16673524952` at both 1440 and 390 widths. Fourteen of sixteen prior comparisons passed; settings added the device accessibility fieldset (text size, reduced motion, high contrast), increasing screenshot height by 146 and 211 pixels respectively and shifting following sections. No missing section was observed. Keep all sixteen checks, dimension checks, 1% threshold and channel tolerance unchanged. A configured operator `DZ_VISUAL_BASELINE_RUN_ID` still takes precedence. The new integrated head must pass its own visual and functional gates; no deployment claim.
+
 ## 2026-12-13 — Correct integrated chart and shared dataset browser regressions
 
 - Integrated head `8dbe63a` passed API/general/documentation, but Web failed: selected legacy line point omitted its declared unit, and a restored object could retain a draft without an available save revision when its first read raced the edit. Fix renderer propagation of unit/xLabel and adopt the first server revision only for an exactly matching draft baseline (or genuinely empty record). Different values still block save, preserving the draft and requiring explicit review. Test matching, stale, malformed and empty baseline cases; existing browser fixtures remain intact. Exact-head verification pending.
