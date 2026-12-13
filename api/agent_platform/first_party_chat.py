@@ -2670,6 +2670,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     message = payload.message
     objective_message=payload.message
     objective_root=_resume_root.get() or payload.request_id
+    original_objective_available=payload.resume_incomplete_request_id is None
     if payload.resume_request_id is not None:
         message += "\n\n[Server continuation of the original task after app authorization or provider approval. Check actual account state and prior receipts, including get_mcp_action_status for any approved operation. Complete only outstanding work; never repeat completed or uncertain writes. A failed read can be retried when safe. Retain the original constraints.]"
     if payload.resume_incomplete_request_id is not None:
@@ -2681,6 +2682,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         payload=payload.model_copy(update={"attachment_ids":selected})
         original=context.pop("original_objective",None)
         if original is not None:
+            original_objective_available=True
             objective_message=original["message"]
             objective_root=UUID(original["root_request_id"])
             message += ("\n\nOriginal user-authorized objective (retained by the server):\n"+objective_message)
@@ -3299,7 +3301,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     return {
         "artifacts": generated,
         **({"incomplete_resume":{"root_request_id":str(objective_root),"message":objective_message}}
-           if report["status"]=="incomplete" and authority is None and objective_root is not None else {}),
+           if report["status"]=="incomplete" and authority is None and objective_root is not None and original_objective_available else {}),
         **({"intermediate_artifacts":intermediate_artifacts} if intermediate_artifacts else {}),
         **({"resumed_from_request_id":str(payload.resume_incomplete_request_id)} if payload.resume_incomplete_request_id else {}),
         **({"mcp_app_results":app_results} if app_results else {}),
