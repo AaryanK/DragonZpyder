@@ -293,3 +293,40 @@ def test_apps_discovery_is_metadata_only_and_respects_model_visibility():
     assert "ui://" not in str(result) and "secret" not in str(result)
     assert asyncio.run(host.list_approved(client,frozenset({"app_action"})))=={}
     assert host.profile("2026-07-28",{"extensions":{"io.modelcontextprotocol/ui":{}}},backend=host.MODERN)["host_enabled"]["apps"] is False
+
+
+def test_reviewed_ui_resource_is_bound_to_live_tool_and_separate_from_text(monkeypatch):
+    import hashlib
+    uri="ui://example/view.html"
+    item=tool("lookup")
+    item.meta={"ui":{"resourceUri":uri}}
+    html="<html><body>synthetic view</body></html>"
+    resource={"uri":uri,"mimeType":"text/html;profile=mcp-app","text":html}
+    client=SimpleNamespace(protocol_version="2026-07-28",server_capabilities={"tools":{},"resources":{}},
+        list_tools=AsyncMock(return_value=page([item])),
+        read_resource=AsyncMock(return_value={"contents":[resource]}))
+    @asynccontextmanager
+    async def connection(g):
+        yield client
+    monkeypatch.setattr(host,"open_sdk_client",connection)
+    g=primitive("resource",uri)
+    async def scenario():
+        with pytest.raises(host.McpHostUnavailable,match="dedicated app host"):
+            await host.read_granted_primitive(g)
+        result=await host.read_reviewed_app_resource(g,tool_name="lookup")
+        assert result["html"]==html and result["sha256"]==hashlib.sha256(html.encode()).hexdigest()
+        assert result["untrusted_external_data"] is True
+        with pytest.raises(host.McpHostUnavailable,match="association changed"):
+            await host.read_reviewed_app_resource(g,tool_name="other")
+        assert client.read_resource.await_count==1
+        for bad in ({**resource,"uri":"ui://example/other.html"},
+                    {**resource,"mimeType":"text/html"},
+                    {**resource,"text":"x"*(host.MAX_APP_HTML_BYTES+1)},
+                    {**resource,"blob":"YXNk"}):
+            client.read_resource.return_value={"contents":[bad]}
+            with pytest.raises(host.McpHostUnavailable):
+                await host.read_reviewed_app_resource(g,tool_name="lookup")
+        item.meta={"ui":{"resourceUri":uri,"visibility":["app"]}}
+        with pytest.raises(host.McpHostUnavailable,match="association changed"):
+            await host.read_reviewed_app_resource(g,tool_name="lookup")
+    asyncio.run(scenario())
