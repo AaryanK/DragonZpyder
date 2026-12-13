@@ -679,3 +679,21 @@ html[data-workspace-theme="light"] .dz-menu-foot{border-top-color:#eee1d8;color:
 .dz-menu-message{padding:7px 10px;opacity:.8}
 .dz-provider-option .dz-provider-state{opacity:1;font-size:11px}
 .dz-provider-option[aria-pressed="true"]{border-color:currentColor}
+
+/* Task-blocking app connection: keep the next action above optional evidence. */
+.dz-connect-card{box-sizing:border-box;display:flex;flex-direction:column;gap:14px;width:100%;max-width:520px;margin:8px 0 12px;padding:20px;border:1px solid var(--line2,#7775);border-radius:16px;color:inherit;background:color-mix(in srgb,currentColor 3%,transparent)}
+.dz-connect-header{display:flex;gap:12px;align-items:center;min-width:0}
+.dz-connect-icon{display:grid;place-items:center;width:46px;height:46px;flex:0 0 46px;border:1px solid var(--line2,#7775);border-radius:12px;background:color-mix(in srgb,currentColor 6%,transparent)}
+.dz-connect-header h3{margin:4px 0 0;font-size:18px;line-height:1.25;font-weight:650;overflow-wrap:anywhere;color:inherit}
+.dz-connect-kicker,.dz-connect-card>small{font-size:12px;line-height:1.5;color:var(--muted,currentColor)}
+.dz-connect-card p{margin:0;font-size:14px;line-height:1.6}
+.dz-connect-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.dz-connect-actions button{min-height:44px;padding:10px 16px;border-radius:10px;font:inherit;font-size:14px;font-weight:600;cursor:pointer}
+.dz-connect-actions button:disabled{cursor:default;opacity:.68}
+.dz-connect-primary{border:0}
+.dz-connect-secondary{color:inherit;background:transparent;border:1px solid var(--line2,#7775)}
+.dz-connect-note{padding:10px 12px;border-radius:9px;background:color-mix(in srgb,currentColor 6%,transparent);font-size:13px;line-height:1.55;overflow-wrap:anywhere}
+.dz-connect-note.is-error{border-inline-start:3px solid #d97757}
+.dz-connect-diagnostics{margin:10px 0;color:var(--muted,currentColor)}
+.dz-connect-diagnostics>summary{cursor:pointer;font-size:13px;padding:6px 0}
+@media(max-width:560px){.dz-connect-card{padding:15px}.dz-connect-primary{flex:1 1 auto}}
