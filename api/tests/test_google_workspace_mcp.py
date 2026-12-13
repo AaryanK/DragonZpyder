@@ -38,7 +38,7 @@ def test_nine_pinned_services_use_service_specific_scopes(monkeypatch):
         assert set(p.requested_scopes) == {google.SCOPE_PREFIX + s for s in scopes}
         assert p.sdk_mode == "sdk_auto"
         assert not p.scheduled_tools
-        assert not p.readonly_tools
+        assert p.readonly_tools == frozenset(google.READ_TOOLS[name])
         assert not p.approval_tools
 
 
@@ -69,3 +69,43 @@ def test_non_google_providers_retain_resource_parameter_and_origin_check():
         boundary._oauth_target("POST", google.TOKEN, policy)
     assert not google.is_google_workspace("googlegmail", google.ISSUER,
                                          "https://evil.example/mcp")
+
+
+def test_documented_google_reads_have_exact_policy_not_mutation_or_background():
+    assert set(google.READ_TOOLS) == set(google.SERVICES)
+    assert sum(map(len, google.READ_TOOLS.values())) == 38
+    assert {"search_threads", "get_message", "get_thread"} <= set(google.READ_TOOLS["gmail"])
+    assert {"search_files", "read_file_content"} <= set(google.READ_TOOLS["drive"])
+    assert "list_events" in google.READ_TOOLS["calendar"]
+    for service, mutations in {
+        "gmail": {"send_message", "trash_message", "create_draft"},
+        "drive": {"share_file", "trash_file", "create_file"},
+        "docs": {"update_doc"}, "sheets": {"update_values"},
+        "slides": {"update_presentation"}, "calendar": {"delete_event"},
+        "chat": {"send_message"}, "tasks": {"complete_task"},
+    }.items():
+        assert not (set(google.READ_TOOLS[service]) & mutations)
+
+
+def test_google_profiles_do_not_require_manual_write_tool_allowlists(monkeypatch):
+    from agent_platform import mcp_actions
+    monkeypatch.setenv(google.ENABLE_ENV, "1")
+    monkeypatch.setenv(google.CLIENT_ID_ENV, "test.apps.googleusercontent.com")
+    monkeypatch.setenv(google.SECRET_ENV, "test-secret")
+    monkeypatch.setenv("DRAGONZPYDER_MCP_OAUTH_PROVIDERS_JSON", "[]")
+    providers = connections.reviewed_providers()
+    for service, name in {
+        "gmail": "send_message", "drive": "create_file",
+        "docs": "update_doc", "sheets": "update_values",
+        "slides": "update_presentation", "calendar": "create_event",
+        "chat": "send_message", "tasks": "create_task",
+    }.items():
+        provider = providers["google" + service]
+        # A dynamic capability still requires authenticated discovery, account
+        # consent, exact schema and actual provider permission at invocation.
+        policy = mcp_actions.policy_identity(provider, name, dynamic=True)
+        assert policy["dynamic_action"] and policy["routine_eligible"]
+        assert mcp_actions.routine_request_matches(policy, {}, "Perform requested action")
+        assert name not in provider.scheduled_tools
+        with pytest.raises(connections.ConnectionDenied):
+            mcp_actions.policy_identity(provider, name)
