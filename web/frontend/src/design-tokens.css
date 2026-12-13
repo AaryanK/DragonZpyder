@@ -616,3 +616,16 @@ html[data-v4-font^="google_"] #app-shell.dz-luminous-v4 :is(pre,code,kbd,samp){f
 #app-shell.dz-luminous-v4 .dz-activity-summary{font-size:12px;color:var(--v4-muted);margin:8px 0}
 #app-shell.dz-luminous-v4 .dz-activity-preview li{gap:12px;flex-wrap:wrap}
 #app-shell.dz-luminous-v4 .dz-execution-tools li:is([data-status="failed"],[data-status="unconfirmed"],[data-outcome="uncertain"],[data-outcome="authorization_required"],[data-outcome="approval_required"]) small{font-weight:650}
+
+/* Native workflow proposal: exact server evidence, not generated actions. */
+#app-shell.dz-luminous-v4 .dz-workflow-review{border:1px solid var(--v4-line);background:var(--v4-panel);border-radius:var(--v4-pref-radius,20px);padding:16px;min-width:0;overflow-wrap:anywhere;color:var(--v4-ink)}
+#app-shell.dz-luminous-v4 .dz-workflow-review header{display:flex;align-items:center;gap:8px}
+#app-shell.dz-luminous-v4 .dz-workflow-review h3{font-size:1.05em;margin:12px 0}
+#app-shell.dz-luminous-v4 .dz-workflow-review dl{display:grid;grid-template-columns:minmax(80px,auto) minmax(0,1fr);gap:8px 12px}
+#app-shell.dz-luminous-v4 .dz-workflow-review dd{margin:0}
+#app-shell.dz-luminous-v4 .dz-workflow-review dt{color:var(--v4-muted)}
+#app-shell.dz-luminous-v4 .dz-workflow-review pre{white-space:pre-wrap;max-height:320px;overflow:auto}
+#app-shell.dz-luminous-v4 .dz-workflow-review-actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}
+#app-shell.dz-luminous-v4 .dz-workflow-review-actions button{padding:10px 14px;min-height:44px;border:1px solid var(--v4-line);border-radius:10px;color:var(--v4-ink);background:transparent}
+#app-shell.dz-luminous-v4 .dz-workflow-review-actions button:first-child{background:var(--v4-fill);border-color:var(--v4-accent)}
+#app-shell.dz-luminous-v4 .dz-workflow-review-actions button:disabled{opacity:.5;cursor:not-allowed}

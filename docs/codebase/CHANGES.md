@@ -1,5 +1,22 @@
 # Codebase change records
 
+## 2026-12-12 — Workflow review browser qualification
+
+- `web/frontend/tests/native-routing.spec.js`: select the visible proposal heading instead of hidden plan JSON, and wait for the authenticated runtime before exercising the existing revision recovery fixture.
+
+## 2026-12-12 — FE-03 native workflow proposal review
+
+- `api/agent_platform/first_party_chat.py`: Restore exact committed workflow proposal metadata without adding execution authority.
+- `api/tests/test_first_party_chat.py`: Test proposal history association and reject mismatched request identifiers.
+- `web/frontend/src/PersonalTemplate.jsx`: Render trusted workflow review instead of forcing manual UUID entry.
+- `web/frontend/src/workspace-controller.js`: Confirm the latest exact proposal through the existing authenticated chat command and request ledger.
+- `web/frontend/src/transcript-store.js`: Validate native proposal identity, frozen scope, timing and digest before presenting review.
+- `web/frontend/src/design-tokens.css`: Style the native responsive workflow review using semantic appearance tokens.
+- `web/frontend/tests/native-routing.spec.js`: Assert exact confirmation command, original chat binding and no automatic dispatch.
+- `web/frontend/src/WorkflowReview.jsx`: Show schedule, frozen phase plan, expiry and explicit graphical confirmation or local dismissal.
+
+Finite and bounded recurring review only. Existing backend confirmation and scheduling authority are unchanged. Dismissal is local, not cancellation. Event subscriptions, live scheduler and original-chat delivery still require qualification.
+
 ## 2026-12-12 — FE-01 and FE-02 native startup and draft recovery increment
 
 - `web/frontend/src/runtime.jsx`: Persist only editable native text against the verified account and conversation.

@@ -1008,3 +1008,5 @@ Existing paths: `web/main.py`, `web/frontend/src/runtime.jsx`, `web/frontend/src
 - [`api/agent_platform/surfaces/README.md`](../../api/agent_platform/surfaces/README.md) — Surface directory guide and dependency boundary.
 
 - [`web/frontend/src/draft-storage.js`](../../web/frontend/src/draft-storage.js) — Tab-local account-scoped unsent text recovery; no attachment or permission persistence.
+
+- [`web/frontend/src/WorkflowReview.jsx`](../../web/frontend/src/WorkflowReview.jsx) — Native exact workflow proposal review and confirmation control.
