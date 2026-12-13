@@ -3322,3 +3322,16 @@ Source-grounded discovery only, not native interactive GenUI or signed APK accep
 - `api/agent_platform/hatchet_cron.py`: connect exact finite workflow action authorization and live schema/account checks without expanding foreground routine approval.
 - `api/agent_platform/hatchet_library_events.py`: connect exact finite workflow action authorization and live schema/account checks without expanding foreground routine approval.
 - `api/tests/test_workflow_capability_bindings.py`: connect exact finite workflow action authorization and live schema/account checks without expanding foreground routine approval.
+
+
+## 2026-12-13 — Generic external caller API and native checkpoint boundary
+
+- `api/main.py`: add provider-neutral external API delegation, exact request fencing, or native checkpoint separation from the legacy app bridge.
+- `api/agent_platform/harness.py`: add provider-neutral external API delegation, exact request fencing, or native checkpoint separation from the legacy app bridge.
+- `api/agent_platform/tool_outcomes.py`: add provider-neutral external API delegation, exact request fencing, or native checkpoint separation from the legacy app bridge.
+- `api/agent_platform/execution_contract.py`: add provider-neutral external API delegation, exact request fencing, or native checkpoint separation from the legacy app bridge.
+- `api/agent_platform/first_party_chat.py`: add provider-neutral external API delegation, exact request fencing, or native checkpoint separation from the legacy app bridge.
+- `api/agent_platform/native_workflows.py`: add provider-neutral external API delegation, exact request fencing, or native checkpoint separation from the legacy app bridge.
+- `api/agent_platform/personal_bridge.py`: add provider-neutral external API delegation, exact request fencing, or native checkpoint separation from the legacy app bridge.
+- `api/agent_platform/external_callers.py`: add provider-neutral external API delegation, exact request fencing, or native checkpoint separation from the legacy app bridge.
+- `api/tests/test_external_callers.py`: add provider-neutral external API delegation, exact request fencing, or native checkpoint separation from the legacy app bridge.

@@ -1225,7 +1225,7 @@ async def execute_phase(goal_id,app_state):
     from .runtime import model_client,summarize_agent_result
     from .runtime import build_agent
     from .execution_contract import exact_turn_state, graph_superstep_limit, execute_once, read_current_turn
-    from .personal_bridge import personal_thread
+    from .execution_contract import personal_thread
     async with _conversation_db() as db:
         key="dz-native-workflow:"+str(goal_id)
         if not await db.fetchval("SELECT pg_try_advisory_lock(hashtextextended($1,0))",key):

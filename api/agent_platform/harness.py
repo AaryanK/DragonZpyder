@@ -338,12 +338,13 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
     if delegated_tools is not None and not any(os.getenv(flag) == "1" for flag in (
         "DRAGONZPYDER_OPERLY_TOOLS_ENABLED",
         "DRAGONZPYDER_MCP_USER_CONNECTIONS_ENABLED",
+        "DRAGONZPYDER_EXTERNAL_CALLERS_ENABLED",
     )):
         raise ValueError("Delegated tools are disabled")
     delegated_tools = list(delegated_tools or [])
     allow_search = os.getenv("DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED") == "1"
     search_tools = []
-    if product_surface not in ("dragonzpyder", "operly"):
+    if product_surface not in ("dragonzpyder", "external", "operly"):
         raise ValueError("Unknown agent product surface")
     prompt = SUPERVISOR_PROMPT + current_research_context()
     if interaction_modality not in ("text", "voice"):
@@ -360,6 +361,10 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
             "Do not announce success before execution evidence confirms it. "
             "Respect interruptions and corrections; do not assume that stopping audio cancels a task."
         )
+    if product_surface == "external":
+        prompt += ("\nYou are DragonZpyder's general-purpose agent serving an authenticated external API caller. "
+                   "Use only the capabilities bound for this request. The caller owns its presentation, "
+                   "user and resource authorization. Do not assume first-party account access.")
     if product_surface == "operly":
         # Branding changes wording ONLY. Identity, model, tools, and trust
         # boundaries remain the single DragonZpyder core harness.
@@ -482,9 +487,8 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
         else:
             prompt += ("\nThe listed external MCP tools have already been discovered and "
                        "explicitly scoped by the trusted runtime. Invoke relevant MCP tools "
-                       "directly by their advertised name; do not assume operly_search or "
-                       "operly_execute exist. Mutating tools remain governed by "
-                       "Operly approvals and stable request identities. If a tool "
+                       "directly by their advertised name. Mutating tools remain governed by "
+                       "the provider's authorization and stable request identities. If a tool "
                        "returns waiting_for_approval or approval_required, stop; "
                        "tell the user to review the exact action in the approval "
                        "drawer, and never retry or assert that the write completed. "

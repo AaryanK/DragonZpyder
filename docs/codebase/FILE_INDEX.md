@@ -1025,3 +1025,6 @@ Existing paths: `web/main.py`, `web/frontend/src/runtime.jsx`, `web/frontend/src
 
 - [`api/tests/test_workflow_capability_bindings.py`](../../api/tests/test_workflow_capability_bindings.py) — Provider-neutral execution and durable plan acceptance tests.
 - [`docs/workflow-capability-resolution.md`](../../docs/workflow-capability-resolution.md) — Incremental capability migration and remaining qualification.
+
+- [`api/agent_platform/external_callers.py`](../../api/agent_platform/external_callers.py) — Authenticated external MCP tool injection and request fencing.
+- [`api/tests/test_external_callers.py`](../../api/tests/test_external_callers.py) — External caller configuration and isolation tests.

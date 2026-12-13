@@ -522,7 +522,7 @@ async def messages(conversation_id: UUID, request: Request):
     runtime = getattr(request.app.state, "agent_runtime", None)
     if runtime is None or runtime._checkpointer is None:
         raise HTTPException(503, "Agent checkpoints unavailable")
-    from .personal_bridge import personal_thread
+    from .execution_contract import personal_thread
     from .runtime import build_agent
     from .runtime import model_client
     agent = build_agent(model_client(), runtime._checkpointer)
@@ -1798,7 +1798,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     if runtime is None or runtime._checkpointer is None:
         raise HTTPException(503, "Agent checkpoints unavailable")
 
-    from .personal_bridge import personal_thread
+    from .execution_contract import personal_thread
     from .execution_contract import execution_receipt_report
     from .runtime import model_client
     from .runtime import build_agent

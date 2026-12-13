@@ -34,3 +34,21 @@ Finite plans now persist a recognized surface and exact appearance scope. Worker
 ## Third increment
 
 Finite deterministic chains can name dynamically discovered modern MCP actions through the existing managed broker, with literal selected account and schema/policy/description/account hashes. Chat proposals require exact one-time workflow confirmation; the worker reauthorizes and rediscovers each action. No raw credentials, interactive action rounds, retry after uncertain effects, or arbitrary callback endpoints. The read-only long-lived grant cannot authorize these actions. Tests and live qualification remain required.
+
+## Generic external API
+
+POST /v2/agents/{caller_id}/run accepts request_id, tenant_id, subject_id,
+conversation_id, prompt, delegated_token and tool_names. A registered service
+authenticates with its dedicated bearer. Configure DRAGONZPYDER_EXTERNAL_CALLERS_JSON
+as a list of caller_id, endpoint (exact public HTTPS MCP path), max_daily_runs
+and set DZ_EXTERNAL_CALLER_<ID>_TOKEN to an independent strong secret. Enable
+DRAGONZPYDER_EXTERNAL_CALLERS_ENABLED only after the isolated SDK boundary,
+database schema and live caller acceptance have been qualified. The server
+never accepts request-supplied endpoint URLs. Request IDs are one-shot and
+scoped to the caller. Each request has an isolated checkpoint; callers own
+conversation history. The provider must enforce tenant/subject tool authority
+using the delegated token. This API is foreground-only; user-authorized
+connected MCP accounts can use the existing finite Personal workflow API.
+Service-only renewable durable grants require a separate extension. Native
+checkpoint identity no longer imports the legacy app-specific bridge. Legacy
+routes remain for migration; this is not a claim that they have been removed.

@@ -66,12 +66,7 @@ def _authorized(
 from .execution_contract import execution_receipt_report, inference_failure_code, execute_once, read_current_turn
 
 
-def personal_thread(user_id: str, conversation_id: str) -> str:
-    # Never use the untrusted conversation ID on its own as a checkpoint key.
-    # This prevents different users from landing in the same persisted thread.
-    return hashlib.sha256(
-        ("operly-personal-v1\x00" + user_id + "\x00" + conversation_id).encode()
-    ).hexdigest()
+from .execution_contract import personal_thread  # Compatibility export.
 
 
 SCHEDULED_READ_TOOLS = frozenset({

@@ -7,6 +7,7 @@ Never replay uncertain actions or infer objective success from a checkpoint.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 from dataclasses import dataclass
 import os
 import re
@@ -34,6 +35,15 @@ _STRESS_FLAGS = (
 class ExecutionLimits:
     graph_supersteps: int
     deadline_seconds: int
+
+
+def personal_thread(user_id: str, conversation_id: str) -> str:
+    """Stable native checkpoint partition; preserve historical stored keys."""
+    # This historical namespace literal is a storage format, not an
+    # application dependency. Changing it would orphan existing chats.
+    return hashlib.sha256(
+        ("operly-personal-v1\x00" + user_id + "\x00" + conversation_id).encode()
+    ).hexdigest()
 
 
 def graph_superstep_limit(*, default=GRAPH_SUPERSTEPS) -> int:
