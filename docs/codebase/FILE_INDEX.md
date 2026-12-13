@@ -1017,7 +1017,8 @@ Existing paths: `web/main.py`, `web/frontend/src/runtime.jsx`, `web/frontend/src
 
 - [`web/frontend/src/workspace-layout.js`](../../web/frontend/src/workspace-layout.js) — Bounded layout and source verification helpers.
 - [`web/frontend/src/component-contracts.js`](../../web/frontend/src/component-contracts.js) — Versioned catalog for existing GenUI types and safe placement policy; checked against server surface and renderers.
-- [`web/frontend/src/spatial-mesh.js`](../../web/frontend/src/spatial-mesh.js) — Bounded binary STL inspection and deterministic display-camera actions.
+- [`web/frontend/src/spatial-mesh.js`](../../web/frontend/src/spatial-mesh.js) — Validated STL and 3DXML tessellations, assembly transforms and deterministic camera/gesture actions.
+- [`web/frontend/src/cad-worker.js`](../../web/frontend/src/cad-worker.js) — Single-job, local Open CASCADE STEP tessellation worker with bounded output.
 - [`web/frontend/src/SpatialArtifactPreview.jsx`](../../web/frontend/src/SpatialArtifactPreview.jsx) — Local Three.js mesh preview, metadata fallback and accessible display controls.
 - [`web/frontend/src/WorkspaceDesk.jsx`](../../web/frontend/src/WorkspaceDesk.jsx) — Research desk presentation controller and trusted panels.
 
@@ -1052,7 +1053,8 @@ Existing paths: `web/main.py`, `web/frontend/src/runtime.jsx`, `web/frontend/src
 - [`api/agent_platform/workspace_results.py`](../../api/agent_platform/workspace_results.py) — Workspace result validation, fixed error categories and bounded native card projection.
 - [`web/frontend/src/WorkspaceResultCards.jsx`](../../web/frontend/src/WorkspaceResultCards.jsx) — Native receipt-derived Gmail, Calendar and document presentation.
 
-- [`web/frontend/scripts/test-workspace-runtime.mjs`](../../web/frontend/scripts/test-workspace-runtime.mjs) — Pure recursive layout and docking contract tests.
+- [`web/frontend/scripts/test-workspace-runtime.mjs`](../../web/frontend/scripts/test-workspace-runtime.mjs) — Recursive layout, shared state, local gestures and spatial kernel tests.
+- [`web/frontend/scripts/cad-test-cube.stp`](../../web/frontend/scripts/cad-test-cube.stp) — Test-only upstream OCCT STEP cube fixture.
 - [`api/agent_platform/office_package_editor.py`](../../api/agent_platform/office_package_editor.py) — Bounded package-preserving Office field editor.
 
 ## Universal artifact and media interoperability

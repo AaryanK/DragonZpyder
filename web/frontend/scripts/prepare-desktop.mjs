@@ -126,3 +126,13 @@ if(model.length!==7819105||createHash("sha256").update(model).digest("hex")!==ha
 writeFileSync(resolve(visionDir,"hand_landmarker.task"),model);
 writeFileSync(resolve(visionDir,"NOTICE.txt"),"MediaPipe Tasks Vision 0.10.21 (Google LLC, Apache-2.0). Source: https://github.com/google-ai-edge/mediapipe/tree/v0.10.21\nModel: "+handModelURL+"\nModel SHA-256: "+handModelHash+"\nLicense: https://www.apache.org/licenses/LICENSE-2.0\n");
 console.log("Generated local DZ vector and raster sizes; verified pinned Operly and hand model assets.");
+
+// A versioned, same-origin worker invokes the unmodified OCCT runtime. Keep
+// license texts alongside the replaceable runtime and preserve upstream source
+// references. Production redistribution requires the full LGPL review.
+const cadDir=resolve(dist,"assets/cad-occt-0.0.23");
+mkdirSync(cadDir,{recursive:true});
+const cadSource=resolve(import.meta.dirname,"../node_modules/occt-import-js/dist");
+for(const name of ["occt-import-js.js","occt-import-js.wasm","license.occt-import-js.txt","license.occt.txt"])copyFileSync(resolve(cadSource,name),resolve(cadDir,name));
+copyFileSync(resolve(import.meta.dirname,"../src/cad-worker.js"),resolve(cadDir,"dz-cad-worker-v1.js"));
+writeFileSync(resolve(cadDir,"NOTICE.txt"),"Unmodified occt-import-js 0.0.23; LGPL-2.1 and OCCT license in this directory. Corresponding upstream source and build instructions: https://github.com/kovacsv/occt-import-js/tree/0.0.23\nOpen CASCADE source: https://github.com/Open-Cascade-SAS/OCCT\n");

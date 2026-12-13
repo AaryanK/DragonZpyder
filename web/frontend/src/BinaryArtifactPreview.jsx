@@ -9,7 +9,7 @@ const nodes=(root,local)=>Array.from(root.getElementsByTagNameNS("*",local));
 const node=(root,local)=>root.getElementsByTagNameNS("*",local)[0];
 const relId=(el)=>Array.from(el.attributes).find(a=>a.localName==="id"&&a.namespaceURI?.includes("/relationships"))?.value;
 
-function zipDirectory(bytes){
+export function zipDirectory(bytes){
   const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
   const u16=p=>view.getUint16(p,true),u32=p=>view.getUint32(p,true);
   let end=-1;

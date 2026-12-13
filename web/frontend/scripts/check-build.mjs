@@ -111,3 +111,6 @@ for(const id of curated){const stem=id.slice(7);assert.ok(assets.some(name=>name
 
 const vision=resolve(dist,"assets/vision-0.10.21-fbc2a300");
 for(const name of ["vision_wasm_internal.js","vision_wasm_internal.wasm","vision_wasm_nosimd_internal.js","vision_wasm_nosimd_internal.wasm","hand_landmarker.task","NOTICE.txt"])assert.ok(readFileSync(resolve(vision,name)).length>0,"Missing local hand tracking asset: "+name);
+
+const cad=resolve(dist,"assets/cad-occt-0.0.23");
+for(const name of ["occt-import-js.js","occt-import-js.wasm","license.occt-import-js.txt","license.occt.txt","dz-cad-worker-v1.js","NOTICE.txt"])assert.ok(readFileSync(resolve(cad,name)).length>0,"Missing local CAD asset: "+name);

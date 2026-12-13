@@ -20,6 +20,7 @@
     "katex": "0.19.1",
     "livekit-client": "2.22.4",
     "marked": "^15.0.12",
+    "occt-import-js": "0.0.23",
     "pdfjs-dist": "6.5.438",
     "react": "19.2.0",
     "react-dom": "19.2.0",

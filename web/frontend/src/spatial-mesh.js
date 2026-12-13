@@ -137,3 +137,162 @@ export function handGestureStep(previous,landmarks,mode="rotate"){
  const direction=Math.abs(dx)>Math.abs(dy)?(dx>0?"right":"left"):(dy<0?"up":"down");
  return {anchor:center,action:mode+"_"+direction};
 }
+
+
+// Canonical tessellation representation used by STEP and 3DXML preview.
+// Retain assembly paths and ranges while reusing the existing validated viewer.
+export function packPreviewMeshes(meshes){
+ if(!Array.isArray(meshes)||!meshes.length||meshes.length>256)throw Error("Unsupported mesh assembly");
+ let count=0,vertices=0;
+ const parts=meshes.map((mesh,i)=>{
+  const {positions,indices}=mesh;
+  if(!(Array.isArray(positions)||positions instanceof Float64Array)||!(Array.isArray(indices)||indices instanceof Uint32Array)||!positions.length||!indices.length||positions.length%3||indices.length%3)throw Error("Invalid tessellation");
+  const start=count,triangles=indices.length/3;
+  count+=triangles;vertices+=positions.length/3;
+  if(count>50000||vertices>250000||!positions.every(v=>Number.isFinite(v)&&Math.abs(v)<=1e12)||!indices.every(v=>Number.isInteger(v)&&v>=0&&v<positions.length/3))throw Error("Mesh exceeds preview bounds");
+  return {name:String(mesh.name||"Part "+(i+1)).slice(0,120),path:String(mesh.path||"").slice(0,500),start,count:triangles};
+ });
+ const bytes=new Uint8Array(84+count*50),view=new DataView(bytes.buffer);
+ view.setUint32(80,count,true);
+ let face=0;
+ for(const mesh of meshes)for(let i=0;i<mesh.indices.length;i+=3){
+  const offset=84+face++*50+12;
+  for(let v=0;v<3;v++)for(let a=0;a<3;a++)view.setFloat32(offset+(v*3+a)*4,mesh.positions[mesh.indices[i+v]*3+a],true);
+ }
+ inspectBinarySTL(bytes);
+ return {bytes,parts};
+}
+const identityMatrix=[1,0,0,0,1,0,0,0,1,0,0,0];
+function safeNumbers(raw,limit){
+ if(typeof raw!=="string"||raw.length>2*1024*1024)throw Error("Invalid representation array");
+ const parts=raw.trim().split(/[\s,;]+/).filter(Boolean);
+ if(parts.length>limit||parts.some(x=>!stlNumber.test(x)||x.length>48))throw Error("Representation exceeds numeric bounds");
+ const numbers=parts.map(Number);
+ if(numbers.some(v=>!Number.isFinite(v)||Math.abs(v)>1e12))throw Error("Invalid representation coordinate");
+ return numbers;
+}
+const child=(el,name)=>Array.from(el.children||[]).find(c=>c.localName===name);
+const descendants=(el,name)=>Array.from(el.getElementsByTagNameNS("*",name));
+const cleanText=(el,name)=>child(el,name)?.textContent?.trim()||"";
+function applyMatrix(m,p){
+ return [m[0]*p[0]+m[3]*p[1]+m[6]*p[2]+m[9],m[1]*p[0]+m[4]*p[1]+m[7]*p[2]+m[10],m[2]*p[0]+m[5]*p[1]+m[8]*p[2]+m[11]];
+}
+function multiplyMatrix(a,b){
+ const t=applyMatrix(a,b.slice(9,12));
+ const cols=[0,3,6].flatMap(i=>[0,1,2].map(j=>a[j]*b[i]+a[3+j]*b[i+1]+a[6+j]*b[i+2]));
+ return [...cols,...t];
+}
+function instanceMatrix(el){
+ const raw=cleanText(el,"RelativeMatrix");
+ if(!raw)return identityMatrix;
+ const m=safeNumbers(raw,12);
+ if(m.length!==12)throw Error("Unsupported 3DXML assembly transform");
+ return m;
+}
+export function parse3DXMLRepresentation(doc){
+ const meshes=[];
+ for(const vb of descendants(doc,"VertexBuffer")){
+  const rep=vb.parentElement;
+  if(!rep||Array.from(rep.children).filter(n=>n.localName==="VertexBuffer").length!==1)throw Error("Ambiguous representation buffer");
+  const positions=safeNumbers(child(vb,"Positions")?.textContent||vb.getAttribute("positions")||"",750000);
+  if(!positions.length||positions.length%3)throw Error("Invalid 3DXML vertex buffer");
+  const faces=child(rep,"Faces");
+  if(!faces)throw Error("Unsupported representation without faces");
+  const indices=[];
+  function add(a,b,c){
+   if(indices.length>=150000)throw Error("3DXML triangle count exceeds preview bounds");
+   if(![a,b,c].every(i=>Number.isInteger(i)&&i>=0&&i<positions.length/3))throw Error("Invalid 3DXML face index");
+   if(a!==b&&a!==c&&b!==c)indices.push(a,b,c);
+  }
+  for(const face of Array.from(faces.children).filter(n=>n.localName==="Face")){
+   let recognized=false;
+   const tri=face.getAttribute("triangles");
+   if(tri){
+    recognized=true;
+    const values=safeNumbers(tri,150000);
+    if(values.length%3)throw Error("Invalid triangle list");
+    for(let i=0;i<values.length;i+=3)add(values[i],values[i+1],values[i+2]);
+   }
+   for(const kind of ["strips","fans"]){
+    const raw=face.getAttribute(kind);
+    if(!raw)continue;
+    recognized=true;
+    for(const group of raw.split(",")){
+     const values=safeNumbers(group,150002);
+     if(values.length<3)throw Error("Invalid face strip or fan");
+     for(let i=2;i<values.length;i++)if(kind==="fans")add(values[0],values[i-1],values[i]);else if(i%2===0)add(values[i-2],values[i-1],values[i]);else add(values[i-1],values[i-2],values[i]);
+    }
+   }
+   if(!recognized)throw Error("Unsupported 3DXML face encoding");
+  }
+  if(!indices.length)throw Error("Empty 3DXML representation");
+  meshes.push({name:rep.getAttribute("name")||rep.getAttribute("id")||"Representation",positions,indices});
+  if(meshes.length>256)throw Error("Too many 3DXML representations");
+ }
+ if(!meshes.length)throw Error("Unsupported binary or exact 3DXML representation");
+ return meshes;
+}
+// Resolve only existing entries in a validated ZIP; never fetch an external URI.
+function local3DXMLReference(zip,raw){
+ let name=String(raw||"").trim();
+ if(/^urn:3dxml:/i.test(name))name=name.slice(name.lastIndexOf(":")+1);
+ if(!name||name.includes(":")||name.includes("\\")||name.startsWith("/")||name.includes("%")||name.split("/").includes(".."))throw Error("External or unsafe 3DXML reference");
+ if(zip.entries.has(name))return name;
+ const matches=[...zip.entries.keys()].filter(k=>k.toLowerCase()===name.toLowerCase()||k.split("/").at(-1).toLowerCase()===name.toLowerCase());
+ if(matches.length!==1)throw Error("Missing or ambiguous 3DXML representation");
+ return matches[0];
+}
+export async function parse3DXMLPackage(zip){
+ const manifestName=local3DXMLReference(zip,"Manifest.xml");
+ const manifest=await zip.xml(manifestName);
+ const rootFile=descendants(manifest,"Root")[0]?.textContent;
+ const doc=await zip.xml(local3DXMLReference(zip,rootFile));
+ const structure=descendants(doc,"ProductStructure")[0];
+ if(!structure)throw Error("3DXML product structure unavailable");
+ const refs=new Map(),reps=new Map(),children=new Map(),attached=new Map(),instanced=new Set();
+ function addMap(map,id,value){
+  if(!id||id.length>160||map.has(id)||map.size>=256)throw Error("Invalid or excessive 3DXML assembly identifiers");
+  map.set(id,value);
+ }
+ for(const el of descendants(structure,"Reference3D"))addMap(refs,el.getAttribute("id"),el.getAttribute("name")||el.getAttribute("id"));
+ for(const el of descendants(structure,"ReferenceRep")){
+  const format=el.getAttribute("format")||"";
+  if(format&&format.toUpperCase()!=="TESSELLATED")throw Error("Unsupported exact 3DXML representation");
+  addMap(reps,el.getAttribute("id"),local3DXMLReference(zip,el.getAttribute("associatedFile")));
+ }
+ function link(map,parent,value){if(!map.has(parent))map.set(parent,[]);const list=map.get(parent);if(list.length>=256)throw Error("Excessive assembly fanout");list.push(value);}
+ for(const el of descendants(structure,"Instance3D")){
+  const parent=cleanText(el,"IsAggregatedBy"),target=cleanText(el,"IsInstanceOf");
+  if(!refs.has(parent)||!refs.has(target))throw Error("Invalid 3DXML instance reference");
+  instanced.add(target);link(children,parent,{target,matrix:instanceMatrix(el),name:el.getAttribute("name")||refs.get(target)});
+ }
+ for(const el of descendants(structure,"InstanceRep")){
+  const parent=cleanText(el,"IsAggregatedBy"),target=cleanText(el,"IsInstanceOf");
+  if(!refs.has(parent)||!reps.has(target))throw Error("Invalid 3DXML representation reference");
+  link(attached,parent,{target,matrix:instanceMatrix(el)});
+ }
+ const roots=[...refs.keys()].filter(id=>!instanced.has(id)),root=structure.getAttribute("root")||(roots.length===1?roots[0]:null);
+ if(!root||!refs.has(root))throw Error("Ambiguous 3DXML root");
+ const cache=new Map(),output=[],seen=new Set(),seenReps=new Set();
+ let visited=0,total=0;
+ async function visit(id,matrix,path,ancestors){
+  if(ancestors.includes(id)||ancestors.length>24||++visited>1024)throw Error("Cyclic or excessive 3DXML assembly");
+  seen.add(id);
+  for(const rep of attached.get(id)||[]){
+   seenReps.add(rep.target);
+   if(!cache.has(rep.target))cache.set(rep.target,parse3DXMLRepresentation(await zip.xml(reps.get(rep.target))));
+   const combined=multiplyMatrix(matrix,rep.matrix);
+   for(const m of cache.get(rep.target)){
+    total+=m.indices.length/3;
+    if(total>50000||output.length>=256)throw Error("Instanced 3DXML geometry exceeds preview bounds");
+    const positions=[];
+    for(let i=0;i<m.positions.length;i+=3)positions.push(...applyMatrix(combined,m.positions.slice(i,i+3)));
+    output.push({...m,path:path.join(" / ").slice(0,500),positions});
+   }
+  }
+  for(const c of children.get(id)||[])await visit(c.target,multiplyMatrix(matrix,c.matrix),[...path,c.name],[...ancestors,id]);
+ }
+ await visit(root,identityMatrix,[refs.get(root)],[]);
+ if(seen.size!==refs.size||seenReps.size!==reps.size)throw Error("Unresolved or disconnected 3DXML components");
+ return packPreviewMeshes(output);
+}

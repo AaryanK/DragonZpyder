@@ -1,5 +1,21 @@
 # Codebase change records
 
+- `web/frontend/scripts/test-workspace-runtime.mjs`: Exercise the installed OCCT kernel with a real upstream STEP cube and test XML representation, assembly placement, bounds and invalid/external reference rejection.
+- `web/frontend/scripts/cad-test-cube.stp`: Unmodified upstream occt-import-js regression cube (source https://github.com/kovacsv/occt-import-js/blob/main/test/testfiles/simple-basic-cube/cube.stp, Git blob 156a1c0e401f148272bc5f1e92f2228576973557); test-only, distributed under upstream terms.
+
+## 2026-12-13 — Local STEP and 3DXML inspection
+
+- `web/frontend/package.json`: Pin the Open CASCADE import library for local STEP tessellation.
+- `web/frontend/package-lock.json`: Lock exact OCCT package bytes with npm integrity metadata.
+- `web/frontend/scripts/prepare-desktop.mjs`: Copy unmodified OCCT WASM and license files, source notice and versioned conversion worker; distribution compliance requires review before release.
+- `web/frontend/src/cad-worker.js`: Bounded one-shot Open CASCADE STEP tessellation with worker cancellation and output validation.
+- `web/frontend/src/spatial-mesh.js`: Validate indexed mesh output, retain part ranges, parse bounded archive-local 3DXML tessellation and nested affine assembly instances. No external resource fetch or exact proprietary geometry claim.
+- `web/frontend/src/BinaryArtifactPreview.jsx`: Reuse the existing bounded ZIP/XML reader for 3DXML, including expansion and integrity checks.
+- `web/frontend/src/SpatialArtifactPreview.jsx`: Connect kernel/3DXML outputs to the existing viewer, camera, local gestures and part isolation; distinguish mesh measurements from exact geometry.
+- `web/frontend/src/NativeFileLibrary.jsx`: Recognize STEP/STP and 3DXML/3DRep in the existing authorized readback path.
+- `web/frontend/scripts/check-build.mjs`: Require OCCT runtime, worker and license assets in the distribution.
+- `api/agent_platform/surfaces/web.py`: Advertise actual bounded source formats, unit semantics and unsupported exact CAD operations.
+
 ## 2026-12-13 — Local camera hand tracking for spatial inspection
 
 - `web/frontend/package.json`: Pin MediaPipe Tasks Vision 0.10.21 for on-device landmark inference.

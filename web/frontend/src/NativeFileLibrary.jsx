@@ -3,7 +3,7 @@ import { UiIcon } from "./UiIcon.jsx";
 import DOMPurify from "dompurify";
 import { marked } from "marked";
 import { BinaryArtifactPreview } from "./BinaryArtifactPreview.jsx";
-import { SpatialArtifactPreview } from "./SpatialArtifactPreview.jsx";
+import { SpatialArtifactPreview,CadArtifactPreview } from "./SpatialArtifactPreview.jsx";
 import {evaluateWorkbook,workbookAddress} from "./workbook-calc.js";
 import { useWorkspaceState,workspaceState,requestJson } from "./runtime.jsx";
 
@@ -142,7 +142,7 @@ function FileTileVisual({file}){
 const mediaTypes={png:"image/png",jpg:"image/jpeg",jpeg:"image/jpeg",webp:"image/webp",gif:"image/gif",mp4:"video/mp4",webm:"video/webm",mp3:"audio/mpeg",wav:"audio/wav",ogg:"audio/ogg"};
 const structuredTypes=new Set(["pdf","docx","xlsx","pptx"]);
 const packageTypes=new Set(["docx","xlsx","pptx"]);
-const binaryTypes=new Set([...structuredTypes,"zip","stl"]);
+const binaryTypes=new Set([...structuredTypes,"zip","stl","step","stp","3dxml","3drep"]);
 const textTypes=new Set(["txt","md","csv","json","py","js","ts","log","yaml","yml","xml","html","css"]);
 export function supportsArtifactEditing(file){
   const ext=extension(file);
@@ -426,7 +426,7 @@ export function ReadOnlyArtifactPreview({file}){
   if(!value)return <p role="status">Reading file…</p>;
   if(value.url)return <MediaPreview url={value.url} file={file}/>;
   if(value.document)return <DocumentSourcePreview document={value.document}/>;
-  if(value.binary)return value.kind==="stl"?<SpatialArtifactPreview bytes={value.binary}/>:<BinaryArtifactPreview bytes={value.binary} kind={value.kind}/>;
+  if(value.binary)return value.kind==="stl"?<SpatialArtifactPreview bytes={value.binary}/>:["step","stp","3dxml","3drep"].includes(value.kind)?<CadArtifactPreview bytes={value.binary} kind={value.kind}/>:<BinaryArtifactPreview bytes={value.binary} kind={value.kind}/>;
   return <TextFilePreview file={file} text={value.text} truncated={value.truncated} html={value.html}/>;
 }
 

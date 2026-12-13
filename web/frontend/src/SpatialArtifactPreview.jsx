@@ -1,5 +1,6 @@
 import React from "react";
-import {inspectSTL,spatialViewAction,meshDisplayTransform,meshSourcePoint,meshPointDistance,meshSection,handGestureStep} from "./spatial-mesh.js";
+import {inspectSTL,spatialViewAction,meshDisplayTransform,meshSourcePoint,meshPointDistance,meshSection,handGestureStep,packPreviewMeshes,parse3DXMLRepresentation,parse3DXMLPackage} from "./spatial-mesh.js";
+import {zipDirectory} from "./BinaryArtifactPreview.jsx";
 
 function HandGestureControls({ready,dispatch}){
  const [enabled,setEnabled]=React.useState(false),[mode,setMode]=React.useState("rotate"),[status,setStatus]=React.useState("Camera off");
@@ -54,15 +55,57 @@ function HandGestureControls({ready,dispatch}){
  <p role="status">{status}</p><small>Hold a pinch to move the camera; release to stop. For zoom, move up or down. Ordinary controls remain available.</small></fieldset>;
 }
 
-export function SpatialArtifactPreview({bytes}){
+export function CadArtifactPreview({bytes,kind}){
+ const [result,setResult]=React.useState(null),[error,setError]=React.useState("");
+ React.useEffect(()=>{
+  let active=true,worker=null,timer=null;
+  setResult(null);setError("");
+  const fail=e=>{if(active)setError(String(e?.message||"CAD preview unavailable").slice(0,300));};
+  if(kind==="step"||kind==="stp"){
+   try{
+    worker=new Worker("/assets/cad-occt-0.0.23/dz-cad-worker-v1.js");
+    timer=window.setTimeout(()=>{worker.terminate();fail(Error("CAD conversion exceeded 30 seconds."));},30000);
+    worker.onerror=()=>{window.clearTimeout(timer);worker.terminate();fail(Error("Local CAD kernel unavailable."));};
+    worker.onmessage=e=>{
+     window.clearTimeout(timer);worker.terminate();
+     if(!active)return;
+     try{if(e.data?.ok!==true)throw Error(e.data?.error||"CAD conversion failed");setResult({...packPreviewMeshes(e.data.meshes),source:{label:"STEP · Open CASCADE tessellation",units:"mm",parts:null}});}catch(err){fail(err);}
+    };
+    const copy=bytes.slice();worker.postMessage({bytes:copy},[copy.buffer]);
+   }catch(e){fail(e);}
+  }else{
+   (async()=>{
+    try{
+     let model;
+     if(bytes[0]===0x50&&bytes[1]===0x4b)model=await parse3DXMLPackage(zipDirectory(bytes));
+     else{
+      if(bytes.length>2*1024*1024)throw Error("XML representation exceeds preview limit");
+      const xml=new TextDecoder("utf-8",{fatal:true}).decode(bytes);
+      if(/<!DOCTYPE|<!ENTITY/i.test(xml))throw Error("External document definitions are not allowed");
+      const doc=new DOMParser().parseFromString(xml,"application/xml");
+      if(doc.querySelector("parsererror")||doc.getElementsByTagNameNS("*","ProductStructure").length)throw Error("Standalone representation required; assembly must be in its 3DXML archive");
+      model=packPreviewMeshes(parse3DXMLRepresentation(doc));
+     }
+     if(active)setResult({...model,source:{label:"3DXML · source tessellation",units:"unspecified"}});
+    }catch(e){fail(e);}
+   })();
+  }
+  return()=>{active=false;if(timer!==null)window.clearTimeout(timer);worker?.terminate();};
+ },[bytes,kind]);
+ if(error)return <p role="alert">{error} Original CAD file retained; exact or unsupported geometry requires an appropriate CAD application.</p>;
+ if(!result)return <p role="status">Preparing local CAD geometry…</p>;
+ return <SpatialArtifactPreview bytes={result.bytes} source={result.source} parts={result.parts}/>;
+}
+
+export function SpatialArtifactPreview({bytes,source=null,parts=null}){
  const canvas=React.useRef(null),action=React.useRef(null),instructions=React.useId();
  const [status,setStatus]=React.useState("Preparing mesh preview…"),[ready,setReady]=React.useState(false),[wire,setWire]=React.useState(false);
- const [section,setSection]=React.useState({enabled:false,axis:"Z",fraction:.5}),[measuring,setMeasuring]=React.useState(false),[points,setPoints]=React.useState([]);
+ const [section,setSection]=React.useState({enabled:false,axis:"Z",fraction:.5}),[measuring,setMeasuring]=React.useState(false),[points,setPoints]=React.useState([]),[isolated,setIsolated]=React.useState("");
  const result=React.useMemo(()=>{try{return {meta:inspectSTL(bytes)};}catch(e){return {error:e.message};}},[bytes]);
  React.useEffect(()=>{
   if(!result.meta)return;
   let active=true,dispose=()=>{};
-  setReady(false);setWire(false);setSection({enabled:false,axis:"Z",fraction:.5});setMeasuring(false);setPoints([]);setStatus("Preparing mesh preview…");
+  setReady(false);setWire(false);setSection({enabled:false,axis:"Z",fraction:.5});setMeasuring(false);setPoints([]);setIsolated("");setStatus("Preparing mesh preview…");
   (async()=>{
    let renderer,geometry,material,controls,observer,pick,markerGeometry,markerMaterial,lineGeometry,lineMaterial;
    const el=canvas.current;
@@ -111,6 +154,11 @@ export function SpatialArtifactPreview({bytes}){
     el.addEventListener("click",pick);
     action.current=(kind,payload)=>{
       if(!active)return;
+      if(kind==="isolate"){
+        const part=payload===""?null:parts?.[Number(payload)];
+        if(payload!==""&&!part)return;
+        geometry.setDrawRange(part?part.start*3:0,part?part.count*3:result.meta.triangles*3);setIsolated(payload);clearPoints();render();return;
+      }
       if(kind==="section"){
         const plane=payload?.enabled?meshSection(result.meta,payload.axis,payload.fraction):null;
         if(payload?.enabled&&!plane)return;
@@ -132,7 +180,7 @@ export function SpatialArtifactPreview({bytes}){
    }catch(e){dispose();if(active){setReady(false);setStatus("Interactive graphics unavailable; mesh metadata remains available.");}}
   })();
   return()=>{active=false;dispose();};
- },[bytes,result]);
+ },[bytes,result,parts]);
  if(result.error)return <p role="alert">{result.error} Original file retained. Download it for another compatible viewer.</p>;
  const meta=result.meta,fmt=v=>new Intl.NumberFormat(undefined,{maximumSignificantDigits:7}).format(v),plane=meshSection(meta,section.axis,section.fraction);
  const distance=points.length===2?meshPointDistance(points[0],points[1]):null;
@@ -143,14 +191,15 @@ export function SpatialArtifactPreview({bytes}){
   if(kind){e.preventDefault();action.current?.(kind);}
  };
  return <section aria-label="Spatial mesh inspector" style={{display:"grid",gap:12,minWidth:0}}>
- <p>{meta.format==="binary"?"Binary":"ASCII"} STL · {meta.triangles.toLocaleString()} triangles · source units unspecified. Visualization mesh only; not authoritative CAD geometry.</p>
+ <p>{source?.label||((meta.format==="binary"?"Binary":"ASCII")+" STL")} · {meta.triangles.toLocaleString()} triangles · {source?.units==="mm"?"kernel output in millimetres":"source units unspecified"}. Visualization mesh only; not authoritative CAD geometry.</p>
+ {parts?.length>0&&<label>Assembly component <select disabled={!ready} value={isolated} onChange={e=>action.current?.("isolate",e.target.value)}><option value="">Show all components</option>{parts.map((part,i)=><option key={i} value={String(i)}>{part.path?part.path+" / ":""}{part.name} ({part.count} triangles)</option>)}</select></label>}
  <canvas ref={canvas} tabIndex={ready?0:-1} onKeyDown={keyboard} aria-label="Interactive three-dimensional mesh" aria-describedby={instructions} aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown Shift+ArrowLeft Shift+ArrowRight Shift+ArrowUp Shift+ArrowDown + - Home" style={{width:"100%",height:"clamp(220px,44vh,480px)",display:"block",background:"#192532",borderRadius:8,touchAction:"none"}}/>
  <p role="status">{status}</p>
  <div className="dz-center-row-actions">{[["rotate_left","Rotate left"],["rotate_right","Rotate right"],["rotate_up","Rotate up"],["rotate_down","Rotate down"],["zoom_in","Zoom in"],["zoom_out","Zoom out"],["pan_left","Pan left"],["pan_right","Pan right"],["pan_up","Pan up"],["pan_down","Pan down"],["reset","Reset view"]].map(([id,label])=><button type="button" key={id} disabled={!ready} onClick={()=>action.current?.(id)}>{label}</button>)}<button type="button" aria-pressed={wire} disabled={!ready} onClick={()=>action.current?.("wireframe")}>Wireframe</button></div>
  <p id={instructions}>Drag to orbit, scroll or pinch to zoom, and right-drag or use two-finger gestures to pan. With the canvas focused, use arrow keys to rotate, Shift plus arrows to pan, plus/minus to zoom, or Home to reset. All camera actions also have buttons.</p>
  <HandGestureControls ready={ready} dispatch={kind=>action.current?.(kind)}/>
- <fieldset disabled={!ready}><legend>Visual section</legend><label><input type="checkbox" checked={section.enabled} onChange={e=>action.current?.("section",{...section,enabled:e.target.checked})}/> Enable clipping plane</label><label>Section axis <select value={section.axis} onChange={e=>action.current?.("section",{...section,axis:e.target.value})}>{["X","Y","Z"].map(a=><option key={a}>{a}</option>)}</select></label><label>Section position <input aria-label="Section position" type="range" min={0} max={100} value={Math.round(section.fraction*100)} onChange={e=>action.current?.("section",{...section,fraction:Number(e.target.value)/100})}/></label><small>Keep points with {section.axis} coordinate at or above {fmt(plane.source)} source units. This clips the display; it does not cut or modify the source geometry.</small></fieldset>
- <fieldset disabled={!ready}><legend>Surface distance</legend><button type="button" aria-pressed={measuring} onClick={()=>action.current?.("measure")}>{measuring?"Finish selecting points":"Select two surface points"}</button><button type="button" disabled={!points.length} onClick={()=>action.current?.("clear_measure")}>Clear points</button><p>{measuring?"Click or tap the visible mesh to select points. Camera buttons remain available.":"Point selection is optional; source bounds are always available below."}</p>{points.map((p,i)=><div key={i}>Point {i+1}: {p.map(fmt).join(", ")}</div>)}{distance!==null&&<p>Mesh distance: <output aria-label="Approximate mesh distance">{fmt(distance)}</output> source units. Approximate tessellated-surface measurement.</p>}</fieldset>
+ <fieldset disabled={!ready}><legend>Visual section</legend><label><input type="checkbox" checked={section.enabled} onChange={e=>action.current?.("section",{...section,enabled:e.target.checked})}/> Enable clipping plane</label><label>Section axis <select value={section.axis} onChange={e=>action.current?.("section",{...section,axis:e.target.value})}>{["X","Y","Z"].map(a=><option key={a}>{a}</option>)}</select></label><label>Section position <input aria-label="Section position" type="range" min={0} max={100} value={Math.round(section.fraction*100)} onChange={e=>action.current?.("section",{...section,fraction:Number(e.target.value)/100})}/></label><small>Keep points with {section.axis} coordinate at or above {fmt(plane.source)} {source?.units==="mm"?"mm":"source units"}. This clips the display; it does not cut or modify the source geometry.</small></fieldset>
+ <fieldset disabled={!ready}><legend>Surface distance</legend><button type="button" aria-pressed={measuring} onClick={()=>action.current?.("measure")}>{measuring?"Finish selecting points":"Select two surface points"}</button><button type="button" disabled={!points.length} onClick={()=>action.current?.("clear_measure")}>Clear points</button><p>{measuring?"Click or tap the visible mesh to select points. Camera buttons remain available.":"Point selection is optional; source bounds are always available below."}</p>{points.map((p,i)=><div key={i}>Point {i+1}: {p.map(fmt).join(", ")}</div>)}{distance!==null&&<p>Mesh distance: <output aria-label="Approximate mesh distance">{fmt(distance)}</output> {source?.units==="mm"?"mm":"source units"}. Approximate tessellated-surface measurement.</p>}</fieldset>
  <table aria-label="Source mesh bounding box"><thead><tr><th scope="col">Axis</th><th scope="col">Minimum</th><th scope="col">Maximum</th><th scope="col">Extent</th></tr></thead><tbody>{["X","Y","Z"].map((axis,i)=><tr key={axis}><th scope="row">{axis}</th><td>{fmt(meta.min[i])}</td><td>{fmt(meta.max[i])}</td><td>{fmt(meta.dimensions[i])}</td></tr>)}</tbody></table>
- <small>Bounds are derived from the encoded vertices in their original coordinates. No unit conversion, assembly inference or exact CAD measurement is claimed. Rendering does not modify the source file.</small></section>;
+ <small>Bounds cover the complete tessellation in its authored or kernel-output coordinates, even when a part is isolated. No exact CAD measurement or parametric editing is claimed. Rendering does not modify the source file.</small></section>;
 }

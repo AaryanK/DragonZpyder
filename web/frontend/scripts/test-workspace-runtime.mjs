@@ -3,7 +3,7 @@ import {WIDGET_CONTRACTS,widgetContract,canDockWidget} from "../src/component-co
 import {readFileSync,existsSync} from "node:fs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import {inspectBinarySTL,inspectASCIISTL,inspectSTL,spatialViewAction,meshDisplayTransform,meshSourcePoint,meshPointDistance,meshSection,handGestureStep} from "../src/spatial-mesh.js";
+import {inspectBinarySTL,inspectASCIISTL,inspectSTL,spatialViewAction,meshDisplayTransform,meshSourcePoint,meshPointDistance,meshSection,handGestureStep,packPreviewMeshes,parse3DXMLRepresentation,parse3DXMLPackage} from "../src/spatial-mesh.js";
 import {sameDeskLayout,deskSplitters,resizeDeskPair,layoutBindings,appendRecordedApplication,removeRecordedPanel,exportDeskConfiguration,importDeskConfiguration,datasetMatrix,aggregateDatasetComparison,datasetHistoryChange,datasetHistoryMove,focusDeskGrid,normalizeProposalLayout,buildDatasetArguments,deriveNumericDataset,projectRecordedDataset,validDeskLayout,deskGrid,dockDesk,editDesk,moveDesk,DEFAULT_DESK,reconcileInitialDraftRevision,mergeDatasetDraft,layoutRespectsLocks,toggleDeskPanelLock} from "../src/workspace-layout.js";
 test("recursive layouts, tabs, docking and legacy compatibility",()=>{
  const tree={panels:DEFAULT_DESK.panels,tree:{type:"split",axis:"horizontal",children:[{type:"split",axis:"vertical",children:[{type:"panel",id:"work"},{type:"panel",id:"sources"}]},{type:"panel",id:"chat"}]}};
@@ -283,4 +283,32 @@ test("hand gesture clutch is deterministic, bounded and resets on release or mis
  const release=hand.map(p=>({...p}));release[4].x=.2;
  assert.deepEqual(handGestureStep(start.anchor,release),{anchor:null,action:null});
  assert.deepEqual(handGestureStep(start.anchor,[]),{anchor:null,action:null});
+});
+
+
+test("Open CASCADE imports real STEP boundary representation into checked preview tessellation",async()=>{
+ const factory=(await import("occt-import-js")).default;
+ const occt=await factory();
+ const source=new Uint8Array(readFileSync(new URL("./cad-test-cube.stp",import.meta.url)));
+ const result=occt.ReadStepFile(source,{linearUnit:"millimeter",linearDeflectionType:"bounding_box_ratio",linearDeflection:.001,angularDeflection:.5});
+ assert.equal(result.success,true);assert.ok(result.meshes.length);
+ const preview=packPreviewMeshes(result.meshes.map(m=>({name:m.name,positions:m.attributes.position.array,indices:m.index.array})));
+ const meta=inspectBinarySTL(preview.bytes);
+ assert.ok(meta.triangles>=12);assert.ok(meta.dimensions.every(d=>d>0));assert.equal(preview.parts.reduce((n,p)=>n+p.count,0),meta.triangles);
+});
+test("3DXML tessellated assembly composes local instance transforms and rejects external resources",async()=>{
+ const {JSDOM}=await import("jsdom");
+ const dom=new JSDOM("");const parse=s=>new dom.window.DOMParser().parseFromString(s,"application/xml");
+ const rep='<XMLRepresentation xmlns="http://www.3ds.com/xsd/3DXML"><Rep name="Tri"><Faces><Face triangles="0 1 2"/></Faces><VertexBuffer><Positions>0 0 0, 2 0 0, 0 3 0</Positions></VertexBuffer></Rep></XMLRepresentation>';
+ const standalone=packPreviewMeshes(parse3DXMLRepresentation(parse(rep)));
+ assert.deepEqual(inspectBinarySTL(standalone.bytes).dimensions,[2,3,0]);
+ const doc='<Model_3dxml><ProductStructure root="1"><Reference3D id="1" name="Root"/><Reference3D id="2" name="Part"/><ReferenceRep id="3" format="TESSELLATED" associatedFile="urn:3DXML:part.3DRep"/><Instance3D name="Placed"><IsAggregatedBy>1</IsAggregatedBy><IsInstanceOf>2</IsInstanceOf><RelativeMatrix>1 0 0 0 1 0 0 0 1 10 20 30</RelativeMatrix></Instance3D><InstanceRep><IsAggregatedBy>2</IsAggregatedBy><IsInstanceOf>3</IsInstanceOf></InstanceRep></ProductStructure></Model_3dxml>';
+ const entries=new Map([["Manifest.xml","<Manifest><Root>Product.3dxml</Root></Manifest>"],["Product.3dxml",doc],["part.3DRep",rep]]);
+ const zip={entries,xml:async name=>parse(entries.get(name))};
+ const packed=await parse3DXMLPackage(zip);
+ assert.deepEqual(inspectBinarySTL(packed.bytes).min,[10,20,30]);assert.equal(packed.parts[0].path,"Root / Placed");
+ entries.set("Product.3dxml",doc.replace("urn:3DXML:part.3DRep","https://invalid.test/part.3DRep"));
+ await assert.rejects(()=>parse3DXMLPackage(zip),/External or unsafe/);
+ assert.throws(()=>parse3DXMLRepresentation(parse(rep.replace('triangles="0 1 2"','triangles="0 1 99"'))),/Invalid 3DXML face index/);
+ dom.window.close();
 });
