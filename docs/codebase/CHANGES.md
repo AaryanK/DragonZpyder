@@ -1,4 +1,14 @@
 # Codebase change records
+- `web/frontend/tests/native-routing.spec.js`: Update mobile homepage browser test for current capability grid, production availability and no horizontal overflow; replace obsolete chip-group assertions. Browser CI pending.
+
+## 2026-12-13 — Public product positioning refresh
+
+- `web/frontend/src/HomeTemplate.jsx`: Replace outdated AI Mesh, Project IC and early-access marketing with the deployed Personal workspace, multimodal inputs, artifacts, MCP/native app integrations, isolated code, adaptive UI and supported durable workflows. Preserve account-aware sign-in, canonical routes, runtime indicators, responsive layout and Operly's separate ownership. No authorization or runtime changes.
+- `web/frontend/index.html`: Align page title, search description and social metadata with current product positioning.
+- `web/frontend/scripts/check-build.mjs`: Assert production availability copy, capability/workflow navigation and absence of retired marketing terminology in prerendered homepage output.
+- `README.md`, `web/README.md`, `web/frontend/README.md`: Align public and contributor-facing product descriptions; retain engineering constraints and distinguish production availability from independently verified feature readiness.
+- Verification: source transformation and readback; build, CI, live deployment and feature-level acceptance not established by this change.
+
 
 ## 2026-12-13 — Typed application browser and responsive regression
 
@@ -3735,3 +3745,15 @@ Qualification gaps: production Drive/People/Calendar/Docs/Sheets/Slides/Gmail ca
 - `web/frontend/tests/native-routing.spec.js`: Exercise conversation isolation, saved worksheet restoration and workbook revisions.
 
 - Reconcile the 63-commit upstream Workspace provider release without replacing its authorization, exact continuation, native receipt or isolated transport changes. Exact-head CI and live acceptance still required.
+
+
+## 2026-12-13 — Workspace live acceptance regression containment
+
+- `api/agent_platform/mcp_host.py`: Restore the previous SDK transport for ordinary Google operations; reserve experimental stateless requests for the separately gated interactive approval service, without automatic call replay or optional discovery as a prerequisite.
+- `api/agent_platform/mcp_network_boundary.py`: Log only operation type and fixed error category when signed runner calls return failures.
+- `api/agent_platform/mcp_managed_catalog.py`: Return actionable live catalog and action schema diagnostics; distinguish configured names from live inventory and only expose the gated creation orchestrator when approval support is enabled.
+- `api/agent_platform/harness.py`: Distinguish unavailable schemas/catalogs from actual account permission denials.
+- `api/tests/test_mcp_interactive.py`: Cover exact pinned-provider transport selection for ordinary versus interactive operation.
+
+Production acceptance after PR #387 showed repeated schema failures, including previously working Gmail. The exact underlying remote rejection is not established; this containment restores the previous ordinary SDK path and adds fixed diagnostics. No credential, scope, deployment or approval-flag changes. Live Google verification is required; previous Drive/Contacts failures may remain.
+

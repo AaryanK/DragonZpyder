@@ -456,8 +456,9 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
                         **mcp_actions.workflow_action_identity(record,policy,remote),
                         "interactive_form":bool(policy.get("interactive_form")),
                         "permission":"routine_if_explicit_else_approval" if policy.get("routine_eligible") and getattr(catalog,"_routine_request",None) and record.get("automatic_actions") is True else "account_write_consent_required" if policy.get("routine_eligible") and getattr(catalog,"_routine_request",None) else "exact_user_approval_required"}
-        except Exception:
-            raise ToolException("Reviewed action description unavailable") from None
+        except Exception as exc:
+            from .workspace_results import failure
+            return failure(exc,read=True)
 
     @tool
     async def prepare_mcp_action(provider_id:str,tool_name:str,arguments:dict)->dict:
@@ -584,7 +585,8 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
     for t in (describe_mcp_action,prepare_mcp_action):
         t.handle_tool_error=True
     bound=[discover_mcp_actions,describe_mcp_action,prepare_mcp_action]
-    if getattr(catalog,"_routine_request",None) and getattr(catalog,"conversation_id",None):
+    from .mcp_interactive import enabled as interactive_enabled
+    if interactive_enabled() and getattr(catalog,"_routine_request",None) and getattr(catalog,"conversation_id",None):
         bound.append(create_workspace_document)
     if getattr(catalog,"conversation_id",None) is not None:
         allowed_actions=frozenset(entries) | frozenset((alias,name) for alias,entry in getattr(catalog,"_entries",{}).items() if alias not in getattr(catalog,"_public_ids",()) for name in entry.readonly_ids)
@@ -1125,9 +1127,12 @@ def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_
             alias=eligible[0]["connection_id"]
             try:
                 live=await _advertised_metadata(manager,owner,alias,alias in automatic)
-            except Exception:
+            except Exception as exc:
+                from .workspace_results import failure
                 return {"service":pid,"status":"live_discovery_unavailable","complete":False,
-                        "configured_tools":sorted(p.readonly_tools|frozenset(dict(p.approval_tools)))}
+                        "diagnostic":failure(exc,read=True),
+                        "configured_tools":sorted(p.readonly_tools|frozenset(dict(p.approval_tools))),
+                        "note":"Configured tools are not the live inventory. Other capabilities, including writes, may exist. Do not infer missing permissions or request reconnect unless the returned error supports it."}
             names={x["name"] for x in live}
             if live_actions is not None:
                 live_actions.difference_update({pair for pair in live_actions if pair[0]==alias})

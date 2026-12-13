@@ -465,7 +465,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
             prompt += (
                 "\nWorkspace orchestration: for a NEW native Google Doc, Sheet or Slides deck, first discover "
                 "Google Drive creation capabilities and the target editor capabilities. If necessary connect "
-                "only those services. Drive create_file may create the native file with MIME type "
+                "only those services. A failed live catalog or schema lookup is not proof of read-only account permissions. Report the actual diagnostic error category and do not recommend reauthorization unless it indicates authorization failure. Drive create_file may create the native file with MIME type "
                 "application/vnd.google-apps.document, application/vnd.google-apps.spreadsheet or "
                 "application/vnd.google-apps.presentation. Use current contentMimeType rather than deprecated mimeType. Inspect the actual advertised schema first. "
                 "When create_workspace_document is bound, prefer its preflighted Drive-to-editor chain for a single new native file. On continuation use exactly the same creation and update arguments so the original action ledger is reused. Retain the returned file ID, use the matching editor to populate it, and read back the "

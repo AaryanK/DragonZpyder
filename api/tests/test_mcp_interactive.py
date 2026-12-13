@@ -169,3 +169,12 @@ def test_typed_provider_failures_do_not_authorize_write_retries():
     assert failure(err,read=True)["retryable"] is True
     assert failure(err)["retryable"] is False and failure(err)["do_not_retry"] is True
     assert failure(ProviderOperationFailure("http_auth_denied"),read=True)["retryable"] is False
+
+
+def test_google_transport_preserves_ordinary_sdk_path_until_approval_is_enabled():
+    from agent_platform.google_workspace_mcp import endpoint,SERVICES
+    for service in SERVICES:
+        grant=SimpleNamespace(url=endpoint(service))
+        assert not host.use_google_stateless_transport(grant)
+        assert host.use_google_stateless_transport(grant,interactive_form=True)
+    assert not host.use_google_stateless_transport(SimpleNamespace(url="https://example.com/mcp/v1"),interactive_form=True)
