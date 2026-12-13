@@ -2740,3 +2740,55 @@ test("UI08 Markdown preview renders formatting without executable or external el
   await library.getByRole("button",{name:"Cancel edit",exact:true}).click();
   expect(writes).toHaveLength(0);
 });
+
+
+// Capture authenticated synthetic surfaces at desktop and mobile widths. These
+// screenshots are review artifacts, not silently regenerated golden baselines.
+test("FE15 responsive visual review matrix",async({page},testInfo)=>{
+  const file="00000000-0000-4000-8000-000000000351",goal="00000000-0000-4000-8000-000000000352";
+  const owner="fe15-visual-owner",alias="c"+"a".repeat(30);
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{computer_enabled:true,durable_workflows_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{id:owner,display_name:"Visual review",email:"visual@example.test"}}));
+  await page.route("**/dz/recovery/status",r=>r.fulfill({json:{enabled:false}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/v2/personal/projects",r=>r.fulfill({json:{projects:[]}}));
+  await page.route("**/dz/v2/personal/appearance",r=>r.fulfill({json:{revision:1,preferences:{theme:"light",accent:"#ed7a3c"}}}));
+  await page.route("**/dz/internal/mcp/providers",r=>r.fulfill({json:{providers:[{provider_id:"googlegmail",description:"Email",requested_scopes:["read"]},{provider_id:"github",description:"Repositories",requested_scopes:[]}]}}));
+  await page.route("**/dz/internal/mcp/connections",r=>r.fulfill({json:{connections:[{connection_id:alias,provider_id:"googlegmail",label:"Work email",status:"active",automatic_chat:true,automatic_actions:false,scopes:["read"]}]}}));
+  await page.route("**/dz/internal/mcp/actions",r=>r.fulfill({json:{enabled:false,actions:[]}}));
+  await page.route("**/dz/v2/personal/files",r=>r.fulfill({json:{files:[{id:file,filename:"quarterly-analysis.xlsx",direction:"generated",size:1234}],next_offset:null}}));
+  await page.route("**/dz/v2/personal/goals",r=>r.fulfill({json:{goals:[]}}));
+  await page.route("**/dz/v2/personal/workflows",r=>r.fulfill({json:{workflows:[{goal_id:goal,objective:"Review and summarize the weekly report",state:"active",completed_phases:0,total_phases:2,updated_at:"2026-12-13T08:00:00Z"}]}}));
+  await page.route("**/dz/v2/personal/crons",r=>r.fulfill({json:{crons:[]}}));
+  await page.route("**/dz/v2/personal/event-subscriptions",r=>r.fulfill({json:{subscriptions:[]}}));
+  await page.route("**/dz/v2/personal/computer/allocations",r=>r.fulfill({json:{source:"owner_allocation_ledger",reserved:0,active:1,uncertain:0,retained:1,observed_at:"2026-12-13T08:00:00Z",live_runtime_verified:false}}));
+  const capture=async(name,width)=>{
+    await page.evaluate(()=>document.fonts.ready);
+    await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
+    await page.screenshot({path:testInfo.outputPath("fe15-"+width+"-"+name+".png"),animations:"disabled",caret:"hide",fullPage:true});
+  };
+  for(const viewport of [{width:1440,height:960},{width:390,height:844}]){
+    await page.setViewportSize(viewport);
+    await page.goto("/");
+    await expect(page.getByRole("heading",{level:1})).toBeVisible();
+    await capture("home",viewport.width);
+    await page.goto("/app");
+    const nav=page.getByRole("navigation",{name:"Main navigation"});
+    await expect(nav).toBeVisible();
+    await page.getByRole("button",{name:"Open attachment and input menu"}).click();
+    await expect(page.getByRole("group",{name:"Input options"})).toBeVisible();
+    await capture("composer",viewport.width);
+    await page.keyboard.press("Escape");
+    for(const [label,selector] of [["Apps",".fe15-app-name"],["Files",".fe15-file-visual"],["Tasks",".v4-task-card"],["Computer",".v4-computer-page"],["Customize",".fe15-appearance-layout"]]){
+      await nav.getByRole("button",{name:label,exact:true}).click();
+      await expect(page.locator(selector).first()).toBeVisible();
+      await capture(label.toLowerCase(),viewport.width);
+    }
+    await page.goto("/account");
+    await expect(page.getByRole("heading",{name:"Settings",exact:true})).toBeVisible();
+    await capture("settings",viewport.width);
+  }
+});
