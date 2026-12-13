@@ -1019,3 +1019,8 @@ Existing paths: `web/main.py`, `web/frontend/src/runtime.jsx`, `web/frontend/src
 - [`web/frontend/src/WorkspaceDesk.jsx`](../../web/frontend/src/WorkspaceDesk.jsx) — Research desk presentation controller and trusted panels.
 
 - [`web/frontend/src/McpAppHost.jsx`](../../web/frontend/src/McpAppHost.jsx) — Official MCP Apps bridge, isolated view lifecycle and reviewed browser read actions.
+
+### Google Workspace MCP provider increment
+- [`api/agent_platform/google_workspace_mcp.py`](../../api/agent_platform/google_workspace_mcp.py) — Pinned opt-in Google service profiles and OAuth parameters; live qualification pending.
+- [`api/tests/test_google_workspace_mcp.py`](../../api/tests/test_google_workspace_mcp.py) — Offline provider registry and token endpoint boundary tests.
+- [`docs/codebase/GOOGLE_WORKSPACE_MCP_ROLLOUT.md`](../../docs/codebase/GOOGLE_WORKSPACE_MCP_ROLLOUT.md) — Deployment prerequisites and remaining qualification.

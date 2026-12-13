@@ -9,6 +9,10 @@
 
 14 isolated parser checks passed before integration. Browser, full CI, provider interoperability, cross-device and production qualification remain pending.
 
+## 2026-12-13 — MCP namespace host dependency packaging correction
+
+- `apps/sandbox_runner/Dockerfile.namespace`: package the canonical Google Workspace OAuth policy module in the fixed MCP host image; import it explicitly under both pinned SDK interpreters at build time. All OAuth transport operations now have the dependency introduced by #379 without changing provider authority, namespace isolation or guest permissions. Image build and signed production preflight required.
+
 ## 2026-12-13 — Public MCP discovery parity and named-service routing
 
 - `api/agent_platform/first_party_chat.py`: load reviewed public entries before binding the app directory.
@@ -3455,3 +3459,10 @@ Source-grounded discovery only, not native interactive GenUI or signed APK accep
 
 ## 2026-12-13 — Browser sandbox negative egress fixture
 - `web/frontend/tests/native-routing.spec.js`: extend the official SDK isolated frame journey with controlled blocked fetch, image load, popup and self-navigation attempts against an intercepted synthetic origin. Assert no egress request escapes the browser sandbox policy. Test added; exact-head execution is required before claiming egress qualification.
+
+## 2026-12-13 — Google Workspace MCP provider profiles (PR #379)
+
+- `api/agent_platform/google_workspace_mcp.py`: Define opt-in, service-specific profiles and fixed Google OAuth parameters using dedicated credentials. Called by the provider registry and connection lifecycle; live provider qualification pending.
+- `api/agent_platform/mcp_connections.py`: Integrate pinned Google profiles with existing owner/session-bound PKCE, encrypted token persistence and refresh; preserve generic provider discovery and resource parameters. Offline regression checks added; live grant and callback tests pending.
+- `api/agent_platform/mcp_network_boundary.py`: Admit the exact Google token POST endpoint only for a pinned Workspace provider, preserving unrelated issuer rules and signed namespace execution. Test unreviewed host/path/method rejection; live execution-host verification pending.
+- `api/tests/test_google_workspace_mcp.py`: Exercise opt-in registry behavior, scopes, offline parameters and token endpoint restrictions without real secrets or network calls. API and MCP security CI passed on initial revision; latest checks pending.
