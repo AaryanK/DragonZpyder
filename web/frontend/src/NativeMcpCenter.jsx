@@ -280,7 +280,7 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false,
           {busy&&<p role="status">Checking connections…</p>}{ready&&!busy&&connections.length === 0 && <p>No connected MCP accounts. You can still
             use DragonZpyder's core agent without an Operly account.</p>}
           <div className={embedded?"v4-app-grid":"dz-center-list"}>{connections.filter(account=>!embedded||appMatch(account.label,account.provider_id)).map(account => <div className={"dz-center-row"+(embedded?" v4-app-card":"")} key={account.connection_id}>
-            {embedded&&<div className="v4-app-symbol"><ProviderIcon provider={account.provider_id}/><span>{statusLabel(account.status)}</span></div>}
+            <div className={embedded?"v4-app-symbol":"dz-center-provider-symbol"}><ProviderIcon provider={account.provider_id}/>{embedded&&<span>{statusLabel(account.status)}</span>}</div>
             <div className="dz-center-row-body">
               <label><input type="checkbox" disabled={busy||!ready||account.status!=="active"||(!selection.includes(account.connection_id)&&selection.length>=10)}
                 checked={selection.includes(account.connection_id)}
@@ -300,7 +300,7 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false,
           {ready&&!busy&&providers.length === 0 && <p>No reviewed OAuth providers are enabled
             for this deployment.</p>}
           <div className={embedded?"v4-app-grid":"dz-center-list"}>{providers.filter(p=>(!embedded||appMatch(p.provider_id,p.description))&&!connections.some(a=>a.provider_id===p.provider_id&&a.status==="active")).map(p => <div className={"dz-center-row"+(embedded?" v4-app-card":"")} key={p.provider_id}>
-            {embedded&&<div className="v4-app-symbol"><ProviderIcon provider={p.provider_id}/><span>Available</span></div>}
+            <div className={embedded?"v4-app-symbol":"dz-center-provider-symbol"}><ProviderIcon provider={p.provider_id}/>{embedded&&<span>Available</span>}</div>
             <div className="dz-center-row-body"><strong>{providerName(p.provider_id)}</strong>
               <small>{p.description || "MCP provider"}</small><ScopeDetails scopes={p.requested_scopes} requested/></div>
             <button className="dz-center-small-button" type="button" disabled={busy||!ready} onClick={() => void connect(p.provider_id)}>Connect</button>
