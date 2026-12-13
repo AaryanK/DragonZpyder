@@ -1,5 +1,13 @@
 # Codebase change records
 
+## 2026-12-13 — Isolated MCP wire diagnostics
+
+- `api/agent_platform/mcp_network_boundary.py`: classify bounded nested SDK exceptions into fixed HTTP, transport, protocol and validation categories without logging remote text, credentials or URLs; preserve fail-closed behavior.
+- `apps/sandbox_runner/mcp_runner.mjs`: retain the expanded fixed category allowlist in execution-host logs.
+- `api/tests/test_mcp_github_boundary.py`: cover nested HTTP errors, transport failures, unknown error redaction and absent tool classification.
+
+Production evidence: Kiwi DNS and TLS-port traffic observed, but SDK discovery rejected. This diagnostic change does not establish the underlying provider error or successful flight search.
+
 ## 2026-12-13 — MCP namespace host dependency packaging correction
 
 - `apps/sandbox_runner/Dockerfile.namespace`: package the canonical Google Workspace OAuth policy module in the fixed MCP host image; import it explicitly under both pinned SDK interpreters at build time. All OAuth transport operations now have the dependency introduced by #379 without changing provider authority, namespace isolation or guest permissions. Image build and signed production preflight required.
