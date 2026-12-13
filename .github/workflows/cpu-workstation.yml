@@ -48,7 +48,8 @@ jobs:
           node --check workstation_extended_qualification.mjs
 
   image-build:
-    runs-on: ubuntu-latest
+    # Fixed runner OS: Ubuntu 24.04 AppArmor userns restrictions prevent uid_map writes.
+    runs-on: ubuntu-22.04
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -68,7 +69,12 @@ jobs:
         # The guest still uses the unchanged bwrap/seccomp isolation.
         run: |
           flags=(--rm --network none --security-opt seccomp=unconfined --security-opt apparmor=unconfined)
+          # Check the actual UID mapping on the fixed hosted VM before testing
+          # the guest. Do not change any production kernel setting or skip failure.
+          uname -r
+          sysctl kernel.unprivileged_userns_clone user.max_user_namespaces
           docker run "${flags[@]}" --entrypoint /bin/sh dz-workstation-ci -c 'runuser -u operly -- unshare --user --map-root-user true'
+          echo DZ_CI_USER_NAMESPACE_PREFLIGHT_PASSED
           docker run "${flags[@]}" -e DRAGONZPYDER_NAMESPACE_QUALIFY_ONLY=1 dz-workstation-ci
           docker run "${flags[@]}" -e DRAGONZPYDER_NAMESPACE_QUALIFY_ONLY=1 --entrypoint node dz-workstation-ci workstation_qualification.mjs
           docker run "${flags[@]}" -e DRAGONZPYDER_NAMESPACE_QUALIFY_ONLY=1 --entrypoint node dz-workstation-ci workstation_extended_qualification.mjs
