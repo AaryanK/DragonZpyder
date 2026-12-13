@@ -3606,3 +3606,12 @@ Qualification: draft implementation; CI and live Workspace testing required befo
 - Regression fixtures cover stateless JSON/SSE, exact continuation, Calendar, result links and typed errors. No tests are claimed as passed until CI reports results.
 
 Qualification gaps: production Drive/People/Calendar/Docs/Sheets/Slides/Gmail calls and provider approvals must be exercised with actual authorized accounts. Validate native file creation inputs against live tool schemas, real browser onboarding, and the runner/API compatibility before rollout. Existing approval feature gates remain in place. No deployment or production configuration change in this PR.
+
+- `apps/sandbox_runner/Dockerfile.namespace`: Include Workspace result validators in the isolated runtime and both import checks.
+- `apps/sandbox_runner/mcp_runner.mjs`: Accept fixed typed error receipts without provider text.
+- `api/agent_platform/workspace_results.py`: Validate provider arguments/results and project bounded result cards.
+- `api/agent_platform/mcp_broker.py`: Propagate sanitized error categories.
+- `api/agent_platform/mcp_connections.py`: Bind explicit selected Google scopes to the OAuth attempt.
+- `api/agent_platform/mcp_connection_http.py`: Accept selected scopes in connection start requests.
+- `web/frontend/src/WorkspaceResultCards.jsx`: Render verified provider fields using native cards.
+- `docs/codebase/FILE_INDEX.md`: Index newly added Workspace modules.
