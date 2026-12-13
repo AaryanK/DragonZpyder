@@ -1,5 +1,11 @@
 # Codebase change records
 
+## 2026-12-13 — Preserve working state in local GenUI tabs and forms
+
+- `WidgetState.jsx`: Separate eligible transient mounted-state sharing from explicit browser-session remembering; text-containing non-reply forms, chart and grid controls do not write to the remembered store.
+- `GenerativeUI.jsx`: Keep previously visited purely local nested widgets mounted when hidden; do not retain hidden provider, artifact or scientific animation views merely for presentation state. Synchronize text-containing form edits between eligible exact-response views, without persistence or implicit submission.
+- `native-routing.spec.js`: Extend two-way nested tab fixture with text drafts, switching, retained filters and zero implicit writes. Verification pending exact-head CI.
+
 ## 2026-12-13 — Integrate scientific GenUI into the adaptive runtime
 
 - Reconcile PR #402 with #398 through a two-parent merge candidate. Preserve both prior histories and concurrently merged develop changes; add both modern chart and scientific renderer contracts on the client and server.

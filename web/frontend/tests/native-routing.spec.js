@@ -3172,7 +3172,7 @@ test("legacy GenUI calculator opens in the adaptive workspace with one shared li
 test("legacy tab selection and grid filters stay synchronized between chat and workspace",async({page})=>{
  const cid="00000000-0000-4000-8000-000000000811",other="00000000-0000-4000-8000-000000000812",rid="00000000-0000-4000-8000-000000000813";
  const grid={version:7,type:"data_grid",title:"Records",columns:["Item","Value"],rows:[["Gamma",30],["Alpha",10],["Beta",20]]};
- const proposal={version:7,type:"tabs",title:"Research view",tabs:[{label:"Table",child:grid},{label:"Notes",child:{version:7,type:"text",title:"Notes",body:"Recorded context"}}]};
+ const proposal={version:7,type:"tabs",title:"Research view",tabs:[{label:"Table",child:grid},{label:"Notes",child:{version:7,type:"form",title:"Notes",fields:[{label:"Working note",type:"text",initial:""}]}}]};
  const fence=d=>["\x60\x60\x60dz-ui",JSON.stringify(d),"\x60\x60\x60"].join("\n");
  await page.context().addCookies([{name:"__Host-dz_csrf",value:"test",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
  let writes=0,chatWrites=0;
@@ -3213,8 +3213,16 @@ test("legacy tab selection and grid filters stay synchronized between chat and w
  await expect(inline.getByRole("columnheader",{name:/Value/})).toHaveAttribute("aria-sort","none");
  await pane.getByRole("tab",{name:"Notes",exact:true}).click();
  await expect(inline.getByRole("tab",{name:"Notes",exact:true})).toHaveAttribute("aria-selected","true");
+ await pane.getByRole("textbox",{name:"Working note"}).fill("Local draft");
+ await expect(inline.getByRole("textbox",{name:"Working note"})).toHaveValue("Local draft");
+ await expect(inline.getByRole("button",{name:"Remember values for this session"})).toHaveCount(0);
  await inline.getByRole("tab",{name:"Table",exact:true}).click();
  await expect(pane.getByRole("tab",{name:"Table",exact:true})).toHaveAttribute("aria-selected","true");
+ await pane.getByRole("searchbox",{name:"Filter rows"}).fill("alpha");
+ await pane.getByRole("tab",{name:"Notes",exact:true}).click();
+ await expect(inline.getByRole("textbox",{name:"Working note"})).toHaveValue("Local draft");
+ await inline.getByRole("tab",{name:"Table",exact:true}).click();
+ await expect(pane.getByRole("searchbox",{name:"Filter rows"})).toHaveValue("alpha");
  expect(writes).toBe(0);expect(chatWrites).toBe(0);expect(legacyWrites).toBe(0);
 });
 

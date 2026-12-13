@@ -50,17 +50,19 @@ function liveEntry(key,session,valid,initial){
  return entry;
 }
 const noSubscribe=()=>()=>{};
-export function useRememberedWidget({origin,path,data,initial,valid,enabled=true}){
- const schema=JSON.stringify(data),key=enabled?keyFor(origin,path,schema):null,session=origin?.session;
- const entry=liveEntry(key,session,valid,initial);
+export function useRememberedWidget({origin,path,data,initial,valid,enabled=true,shareLive=enabled}){
+ // Text and view-only controls may share ephemeral mounted values without
+ // being eligible for the explicit browser-session memory store.
+ const schema=JSON.stringify(data),key=shareLive?keyFor(origin,path,schema):null,session=origin?.session;
+ const entry=liveEntry(key,session,enabled?valid:()=>false,initial);
  const [local,setLocal]=React.useState(initial);
  const localSnapshot=()=>local;
  const value=React.useSyncExternalStore(entry?.subscribe||noSubscribe,entry?.snapshot||localSnapshot,entry?.snapshot||localSnapshot);
- const [remembered,setRemembered]=React.useState(()=>Boolean(key&&ownerSession===session&&saved.has(key)));
+ const [remembered,setRemembered]=React.useState(()=>Boolean(enabled&&key&&ownerSession===session&&saved.has(key)));
  const [notice,setNotice]=React.useState("");
  React.useEffect(()=>{
-   setLocal(initial);setRemembered(Boolean(key&&ownerSession===session&&saved.has(key)));setNotice("");
- },[key,session]);
+   setLocal(initial);setRemembered(Boolean(enabled&&key&&ownerSession===session&&saved.has(key)));setNotice("");
+ },[key,session,enabled]);
  const setValue=next=>{
    if(entry){if(keyFor(origin,path,schema)===key&&ownerSession===session&&mounted.get(key)===entry)entry.update(next);}
    else setLocal(next);
@@ -72,10 +74,10 @@ export function useRememberedWidget({origin,path,data,initial,valid,enabled=true
    setRemembered(true);setNotice("Values remembered for this signed-in tab session.");
  };
  const forget=()=>{
-   if(!key||keyFor(origin,path,schema)!==key||ownerSession!==session)return;
+   if(!enabled||!key||keyFor(origin,path,schema)!==key||ownerSession!==session)return;
    saved.delete(key);setRemembered(false);setNotice("Remembered values removed.");
  };
- return {value,setValue,available:Boolean(key&&entry),remembered,notice,remember,forget,canRemember:valid(value)};
+ return {value,setValue,available:Boolean(enabled&&key&&entry),remembered,notice,remember,forget,canRemember:enabled&&valid(value)};
 }
 export function RememberWidget({state}){
   if(!state.available)return null;

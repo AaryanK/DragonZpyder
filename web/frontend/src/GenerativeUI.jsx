@@ -255,7 +255,7 @@ function validChart(d){
  return d.series.reduce((n,s)=>n+s.points.length,0)<=240;
 }
 function NativeChart({data,origin,path}){
- const {value,setValue}=useRememberedWidget({origin,path,data,initial:{hidden:[],selected:""},valid:v=>object(v)&&Array.isArray(v.hidden)&&v.hidden.length<data.series.length&&new Set(v.hidden).size===v.hidden.length&&v.hidden.every(i=>Number.isInteger(i)&&i>=0&&i<data.series.length)&&typeof v.selected==="string"});
+ const {value,setValue}=useRememberedWidget({origin,path,data,initial:{hidden:[],selected:""},enabled:false,shareLive:true,valid:v=>object(v)&&Array.isArray(v.hidden)&&v.hidden.length<data.series.length&&new Set(v.hidden).size===v.hidden.length&&v.hidden.every(i=>Number.isInteger(i)&&i>=0&&i<data.series.length)&&typeof v.selected==="string"});
  const {hidden,selected}=value;
  const setSelected=selected=>setValue(old=>({...old,selected}));
  const active=data.series.map((s,i)=>({...s,index:i})).filter(s=>!hidden.includes(s.index));
@@ -436,7 +436,7 @@ function DataTable({columns,rows}){
 function DataGrid({data,origin,path}){
   // Transient view state is shared only by mounted copies of the same exact
   // response. Never expose RememberWidget here: search text is not saved.
-  const {value,setValue}=useRememberedWidget({origin,path,data,initial:{query:"",sort:null},valid:v=>object(v)&&typeof v.query==="string"&&v.query.length<=160&&(v.sort===null||(object(v.sort)&&Number.isInteger(v.sort.column)&&v.sort.column>=0&&v.sort.column<data.columns.length&&[1,-1].includes(v.sort.dir)))});
+  const {value,setValue}=useRememberedWidget({origin,path,data,initial:{query:"",sort:null},enabled:false,shareLive:true,valid:v=>object(v)&&typeof v.query==="string"&&v.query.length<=160&&(v.sort===null||(object(v.sort)&&Number.isInteger(v.sort.column)&&v.sort.column>=0&&v.sort.column<data.columns.length&&[1,-1].includes(v.sort.dir)))});
   const {query,sort}=value;
   const setQuery=query=>setValue(old=>({...old,query}));
   const setSort=fn=>setValue(old=>({...old,sort:fn(old.sort)}));
@@ -459,17 +459,28 @@ function MultiLine({data}){
     <div className="v4-multi-line-legend">{data.series.map((s,i)=><span key={i}><svg width="26" height="12" aria-hidden="true"><line x1="1" y1="6" x2="25" y2="6" stroke={colors[i]} strokeDasharray={dashes[i]} strokeWidth="3"/></svg>{s.label}</span>)}</div>
     <details className="v4-generated-details"><summary>View data values</summary><DataTable columns={["Label",...data.series.map(s=>s.label)]} rows={data.labels.map((label,i)=>[label,...data.series.map(s=>s.values[i])])}/></details></>;
 }
+// Only visited, purely local tabs remain mounted when hidden. Do not keep
+// provider views, artifact viewers or animation/computation clocks running
+// in an inactive tab merely to retain presentation state.
+const retainedLocalTypes=new Set(["metrics","bar","checklist","table","line","donut","timeline","cards","accordion","form","calculator","data_grid","multi_line","text","scatter","progress","chart"]);
+function retainInactiveWidget(d){
+ if(d.type==="layout")return d.children.every(retainInactiveWidget);
+ if(d.type==="tabs")return d.tabs.every(t=>retainInactiveWidget(t.child));
+ return retainedLocalTypes.has(d.type);
+}
 function WidgetTabs({data,onStage,origin,onNavigate,path,evidence}){
   const id=React.useId(),refs=React.useRef([]);
   // Selection is view state, not a persisted application edit or an action.
-  const {value:selected,setValue:setSelected}=useRememberedWidget({origin,path,data,initial:0,valid:v=>Number.isInteger(v)&&v>=0&&v<data.tabs.length});
+  const {value:selected,setValue:setSelected}=useRememberedWidget({origin,path,data,initial:0,enabled:false,shareLive:true,valid:v=>Number.isInteger(v)&&v>=0&&v<data.tabs.length});
+  const [visited,setVisited]=React.useState(()=>[selected]);
+  React.useEffect(()=>{setVisited(old=>old.includes(selected)?old:[...old,selected]);},[selected]);
   function keys(e,i){
     const last=data.tabs.length-1;
     const next=e.key==="ArrowRight"?(i+1)%data.tabs.length:e.key==="ArrowLeft"?(i+last)%data.tabs.length:e.key==="Home"?0:e.key==="End"?last:null;
     if(next!==null){e.preventDefault();setSelected(next);refs.current[next]?.focus();}
   }
   return <div className="v4-widget-tabs"><div role="tablist" aria-label={data.title+" tabs"}>{data.tabs.map((t,i)=><button type="button" ref={el=>{refs.current[i]=el;}} role="tab" key={i} id={id+"-tab-"+i} aria-selected={i===selected} aria-controls={id+"-panel-"+i} tabIndex={i===selected?0:-1} onKeyDown={e=>keys(e,i)} onClick={()=>setSelected(i)}>{t.label}</button>)}</div>
-    {data.tabs.map((t,i)=><div key={i} role="tabpanel" id={id+"-panel-"+i} aria-labelledby={id+"-tab-"+i} hidden={selected!==i}>{selected===i&&<GenerativeUI data={t.child} nested onStage={onStage} origin={origin} onNavigate={onNavigate} path={path+"."+i} evidence={evidence}/>}</div>)}</div>;
+    {data.tabs.map((t,i)=><div key={i} role="tabpanel" id={id+"-panel-"+i} aria-labelledby={id+"-tab-"+i} hidden={selected!==i}>{(selected===i||(visited.includes(i)&&retainInactiveWidget(t.child)))&&<GenerativeUI data={t.child} nested onStage={onStage} origin={origin} onNavigate={onNavigate} path={path+"."+i} evidence={evidence}/>}</div>)}</div>;
 }
 function Values({items}){
   return <details className="v4-generated-details"><summary>View data values</summary><DataTable columns={["Label","Value"]} rows={items.map(i=>[i.label,i.value])}/></details>;
@@ -584,7 +595,7 @@ function ReplyChecklist({data,onStage,origin,path}){
 }
 function LocalForm({data,onStage,origin,path}){
   const fields=data.fields,reply=data.type==="reply_form";
-  const remembered=useRememberedWidget({origin,path,data,initial:fields.map(f=>f.initial),enabled:fields.every(f=>f.type!=="text"),valid:v=>Array.isArray(v)&&v.length===fields.length&&fields.every((f,i)=>f.type!=="text"&&replyValue(f,v[i]))});
+  const remembered=useRememberedWidget({origin,path,data,initial:fields.map(f=>f.initial),enabled:fields.every(f=>f.type!=="text"),shareLive:!reply||fields.every(f=>f.type!=="text"),valid:v=>Array.isArray(v)&&v.length===fields.length&&fields.every((f,i)=>f.type!=="text"&&replyValue(f,v[i]))});
   const values=remembered.value,setValues=remembered.setValue;
   const change=(i,v)=>setValues(old=>old.map((x,n)=>n===i?v:x));
   return <div className="v4-generated-form"><p className="v4-generated-caption">{reply?"Adjust the visible answers; review before sending. Do not enter secrets.":"Local inputs only. Values are not sent automatically; do not enter secrets."}</p>

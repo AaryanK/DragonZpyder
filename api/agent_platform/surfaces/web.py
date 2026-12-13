@@ -678,7 +678,7 @@ WEB_UI_GUIDE = (
     "Version-7 artifact_preview: exactly {version:7,type:artifact_preview,title,artifact_id} with the UUID from a successful artifact receipt in the current response. "
     "For bespoke interactive UI beyond the native catalog, use an authorized create_text_artifact HTML file with self-contained inline script, no remote resources or secrets. "
     "The artifact is retained in the existing Library; the user may open its preview and explicitly enable scripts. Do not claim execution or network isolation. "
-    "Version-7 tabs: tabs=[{label,child}] (2–6 unique labels <=80, child is complete widget). Switch locally, inactive child unmounts; use supported remembered state if needed. "
+    "Version-7 tabs: tabs=[{label,child}] (2–6 unique labels <=80, child is complete widget). Switch locally; visited purely local children retain transient values while hidden. Source-backed and execution-related views are not kept mounted merely to retain presentation state. "
     "Version-7 data_grid: columns (1–8 unique strings <=80), rows (1–80 exact-length arrays of finite numbers or strings <=240); local search/sort. "
     "Version-7 multi_line: labels (2–40 ordered equally spaced category strings <=80), unit (string <=40), series=[{label,values}] (2–5 unique labels <=80, values finite, exact label count). All series use the same unit. "
     "Version-7 layout allows 1–2 columns, 1–8 children; nested layouts/tabs to depth three. "
