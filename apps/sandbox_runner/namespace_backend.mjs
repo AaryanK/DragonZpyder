@@ -31,6 +31,8 @@ export function namespaceArgs(ownerDisk=null){
     "--ro-bind-try","/etc/texmf","/etc/texmf",
     "--ro-bind-try","/var/lib/texmf","/var/lib/texmf",
     "--ro-bind","/opt/operly-py","/opt/operly-py",
+    "--ro-bind-try","/opt/dz-manimgl","/opt/dz-manimgl",
+    "--ro-bind-try","/opt/dz-wheelhouse","/opt/dz-wheelhouse",
     "--ro-bind","/opt/operly-computer-tool.py","/opt/operly-computer-tool.py",
     "--ro-bind","/opt/dz-namespace-guest.py","/opt/dz-namespace-guest.py",
     "--ro-bind","/opt/dz-computer-public.json","/opt/dz-computer-public.json",
