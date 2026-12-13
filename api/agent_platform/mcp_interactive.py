@@ -145,16 +145,21 @@ def validate_answers(continuation,answers):
         fail()
 
 
-async def invoke_round(grant,tool,payload,answers=None):
+async def invoke_round(grant,tool,payload,answers=None,*,artifact_bound=False):
     """A single leg, after the trusted approval service has claimed it."""
     if not enabled() or payload["policy"].get("interactive_form") is not True:
         fail()
     name=payload["policy"]["tool"]
     if grant.sdk_mode!=host.MODERN or grant.capability_ids!=frozenset({name}):
         fail()
+    if artifact_bound:
+        from .mcp_artifact_binding import operation_input_limit
+        operation_input_limit({"op":"interactive","grant":{"url":grant.url,"sdk_mode":grant.sdk_mode,
+            "provider_id":grant.provider_id,"capabilities":sorted(grant.capability_ids)},
+            "name":name,"payload":payload,"artifact_bound":artifact_bound})
     if grant.isolated:
         from .mcp_network_boundary import interactive
-        return await interactive(grant,payload,answers)
+        return await interactive(grant,payload,answers,**({"artifact_bound":artifact_bound} if artifact_bound else {}))
     previous=payload.get("continuation")
     if previous is None:
         if answers is not None:fail()
