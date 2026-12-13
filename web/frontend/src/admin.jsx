@@ -429,7 +429,7 @@ function AdminAssistant({choose,draft,onDraftConsumed}){
    setMessages(old=>[...old,{role:"user",text:q}]);
    try{
      const csrf=document.cookie.split("; ").find(x=>x.startsWith("__Host-dz_csrf="))?.split("=").slice(1).join("=")||"";
-     const response=await fetch("/admin/api/assistant",{method:"POST",credentials:"same-origin",cache:"no-store",redirect:"error",headers:{"content-type":"application/json","x-dz-csrf":csrf},body:JSON.stringify({question:q,history})});
+     const response=await fetch("/admin/api/assistant",{method:"POST",credentials:"same-origin",cache:"no-store",redirect:"error",headers:{"content-type":"application/json","x-dz-csrf":csrf,"X-DZ-Client-Timezone":Intl.DateTimeFormat().resolvedOptions().timeZone||""},body:JSON.stringify({question:q,history})});
      if(!response.ok)throw Error("The investigation could not be completed (HTTP "+response.status+"). Check admin access or the agent service. No automatic retry.");
      const result=await response.json();
      if(typeof result.answer!=="string"||!Array.isArray(result.sources))throw Error("The assistant returned an invalid result.");
@@ -444,7 +444,7 @@ function AdminAssistant({choose,draft,onDraftConsumed}){
  }
  return <section className="admin-assistant">
    <div className="admin-assistant-intro"><h3>Ask in your own words</h3><p>DragonZpyder can look up the same recorded data you see in the control center and explain it. It can investigate and compare records, but cannot change production settings from this chat.</p>
-   <p className="data-note">Uses paid model calls through the existing gateway. This conversation stays in this open page, separate from personal chats. Findings depend on available records.</p></div>
+   <p className="data-note">Your local timezone: {Intl.DateTimeFormat().resolvedOptions().timeZone||"Unknown"}. Operational date filters use UTC. Uses paid model calls through the existing gateway. This conversation stays in this open page, separate from personal chats. Findings depend on available records.</p></div>
    {!messages.length&&<div className="admin-examples">{ADMIN_EXAMPLES.map(q=><button key={q} disabled={busy} onClick={()=>ask(q)}>{q} →</button>)}</div>}
    <div className="admin-chat-log" aria-live="polite">{messages.map((m,i)=><article key={i} className={"admin-chat-message "+m.role}><h3>{m.role==="user"?"You":"DragonZpyder"}</h3><div className="admin-chat-text">{m.text}</div>{m.role==="assistant"&&<><p className="data-note">{m.status==="completed"?"Answer returned":"Investigation incomplete"} · {m.reads??"Unknown"} admin read attempts</p>{m.sources?.length>0?<div className="admin-source-links"><strong>Open supporting records</strong>{m.sources.map((s,j)=><button key={j} onClick={()=>openSource(s.route)}>{s.label} ↗</button>)}</div>:<p className="data-note">No supporting admin reads were returned for this answer.</p>}</>}</article>)}</div>
    {busy&&<p role="status">Investigating recorded admin data…</p>}{error&&<p className="error" role="alert">{error}</p>}
