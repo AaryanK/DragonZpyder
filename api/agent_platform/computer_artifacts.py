@@ -31,7 +31,7 @@ def verify_bytes(packet, *, path, maximum=artifacts.MAX_BYTES):
 
 
 class ComputerArtifacts:
-    def __init__(self, *, run, db_factory, owner, run_id, allowed_ids):
+    def __init__(self, *, run, db_factory, owner, run_id, allowed_ids, conversation_id=None):
         if (not isinstance(run,ComputerRun) or run.scope.kind!="personal"
                 or run.scope.principal_id!=owner or not isinstance(run_id,UUID)
                 or not callable(db_factory)):
@@ -43,6 +43,7 @@ class ComputerArtifacts:
         self.owner=owner
         self.run_id=run_id
         self.allowed_ids=frozenset(allowed_ids)
+        self.conversation_scope={"conversation_id":conversation_id} if conversation_id is not None else {}
         self._inspection_imports={}
         self._inspection_lock=asyncio.Lock()
 
@@ -52,7 +53,7 @@ class ComputerArtifacts:
         async with self._inspection_lock:
             async with self.db_factory() as db:
                 await artifacts.require_run_artifact(db,owner=self.owner,file_id=fid,
-                    selected_ids=self.allowed_ids,run_id=self.run_id)
+                    selected_ids=self.allowed_ids,run_id=self.run_id,**self.conversation_scope)
                 info=(await artifacts.describe(db,owner=self.owner,ids=[fid]))[0]
             profile=file_profile(info["filename"])
             if not profile["bounded_inspection"]:
@@ -83,7 +84,7 @@ class ComputerArtifacts:
             raise PermissionError("File path required")
         async with self.db_factory() as db:
             info,data=await artifacts.get_for_run(db,owner=self.owner,file_id=file_id,
-                selected_ids=self.allowed_ids,run_id=self.run_id)
+                selected_ids=self.allowed_ids,run_id=self.run_id,**self.conversation_scope)
         packet=await self.run.execute("artifact.import",{
             "path":path,"content_base64":base64.b64encode(data).decode("ascii"),
             "content_type":info["content_type"]})
