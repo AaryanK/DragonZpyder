@@ -1,5 +1,58 @@
 import React from "react";
-import {inspectSTL,spatialViewAction,meshDisplayTransform,meshSourcePoint,meshPointDistance,meshSection} from "./spatial-mesh.js";
+import {inspectSTL,spatialViewAction,meshDisplayTransform,meshSourcePoint,meshPointDistance,meshSection,handGestureStep} from "./spatial-mesh.js";
+
+function HandGestureControls({ready,dispatch}){
+ const [enabled,setEnabled]=React.useState(false),[mode,setMode]=React.useState("rotate"),[status,setStatus]=React.useState("Camera off");
+ const video=React.useRef(null),currentMode=React.useRef(mode),send=React.useRef(dispatch);
+ currentMode.current=mode;send.current=dispatch;
+ React.useEffect(()=>{if(!ready)setEnabled(false);},[ready]);
+ React.useEffect(()=>{
+  if(!enabled||!ready)return;
+  let active=true,model=null,stream=null,frame=0,anchor=null,last=-Infinity,lastVideo=-1,lastMode=currentMode.current;
+  const stop=()=>{active=false;cancelAnimationFrame(frame);stream?.getTracks().forEach(t=>t.stop());if(video.current)video.current.srcObject=null;model?.close();model=null;};
+  const hide=()=>{if(document.visibilityState!=="visible"){stop();setEnabled(false);setStatus("Camera stopped when the page was hidden.");}};
+  document.addEventListener("visibilitychange",hide);
+  setStatus("Loading local hand tracking…");
+  (async()=>{
+   try{
+    if(!navigator.mediaDevices?.getUserMedia)throw Error("Camera unavailable");
+    const {FilesetResolver,HandLandmarker}=await import("@mediapipe/tasks-vision");
+    if(!active)return;
+    const assets="/assets/vision-0.10.21-fbc2a300";
+    const vision=await FilesetResolver.forVisionTasks(assets);
+    if(!active)return;
+    const loaded=await HandLandmarker.createFromOptions(vision,{baseOptions:{modelAssetPath:assets+"/hand_landmarker.task",delegate:"CPU"},runningMode:"VIDEO",numHands:1,minHandDetectionConfidence:.65,minHandPresenceConfidence:.65,minTrackingConfidence:.65});
+    if(!active){loaded.close();return;}model=loaded;
+    const captured=await navigator.mediaDevices.getUserMedia({audio:false,video:{width:{ideal:640},height:{ideal:480},facingMode:"user"}});
+    if(!active){captured.getTracks().forEach(t=>t.stop());return;}stream=captured;
+    for(const track of stream.getVideoTracks())track.addEventListener("ended",()=>{if(active){stop();setEnabled(false);setStatus("Camera permission or stream ended.");}},{once:true});
+    const el=video.current;if(!el)throw Error("Camera preview unavailable");el.srcObject=stream;await el.play();
+    if(!active)return;setStatus("Camera active. Pinch thumb and index finger, then move.");
+    function tick(now){
+     if(!active)return;
+     try{
+      if(now-last>=125&&el.readyState>=2&&el.currentTime!==lastVideo){
+       last=now;lastVideo=el.currentTime;
+       if(currentMode.current!==lastMode){anchor=null;lastMode=currentMode.current;}
+       const result=model.detectForVideo(el,now);
+       const step=handGestureStep(anchor,result.landmarks?.[0],currentMode.current);
+       anchor=step.anchor;if(step.action)send.current(step.action);
+      }
+      frame=requestAnimationFrame(tick);
+     }catch{stop();setEnabled(false);setStatus("Local hand tracking stopped after an error.");}
+    }
+    frame=requestAnimationFrame(tick);
+   }catch{if(active){stop();setEnabled(false);setStatus("Camera or local hand tracking unavailable. Use keyboard or pointer controls.");}}
+  })();
+  return()=>{document.removeEventListener("visibilitychange",hide);stop();};
+ },[enabled,ready]);
+ return <fieldset disabled={!ready}><legend>Webcam hand controls</legend>
+ <p>Optional local hand-landmark processing. No camera or microphone starts until you choose Start. Frames are processed in this browser, not sent by DragonZpyder to its agent or server. Camera stops when hidden or closed.</p>
+ <label>Gesture action <select value={mode} onChange={e=>setMode(e.target.value)}><option value="rotate">Rotate</option><option value="pan">Pan</option><option value="zoom">Zoom</option></select></label>
+ <button type="button" onClick={()=>{if(enabled){setEnabled(false);setStatus("Camera off");}else setEnabled(true);}}>{enabled?"Stop hand tracking":"Start hand tracking"}</button>
+ <video ref={video} muted playsInline autoPlay hidden={!enabled} aria-label="Local camera preview" style={{width:"min(100%,240px)",transform:"scaleX(-1)"}}/>
+ <p role="status">{status}</p><small>Hold a pinch to move the camera; release to stop. For zoom, move up or down. Ordinary controls remain available.</small></fieldset>;
+}
 
 export function SpatialArtifactPreview({bytes}){
  const canvas=React.useRef(null),action=React.useRef(null),instructions=React.useId();
@@ -95,6 +148,7 @@ export function SpatialArtifactPreview({bytes}){
  <p role="status">{status}</p>
  <div className="dz-center-row-actions">{[["rotate_left","Rotate left"],["rotate_right","Rotate right"],["rotate_up","Rotate up"],["rotate_down","Rotate down"],["zoom_in","Zoom in"],["zoom_out","Zoom out"],["pan_left","Pan left"],["pan_right","Pan right"],["pan_up","Pan up"],["pan_down","Pan down"],["reset","Reset view"]].map(([id,label])=><button type="button" key={id} disabled={!ready} onClick={()=>action.current?.(id)}>{label}</button>)}<button type="button" aria-pressed={wire} disabled={!ready} onClick={()=>action.current?.("wireframe")}>Wireframe</button></div>
  <p id={instructions}>Drag to orbit, scroll or pinch to zoom, and right-drag or use two-finger gestures to pan. With the canvas focused, use arrow keys to rotate, Shift plus arrows to pan, plus/minus to zoom, or Home to reset. All camera actions also have buttons.</p>
+ <HandGestureControls ready={ready} dispatch={kind=>action.current?.(kind)}/>
  <fieldset disabled={!ready}><legend>Visual section</legend><label><input type="checkbox" checked={section.enabled} onChange={e=>action.current?.("section",{...section,enabled:e.target.checked})}/> Enable clipping plane</label><label>Section axis <select value={section.axis} onChange={e=>action.current?.("section",{...section,axis:e.target.value})}>{["X","Y","Z"].map(a=><option key={a}>{a}</option>)}</select></label><label>Section position <input aria-label="Section position" type="range" min={0} max={100} value={Math.round(section.fraction*100)} onChange={e=>action.current?.("section",{...section,fraction:Number(e.target.value)/100})}/></label><small>Keep points with {section.axis} coordinate at or above {fmt(plane.source)} source units. This clips the display; it does not cut or modify the source geometry.</small></fieldset>
  <fieldset disabled={!ready}><legend>Surface distance</legend><button type="button" aria-pressed={measuring} onClick={()=>action.current?.("measure")}>{measuring?"Finish selecting points":"Select two surface points"}</button><button type="button" disabled={!points.length} onClick={()=>action.current?.("clear_measure")}>Clear points</button><p>{measuring?"Click or tap the visible mesh to select points. Camera buttons remain available.":"Point selection is optional; source bounds are always available below."}</p>{points.map((p,i)=><div key={i}>Point {i+1}: {p.map(fmt).join(", ")}</div>)}{distance!==null&&<p>Mesh distance: <output aria-label="Approximate mesh distance">{fmt(distance)}</output> source units. Approximate tessellated-surface measurement.</p>}</fieldset>
  <table aria-label="Source mesh bounding box"><thead><tr><th scope="col">Axis</th><th scope="col">Minimum</th><th scope="col">Maximum</th><th scope="col">Extent</th></tr></thead><tbody>{["X","Y","Z"].map((axis,i)=><tr key={axis}><th scope="row">{axis}</th><td>{fmt(meta.min[i])}</td><td>{fmt(meta.max[i])}</td><td>{fmt(meta.dimensions[i])}</td></tr>)}</tbody></table>

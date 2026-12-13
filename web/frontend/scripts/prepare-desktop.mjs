@@ -98,4 +98,31 @@ const manifest = {
   ]
 };
 writeFileSync(resolve(dist,"app.webmanifest"),JSON.stringify(manifest,null,2)+"\n");
-console.log("Generated local DZ vector and raster sizes; verified pinned Operly asset.");
+// Pin both the runtime (npm integrity) and Google's versioned model bytes.
+// No third-party fetch occurs during camera use. The model may be supplied
+// by an offline build cache, but its content must match the same digest.
+const visionDir=resolve(dist,"assets/vision-0.10.21-fbc2a300");
+mkdirSync(visionDir,{recursive:true});
+const visionSource=resolve(import.meta.dirname,"../node_modules/@mediapipe/tasks-vision/wasm");
+for(const name of ["vision_wasm_internal.js","vision_wasm_internal.wasm","vision_wasm_nosimd_internal.js","vision_wasm_nosimd_internal.wasm"])copyFileSync(resolve(visionSource,name),resolve(visionDir,name));
+const handModelURL="https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task";
+const handModelHash="fbc2a30080c3c557093b5ddfc334698132eb341044ccee322ccf8bcf3607cde1";
+async function handModel(){
+ if(process.env.DZ_HAND_MODEL_FILE)return readFileSync(process.env.DZ_HAND_MODEL_FILE);
+ let last;
+ for(let i=0;i<3;i++){
+  try{
+   const r=await fetch(handModelURL,{redirect:"error",signal:AbortSignal.timeout(30000)});
+   if(!r.ok)throw Error("Hand model HTTP "+r.status);
+   const bytes=Buffer.from(await r.arrayBuffer());
+   if(bytes.length!==7819105)throw Error("Unexpected hand model size");
+   return bytes;
+  }catch(e){last=e;}
+ }
+ throw last;
+}
+const model=await handModel();
+if(model.length!==7819105||createHash("sha256").update(model).digest("hex")!==handModelHash)throw Error("Hand model does not match pinned Google asset");
+writeFileSync(resolve(visionDir,"hand_landmarker.task"),model);
+writeFileSync(resolve(visionDir,"NOTICE.txt"),"MediaPipe Tasks Vision 0.10.21 (Google LLC, Apache-2.0). Source: https://github.com/google-ai-edge/mediapipe/tree/v0.10.21\nModel: "+handModelURL+"\nModel SHA-256: "+handModelHash+"\nLicense: https://www.apache.org/licenses/LICENSE-2.0\n");
+console.log("Generated local DZ vector and raster sizes; verified pinned Operly and hand model assets.");

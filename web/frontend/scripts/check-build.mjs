@@ -108,3 +108,6 @@ if(process.env.DZ_WEB_BUILD_CONTEXT==="web-only"){
 }
 const assets=readdirSync(resolve(dist,'assets'));
 for(const id of curated){const stem=id.slice(7);assert.ok(assets.some(name=>name.startsWith(stem+'-')&&name.endsWith('.ttf')),id+': bundled asset missing');assert.match(catalog,new RegExp(stem+'-OFL\\.txt'));}
+
+const vision=resolve(dist,"assets/vision-0.10.21-fbc2a300");
+for(const name of ["vision_wasm_internal.js","vision_wasm_internal.wasm","vision_wasm_nosimd_internal.js","vision_wasm_nosimd_internal.wasm","hand_landmarker.task","NOTICE.txt"])assert.ok(readFileSync(resolve(vision,name)).length>0,"Missing local hand tracking asset: "+name);

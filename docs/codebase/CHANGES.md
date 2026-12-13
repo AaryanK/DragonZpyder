@@ -1,5 +1,16 @@
 # Codebase change records
 
+## 2026-12-13 — Local camera hand tracking for spatial inspection
+
+- `web/frontend/package.json`: Pin MediaPipe Tasks Vision 0.10.21 for on-device landmark inference.
+- `web/frontend/package-lock.json`: Lock exact package version and npm integrity; no runtime CDN code execution.
+- `web/frontend/scripts/prepare-desktop.mjs`: Copy versioned WASM assets and verify the official hand model by SHA-256; optional offline file uses the same integrity gate. Include source/license notice. Distribution license/notice review remains required before production deployment.
+- `web/frontend/src/SpatialArtifactPreview.jsx`: Explicit camera opt-in, CPU inference, throttled frames, pinch clutch, rotate/pan/zoom mode, stop on hide/unmount or errors. All gestures dispatch the existing local camera actions; no agent invocation or frame upload.
+- `web/frontend/src/spatial-mesh.js`: Deterministic gesture mapping with hand loss/release reset.
+- `web/frontend/scripts/test-workspace-runtime.mjs`: Test synthetic landmarks, clutch, actions and release.
+- `web/frontend/scripts/check-build.mjs`: Require local model and WASM assets in the built distribution.
+- `api/agent_platform/surfaces/web.py`: Describe the optional camera modality with existing spatial viewer capability.
+
 - `api/tests/test_product_appearance.py`: Exercise independent application schema, owner/viewer/editor access, single-use invitation and revision conflicts, including access revocation with a deterministic database fixture.
 
 ## 2026-12-13 — Independent shared table applications

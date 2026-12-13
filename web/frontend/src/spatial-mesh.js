@@ -116,3 +116,24 @@ export function meshSection(meta,axis,fraction){
  const normal=[0,0,0];normal[index]=1;
  return {source,normal,constant:-(source-center[index])*scale};
 }
+
+
+// Pinch acts as a local clutch. Releasing it or losing the hand resets the
+// anchor. Movement triggers bounded camera steps without model inference.
+export function handGestureStep(previous,landmarks,mode="rotate"){
+ if(!["rotate","pan","zoom"].includes(mode)||!Array.isArray(landmarks)||landmarks.length!==21||!landmarks.every(p=>p&&Number.isFinite(p.x)&&Number.isFinite(p.y)&&p.x>=-.25&&p.x<=1.25&&p.y>=-.25&&p.y<=1.25))return {anchor:null,action:null};
+ const d=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+ const palm=d(landmarks[0],landmarks[9]);
+ if(palm<.035||d(landmarks[4],landmarks[8])>palm*.32)return {anchor:null,action:null};
+ const center={x:1-(landmarks[4].x+landmarks[8].x)/2,y:(landmarks[4].y+landmarks[8].y)/2};
+ if(!previous||!Number.isFinite(previous.x)||!Number.isFinite(previous.y))return {anchor:center,action:null};
+ const dx=center.x-previous.x,dy=center.y-previous.y;
+ const threshold=Math.max(.035,Math.min(.08,palm*.25));
+ if(mode==="zoom"){
+  if(Math.abs(dy)<threshold)return {anchor:previous,action:null};
+  return {anchor:center,action:dy<0?"zoom_in":"zoom_out"};
+ }
+ if(Math.max(Math.abs(dx),Math.abs(dy))<threshold)return {anchor:previous,action:null};
+ const direction=Math.abs(dx)>Math.abs(dy)?(dx>0?"right":"left"):(dy<0?"up":"down");
+ return {anchor:center,action:mode+"_"+direction};
+}

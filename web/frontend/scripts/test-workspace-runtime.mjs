@@ -3,7 +3,7 @@ import {WIDGET_CONTRACTS,widgetContract,canDockWidget} from "../src/component-co
 import {readFileSync,existsSync} from "node:fs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import {inspectBinarySTL,inspectASCIISTL,inspectSTL,spatialViewAction,meshDisplayTransform,meshSourcePoint,meshPointDistance,meshSection} from "../src/spatial-mesh.js";
+import {inspectBinarySTL,inspectASCIISTL,inspectSTL,spatialViewAction,meshDisplayTransform,meshSourcePoint,meshPointDistance,meshSection,handGestureStep} from "../src/spatial-mesh.js";
 import {sameDeskLayout,deskSplitters,resizeDeskPair,layoutBindings,appendRecordedApplication,removeRecordedPanel,exportDeskConfiguration,importDeskConfiguration,datasetMatrix,aggregateDatasetComparison,datasetHistoryChange,datasetHistoryMove,focusDeskGrid,normalizeProposalLayout,buildDatasetArguments,deriveNumericDataset,projectRecordedDataset,validDeskLayout,deskGrid,dockDesk,editDesk,moveDesk,DEFAULT_DESK,reconcileInitialDraftRevision,mergeDatasetDraft,layoutRespectsLocks,toggleDeskPanelLock} from "../src/workspace-layout.js";
 test("recursive layouts, tabs, docking and legacy compatibility",()=>{
  const tree={panels:DEFAULT_DESK.panels,tree:{type:"split",axis:"horizontal",children:[{type:"split",axis:"vertical",children:[{type:"panel",id:"work"},{type:"panel",id:"sources"}]},{type:"panel",id:"chat"}]}};
@@ -267,4 +267,20 @@ test("mesh measurements preserve original coordinates and clipping units",()=>{
  assert.deepEqual(meshSection(meta,"Z",.75),{source:330,normal:[0,0,1],constant:-.5});
  assert.equal(meshSection(meta,"invalid",.5),null);
  assert.equal(meshSection(meta,"X",1.5),null);
+});
+
+
+test("hand gesture clutch is deterministic, bounded and resets on release or missing tracking",()=>{
+ const hand=Array.from({length:21},()=>({x:.5,y:.5}));
+ hand[0]={x:.5,y:.7};hand[9]={x:.5,y:.4};hand[4]={x:.49,y:.5};hand[8]={x:.51,y:.5};
+ const start=handGestureStep(null,hand);
+ assert.deepEqual(start,{anchor:{x:.5,y:.5},action:null});
+ const moved=hand.map(p=>({...p,x:p.x-.12}));
+ assert.equal(handGestureStep(start.anchor,moved).action,"rotate_right");
+ assert.equal(handGestureStep(start.anchor,moved,"pan").action,"pan_right");
+ const upward=hand.map(p=>({...p,y:p.y-.15}));
+ assert.equal(handGestureStep(start.anchor,upward,"zoom").action,"zoom_in");
+ const release=hand.map(p=>({...p}));release[4].x=.2;
+ assert.deepEqual(handGestureStep(start.anchor,release),{anchor:null,action:null});
+ assert.deepEqual(handGestureStep(start.anchor,[]),{anchor:null,action:null});
 });
