@@ -212,6 +212,7 @@ class GoogleStatelessClient:
             error=obj["error"]
             code=error.get("code") if isinstance(error,dict) else None
             raise McpHostUnavailable({-32021:"Workspace approval capability required",
+                -32601:"MCP tool not advertised",
                 -32602:"MCP arguments do not satisfy the advertised schema"}.get(code,"Modern MCP protocol rejected tool call"))
         if not isinstance(obj.get("result"),dict):
             raise McpHostUnavailable("Invalid Workspace response result")
@@ -267,7 +268,7 @@ class GoogleStatelessClient:
 
 def use_google_stateless_transport(grant, *, interactive_form=False):
     from .google_workspace_mcp import endpoint,SERVICES
-    return bool(interactive_form and grant.url in {endpoint(service) for service in SERVICES})
+    return grant.url in {endpoint(service) for service in SERVICES}
 
 
 @asynccontextmanager
@@ -303,11 +304,10 @@ async def open_sdk_client(grant,*,interactive_form=False,metadata_only=False):
                 event_hooks={"request":[check_request]},
                 limits=httpx.Limits(max_connections=4,max_keepalive_connections=2)) as http:
             if use_google_stateless_transport(grant,interactive_form=interactive_form):
-                # Keep ordinary discovery/invocation on the already deployed
-                # SDK path. The unqualified stateless implementation is only
-                # used by the separately gated approval service. No automatic
-                # transport fallback after any tool call.
-                client=GoogleStatelessClient(http,grant,True)
+                # Google Workspace endpoints use stateless JSON-RPC. Ordinary
+                # calls must not advertise elicitation or negotiate a session.
+                # No fallback or replay after any tool call.
+                client=GoogleStatelessClient(http,grant,interactive_form)
                 # tools/list is independently supported by Workspace; do not
                 # make optional server metadata discovery a prerequisite.
                 yield client
@@ -481,7 +481,7 @@ async def _call_tool_once(client, name, arguments):
                  for cls in type(exc).__mro__):
             reason = "Modern MCP protocol rejected tool call"
         else:
-            reason = "Modern MCP tool call unsuccessful"
+            raise _sdk_transport_failure(exc) from None
         raise McpHostUnavailable(reason) from None
 
 
