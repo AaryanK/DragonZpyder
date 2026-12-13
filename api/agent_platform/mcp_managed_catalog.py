@@ -490,7 +490,7 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
                 artifact_adapter=adapter_for_policy(policy) if getattr(catalog,"_artifact_context",None) is not None else None
                 return {"input_schema":_redact(schema,grant.headers["Authorization"][7:]),
                         **({"artifact_binding":{"adapter":artifact_adapter,
-                           "argument":"artifact_ids","instruction":"Pass selected or same-run generated file IDs to prepare_mcp_action.artifact_ids; omit arguments.attachments. Bytes are bound by the server."}} if artifact_adapter else {}),
+                           "argument":"artifact_ids","instruction":"Pass selected, same-run generated, or authorized published same-conversation file IDs to prepare_mcp_action.artifact_ids; omit arguments.attachments. Bytes are bound by the server."}} if artifact_adapter else {}),
                         **({"schema_artifact_binding":{"argument":"artifact_bindings",
                            "instruction":"For any live-schema string field requiring file content, set its exact location to null in arguments and pass a binding {file_id,path,encoding}. Path is a JSON array of object keys and array indices; encoding is base64 or utf8 as required by the tool. The server validates resolved arguments. Do not use for URL/path-only tools."}} if getattr(catalog,"_artifact_context",None) is not None and schema_binding_allowed(policy) else {}),
                         **mcp_actions.workflow_action_identity(record,policy,remote),
