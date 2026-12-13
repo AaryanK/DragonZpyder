@@ -516,3 +516,16 @@ def test_browser_ack_is_owner_scoped_completed_and_idempotent(ledger,monkeypatch
             await native.acknowledge_delivery(rid,object())
         assert wrong_owner.value.status_code==404
     asyncio.run(scenario())
+
+
+def test_crash_recovery_checkpoint_is_exact_and_latest():
+    from uuid import uuid4
+    from langchain_core.messages import HumanMessage,AIMessage
+    from agent_platform.first_party_chat import checkpoint_turn_id,recoverable_checkpoint_turn
+    rid=uuid4()
+    turn=HumanMessage(content="Create a report",id=checkpoint_turn_id(rid))
+    state={"messages":[HumanMessage(content="Old"),turn,AIMessage(content="Partial result")]}
+    assert recoverable_checkpoint_turn(state,rid)["messages"][0]==turn
+    assert recoverable_checkpoint_turn(state,uuid4()) is None
+    assert recoverable_checkpoint_turn({"messages":[*state["messages"],HumanMessage(content="New")]},rid) is None
+    assert recoverable_checkpoint_turn({"messages":[turn,turn]},rid) is None

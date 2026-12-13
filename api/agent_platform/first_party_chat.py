@@ -16,7 +16,7 @@ from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from time import monotonic_ns
 from datetime import datetime, timedelta, timezone
-from uuid import UUID, uuid4
+from uuid import UUID, uuid4, uuid5
 
 import asyncpg
 from fastapi import APIRouter, HTTPException, Request
@@ -1200,6 +1200,88 @@ def _ledger_response(row, fingerprint: str | None = None):
     return result
 
 
+def checkpoint_turn_id(request_id):
+    """Stable server-derived turn identity; never use a client-supplied turn ID."""
+    return str(uuid5(request_id,"dz-first-party-checkpoint-turn-v1"))
+
+
+def recoverable_checkpoint_turn(values,request_id):
+    from .execution_contract import exact_turn_state
+    turn_id=checkpoint_turn_id(request_id)
+    messages=values.get("messages") if isinstance(values,dict) else None
+    if not isinstance(messages,list):
+        return None
+    matching=[m for m in messages if getattr(m,"type",None)=="human"
+              and getattr(m,"id",None)==turn_id]
+    if len(matching)!=1 or not isinstance(matching[0].content,str):
+        return None
+    try:
+        return exact_turn_state(values,turn_id=turn_id,prompt=matching[0].content,require_answer=False)
+    except ValueError:
+        return None
+
+
+async def recover_interrupted_request(db, *, owner, request_id, row, runtime):
+    """Reconcile a stale request from its exact checkpoint, without any dispatch.
+
+    Post-processing and external effects are not assumed to have completed,
+    even when the checkpoint contains a final assistant message.
+    """
+    if row["status"] not in ("accepted","uncertain") or row.get("cancel_requested"):
+        return None
+    if runtime is None or runtime._checkpointer is None:
+        return None
+    cid=row["conversation_id"]
+    lock="dragonzpyder-first-party:"+owner+":"+str(cid)
+    if not await db.fetchval("SELECT pg_try_advisory_lock(hashtextextended($1,0))",lock):
+        return None
+    try:
+        stale=await db.fetchval("""SELECT EXISTS(SELECT 1 FROM dz_first_party_chat_requests
+            WHERE owner_id=$1 AND request_id=$2 AND conversation_id=$3 AND NOT cancel_requested
+            AND (status='uncertain' OR (status='accepted' AND updated_at<now()-interval '15 minutes')))""",
+            owner,request_id,cid)
+        if not stale:
+            return None
+        from .execution_contract import personal_thread,execution_receipt_report
+        from .runtime import summarize_checkpoint_evidence
+        config={"configurable":{"thread_id":personal_thread(owner,str(cid))}}
+        saved=await asyncio.wait_for(runtime._checkpointer.aget_tuple(config),timeout=5)
+        if saved is None:
+            return None
+        current=recoverable_checkpoint_turn(saved.checkpoint.get("channel_values"),request_id)
+        if current is None:
+            return None
+        report=summarize_checkpoint_evidence(current,termination_reason="interrupted_execution_recovered")
+        from . import artifacts
+        verified=[]
+        if artifacts.enabled():
+            rows=await db.fetch("""SELECT id FROM dz_agent_artifacts WHERE owner_id=$1 AND run_id=$2
+                AND direction='generated' AND storage_state='ready' ORDER BY created_at DESC LIMIT 20""",
+                owner,request_id)
+            for item in rows:
+                try:
+                    info,_=await artifacts.get(db,owner=owner,file_id=item["id"])
+                    verified.append({**info,"integrity_verified":True})
+                except Exception:
+                    continue
+        response={"conversation_id":str(cid),"request_id":str(request_id),
+                  "message":"Execution was interrupted. Recovered the persisted checkpoint and available files. "
+                            "External effects may be unconfirmed; reconcile them before continuing. No action was replayed.",
+                  "dispatch":"dragonzpyder_first_party","status":"incomplete",
+                  "termination_reason":"interrupted_execution_recovered",
+                  "history_turn_id":checkpoint_turn_id(request_id),"artifacts":verified,
+                  "execution_receipts":execution_receipt_report(report),
+                  "thread_checkpointed":True,"objective_verified":False,
+                  "recovery_requires_reconciliation":True}
+        committed=await db.fetchval("""UPDATE dz_first_party_chat_requests SET status='completed',
+            response=$4::jsonb,updated_at=now() WHERE owner_id=$1 AND request_id=$2 AND conversation_id=$3
+            AND status IN ('accepted','uncertain') AND NOT cancel_requested RETURNING request_id""",
+            owner,request_id,cid,json.dumps(response))
+        return response if committed==request_id else None
+    finally:
+        await db.execute("SELECT pg_advisory_unlock(hashtextextended($1,0))",lock)
+
+
 @router.get("/requests/{request_id}")
 async def request_status(request_id: UUID, request: Request):
     user = await _owner(request, changing=False)
@@ -1213,7 +1295,17 @@ async def request_status(request_id: UUID, request: Request):
     if row is None:
         raise HTTPException(404, "Request not found")
     result = _ledger_response(row)
-    if row["status"] != "completed":
+    if row["status"] in ("accepted","uncertain"):
+        try:
+            async with _conversation_db() as db:
+                recovered=await recover_interrupted_request(db,owner=user,request_id=request_id,row=row,
+                    runtime=getattr(request.app.state,"agent_runtime",None))
+            if recovered is not None:
+                result.update(status="completed",response=recovered)
+        except Exception:
+            # Status reads must remain usable if checkpoint recovery is unavailable.
+            pass
+    if result["status"] != "completed":
         from .workflow_conversation import scheduling_receipt
         async with _conversation_db() as db:
             receipt = await scheduling_receipt(db, user, row["conversation_id"], request_id)
@@ -1863,7 +1955,7 @@ async def _run_checkpointed_turn(agent, prompt, config, db, user, request_id, em
                           summarize_checkpoint_evidence)
     from .execution_contract import inference_recovery_reason
 
-    turn_id = str(uuid4())
+    turn_id = checkpoint_turn_id(request_id) if request_id is not None else str(uuid4())
     reason = None
     try:
         result = await _invoke_cancellable(agent, {
@@ -1920,7 +2012,7 @@ async def _continuation_context(db, *, owner, conversation_id, previous_id, sele
     ids=list(dict.fromkeys([*selected,*[r["id"] for r in available]]))[:5]
     info={"previous_request_id":str(previous_id),
           "termination_reason":str(report.get("termination_reason","unknown"))[:200],
-          "prior_answer":str(report.get("answer",""))[:4000],
+          "prior_answer":str(report.get("message",report.get("answer","")))[:4000],
           "recoverable_artifacts":[artifacts.metadata(r) for r in available if r["id"] in ids],
           "omitted_artifact_count":sum(r["id"] not in ids for r in available)}
     return ids,info

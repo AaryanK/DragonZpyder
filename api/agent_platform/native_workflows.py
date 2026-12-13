@@ -1499,7 +1499,7 @@ async def execute_phase(goal_id,app_state):
                     from .workflow_chains import ChainCheckpoint
                     checkpoint=ChainCheckpoint(db,owner=owner,run_id=run_id,
                                                plan_sha256=row["plan_sha256"])
-                    if not await checkpoint.open(recovering=recovering):
+                    if recovering and not await checkpoint.open(recovering=True):
                         return await stop("chain_outcome_unconfirmed","uncertain")
                 if recovering and phase.tool_chain is not None:
                     if checkpoint is None:
@@ -1572,6 +1572,9 @@ async def execute_phase(goal_id,app_state):
                             WHERE goal_id=$1 AND state='active' AND next_sequence=$2 AND NOT cancel_requested
                             RETURNING goal_id""",goal_id,seq)
                         if claimed!=goal_id:return await stop("phase_claim_lost")
+                    if checkpoint is not None and not recovering:
+                        if not await checkpoint.open(recovering=False):
+                            return await stop("chain_outcome_unconfirmed","uncertain")
                     from .execution_journal import begin as begin_journal
                     journal=await begin_journal(_conversation_db,owner=owner,request_id=plan.request_id,
                                                 goal_id=goal_id,phase=seq)

@@ -40,3 +40,5 @@ Bounded Hatchet cron occurrences and existing one-shot events now accept determi
 ## Automatic deterministic-chain crash recovery
 
 The workflow worker persists an encrypted checkpoint for each phase, with a durable pending fence before a tool call and settled output after the receipt. Recovery reconstructs completed outputs and skips them; pending calls are not replayed. Completed VM chains may finalize after confirmed VM destruction; an interrupted VM phase without a complete checkpoint remains uncertain. Existing maintenance wake delivery resumes non-VM chains from safe step boundaries. This is not a universal exactly-once guarantee.
+
+Foreground requests now use a deterministic server-owned checkpoint turn identity. Request-status reconciliation acquires the conversation lock, checks stale or uncertain ledger state, retrieves only the exact current turn and verifies ready artifact bytes. It records an incomplete recoverable response, not a success, without dispatching models or tools. Earlier checkpoints without the new identity and superseded turns fail closed.

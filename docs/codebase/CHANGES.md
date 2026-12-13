@@ -1,5 +1,13 @@
 # Codebase change records
 
+## 2026-12-13 — Foreground checkpoint crash reconciliation
+
+- `api/agent_platform/native_workflows.py`: Recover exact interrupted request evidence without replay, and initialize chain checkpoints only after phase admission.
+- `api/agent_platform/first_party_chat.py`: Recover exact interrupted request evidence without replay, and initialize chain checkpoints only after phase admission.
+- `api/tests/test_first_party_request_ledger.py`: Recover exact interrupted request evidence without replay, and initialize chain checkpoints only after phase admission.
+
+Legacy non-correlatable checkpoints remain unconfirmed; no external mutation is automatically replayed.
+
 ## 2026-12-13 — Crash-safe deterministic chain checkpoints
 
 - `api/agent_platform/workflow_chains.py`: Persist encrypted dispatch fences and completed step receipts; resume undispatched non-VM steps and recover completed VM chains.
