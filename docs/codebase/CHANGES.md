@@ -1,5 +1,11 @@
 # Codebase change records
 
+## 2026-12-13 — General charts and mathematical expression composition
+
+- `web/frontend/src/GenerativeUI.jsx`: Add a common labeled chart schema for numeric, categorical and distribution data; include signed/grouped bars, stacked bars, area, scatter, line, histogram and donut, data inspection, series toggles and bounded mathematical composition with piecewise functions and numerical calculus.
+- `api/agent_platform/surfaces/web.py`: Expose focused chart and expanded mathematical schemas, standard LaTeX and explicit simulation persistence; route unsupported symbolic and numerical computation through authorized tools.
+- `api/agent_platform/runtime.py`: Retain the modern chart component as independent presentation during failure recovery.
+
 ## 2026-12-13 — Persistent scientific parameters
 
 - `api/agent_platform/first_party_chat.py`: Support single-value workspace records for one-parameter scientific widgets with the existing owner and revision checks.
