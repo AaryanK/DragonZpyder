@@ -655,3 +655,5 @@ html[data-v4-nav="bottom"] #app-shell.dz-luminous-v4 .dz-desk-active{grid-row:2}
 html.dz-sidebar-collapsed:is([data-v4-nav="top"],[data-v4-nav="bottom"]) #app-shell.dz-luminous-v4 .dz-desk-active{grid-column:1/-1}
 @media(max-width:1200px){#app-shell.dz-luminous-v4 .dz-desk-active{grid-template-columns:minmax(0,1fr);grid-template-rows:auto;grid-auto-rows:auto;overflow:auto;align-content:start}#app-shell.dz-luminous-v4 .dz-desk-active>.workspace,#app-shell.dz-luminous-v4 .dz-desk-active>.dz-desk-slot{grid-row:auto!important;grid-column:1!important;min-height:300px}#app-shell.dz-luminous-v4 .dz-desk-active>.workspace{height:max(480px,65dvh)}}
 @media(max-width:750px){html #app-shell.dz-luminous-v4 .dz-desk-active,html.dz-sidebar-collapsed #app-shell.dz-luminous-v4 .dz-desk-active{grid-column:1;grid-row:1}html[data-v4-nav="top"] #app-shell.dz-luminous-v4 .dz-desk-active{grid-row:2}}
+
+.dz-desk-arrange strong[draggable="true"]{cursor:grab}.dz-desk-arrange strong[draggable="true"]:active{cursor:grabbing}.dz-desk-slot[hidden]{display:none!important}
