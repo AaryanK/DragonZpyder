@@ -1041,3 +1041,17 @@ Existing paths: `web/main.py`, `web/frontend/src/runtime.jsx`, `web/frontend/src
 
 - [`api/agent_platform/workspace_results.py`](../../api/agent_platform/workspace_results.py) — Workspace result validation, fixed error categories and bounded native card projection.
 - [`web/frontend/src/WorkspaceResultCards.jsx`](../../web/frontend/src/WorkspaceResultCards.jsx) — Native receipt-derived Gmail, Calendar and document presentation.
+
+## Universal artifact and media interoperability
+
+- [`api/agent_platform/mcp_artifact_binding.py`](../../api/agent_platform/mcp_artifact_binding.py) — Define reviewed provider-specific artifact binding and bounded Gmail attachment materialization.
+- [`api/agent_platform/media_composition.py`](../../api/agent_platform/media_composition.py) — Provide deterministic FFmpeg probing, muxing and duration and decode validation.
+- [`api/tests/test_cross_capability_media.py`](../../api/tests/test_cross_capability_media.py) — Exercise run-scoped artifact access, composition validation and inference recovery.
+- [`api/tests/test_mcp_artifact_binding.py`](../../api/tests/test_mcp_artifact_binding.py) — Exercise reviewed attachment binding, immutable metadata and authority failures.
+- [`apps/sandbox_runner/tests/mcp_artifact_transport.test.mjs`](../../apps/sandbox_runner/tests/mcp_artifact_transport.test.mjs) — Exercise private attachment route size, destination and action constraints.
+- [`docs/codebase/UNIVERSAL_ARTIFACT_MEDIA_RECOVERY.md`](../../docs/codebase/UNIVERSAL_ARTIFACT_MEDIA_RECOVERY.md) — Capability design, limitations and qualification plan.
+- [`apps/sandbox_runner/tests/README.md`](../../apps/sandbox_runner/tests/README.md) — Runner test directory guide.
+
+- [`api/agent_platform/computer_workspace_recovery.py`](../../api/agent_platform/computer_workspace_recovery.py) — Private isolated workspace archive capture, validation and reconstruction.
+
+- [`api/agent_platform/effect_reconciliation.py`](../../api/agent_platform/effect_reconciliation.py) — Exact-attempt proof registry, durable observations and native readback reconciliation.

@@ -502,7 +502,7 @@ function resolveArtifactLinks(text,files){
   const normalized=text.replace(/\]\(\/v2\/personal\/files\/([0-9a-f-]{36})\)/gi,(match,id)=>files.some(f=>validArtifact(f)&&f.id===id)?"](/dz/v2/personal/files/"+encodeURIComponent(id)+")":match);
   return normalized.replace(/\]\((?:sandbox:)?\/mnt\/data\/([^\s)]+)\)/g,(match,encoded)=>{try{const name=decodeURIComponent(encoded);const matches=files.filter(f=>validArtifact(f)&&f.filename===name);return matches.length===1?"](/dz/v2/personal/files/"+encodeURIComponent(matches[0].id)+")":match;}catch{return match;}});
 }
-function TranscriptRow({row,files,inlineFiles=[],v4=false,onStage,origin,onNavigate,latestTask=false,continueApproval=false,appearance,onLayoutPreview}){
+function TranscriptRow({row,files,inlineFiles=[],v4=false,onStage,origin,onNavigate,latestTask=false,continueApproval=false,appearance,onLayoutPreview,continueIncomplete}){
   const isUser=row.role==="user",pending=row.pending===true;
   const review=v4&&!isUser&&!pending&&!row.error&&origin&&validWorkflowReview(row.workflowDraft,row.widgetRequestId,origin.conversationId);
   return <article className={"message "+(isUser?"user":"assistant")+(pending?" dz-running":"")}><div className="message-avatar" aria-hidden={v4?true:undefined}>{isUser?(v4?<UiIcon name="user" size={17}/>:"You"):<img className="dz-assistant-mark" src="/brand-icon.png" alt=""/>}</div><div className="message-body"><div className="message-role">{isUser?"You":"DragonZpyder"}{v4&&pending&&!row.progress&&<span className="v4-message-status">Working</span>}{v4&&row.workflowResultId&&<span className="v4-message-status">Background workflow</span>}</div>
@@ -518,6 +518,7 @@ function TranscriptRow({row,files,inlineFiles=[],v4=false,onStage,origin,onNavig
     {v4&&origin&&row.mcpActionState==="pending"&&row.mcpActionId&&<McpActionReview key={row.mcpActionId} inline origin={origin} targetActionId={row.mcpActionId} continueTask={continueApproval} resumeParent={row.mcpRequestId} resumeId={row.mcpResumeId}/>}
     {v4&&origin&&latestTask&&!pending&&row.mcpConnectionRequest&&<McpConnectionInline request={row.mcpConnectionRequest} origin={origin} parentRequestId={row.widgetRequestId}/>}
     {v4&&origin&&continueApproval&&row.mcpActionState==="completed"&&row.mcpRequestId&&row.mcpResumeId&&<button type="button" disabled={pending} onClick={()=>workspaceState.resumeConnection?.(row.mcpRequestId,row.mcpResumeId,origin)}>Continue original task</button>}
+    {continueIncomplete&&!isUser&&!pending&&!row.error&&row.continuationAvailable===true&&<button type="button" className="ghost-btn" onClick={continueIncomplete}>{row.recoveryRequiresReconciliation?"Reconcile and continue":"Continue unfinished work"}</button>}
     {row.recovery&&<RecoveryActions check={row.recovery}/>}
   </div></article>;
 }
@@ -540,12 +541,13 @@ function NativeTranscript({v4=false,active=true,onNavigate,appearance,onLayoutPr
   }
   const remaining=data.files.filter(f=>!seen.has(f.id));
   const latestTaskRow=data.rows.filter(x=>!x.workflowResultId&&!x.mcpActionId&&!x.recoveredResponse).at(-1);
+  const latestContinuationRow=data.rows.filter(x=>!x.workflowResultId&&!x.mcpActionId).at(-1);
   const taskActions=data.rows.filter(x=>x.mcpActionId&&x.mcpRequestId&&x.mcpRequestId===latestTaskRow?.widgetRequestId);
   const pendingActions=taskActions.filter(x=>x.mcpActionState==="pending"),completedActions=taskActions.filter(x=>x.mcpActionState==="completed");
   const continuationAction=!taskActions.some(x=>["uncertain","executing"].includes(x.mcpActionState))?(pendingActions.length===1?pendingActions[0].id:pendingActions.length===0&&completedActions.length===1?completedActions[0].id:null):null;
   return <section className={"messages"+(data.visible&&!data.mesh?" active":"")} id="messages" aria-live="polite" hidden={data.mesh}>
     {data.archived&&<p className="message-meta">Read-only Operly archive. Start a new chat to use DragonZpyder.</p>}
-    {data.rows.map(row=><TranscriptRow key={row.id} row={row} latestTask={row.id===latestTaskRow?.id} continueApproval={row.id===continuationAction} files={data.files} inlineFiles={inlineByRow.get(row.id)} v4={v4} onStage={onStage} origin={origin} onNavigate={origin?onNavigate:undefined} appearance={appearance} onLayoutPreview={onLayoutPreview}/>)}
+    {data.rows.map(row=><TranscriptRow key={row.id} row={row} latestTask={row.id===latestTaskRow?.id} continueApproval={row.id===continuationAction} continueIncomplete={origin&&row.id===latestContinuationRow?.id&&!state.sending&&!state.meshBusy&&!state.runLimitReached&&typeof state.continueIncompleteRequest==="function"?()=>state.continueIncompleteRequest(row.id,origin):undefined} files={data.files} inlineFiles={inlineByRow.get(row.id)} v4={v4} onStage={onStage} origin={origin} onNavigate={origin?onNavigate:undefined} appearance={appearance} onLayoutPreview={onLayoutPreview}/>)}
     {data.notice&&<p role="status">{data.notice}</p>}
     {!!remaining.length&&<section className="dz-conversation-outputs"><h3>Files from this conversation</h3><ArtifactLinks files={remaining}/></section>}
   </section>;

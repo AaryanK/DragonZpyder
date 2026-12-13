@@ -170,7 +170,7 @@ export class NamespaceComputerBackend{
   expected(scope){return namespaceId(this.host,scope);}
   identity(id,rawScope){const scope=parseScope(rawScope);if(id!==this.expected(scope))throw fail("Namespace scope rejected",403);return coordinationScopeHash(scope);}
   receipt(id,row,state){return {id,session_id:id,state,expired:new Date(row.expires_at).getTime()<=Date.now(),expires_at:new Date(row.expires_at).toISOString(),
-    isolation:"railway_linux_namespace_v1",provider:"railway-service",profile:row.profile,network_policy:"off",private_network:false,personal_files:!!this.personalFilesKey,tools:SCOPED_TOOLS};}
+    isolation:"railway_linux_namespace_v1",provider:"railway-service",profile:row.profile,network_policy:"off",private_network:false,personal_files:!!this.sessions.get(id)?.ownerKey,tools:SCOPED_TOOLS};}
   async init(){
     const bwrap=await fs.stat("/usr/bin/bwrap");
     if(process.getuid?.()!==0||!bwrap.isFile()||bwrap.uid!==0||(bwrap.mode&0o6022))throw fail("Unprivileged namespace launcher policy unavailable");
@@ -211,13 +211,14 @@ export class NamespaceComputerBackend{
   }
   async create(payload){
     const req=parseCreate(payload),id=this.expected(req.scope),hash=this.identity(id,req.scope);
-    if(Boolean(req.personalFiles)!==Boolean(this.personalFilesKey)||req.personalFiles&&req.scope.scopeKind!=="personal")throw fail("Personal filesystem mode mismatch",409);
+    if((this.personalFilesKey&&req.personalFiles===undefined)||
+       (req.personalFiles===true&&(!this.personalFilesKey||req.scope.scopeKind!=="personal")))throw fail("Personal filesystem mode mismatch",409);
     if(this.busy.has(id)||this.sessions.has(id)||this.creating.has(id)||this.sessions.size+this.creating.size>=this.maxSessions)
       throw Object.assign(fail("Computer service capacity occupied",409),{allocationId:id});
     this.creating.add(id);this.busy.add(id);
     try{
       const row=await this.db.createNamespace(id,hash,this.boot,req.profile,req.ttlSeconds,this.maxSessions);
-      this.sessions.set(id,{id,hash,workspace:[],ownerKey:this.personalFilesKey?personalFilesIdentity(req.scope,this.personalFilesKey):null});
+      this.sessions.set(id,{id,hash,workspace:[],ownerKey:req.personalFiles?personalFilesIdentity(req.scope,this.personalFilesKey):null});
       return this.receipt(id,row,"active");
     }catch{throw Object.assign(fail("Namespace allocation unconfirmed"),{allocationId:id});}
     finally{this.creating.delete(id);this.busy.delete(id);}
