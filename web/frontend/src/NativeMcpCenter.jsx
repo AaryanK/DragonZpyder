@@ -323,29 +323,30 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false,
             available in first-party mode. Business operations remain inside
             the linked provider's explicit MCP permissions.</p>}
           <div className="dz-center-section-header">
-            <h3>Your accounts</h3>
+            <h3>Connected to your workspace</h3>
             <button type="button" disabled={busy} onClick={() => void refresh()}>Refresh</button>
           </div>
           {busy&&<p role="status">Checking connections…</p>}{ready&&!busy&&connections.length === 0 && <p>No connected MCP accounts. You can still
             use DragonZpyder's core agent without an Operly account.</p>}
-          <div className={embedded?"v4-app-grid":"dz-center-list"}>{connections.filter(account=>!embedded||appMatch(account.label,account.provider_id)).map(account => <div className={"dz-center-row"+(embedded?" v4-app-card":"")} key={account.connection_id}>
+          <div className={embedded?"v4-app-grid":"dz-center-list"}>{connections.filter(account=>!embedded||appMatch(account.label,account.provider_id,providerName(account.provider_id))).sort((a,b)=>embedded?Number(googleProvider(b.provider_id))-Number(googleProvider(a.provider_id)):0).map((account,index,listed) => <React.Fragment key={account.connection_id}>{embedded&&(index===0||googleProvider(account.provider_id)!==googleProvider(listed[index-1].provider_id))&&<h4 className="fe15-app-group">{googleProvider(account.provider_id)?"Google Workspace":"Other connected services"}</h4>}<div className={"dz-center-row"+(embedded?" v4-app-card":"")}>
             <div className={embedded?"v4-app-symbol":"dz-center-provider-symbol"}><ProviderIcon provider={account.provider_id}/>{embedded&&<span>{statusLabel(account.status)}</span>}</div>
             <div className="dz-center-row-body">
-              <label><input type="checkbox" disabled={busy||!ready||account.status!=="active"||(!selection.includes(account.connection_id)&&selection.length>=10)}
+              <strong className="fe15-app-name">{providerName(account.provider_id)}</strong>
+              <label className="fe15-permission"><input type="checkbox" aria-label={account.label||providerName(account.provider_id)} disabled={busy||!ready||account.status!=="active"||(!selection.includes(account.connection_id)&&selection.length>=10)}
                 checked={selection.includes(account.connection_id)}
                 onChange={e=>toggle(account.connection_id,e.target.checked)}/>
-                {" "}<strong>{account.label||providerName(account.provider_id)}</strong></label>
-              <small>{providerName(account.provider_id)} · {statusLabel(account.status)}{account.status==="active"?(account.automatic_chat?" · Automatic chat reads enabled":" · Manual access only"):""}</small>
-              {account.status==="active"&&<label><input type="checkbox" aria-label={"Allow automatic chat reads for "+(account.label||account.provider_id)} checked={account.automatic_chat} disabled={busy||!ready} onChange={e=>void setAutomatic(account,e.target.checked)}/> Allow automatic chat reads</label>}
-              {account.status==="active"&&<label><input type="checkbox" aria-label={"Allow foreground writes for "+(account.label||account.provider_id)} checked={account.automatic_actions} disabled={busy||!ready} onChange={e=>void setAutomatic(account,e.target.checked||account.automatic_chat,e.target.checked)}/> Allow foreground writes for requested operations</label>}
+                {" "} Select for this chat</label>
+              <small>{account.label&&account.label!==providerName(account.provider_id)&&account.label!==account.provider_id?account.label+" · ":""}{statusLabel(account.status)}{account.status==="active"?(account.automatic_chat?" · Automatic chat reads enabled":" · Manual access only"):""}</small>
+              {account.status==="active"&&<label className="fe15-permission"><input type="checkbox" aria-label={"Allow automatic chat reads for "+(account.label||account.provider_id)} checked={account.automatic_chat} disabled={busy||!ready} onChange={e=>void setAutomatic(account,e.target.checked)}/> Read relevant app data</label>}
+              {account.status==="active"&&<label className="fe15-permission"><input type="checkbox" aria-label={"Allow foreground writes for "+(account.label||account.provider_id)} checked={account.automatic_actions} disabled={busy||!ready} onChange={e=>void setAutomatic(account,e.target.checked||account.automatic_chat,e.target.checked)}/> Make requested changes</label>}
               <ScopeDetails scopes={account.scopes}/>
               {ready&&account.status==="active"&&providers.some(p=>p.provider_id===account.provider_id&&p.interactive_views)&&<McpAppPicker key={account.connection_id} alias={account.connection_id} session={session}/> }
               {ready&&account.status==="active"&&account.provider_id==="github"&&<GitHubSetup key={session+":"+account.connection_id} accountId={account.connection_id} session={session}/> }
-              {account.expires_at&&<small>Recorded access-token expiry: {new Date(account.expires_at).toLocaleString()}</small>}
+              {account.expires_at&&<details className="fe15-diagnostics"><summary>Connection details</summary><small>Recorded access-token expiry: {new Date(account.expires_at).toLocaleString()}</small></details>}
             </div>
             {account.status==="active"?<button className="dz-center-small-button" type="button" disabled={busy||!ready} onClick={()=>void disconnect(account)}>Disconnect</button>:
               !googleProvider(account.provider_id)&&providers.some(p=>p.provider_id===account.provider_id)&&<button className="dz-center-small-button" type="button" disabled={busy||!ready} onClick={()=>void connect(account.provider_id)}>Reconnect (new authorization)</button>}
-          </div>)}</div>
+          </div></React.Fragment>)}</div>
           {workspaceProviders.length>0&&<section className="dz-center-stack" aria-label="Google Workspace setup">
             <h3>Google Workspace</h3><p>Choose the services and exact Google permissions you want. Each selected service is authorized in sequence using the same Google sign-in window; no unselected service is connected.</p>
             {workspaceProviders.map(p=><div key={p.provider_id} className="dz-center-row"><ProviderIcon provider={p.provider_id}/><div className="dz-center-row-body">
@@ -358,14 +359,14 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false,
           <div className="dz-center-section-header"><h3>Available apps</h3></div><p className="dz-center-fineprint">Connecting authorizes reviewed and live-discovered tools for your foreground requests, within the permissions you grant at the provider. You can disable either after connecting. It does not authorize background writes.</p>
           {ready&&!busy&&providers.length === 0 && <p>No reviewed OAuth providers are enabled
             for this deployment.</p>}
-          <div className={embedded?"v4-app-grid":"dz-center-list"}>{providers.filter(p=>!googleProvider(p.provider_id)&&(!embedded||appMatch(p.provider_id,p.description))&&!connections.some(a=>a.provider_id===p.provider_id&&a.status==="active")).map(p => <div className={"dz-center-row"+(embedded?" v4-app-card":"")} key={p.provider_id}>
+          <div className={embedded?"v4-app-grid":"dz-center-list"}>{providers.filter(p=>!googleProvider(p.provider_id)&&(!embedded||appMatch(p.provider_id,p.description,providerName(p.provider_id)))&&!connections.some(a=>a.provider_id===p.provider_id&&a.status==="active")).map(p => <div className={"dz-center-row"+(embedded?" v4-app-card":"")} key={p.provider_id}>
             <div className={embedded?"v4-app-symbol":"dz-center-provider-symbol"}><ProviderIcon provider={p.provider_id}/>{embedded&&<span>Available</span>}</div>
             <div className="dz-center-row-body"><strong>{providerName(p.provider_id)}</strong>
               <small>{p.description || "MCP provider"}</small><ScopeDetails scopes={p.requested_scopes} requested/>
               {/^google(gmail|drive|docs|sheets|slides|calendar|people|tasks|chat)$/.test(p.provider_id)&&<label>DragonZpyder chat access <select value={googleModes[p.provider_id]||"read"} disabled={busy||!ready} onChange={e=>setGoogleModes(m=>({...m,[p.provider_id]:e.target.value}))}><option value="read">Read only</option>{p.provider_id!=="googlepeople"&&<option value="write">Read and requested writes</option>}</select><small>Google's separate consent screen determines OAuth scopes; this setting limits local chat access.</small></label>}</div>
             <button className="dz-center-small-button" type="button" disabled={busy||!ready} onClick={() => void connect(p.provider_id,!/^google(gmail|drive|docs|sheets|slides|calendar|people|tasks|chat)$/.test(p.provider_id)||googleModes[p.provider_id]==="write")}>Connect</button>
           </div>)}</div>
-          {embedded&&!busy&&!error&&appQuery.trim()&&!connections.some(x=>appMatch(x.label,x.provider_id))&&!providers.some(x=>appMatch(x.provider_id,x.description))&&<p role="status">No matching accounts or providers.</p>}
+          {embedded&&!busy&&!error&&appQuery.trim()&&!connections.some(x=>appMatch(x.label,x.provider_id,providerName(x.provider_id)))&&!providers.some(x=>appMatch(x.provider_id,x.description,providerName(x.provider_id)))&&<p role="status">No matching accounts or providers.</p>}
           <McpActionReview/>
           <p className="dz-center-fineprint">Read-only capabilities require a reviewed tool
             policy. Mutating business actions require independent authorization

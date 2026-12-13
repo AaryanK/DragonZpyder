@@ -18,7 +18,7 @@ import logging
 import os
 import re
 from urllib.parse import urlsplit
-from uuid import UUID,NAMESPACE_URL,uuid5
+from uuid import UUID,NAMESPACE_URL,uuid4,uuid5
 
 import httpx
 from fastapi import APIRouter,HTTPException,Request
@@ -298,6 +298,12 @@ def workflow_plan_contracts(plan):
     return contracts
 
 
+def uses_computer_steps(phases):
+    contracts=legacy_workflow_contracts()
+    return any(p.tool_chain and any(contracts.get(s.tool) and contracts[s.tool].requires_computer
+                                    for s in p.tool_chain.steps) for p in phases)
+
+
 def uses_media(phases):
     from .media_tools import MEDIA_WORKFLOW_CONTRACTS
     return any(p.tool_chain and any(s.tool in MEDIA_WORKFLOW_CONTRACTS
@@ -318,13 +324,18 @@ def uses_appearance(phases):
                                   for s in p.tool_chain.steps) for p in phases)
 
 
+def uses_workspace_values(phases):
+    return any(p.tool_chain and any(s.tool in {"workspace_values_get","workspace_values_update"}
+                                  for s in p.tool_chain.steps) for p in phases)
+
+
 def workflow_action_keys(phases):
-    from .mcp_actions import WORKFLOW_ACTION_NAME, workflow_action_key
+    from .mcp_actions import WORKFLOW_ACTION_NAMES, workflow_action_key
     keys=[]
     for phase in phases:
         if phase.tool_chain is not None:
             for step in phase.tool_chain.steps:
-                if step.tool==WORKFLOW_ACTION_NAME:
+                if step.tool in WORKFLOW_ACTION_NAMES:
                     try:
                         keys.append(workflow_action_key(step.arguments))
                     except ValueError:
@@ -339,8 +350,25 @@ def trigger_scope(plan, *, dispatched=False):
     an open-ended agent phase renewable write access. Existing native agent
     research schedules remain supported.
     """
-    if plan.allow_media or plan.allow_computer or plan.workspace_snapshot:
+    if plan.workspace_snapshot:
         raise WorkflowPlanRejected("trigger_resource_scope_unsupported")
+    if plan.allow_media or plan.allow_computer:
+        if any(p.tool_chain is None for p in plan.phases):
+            raise WorkflowPlanRejected("trigger_resources_require_deterministic_chain")
+        if plan.allow_media!=uses_media(plan.phases):
+            raise WorkflowPlanRejected("invalid_media_scope")
+        if plan.allow_media:
+            from .media_tools import enabled as media_enabled
+            if not media_enabled():
+                raise WorkflowPlanRejected("trigger_media_unavailable")
+        if plan.allow_computer:
+            if os.getenv("DRAGONZPYDER_NATIVE_DURABLE_COMPUTER_ENABLED")!="1":
+                raise WorkflowPlanRejected("trigger_computer_unavailable")
+            if not uses_computer_steps(plan.phases):
+                raise WorkflowPlanRejected("trigger_computer_scope_unused")
+    if any(step.tool=="workspace_values_update" and "expected_revision" not in step.bindings
+           for phase in plan.phases if phase.tool_chain for step in phase.tool_chain.steps):
+        raise WorkflowPlanRejected("trigger_workspace_revision_binding_required")
     if not dispatched and (plan.attachment_ids or plan.origin_artifacts):
         raise WorkflowPlanRejected("trigger_initial_artifacts_unsupported")
     if any(p.wait_for_mcp_action_id is not None for p in plan.phases):
@@ -352,9 +380,9 @@ def trigger_scope(plan, *, dispatched=False):
     if (mutating or plan.mcp_connection_ids) and any(p.tool_chain is None for p in plan.phases):
         raise WorkflowPlanRejected("trigger_private_or_mutating_chain_required")
     if plan.mcp_connection_ids and not any(s.tool in {
-        "describe_tool","invoke_tool","invoke_workflow_mcp_action"} for s in steps):
+        "describe_tool","invoke_tool","invoke_workflow_mcp_action","invoke_workflow_mcp_artifact_action"} for s in steps):
         raise WorkflowPlanRejected("trigger_connector_not_used")
-    return bool(mutating or plan.mcp_connection_ids)
+    return bool(mutating or plan.mcp_connection_ids or plan.allow_media or plan.allow_computer)
 
 
 def validate_plan(plan:WorkflowPlan):
@@ -692,6 +720,8 @@ async def create_workflow(plan:WorkflowPlan,request:Request):
         raise HTTPException(422,"Workspace snapshots are server-authored")
     if not enabled():
         raise HTTPException(503,"Durable workflows unavailable")
+    if uses_workspace_values(plan.phases) and not getattr(request.app.state,"personal_workspace_values_ready",False):
+        raise HTTPException(503,"Workspace dataset capability unavailable")
     if plan.allow_appearance and not getattr(request.app.state,"personal_appearance_ready",False):
         raise HTTPException(503,"Appearance capability unavailable")
     try:
@@ -722,7 +752,11 @@ async def workflow_status(owner,goal_id):
             "total_phases":len(plan_phases),"blocked_reason":row["blocked_reason"],
             "scheduled_wake_at":row.get("scheduled_wake_at") if row["state"]=="active" and row["next_sequence"]==0 else None,
             "next_timed_phase_at":(phase_due_at(WorkflowPlan.model_validate(as_json(row["plan"])),row["next_sequence"],phases[-1]["created_at"] if phases else None).isoformat() if row["state"]=="active" and row["blocked_reason"]=="timed_phase_wait" and row["next_sequence"]<len(plan_phases) else None),
+            "objective":as_json(row["plan"])["objective"][:4000],
             "phase_plan":[{"id":p["id"],"title":p["objective"][:400],
+                "objective":p["objective"],"wait_after_previous_minutes":p.get("wait_after_previous_minutes",0),
+                "expected_answer":p.get("expected_answer"),"depends_on":p.get("depends_on",[]),
+                "tool_chain":p.get("tool_chain"),
                 "required_artifact_names":p.get("required_artifact_names",[])[:20],
                 **({"required_tool_steps":p["required_tool_steps"]} if p.get("required_tool_steps") else {})} for p in plan_phases],
             "phase_receipts":results,"created_at":row["created_at"].isoformat(),"updated_at":row["updated_at"].isoformat(),
@@ -888,10 +922,13 @@ def native_workflow_tools(*,owner,session_hash,conversation_id,request_id,
         Explicitly selected metered media tools may be used in deterministic finite plans.
         Authorized appearance changes may use
         deterministic appearance_get and appearance_update with revision checks.
+        Confirmed workflows may update an existing saved dataset in this conversation using workspace_values_get and workspace_values_update. Freeze target identity; values may be literal or a typed scalar array from an earlier structured step. For recurring/event plans bind expected_revision from a same-target read in each wake; require the write step as acceptance evidence.
         Include every write step ID in required_tool_steps. Read-only MCP describe_tool and
         invoke_tool use selected accounts and the exact discovered schema hash.
         For an explicitly requested finite external action use describe_mcp_action in
         the current chat, then invoke_workflow_mcp_action in a deterministic plan.
+        For compatible binary/text destinations use invoke_workflow_mcp_artifact_action,
+        with a literal path and encoding and an artifact_file_id bound from a verified dependency.
         Copy exact identity hashes and selected account; only arguments can be data bindings.
         The exact action plan requires user confirmation once, before any wake.
         No interactive actions or automatic replay of uncertain writes.
@@ -915,7 +952,7 @@ def native_workflow_tools(*,owner,session_hash,conversation_id,request_id,
                 # not a new approval for every invocation during execution.
                 direct = (dispatch_allowed and (not use_computer or allow_computer)
                           and not workflow_action_keys(phases)
-                          and not any(p.tool_chain and any(t.tool=="appearance_update" for t in p.tool_chain.steps) for p in phases))
+                          and not any(p.tool_chain and any(t.tool in {"appearance_update","workspace_values_update"} for t in p.tool_chain.steps) for p in phases))
                 if not direct:
                     if prepare_draft is None:
                         raise WorkflowAdmissionRejected(403,"workflow_confirmation_required","Explicit workflow authority required")
@@ -1201,6 +1238,12 @@ async def sandbox_maintenance(payload:SandboxMaintenanceInput,request:Request):
                 result["library_events_sent"]=await asyncio.wait_for(flush_outbox(),timeout=15)
             except Exception:
                 result["library_events_sent"]=0
+            from .first_party_chat import reconcile_interrupted_requests
+            try:
+                result["interrupted_requests_recovered"]=await asyncio.wait_for(
+                    reconcile_interrupted_requests(getattr(request.app.state,"agent_runtime",None)),timeout=8)
+            except Exception:
+                result["interrupted_requests_recovered"]=0
             return result
         return await asyncio.wait_for(maintain(),timeout=90)
     except TimeoutError:
@@ -1480,21 +1523,47 @@ async def execute_phase(goal_id,app_state):
             compute_phase_deadline=180
             phase_computer=plan.allow_computer and (phase.tool_chain is None or any(
                 workflow_plan_contracts(plan)[step.tool].requires_computer for step in phase.tool_chain.steps))
+            checkpoint=None
+            allocation_id=run_id
+            snapshot_mode=False
             try:
                 if phase.tool_chain is None:
                     model=model_client(parent_job_id=str(goal_id))
-                elif recovering:
-                    return await stop("chain_outcome_unconfirmed","uncertain")
-                if recovering:
-                    # Never dispatch a paid model or external tool after an
-                    # uncertain in-flight step. Exact persisted answer only.
+                elif artifacts.enabled():
+                    from .workflow_chains import ChainCheckpoint
+                    checkpoint=ChainCheckpoint(db,owner=owner,run_id=run_id,
+                                               plan_sha256=row["plan_sha256"])
+                    if recovering and not await checkpoint.open(recovering=True):
+                        return await stop("chain_outcome_unconfirmed","uncertain")
+                if recovering and phase.tool_chain is not None:
+                    if checkpoint is None:
+                        return await stop("chain_outcome_unconfirmed","uncertain")
+                    chain_result=checkpoint.completed_result()
+                    if chain_result is None and phase_computer:
+                        if not checkpoint.snapshot_mode:
+                            return await stop("computer_chain_workspace_unconfirmed","uncertain")
+                        previous=await db.fetchval("""SELECT state FROM dz_computer_allocations
+                            WHERE run_id=$1 AND owner_id=$2""",checkpoint.allocation_id,owner)
+                        if previous!="destroyed":
+                            # Existing maintenance owns cleanup. Keep the phase
+                            # inflight so its wake can retry after confirmation.
+                            return {"goal_id":str(goal_id),"state":"inflight","reason":"computer_recovery_cleanup_wait"}
+                        allocation_id=uuid4()
+                    if chain_result is not None:
+                        current={"messages":chain_result["messages"],"files":workspace}
+                        if phase_computer:
+                            allocation=await db.fetchrow("SELECT state FROM dz_computer_allocations WHERE run_id=$1",checkpoint.allocation_id)
+                            if not allocation or allocation["state"]!="destroyed":
+                                return {"goal_id":str(goal_id),"state":"inflight","reason":"computer_recovery_cleanup_wait"}
+                if recovering and phase.tool_chain is None:
+                    # No replay of an uncertain agent phase: exact final checkpoint only.
                     agent=build_agent(model,runtime._checkpointer,parent_job_id=str(goal_id))
                     current=await read_current_turn(agent,config,turn_id=str(run_id),prompt=prompt,require_answer=True)
-                    if plan.allow_computer:
+                    if phase_computer:
                         allocation=await db.fetchrow("SELECT state FROM dz_computer_allocations WHERE run_id=$1",run_id)
                         if allocation and allocation["state"]!="destroyed":
                             return await stop("computer_cleanup_unconfirmed","uncertain")
-                else:
+                elif chain_result is None:
                     # Acquire a sandbox reservation and the phase fence in ONE
                     # transaction. If capacity is full no model/tool is invoked.
                     await authorize()
@@ -1508,25 +1577,36 @@ async def execute_phase(goal_id,app_state):
                         transport=ScopedComputerTransport.from_environment()
                         if transport.durable_command_deadline_limit == 480:
                             compute_phase_deadline=600
+                        snapshot_mode=checkpoint is not None
+                        if snapshot_mode:
+                            # A deterministic phase owns its workspace, not the
+                            # user's shared disk. Namespace supports both modes.
+                            transport.personal_files=False
+                            transport.isolated_workspace=True
                         @asynccontextmanager
                         async def claim_db():
                             yield db
                         try:
                             async with db.transaction():
-                                admission=ComputerAdmission(claim_db,scope=ComputerScope("personal",owner,str(run_id)),
-                                                            run_id=run_id,policy=policy)
+                                admission=ComputerAdmission(claim_db,scope=ComputerScope("personal",owner,str(allocation_id)),
+                                                            run_id=allocation_id,policy=policy)
                                 await admission.reserve()
-                                claimed=await db.fetchval("""UPDATE dz_native_workflows
+                                if recovering:
+                                    await checkpoint.replace_allocation(allocation_id,contracts=workflow_plan_contracts(plan))
+                                else:
+                                    claimed=await db.fetchval("""UPDATE dz_native_workflows
                                     SET state='inflight',blocked_reason=NULL,capacity_wait_since=NULL,
                                         capacity_retry_at=NULL,updated_at=now()
                                     WHERE goal_id=$1 AND state='active' AND next_sequence=$2 AND NOT cancel_requested
                                     RETURNING goal_id""",goal_id,seq)
-                                if claimed!=goal_id:raise RuntimeError("Phase claim lost")
+                                    if claimed!=goal_id:raise RuntimeError("Phase claim lost")
                         except ComputerAdmissionDenied as denied:
                             transient=denied.code in ("owner_concurrency_exhausted","global_concurrency_exhausted") or (
                                 policy.outstanding_only and denied.code in ("owner_spend_reservation_exhausted","global_spend_reservation_exhausted"))
                             if not transient:
                                 return await stop("sandbox_"+denied.code)
+                            if recovering:
+                                return {"goal_id":str(goal_id),"state":"inflight","reason":"computer_recovery_capacity_wait"}
                             if row.get("capacity_wait_since") and (datetime.now(timezone.utc)-row["capacity_wait_since"]).total_seconds()>=1800:
                                 return await stop("sandbox_capacity_wait_timeout")
                             waiting=await db.fetchval("""UPDATE dz_native_workflows SET
@@ -1537,15 +1617,22 @@ async def execute_phase(goal_id,app_state):
                                 RETURNING goal_id""",goal_id,seq)
                             if waiting!=goal_id:return await stop("phase_claim_lost")
                             return {"goal_id":str(goal_id),"state":"active","reason":"sandbox_capacity_wait"}
-                        run=admitted_run(db_factory=_conversation_db,owner=owner,run_id=run_id,
+                        run=admitted_run(db_factory=_conversation_db,owner=owner,run_id=allocation_id,
                             policy=policy,transport=transport,authorize=authorize,pre_reserved=True,
-                            deadline_seconds=compute_phase_deadline)
+                            max_calls=64 if snapshot_mode else 16, deadline_seconds=compute_phase_deadline)
                         run.telemetry=run_telemetry
-                    else:
+                    elif not recovering:
                         claimed=await db.fetchval("""UPDATE dz_native_workflows SET state='inflight',updated_at=now()
                             WHERE goal_id=$1 AND state='active' AND next_sequence=$2 AND NOT cancel_requested
                             RETURNING goal_id""",goal_id,seq)
                         if claimed!=goal_id:return await stop("phase_claim_lost")
+                    if checkpoint is not None and not recovering:
+                        checkpoint.snapshot_mode=snapshot_mode
+                        if not await checkpoint.open(recovering=False):
+                            return await stop("chain_outcome_unconfirmed","uncertain")
+                    if recovering and snapshot_mode and checkpoint.workspace is not None:
+                        from .computer_workspace_recovery import restore_workspace
+                        await restore_workspace(run,checkpoint.workspace)
                     from .execution_journal import begin as begin_journal
                     journal=await begin_journal(_conversation_db,owner=owner,request_id=plan.request_id,
                                                 goal_id=goal_id,phase=seq)
@@ -1576,7 +1663,9 @@ async def execute_phase(goal_id,app_state):
                                 raise PermissionError("Read-only connector grant cannot authorize actions")
                             from .mcp_actions import workflow_action_tools
                             delegated.extend(workflow_action_tools(manager=manager,owner=owner,
-                                allowed=phase_action_keys,authorize=authorize))
+                                allowed=phase_action_keys,authorize=authorize,
+                                artifact_context={"run_id":run_id,"selected_ids":tuple(selected),
+                                                  "db_factory":_conversation_db}))
                     computer_binding=None
                     if phase_computer:
                         from .computer_artifacts import ComputerArtifacts
@@ -1588,7 +1677,7 @@ async def execute_phase(goal_id,app_state):
                         chain_tools=[*native_artifacts,*delegated]
                         async def authorize_bound():
                             await authorize()
-                            if uses_appearance([phase]):
+                            if uses_appearance([phase]) or uses_workspace_values([phase]):
                                 await verify_authority(owner,row["session_hash"])
                         chain_tools.extend(await REGISTRY.bind(plan,BindingContext(
                             owner,authorize_bound,_conversation_db,app_state,run_id,tuple(selected),run_telemetry),
@@ -1601,11 +1690,21 @@ async def execute_phase(goal_id,app_state):
                             from .computer_artifacts import computer_artifact_tools
                             chain_tools.extend(computer_tools(run))
                             chain_tools.extend(computer_artifact_tools(computer_binding))
+                            from .media_composition import computer_media_tools
+                            chain_tools.extend(computer_media_tools(computer_binding))
                         origin={"artifacts":[item.model_dump(mode="json") for item in plan.origin_artifacts]}
+                        workspace_capture=None
+                        if snapshot_mode:
+                            from .computer_workspace_recovery import capture_workspace
+                            async def workspace_capture():
+                                return await capture_workspace(run)
+                        from .effect_reconciliation import native_reconcilers
+                        reconcilers=native_reconcilers(db,workspace=checkpoint.workspace if checkpoint else None)
                         try:
                             chain_result=await asyncio.wait_for(execute_chain(phase.tool_chain,tools=chain_tools,
                                 dependencies=chain_dependencies,origin=origin,authorize=authorize,
-                                allow_computer=phase_computer,telemetry=run_telemetry),timeout=compute_phase_deadline if run else (180 if plan.allow_media else 90))
+                                allow_computer=phase_computer,telemetry=run_telemetry,checkpoint=checkpoint,
+                                workspace_capture=workspace_capture,reconcilers=reconcilers),timeout=compute_phase_deadline if run else (180 if plan.allow_media else 90))
                             current={"messages":chain_result["messages"],"files":workspace}
                         finally:
                             if run and not await run.close():
@@ -1684,6 +1783,10 @@ async def execute_phase(goal_id,app_state):
                         (goal_id,sequence,phase_id,report,report_sha256)
                         VALUES($1,$2,$3,$4::jsonb,$5)""",goal_id,seq,phase.id,
                         json.dumps(report,ensure_ascii=False),plan_digest(report))
+                    if checkpoint is not None and checkpoint.snapshot_mode:
+                        # The phase is now atomically committed; private recovery
+                        # bytes are no longer necessary.
+                        await db.execute("UPDATE dz_chain_checkpoints SET workspace=NULL WHERE owner_id=$1 AND run_id=$2",owner,run_id)
                     if terminal=="completed":
                         from .hatchet_library_events import publish
                         await publish(db,owner=owner,event_type="workflow.completed",subject=goal_id,data={})
@@ -1697,6 +1800,19 @@ async def execute_phase(goal_id,app_state):
                 if cancelled:
                     return await stop("cancelled","cancelled")
                 if isinstance(exc,ChainOutcomeUnconfirmed):
+                    # Reconciliation wakes use the same checkpoint and cannot
+                    # dispatch a pending effect without authoritative proof.
+                    if checkpoint is not None and checkpoint.reconciliation_attempts<2:
+                        checkpoint.reconciliation_attempts+=1
+                        try:
+                            await checkpoint._commit()
+                            await db.execute("""UPDATE dz_native_workflows SET
+                                capacity_retry_at=now()+interval '1 minute',
+                                updated_at=now()-interval '20 minutes'
+                                WHERE goal_id=$1 AND state='inflight' AND NOT cancel_requested""",goal_id)
+                            return {"goal_id":str(goal_id),"state":"inflight","reason":"chain_reconciliation_wait"}
+                        except Exception:
+                            pass
                     return await stop(str(exc),"uncertain",step_id=exc.step_id,tool_name=exc.tool_name)
                 if isinstance(exc,(ChainRejected,ChainFailure)):
                     # Only fixed internal codes; never expose tool payloads or

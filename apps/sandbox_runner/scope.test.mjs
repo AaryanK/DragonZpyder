@@ -21,6 +21,10 @@ test("expiry fails closed; only authorized cleanup may allow expiry",()=>{
 });
 test("network, deadlines, and unsupported operations fail closed",()=>{
   assert.equal(parseCreate({scope:alice}).networkPolicy,"off");
+  assert.equal(parseCreate({scope:alice}).personalFiles,undefined);
+  assert.equal(parseCreate({scope:alice,personalFiles:false}).personalFiles,false);
+  assert.equal(parseCreate({scope:alice,personalFiles:true}).personalFiles,true);
+  assert.throws(()=>parseCreate({scope:alice,personalFiles:"false"}));
   assert.throws(()=>parseCreate({scope:alice,networkPolicy:"web"}));
   assert.throws(()=>parseCreate({scope:alice,ttlSeconds:NaN}));
   assert.throws(()=>parseToolArguments("web.fetch",{url:"https://example.org"}));

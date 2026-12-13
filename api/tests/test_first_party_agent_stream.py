@@ -315,14 +315,18 @@ def test_typed_inference_repair_is_bounded_and_never_replays_actions(code):
     if code in ("agent_provider_payment_required","agent_provider_access_denied"):
         assert len(calls)==1
     else:
-        assert len(calls)==2
-        assert calls[1].messages[0].type=="system"
-        assert "complete valid JSON" in calls[1].messages[0].content
-        assert calls[1].messages[1:] == original
+        assert len(calls)==3
+        for call in calls[1:]:
+            assert call.messages[0].type=="system"
+            assert "complete tool call" in call.messages[0].content
+            assert call.messages[1:] == original
         assert request.messages == original
         with pytest.raises(ProviderError):
             asyncio.run(middleware.awrap_model_call(request,handler))
-        assert len(calls)==3
+        assert len(calls)==5
+        with pytest.raises(ProviderError):
+            asyncio.run(middleware.awrap_model_call(request,handler))
+        assert len(calls)==6
 
 def test_public_mcp_outcomes_distinguish_provider_response_and_authorization():
     from langchain_core.messages import ToolMessage

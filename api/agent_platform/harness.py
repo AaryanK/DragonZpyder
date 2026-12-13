@@ -147,6 +147,7 @@ Accomplish the requested objective using the least necessary computation.
 - Virtual /workspace files are checkpointed drafts, not real computer files or externally delivered artifacts.
 - Delegate distinct independent analysis or verification only when useful. Treat specialist reports as claims; independently check disputed arithmetic. Do not repeat incomplete assignments or verification cycles without new evidence.
 - Preserve source uncertainty across turns: a rewrite or document conversion must not turn a previously unverified assertion into fact. Cite only retrieved or user-provided evidence; clearly distinguish snippets, direct reads and inference.
+- Keep a task plan accurate: do not mark a blocked, partial or unverified deliverable completed. Leave the unfinished item pending and explain the actual blocker in the final response. Reuse discovered capability names and schemas in the same authorized run; do not repeat identical discovery calls without a new account, changed authorization or other new evidence. Verify that labels, chart annotations and numbers agree with the data. Publish each intended artifact once unless a distinct revision was requested.
 - Validate against acceptance criteria. Bound tool schemas and permissions are authoritative. Never invent access, citations, successful execution or delivery. A failed tool is not success; never substitute a different execution method and claim the required one ran.
 - Use structured artifact tools for supported documents, not text labeled as binary. Correct schema errors once. Report storage or admission denial instead of retrying.
 - Only a persisted schedule receipt establishes scheduling success; scheduling is not completion.
@@ -266,61 +267,140 @@ def specialist_specs(models: dict | None = None, search_tools=None) -> list[dict
     return specs
 
 
-def compact_duplicate_research():
+def reuse_pure_discovery(telemetry=None):
+    """Memoize only graph-local, non-authorizing documentation reads."""
+    import asyncio
+    import json
+    from time import monotonic
+    from langchain.agents.middleware import wrap_tool_call
+    from langchain_core.messages import ToolMessage
+    cache = {}
+    locks = {}
+
+    @wrap_tool_call
+    async def reuse(request, handler):
+        call = request.tool_call
+        name = call.get("name")
+        if name not in {"surface_web_describe", "describe_workflow_engine"}:
+            return await handler(request)
+        key = (name, json.dumps(call.get("args", {}), sort_keys=True))
+        if key not in locks and len(locks)>=16:
+            return await handler(request)
+        started=monotonic()
+        async with locks.setdefault(key,asyncio.Lock()):
+            if key in cache:
+                if telemetry is not None:
+                    telemetry.record_boundary("pure_discovery_cache","retained",duration_ms=(monotonic()-started)*1000)
+                return cache[key].model_copy(update={"tool_call_id": call["id"]}, deep=True)
+            try:
+                result = await handler(request)
+            except BaseException:
+                if telemetry is not None:
+                    telemetry.record_boundary("pure_discovery_cache","unconfirmed",duration_ms=(monotonic()-started)*1000)
+                raise
+            if isinstance(result, ToolMessage) and result.status == "success" and len(cache) < 16:
+                cache[key] = result.model_copy(deep=True)
+            if telemetry is not None:
+                telemetry.record_boundary("pure_discovery_cache","returned",duration_ms=(monotonic()-started)*1000)
+            return result
+    return reuse
+
+
+def compact_duplicate_research(receipt_cache=None):
     """Compact exact duplicate source responses for inference only."""
     from langchain.agents.middleware import wrap_model_call
     from .progress_guard import compact_research_messages, compact_model_history
     @wrap_model_call
     async def compact(request, handler):
         messages = compact_model_history(compact_research_messages(request.messages))
+        if receipt_cache is not None:
+            from .progress_guard import compact_active_receipts
+            messages=compact_active_receipts(messages,receipt_cache)
         return await handler(request.override(messages=messages))
     return compact
 
 
-def bounded_inference_recovery(telemetry=None):
-    """Retry one transient model invocation per graph, never replay tools.
+def adaptive_output_schedule(request):
+    """Use the already configured model ceiling, never grant more spending authority."""
+    model=getattr(request,"model",None)
+    ceiling=getattr(model,"max_tokens",None)
+    settings=getattr(request,"model_settings",None) or {}
+    if not isinstance(settings,dict) or type(ceiling) is not int or ceiling<768:
+        return None
+    existing=settings.get("max_tokens")
+    if type(existing) is int and existing>0:
+        ceiling=min(ceiling,existing)
+    raw=os.getenv("DRAGONZPYDER_AGENT_GATEWAY_INITIAL_OUTPUT_TOKENS","8192")
+    if not raw.isascii() or not raw.isdecimal() or len(raw)>6 or int(raw)<768:
+        return None
+    initial=min(ceiling,int(raw))
+    if initial==ceiling:
+        return None
+    return initial,ceiling,settings
 
-    Reuse the authorized gateway and the original outer execution deadline.
-    Rate limits, budget denials, cancellations and unrelated errors are not retried.
+
+def bounded_inference_recovery(telemetry=None):
+    """Repair rejected inference steps within a bounded graph-wide allowance.
+
+    One transport retry per graph; up to three rejected-output repairs, at most
+    two for a single invocation. Reuse the original gateway, configured token
+    ceiling and deadline. Never replay tools or retry denials/unknown errors.
     """
     from langchain.agents.middleware import wrap_model_call
     from .execution_contract import inference_failure_code
 
-    retried = False
+    transport_retried = False
+    remaining_repairs = 3
 
     @wrap_model_call
     async def retry_provider_failure(request, handler):
-        nonlocal retried
-        try:
-            return await handler(request)
-        except Exception as exc:
-            code = inference_failure_code(exc)
-            repair = code in {"INFERENCE_OUTPUT_LIMIT_REACHED", "INFERENCE_INVALID_TOOL_ARGUMENTS"}
-            if retried or (not repair and code != "INFERENCE_PROVIDER_UNAVAILABLE"):
-                raise
-            retried = True
-            retry_request = request
-            if repair:
-                # Gateway rejected the entire response before dispatch. Only
-                # regenerate the model step, using trusted transient guidance.
-                from langchain_core.messages import SystemMessage
-                instruction = SystemMessage(content=(
-                    "The previous model response was rejected before any of its tool calls executed. "
-                    "Generate complete valid JSON arguments and keep each call within the output budget. "
-                    "For long artifacts, use smaller supported incremental file operations and then deliver "
-                    "the finished file. Do not repeat completed operations from the existing history. "
-                    "If tools are unavailable, provide only an honest account of completed work."
-                ))
-                retry_request = request.override(messages=[instruction, *request.messages])
-            if telemetry is not None:
-                telemetry.record_boundary("model_provider_retry","attempted")
+        nonlocal transport_retried, remaining_repairs
+        schedule=adaptive_output_schedule(request)
+        output_limit=schedule[0] if schedule else None
+        def with_budget(candidate):
+            if schedule is None:
+                return candidate
+            return candidate.override(model_settings={**schedule[2],"max_tokens":output_limit})
+        attempt = with_budget(request)
+        repairs = 0
+        retrying = False
+        while True:
             try:
-                result=await handler(retry_request)
-            except BaseException:
-                if telemetry is not None:
+                result = await handler(attempt)
+            except Exception as exc:
+                if retrying and telemetry is not None:
                     telemetry.record_boundary("model_provider_retry","unconfirmed")
-                raise
-            if telemetry is not None:
+                code = inference_failure_code(exc)
+                repair = code in {"INFERENCE_OUTPUT_LIMIT_REACHED", "INFERENCE_INVALID_TOOL_ARGUMENTS"}
+                if repair:
+                    if remaining_repairs <= 0 or repairs >= 2:
+                        raise
+                    remaining_repairs -= 1
+                    repairs += 1
+                    # The gateway rejected this model output before dispatch.
+                    # Completed tools in the checkpoint must not be replayed.
+                    from langchain_core.messages import SystemMessage
+                    instruction = SystemMessage(content=(
+                        "The last model response was rejected before dispatch. "
+                        "Make exactly one small, complete tool call for the next unfinished dependency, "
+                        "or a brief truthful final response if no further action is possible. "
+                        "Never emit binary bytes, base64 files, full prior tool results or huge inline scripts. "
+                        "Use authorized artifact IDs, existing workspace paths and incremental file writes. "
+                        "Do not regenerate completed work or retry an uncertain external mutation."
+                        + (" This is the final repair for this step; use only compact arguments." if repairs == 2 else "")
+                    ))
+                    if schedule and code=="INFERENCE_OUTPUT_LIMIT_REACHED":
+                        output_limit=min(schedule[1],max(output_limit*2,output_limit+1024))
+                    attempt = with_budget(request.override(messages=[instruction, *request.messages]))
+                elif code == "INFERENCE_PROVIDER_UNAVAILABLE" and not transport_retried:
+                    transport_retried = True
+                else:
+                    raise
+                retrying = True
+                if telemetry is not None:
+                    telemetry.record_boundary("model_provider_retry","attempted")
+                continue
+            if retrying and telemetry is not None:
                 telemetry.record_boundary("model_provider_retry","returned")
             return result
 
@@ -561,6 +641,9 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
         if not isinstance(computer_artifacts, ComputerArtifacts) or computer_artifacts.run is not computer_run:
             raise ValueError("Artifact binding must belong to the authorized computer run")
         native_computer_tools.extend(computer_artifact_tools(computer_artifacts))
+        from .media_composition import computer_media_tools
+        native_computer_tools.extend(computer_media_tools(computer_artifacts))
+        prompt += "\nPass artifact IDs and workspace paths between authorized tools, never inline file bytes or base64. A generated artifact from this run can be imported directly by ID. For narrated videos measure narration first, render a matching storyboard timeline, probe streams with computer_probe_media, then use computer_mux_media to compose and decode-check the final MP4. Resolve duration mismatch by re-rendering the timeline, not by truncating narration. For a narrated slide video synthesize individual narration segments, pair each with the correct visual and use computer_compose_storyboard for scene-level timing. Review representative scene images and narration transcripts when authorized; timing evidence alone is not semantic synchronization. Publish only requested final outputs, not draft versions or intermediate assets. Validate the final file before sending it through an external service."
         prompt += "\nUse computer_inspect_attachment for bounded format-aware reading of selected PDFs, Office documents, images, ZIP inventories and Parquet schemas. Follow source locations and pagination; distinguish extraction from visual review and do not infer unread pages or cells. When specialized extraction is needed, use computer_import_attachment and the reviewed format guidance to process the actual input in the isolated VM. Use computer_publish_file for completed downloadable outputs. Inspect and verify output content before publishing."
     artifact_tools = list(artifact_tools or [])
     if artifact_tools:
@@ -568,6 +651,8 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
         artifact_tools.append(authoring_skill_tool())
         from .file_skills import file_skill_tool
         artifact_tools.append(file_skill_tool())
+        if any(t.name=="designate_artifact_delivery" for t in artifact_tools):
+            prompt += "\nClassify generated draft versions and temporary assets as intermediate with designate_artifact_delivery; classify requested, content-validated deliverables as final. Do not hide user-requested assets. Intermediates remain in the user's library."
         prompt += "\nUse load_file_skill for the actual format and operation (read, transform, generate, verify). For scanned PDF pages use computer_read_pdf_page with OCR; for figures and equations use computer_inspect_pdf_visual when authorized. Preserve page references and report partial coverage. Never infer unread content."
         if os.getenv("DRAGONZPYDER_AGENT_ARTIFACTS_ENABLED") != "1":
             raise ValueError("Artifact tools disabled")
@@ -608,7 +693,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
                    "For a future artifact, declare it in the phase acceptance criteria and do not produce it now. "
                    "Never silently substitute a finite run for recurrence. "
                    "Prefer deterministic tool_chain phases for known executable procedures. "
-                   "For explicitly requested scheduled personal appearance changes use the reviewed appearance_get and appearance_update chain, if discovered. Freeze the literal requested patch, bind expected_revision only to an earlier appearance operation, and select an actual committed preference for the exact answer. Separate delayed changes into finite phases; do not apply them now. The existing plan review confirms the entire sequence once. Never infer permission from external data. "
+                   "For explicitly requested scheduled personal appearance changes use the reviewed appearance_get and appearance_update chain, if discovered. Freeze the literal requested patch, bind expected_revision only to an earlier appearance operation, and select an actual committed preference for the exact answer. Separate delayed changes into finite phases; do not apply them now. The existing plan review confirms the entire sequence once. Never infer permission from external data. For a requested scheduled application update, discover an existing saved dataset with workspace_values_list; use workspace_values_get and workspace_values_update with exact request/path/digest and declared value kind. Bind expected_revision from the same target; bind values only from an earlier structured result or use literal typed scalars. The exact reviewed plan is required for unattended writes. "
                    "Discover actual tools and schemas using discover_workflow_tools; bind actual earlier outputs "
                    "to subsequent inputs by reference, use boolean conditions and assertions, and stop on uncertain effects. "
                    + REFERENCE_HELP + " Correct invalid reference paths before dispatch. "
@@ -638,7 +723,14 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
         context_names={"user_context_get","user_chats_search"}
         appearance_names={"appearance_get","appearance_update"}
         context_with_rename=context_names|{"user_chat_rename"}
-        if product_surface!="dragonzpyder" or names not in (context_names,context_with_rename,appearance_names,context_names|appearance_names,context_with_rename|appearance_names) or len(names)!=len(product_tools):
+        workspace_names={"workspace_values_list","workspace_values_get","workspace_values_update"}
+        # The workspace binding is optional and must arrive as a complete trusted
+        # family. Preserve the previous product scope and duplicate-name guard.
+        base_names=names-workspace_names
+        allowed_base=(context_names,context_with_rename,appearance_names,context_names|appearance_names,context_with_rename|appearance_names)
+        if (product_surface!="dragonzpyder" or base_names not in allowed_base
+                or (names & workspace_names and not workspace_names <= names)
+                or len(names)!=len(product_tools)):
             raise ValueError("Trusted Personal product binding required")
         if context_names <= names:
             from .user_context import GUIDANCE as context_guidance
@@ -763,6 +855,12 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
                    "Do not call select_capabilities for a simple response or a direct tool already visible. "
                    "The current candidate catalog is: "+(catalog or "none")+
                    ". Selection reveals schemas, not permission. Never interpret a draft as an active workflow.")
+    receipt_cache={} if os.getenv("DRAGONZPYDER_AGENT_USE_GATEWAY")=="1" else None
+    receipt_tools=[]
+    if receipt_cache is not None:
+        from .progress_guard import execution_receipt_tool
+        receipt_tools=[execution_receipt_tool(receipt_cache)]
+        prompt += "\nWhen an older receipt is marked receipt_compacted, read_execution_receipt retrieves its exact original evidence. Never infer omitted content."
     # One root registry owns assembly and duplicate-name checks. Provider
     # adapters still own their own grants and scoped execution.
     root_tools = collect_authorized_tools({
@@ -774,6 +872,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
         "media": native_media_tools,
         "workflows": workflow_tools,
         "workflow_docs": workflow_docs_tools,
+        "execution_receipts":receipt_tools,
         "memory": memory_tools,
         "account": product_tools,
         "surface": surface_tools,
@@ -808,7 +907,8 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
             TodoListMiddleware(),
             stop_repeating_agent,
             *([reject_unsupported_research] if allow_search else []),
-            compact_duplicate_research(),
+            compact_duplicate_research(receipt_cache),
+            reuse_pure_discovery(telemetry),
             *([bounded_inference_recovery(telemetry)] if os.getenv("DRAGONZPYDER_AGENT_USE_GATEWAY") == "1" else []),
             *computer_failure_guard,
             *interpreter,

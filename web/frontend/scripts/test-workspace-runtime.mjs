@@ -1,0 +1,92 @@
+import {evaluateWorkbook} from "../src/workbook-calc.js";
+import test from "node:test";
+import assert from "node:assert/strict";
+import {normalizeProposalLayout,buildDatasetArguments,deriveNumericDataset,projectRecordedDataset,validDeskLayout,deskGrid,dockDesk,editDesk,DEFAULT_DESK} from "../src/workspace-layout.js";
+test("recursive layouts, tabs, docking and legacy compatibility",()=>{
+ const tree={panels:DEFAULT_DESK.panels,tree:{type:"split",axis:"horizontal",children:[{type:"split",axis:"vertical",children:[{type:"panel",id:"work"},{type:"panel",id:"sources"}]},{type:"panel",id:"chat"}]}};
+ assert.ok(validDeskLayout(DEFAULT_DESK));assert.ok(validDeskLayout(tree));
+ assert.equal(deskGrid(tree).cells.chat.gridRow,"2 / span 2");
+ const tabs=dockDesk(tree,"sources","work","tab");assert.ok(validDeskLayout(tabs));
+ assert.equal(deskGrid(tabs).visible.has("sources"),false);assert.equal(deskGrid(tabs,{"0.0":"sources"}).visible.has("sources"),true);
+ assert.ok(validDeskLayout(dockDesk(tabs,"sources","chat","above")));
+ assert.ok(validDeskLayout(editDesk(tabs,"work","resize",1)));
+ assert.equal(validDeskLayout({...tree,tree:{type:"panel",id:"chat"}}),false);
+ assert.equal(validDeskLayout({...tree,columns:[["chat","work","sources"]]}),false);
+});
+
+test("range formulas recalculate with typed inputs and reject cycles and external calls",()=>{
+ const spec={rows:[[2],[4],["text"],[null],[false]],formulas:{B1:"=AVERAGE(A1:A5)",B2:"=MIN(A1:A5)",B3:"=MAX(A1:A5)",B4:"=COUNT(A1:A5)",B5:"=SUM(B1:B4)"}};
+ assert.deepEqual(evaluateWorkbook(spec),{values:{B1:3,B2:2,B3:4,B4:2,B5:11},errors:{}});
+ spec.rows[0][0]=6;
+ assert.equal(evaluateWorkbook(spec).values.B5,17);
+ const invalid=evaluateWorkbook({rows:[["text"]],formulas:{B1:"=AVERAGE(A1:A2)",B2:"=SUM(B2:B3)",B3:"=WEBSERVICE(A1)",B4:"=COUNT(A1:ZZ500)"}});
+ assert.equal(Object.keys(invalid.errors).length,4);
+});
+
+
+test("MCP projection accepts only the exact recorded result and complete typed label match",()=>{
+ const dataset={kind:"numeric",items:[{label:"A",value:0},{label:"B",value:0}]};
+ const record={id:"receipt",result:{structuredContent:{data:{rows:[{name:"B",amount:7},{name:"A",amount:3}]}}}};
+ const binding={result_id:"receipt",path:["data","rows"],label_key:"name",value_key:"amount"};
+ assert.deepEqual(projectRecordedDataset(record,binding,dataset),["3","7"]);
+ assert.equal(projectRecordedDataset(record,{...binding,result_id:"other"},dataset),null);
+ assert.equal(projectRecordedDataset(record,{...binding,path:["constructor"]},dataset),null);
+ assert.equal(projectRecordedDataset(record,{...binding,value_key:"__proto__"},dataset),null);
+ assert.equal(projectRecordedDataset(record,binding,{...dataset,kind:"text"}),null);
+ record.result.structuredContent.data.rows[1].name="B";
+ assert.equal(projectRecordedDataset(record,binding,dataset),null);
+});
+
+test("cross dataset comparison matches labels and rejects incompatible inputs",()=>{
+ const left={kind:"numeric",items:[{label:"A",value:0},{label:"B",value:0}]};
+ const right={kind:"numeric",items:[{label:"B",value:0},{label:"A",value:0}]};
+ assert.deepEqual(deriveNumericDataset(left,right,["12","7"],["3","2"],"difference"),[{label:"A",value:10},{label:"B",value:4}]);
+ assert.deepEqual(deriveNumericDataset(left,right,["12","7"],["3","2"],"sum"),[{label:"A",value:14},{label:"B",value:10}]);
+ assert.equal(deriveNumericDataset(left,right,["12","7"],["0","2"],"ratio"),null);
+ assert.equal(deriveNumericDataset(left,right,["NaN","7"],["3","2"],"sum"),null);
+ assert.equal(deriveNumericDataset(left,{...right,kind:"text"},["12","7"],["3","2"],"sum"),null);
+});
+
+
+
+test("nested tab groups expose only active descendants and preserve independent pane IDs",()=>{
+ const layout={panels:[{id:"chat",size:2},{id:"work",size:2},{id:"sources",size:1},{id:"files",size:1}],tree:{type:"tabs",children:[{type:"split",axis:"horizontal",children:[{type:"panel",id:"chat"},{type:"panel",id:"work"}]},{type:"tabs",children:[{type:"panel",id:"sources"},{type:"panel",id:"files"}]}]}};
+ assert.ok(validDeskLayout(layout));
+ let grid=deskGrid(layout);
+ assert.deepEqual([...grid.visible],["chat","work"]);
+ assert.equal(grid.tabGroups.length,1);
+ assert.deepEqual(grid.tabGroups[0].members.chat,["chat","work"]);
+ grid=deskGrid(layout,{"0":"sources","0.1":"files"});
+ assert.deepEqual([...grid.visible],["files"]);
+ assert.equal(grid.tabGroups.length,2);
+ assert.ok(validDeskLayout(dockDesk(layout,"work","files","above")));
+});
+
+
+test("outbound MCP exchange preserves recorded scalar argument shape and denies invented keys",()=>{
+ const record={arguments:{items:[1,2],query:"original"}};
+ const data={kind:"numeric",items:[{label:"A"},{label:"B"}]};
+ assert.deepEqual(buildDatasetArguments(record,"items",data,["3","4"]),{items:[3,4],query:"original"});
+ assert.equal(buildDatasetArguments(record,"new",data,["3","4"]),null);
+ assert.equal(buildDatasetArguments(record,"items",data,["NaN","4"]),null);
+ assert.equal(buildDatasetArguments(record,"items",{...data,kind:"text"},["x","y"]),null);
+ assert.deepEqual(buildDatasetArguments({arguments:{items:[true,false]}},"items",{...data,kind:"toggle"},["0","1"]),{items:[false,true]});
+});
+
+
+test("tree-only proposals normalize safely and profit margin reacts to edited values",()=>{
+ const layout={"tree":{"type":"split","axis":"horizontal","children":[{"type":"panel","id":"chat"},{"type":"split","axis":"vertical","children":[{"type":"panel","id":"files"},{"type":"tabs","children":[{"type":"panel","id":"activity"},{"type":"panel","id":"apps"}]}]}]}};
+ const normalized=normalizeProposalLayout(layout);
+ assert.ok(validDeskLayout(normalized));
+ assert.deepEqual(normalized.panels.map(p=>p.id),["chat","files","activity","apps"]);
+ const bad={tree:{type:"tabs",children:[{type:"panel",id:"chat"},{type:"panel",id:"chat"}]}};
+ assert.equal(normalizeProposalLayout(bad),bad);
+ const authority={...layout,owner:"fake"};assert.equal(normalizeProposalLayout(authority),authority);
+ const app={"version":7,"type":"workspace_application_auto","title":"Revenue and expenses (sample data)","layout":{"tree":{"type":"split","axis":"horizontal","children":[{"type":"panel","id":"chat"},{"type":"split","axis":"vertical","children":[{"type":"tabs","children":[{"type":"panel","id":"c_revenue"},{"type":"panel","id":"c_expenses"}]},{"type":"tabs","children":[{"type":"panel","id":"c_profit"},{"type":"panel","id":"c_margin"}]}]}]}},"datasets":[{"id":"d_revenue","title":"Revenue","kind":"numeric","items":[{"label":"Jan","value":100},{"label":"Feb","value":150}]},{"id":"d_expenses","title":"Expenses","kind":"numeric","items":[{"label":"Jan","value":60},{"label":"Feb","value":90}]}],"components":[{"id":"c_revenue","title":"Edit revenue","dataset":"d_revenue","view":"grid"},{"id":"c_expenses","title":"Edit expenses","dataset":"d_expenses","view":"grid"},{"id":"c_profit","title":"Profit","datasets":["d_revenue","d_expenses"],"view":"compare","operation":"difference"},{"id":"c_margin","title":"Profit margin (%)","datasets":["d_revenue","d_expenses"],"view":"compare","operation":"profit_margin"}]};
+ const valid=normalizeProposalLayout(app.layout,app.components.map(c=>c.id));
+ assert.equal(valid.panels.length,5);
+ const [a,b]=app.datasets;
+ assert.deepEqual(deriveNumericDataset(a,b,["100","150"],["60","90"],"profit_margin"),[{label:"Jan",value:40},{label:"Feb",value:40}]);
+ assert.equal(deriveNumericDataset(a,b,["120","150"],["60","90"],"profit_margin")[0].value,50);
+ assert.equal(deriveNumericDataset(a,b,["0","150"],["60","90"],"profit_margin"),null);
+});

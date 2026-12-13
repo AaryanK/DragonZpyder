@@ -124,7 +124,7 @@ class RunTelemetry(BaseCallbackHandler):
     def record_boundary(self,stage,outcome,*,duration_ms=None,result_count=None,connection_key=None,score_count=None,mean_score=None):
         # Fixed operational codes only. No raw errors, content, account IDs,
         # connector aliases, computer commands, or model-generated labels.
-        if stage not in {"model_escalation","model_provider_fallback","model_provider_retry",
+        if stage not in {"model_escalation","model_provider_fallback","model_provider_retry","pure_discovery_cache",
                          "memory_retrieval","mcp_describe","mcp_invoke","mcp_discovery",
                          "computer_admission","computer_allocate","computer_execute","computer_cleanup",
                          "computer_warm_claim","memory_context_exposure","semantic_memory_retrieval"}:

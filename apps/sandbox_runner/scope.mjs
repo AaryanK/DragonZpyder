@@ -41,7 +41,7 @@ export function parseCreate(value, allowLongCommands=false) {
   if (!Number.isInteger(ttlSeconds) || ttlSeconds < 60 || ttlSeconds > 1800) fail("Invalid computer TTL");
   if(value.personalFiles!==undefined&&typeof value.personalFiles!=="boolean")fail("Invalid personal filesystem mode");
   if(value.longCommands!==undefined && (value.longCommands!==true || allowLongCommands!==true || scope.scopeKind!=="personal" || ttlSeconds<635)) fail("Long command allocation not approved");
-  return {scope, profile, networkPolicy:"off", ttlSeconds,...(value.personalFiles===true?{personalFiles:true}:{}),...(value.longCommands===true?{longCommands:true}:{})};
+  return {scope, profile, networkPolicy:"off", ttlSeconds,...(value.personalFiles!==undefined?{personalFiles:value.personalFiles}:{}),...(value.longCommands===true?{longCommands:true}:{})};
 }
 export function parseToolArguments(tool, value, maxDeadline=60) {
   if (![60,120,480].includes(maxDeadline)) fail("Invalid trusted deadline policy");

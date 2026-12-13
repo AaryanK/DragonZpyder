@@ -1,5 +1,120 @@
 # Codebase change records
 
+## 2026-12-13 — Slide layout accessibility
+
+- `web/frontend/src/NativeFileLibrary.jsx`: Give the slide layout selector an explicit accessible name independent of its option text.
+- `web/frontend/tests/native-routing.spec.js`: Select the slide layout by its named combobox in the browser acceptance fixture; preserve the shape and export assertions.
+
+## 2026-12-13 — Native workspace response routing and safe shorthand
+
+- `web/frontend/src/workspace-layout.js`: Normalize tree-only presentation proposals using the existing bounded validator and calculate reactive profit margins.
+- `web/frontend/src/GenerativeUI.jsx`: Apply presentation normalization before strict validation and show percentage results in derived components.
+- `api/agent_platform/surfaces/web.py`: Prioritize native application responses over standalone HTML for supported requests and supply complete layout/dashboard examples.
+- `web/frontend/scripts/test-workspace-runtime.mjs`: Test safe tree normalization and reactive margin values, including malformed inputs and zero denominators.
+- `api/tests/test_harness_v2.py`: Import pytest for the existing workspace product binding negative cases.
+
+## 2026-12-13 — Production chat workspace binding hotfix
+
+- `api/agent_platform/harness.py`: Admit the complete trusted workspace dataset family alongside existing personal product bindings without relaxing unknown-tool or cross-surface restrictions.
+- `api/tests/test_harness_v2.py`: Build the harness using the actual workspace tool factory and test complete, partial, duplicate, unknown and cross-surface combinations.
+
+## 2026-12-13 — Path-specific release reconciliation records
+
+- `api/agent_platform/artifact_formats.py`: Add bounded multi-sheet workbooks and charts, formatted Word runs and inline images, and positioned PowerPoint shapes with native readback checks.
+- `api/agent_platform/native_workflows.py`: Admit reviewed recurring dataset updates with same-target revision bindings, preserving existing workflow authorization.
+- `api/agent_platform/workflow_chains.py`: Validate literal dataset identities, typed scalar output bindings, and same-target revision references before dispatch.
+- `api/agent_platform/workflow_providers.py`: Register the conversation-scoped saved dataset provider in the durable capability registry.
+- `api/tests/test_native_workflows_postgres.py`: Add a PostgreSQL fixture for concurrent saves, scope isolation, and durable dataset readback.
+- `api/tests/test_workflow_reference_contract.py`: Add fixtures for exact dataset identity, typed output bindings, and finite or recurring workflow revision requirements.
+
+## 2026-12-13 — Reactive workspace release candidate expansion
+
+- Reconciled 24 upstream commits into the draft integration branch, preserving upstream execution checkpoint, delivery-role and FE15 visual acceptance contracts. Verified unchanged and one-sided tree entries by Git object identity; no force push.
+- `web/frontend/src/workspace-layout.js`, `web/frontend/src/WorkspaceDesk.jsx`, `web/frontend/src/GenerativeUI.jsx`, `api/agent_platform/first_party_chat.py`, `api/agent_platform/surfaces/web.py`: Nested tab/split groups with independent pane identity; compatible MCP App structured context import and explicit typed outbound reads through the same reviewed tool. No unrestricted app state sharing or external mutation.
+- `api/agent_platform/artifact_formats.py`, `api/agent_platform/artifacts.py`, `web/frontend/src/NativeFileLibrary.jsx`: Multiple native workbook sheets and local charts, rich Word paragraphs and validated bounded inline images, and blank or standard slides with native positioned textboxes/shapes and approximate drag-to-move preview. Existing imported Office packages remain on their bounded package-preserving path; no arbitrary import-layout fidelity claim.
+- `api/agent_platform/native_workflows.py`, `api/agent_platform/workflow_chains.py`, `api/agent_platform/harness.py`, `api/agent_platform/first_party_chat.py`: Confirmed recurring/event dataset mutations use a same-target revision binding, literal or earlier typed scalar output values and exact persisted readback. Existing authorization checks and no-blind-replay policy retained.
+- `web/frontend/scripts/test-workspace-runtime.mjs`, `web/frontend/tests/native-routing.spec.js`, `api/tests/test_product_appearance.py`, `api/tests/test_shared_artifacts.py`, `api/tests/test_workflow_reference_contract.py`, `api/tests/test_native_workflows_postgres.py`: Add nested layout, typed MCP exchange, native artifact readback, multi-editor browser and real PostgreSQL concurrent-update fixtures.
+- Verification: six pure JavaScript test cases passed in an isolated source-evaluation runtime (UTF-8 encoder shim supplied for the runtime; not a full browser). New API, browser and PostgreSQL fixtures are unexecuted here. Exact-head CI results unavailable. Staging Railway project contains no services. Full production acceptance, live provider testing, semantic acceptance of open-ended objectives and end-to-end performance comparison remain open. No merge or production deployment.
+
+
+## 2026-12-13 — FE15 release reconciliation and strict visual gate
+
+- `api/agent_platform/first_party_chat.py`: Include dispatched namespace operation records with no persisted runtime ID in bounded owner-scoped signed status checks. Derive the exact namespace ID from recorded trusted scope; missing or mismatched runner evidence remains unknown.
+- `api/tests/test_fastapi_gateway.py`: Verify derived direct-process status lookup and non-disclosure of runtime identifiers.
+- `.github/workflows/web.yml`: Pin the inspected successful FE15 reference run 49096087046 (artifact 16668861368), remove all initial intentional-change exemptions and enforce dimensions and one-percent pixel threshold across the sixteen captures. The reference expires 2027-03-13; refresh only through explicit reviewed pin. Captures cover initial viewport of internally scrolling product surfaces, not every interaction.
+- Visual review: inspected the sixteen actual PNGs from the prior successful run. Mobile scroll and compact navigation are existing design constraints, not evidence of full visual perfection. Persistent interactive PTY, independent always-on desktop and per-process resource accounting remain distinct backend work.
+
+
+- FE15: Reconcile the latest develop universal artifact transport and media recovery release with the graph builder, command console, runtime status tests and visual qualification. Both source changes and test additions retained; combined CI pending.
+
+## 2026-12-13 — Explicit isolated computer storage mode
+
+- `apps/sandbox_runner/scope.mjs`: Preserve explicit false storage mode separately from an omitted mode in signed allocation requests.
+- `apps/sandbox_runner/namespace_backend.mjs`: Reject ambiguous mode on persistent-disk hosts while allowing explicitly isolated workflow allocations.
+- `apps/sandbox_runner/scope.test.mjs`: Test omitted, explicit isolated, explicit persistent and malformed storage modes.
+- `api/agent_platform/computer.py`: Send explicit isolated mode for trusted workflow allocations on namespace hosts.
+- `api/agent_platform/native_workflows.py`: Mark reconstructed deterministic workflow computers as explicitly isolated.
+
+## 2026-12-13 — Reconcile recovery with concurrent app continuation
+
+- `api/agent_platform/first_party_chat.py`: Separate incomplete-run continuation from exact app authorization continuation; preserve stable checkpoint IDs and both history projections.
+- `api/agent_platform/mcp_actions.py`: Combine artifact binding with provider-driven approval and native card action identity while preserving terminal approval persistence.
+- `api/agent_platform/mcp_managed_catalog.py`: Retain native Workspace cards and origin request identity with trusted artifact binding.
+- `web/frontend/src/workspace-controller.js`: Preserve native Workspace cards and distinct app authorization and incomplete-run continuations.
+- `apps/sandbox_runner/Dockerfile.namespace`: Include both artifact binding and native Workspace result validation in isolated MCP runtime.
+
+- `web/frontend/src/UiIcon.jsx`: Complete the known nine Google Workspace service artwork mappings by adding the Google Contacts mark from the selfh.st Icons catalog (https://github.com/selfhst/icons/blob/main/svg/google-contacts.svg), source blob a0884515af9e86be21d01a3f1d9c11dbf3fe4613. The catalog is CC-BY-4.0; Google retains trademark rights. All marks are local data images; unknown providers retain a neutral fallback. Source copies are not an assertion of provider endorsement or brand approval.
+
+## 2026-12-13 — FE15 workflow builder and live runtime status accuracy
+
+- `web/frontend/src/WorkflowReview.jsx`: Reuse graph authoring for fresh and revised tasks; support one-shot, recurring and supported event trigger intent, editable required output names, expected answer, and advanced deterministic chain JSON. All changes prepare an explicit unsent chat draft for current contract and authorization review.
+- `web/frontend/src/NativeGoals.jsx`: Add new workflow builder and create-revision action from owner-scoped registered phase records; never modify or cancel the old schedule automatically.
+- `api/agent_platform/native_workflows.py`: Return owner-visible objective, phase timing, acceptance and deterministic chain specifications for graph revision; no grant reuse or schedule mutation.
+- `web/frontend/src/design-tokens.css`: Style graph trigger selection consistently with the product.
+- `apps/sandbox_runner/namespace_backend.mjs`: Correct signed runtime status so an owned running namespace is not classified as expired and ambiguous nonlocal records remain unknown.
+- `apps/sandbox_runner/namespace_backend.test.mjs`: Verify running, idle, expired, stopped and unknown runtime states using synthetic scoped records.
+- `api/agent_platform/first_party_chat.py`: Expose whether a recorded allocation has a matching owner-scoped accepted chat request that can be cancelled; no raw runtime IDs or arbitrary process termination.
+- `web/frontend/src/PersonalTemplate.jsx`: Request cancellation for eligible matched agent tasks, verify acknowledgement and distinguish requested stop from actual settlement.
+- `web/frontend/tests/native-routing.spec.js`: Verify task-page workflow construction, clone-to-draft handoff and actual local provider image decoding in the responsive screenshot matrix.
+- Remaining production limits: isolated commands are bounded per operation, not an interactive PTY or always-on remote desktop; per-namespace CPU/RAM telemetry and arbitrary active process termination require a separate execution-control contract. Production acceptance pending.
+
+
+## 2026-12-13 — FE15 interactive graph, provider artwork, isolated command console and pixel comparisons
+
+- `web/frontend/src/WorkflowReview.jsx`: Draw actual declared dependency edges, add drag reorder with topological validation and keyboard fallback; preserve explicit fresh-review boundary for edits.
+- `web/frontend/src/NativeGoals.jsx`: Display recorded workflow dependency graphs alongside phase receipts.
+- `api/agent_platform/native_workflows.py`: Return declared phase dependencies in the owner-scoped status projection.
+- `web/frontend/src/UiIcon.jsx`: Vendor 11 source-pinned SVG artwork copies from theSVG, including 2026 Google Workspace refresh, Linear, Notion and Slack. Render as data-image assets, never inline untrusted markup or external browser requests. Google Contacts remains a pictogram; provider trademark terms still apply.
+- `api/agent_platform/first_party_chat.py`: Add authenticated one-command isolated console using existing computer feature gates, admission policy, signed transport and cleanup receipts. No interactive PTY, host shell, automatic replay or arbitrary provider identifier.
+- `web/frontend/src/PersonalTemplate.jsx`: Add explicit command console, bounded output, cleanup outcome and uncertain-operation messaging.
+- `web/frontend/src/design-tokens.css`: Style actual graph edges/nodes and isolated command output.
+- `web/frontend/tests/native-routing.spec.js`: Test graph topology and direct command interaction without implicit writes; retain all screenshot fixture surfaces.
+- `web/tests/test_native_first_party_proxy.py`: Cover the new command proxy and cross-origin rejection.
+- `api/tests/test_fastapi_gateway.py`: Cover route mount, owner-scoped bounded command execution and sanitized output projection.
+- `.github/workflows/web.yml`: Compare all sixteen screenshots against the immutable prior passing reference (run 49093871971), produce pixel-difference PNGs and summary. Initial intentionally changed surfaces require review; set DZ_VISUAL_BASELINE_RUN_ID to a reviewed run for strict comparison of every surface. Reference artifacts expire; renew explicitly after review, never silently update. 
+- Qualification: latest changes need CI and production acceptance. Registered workflows are still immutable; arbitrary runtime termination and resource telemetry are not implemented.
+
+
+## 2026-12-13 — Cross-dataset and durable application integration
+
+- `web/frontend/src/workspace-layout.js`, `web/frontend/src/GenerativeUI.jsx`, `api/agent_platform/surfaces/web.py`: Add exact recorded structured MCP result projection into shared typed datasets (explicit user import), and reactive numeric comparisons across two matching datasets. Neither feature introduces executable generated code or external write authority.
+- `api/agent_platform/first_party_chat.py`: Persist saved dataset kinds, discover exact existing conversation dataset identities, and bind bounded revision-checked writes to confirmed finite workflows. Older rows without a recorded kind require an explicit editor save before durable mutation.
+- `api/agent_platform/native_workflows.py`, `api/agent_platform/workflow_chains.py`, `api/agent_platform/workflow_providers.py`: Rebind saved-dataset operations in the trusted phase, require exact target and literal values, require revision references to the same target, and reject recurring/event use until separately qualified. Require finite-plan confirmation for writes; recheck owner and live session authority. No arbitrary provider mutation or blind replay.
+- `api/agent_platform/execution_contract.py`: Require positive structural readback evidence for verified checks; missing evidence remains unconfirmed.
+- `web/frontend/scripts/test-workspace-runtime.mjs`, `api/tests/test_workflow_reference_contract.py`, `api/tests/test_harness_v2.py`: Add projection, comparison, chain scope, stale revision, and positive-evidence fixtures.
+- Verification: four pure JavaScript test cases executed against fetched source in an isolated JS runtime; all passed. Exact-head GitHub Actions, integrated API and browser tests, PostgreSQL/Hatchet staging qualification, authenticated acceptance and visual/performance review are outstanding. No merge or deployment.
+
+
+## 2026-12-13 — Reactive workspace runtime follow-up
+
+- `api/agent_platform/harness.py`, `api/tests/test_harness_v2.py`: Correct discovery middleware constructor and initialize graph-local locks/timing; exercise coalescing, failures, telemetry and graph isolation.
+- `api/agent_platform/office_package_editor.py`, `api/tests/test_shared_artifacts.py`: Preserve standard PPTX printer-settings parts with exact content-type checks; retain active-package rejection.
+- `api/agent_platform/artifact_formats.py`, `api/agent_platform/artifacts.py`, `web/frontend/src/workbook-calc.js`: Support bounded local AVERAGE, MIN, MAX and COUNT ranges in addition to SUM/arithmetic, with backend value checking, dependency validation and browser recalculation.
+- `web/frontend/src/NativeFileLibrary.jsx`: Add retained-source document sections/table editing, slide ordering and chart-data editing, and workbook column number formats.
+- `web/frontend/src/workspace-state.js`: Refresh clean saved datasets on focus or a bounded visible-view interval, retain dirty drafts, and avoid duplicate shared reads.
+- `web/frontend/scripts/test-workspace-runtime.mjs`, `web/frontend/tests/native-routing.spec.js`, `api/tests/test_shared_artifacts.py`: Add workbook range and document section/table regression fixtures.
+- Verification: changes committed to draft PR #388; exact-head CI, real-account qualification, visual review and performance benchmarks remain required. No production deployment or new authorization grant. General imported Office layout editing, generalized native/MCP binding, and durable application mutations remain open.
+
 - `web/frontend/tests/native-routing.spec.js`: Update mobile homepage browser test for current capability grid, production availability and no horizontal overflow; replace obsolete chip-group assertions. Browser CI pending.
 
 ## 2026-12-13 — Public product positioning refresh
@@ -10,6 +125,273 @@
 - `README.md`, `web/README.md`, `web/frontend/README.md`: Align public and contributor-facing product descriptions; retain engineering constraints and distinguish production availability from independently verified feature readiness.
 - Verification: source transformation and readback; build, CI, live deployment and feature-level acceptance not established by this change.
 
+
+## 2026-12-13 — Recovery boundary regressions and foreground receipt persistence
+
+- `api/agent_platform/native_workflows.py`: Preserve confirmed cleanup wait, persist observed foreground MCP receipts earlier, or add isolation and archive rejection regressions.
+- `api/agent_platform/mcp_actions.py`: Preserve confirmed cleanup wait, persist observed foreground MCP receipts earlier, or add isolation and archive rejection regressions.
+- `apps/sandbox_runner/namespace_backend.test.mjs`: Preserve confirmed cleanup wait, persist observed foreground MCP receipts earlier, or add isolation and archive rejection regressions.
+- `api/tests/test_workflow_capability_bindings.py`: Preserve confirmed cleanup wait, persist observed foreground MCP receipts earlier, or add isolation and archive rejection regressions.
+
+CI and production qualification pending.
+
+## 2026-12-13 — Provider-neutral effect reconciliation
+
+- `api/agent_platform/workflow_chains.py`: Persist exact-attempt effect observations, reconcile trusted readback proofs and schedule bounded non-replaying reconciliation wakes.
+- `api/agent_platform/native_workflows.py`: Persist exact-attempt effect observations, reconcile trusted readback proofs and schedule bounded non-replaying reconciliation wakes.
+- `api/agent_platform/mcp_actions.py`: Persist exact-attempt effect observations, reconcile trusted readback proofs and schedule bounded non-replaying reconciliation wakes.
+- `api/agent_platform/media_tools.py`: Persist exact-attempt effect observations, reconcile trusted readback proofs and schedule bounded non-replaying reconciliation wakes.
+- `api/agent_platform/artifacts.py`: Persist exact-attempt effect observations, reconcile trusted readback proofs and schedule bounded non-replaying reconciliation wakes.
+- `api/agent_platform/computer_artifacts.py`: Persist exact-attempt effect observations, reconcile trusted readback proofs and schedule bounded non-replaying reconciliation wakes.
+- `api/tests/test_workflow_capability_bindings.py`: Persist exact-attempt effect observations, reconcile trusted readback proofs and schedule bounded non-replaying reconciliation wakes.
+- `api/agent_platform/effect_reconciliation.py`: Persist exact-attempt effect observations, reconcile trusted readback proofs and schedule bounded non-replaying reconciliation wakes.
+
+Provider response is not business-effect verification; unknown provider effects remain blocked. Tests added, qualification pending.
+
+## 2026-12-13 — Isolated computer workspace reconstruction
+
+- `api/agent_platform/workflow_chains.py`: Capture encrypted bounded isolated workspace state at settled computer steps and restore it after confirmed cleanup and fresh admission.
+- `api/agent_platform/native_workflows.py`: Capture encrypted bounded isolated workspace state at settled computer steps and restore it after confirmed cleanup and fresh admission.
+- `api/agent_platform/first_party_chat.py`: Capture encrypted bounded isolated workspace state at settled computer steps and restore it after confirmed cleanup and fresh admission.
+- `apps/sandbox_runner/namespace_backend.mjs`: Capture encrypted bounded isolated workspace state at settled computer steps and restore it after confirmed cleanup and fresh admission.
+- `api/tests/test_workflow_capability_bindings.py`: Capture encrypted bounded isolated workspace state at settled computer steps and restore it after confirmed cleanup and fresh admission.
+- `api/agent_platform/computer_workspace_recovery.py`: Capture encrypted bounded isolated workspace state at settled computer steps and restore it after confirmed cleanup and fresh admission.
+
+Shared personal disks are not overwritten. Snapshot size, storage and filesystem bounds apply; tests pending.
+
+## 2026-12-13 — Automatic stale request reconciliation
+
+- `api/agent_platform/first_party_chat.py`: Lease interrupted foreground requests for existing worker maintenance and reconcile exact persisted evidence without inference or tool dispatch.
+- `api/agent_platform/native_workflows.py`: Lease interrupted foreground requests for existing worker maintenance and reconcile exact persisted evidence without inference or tool dispatch.
+- `api/tests/test_first_party_request_ledger.py`: Lease interrupted foreground requests for existing worker maintenance and reconcile exact persisted evidence without inference or tool dispatch.
+
+No replay of uncertain external effects; verification pending.
+
+## 2026-12-13 — Persistent client continuation
+
+- `api/agent_platform/first_party_chat.py`: Restore incomplete request identity and expose a scoped new-turn continuation action after reload.
+- `web/frontend/src/workspace-controller.js`: Restore incomplete request identity and expose a scoped new-turn continuation action after reload.
+- `web/frontend/src/PersonalTemplate.jsx`: Restore incomplete request identity and expose a scoped new-turn continuation action after reload.
+- `api/tests/test_first_party_request_ledger.py`: Restore incomplete request identity and expose a scoped new-turn continuation action after reload.
+
+No silent action replay; crash-recovered responses explicitly request reconciliation. CI and UI qualification pending.
+
+## 2026-12-13 — Foreground checkpoint crash reconciliation
+
+- `api/agent_platform/native_workflows.py`: Recover exact interrupted request evidence without replay, and initialize chain checkpoints only after phase admission.
+- `api/agent_platform/first_party_chat.py`: Recover exact interrupted request evidence without replay, and initialize chain checkpoints only after phase admission.
+- `api/tests/test_first_party_request_ledger.py`: Recover exact interrupted request evidence without replay, and initialize chain checkpoints only after phase admission.
+
+Legacy non-correlatable checkpoints remain unconfirmed; no external mutation is automatically replayed.
+
+## 2026-12-13 — Crash-safe deterministic chain checkpoints
+
+- `api/agent_platform/workflow_chains.py`: Persist encrypted dispatch fences and completed step receipts; resume undispatched non-VM steps and recover completed VM chains.
+- `api/agent_platform/native_workflows.py`: Persist encrypted dispatch fences and completed step receipts; resume undispatched non-VM steps and recover completed VM chains.
+- `api/agent_platform/first_party_chat.py`: Persist encrypted dispatch fences and completed step receipts; resume undispatched non-VM steps and recover completed VM chains.
+- `api/tests/test_workflow_capability_bindings.py`: Persist encrypted dispatch fences and completed step receipts; resume undispatched non-VM steps and recover completed VM chains.
+
+Unknown effects and missing VM state remain non-replayable. CI and crash injection pending.
+
+## 2026-12-13 — Bounded recurring multimedia resource scope
+
+- `api/agent_platform/native_workflows.py`: Allow explicitly reviewed deterministic multimedia trigger plans under existing media and sandbox admission, expose resource scope at confirmation, test denial.
+- `api/agent_platform/hatchet_cron.py`: Allow explicitly reviewed deterministic multimedia trigger plans under existing media and sandbox admission, expose resource scope at confirmation, test denial.
+- `api/agent_platform/hatchet_library_events.py`: Allow explicitly reviewed deterministic multimedia trigger plans under existing media and sandbox admission, expose resource scope at confirmation, test denial.
+- `api/agent_platform/first_party_chat.py`: Allow explicitly reviewed deterministic multimedia trigger plans under existing media and sandbox admission, expose resource scope at confirmation, test denial.
+- `web/frontend/src/WorkflowReview.jsx`: Allow explicitly reviewed deterministic multimedia trigger plans under existing media and sandbox admission, expose resource scope at confirmation, test denial.
+- `api/tests/test_workflow_capability_bindings.py`: Allow explicitly reviewed deterministic multimedia trigger plans under existing media and sandbox admission, expose resource scope at confirmation, test denial.
+
+No live scheduler or provider test yet.
+
+## 2026-12-13 — Narration-timed storyboard composition
+
+- `api/agent_platform/media_composition.py`: Compose ordered visual and narration pairs using measured per-scene durations and verify final streams.
+- `api/agent_platform/workflow_chains.py`: Compose ordered visual and narration pairs using measured per-scene durations and verify final streams.
+- `api/agent_platform/harness.py`: Compose ordered visual and narration pairs using measured per-scene durations and verify final streams.
+- `api/tests/test_cross_capability_media.py`: Compose ordered visual and narration pairs using measured per-scene durations and verify final streams.
+
+Structural timeline evidence only; semantic review remains separate.
+
+## 2026-12-13 — Artifact delivery roles and explicit continuation
+
+- `api/agent_platform/artifacts.py`: Persist run-scoped delivery classifications or recover explicitly requested incomplete-run artifacts without replaying uncertain execution.
+- `api/agent_platform/first_party_chat.py`: Persist run-scoped delivery classifications or recover explicitly requested incomplete-run artifacts without replaying uncertain execution.
+- `api/agent_platform/harness.py`: Persist run-scoped delivery classifications or recover explicitly requested incomplete-run artifacts without replaying uncertain execution.
+- `api/tests/test_cross_capability_media.py`: Persist run-scoped delivery classifications or recover explicitly requested incomplete-run artifacts without replaying uncertain execution.
+
+Client continuation UI and crash-resume authority remain separate acceptance gates.
+
+## 2026-12-13 — Durable artifact-to-MCP actions
+
+- `api/agent_platform/mcp_actions.py`: Bind immutable approved workflow action identity and selected/generated file references without putting bytes into the plan.
+- `api/agent_platform/workflow_providers.py`: Bind immutable approved workflow action identity and selected/generated file references without putting bytes into the plan.
+- `api/agent_platform/native_workflows.py`: Bind immutable approved workflow action identity and selected/generated file references without putting bytes into the plan.
+- `api/tests/test_workflow_capability_bindings.py`: Bind immutable approved workflow action identity and selected/generated file references without putting bytes into the plan.
+
+Finite workflows only qualified in design; recurring media and live tests remain pending.
+
+## 2026-12-13 — Adaptive inference and media workflow composition
+
+- `api/agent_platform/harness.py`: Add bounded adaptive inference, pageable current-turn evidence or deterministic media workflow contracts without replaying effects.
+- `api/agent_platform/progress_guard.py`: Add bounded adaptive inference, pageable current-turn evidence or deterministic media workflow contracts without replaying effects.
+- `api/agent_platform/workflow_chains.py`: Add bounded adaptive inference, pageable current-turn evidence or deterministic media workflow contracts without replaying effects.
+- `api/agent_platform/native_workflows.py`: Add bounded adaptive inference, pageable current-turn evidence or deterministic media workflow contracts without replaying effects.
+- `api/agent_platform/media_composition.py`: Add bounded adaptive inference, pageable current-turn evidence or deterministic media workflow contracts without replaying effects.
+- `api/tests/test_cross_capability_media.py`: Add bounded adaptive inference, pageable current-turn evidence or deterministic media workflow contracts without replaying effects.
+
+Offline qualification pending; no runtime deployment claimed.
+
+## 2026-12-13 — Schema-bound artifact interoperability
+
+- `api/agent_platform/mcp_artifact_binding.py`: Generalize authorized artifact reference paths and preserve ordinary argument limits; update recovery and provider-neutral regressions.
+- `api/agent_platform/mcp_actions.py`: Generalize authorized artifact reference paths and preserve ordinary argument limits; update recovery and provider-neutral regressions.
+- `api/agent_platform/mcp_managed_catalog.py`: Generalize authorized artifact reference paths and preserve ordinary argument limits; update recovery and provider-neutral regressions.
+- `api/agent_platform/mcp_broker.py`: Generalize authorized artifact reference paths and preserve ordinary argument limits; update recovery and provider-neutral regressions.
+- `api/agent_platform/mcp_network_boundary.py`: Generalize authorized artifact reference paths and preserve ordinary argument limits; update recovery and provider-neutral regressions.
+- `api/agent_platform/mcp_host.py`: Generalize authorized artifact reference paths and preserve ordinary argument limits; update recovery and provider-neutral regressions.
+- `api/agent_platform/computer.py`: Generalize authorized artifact reference paths and preserve ordinary argument limits; update recovery and provider-neutral regressions.
+- `apps/sandbox_runner/mcp_runner.mjs`: Generalize authorized artifact reference paths and preserve ordinary argument limits; update recovery and provider-neutral regressions.
+- `apps/sandbox_runner/server.mjs`: Generalize authorized artifact reference paths and preserve ordinary argument limits; update recovery and provider-neutral regressions.
+- `api/tests/test_first_party_agent_stream.py`: Generalize authorized artifact reference paths and preserve ordinary argument limits; update recovery and provider-neutral regressions.
+- `api/tests/test_mcp_artifact_binding.py`: Generalize authorized artifact reference paths and preserve ordinary argument limits; update recovery and provider-neutral regressions.
+- `apps/sandbox_runner/tests/mcp_artifact_transport.test.mjs`: Generalize authorized artifact reference paths and preserve ordinary argument limits; update recovery and provider-neutral regressions.
+
+Generic binary and text binding is limited to existing authenticated SDK-auto foreground action grants; no new provider authority. Live qualification pending.
+
+## 2026-12-13 — Universal artifact and media interoperability
+
+- `api/agent_platform/artifacts.py`: Resolve authorized selected and same-run ready artifacts with immutable provenance checks.
+- `api/agent_platform/computer.py`: Expose deterministic media probe and composition operations through existing computer authority.
+- `api/agent_platform/computer_artifacts.py`: Resolve same-run artifact references through the scoped computer boundary.
+- `api/agent_platform/first_party_chat.py`: Bind authenticated run artifact context to foreground MCP action preparation.
+- `api/agent_platform/harness.py`: Bound inference recovery attempts without repeating completed tool invocations.
+- `api/agent_platform/mcp_actions.py`: Resolve reviewed attachment references at execution using pinned immutable metadata.
+- `api/agent_platform/mcp_artifact_binding.py`: Define reviewed provider-specific artifact binding and bounded Gmail attachment materialization.
+- `api/agent_platform/mcp_broker.py`: Carry verified artifact-bound operations across the existing MCP dispatch boundary.
+- `api/agent_platform/mcp_host.py`: Support the reviewed attachment transport without raising ordinary model argument limits.
+- `api/agent_platform/mcp_managed_catalog.py`: Advertise reviewed artifact binding metadata on the authorized action surface.
+- `api/agent_platform/mcp_network_boundary.py`: Route reviewed attachment operations through a signed isolated execution channel.
+- `api/agent_platform/media_composition.py`: Provide deterministic FFmpeg probing, muxing and duration and decode validation.
+- `api/agent_platform/media_tools.py`: Reuse scoped run artifact resolution for media tool inputs.
+- `api/tests/test_cross_capability_media.py`: Exercise run-scoped artifact access, composition validation and inference recovery.
+- `api/tests/test_mcp_artifact_binding.py`: Exercise reviewed attachment binding, immutable metadata and authority failures.
+- `apps/sandbox_runner/Dockerfile.namespace`: Package required attachment binding dependency in the isolated runner image.
+- `apps/sandbox_runner/mcp_runner.mjs`: Enforce separate reviewed artifact transport constraints on the private runner.
+- `apps/sandbox_runner/server.mjs`: Expose signed private artifact operation route without widening ordinary requests.
+- `apps/sandbox_runner/tests/mcp_artifact_transport.test.mjs`: Exercise private attachment route size, destination and action constraints.
+- `apps/sandbox_runner/package.json`: Include the new artifact transport regression in the standard runner test command.
+
+CI and live qualification pending; no production readiness inferred.
+
+- `web/frontend/tests/native-routing.spec.js`: Add authenticated synthetic desktop/mobile screenshot matrix for homepage, composer, apps, files, tasks, computer, customization and account settings; assert no root horizontal overflow and required controls. Captures are review evidence, not approved pixel goldens.
+- `.github/workflows/web.yml`: Publish FE15 screenshot artifacts on success or failure so visual review evidence remains available; no production credential use. CI pending.
+
+
+## 2026-12-13 — FE15 second increment: workflow editing and live computer controls
+
+- `web/frontend/src/WorkflowReview.jsx`: Graph-like local editor for objectives, phase ordering, dependencies and timing; edited draft is placed in chat for fresh agent validation and review, never sent automatically or substituted for the frozen confirmed proposal.
+- `web/frontend/src/design-tokens.css`: Style the workflow draft nodes, selected phase and keyboard-accessible form controls.
+- `api/agent_platform/first_party_chat.py`: Add owner-scoped on-demand signed runner status projection, limited to four recent known allocations, and mutation-authenticated one-allocation idle/stale reconciliation. No raw runner credentials or identifiers exposed; unconfirmed status remains unknown. No general session start, arbitrary stop, terminal or telemetry added.
+- `web/frontend/src/PersonalTemplate.jsx`: Explicit live status checks and confirmed idle/stale reconciliation action, with session-scoped cancellation and recorded status kept separate from signed runtime evidence.
+- `web/frontend/tests/native-routing.spec.js`: Test graph edits without submission and preserve exact frozen proposal confirmation; expand computer disclosure before assertions and check the live status fixture.
+- `web/tests/test_native_first_party_proxy.py`: Exercise owner-route proxy and mutation origin rejection for computer controls.
+- `api/tests/test_fastapi_gateway.py`: Verify new routes, signed status projection and owner-only reconciliation delegation.
+- Qualification: code changes and tests committed; CI and real runner acceptance pending. The editor does not edit a registered workflow in place.
+
+
+## 2026-12-13 — FE15 product experience consolidation, first increment
+
+- `web/frontend/src/UiIcon.jsx`: Shared provider display names, local service-specific Google pictograms and file-type icons; no third-party asset requests or changes to provider identifiers.
+- `web/frontend/src/NativeMcpCenter.jsx`: Group Google accounts, make readable names searchable, separate selection and independent permission controls, disclose token expiry under connection details. Existing account-specific authorization, scope consent and disconnect handlers unchanged.
+- `web/frontend/src/NativeGoals.jsx`: Prefer short task titles, otherwise truncate only visible summaries and preserve full request disclosure and search. Existing recorded progress, receipts, connector grants and cancellation/resume actions unchanged.
+- `web/frontend/src/NativeFileLibrary.jsx`: Type-specific file visuals and visible small static image thumbnails through the existing authorized bounded reader; abort and revoke object URLs on lifecycle changes. No new file routes, edits or mutation authority.
+- `web/frontend/src/PersonalTemplate.jsx`: Put computer actions first; disclose recorded allocation metrics under technical details, keeping unresolved cleanup notice visible. No live terminal, telemetry or session lifecycle added.
+- `web/frontend/src/WorkspaceControls.jsx`: Sort connected apps first, searchable raw IDs and readable names, independently scrollable app choices. Preserve actual MCP selection and account routing.
+- `web/frontend/src/AppearanceSettings.jsx`: Larger illustrative preview, live draft feedback and grouped appearance/navigation controls; retain explicit revision-checked save, cancellation and local device settings.
+- `web/frontend/src/design-tokens.css`: Shared secondary-surface visual hierarchy, file and app grids, accessible permission rows, responsive appearance layout and consistent settings styling. Preserve user appearance tokens.
+- `web/workspace.css`: Compact composer menu and independently scrollable app results; preserve existing attachment controls and app selection.
+- `web/frontend/tests/native-routing.spec.js`: Extend existing authenticated fixture tests for file visuals and appearance preview. Existing selection, file editing and task receipt tests retained.
+- Verification: source inspection and GitHub readback only at authoring; full build, browser CI, screenshot comparison and production acceptance pending. The scope is first-increment UX consolidation, not a claim of full FE15 qualification.
+
+
+## 2026-12-13 — Typed application browser and responsive regression
+
+- `web/frontend/src/GenerativeUI.jsx`: Correct text dataset save availability while keeping typed validation.
+- `web/frontend/src/design-tokens.css`: Improve narrow-screen editor, record and checklist presentation and touch targets.
+- `web/frontend/tests/native-routing.spec.js`: Exercise shared text editing, persistence and mobile overflow, and capture desktop/mobile screenshots in the test runner.
+- `api/agent_platform/artifact_http.py`: Retain the no-source response for non-Office formats.
+
+## 2026-12-13 — Explicit objective evidence and discovery timing
+
+- `api/agent_platform/execution_contract.py`: Project separately verified artifact/structure obligations and observed execution methods without declaring semantic objective success.
+- `api/agent_platform/first_party_chat.py`: Attach checked requirements to committed receipts and restore bounded evidence in history.
+- `web/frontend/src/PersonalTemplate.jsx`: Present per-requirement verification and missing evidence.
+- `api/agent_platform/harness.py`: Coalesce identical pure documentation calls inside a graph and record measured cache/handler duration; never cache live authorization or provider data.
+- `api/agent_platform/run_telemetry.py`: Allow fixed discovery timing events without recording arguments or credentials.
+- `api/tests/test_harness_v2.py`: Exercise separate verified, observed and unconfirmed requirement states.
+
+## 2026-12-13 — Typed reactive datasets
+
+- `api/agent_platform/first_party_chat.py`: Validate bounded text, boolean and task state alongside legacy numeric values in revision-checked storage.
+- `web/frontend/src/workspace-state.js`: Share and persist typed dataset values without altering legacy numeric identities.
+- `web/frontend/src/GenerativeUI.jsx`: Add reactive text editors and record views, shared checklists and progress views.
+- `api/agent_platform/surfaces/web.py`: Advertise typed reactive component contracts.
+- `api/tests/test_product_appearance.py`: Cover typed state validation and rejected invalid values.
+
+## 2026-12-13 — Bounded original Office package editing
+
+- `api/agent_platform/office_package_editor.py`: Validate bounded non-active OOXML packages, edit exact text runs and scalar cells, preserve unrelated parts and verify edited values without executing content.
+- `api/agent_platform/artifact_http.py`: Expose original-package edit fields when retained structured source is absent and publish explicit immutable owner-scoped revisions.
+- `api/tests/test_shared_artifacts.py`: Exercise package-preserving DOCX/PPTX/XLSX edits, formula-like literal text and active-package rejection.
+- `web/frontend/src/NativeFileLibrary.jsx`: Expose explicit original Office package edit and immutable copy publication, with paginated fields, dirty-state prompts and receipt validation.
+
+## 2026-12-13 — Application regression and graph-local discovery reuse
+
+- `web/frontend/tests/native-routing.spec.js`: Require stopped status after incomplete execution and exercise independent reactive panes and response-bound restoration.
+- `web/frontend/src/workspace-layout.js`: Align maximum dynamic component count with the backend.
+- `api/agent_platform/harness.py`: Reuse identical successful pure documentation reads within one bound graph; never reuse provider responses, grants or mutations.
+
+## 2026-12-13 — Response-bound application composition
+
+- `api/agent_platform/first_party_chat.py`: Validate response-bound component layout and require completed owner/conversation request for explicit saves.
+- `api/agent_platform/surfaces/web.py`: Advertise typed application composition, shared datasets and bounded native result views.
+- `api/tests/test_product_appearance.py`: Exercise application binding and reject cross-conversation reusable project saves.
+- `web/frontend/src/workspace-layout.js`: Validate dynamic component IDs and preserve exact response binding during docking.
+- `web/frontend/src/GenerativeUI.jsx`: Validate application descriptors and render shared dataset views without executing generated code.
+- `web/frontend/src/WorkspaceDesk.jsx`: Resolve original response for independently docked components and preserve conversation scope.
+- `web/frontend/src/design-tokens.css`: Style generated application panes, task boards and shared totals.
+
+## 2026-12-13 — Recursive workspace composition and docking
+
+- `api/agent_platform/first_party_chat.py`, `api/agent_platform/surfaces/web.py`, `api/tests/test_product_appearance.py`, `web/frontend/src/workspace-layout.js`: bounded declarative split/tab tree, legacy compatibility, exact registered panel validation and revision-preserving persistence.
+- `web/frontend/src/WorkspaceDesk.jsx`, `web/frontend/src/GenerativeUI.jsx`, `web/frontend/src/design-tokens.css`: computed split geometry, tab selection, keyboard-accessible docking controls and edge/center drop targets, nested layout thumbnails, compact application-shell styling.
+- `web/frontend/scripts/test-workspace-runtime.mjs`, `web/frontend/package.json`: pure layout tests in frontend CI. Tab selection remains a local view preference. No generated code or unrestricted provider binding.
+
+## 2026-12-13 — Exact result composition and execution reporting
+
+- `web/frontend/src/GenerativeUI.jsx`, `web/frontend/src/WorkspaceDesk.jsx`, `web/frontend/src/PersonalTemplate.jsx`, `web/frontend/src/McpAppHost.jsx`, `api/agent_platform/surfaces/web.py`: compose exact-response artifact previews/editors and reviewed app-result views in the workspace; maintain explicit user activation and existing app authorization boundaries.
+- `api/agent_platform/first_party_chat.py`: retain editable-source availability in live and restored artifact receipts without exposing editor source or changing byte-integrity checks.
+- `web/frontend/src/PersonalTemplate.jsx`: distinguish plan claims from unconfirmed completion after failed or uncertain execution. `web/frontend/src/workspace-state.js`: avoid silently rebasing a first-load edit over existing saved values.
+
+## 2026-12-13 — Saved reactive worksheet values
+
+- `api/agent_platform/first_party_chat.py`, `api/main.py`: isolated readiness, bounded numeric widget state, owner/conversation/completed response association, explicit revision-checked save and quota; never a tool invocation.
+- `web/frontend/src/workspace-state.js`, `web/frontend/src/GenerativeUI.jsx`, `web/frontend/tests/native-routing.spec.js`, `api/tests/test_product_appearance.py`: restore and explicitly save shared worksheet values, conflict handling, browser fixture exercises refresh persistence and validation. General widget-state persistence is not yet implemented.
+
+## 2026-12-13 — Workspace runtime incremental qualification
+
+- `api/agent_platform/artifacts.py`, `api/agent_platform/first_party_chat.py`, `api/agent_platform/harness.py`, `api/agent_platform/product_appearance.py`, `api/agent_platform/surfaces/web.py`, `api/agent_platform/tool_outcomes.py`, `api/main.py`, `api/tests/test_product_appearance.py`: retained-source metadata, scoped layout and revision APIs, model guidance and failure classification.
+- `web/frontend/src/GenerativeUI.jsx`, `web/frontend/src/NativeFileLibrary.jsx`, `web/frontend/src/PersonalTemplate.jsx`, `web/frontend/src/WorkspaceDesk.jsx`, `web/frontend/src/workbook-calc.js`, `web/frontend/src/workspace-state.js`, `web/frontend/tests/native-routing.spec.js`: reactive worksheets, artifact editor, calculation and scope regression. Add missing CSRF fixture cookie rather than bypassing auth.
+- `web/frontend/src/workspace-layout.js`, `api/agent_platform/first_party_chat.py`: optional validated columns of vertically stacked registered panels, preserving legacy flat layouts.
+
+## 2026-12-13 — Reactive workspace foundation (increment 1)
+
+- `api/agent_platform/product_appearance.py`, `first_party_chat.py`: fence foreground task layout requests from account-wide workspace preset writes. Explicit global defaults and manual Customize remain available; existing approved durable workflow scope is unchanged.
+- `api/agent_platform/surfaces/web.py`, `web/frontend/src/GenerativeUI.jsx`, `WorkspaceDesk.jsx`, `workspace-state.js`: add bounded numeric worksheet with shared chart/table/total state, promote nested response widgets into Work Area, and preview actual registered panel order. Scope working values to authenticated session/conversation/request/widget path. Worksheet values are session-local, not durable file revisions; refresh clears them. Explicit chat layouts now persist independently with revision checks when the separate storage readiness gate is available; older servers retain labeled session-local fallback. No account or project write is needed.
+- `web/frontend/src/design-tokens.css`: improve layout preview thumbnails and narrow workspace header behavior.
+- `api/main.py`, `first_party_chat.py`: independent readiness and owner/revision checked persistence for explicit per-conversation layouts, with separate project state. `NativeFileLibrary.jsx`, `PersonalTemplate.jsx`, `artifacts.py`: expose retained-source editing directly from conversation artifacts; independently verify owner-scoped source on open. `workbook-calc.js`: safe bounded local SUM and arithmetic recalculation and updated expected formula values on save, not arbitrary imported Excel editing. `harness.py`: add planning, duplicate publication and repeat discovery guidance; no generalized discovery caching in this increment. `tool_outcomes.py`: classify appearance errors as failed rather than returned.
+- Add regression cases for task/global separation, nested worksheet synchronization, conversation layout persistence, and native workbook recalculation. CI and live acceptance pending. No Google provider changes, no generic layout tree, no full workbook engine or server-side widget persistence in this increment.
 
 ## 2026-12-13 — UI integration reconciliation with durable capability registry
 
@@ -3644,6 +4026,32 @@ Qualification gaps: production Drive/People/Calendar/Docs/Sheets/Slides/Gmail ca
 - `web/frontend/tests/native-routing.spec.js`: Verify exact browser continuation request identity and hidden synthetic input.
 
 
+## 2026-12-13 — Reactive runtime reconciliation and per-path qualification
+
+- `api/agent_platform/artifacts.py`: Return retained native editor availability only after source persistence succeeds.
+- `api/agent_platform/first_party_chat.py`: Persist owner-scoped conversation layout and numeric widget state, validate tree and preserve editor receipts.
+- `api/agent_platform/harness.py`: Distinguish partial task outcomes and discourage duplicate discovery or publication.
+- `api/agent_platform/product_appearance.py`: Fence foreground task layouts from account-default changes.
+- `api/agent_platform/surfaces/web.py`: Describe bounded recursive composition and exact result-bound presentation capabilities.
+- `api/agent_platform/tool_outcomes.py`: Classify appearance tool failures using native control envelopes.
+- `api/main.py`: Prepare independent conversation layout and widget state storage readiness.
+- `api/tests/test_product_appearance.py`: Cover scope separation, revision checks, recursive layouts and bounded numeric values.
+- `web/frontend/package.json`: Include pure workspace composition tests in existing frontend CI.
+- `web/frontend/scripts/test-workspace-runtime.mjs`: Exercise recursive layout validation, docking, geometry and tab activation.
+- `web/frontend/src/GenerativeUI.jsx`: Render shared worksheet, source-bound artifacts, provider views and recursive previews.
+- `web/frontend/src/McpAppHost.jsx`: Reuse the existing authorized recorded-result host for composed panels.
+- `web/frontend/src/NativeFileLibrary.jsx`: Expose actual retained-source artifact editing and bounded formula calculations.
+- `web/frontend/src/PersonalTemplate.jsx`: Expose direct editor access and unconfirmed completion labels in transcript evidence.
+- `web/frontend/src/WorkspaceDesk.jsx`: Render recursive workspace, docking, scoped persistence and result-derived native cards.
+- `web/frontend/src/design-tokens.css`: Improve application shell, controls, pane hierarchy and responsive visual behavior.
+- `web/frontend/src/workbook-calc.js`: Evaluate only bounded local arithmetic and SUM in native workbook sources.
+- `web/frontend/src/workspace-layout.js`: Validate recursive splits and tabs, compute grid placement and implement docking.
+- `web/frontend/src/workspace-state.js`: Share and explicitly persist revision-checked numeric worksheet values.
+- `web/frontend/tests/native-routing.spec.js`: Exercise conversation isolation, saved worksheet restoration and workbook revisions.
+
+- Reconcile the 63-commit upstream Workspace provider release without replacing its authorization, exact continuation, native receipt or isolated transport changes. Exact-head CI and live acceptance still required.
+
+
 ## 2026-12-13 — Workspace live acceptance regression containment
 
 - `api/agent_platform/mcp_host.py`: Restore the previous SDK transport for ordinary Google operations; reserve experimental stateless requests for the separately gated interactive approval service, without automatic call replay or optional discovery as a prerequisite.
@@ -3653,3 +4061,4 @@ Qualification gaps: production Drive/People/Calendar/Docs/Sheets/Slides/Gmail ca
 - `api/tests/test_mcp_interactive.py`: Cover exact pinned-provider transport selection for ordinary versus interactive operation.
 
 Production acceptance after PR #387 showed repeated schema failures, including previously working Gmail. The exact underlying remote rejection is not established; this containment restores the previous ordinary SDK path and adds fixed diagnostics. No credential, scope, deployment or approval-flag changes. Live Google verification is required; previous Drive/Contacts failures may remain.
+

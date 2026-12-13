@@ -223,6 +223,7 @@ class ScopedComputerTransport(ComputerTransport):
         super().__init__(base_url=base_url, token=token, signing_key=signing_key)
         self.backend = backend
         self.personal_files = (backend.startswith("namespace:") and os.getenv("DRAGONZPYDER_COMPUTER_PERSISTENT_FILES_ENABLED") == "1")
+        self.isolated_workspace = False
 
     @classmethod
     def from_environment(cls):
@@ -252,13 +253,15 @@ class ScopedComputerTransport(ComputerTransport):
         private signed transport and nonce-bound response verification; no
         Computer scope, workspace lease, or user shell is involved.
         """
+        from .mcp_artifact_binding import operation_input_limit
         if (not self.backend.startswith("namespace:")
                 or type(operation) is not dict
                 or operation.get("op") not in {"check", "oauth", "discover", "invoke",
                                                "probe", "primitive", "interactive", "catalog", "app_resource", "app_catalog", "app_read"}
-                or len(json.dumps(operation, separators=(",", ":")).encode()) > 128_000):
+                or len(json.dumps(operation, separators=(",", ":")).encode()) > operation_input_limit(operation)):
             raise ValueError("Invalid restricted MCP dispatch")
-        return await self._call("POST", "/v2/computer/mcp-operation", operation, timeout=55)
+        path="/v2/computer/mcp-artifact-operation" if "artifact_bound" in operation else "/v2/computer/mcp-operation"
+        return await self._call("POST", path, operation, timeout=55)
 
     async def create(self, *, scope: ComputerScope, profile: str = "general",
                      ttl_seconds: int = 900, long_commands: bool = False) -> dict:
@@ -270,7 +273,7 @@ class ScopedComputerTransport(ComputerTransport):
             raise ValueError("Invalid scoped computer allocation")
         result = await self._call("POST", "/v2/computer/sessions",
             {"scope": scope.wire(), "profile": profile, "networkPolicy": "off",
-             "ttlSeconds": ttl_seconds, **({"personalFiles": True} if self.personal_files else {}),
+             "ttlSeconds": ttl_seconds, **({"personalFiles": False} if self.isolated_workspace and self.backend.startswith("namespace:") else {"personalFiles": True} if self.personal_files else {})},
              **({"longCommands": True} if long_commands else {})}, timeout=120)
         if (self.backend != "railway_vm" and (result.get("id") != namespace_allocation_id(scope, self.backend)
                 or result.get("provider") != "railway-service" or result.get("isolation") != "railway_linux_namespace_v1")):

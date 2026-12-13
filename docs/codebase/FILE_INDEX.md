@@ -1039,5 +1039,29 @@ Existing paths: `web/main.py`, `web/frontend/src/runtime.jsx`, `web/frontend/src
 - [`api/agent_platform/external_workflows.py`](../../api/agent_platform/external_workflows.py) — Caller-owned renewable grant and durable workflow ledger adapter.
 - [`api/tests/test_external_workflows.py`](../../api/tests/test_external_workflows.py) — Exact grant and external workflow scope regression tests.
 
+
+### Reactive workspace foundation
+
+- [`web/frontend/src/workspace-state.js`](../../web/frontend/src/workspace-state.js) — Bounded shared session-local numeric worksheet state with conversation and response scope.
+
+- [`web/frontend/src/workbook-calc.js`](../../web/frontend/src/workbook-calc.js) — Bounded local arithmetic/SUM evaluation of retained native workbook specifications, without executing formula code.
+
 - [`api/agent_platform/workspace_results.py`](../../api/agent_platform/workspace_results.py) — Workspace result validation, fixed error categories and bounded native card projection.
 - [`web/frontend/src/WorkspaceResultCards.jsx`](../../web/frontend/src/WorkspaceResultCards.jsx) — Native receipt-derived Gmail, Calendar and document presentation.
+
+- [`web/frontend/scripts/test-workspace-runtime.mjs`](../../web/frontend/scripts/test-workspace-runtime.mjs) — Pure recursive layout and docking contract tests.
+- [`api/agent_platform/office_package_editor.py`](../../api/agent_platform/office_package_editor.py) — Bounded package-preserving Office field editor.
+
+## Universal artifact and media interoperability
+
+- [`api/agent_platform/mcp_artifact_binding.py`](../../api/agent_platform/mcp_artifact_binding.py) — Define reviewed provider-specific artifact binding and bounded Gmail attachment materialization.
+- [`api/agent_platform/media_composition.py`](../../api/agent_platform/media_composition.py) — Provide deterministic FFmpeg probing, muxing and duration and decode validation.
+- [`api/tests/test_cross_capability_media.py`](../../api/tests/test_cross_capability_media.py) — Exercise run-scoped artifact access, composition validation and inference recovery.
+- [`api/tests/test_mcp_artifact_binding.py`](../../api/tests/test_mcp_artifact_binding.py) — Exercise reviewed attachment binding, immutable metadata and authority failures.
+- [`apps/sandbox_runner/tests/mcp_artifact_transport.test.mjs`](../../apps/sandbox_runner/tests/mcp_artifact_transport.test.mjs) — Exercise private attachment route size, destination and action constraints.
+- [`docs/codebase/UNIVERSAL_ARTIFACT_MEDIA_RECOVERY.md`](../../docs/codebase/UNIVERSAL_ARTIFACT_MEDIA_RECOVERY.md) — Capability design, limitations and qualification plan.
+- [`apps/sandbox_runner/tests/README.md`](../../apps/sandbox_runner/tests/README.md) — Runner test directory guide.
+
+- [`api/agent_platform/computer_workspace_recovery.py`](../../api/agent_platform/computer_workspace_recovery.py) — Private isolated workspace archive capture, validation and reconstruction.
+
+- [`api/agent_platform/effect_reconciliation.py`](../../api/agent_platform/effect_reconciliation.py) — Exact-attempt proof registry, durable observations and native readback reconciliation.

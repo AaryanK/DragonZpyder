@@ -481,3 +481,90 @@ def test_request_rejection_keeps_prior_tool_evidence_distinct():
     assert not previous["pre_dispatch_rejected"]
     assert previous["status"]=="incomplete"
     assert not summarize_checkpoint_evidence(None,termination_reason=reason)["pre_dispatch_rejected"]
+
+
+def test_objective_evidence_keeps_missing_outputs_separate():
+    from agent_platform.execution_contract import objective_checks,execution_receipt_report
+    delivery={"expected":[{"format":"pdf"},{"format":"xlsx"}],"verified":[{"format":"pdf"}],"missing":[{"format":"xlsx"}]}
+    checks=objective_checks(delivery,{"expected":["python_execution"],"observed":["python_execution"]})
+    assert [c["status"] for c in checks]==["verified","unconfirmed","observed"]
+    receipt=execution_receipt_report({"status":"incomplete","objective_checks":checks})
+    assert receipt["objective_verified"] is False and receipt["objective_checks"]==checks
+
+def test_pure_discovery_coalesces_only_successful_graph_local_reads():
+    import asyncio
+    from types import SimpleNamespace
+    from langchain_core.messages import ToolMessage
+    from agent_platform.harness import reuse_pure_discovery
+
+    async def exercise():
+        events = []
+        calls = []
+        telemetry = SimpleNamespace(record_boundary=lambda *args, **kwargs: events.append((args, kwargs)))
+        middleware = reuse_pure_discovery(telemetry)
+
+        def request(name, call_id, args=None):
+            return SimpleNamespace(tool_call={"name": name, "id": call_id, "args": args or {}})
+
+        async def handler(req):
+            call = req.tool_call
+            calls.append(call["id"])
+            await asyncio.sleep(0)
+            return ToolMessage(content="result", tool_call_id=call["id"],
+                               status="error" if call["args"].get("fail") else "success")
+
+        a, b = await asyncio.gather(
+            middleware.awrap_tool_call(request("surface_web_describe", "a"), handler),
+            middleware.awrap_tool_call(request("surface_web_describe", "b"), handler),
+        )
+        assert len(calls) == 1
+        assert [a.tool_call_id, b.tool_call_id] == ["a", "b"]
+        assert {entry[0][1] for entry in events} == {"returned", "retained"}
+        for call_id in ("c", "d"):
+            await middleware.awrap_tool_call(request("surface_web_describe", call_id, {"fail": True}), handler)
+        for call_id in ("e", "f"):
+            await middleware.awrap_tool_call(request("mcp_invoke", call_id), handler)
+        fresh = reuse_pure_discovery()
+        await fresh.awrap_tool_call(request("surface_web_describe", "g"), handler)
+        assert calls[1:] == ["c", "d", "e", "f", "g"]
+
+    asyncio.run(exercise())
+
+def test_structure_verification_requires_affirmative_receipts():
+    from agent_platform.execution_contract import objective_checks,native_structure_evidence
+    req={"format":"docx"}
+    files=[{"id":"artifact","filename":"report.docx"}]
+    prompt="Create a Word document with a native table."
+    delivery={"expected":[req],"verified":[req]}
+    for receipt in ({}, {"artifact":{"tables":1}}, {"artifact":{"structural_readback":True,"tables":0}}):
+        structure=native_structure_evidence(prompt,[req],files,receipt)
+        checks=objective_checks({**delivery,"structure":structure},{"expected":[],"observed":[]})
+        assert [c["status"] for c in checks]==["verified","unconfirmed"]
+    structure=native_structure_evidence(prompt,[req],files,{"artifact":{"structural_readback":True,"tables":1}})
+    assert [c["status"] for c in objective_checks({**delivery,"structure":structure},{})]==["verified","verified"]
+    assert [c["status"] for c in objective_checks({**delivery,"structure":{"expected":{"docx":{"tables":1}}}},{})]==["verified","unconfirmed"]
+
+
+
+def test_authenticated_harness_accepts_actual_workspace_product_binding(monkeypatch):
+    import pytest
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from uuid import uuid4
+    from agent_platform import harness
+    from agent_platform.first_party_chat import workspace_value_tools
+    capture=Mock(return_value=object())
+    monkeypatch.setattr(harness,"create_deep_agent",capture)
+    async def authorize():
+        raise AssertionError("Building the harness must not execute account tools")
+    workspace=workspace_value_tools(owner="fixture",conversation_id=uuid4(),db_factory=None,authorize=authorize)
+    context=[SimpleNamespace(name=n) for n in ("user_context_get","user_chats_search","user_chat_rename")]
+    appearance=[SimpleNamespace(name=n) for n in ("appearance_get","appearance_update")]
+    for base in (context,context+appearance):
+        harness.build_frontier_agent(object(),object(),product_tools=base+workspace)
+        assert {t.name for t in workspace}<={t.name for t in capture.call_args.kwargs["tools"]}
+    for invalid in (context+workspace[:1],context+workspace+[workspace[0]],context+workspace+[SimpleNamespace(name="untrusted")]):
+        with pytest.raises(ValueError,match="Trusted Personal product binding required"):
+            harness.build_frontier_agent(object(),object(),product_tools=invalid)
+    with pytest.raises(ValueError,match="Trusted Personal product binding required"):
+        harness.build_frontier_agent(object(),object(),product_tools=context+workspace,product_surface="operly")

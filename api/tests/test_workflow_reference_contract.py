@@ -170,3 +170,120 @@ def test_scheduled_appearance_chain_reuses_live_revision_and_literal_patch():
     ]:
         with pytest.raises(ChainRejected):
             validate(plan([steps[0],invalid],ref("change")))
+
+def test_workspace_workflow_requires_exact_target_revision_and_literal_values():
+    from uuid import uuid4
+    target={"request_id":str(uuid4()),"path":"0.1","digest":"a"*64}
+    read={"id":"read","tool":"workspace_values_get","arguments":target}
+    write={"id":"write","tool":"workspace_values_update","arguments":{**target,"values":["2","3"]},
+           "bindings":{"expected_revision":ref("read","result","revision")}}
+    validate(plan([read,write],ref("write","result","values")))
+    for invalid in [
+        {**write,"arguments":{**write["arguments"],"digest":"b"*64}},
+        {**write,"arguments":{**write["arguments"],"path":"0.2"}},
+        {**write,"arguments":{**write["arguments"],"values":["=SUM(A1:A2)","3"]}},
+        {**write,"bindings":{"expected_revision":ref("origin","revision")}},
+        {**write,"on_error":"continue"},
+        {**write,"arguments":{**write["arguments"],"owner":"another"}},
+    ]:
+        with pytest.raises(ChainRejected):
+            validate(plan([read,invalid],ref("write")))
+    with pytest.raises(ChainRejected):
+        validate(plan([{**write,"arguments":{**write["arguments"],"expected_revision":0},"bindings":{}}],ref("write")))
+
+
+def test_workspace_dataset_update_disallowed_in_foreground():
+    from uuid import uuid4
+    from langchain_core.tools import ToolException
+    from agent_platform.first_party_chat import workspace_value_tools
+    async def authorize():
+        raise AssertionError("Must refuse before database access")
+    bound=workspace_value_tools(owner="fixture",conversation_id=uuid4(),db_factory=None,authorize=authorize)
+    update=next(t for t in bound if t.name=="workspace_values_update")
+    with pytest.raises(ToolException):
+        asyncio.run(update.ainvoke({"request_id":str(uuid4()),"path":"0.1","digest":"a"*64,
+                                    "expected_revision":1,"values":["2","3"]}))
+
+def test_saved_dataset_workflow_commits_exact_values_and_rejects_stale_and_other_conversations(monkeypatch):
+    from contextlib import asynccontextmanager
+    from uuid import uuid4
+    from fastapi import HTTPException
+    from agent_platform import first_party_chat as chat
+    from agent_platform.workflow_chains import ChainOutcomeUnconfirmed
+    from langchain_core.tools import ToolException
+    cid,rid=uuid4(),uuid4()
+    target={"request_id":str(rid),"path":"0.1","digest":"a"*64}
+    key=("fixture",cid,rid,"0.1","a"*64)
+    rows={key:{"revision":1,"values":["1","2"],"kind":"numeric"}}
+    async def check(db,owner,conversation_id,request_id,path,digest):
+        identity=(owner,conversation_id,request_id,path,digest)
+        if identity not in rows:
+            raise HTTPException(404,"Not found")
+        return identity
+    async def read(db,identity):
+        row=rows[identity]
+        return {"revision":row["revision"],"values":list(row["values"])}
+    async def write(db,owner,conversation_id,request_id,path,digest,payload,*,require_existing_kind=False):
+        identity=(owner,conversation_id,request_id,path,digest)
+        row=rows[identity]
+        assert require_existing_kind
+        if row["revision"]!=payload.expected_revision or row["kind"]!=payload.value_kind:
+            raise HTTPException(409,"Conflict")
+        row.update(revision=row["revision"]+1,values=list(payload.values))
+        return await read(db,identity)
+    monkeypatch.setattr(chat,"_workspace_value_key",check)
+    monkeypatch.setattr(chat,"_read_workspace_values",read)
+    monkeypatch.setattr(chat,"_write_workspace_values",write)
+    @asynccontextmanager
+    async def database():
+        yield object()
+    async def auth():
+        pass
+    bound=chat.workspace_value_tools(owner="fixture",conversation_id=cid,db_factory=database,authorize=auth,durable=True)
+    steps=[{"id":"read","tool":"workspace_values_get","arguments":target},
+        {"id":"write","tool":"workspace_values_update","arguments":{**target,"values":["9","10"]},
+         "bindings":{"expected_revision":ref("read","result","revision")}}]
+    chain=plan(steps,ref("write","result","values"))
+    result=asyncio.run(execute_chain(chain,tools=bound,dependencies={},origin={},authorize=auth,allow_computer=False))
+    assert result["output"]==["9","10"] and rows[key]["revision"]==2
+    stale=plan([{"id":"write","tool":"workspace_values_update","arguments":{**target,"expected_revision":1,"values":["3","4"]}}],ref("write"))
+    with pytest.raises(ChainOutcomeUnconfirmed):
+        asyncio.run(execute_chain(stale,tools=bound,dependencies={},origin={},authorize=auth,allow_computer=False))
+    other=chat.workspace_value_tools(owner="fixture",conversation_id=uuid4(),db_factory=database,authorize=auth,durable=True)
+    with pytest.raises(HTTPException):
+        asyncio.run(next(t for t in other if t.name=="workspace_values_get").ainvoke(target))
+    assert rows[key]["values"]==["9","10"] and rows[key]["revision"]==2
+
+
+
+def test_bound_scalar_dataset_values_and_recurring_revision_policy():
+    from uuid import uuid4
+    from agent_platform.native_workflows import WorkflowPlan,WorkflowPlanRejected,trigger_scope,validate_plan
+    from agent_platform.first_party_chat import _workspace_scalar_values
+    target={"request_id":str(uuid4()),"path":"0.1","digest":"a"*64}
+    steps=[{"id":"read","tool":"workspace_values_get","arguments":target},
+        {"id":"data","tool":"workflow_value","arguments":{"value":[12,34]}},
+        {"id":"write","tool":"workspace_values_update","arguments":target,
+         "bindings":{"expected_revision":ref("read","result","revision"),"values":ref("data","result","value")}}]
+    chain=plan(steps,ref("write","result","values"))
+    validate(chain)
+    recurring=WorkflowPlan.model_validate({"objective":"Update saved dataset","request_id":str(uuid4()),
+        "conversation_id":str(uuid4()),"phases":[{"id":"refresh","objective":"Refresh values",
+        "required_tool_steps":["write"],"tool_chain":chain.model_dump(mode="json")}]})
+    assert trigger_scope(recurring)
+    validate_plan(recurring)
+    bad=recurring.model_copy(deep=True)
+    write=bad.phases[0].tool_chain.steps[-1]
+    write.bindings.pop("expected_revision")
+    write.arguments["expected_revision"]=1
+    with pytest.raises(WorkflowPlanRejected,match="trigger_workspace_revision_binding_required"):
+        trigger_scope(bad)
+    assert _workspace_scalar_values([12,34],"numeric")==["12","34"]
+    assert _workspace_scalar_values([True,False],"toggle")==["1","0"]
+    with pytest.raises(ValueError):
+        _workspace_scalar_values([True,False],"numeric")
+    with pytest.raises(ValueError):
+        _workspace_scalar_values([{"a":1},2],"numeric")
+    invalid=steps[:-1]+[{**steps[-1],"bindings":{"expected_revision":ref("read","result","revision"),"values":ref("origin","values")}}]
+    with pytest.raises(ChainRejected):
+        validate(plan(invalid,ref("write")))

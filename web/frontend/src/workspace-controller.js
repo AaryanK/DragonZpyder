@@ -373,7 +373,7 @@ async function openConversation(id, { archived = false } = {}) {
     for (const row of Array.isArray(history) ? history : []) {
       if (row.role !== "user" && row.role !== "assistant") continue;
       if(typeof row.content!=="string"||!row.content.trim())continue;
-      appendMessage(row.role === "user" ? "user" : "assistant", row.content, { restoring: true, sourceHashes:state.firstParty?row.source_hashes:undefined,widgetRequestId:state.firstParty&&validRequestId(row.widget_request_id)?row.widget_request_id:undefined,receipts:state.firstParty?row.execution_receipts:undefined,progress:state.firstParty&&row.role==="assistant"?restoreExecutionProgress(row.recorded_progress):undefined,artifacts:state.firstParty&&Array.isArray(row.artifacts)?row.artifacts:[],mcpConnectionRequest:state.firstParty?row.mcp_connection_request:undefined,workflowDraft:state.firstParty?row.workflow_draft:undefined,mcpAppResults:state.firstParty&&validRequestId(row.widget_request_id)&&row.recovered_response!==true?validMcpAppResults(row.mcp_app_results):[],workspaceCards:state.firstParty&&validRequestId(row.widget_request_id)&&row.recovered_response!==true?row.workspace_cards:[],recoveredResponse:state.firstParty&&row.recovered_response===true });
+      appendMessage(row.role === "user" ? "user" : "assistant", row.content, { restoring: true, sourceHashes:state.firstParty?row.source_hashes:undefined,widgetRequestId:state.firstParty&&validRequestId(row.widget_request_id)?row.widget_request_id:undefined,receipts:state.firstParty?row.execution_receipts:undefined,progress:state.firstParty&&row.role==="assistant"?restoreExecutionProgress(row.recorded_progress):undefined,artifacts:state.firstParty&&Array.isArray(row.artifacts)?row.artifacts:[],mcpConnectionRequest:state.firstParty?row.mcp_connection_request:undefined,workflowDraft:state.firstParty?row.workflow_draft:undefined,mcpAppResults:state.firstParty&&validRequestId(row.widget_request_id)&&row.recovered_response!==true?validMcpAppResults(row.mcp_app_results):[],workspaceCards:state.firstParty&&validRequestId(row.widget_request_id)&&row.recovered_response!==true?row.workspace_cards:[],recoveredResponse:state.firstParty&&row.recovered_response===true,continuationAvailable:state.firstParty&&row.continuation_available===true,recoveryRequiresReconciliation:row.recovery_requires_reconciliation===true });
     }
     if(state.firstParty&&Array.isArray(rows.artifacts)&&rows.artifacts.length){
       setTranscriptFiles(rows.artifacts);
@@ -638,7 +638,7 @@ async function streamNativeRequest(body,requestId,onEvent,session){
   return await recoverNativeRequest(requestId,onEvent,session);
 }
 
-async function submitViaClientAdapter(message,requestId,{files=[],allowComputer=false,allowMedia=false,allowDurable=false,workflowConfirmation=false,resumeRequestId,onEvent,session,conversationId}={}){
+async function submitViaClientAdapter(message,requestId,{files=[],allowComputer=false,allowMedia=false,allowDurable=false,workflowConfirmation=false,resumeRequestId, resumeIncompleteRequestId,onEvent,session,conversationId}={}){
   const body={message},capabilities=state.nativeCapabilities;
   if(state.session!==session)throw Error("Session changed before execution.");
   if(conversationId)body.conversation_id=conversationId;
@@ -646,6 +646,10 @@ async function submitViaClientAdapter(message,requestId,{files=[],allowComputer=
     if(resumeRequestId)body.resume_request_id=resumeRequestId;
     if(!resumeRequestId&&!workflowConfirmation&&state.selectedMcpConnections.length)body.mcp_connection_ids=[...state.selectedMcpConnections];
     if(capabilities.request_ledger_enabled)body.request_id=requestId;
+    if(resumeIncompleteRequestId){
+      if(!validRequestId(resumeIncompleteRequestId)||!conversationId||!body.request_id)throw Error("Invalid continuation identity");
+      body.resume_incomplete_request_id=resumeIncompleteRequestId;
+    }
     if(body.request_id&&capabilities.agent_stream_enabled&&capabilities.automatic_tools_enabled===true)body.automatic_tools=true;
     if(files.length)body.attachment_ids=await uploadAgentFiles(files,session);
     if(state.session!==session)throw Error("Session changed before execution.");
@@ -668,7 +672,7 @@ async function submitViaClientAdapter(message,requestId,{files=[],allowComputer=
   return await api("/api/personal-agent/chat",{method:"POST",body});
 }
 
-async function sendMessage(message, { companion = false, fromComposer = false, workflowConfirmation = false, resumeRequestId, continuationId } = {}) {
+async function sendMessage(message, { companion = false, fromComposer = false, workflowConfirmation = false, resumeRequestId, resumeIncompleteRequestId, continuationId } = {}) {
   if (state.archiveSelected) { showToast("Start a new chat to continue.", 4000); return; }
   const selectedFiles=state.firstParty&&fromComposer?[...state.agentFiles]:[];
   const automatic=state.nativeCapabilities.automatic_tools_enabled===true&&state.nativeCapabilities.request_ledger_enabled===true&&state.nativeCapabilities.agent_stream_enabled===true;
@@ -723,7 +727,7 @@ async function sendMessage(message, { companion = false, fromComposer = false, w
     const deliveryStart=performance.now();
     let firstDeltaMs=null;
     let preview="";
-    const result = await submitViaClientAdapter(clean, requestId,{files:selectedFiles,allowComputer,allowMedia,allowDurable,workflowConfirmation,resumeRequestId,session:requestSession,conversationId:requestConversation,onEvent:event=>{
+    const result = await submitViaClientAdapter(clean, requestId,{files:selectedFiles,allowComputer,allowMedia,allowDurable,workflowConfirmation,resumeRequestId,resumeIncompleteRequestId,session:requestSession,conversationId:requestConversation,onEvent:event=>{
       if(state.session!==requestSession)return;
       if(event.type==="request_identity"&&event.request_id===requestId){bindRunConversation(run,event.conversation_id);return;}
       progress.event(event);
@@ -748,7 +752,7 @@ async function sendMessage(message, { companion = false, fromComposer = false, w
       meta="DragonZpyder harness · "+(tools.length?"Reported tools: "+tools.join(", "):"No reported tool calls")+(result.run_id?" · Run: "+String(result.run_id).slice(0,90):"");
     }
     if(blocker)meta+=(meta?" · ":"")+"Blocked: "+blocker;
-    pending.update({content:text,pending:false,error:Boolean(blocker),widgetRequestId:result.dispatch==="dragonzpyder_first_party"&&state.nativeCapabilities.request_ledger_enabled===true&&!blocker?requestId:undefined,meta,receipts:trusted?result.execution_receipts:null,mcpConnectionRequest:result.dispatch==="dragonzpyder_first_party"?result.mcp_connection_request:undefined,workflowDraft:result.dispatch==="dragonzpyder_first_party"&&result.request_id===requestId?result.workflow_draft:undefined,sourceHashes:result.dispatch==="dragonzpyder_first_party"?result.research_evidence?.answer_source_hashes:undefined,mcpAppResults:result.dispatch==="dragonzpyder_first_party"&&result.request_id===requestId&&!blocker?validMcpAppResults(result.mcp_app_results):[],workspaceCards:result.dispatch==="dragonzpyder_first_party"&&result.request_id===requestId&&!blocker?result.workspace_cards:[],artifacts:trusted&&Array.isArray(result.artifacts)?result.artifacts:[],approval:result.approval_id?openApprovals:null});
+    pending.update({content:text,pending:false,error:Boolean(blocker),widgetRequestId:result.dispatch==="dragonzpyder_first_party"&&state.nativeCapabilities.request_ledger_enabled===true&&!blocker?requestId:undefined,meta,receipts:trusted?result.execution_receipts:null,mcpConnectionRequest:result.dispatch==="dragonzpyder_first_party"?result.mcp_connection_request:undefined,workflowDraft:result.dispatch==="dragonzpyder_first_party"&&result.request_id===requestId?result.workflow_draft:undefined,sourceHashes:result.dispatch==="dragonzpyder_first_party"?result.research_evidence?.answer_source_hashes:undefined,mcpAppResults:result.dispatch==="dragonzpyder_first_party"&&result.request_id===requestId&&!blocker?validMcpAppResults(result.mcp_app_results):[],workspaceCards:result.dispatch==="dragonzpyder_first_party"&&result.request_id===requestId&&!blocker?result.workspace_cards:[],artifacts:trusted&&Array.isArray(result.artifacts)?result.artifacts:[],continuationAvailable:result.dispatch==="dragonzpyder_first_party"&&result.request_id===requestId&&result.status==="incomplete"&&result.continuation_available===true,recoveryRequiresReconciliation:result.recovery_requires_reconciliation===true,approval:result.approval_id?openApprovals:null});
     // Best-effort receipt after applying a persisted native response to client state.
     // Never delay completion, retry execution, or acknowledge a different session.
     if(result.dispatch==="dragonzpyder_first_party"&&result.request_id===requestId&&state.session===requestSession){
@@ -1027,6 +1031,19 @@ function confirmWorkflowReview(rowId,origin){
   void sendMessage("confirm workflow "+row.widgetRequestId,{workflowConfirmation:true});
   return {ok:true};
 }
+function continueIncompleteRequest(rowId,origin){
+  if(!origin||!state.firstParty||!state.session||state.session!==origin.session||
+     state.conversationId!==origin.conversationId||state.selectionVersion!==origin.selectionVersion||
+     state.archiveSelected||state.sending||state.meshBusy||state.runLimitReached||legacyBusy||
+     window.dragonzpyderMesh?.isActive())return;
+  const row=getTranscriptSnapshot().rows.filter(x=>!x.workflowResultId&&!x.mcpActionId).at(-1);
+  if(!row||row.id!==rowId||row.role!=="assistant"||row.pending||row.error||
+     row.continuationAvailable!==true||!validRequestId(row.widgetRequestId))return;
+  const message=row.recoveryRequiresReconciliation?
+    "Reconcile the interrupted request using existing receipts and files. Continue only unfinished work with known-safe effects; do not repeat completed or uncertain actions.":
+    "Continue the unfinished request using existing receipts and files. Do not repeat completed or uncertain actions.";
+  void sendMessage(message,{resumeIncompleteRequestId:row.widgetRequestId});
+}
 function submitDraft(){
   if(state.archiveSelected||state.sending||state.meshBusy||state.runLimitReached)return;
   if(window.dragonzpyderMesh?.isActive())return window.dragonzpyderMesh.submit(state.draft);
@@ -1050,7 +1067,7 @@ listen(window,"online", () => {
 });
 listen(window,"offline", () => setRuntimeStatus("error", "Offline"));
 
-patchWorkspace({retryWorkflowSync:()=>void refreshConversationWorkflowResults(state.session),jumpLatest:()=>scrollToBottom(true),openConversation,renameCurrentConversation,removeAttachment,newChat:clearConversationSelection,returnToRunning,openRecoveredRequest,openApprovals,refreshApprovals,approve:approveAction,reject:rejectAction,logout,submitDraft,stageWidgetReply,confirmWorkflowReview,prompt:usePrompt,resumeConnection,stopRequest:()=>{if(state.sending)void inspectHarnessRequest(true);}});
+patchWorkspace({retryWorkflowSync:()=>void refreshConversationWorkflowResults(state.session),jumpLatest:()=>scrollToBottom(true),openConversation,renameCurrentConversation,removeAttachment,newChat:clearConversationSelection,returnToRunning,openRecoveredRequest,openApprovals,refreshApprovals,approve:approveAction,reject:rejectAction,logout,submitDraft,stageWidgetReply,confirmWorkflowReview,continueIncompleteRequest,prompt:usePrompt,resumeConnection,stopRequest:()=>{if(state.sending)void inspectHarnessRequest(true);}});
 autoSizeInput();
 void bootstrapAuth();
 

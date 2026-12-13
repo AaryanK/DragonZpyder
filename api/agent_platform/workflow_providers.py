@@ -39,6 +39,19 @@ async def bind_appearance(plan,context,names):
     return appearance_tools(owner=context.owner,db_factory=context.db_factory,authorize=context.authorize)
 
 
+def workspace_value_contracts(plan):
+    from .first_party_chat import WORKSPACE_VALUE_CONTRACTS
+    return WORKSPACE_VALUE_CONTRACTS
+
+
+async def bind_workspace_values(plan,context,names):
+    from .first_party_chat import workspace_value_tools
+    if not getattr(context.app_state,"personal_workspace_values_ready",False):
+        raise PermissionError("Workspace dataset capability unavailable")
+    return workspace_value_tools(owner=context.owner,conversation_id=plan.conversation_id,
+        db_factory=context.db_factory,authorize=context.authorize,durable=True)
+
+
 def memory_contracts(plan):
     from .memory import MEMORY_WORKFLOW_CONTRACTS
     return MEMORY_WORKFLOW_CONTRACTS
@@ -89,13 +102,16 @@ def mcp_contracts(plan):
     if not plan.mcp_connection_ids:
         return {}
     from .mcp_managed_catalog import MCP_READ_WORKFLOW_CONTRACTS
-    from .mcp_actions import WORKFLOW_ACTION_NAME,WORKFLOW_ACTION_CONTRACT
-    return {**MCP_READ_WORKFLOW_CONTRACTS,WORKFLOW_ACTION_NAME:WORKFLOW_ACTION_CONTRACT}
+    from .mcp_actions import (WORKFLOW_ACTION_NAME,WORKFLOW_ACTION_CONTRACT,
+                              WORKFLOW_ARTIFACT_ACTION_NAME,WORKFLOW_ARTIFACT_ACTION_CONTRACT)
+    return {**MCP_READ_WORKFLOW_CONTRACTS,WORKFLOW_ACTION_NAME:WORKFLOW_ACTION_CONTRACT,
+            WORKFLOW_ARTIFACT_ACTION_NAME:WORKFLOW_ARTIFACT_ACTION_CONTRACT}
 
 
 REGISTRY=DurableCapabilityRegistry((
     DurableCapabilityProvider("surface",surface_contracts,bind_surface),
     DurableCapabilityProvider("appearance",appearance_contracts,bind_appearance),
+    DurableCapabilityProvider("workspace_values",workspace_value_contracts,bind_workspace_values),
     DurableCapabilityProvider("memory",memory_contracts,bind_memory),
     DurableCapabilityProvider("account",account_contracts,bind_account),
     DurableCapabilityProvider("media",media_contracts,bind_media),

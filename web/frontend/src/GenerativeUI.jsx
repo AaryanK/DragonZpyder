@@ -2,12 +2,14 @@ import React from "react";
 import {AppearanceEditor} from "./AppearanceSettings.jsx";
 import {useWorkspaceState,workspaceState} from "./runtime.jsx";
 import {marked} from "marked";
-import {validDeskLayout} from "./workspace-layout.js";
+import {validDeskLayout,validApplicationLayout,normalizeProposalLayout,componentId,DESK_COMPONENTS,deskTree,bindingKey,projectRecordedDataset,deriveNumericDataset,buildDatasetArguments} from "./workspace-layout.js";
+import {useSharedWorksheet} from "./workspace-state.js";
 import {LiveRecords,validLiveSource} from "./LiveRecords.jsx";
 import {useRememberedWidget,RememberWidget} from "./WidgetState.jsx";
 import {McpActionReview} from "./McpActionReview.jsx";
-import {ReadOnlyArtifactPreview,ArtifactPreviewWorkspace,supportsArtifactPreview} from "./NativeFileLibrary.jsx";
-import {executionStepLabel,executionStepStatus} from "./transcript-store.js";
+import {ReadOnlyArtifactPreview,ArtifactPreviewWorkspace,ArtifactEditorWorkspace,supportsArtifactPreview,supportsArtifactEditing} from "./NativeFileLibrary.jsx";
+import {McpRecordedResult} from "./McpAppHost.jsx";
+import {executionStepLabel,executionStepStatus,validMcpAppResults} from "./transcript-store.js";
 
 // Only complete top-level, explicitly labeled code fences are candidates.
 // No generated HTML, URLs, scripts, expressions, arbitrary styles or server actions.
@@ -32,10 +34,37 @@ const operations=["sum","product","difference","ratio","percent_change"];
 const statuses=["pending","active","completed","blocked"];
 const v1Types=["metrics","bar","checklist"];
 
+const applicationTypes=["workspace_application","workspace_application_auto"];
+function validApplication(x){
+ if(!exact(x,["version","type","title","layout","datasets","components"])||!bounded(x.components,1,8)||!bounded(x.datasets,0,4))return false;
+ const ids=x.components.map(c=>c?.id),ds=x.datasets;
+ if(!validApplicationLayout(x.layout,ids)||!ds.every(d=>exact(d,["id","title","kind","items"])&&typeof d.id==="string"&&/^d_[a-z][a-z0-9_]{0,23}$/.test(d.id)&&label(d.title)&&["numeric","tasks","text","toggle"].includes(d.kind)&&bounded(d.items,2,24)&&d.items.every(i=>point(i,d.kind==="tasks"?v=>[0,1,2].includes(v):d.kind==="text"?v=>typeof v==="string"&&v.length<=500:d.kind==="toggle"?v=>[0,1].includes(v):number))&&new Set(d.items.map(i=>i.label)).size===d.items.length)||new Set(ds.map(d=>d.id)).size!==ds.length)return false;
+ return x.components.every(c=>{
+  if(!componentId(c.id)||!label(c.title))return false;
+  if(exact(c,["id","title","widget"]))return validGenerativeUI(c.widget,true,1)&&!["reply_form","reply_choices","reply_checklist"].includes(c.widget.type);
+  if(exact(c,["id","title","dataset","view","result_id","path","label_key","value_key"])||exact(c,["id","title","dataset","view","result_id","path","label_key","value_key","input_argument"])){
+   return ((c.view==="import"&&!Object.hasOwn(c,"input_argument"))||(c.view==="exchange"&&bindingKey(c.input_argument)))&&ds.some(d=>d.id===c.dataset)&&typeof c.result_id==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(c.result_id)&&Array.isArray(c.path)&&c.path.length<=8&&c.path.every(bindingKey)&&bindingKey(c.label_key)&&bindingKey(c.value_key)&&c.label_key!==c.value_key;
+  }
+  if(exact(c,["id","title","datasets","view","operation"])){
+   return c.view==="compare"&&Array.isArray(c.datasets)&&c.datasets.length===2&&new Set(c.datasets).size===2&&c.datasets.every(id=>ds.some(d=>d.id===id&&d.kind==="numeric"))&&["sum","difference","ratio","profit_margin"].includes(c.operation);
+  }
+  if(!exact(c,["id","title","dataset","view"]))return false;
+  const d=ds.find(d=>d.id===c.dataset);
+  return !!d&&(d.kind==="tasks"?["board","progress"]:d.kind==="text"?["editor","records"]:d.kind==="toggle"?["checklist","progress"]:["grid","line","bar","total"]).includes(c.view);
+ });
+}
+export function bindApplicationLayout(data,index,requestId){
+ if(!applicationTypes.includes(data?.type)||!validGenerativeUI(data)||!Number.isInteger(index)||index<0||index>63||typeof requestId!=="string"||!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(requestId))return null;
+ const layout={...data.layout,application:{request_id:requestId,widget_index:index}};
+ return validDeskLayout(layout)?layout:null;
+}
 export function validGenerativeUI(x,nested=false,depth=nested?1:0){
   if(depth>3||!object(x)||![1,2,3,4,5,6,7].includes(x.version)||!label(x.title))return false;
   if(x.version===7){
-    if(["workspace_layout","workspace_layout_auto"].includes(x.type))return !nested&&exact(x,["version","type","title","layout"])&&validDeskLayout(x.layout);
+    if(["workspace_layout","workspace_layout_auto"].includes(x.type))return !nested&&exact(x,["version","type","title","layout"])&&!x.layout?.application&&validDeskLayout(x.layout);
+    if(applicationTypes.includes(x.type))return !nested&&validApplication(x);
+    if(x.type==="app_result")return exact(x,["version","type","title","result_id"])&&typeof x.result_id==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(x.result_id);
+    if(x.type==="workspace_sheet")return exact(x,["version","type","title","items"])&&bounded(x.items,2,24)&&x.items.every(i=>point(i,number))&&new Set(x.items.map(i=>i.label)).size===x.items.length;
     if(x.type==="appearance_editor")return !nested&&exact(x,["version","type","title"]);
     if(x.type==="tabs")return exact(x,["version","type","title","tabs"])&&bounded(x.tabs,2,6)&&new Set(x.tabs.map(t=>t?.label)).size===x.tabs.length&&x.tabs.every(t=>exact(t,["label","child"])&&label(t.label,80)&&validGenerativeUI(t.child,true,depth+1)&&t.child.version<=x.version);
     if(x.type==="data_grid")return exact(x,["version","type","title","columns","rows"])&&bounded(x.columns,1,8)&&x.columns.every(v=>label(v,80))&&new Set(x.columns).size===x.columns.length&&bounded(x.rows,1,80)&&x.rows.every(r=>Array.isArray(r)&&r.length===x.columns.length&&r.every(v=>number(v)||typeof v==="string"&&v.length<=240));
@@ -72,7 +101,7 @@ export function validGenerativeUI(x,nested=false,depth=nested?1:0){
 
 const previewTypes=new Set(["metrics","bar","table","line","donut","timeline","cards","text","scatter","progress","multi_line"]);
 // Charge for data density and nested children, retaining byte and depth bounds.
-const renderCost=d=>1+(d.type==="appearance_editor"?8:0)+Math.ceil(Math.max(d.items?.length||0,d.rows?.length||0,d.fields?.length||0,d.points?.length||0,d.options?.length||0,d.inputs?.length||0,d.type==="multi_line"?d.labels.length*d.series.length:0)/8)+(d.type==="layout"?d.children.reduce((n,c)=>n+renderCost(c),0):d.type==="tabs"?d.tabs.reduce((n,t)=>n+renderCost(t.child),0):0);
+const renderCost=d=>1+(d.type==="appearance_editor"?8:0)+Math.ceil(Math.max(d.items?.length||0,d.rows?.length||0,d.fields?.length||0,d.points?.length||0,d.options?.length||0,d.inputs?.length||0,d.type==="multi_line"?d.labels.length*d.series.length:0)/8)+(applicationTypes.includes(d.type)?d.components.reduce((n,c)=>n+(c.widget?renderCost(c.widget):1),0)+d.datasets.reduce((n,x)=>n+Math.ceil(x.items.length/8),0):0)+(d.type==="layout"?d.children.reduce((n,c)=>n+renderCost(c),0):d.type==="tabs"?d.tabs.reduce((n,t)=>n+renderCost(t.child),0):0);
 const responseRenderBudget=64;
 const previewSafe=d=>previewTypes.has(d.type)||d.type==="layout"&&d.children.every(previewSafe);
 export function extractGenerativeUI(input,{preview=false}={}){
@@ -103,6 +132,10 @@ export function extractGenerativeUI(input,{preview=false}={}){
     }
     let data;
     try{data=JSON.parse(t.text);}catch{pendingMarkdown+=t.raw;continue;}
+    if(data?.version===7&&["workspace_layout","workspace_layout_auto",...applicationTypes].includes(data.type)){
+      const ids=applicationTypes.includes(data.type)?(Array.isArray(data.components)?data.components.map(c=>c?.id):[]):null;
+      data={...data,layout:normalizeProposalLayout(data.layout,ids)};
+    }
     if(!validGenerativeUI(data)||usedBudget+renderCost(data)>responseRenderBudget){pendingMarkdown+=t.raw;continue;}
     usedBudget+=renderCost(data);
     const index=accepted++;
@@ -185,6 +218,17 @@ function Line({items}){
     <polyline className="v4-generated-series" points={xy.map(p=>p.join(",")).join(" ")} fill="none" strokeWidth="2.5" strokeLinejoin="round" strokeLinecap="round"/>
     {xy.map(([cx,cy],n)=><circle className="v4-generated-point" key={n} cx={cx} cy={cy} r="3.5"><title>{items[n].label}: {format(items[n].value)}</title></circle>)}
     </svg><div className="v4-generated-chart-labels"><span>{items[0].label}</span><span>{items[items.length-1].label}</span></div><Values items={items}/></>;
+}
+function WorkspaceSheet({data,origin,path}){
+  const {values,setValues,status,canSave,save,canReload,reload}=useSharedWorksheet(data,origin,path);
+  const parsed=values.map(v=>v.trim()!==""&&Number.isFinite(Number(v))&&Math.abs(Number(v))<=1e12?Number(v):null);
+  const valid=parsed.every(v=>v!==null);
+  const items=data.items.map((item,i)=>({label:item.label,value:parsed[i]}));
+  return <div className="dz-reactive-sheet">
+    <div className="dz-sheet-chart">{valid?<Line items={items}/>:<p role="status">Enter valid numeric values to update the chart.</p>}</div>
+    <table aria-label="Editable worksheet"><thead><tr><th>Label</th><th>Value</th></tr></thead><tbody>{data.items.map((item,i)=><tr key={i}><th scope="row">{item.label}</th><td><input type="number" step="any" min="-1000000000000" max="1000000000000" aria-label={item.label+" value"} value={values[i]} onChange={e=>setValues(old=>old.map((v,j)=>i===j?e.target.value.slice(0,32):v))}/></td></tr>)}</tbody><tfoot><tr><th scope="row">Total</th><td><output aria-label="Worksheet total" aria-live="polite">{valid?format(parsed.reduce((a,b)=>a+b,0)):"Unavailable"}</output></td></tr></tfoot></table>
+    <div className="dz-sheet-actions"><span role="status">{status} · not a workbook file</span><button type="button" disabled={!canSave} onClick={save}>Save worksheet values</button><button type="button" disabled={!canReload} onClick={reload}>Reload saved values</button><button type="button" onClick={()=>setValues(data.items.map(i=>String(i.value)))}>Reset worksheet</button></div>
+  </div>;
 }
 function Scatter({data}){
   const {points,xLabel,yLabel}=data;
@@ -317,11 +361,20 @@ function ExecutionRecords({store,receipt}){
     {steps.length>0&&<details className="v4-generated-details" open={!snapshot.finished}><summary>Recorded lifecycle events</summary><div className="v4-generated-live-list">{steps.map((step,i)=><article key={i}><strong>{executionStepLabel(step)}</strong><small>{executionStepStatus(step)}{Number.isFinite(step.elapsed_ms)?" · "+(step.elapsed_ms/1000).toFixed(1)+" s":""}</small></article>)}</div></details>}
   </div>;
 }
-function ArtifactPreviewWidget({data,artifacts}){
-  const [open,setOpen]=React.useState(false),[expanded,setExpanded]=React.useState(false);
+function ArtifactPreviewWidget({data,artifacts,origin}){
+  const state=useWorkspaceState();
+  const [open,setOpen]=React.useState(false),[expanded,setExpanded]=React.useState(false),[editor,setEditor]=React.useState(false);
   const file=Array.isArray(artifacts)?artifacts.find(f=>f&&f.id===data.artifact_id):null;
   if(!file||!supportsArtifactPreview(file))return <p>Preview is not associated with a supported artifact from this response.</p>;
-  return <div><p>{file.filename}</p><button type="button" aria-expanded={open} onClick={()=>setOpen(v=>!v)}>{open?"Close artifact preview":"Open artifact preview"}</button>{open&&<><button type="button" onClick={()=>setExpanded(true)}>Expand preview</button>{!expanded&&<ReadOnlyArtifactPreview file={file}/>}</>}{expanded&&<ArtifactPreviewWorkspace file={file} onClose={()=>setExpanded(false)}/>}</div>;
+  const active=origin&&state.firstParty&&state.session===origin.session&&state.conversationId===origin.conversationId&&state.selectionVersion===origin.selectionVersion&&!state.archiveSelected;
+  return <div><p>{file.filename}</p>{active&&supportsArtifactEditing(file)&&<button type="button" onClick={()=>setEditor(true)}>Open artifact editor</button>}{active&&editor&&<ArtifactEditorWorkspace file={file} onClose={()=>setEditor(false)}/>}<button type="button" aria-expanded={open} onClick={()=>setOpen(v=>!v)}>{open?"Close artifact preview":"Open artifact preview"}</button>{open&&<><button type="button" onClick={()=>setExpanded(true)}>Expand preview</button>{!expanded&&<ReadOnlyArtifactPreview file={file}/>}</>}{expanded&&<ArtifactPreviewWorkspace file={file} onClose={()=>setExpanded(false)}/>}</div>;
+}
+function AppResultWidget({data,origin,evidence}){
+ const state=useWorkspaceState();
+ const valid=origin&&state.firstParty&&state.session===origin.session&&state.conversationId===origin.conversationId&&state.selectionVersion===origin.selectionVersion&&!state.archiveSelected;
+ const result=valid?validMcpAppResults(evidence?.mcpAppResults).find(r=>r.id===data.result_id):null;
+ if(!result)return <p>No matching recorded interactive result is attached to this response.</p>;
+ return <McpRecordedResult key={result.id} record={result} session={origin.session} scope={origin.conversationId}/>;
 }
 function AppearanceEditorWidget({origin,account,onNavigate}){
  const state=useWorkspaceState();
@@ -330,16 +383,72 @@ function AppearanceEditorWidget({origin,account,onNavigate}){
  if(!same(state))return <p>Open Customize in your signed-in workspace to edit appearance.</p>;
  return <div><p>Choose your own settings. Nothing changes until you save.</p><div className="dz-preference-footer"><button type="button" onClick={()=>{if(same(workspaceState))setOpen(true);}} disabled={open}>Open appearance editor</button><button type="button" onClick={()=>{if(same(workspaceState))onNavigate?.("customize");}}>Open Customize</button></div>{open&&<AppearanceEditor ownerId={origin.session.accountId} account={account} embedded/>}</div>;
 }
-function WorkspaceLayoutWidget({data,origin,onPreview}){
+function BoundDatasetView({dataset,view,origin,path,binding,evidence}){
+ const data={version:7,type:"workspace_sheet",title:dataset.title,items:dataset.items,...(dataset.kind!=="numeric"?{value_kind:dataset.kind}:{})};
+ const {values,setValues,status,canSave,save,canReload,reload}=useSharedWorksheet(data,origin,path);
+ const nums=values.map(v=>String(v).trim()!==""&&number(Number(v))?Number(v):null);
+ const valid=nums.every(v=>v!==null&&(dataset.kind!=="tasks"||[0,1,2].includes(v)));
+ const items=dataset.items.map((item,i)=>({label:item.label,value:nums[i]}));
+ const change=(i,v)=>setValues(old=>old.map((x,j)=>i===j?v:x));
+ const actions=<div className="dz-sheet-actions"><span role="status">{status}</span><button type="button" disabled={!canSave||dataset.kind!=="text"&&!valid} onClick={save}>Save values</button><button type="button" disabled={!canReload} onClick={reload}>Reload saved values</button></div>;
+ if(view==="import"||view==="exchange")return <RecordedDatasetImport dataset={dataset} binding={binding} origin={origin} evidence={evidence} values={values} setValues={setValues}/>;
+ if(view==="editor")return <div>{dataset.items.map((item,i)=><label className="dz-editor-fields" key={i}>{item.label}<textarea maxLength={500} value={values[i]} onChange={e=>change(i,e.target.value)}/></label>)}{actions}</div>;
+ if(view==="records")return <dl className="dz-bound-records">{dataset.items.map((item,i)=><React.Fragment key={i}><dt>{item.label}</dt><dd>{values[i]||"—"}</dd></React.Fragment>)}</dl>;
+ if(view==="checklist")return <div>{dataset.items.map((item,i)=><label className="dz-bound-check" key={i}><input type="checkbox" checked={values[i]==="1"} onChange={e=>change(i,e.target.checked?"1":"0")}/>{item.label}</label>)}{actions}</div>;
+ if(view==="grid")return <div className="dz-reactive-sheet"><table aria-label={dataset.title}><thead><tr><th>Label</th><th>Value</th></tr></thead><tbody>{items.map((item,i)=><tr key={i}><th scope="row">{item.label}</th><td><input type="number" step="any" aria-label={item.label+" value"} value={values[i]} onChange={e=>change(i,e.target.value.slice(0,32))}/></td></tr>)}</tbody></table>{actions}</div>;
+ if(view==="board")return <div><div className="dz-task-board">{["To do","In progress","Done"].map((stage,j)=><section key={stage} aria-label={stage}><h4>{stage}</h4>{items.map((item,i)=>({item,i})).filter(({item})=>([0,1,2].includes(item.value)?item.value:0)===j).map(({item,i})=><div key={i}><p>{item.label}</p><select aria-label={item.label+" status"} value={values[i]} onChange={e=>change(i,e.target.value)}>{["To do","In progress","Done"].map((s,k)=><option value={k} key={k}>{s}</option>)}</select></div>)}</section>)}</div>{actions}</div>;
+ if(!valid)return <p role="status">Enter valid values in the editor to update this view.</p>;
+ if(view==="line")return <Line items={items}/>;
+ if(view==="bar")return nums.every(v=>v>=0)?<Bars items={items}/>:<p>Bar view requires non-negative values.</p>;
+ if(view==="total")return <output className="dz-app-total" aria-label={dataset.title+" total"}>{format(nums.reduce((a,b)=>a+b,0))}</output>;
+ const done=nums.filter(v=>v===(dataset.kind==="toggle"?1:2)).length;
+ return <div><progress max={nums.length} value={done}/><p>{done} of {nums.length} completed</p></div>;
+}
+function RecordedDatasetImport({dataset,binding,origin,evidence,values,setValues}){
+ const state=useWorkspaceState();
+ const current=()=>origin&&workspaceState.firstParty&&workspaceState.session===origin.session&&workspaceState.conversationId===origin.conversationId&&workspaceState.selectionVersion===origin.selectionVersion&&!workspaceState.archiveSelected;
+ const record=current()&&state.session===origin.session?validMcpAppResults(evidence?.mcpAppResults).find(r=>r.id===binding.result_id):null;
+ const projected=record?projectRecordedDataset(record,binding,dataset):null;
+ if(!record)return <p role="status">Matching recorded app result unavailable.</p>;
+ if(binding.view==="exchange"){
+  const exchange={title:dataset.title,args:buildDatasetArguments(record,binding.input_argument,dataset,values),
+    project:structured=>current()?projectRecordedDataset({...record,result:{structuredContent:structured}},binding,dataset):null,
+    apply:next=>{if(!current()||!Array.isArray(next))return false;setValues(next);return true;}};
+  return <div><p>Review and exchange data with the compatible recorded app. Sending values invokes only the same reviewed read tool, not an external write.</p><McpRecordedResult key={record.id} record={record} session={origin.session} scope={origin.conversationId} datasetExchange={exchange}/>{projected&&<button type="button" onClick={()=>{if(current())setValues(projected);}}>Use original recorded values</button>}</div>;
+ }
+ if(!projected)return <p role="status">Matching recorded structured data unavailable. No values imported.</p>;
+ return <div><p>Recorded {record.tool_name} result. This is a snapshot, not a live provider query.</p><dl className="dz-bound-records">{dataset.items.map((item,i)=><React.Fragment key={i}><dt>{item.label}</dt><dd>{projected[i]}</dd></React.Fragment>)}</dl><button type="button" onClick={()=>{if(current())setValues(projected);}}>Use recorded values in application</button><small>Review and save using the shared dataset editor. No external app changes.</small></div>;
+}
+function DerivedDatasetView({application,component,origin,index}){
+ const [left,right]=component.datasets.map(id=>application.datasets.find(d=>d.id===id));
+ const a=useSharedWorksheet({version:7,type:"workspace_sheet",title:left.title,items:left.items},origin,index+"."+application.datasets.indexOf(left));
+ const b=useSharedWorksheet({version:7,type:"workspace_sheet",title:right.title,items:right.items},origin,index+"."+application.datasets.indexOf(right));
+ const items=deriveNumericDataset(left,right,a.values,b.values,component.operation);
+ if(!items)return <p role="status">Matching valid numeric values are required in both datasets.</p>;
+ return <div><p>{left.title} · {component.operation} · {right.title}</p><dl className="dz-bound-records">{items.map(item=><React.Fragment key={item.label}><dt>{item.label}</dt><dd>{format(item.value)}{component.operation==="profit_margin"?"%":""}</dd></React.Fragment>)}</dl><Line items={items}/></div>;
+}
+export function ApplicationPane({application,component,origin,index,evidence}){
+ const dataset=application.datasets.find(d=>d.id===component.dataset);
+ const ci=application.components.indexOf(component),di=application.datasets.indexOf(dataset);
+ return <section className="dz-application-pane" aria-label={component.title}><h3>{component.title}</h3>{component.widget?<GenerativeUI data={component.widget} nested origin={origin} path={index+"."+ci} evidence={evidence}/>:component.view==="compare"?<DerivedDatasetView application={application} component={component} origin={origin} index={index}/>:<BoundDatasetView dataset={dataset} view={component.view} origin={origin} path={index+"."+di} binding={component} evidence={evidence}/>}</section>;
+}
+function LayoutThumbnail({node,titleFor=id=>DESK_COMPONENTS[id]?.title||id}){
+ if(node.type==="panel")return <div className="dz-layout-thumb-leaf">{titleFor(node.id)}</div>;
+ if(node.type==="tabs")return <div className="dz-layout-thumb-tabs">{node.children.map((c,i)=><span key={i}>{c.type==="panel"?titleFor(c.id):<LayoutThumbnail node={c} titleFor={titleFor}/>}</span>)}</div>;
+ return <div className={"dz-layout-thumb-split dz-layout-thumb-"+node.axis}>{node.children.map((c,i)=><LayoutThumbnail key={i} node={c} titleFor={titleFor}/>)}</div>;
+}
+function WorkspaceLayoutWidget({data,origin,onPreview,path}){
   const state=useWorkspaceState();
   const same=s=>Boolean(origin&&s.firstParty&&s.session===origin.session&&s.conversationId===origin.conversationId&&s.selectionVersion===origin.selectionVersion&&!s.archiveSelected&&s.session?.nativeChatEnabled!==false&&typeof origin.requestId==="string"&&/^[0-9a-f-]{36}$/i.test(origin.requestId)&&typeof onPreview==="function");
-  return <div><p>Preview Chat, Work Area and Sources in your actual workspace. Nothing is saved until you choose a scope.</p><button type="button" disabled={!same(state)} onClick={()=>{if(same(workspaceState))onPreview(data.layout);}}>Preview workspace layout</button></div>;
+  const layout=applicationTypes.includes(data.type)?bindApplicationLayout(data,Number(path),origin?.requestId):data.layout;
+ const titleFor=id=>data.components?.find(c=>c.id===id)?.title||DESK_COMPONENTS[id]?.title||id;
+ return <div className="dz-layout-option"><div className="dz-layout-thumbnail dz-layout-tree-thumbnail" aria-label="Layout diagram"><LayoutThumbnail node={deskTree(data.layout)} titleFor={titleFor}/></div><p>Preview {data.layout.panels.map(p=>titleFor(p.id)).join(" · ")}. Nothing is saved until you choose a scope.</p><button type="button" disabled={!layout||!same(state)} onClick={()=>{if(layout&&same(workspaceState))onPreview(layout);}}>Preview workspace layout</button></div>;
 }
-const renderers={workspace_layout_auto:(d,onStage,origin,onNavigate,path,evidence)=><WorkspaceLayoutWidget data={d} origin={origin} onPreview={evidence?.onLayoutPreview}/>,workspace_layout:(d,onStage,origin,onNavigate,path,evidence)=><WorkspaceLayoutWidget data={d} origin={origin} onPreview={evidence?.onLayoutPreview}/>,appearance_editor:(d,onStage,origin,onNavigate,path,evidence)=><AppearanceEditorWidget origin={origin} account={evidence?.appearance} onNavigate={onNavigate}/>,tabs:(d,onStage,origin,onNavigate,path,evidence)=><WidgetTabs data={d} onStage={onStage} origin={origin} onNavigate={onNavigate} path={path} evidence={evidence}/>,data_grid:d=><DataGrid data={d}/>,multi_line:d=><MultiLine data={d}/>,artifact_preview:(d,onStage,origin,onNavigate,path,evidence)=><ArtifactPreviewWidget data={d} artifacts={evidence?.artifacts}/>,text:d=><p>{d.body}</p>,scatter:d=><Scatter data={d}/>,progress:d=><DataProgress data={d}/>,metrics:d=><Metrics items={d.items}/>,bar:d=><Bars items={d.items}/>,checklist:(d,onStage,origin,onNavigate,path)=><Checklist data={d} origin={origin} path={path}/>,table:d=><DataTable columns={d.columns} rows={d.rows}/>,line:d=><Line items={d.items}/>,donut:d=><Donut items={d.items}/>,timeline:d=><Timeline items={d.items}/>,cards:d=><Cards items={d.items}/>,accordion:d=><Accordion items={d.items}/>,form:(d,onStage,origin,onNavigate,path)=><LocalForm data={d} origin={origin} path={path}/>,reply_form:(d,onStage,origin,onNavigate,path)=><LocalForm data={d} onStage={onStage} origin={origin} path={path}/>,reply_choices:(d,onStage,origin,onNavigate,path)=><ReplyChoices data={d} onStage={onStage} origin={origin} path={path}/>,reply_checklist:(d,onStage,origin,onNavigate,path)=><ReplyChecklist data={d} onStage={onStage} origin={origin} path={path}/>,calculator:(d,onStage,origin,onNavigate,path)=><Calculator data={d} origin={origin} path={path}/>,live_records:(d,onStage,origin,onNavigate)=><LiveRecords source={d.source} origin={origin} onNavigate={onNavigate}/>,action_review:(d,onStage,origin)=><McpActionReview inline origin={origin}/>,execution_records:(d,onStage,origin,onNavigate,path,evidence)=><ExecutionRecords store={evidence?.store} receipt={evidence?.receipt}/>,layout:(d,onStage,origin,onNavigate,path,evidence)=><div className={"v4-generated-layout v4-generated-cols-"+d.columns}>{d.children.map((child,i)=><GenerativeUI key={i} data={child} nested onStage={onStage} origin={origin} onNavigate={onNavigate} path={path+"."+i} evidence={evidence}/>)}</div>};
+const renderers={workspace_application:(d,onStage,origin,onNavigate,path,evidence)=><WorkspaceLayoutWidget data={d} origin={origin} path={path} onPreview={evidence?.onLayoutPreview}/>,workspace_application_auto:(d,onStage,origin,onNavigate,path,evidence)=><WorkspaceLayoutWidget data={d} origin={origin} path={path} onPreview={evidence?.onLayoutPreview}/>,app_result:(d,onStage,origin,onNavigate,path,evidence)=><AppResultWidget data={d} origin={origin} evidence={evidence}/>,workspace_sheet:(d,onStage,origin,onNavigate,path)=><WorkspaceSheet data={d} origin={origin} path={path}/>,workspace_layout_auto:(d,onStage,origin,onNavigate,path,evidence)=><WorkspaceLayoutWidget data={d} origin={origin} onPreview={evidence?.onLayoutPreview}/>,workspace_layout:(d,onStage,origin,onNavigate,path,evidence)=><WorkspaceLayoutWidget data={d} origin={origin} onPreview={evidence?.onLayoutPreview}/>,appearance_editor:(d,onStage,origin,onNavigate,path,evidence)=><AppearanceEditorWidget origin={origin} account={evidence?.appearance} onNavigate={onNavigate}/>,tabs:(d,onStage,origin,onNavigate,path,evidence)=><WidgetTabs data={d} onStage={onStage} origin={origin} onNavigate={onNavigate} path={path} evidence={evidence}/>,data_grid:d=><DataGrid data={d}/>,multi_line:d=><MultiLine data={d}/>,artifact_preview:(d,onStage,origin,onNavigate,path,evidence)=><ArtifactPreviewWidget data={d} artifacts={evidence?.artifacts} origin={origin}/>,text:d=><p>{d.body}</p>,scatter:d=><Scatter data={d}/>,progress:d=><DataProgress data={d}/>,metrics:d=><Metrics items={d.items}/>,bar:d=><Bars items={d.items}/>,checklist:(d,onStage,origin,onNavigate,path)=><Checklist data={d} origin={origin} path={path}/>,table:d=><DataTable columns={d.columns} rows={d.rows}/>,line:d=><Line items={d.items}/>,donut:d=><Donut items={d.items}/>,timeline:d=><Timeline items={d.items}/>,cards:d=><Cards items={d.items}/>,accordion:d=><Accordion items={d.items}/>,form:(d,onStage,origin,onNavigate,path)=><LocalForm data={d} origin={origin} path={path}/>,reply_form:(d,onStage,origin,onNavigate,path)=><LocalForm data={d} onStage={onStage} origin={origin} path={path}/>,reply_choices:(d,onStage,origin,onNavigate,path)=><ReplyChoices data={d} onStage={onStage} origin={origin} path={path}/>,reply_checklist:(d,onStage,origin,onNavigate,path)=><ReplyChecklist data={d} onStage={onStage} origin={origin} path={path}/>,calculator:(d,onStage,origin,onNavigate,path)=><Calculator data={d} origin={origin} path={path}/>,live_records:(d,onStage,origin,onNavigate)=><LiveRecords source={d.source} origin={origin} onNavigate={onNavigate}/>,action_review:(d,onStage,origin)=><McpActionReview inline origin={origin}/>,execution_records:(d,onStage,origin,onNavigate,path,evidence)=><ExecutionRecords store={evidence?.store} receipt={evidence?.receipt}/>,layout:(d,onStage,origin,onNavigate,path,evidence)=><div className={"v4-generated-layout v4-generated-cols-"+d.columns}>{d.children.map((child,i)=><GenerativeUI key={i} data={child} nested onStage={onStage} origin={origin} onNavigate={onNavigate} path={path+"."+i} evidence={evidence}/>)}</div>};
 export function GenerativeUI({data,nested=false,onStage,origin,onNavigate,path="0",evidence}){
   if(!validGenerativeUI(data,nested))return null;
   return <section className={"v4-generated-ui"+(nested?" v4-generated-nested":"")} aria-label={data.title}>
-    <h3>{data.title}</h3>{!nested&&<p className="v4-generated-caption">{["workspace_layout","workspace_layout_auto"].includes(data.type)?"Workspace layout proposal · reversible preview":data.type==="appearance_editor"?"Native account editor · explicit save required":data.type==="live_records"?"Source-backed panel · user-initiated read":data.type==="action_review"?"Backend-owned approval records · explicit review required":data.type==="execution_records"?"Backend-reported current-response receipt":"Assistant-generated presentation · generated values are not independently verified."}</p>}
+    <h3>{data.title}</h3>{!nested&&<p className="v4-generated-caption">{["workspace_layout","workspace_layout_auto",...applicationTypes].includes(data.type)?"Workspace layout proposal · reversible preview":data.type==="appearance_editor"?"Native account editor · explicit save required":data.type==="live_records"?"Source-backed panel · user-initiated read":data.type==="action_review"?"Backend-owned approval records · explicit review required":data.type==="execution_records"?"Backend-reported current-response receipt":"Assistant-generated presentation · generated values are not independently verified."}</p>}
     {renderers[data.type](data,onStage,origin,onNavigate,path,evidence)}
   </section>;
 }

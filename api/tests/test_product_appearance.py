@@ -177,3 +177,127 @@ def test_workspace_preset_is_a_revision_checked_account_preference():
         with pytest.raises(ValidationError):
             AppearancePatch(workspacePreset="custom-js")
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("message", [
+    "For this conversation only, put the spreadsheet on the left.",
+    "Transform this conversation into a document-writing workspace.",
+    "Research companies and arrange my workspace.",
+    "Do not change my account-wide workspace layout.",
+    "Set my default workspace without changing my account preferences.",
+])
+def test_task_layout_cannot_write_account_default(message):
+    async def run():
+        db_factory=AsyncMock()
+        tool=appearance_tools(owner="a",db_factory=db_factory,authorize=AsyncMock(),foreground_message=message)[1]
+        result=await tool.ainvoke({"expected_revision":0,"patch":{"workspacePreset":"research"}})
+        assert result["error"]=="workspace_scope_mismatch"
+        db_factory.assert_not_called()
+    asyncio.run(run())
+
+
+def test_explicit_account_default_request_is_distinct():
+    from agent_platform.product_appearance import explicit_account_workspace_request
+    assert explicit_account_workspace_request("Set my default workspace to research")
+    assert explicit_account_workspace_request("Change the layout for all conversations")
+    assert not explicit_account_workspace_request("What is my default workspace?")
+
+
+def test_conversation_layout_revision_and_owner_isolation():
+    from agent_platform.first_party_chat import ConversationLayoutPatch,_read_conversation_desk,_write_conversation_desk
+    from uuid import uuid4
+    class LayoutDB:
+        def __init__(self):
+            self.owners={}
+            self.rows={}
+        @asynccontextmanager
+        async def transaction(self):
+            yield
+        async def fetchrow(self,sql,*args):
+            if "dz_first_party_conversations" in sql:
+                cid,owner=args
+                return {"id":cid} if self.owners.get(cid)==owner else None
+            return self.rows.get(args)
+        async def execute(self,sql,*args):
+            if "pg_advisory_xact_lock" in sql:
+                return
+            owner,cid,revision,layout,previous=args
+            self.rows[(owner,cid)]={"revision":revision,"layout":layout,"previous_layout":previous}
+    async def run():
+        db=LayoutDB()
+        cid,other=uuid4(),uuid4()
+        db.owners={cid:"a",other:"a"}
+        layout={"panels":[{"id":"work","size":3},{"id":"chat","size":2}]}
+        first=await _write_conversation_desk(db,"a",cid,ConversationLayoutPatch(expected_revision=0,layout=layout))
+        assert first=={"revision":1,"layout":layout,"previous_layout":None}
+        assert (await _read_conversation_desk(db,"a",other))["layout"] is None
+        with pytest.raises(HTTPException) as denied:
+            await _read_conversation_desk(db,"b",cid)
+        assert denied.value.status_code==404
+        with pytest.raises(HTTPException) as stale:
+            await _write_conversation_desk(db,"a",cid,ConversationLayoutPatch(expected_revision=0,layout=None))
+        assert stale.value.status_code==409
+        restored=await _write_conversation_desk(db,"a",cid,ConversationLayoutPatch(expected_revision=1,layout=None))
+        assert restored=={"revision":2,"layout":None,"previous_layout":layout}
+    asyncio.run(run())
+
+
+def test_stacked_workspace_layout_contract():
+    from agent_platform.first_party_chat import DeskLayout
+    panels=[{"id":"chat","size":2},{"id":"work","size":3},{"id":"sources","size":1}]
+    assert DeskLayout(panels=panels,columns=[["work","sources"],["chat"]]).model_dump(exclude_none=True)=={"panels":panels,"columns":[["work","sources"],["chat"]]}
+    for columns in [[["work"],["chat"]],[["chat","work","work"],["sources"]],[[],["chat","work","sources"]]]:
+        with pytest.raises(ValidationError):
+            DeskLayout(panels=panels,columns=columns)
+
+
+def test_saved_workspace_numeric_values_are_bounded():
+    from agent_platform.first_party_chat import WorkspaceValuesPatch
+    assert WorkspaceValuesPatch(expected_revision=0,values=["1.5","-2e3"]).values==["1.5","-2e3"]
+    for bad in ["NaN","Infinity","=SUM(A1:A2)","1e999","1000000000001","abc"," "]:
+        with pytest.raises(ValidationError):
+            WorkspaceValuesPatch(expected_revision=0,values=["1",bad])
+
+
+def test_recursive_workspace_tree_contract():
+    from agent_platform.first_party_chat import DeskLayout
+    panels=[{"id":"chat","size":2},{"id":"work","size":3},{"id":"sources","size":1}]
+    tree={"type":"split","axis":"horizontal","children":[{"type":"tabs","children":[{"type":"panel","id":"work"},{"type":"panel","id":"sources"}]},{"type":"panel","id":"chat"}]}
+    assert DeskLayout(panels=panels,tree=tree).model_dump(exclude_none=True)=={"panels":panels,"tree":tree}
+    for invalid in [{"type":"panel","id":"chat"},{"type":"split","axis":"horizontal","children":[{"type":"panel","id":"work"},{"type":"panel","id":"chat"},{"type":"panel","id":"chat"}]},{**tree,"css":"bad"}]:
+        with pytest.raises(ValidationError):
+            DeskLayout(panels=panels,tree=invalid)
+
+
+def test_application_layout_requires_conversation_binding():
+    from agent_platform.first_party_chat import DeskLayout, DeskLayoutPatch
+    from uuid import uuid4
+    panels=[{"id":"chat","size":2},{"id":"c_grid","size":3}]
+    with pytest.raises(ValidationError):
+        DeskLayout(panels=panels)
+    binding={"request_id":str(uuid4()),"widget_index":0}
+    layout={"panels":panels,"application":binding}
+    assert DeskLayout(**layout).model_dump(mode="json",exclude_none=True)==layout
+    with pytest.raises(ValidationError):
+        DeskLayoutPatch(conversation_id=uuid4(),expected_revision=0,layout=layout)
+    with pytest.raises(ValidationError):
+        DeskLayout(panels=panels,application={**binding,"widget_index":64})
+
+
+def test_typed_workspace_values():
+    from agent_platform.first_party_chat import WorkspaceValuesPatch
+    assert WorkspaceValuesPatch(expected_revision=0,value_kind="text",values=["alpha",""]).values==["alpha",""]
+    assert WorkspaceValuesPatch(expected_revision=0,value_kind="toggle",values=["0","1"]).values==["0","1"]
+    for kind,values in [("text",["x"*501,""]),("toggle",["0","2"]),("tasks",["3","0"])]:
+        with pytest.raises(ValidationError):
+            WorkspaceValuesPatch(expected_revision=0,value_kind=kind,values=values)
+
+
+def test_nested_tab_group_layout_roundtrip():
+    from agent_platform.first_party_chat import DeskLayout
+    panels=[{"id":"chat","size":2},{"id":"work","size":2},{"id":"sources","size":1}]
+    tree={"type":"tabs","children":[{"type":"split","axis":"vertical","children":[{"type":"panel","id":"chat"},{"type":"panel","id":"work"}]},{"type":"panel","id":"sources"}]}
+    assert DeskLayout(panels=panels,tree=tree).model_dump(exclude_none=True)=={"panels":panels,"tree":tree}
+    duplicate={"type":"tabs","children":[tree,{"type":"panel","id":"sources"}]}
+    with pytest.raises(ValidationError):
+        DeskLayout(panels=panels,tree=duplicate)
