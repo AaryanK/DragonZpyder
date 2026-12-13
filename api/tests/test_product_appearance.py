@@ -249,3 +249,11 @@ def test_stacked_workspace_layout_contract():
     for columns in [[["work"],["chat"]],[["chat","work","work"],["sources"]],[[],["chat","work","sources"]]]:
         with pytest.raises(ValidationError):
             DeskLayout(panels=panels,columns=columns)
+
+
+def test_saved_workspace_numeric_values_are_bounded():
+    from agent_platform.first_party_chat import WorkspaceValuesPatch
+    assert WorkspaceValuesPatch(expected_revision=0,values=["1.5","-2e3"]).values==["1.5","-2e3"]
+    for bad in ["NaN","Infinity","=SUM(A1:A2)","1e999","1000000000001","abc"," "]:
+        with pytest.raises(ValidationError):
+            WorkspaceValuesPatch(expected_revision=0,values=["1",bad])

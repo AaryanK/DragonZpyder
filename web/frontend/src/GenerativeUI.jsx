@@ -189,14 +189,14 @@ function Line({items}){
     </svg><div className="v4-generated-chart-labels"><span>{items[0].label}</span><span>{items[items.length-1].label}</span></div><Values items={items}/></>;
 }
 function WorkspaceSheet({data,origin,path}){
-  const {values,setValues}=useSharedWorksheet(data,origin,path);
+  const {values,setValues,status,canSave,save,canReload,reload}=useSharedWorksheet(data,origin,path);
   const parsed=values.map(v=>v.trim()!==""&&Number.isFinite(Number(v))&&Math.abs(Number(v))<=1e12?Number(v):null);
   const valid=parsed.every(v=>v!==null);
   const items=data.items.map((item,i)=>({label:item.label,value:parsed[i]}));
   return <div className="dz-reactive-sheet">
     <div className="dz-sheet-chart">{valid?<Line items={items}/>:<p role="status">Enter valid numeric values to update the chart.</p>}</div>
     <table aria-label="Editable worksheet"><thead><tr><th>Label</th><th>Value</th></tr></thead><tbody>{data.items.map((item,i)=><tr key={i}><th scope="row">{item.label}</th><td><input type="number" step="any" min="-1000000000000" max="1000000000000" aria-label={item.label+" value"} value={values[i]} onChange={e=>setValues(old=>old.map((v,j)=>i===j?e.target.value.slice(0,32):v))}/></td></tr>)}</tbody><tfoot><tr><th scope="row">Total</th><td><output aria-label="Worksheet total" aria-live="polite">{valid?format(parsed.reduce((a,b)=>a+b,0)):"Unavailable"}</output></td></tr></tfoot></table>
-    <div className="dz-sheet-actions"><span>Shared working values · current signed-in tab only · not a workbook file</span><button type="button" onClick={()=>setValues(data.items.map(i=>String(i.value)))}>Reset worksheet</button></div>
+    <div className="dz-sheet-actions"><span role="status">{status} · not a workbook file</span><button type="button" disabled={!canSave} onClick={save}>Save worksheet values</button><button type="button" disabled={!canReload} onClick={reload}>Reload saved values</button><button type="button" onClick={()=>setValues(data.items.map(i=>String(i.value)))}>Reset worksheet</button></div>
   </div>;
 }
 function Scatter({data}){

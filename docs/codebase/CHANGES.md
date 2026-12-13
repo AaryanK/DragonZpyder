@@ -1,5 +1,10 @@
 # Codebase change records
 
+## 2026-12-13 — Saved reactive worksheet values
+
+- `api/agent_platform/first_party_chat.py`, `api/main.py`: isolated readiness, bounded numeric widget state, owner/conversation/completed response association, explicit revision-checked save and quota; never a tool invocation.
+- `web/frontend/src/workspace-state.js`, `web/frontend/src/GenerativeUI.jsx`, `web/frontend/tests/native-routing.spec.js`, `api/tests/test_product_appearance.py`: restore and explicitly save shared worksheet values, conflict handling, browser fixture exercises refresh persistence and validation. General widget-state persistence is not yet implemented.
+
 ## 2026-12-13 — Workspace runtime incremental qualification
 
 - `api/agent_platform/artifacts.py`, `api/agent_platform/first_party_chat.py`, `api/agent_platform/harness.py`, `api/agent_platform/product_appearance.py`, `api/agent_platform/surfaces/web.py`, `api/agent_platform/tool_outcomes.py`, `api/main.py`, `api/tests/test_product_appearance.py`: retained-source metadata, scoped layout and revision APIs, model guidance and failure classification.

@@ -11,6 +11,8 @@ import asyncio
 import hashlib
 import json
 import logging
+import math
+import re
 import os
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
@@ -218,6 +220,21 @@ async def prepare_conversation_layouts(db):
     for privilege in ("SELECT","INSERT","UPDATE","DELETE"):
         if not await db.fetchval("SELECT has_table_privilege(current_user,$1,$2)","dz_personal_conversation_layouts",privilege):
             raise RuntimeError("Conversation layout storage permissions missing")
+
+
+async def prepare_workspace_values(db):
+    if not await db.fetchval("SELECT to_regclass('dz_personal_workspace_values') IS NOT NULL"):
+        async with db.transaction():
+            await db.execute("SELECT pg_advisory_xact_lock(hashtextextended('dz-personal-workspace-values-schema',0))")
+            await db.execute("""CREATE TABLE IF NOT EXISTS dz_personal_workspace_values (
+                owner_id text NOT NULL, conversation_id uuid NOT NULL, request_id uuid NOT NULL,
+                widget_path text NOT NULL, schema_hash char(64) NOT NULL,
+                revision bigint NOT NULL CHECK (revision > 0), values_json jsonb NOT NULL,
+                PRIMARY KEY(owner_id,conversation_id,request_id,widget_path,schema_hash),
+                FOREIGN KEY(conversation_id) REFERENCES dz_first_party_conversations(id) ON DELETE CASCADE);""")
+    for privilege in ("SELECT","INSERT","UPDATE","DELETE"):
+        if not await db.fetchval("SELECT has_table_privilege(current_user,$1,$2)","dz_personal_workspace_values",privilege):
+            raise RuntimeError("Workspace value storage permissions missing")
 
 
 def _projects_ready(request):
@@ -433,6 +450,82 @@ async def write_conversation_layout(conversation_id:UUID,payload:ConversationLay
     _conversation_layouts_ready(request)
     async with _conversation_db() as db:
         return await _write_conversation_desk(db,owner,conversation_id,payload)
+
+
+class WorkspaceValuesPatch(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    expected_revision:int=Field(ge=0,le=9007199254740990,strict=True)
+    values:list[str]=Field(min_length=2,max_length=24)
+
+    @model_validator(mode="after")
+    def numeric_values(self):
+        for v in self.values:
+            if len(v)>32 or not re.fullmatch(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?",v):
+                raise ValueError("Invalid numeric worksheet value")
+            if not math.isfinite(float(v)) or abs(float(v))>1e12:
+                raise ValueError("Worksheet value outside bounds")
+        return self
+
+
+async def _workspace_value_key(db,owner,cid,rid,path,digest):
+    if not re.fullmatch(r"(?:[0-9]|[1-5][0-9]|6[0-3])(?:\.[0-7]){0,3}",path) or not re.fullmatch(r"[a-f0-9]{64}",digest):
+        raise HTTPException(422,"Invalid widget identity")
+    await _require_conversation(db,user=owner,conversation_id=cid)
+    if not await db.fetchval("""SELECT 1 FROM dz_first_party_chat_requests
+            WHERE owner_id=$1 AND conversation_id=$2 AND request_id=$3 AND status='completed'""",owner,cid,rid):
+        raise HTTPException(404,"Completed response not found")
+    return owner,cid,rid,path,digest
+
+
+async def _read_workspace_values(db,key):
+    row=await db.fetchrow("""SELECT revision,values_json FROM dz_personal_workspace_values
+        WHERE owner_id=$1 AND conversation_id=$2 AND request_id=$3 AND widget_path=$4 AND schema_hash=$5""",*key)
+    if row is None:
+        return {"revision":0,"values":None}
+    values=row["values_json"]
+    values=json.loads(values) if isinstance(values,str) else values
+    return {"revision":int(row["revision"]),"values":values}
+
+
+async def _write_workspace_values(db,owner,cid,rid,path,digest,payload):
+    async with db.transaction():
+        await _project_lock(db,owner)
+        key=await _workspace_value_key(db,owner,cid,rid,path,digest)
+        prior=await _read_workspace_values(db,key)
+        if prior["revision"]!=payload.expected_revision:
+            raise HTTPException(409,"Workspace values changed; review latest before saving")
+        if prior["values"]==payload.values:
+            return prior
+        if prior["revision"]==0:
+            count=await db.fetchval("SELECT count(*) FROM dz_personal_workspace_values WHERE owner_id=$1 AND conversation_id=$2",owner,cid)
+            total=await db.fetchval("SELECT count(*) FROM dz_personal_workspace_values WHERE owner_id=$1",owner)
+            if count>=128 or total>=4096:
+                raise HTTPException(429,"Saved workspace value quota reached")
+        revision=prior["revision"]+1
+        await db.execute("""INSERT INTO dz_personal_workspace_values
+            (owner_id,conversation_id,request_id,widget_path,schema_hash,revision,values_json)
+            VALUES($1,$2,$3,$4,$5,$6,$7::jsonb) ON CONFLICT(owner_id,conversation_id,request_id,widget_path,schema_hash)
+            DO UPDATE SET revision=excluded.revision,values_json=excluded.values_json""",*key,revision,json.dumps(payload.values))
+        return {"revision":revision,"values":payload.values}
+
+
+@router.get("/conversations/{conversation_id}/widgets/{request_id}/{path}/{digest}")
+async def read_workspace_values(conversation_id:UUID,request_id:UUID,path:str,digest:str,request:Request):
+    owner=await _owner(request,changing=False)
+    if not getattr(request.app.state,"personal_workspace_values_ready",False):
+        raise HTTPException(503,"Workspace value storage unavailable")
+    async with _conversation_db() as db:
+        key=await _workspace_value_key(db,owner,conversation_id,request_id,path,digest)
+        return await _read_workspace_values(db,key)
+
+
+@router.patch("/conversations/{conversation_id}/widgets/{request_id}/{path}/{digest}")
+async def write_workspace_values(conversation_id:UUID,request_id:UUID,path:str,digest:str,payload:WorkspaceValuesPatch,request:Request):
+    owner=await _owner(request,changing=True)
+    if not getattr(request.app.state,"personal_workspace_values_ready",False):
+        raise HTTPException(503,"Workspace value storage unavailable")
+    async with _conversation_db() as db:
+        return await _write_workspace_values(db,owner,conversation_id,request_id,path,digest,payload)
 
 
 @router.get("/projects/{project_id}/layout")
