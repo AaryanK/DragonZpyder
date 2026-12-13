@@ -20,6 +20,13 @@ for module, distribution in modules.items():
     importlib.import_module(module)
     versions[distribution] = importlib.metadata.version(distribution)
 
+# Exercise the installed patched writer in the actual constrained guest.
+import resource
+assert resource.getrlimit(resource.RLIMIT_AS)[0] == 1024**3
+assert resource.getrlimit(resource.RLIMIT_NPROC)[0] == 96
+from manim.scene.scene_file_writer import SceneFileWriter
+import inspect
+assert "stream.codec_context.thread_count = 1" in inspect.getsource(SceneFileWriter.open_partial_movie_stream)
 from manim import Scene, MathTex, Write, tempconfig, WHITE
 class EulerProbe(Scene):
     def construct(self):
