@@ -76,15 +76,18 @@ export async function runNamespace(input,{timeoutSeconds=90,ownerDisk=null}={}){
       {uid:10001,gid:10001,detached:true,shell:false,stdio:["pipe","pipe","pipe"],
        env:{PATH:"/usr/bin:/bin",LANG:"C.UTF-8"}});
     let chunks=[],bytes=0,stderr=0,overflow=false;
+    // Only the fixed, credential-free startup probe may report launch diagnostics.
+    const diagnostic=process.env.DRAGONZPYDER_NAMESPACE_QUALIFY_ONLY==="1"&&input?.probe===true&&Object.keys(input).length===1;
+    const diagnosticChunks=[];
     const kill=()=>{try{process.kill(-child.pid,"SIGKILL");}catch{}};
     const timer=setTimeout(kill,(timeoutSeconds+5)*1000);timer.unref();
     child.stdout.on("data",chunk=>{bytes+=chunk.length;if(bytes>MAX_PACKET){overflow=true;kill();return;}chunks.push(chunk);});
-    child.stderr.on("data",chunk=>{stderr+=chunk.length;if(stderr>16384){overflow=true;kill();}});
+    child.stderr.on("data",chunk=>{stderr+=chunk.length;if(stderr>16384){overflow=true;kill();}else if(diagnostic){diagnosticChunks.push(chunk);}});
     child.stdin.on("error",()=>{});
     child.on("error",()=>{clearTimeout(timer);reject(fail("Namespace launch unavailable"));});
     child.on("close",(code,signal)=>{
       clearTimeout(timer);
-      if(overflow||code!==0||signal){const error=fail("Namespace execution did not return a verified receipt");error.exited=true;error.exitCode=code;reject(error);return;}
+      if(overflow||code!==0||signal){const error=fail("Namespace execution did not return a verified receipt");error.exited=true;error.exitCode=code;if(diagnostic){const details=Buffer.concat(diagnosticChunks).toString("utf8").replace(/[\x00-\x1f\x7f]/g," ").slice(0,2000);console.error("DZ_NAMESPACE_SYNTHETIC_PROBE_FAILURE",JSON.stringify({code,signal,overflow,stderr:details}));}reject(error);return;}
       try{const result=JSON.parse(Buffer.concat(chunks).toString("utf8"));if(result?.cleanup!==true)throw fail("Missing namespace cleanup receipt");resolve(result);}
       catch{const error=fail("Namespace receipt invalid");error.exited=true;reject(error);}
     });
