@@ -69,7 +69,7 @@ function ElicitationForm({action,busy,onApprove,onCancel}){
   </section>;
 }
 
-export function McpActionReview({inline=false,origin,targetActionId=null,inbox=false,continueTask=false,embeddedApp=false,onDecision}){
+export function McpActionReview({inline=false,origin,targetActionId=null,inbox=false,continueTask=false,embeddedApp=false,onDecision,resumeParent,resumeId}){
   const s=useWorkspaceState();
   const ctx=inline?origin?{...origin,inline:true}:null:{session:s.session,inline:false};
   const available=sameContext(ctx,s)&&(targetActionId===null||uuid(targetActionId));
@@ -123,8 +123,8 @@ export function McpActionReview({inline=false,origin,targetActionId=null,inbox=f
         setSnapshot(old=>old?{...old,actions:old.actions.map(a=>a.action_id===result.action_id?result:a)}:old);
         if(embeddedApp&&targetActionId===result.action_id)onDecision?.(result);
         await refresh();
-        if(continueTask&&inline&&targetActionId===result.action_id&&decision==="approve"&&result.state==="completed"&&sameContext(start,workspaceState)&&!workspaceState.sending&&!workspaceState.recoveryLocked&&!workspaceState.runLimitReached&&typeof workspaceState.prompt==="function"){
-          workspaceState.prompt("I approved the external action "+result.action_id+" and the provider returned a response. Continue my previous task in this conversation, first checking the actual provider state. Do not repeat the approved action or replay completed or uncertain operations. Retain my original constraints.");
+        if(continueTask&&inline&&targetActionId===result.action_id&&decision==="approve"&&result.state==="completed"&&sameContext(start,workspaceState)&&!workspaceState.sending&&!workspaceState.recoveryLocked&&!workspaceState.runLimitReached&&typeof workspaceState.resumeConnection==="function"){
+          if(!workspaceState.resumeConnection(resumeParent,resumeId,start))setError("Action completed. The original request cannot be resumed here; send an explicit follow-up if needed.");
         }
       }
     }catch{
