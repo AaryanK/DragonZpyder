@@ -33,9 +33,10 @@ export function providerName(id) {
 }
 // Vendored artwork copies from theSVG; original marks remain their owners' trademarks.
 // Source path: https://github.com/glincker/thesvg/tree/main/public/icons/{slug}/default.svg
-// Google 2026 artwork follows the current refresh; Google Contacts retains the neutral pictogram.
+// Google 2026 artwork follows the current refresh. Contacts uses the current selfh.st catalog copy.
 // Keep source blob SHA for each copy; no third-party network request or inline SVG injection.
 const providerArtwork = Object.freeze({
+  "googlepeople": {"slug":"google-contacts","source":"https://github.com/selfhst/icons/blob/main/svg/google-contacts.svg","license":"CC-BY-4.0 catalog; product mark retains its own trademark terms","sha":"a0884515af9e86be21d01a3f1d9c11dbf3fe4613","svg":"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 512 512\" data-selfhst=\"google-contacts\"><path d=\"m203.5 249.4c-90.7 0-164.1 73.4-164.1 164.1v68.9c0 16.3 13.2 29.5 29.5 29.5h78.8l78.8-262.6h-23z\" fill=\"#86a9ff\"/><path d=\"m472.6 357.7c0-59.9-48.4-108.3-108.3-108.3h-78.8V512h78.8c59.9 0 108.3-48.4 108.3-108.3\" fill=\"#578cff\"/><path d=\"m118.2 357.7c0-59.9 48.4-108.3 108.3-108.3h59.1c59.9 0 108.3 48.4 108.3 108.3v45.9c0 59.9-48.4 108.3-108.3 108.3H147.7c-16.3 0-29.5-13.2-29.5-29.5zM256 0c56.2 0 101.7 45.6 101.7 101.7S312.2 203.5 256 203.5s-101.7-45.6-101.7-101.7S199.8 0 256 0\" fill=\"#0057cc\"/></svg>"},
   "googlegmail": {
     "slug": "gmail-2026",
     "sha": "7da6ca5beb8b7129c863479a48e3380cba9724ac",
