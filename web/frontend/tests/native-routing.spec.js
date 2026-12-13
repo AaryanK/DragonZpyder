@@ -3113,3 +3113,39 @@ test("typed text application shares editor values with record view across refres
 });
 
 
+
+test("Independent chart survives failed execution reconciliation and conversation reload",async({page})=>{
+  const id="00000000-0000-4000-8000-000000000398";
+  const rid="00000000-0000-4000-8000-000000000399";
+  const chart={version:2,type:"bar",title:"FDI inflows (NPR billion)",items:[{label:"2023/24",value:8.5},{label:"2024/25",value:12}]};
+  const fence=["```dz-ui",JSON.stringify(chart),"```"].join("\n");
+  const answer="Computer execution unconfirmed. Independent presentation; not evidence of publication.\n\n"+fence;
+  let history=[];
+  await page.context().addCookies([{name:"__Host-dz_csrf",value:"test",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{request_ledger_enabled:true,agent_stream_enabled:true,automatic_tools_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Recovery fixture"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id,title:"FDI recovery"}]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/v2/personal/conversations/"+id+"/messages",r=>r.fulfill({json:{messages:history}}));
+  await page.route("**/dz/v2/personal/chat/stream",r=>{
+    history=[{role:"user",content:"Make a chart"},{role:"assistant",content:answer,widget_request_id:rid}];
+    const events=[{type:"delta",text:fence},{type:"reset"},{type:"done",response:{dispatch:"dragonzpyder_first_party",conversation_id:id,status:"incomplete",error_code:"computer_execution_unconfirmed",message:answer,execution_receipts:{tool_names:["computer_python"],failed_tool_count:1,status:"incomplete",objective_verified:false}}}];
+    return r.fulfill({status:200,contentType:"text/event-stream",body:events.map(e=>"data: "+JSON.stringify(e)+"\n\n").join("")});
+  });
+  await page.goto("/app");
+  await page.getByRole("button",{name:"FDI recovery",exact:true}).click();
+  await page.locator("#message-input").fill("Make a chart");
+  await page.locator("#composer").evaluate(form=>form.requestSubmit());
+  const panel=page.getByRole("region",{name:chart.title,exact:true});
+  await expect(panel).toBeVisible();
+  await expect(panel.locator("meter")).toHaveCount(2);
+  await panel.getByRole("button",{name:"Inspect value"}).first().click();
+  await expect(panel.getByRole("status")).toContainText("8.5");
+  await page.reload();
+  await page.getByRole("button",{name:"FDI recovery",exact:true}).click();
+  await expect(panel).toBeVisible();
+  await panel.getByText("View data values",{exact:true}).click();
+  await expect(panel.getByRole("cell",{name:"12",exact:true})).toBeVisible();
+});

@@ -402,6 +402,18 @@ def objective_checks(delivery,methods):
     return validated_objective_checks(result)
 
 
+def validated_reconciliation_fields(receipt: dict) -> dict:
+    """Allow only closed presentation/operation/obligation status enums."""
+    allowed = {
+        "presentation_status": {"independent_content_retained", "not_evaluated"},
+        "tool_execution_status": {"unconfirmed", "returned", "not_used"},
+        "objective_status": {"requirements_unconfirmed", "requirements_observed",
+                             "independent_answer_available", "not_independently_verified"},
+    }
+    return {k: receipt[k] for k, values in allowed.items()
+            if isinstance(receipt.get(k), str) and receipt[k] in values}
+
+
 def execution_receipt_report(report: dict) -> dict:
     """Current-turn tool outcomes only; never disclose calls, arguments or data."""
     names = [
@@ -413,7 +425,24 @@ def execution_receipt_report(report: dict) -> dict:
     if type(failures) is not int or failures < 0:
         failures = 0
     readbacks = report.get("artifact_readback_paths", [])
+    checks = validated_objective_checks(report.get("objective_checks", []))
+    retained = report.get("independent_content_retained") is True
+    reason = report.get("termination_reason")
+    effect_unconfirmed = reason in {"external_connection_required", "external_approval_required",
+                                    "external_outcome_unconfirmed", "workflow_not_confirmed",
+                                    "workflow_not_scheduled", "media_not_delivered"}
+    required_missing = effect_unconfirmed or reason in {"execution_requirements_unmet",
+                        "artifact_requirements_unmet", "research_evidence_missing"} or any(
+                            c["status"]=="unconfirmed" for c in checks)
+    operation_unconfirmed = failures > 0 or effect_unconfirmed or reason == "computer_execution_unconfirmed"
+    objective = ("requirements_unconfirmed" if required_missing else
+                 "requirements_observed" if checks else
+                 "independent_answer_available" if retained else "not_independently_verified")
     return {
+        # Independent presentation is not a tool result or semantic oracle.
+        "presentation_status": "independent_content_retained" if retained else "not_evaluated",
+        "tool_execution_status": "unconfirmed" if operation_unconfirmed else "returned" if names else "not_used",
+        "objective_status": objective,
         "tool_names": names,
         "failed_tool_count": min(100, failures),
         **({"failed_tool_names": [n for n in report["failed_tool_names"] if isinstance(n,str) and 1 <= len(n) <= 80 and n.replace("_","").replace("-","").isalnum()][:40]} if report.get("failed_tool_names") else {}),

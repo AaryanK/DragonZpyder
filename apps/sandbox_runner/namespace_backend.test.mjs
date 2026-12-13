@@ -223,3 +223,37 @@ test("signed namespace status distinguishes active running, idle, expired and un
   row.state="destroyed";
   assert.equal((await runtime.status(id,a)).state,"stopped");
 });
+
+test("read-only reaper polling does not lock a live session against publication",async()=>{
+  const rows=new Map();
+  let enterStatus, releaseStatus;
+  const entered=new Promise(resolve=>enterStatus=resolve);
+  const statusGate=new Promise(resolve=>releaseStatus=resolve);
+  const db={
+    async createNamespace(id,hash,boot,profile,ttl){
+      const row={id,scope_hash:hash,boot_id:boot,profile,state:"idle",expires_at:new Date(Date.now()+ttl*1000)};
+      rows.set(id,row);return row;
+    },
+    async namespaceStatus(id){enterStatus();await statusGate;return rows.get(id);},
+    async beginNamespaceTool(id){const row=rows.get(id);assert.equal(row.state,"idle");row.state="running";return id;},
+    async finishNamespaceTool(id,hash,boot,token,reusable){assert.equal(token,id);rows.get(id).state=reusable?"idle":"destroyed";},
+    async destroyNamespace(id){rows.get(id).state="destroyed";return true;}
+  };
+  const runtime=new NamespaceComputerBackend({host,coordination:db,execute:async ({tool,arguments:args,workspace})=>{
+    if(tool==="python.exec")return {cleanup:true,packet:{ok:true,result:{stdout:"created"}},workspace:[{path:"chart.txt",kind:"file",data:"YQ==",executable:false}]};
+    assert.equal(tool,"artifact.export");assert.equal(args.path,"chart.txt");
+    assert.equal(workspace[0].data,"YQ==");
+    return {cleanup:true,packet:{ok:true,result:{path:args.path,size_bytes:1}},workspace};
+  }});
+  const one=await runtime.create({scope:a});
+  await runtime.execute(one.id,a,"python.exec",{code:"write"});
+  const reaper=runtime.reap();
+  await entered;
+  try{
+    const published=await runtime.execute(one.id,a,"artifact.export",{path:"chart.txt",max_bytes:1024});
+    assert.equal(published.ok,true);
+    assert.equal(published.size_bytes,1);
+  }finally{releaseStatus();await reaper;}
+  assert.equal(runtime.sessions.size,1);
+  await runtime.destroy(one.id,a);
+});
