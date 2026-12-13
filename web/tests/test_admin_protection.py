@@ -297,6 +297,7 @@ def test_admin_assistant_requires_native_session_csrf_and_service_bearer(monkeyp
         assert request.headers["authorization"]=="Bearer "+"A"*48
         assert request.headers.get("cookie","")==""
         assert len(request.headers["x-dz-admin-actor"])==24
+        assert request.headers["x-dz-client-timezone"]=="America/Chicago"
         return httpx.Response(200,json={"answer":"Fixture","sources":[]})
     with TestClient(app) as client:
         original=client.app.state.http
@@ -307,7 +308,7 @@ def test_admin_assistant_requires_native_session_csrf_and_service_bearer(monkeyp
             cookies="__Host-dz_identity=fixture; __Host-dz_csrf=csrf"
             assert client.post(path,json={"question":"hello"},headers={"cookie":cookies,"origin":"https://evil.example","x-dz-csrf":"csrf"}).status_code==403
             assert client.post(path,json={"question":"hello"},headers={"cookie":cookies,"origin":"https://dragonzpyder.xyz","x-dz-csrf":"wrong"}).status_code==403
-            h={"cookie":cookies,"origin":"https://dragonzpyder.xyz","x-dz-csrf":"csrf"}
+            h={"cookie":cookies,"origin":"https://dragonzpyder.xyz","x-dz-csrf":"csrf","x-dz-client-timezone":"America/Chicago"}
             result=client.post(path,json={"question":"hello"},headers=h)
             assert result.status_code==200
             assert "A"*48 not in result.text
