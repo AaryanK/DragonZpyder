@@ -425,8 +425,10 @@ async def approve(manager,*,owner,aid,approval_digest,authorize,answers=None,rou
                     data=json.dumps(safe,default=str,sort_keys=True).encode("utf-8")
                     provider_result={"result":data[:32000].decode("utf-8",errors="replace") if len(data)>32000 else safe,
                                      "result_truncated":len(data)>32000}
-    except Exception:
-        pass
+    except Exception as exc:
+        from .workspace_results import failure
+        receipt={"kind":"provider_failure",**failure(exc,read=bool(payload["policy"].get("provider_read"))),
+                 "effect_verified":False}
     async with manager.pool.acquire() as db:
         if state=="pending":
             # The original expiry is never extended. Atomically rotate the
