@@ -1646,7 +1646,8 @@ test("Account settings loads MCP providers using the confirmed shared session",a
   await page.goto("/account");
   await page.getByRole("button",{name:/Manage connections/}).click();
   const panel=page.getByRole("dialog",{name:"DragonZpyder MCP connections"});
-  await expect(panel.getByText("github",{exact:true})).toBeVisible();
+  await expect(panel.getByText("GitHub",{exact:true})).toBeVisible();
+  await expect(panel.locator('[data-provider-brand="github"]')).toBeVisible();
   await expect(panel.getByRole("button",{name:"Connect",exact:true})).toBeEnabled();
   await expect.poll(()=>providerReads).toBeGreaterThan(0);
 });
