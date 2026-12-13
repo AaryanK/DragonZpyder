@@ -66,13 +66,19 @@ def schema_for_form(raw):
         kind=spec.get("type")
         allowed={"type","title","description"}
         if kind=="string":
-            allowed.add("enum")
+            allowed.update(("enum","enumNames"))
             values=spec.get("enum")
             if (not isinstance(values,list) or not 1<=len(values)<=20 or
                     any(not isinstance(x,str) or not 1<=len(x)<=120 for x in values)
                     or len(values)!=len(set(values))):
                 fail()
             for value in values:plain(value,120)
+            if "enumNames" in spec:
+                labels=spec["enumNames"]
+                if not isinstance(labels,list) or len(labels)!=len(values):fail()
+                for label in labels:
+                    plain(label,160)
+                    if SENSITIVE.search(label):fail()
         elif kind=="integer":
             allowed.update(("minimum","maximum"))
             lo,hi=spec.get("minimum"),spec.get("maximum")
@@ -179,8 +185,12 @@ async def invoke_round(grant,tool,payload,answers=None):
         return {"continuation":next_form,"receipt":{"kind":"input_required","round":round_number,
                 "started_at":started,"finished_at":datetime.now(timezone.utc).isoformat(),
                 "effect_verified":False}}
+    if payload["policy"].get("provider_driven_form") and answers and answers.get("approval_choice")=="DENY_ONCE":
+        if raw.get("isError") is True or raw.get("is_error") is True:
+            return {"continuation":None,"denied":True,"receipt":{"kind":"provider_user_denied","effect_verified":False}}
+        fail()  # Never claim success after a denial.
     result=host.normalize_result(raw)
-    return {"continuation":None,"receipt":{"kind":"completed_provider_response",
+    return {"continuation":None,"result":result,"receipt":{"kind":"completed_provider_response",
         "provider_id":payload["connection_id"],"capability_id":name,
         "alias":tool_alias(payload["connection_id"],name),"schema_sha256":schema_digest(input_schema(tool)),
         "arguments_sha256":hashlib.sha256(json.dumps(payload["arguments"],sort_keys=True,ensure_ascii=True,separators=(",",":")).encode()).hexdigest(),
