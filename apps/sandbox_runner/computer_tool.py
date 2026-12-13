@@ -161,7 +161,8 @@ def run_process(argv: list[str], *, cwd: Path, timeout: int, env: dict[str, str]
     selector=selectors.DefaultSelector()
     captures={"stdout":bytearray(),"stderr":bytearray()}
     truncated={"stdout":False,"stderr":False}
-    deadline=time.monotonic()+max(1,min(timeout,60))
+    limit = 120 if session_meta().get('isolation') == 'railway_linux_namespace_v1' else 60
+    deadline=time.monotonic()+max(1,min(timeout,limit))
     timed_out=False
     try:
         for name,stream in (("stdout",process.stdout),("stderr",process.stderr)):
