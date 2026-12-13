@@ -1,5 +1,9 @@
 # Codebase change records
 
+## 2026-12-13 — Correct panel-lock regression test import
+
+- `web/frontend/scripts/test-workspace-runtime.mjs`: Import the actual moveDesk implementation for the lock invariant fixture; the prior Web failures were a missing test import, not a failed mesh calculation. Retain the assertion and all other tests.
+
 ## 2026-12-13 — Local mesh sectioning and source-coordinate measurements
 
 - `web/frontend/src/spatial-mesh.js`: Explicit source/display transforms, distance and clipping-plane calculations in original mesh coordinates with bounded numeric validation.

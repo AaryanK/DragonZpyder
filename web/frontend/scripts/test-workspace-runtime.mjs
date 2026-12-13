@@ -4,7 +4,7 @@ import {readFileSync,existsSync} from "node:fs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {inspectBinarySTL,inspectASCIISTL,inspectSTL,spatialViewAction,meshDisplayTransform,meshSourcePoint,meshPointDistance,meshSection} from "../src/spatial-mesh.js";
-import {sameDeskLayout,deskSplitters,resizeDeskPair,layoutBindings,appendRecordedApplication,removeRecordedPanel,exportDeskConfiguration,importDeskConfiguration,datasetMatrix,aggregateDatasetComparison,datasetHistoryChange,datasetHistoryMove,focusDeskGrid,normalizeProposalLayout,buildDatasetArguments,deriveNumericDataset,projectRecordedDataset,validDeskLayout,deskGrid,dockDesk,editDesk,DEFAULT_DESK,reconcileInitialDraftRevision,mergeDatasetDraft,layoutRespectsLocks,toggleDeskPanelLock} from "../src/workspace-layout.js";
+import {sameDeskLayout,deskSplitters,resizeDeskPair,layoutBindings,appendRecordedApplication,removeRecordedPanel,exportDeskConfiguration,importDeskConfiguration,datasetMatrix,aggregateDatasetComparison,datasetHistoryChange,datasetHistoryMove,focusDeskGrid,normalizeProposalLayout,buildDatasetArguments,deriveNumericDataset,projectRecordedDataset,validDeskLayout,deskGrid,dockDesk,editDesk,moveDesk,DEFAULT_DESK,reconcileInitialDraftRevision,mergeDatasetDraft,layoutRespectsLocks,toggleDeskPanelLock} from "../src/workspace-layout.js";
 test("recursive layouts, tabs, docking and legacy compatibility",()=>{
  const tree={panels:DEFAULT_DESK.panels,tree:{type:"split",axis:"horizontal",children:[{type:"split",axis:"vertical",children:[{type:"panel",id:"work"},{type:"panel",id:"sources"}]},{type:"panel",id:"chat"}]}};
  assert.ok(validDeskLayout(DEFAULT_DESK));assert.ok(validDeskLayout(tree));
