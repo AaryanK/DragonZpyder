@@ -3,7 +3,7 @@ import {WIDGET_CONTRACTS,widgetContract,canDockWidget} from "../src/component-co
 import {readFileSync,existsSync} from "node:fs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import {inspectBinarySTL,inspectASCIISTL,inspectSTL,spatialViewAction} from "../src/spatial-mesh.js";
+import {inspectBinarySTL,inspectASCIISTL,inspectSTL,spatialViewAction,meshDisplayTransform,meshSourcePoint,meshPointDistance,meshSection} from "../src/spatial-mesh.js";
 import {sameDeskLayout,deskSplitters,resizeDeskPair,layoutBindings,appendRecordedApplication,removeRecordedPanel,exportDeskConfiguration,importDeskConfiguration,datasetMatrix,aggregateDatasetComparison,datasetHistoryChange,datasetHistoryMove,focusDeskGrid,normalizeProposalLayout,buildDatasetArguments,deriveNumericDataset,projectRecordedDataset,validDeskLayout,deskGrid,dockDesk,editDesk,DEFAULT_DESK,reconcileInitialDraftRevision,mergeDatasetDraft,layoutRespectsLocks,toggleDeskPanelLock} from "../src/workspace-layout.js";
 test("recursive layouts, tabs, docking and legacy compatibility",()=>{
  const tree={panels:DEFAULT_DESK.panels,tree:{type:"split",axis:"horizontal",children:[{type:"split",axis:"vertical",children:[{type:"panel",id:"work"},{type:"panel",id:"sources"}]},{type:"panel",id:"chat"}]}};
@@ -255,4 +255,16 @@ test("locked panels retain their identity, placement and size",()=>{
  assert.equal(layoutRespectsLocks(locked,toggleDeskPanelLock(locked,"work")),false);
  assert.ok(layoutRespectsLocks(locked,toggleDeskPanelLock(locked,"work"),"work"));
  assert.ok(layoutRespectsLocks(locked,editDesk(locked,"sources","resize",1)));
+});
+
+
+test("mesh measurements preserve original coordinates and clipping units",()=>{
+ const meta={min:[100,200,300],dimensions:[20,10,40]};
+ const transform=meshDisplayTransform(meta);
+ assert.deepEqual(transform,{center:[110,205,320],scale:.05});
+ assert.deepEqual(meshSourcePoint([-.5,0,1],transform),[100,205,340]);
+ assert.equal(meshPointDistance([0,0,0],[3,4,0]),5);
+ assert.deepEqual(meshSection(meta,"Z",.75),{source:330,normal:[0,0,1],constant:-.5});
+ assert.equal(meshSection(meta,"invalid",.5),null);
+ assert.equal(meshSection(meta,"X",1.5),null);
 });

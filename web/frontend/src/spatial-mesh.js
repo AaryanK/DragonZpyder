@@ -92,3 +92,27 @@ export function spatialViewAction(state,action){
  next.distance=Math.max(.5,Math.min(20,next.distance));
  return next;
 }
+
+
+// Mesh visualization transforms preserve original coordinate readback.
+// Never describe a tessellated surface distance as an exact CAD measurement.
+export function meshDisplayTransform(meta){
+ const center=meta.min.map((v,i)=>v+meta.dimensions[i]/2),scale=2/Math.max(...meta.dimensions);
+ if(!center.every(Number.isFinite)||!Number.isFinite(scale)||scale<=0)throw Error("Invalid display transform");
+ return {center,scale};
+}
+export function meshSourcePoint(point,transform){
+ if(!Array.isArray(point)||point.length!==3||!point.every(Number.isFinite)||!transform?.center?.every(Number.isFinite)||!Number.isFinite(transform.scale)||transform.scale<=0)return null;
+ return point.map((v,i)=>v/transform.scale+transform.center[i]);
+}
+export function meshPointDistance(a,b){
+ if(![a,b].every(p=>Array.isArray(p)&&p.length===3&&p.every(Number.isFinite)))return null;
+ return Math.hypot(...a.map((v,i)=>v-b[i]));
+}
+export function meshSection(meta,axis,fraction){
+ const index=["X","Y","Z"].indexOf(axis);
+ if(index<0||!Number.isFinite(fraction)||fraction<0||fraction>1)return null;
+ const {center,scale}=meshDisplayTransform(meta),source=meta.min[index]+meta.dimensions[index]*fraction;
+ const normal=[0,0,0];normal[index]=1;
+ return {source,normal,constant:-(source-center[index])*scale};
+}

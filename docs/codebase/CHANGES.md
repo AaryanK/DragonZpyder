@@ -1,5 +1,12 @@
 # Codebase change records
 
+## 2026-12-13 — Local mesh sectioning and source-coordinate measurements
+
+- `web/frontend/src/spatial-mesh.js`: Explicit source/display transforms, distance and clipping-plane calculations in original mesh coordinates with bounded numeric validation.
+- `web/frontend/src/SpatialArtifactPreview.jsx`: Add user-controlled visual clipping and optional two-point surface distance inspection via Three.js raycasting, preserve original file and camera alternatives, dispose graphics resources. Mesh measurements are approximate and units remain unspecified.
+- `web/frontend/scripts/test-workspace-runtime.mjs`: Verify original-coordinate recovery, clipping and distance calculations.
+- `api/agent_platform/surfaces/web.py`: Discover implemented visual section and mesh-distance capabilities without claiming exact CAD geometry or unsupported STEP/3DXML conversion.
+
 ## 2026-12-13 — Preserve capability helper compatibility and explicit file records
 
 - `api/agent_platform/first_party_chat.py`: Preserve the no-argument status helper used by native identity, computer and voice paths. Add named workspace readiness at the HTTP route wrapper only; direct callers retain their established contract.
