@@ -38,7 +38,7 @@ _log = logging.getLogger("uvicorn.error")
 class ManagedMcpRunCatalog(McpRunCatalog):
     def __init__(self, entries, *, owner: str, manager: OAuthConnectionManager,
                  scheduled: bool, authorize=None,durable_grant=None,conversation_id=None,
-                 automatic_account_ids=(),routine_request=None,telemetry=None,app_results=None,app_policies=None,public_entries=(),origin_request_id=None):
+                 automatic_account_ids=(),routine_request=None,telemetry=None,app_results=None,app_policies=None,public_entries=(),origin_request_id=None,workspace_cards=None):
         super().__init__(entries)
         self.owner = owner
         self.telemetry = telemetry
@@ -52,6 +52,7 @@ class ManagedMcpRunCatalog(McpRunCatalog):
             raise ConnectionDenied("Public MCP is restricted to authorized foreground chat")
         self._routine_request = routine_request if not scheduled and authorize is not None else None
         self._origin_request_id = origin_request_id
+        self._workspace_cards=workspace_cards if not scheduled and authorize is not None else None
         self._app_results = app_results if not scheduled and authorize is not None else None
         self._app_policies = app_policies or {}
         self._app_attempts = 0
@@ -261,6 +262,10 @@ class ManagedMcpRunCatalog(McpRunCatalog):
         from dataclasses import asdict
         token = grant.headers.get("Authorization", "")[7:]
         safe = _redact(outcome.result, token)
+        if self._workspace_cards is not None:
+            from .google_workspace_mcp import endpoint,SERVICES
+            service=next((n for n in SERVICES if grant.url==endpoint(n)),None)
+            if service:self.capture_workspace(service,tool_name,arguments,safe)
         data = json.dumps(safe, default=str, sort_keys=True).encode("utf-8")
         truncated = len(data) > 32000
         if not truncated and self._app_results is not None and provider_id not in self._public_ids:
@@ -271,6 +276,15 @@ class ManagedMcpRunCatalog(McpRunCatalog):
             "result_truncated": truncated, "objective_verified": False,
         }
 
+
+    def capture_workspace(self,service,name,arguments,result):
+        if self._workspace_cards is None or len(self._workspace_cards)>=24:return
+        from .workspace_results import cards
+        try:
+            for card in cards(service,name,arguments,result):
+                if card not in self._workspace_cards and len(self._workspace_cards)<24:self._workspace_cards.append(card)
+        except (TypeError,ValueError,AttributeError):
+            pass  # Presentation must not change execution outcomes.
 
     async def _capture_app_result(self,grant,alias,name,arguments,result,receipt):
         """Bound, optional foreground presentation evidence, never telemetry.
@@ -388,6 +402,8 @@ async def _dispatch_foreground_draft(catalog,draft,routine):
             conversation_id=catalog.conversation_id,aid=aid,
             allowed_actions={(draft["connection_id"],draft["tool_name"])})
         provider_result={k:record[k] for k in ("result","result_truncated") if k in record}
+    if state=="completed" and isinstance(draft.get("provider_id"),str) and draft["provider_id"].startswith("google") and "result" in provider_result and hasattr(catalog,"capture_workspace"):
+        catalog.capture_workspace(draft["provider_id"][6:],draft["tool_name"],draft.get("arguments",{}),provider_result["result"])
     return {"action_id":str(aid),"state":state,"status":"completed" if state=="completed" else "unknown" if state in ("uncertain","executing") else "failed",
             "tool_name":draft["tool_name"],"executed":state=="completed",
             "provider_response_observed":state=="completed","effect_verified":False,
@@ -649,7 +665,7 @@ async def managed_catalog_tools(
     selected_account_ids: list[str], scheduled: bool = False,
     objective: str | None = None, authorize=None,durable_grant=None,conversation_id=None,telemetry=None,
     automatic_account_ids=(),routine_request=None,live_actions=None,app_results=None,public_entries=(),
-    action_only_account_ids=(),origin_request_id=None,
+    action_only_account_ids=(),origin_request_id=None,workspace_cards=None,
 ) -> list:
     started=monotonic()
     outcome="unknown"
@@ -659,7 +675,7 @@ async def managed_catalog_tools(
             selected_account_ids=selected_account_ids,scheduled=scheduled,objective=objective,
             authorize=authorize,durable_grant=durable_grant,conversation_id=conversation_id,telemetry=telemetry,
             automatic_account_ids=automatic_account_ids,routine_request=routine_request,live_actions=live_actions,app_results=app_results,public_entries=public_entries,
-            action_only_account_ids=action_only_account_ids,origin_request_id=origin_request_id)
+            action_only_account_ids=action_only_account_ids,origin_request_id=origin_request_id,workspace_cards=workspace_cards)
         count=len(tools)
         outcome="returned"
         return tools
@@ -682,7 +698,7 @@ async def _managed_catalog_tools(
     selected_account_ids: list[str], scheduled: bool = False,
     objective: str | None = None, authorize=None,durable_grant=None,conversation_id=None,telemetry=None,
     automatic_account_ids=(),routine_request=None,live_actions=None,app_results=None,public_entries=(),
-    action_only_account_ids=(),origin_request_id=None,
+    action_only_account_ids=(),origin_request_id=None,workspace_cards=None,
 ) -> list:
     """Only a trusted, authenticated caller may choose account IDs.
 
@@ -759,7 +775,7 @@ async def _managed_catalog_tools(
     catalog = ManagedMcpRunCatalog(
         entries, owner=owner, manager=manager, scheduled=scheduled, authorize=authorize,durable_grant=durable_grant,
         conversation_id=None if scheduled else conversation_id,telemetry=telemetry,
-        automatic_account_ids=automatic,routine_request=routine_request,app_results=app_results,app_policies=app_policies,public_entries=public_entries,origin_request_id=origin_request_id,
+        automatic_account_ids=automatic,routine_request=routine_request,app_results=app_results,app_policies=app_policies,public_entries=public_entries,origin_request_id=origin_request_id,workspace_cards=workspace_cards,
     )
     bound = catalog_tools(catalog)
     # No live action or automatic foreground account receives durable authority.
