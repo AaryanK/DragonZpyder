@@ -266,7 +266,7 @@ async def list_pending(manager,owner):
     return [approval_view(manager,owner,row) for row in rows]
 
 
-async def _bound_receipt(manager,*,owner,conversation_id,aid,allowed_actions=None):
+async def _bound_receipt(manager,*,owner,conversation_id,aid,allowed_actions=None,resolve_allowed=None):
     """Read only the originating chat's exact approval state; never dispatch."""
     require_action_gate()
     try:
@@ -283,9 +283,14 @@ async def _bound_receipt(manager,*,owner,conversation_id,aid,allowed_actions=Non
     if row is None:
         raise ConnectionDenied("Action receipt unavailable")
     payload=manager.cipher.open(owner,"action:"+str(aid),row["encrypted_payload"])
-    if (digest(payload)!=row["approval_digest"] or payload.get("conversation_id")!=cid
-            or (allowed_actions is not None and (payload["connection_id"],payload["policy"]["tool"]) not in allowed_actions)):
+    if digest(payload)!=row["approval_digest"] or payload.get("conversation_id")!=cid:
         raise ConnectionDenied("Action receipt unavailable")
+    pair=(payload["connection_id"],payload["policy"]["tool"])
+    # Rebuild run-local dynamic discovery only after owner, conversation and
+    # encrypted receipt integrity are established. No action is dispatched.
+    if allowed_actions is not None and pair not in allowed_actions:
+        if resolve_allowed is None or not await resolve_allowed(*pair):
+            raise ConnectionDenied("Action receipt unavailable")
     state=row["visible_state"]
     readback={}
     if state=="completed":
@@ -309,12 +314,12 @@ async def _bound_receipt(manager,*,owner,conversation_id,aid,allowed_actions=Non
                and payload["policy"].get("provider_driven_form") and isinstance(payload.get("provider_result"),dict) else {})}
 
 
-async def conversation_receipt(manager,*,owner,conversation_id,aid,allowed_actions):
+async def conversation_receipt(manager,*,owner,conversation_id,aid,allowed_actions,resolve_allowed=None):
     # A model-callable read always supplies the selected account/tool scope.
     if allowed_actions is None:
         raise ConnectionDenied("Action receipt unavailable")
     return await _bound_receipt(manager,owner=owner,conversation_id=conversation_id,
-                                aid=aid,allowed_actions=allowed_actions)
+                                aid=aid,allowed_actions=allowed_actions,resolve_allowed=resolve_allowed)
 
 
 async def workflow_wait(manager,*,owner,conversation_id,aid,now=None):
