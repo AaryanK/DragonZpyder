@@ -428,7 +428,10 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
                        "or explicit failure and stop. Do not construct inventories through repeated search calls.")
         if {"search_tools", "describe_tool", "invoke_tool"}.issubset(delegated_names):
             prompt += (
-                "\nFor reviewed reads without a bound tool, search_tools, describe_tool for the exact account/name, "
+                "\nWhen the user explicitly requests a named service or its MCP, discover its authorized tools before using generic web research. "
+                "Call search_tools using the service and task keywords, then search_apps if no match. Public MCP services may require no account. "
+                "Use a matching tool or explain its actual failure; never silently substitute web search for a requested service. "
+                "For reviewed reads without a bound tool, search_tools, describe_tool for the exact account/name, "
                 "then invoke_tool using its schema hash and validated arguments. Reuse a known exact schema and hash "
                 "instead of describing again. For multiple independent reads, group descriptions and invocations; "
                 "do not repeat successful calls. A receipt confirms invocation, not objective verification."

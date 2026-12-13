@@ -1,5 +1,14 @@
 # Codebase change records
 
+## 2026-12-13 — Public MCP discovery parity and named-service routing
+
+- `api/agent_platform/first_party_chat.py`: load reviewed public entries before binding the app directory.
+- `api/agent_platform/mcp_managed_catalog.py`: expose configured anonymous reads in app search, service inventory and connection status without inventing live metadata or OAuth grants.
+- `api/agent_platform/harness.py`: direct explicit named-provider requests to authorized MCP discovery before generic web search.
+- `api/tests/test_universal_mcp_catalog.py`: exercise anonymous directory search, inventory and no-sign-in status.
+
+Live provider invocation remains to be qualified; existing execution authorization remains unchanged.
+
 ## 2026-12-13 — Shared anonymous MCP foreground pilot (Kiwi)
 
 - `api/agent_platform/first_party_chat.py`: load explicitly enabled reviewed public entries into signed-in foreground chat's existing managed catalog; preserve account-scoped connectors and avoid duplicate tool names.

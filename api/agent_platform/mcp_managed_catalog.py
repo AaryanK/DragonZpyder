@@ -644,10 +644,21 @@ async def _advertised_metadata(manager,owner,alias,automatic):
     return safe
 
 
-def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_actions=None):
+def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_actions=None, public_entries=()):
     """One bounded metadata retrieval tool, even when no app is connected."""
     from langchain_core.tools import tool, ToolException
     from .tool_relevance import rank_candidates, terms
+
+    public_snapshot = {e.grant.provider_id: e for e in public_entries}
+
+    def current_public():
+        if not public_snapshot:
+            return {}
+        from .mcp_adapter import FIRST_PARTY_PUBLIC_FLAG, reviewed_public_catalog_entries
+        from .mcp_connections import require_gate
+        require_gate()
+        return {e.grant.provider_id: e for e in reviewed_public_catalog_entries(enabled_flag=FIRST_PARTY_PUBLIC_FLAG)
+                if public_snapshot.get(e.grant.provider_id) == e and e.grant.provider_id not in reviewed_providers()}
 
     @tool("search_apps")
     async def search_apps(query: str = "", limit: int = 10, offset: int = 0) -> list[dict]:
@@ -666,8 +677,9 @@ def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_
             active = [r for r in rows if r["status"] == "active"]
             selected = set(selected_account_ids)
             automatic = set(automatic_chat_accounts(rows, selected, reviewed))
+            public = current_public()
             if not query.strip():
-                services=[]
+                services=[{"service": pid, "mode":"service_inventory", "access":"available", "authentication":"none", "active_accounts":0, "foreground_write_authorized":False} for pid in sorted(public)]
                 for p in sorted(reviewed.values(),key=lambda p:p.provider_id):
                     accounts=[r for r in active if r["provider_id"]==p.provider_id]
                     eligible=[r for r in accounts if r["connection_id"] in selected|automatic]
@@ -729,9 +741,15 @@ def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_
                         names.add(key)
                         categories[(p.provider_id, key)] = (kind, identifier)
                 entries.append((p.provider_id, p.description, names))
+            entries.extend((pid, e.description, e.readonly_ids) for pid,e in public.items())
             ranked = rank_candidates(query, entries, capability_descriptions=descriptions)
             result = []
             for candidate in ranked[offset:offset+limit]:
+                if candidate.provider_id in public:
+                    result.append({"service":candidate.provider_id,"provider_id":candidate.provider_id,
+                        "tool_name":candidate.tool_name,"access":"available","mode":"read",
+                        "authentication":"none","catalog_source":"configured_only"})
+                    continue
                 p = reviewed[candidate.provider_id]
                 capability = candidate.tool_name
                 kind, identifier = categories.get((p.provider_id, capability),
@@ -788,6 +806,11 @@ def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_
             await authorize()
             pid=service.lower()
             reviewed=reviewed_providers()
+            public=current_public()
+            if pid in public:
+                return {"service":pid,"provider_id":pid,"status":"configured_only","complete":False,
+                        "authentication":"none","reviewed_reads":sorted(public[pid].readonly_ids),
+                        "note":"Use describe_tool for the current remote schema; live inventory not verified."}
             p=reviewed.get(pid)
             if p is None:
                 return {"service":pid,"status":"unknown_service","complete":False}
@@ -872,6 +895,8 @@ def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_
         """
         try:
             await authorize()
+            if service in current_public():
+                return {"status":"available","service":service,"authentication":"none"}
             p=reviewed_providers().get(service)
             if p is None:
                 raise ConnectionDenied("Unknown provider")

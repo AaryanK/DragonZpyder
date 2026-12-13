@@ -1908,20 +1908,21 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         if discover_apps:
             try:
                 require_gate()
-                automatic = automatic_chat_accounts(await manager.list_connections(user), chosen, reviewed_providers())
-                tools.extend(app_directory_tools(manager=manager, owner=user,
-                    selected_account_ids=chosen, authorize=authorize_apps,live_actions=live_actions))
-            except Exception:
-                # Unavailable connector metadata must not break ordinary chat.
-                automatic = ()
-                logging.getLogger("uvicorn.error").info("MCP app directory unavailable")
-        if discover_apps:
-            try:
-                require_gate()
                 from .mcp_adapter import FIRST_PARTY_PUBLIC_FLAG, reviewed_public_catalog_entries
                 public_entries = reviewed_public_catalog_entries(enabled_flag=FIRST_PARTY_PUBLIC_FLAG)
             except Exception:
                 logging.getLogger("uvicorn.error").info("MCP public catalog unavailable")
+        if discover_apps:
+            try:
+                require_gate()
+                automatic = automatic_chat_accounts(await manager.list_connections(user), chosen, reviewed_providers())
+                tools.extend(app_directory_tools(manager=manager, owner=user,
+                    selected_account_ids=chosen, authorize=authorize_apps,live_actions=live_actions,
+                    **({"public_entries":public_entries} if public_entries else {})))
+            except Exception:
+                # Unavailable connector metadata must not break ordinary chat.
+                automatic = ()
+                logging.getLogger("uvicorn.error").info("MCP app directory unavailable")
         if chosen or automatic or public_entries:
             try:
                 tools.extend(await managed_catalog_tools(
