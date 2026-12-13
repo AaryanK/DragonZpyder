@@ -142,3 +142,28 @@ export async function verifyRecordedLinks(list,sourceHashes){
  }));
  return links.filter(Boolean);
 }
+
+// Project an exact recorded structured result onto an existing dataset. Only own
+// properties, bounded scalar values and a complete unique label match are accepted.
+export const bindingKey=k=>typeof k==="string"&&/^[A-Za-z0-9_. -]{1,80}$/.test(k)&&!["__proto__","constructor","prototype"].includes(k);
+export function projectRecordedDataset(record,binding,dataset){
+ if(!record||record.id!==binding.result_id||!Array.isArray(binding.path)||binding.path.length>8||!binding.path.every(bindingKey)||!bindingKey(binding.label_key)||!bindingKey(binding.value_key)||binding.label_key===binding.value_key)return null;
+ let rows=record.result?.structuredContent;
+ for(const part of binding.path){
+  if(!rows||typeof rows!=="object"||Array.isArray(rows)||!Object.hasOwn(rows,part))return null;
+  rows=rows[part];
+ }
+ if(!Array.isArray(rows)||rows.length!==dataset.items.length||rows.length>24)return null;
+ const mapped=new Map();
+ for(const row of rows){
+  if(!row||typeof row!=="object"||Array.isArray(row)||!Object.hasOwn(row,binding.label_key)||!Object.hasOwn(row,binding.value_key))return null;
+  const label=row[binding.label_key],value=row[binding.value_key];
+  if(typeof label!=="string"||mapped.has(label))return null;
+  const valid=dataset.kind==="text"?typeof value==="string"&&value.length<=500&&!/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(value):dataset.kind==="toggle"?typeof value==="boolean"||[0,1].includes(value):dataset.kind==="tasks"?[0,1,2].includes(value):typeof value==="number"&&Number.isFinite(value)&&Math.abs(value)<=1e12;
+  if(!valid)return null;
+  mapped.set(label,String(typeof value==="boolean"?Number(value):value));
+ }
+ if(!dataset.items.every(item=>mapped.has(item.label)))return null;
+ return dataset.items.map(item=>mapped.get(item.label));
+}
+
