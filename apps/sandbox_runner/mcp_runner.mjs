@@ -3,6 +3,17 @@ import { spawn } from "node:child_process";
 
 const OPS=new Set(["check","oauth","discover","invoke","probe","primitive","interactive","catalog","app_resource","app_catalog","app_read"]);
 const MAX_INPUT=128000, MAX_OUTPUT=256000, MAX_APP_OUTPUT=2*1024*1024;
+export const MAX_ARTIFACT_INPUT=15*1024*1024;
+function inputLimit(operation){
+  if(!Object.hasOwn(operation,"artifact_bound"))return MAX_INPUT;
+  const grant=operation.grant;
+  if(operation.artifact_bound!==true || operation.op!=="invoke" || operation.name!=="send_message" ||
+     (operation.audience??"model")!=="model" || grant?.sdk_mode!=="sdk_auto" ||
+     grant?.url!=="https://gmailmcp.googleapis.com/mcp/v1" || !Array.isArray(grant.capabilities) ||
+     !grant.capabilities.includes(operation.name))
+    throw Object.assign(new Error("Unreviewed binary MCP operation"),{statusCode:422});
+  return MAX_ARTIFACT_INPUT;
+}
 const outputLimit=operation=>operation?.op==="app_resource"?MAX_APP_OUTPUT:MAX_OUTPUT;
 // Match the API's two-operation allowance. Other API processes may share
 // this host, so bound admission centrally instead of rejecting normal bursts.
@@ -60,7 +71,7 @@ export function encodeMcpOperation(operation) {
   if (!operation || typeof operation!=="object" || Array.isArray(operation) || !OPS.has(operation.op))
     throw Object.assign(new Error("Invalid restricted MCP operation"),{statusCode:422});
   const raw=Buffer.from(JSON.stringify(operation));
-  if(raw.length>MAX_INPUT)throw Object.assign(new Error("MCP request exceeds bound"),{statusCode:413});
+  if(raw.length>inputLimit(operation))throw Object.assign(new Error("MCP request exceeds bound"),{statusCode:413});
   return raw;
 }
 

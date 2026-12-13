@@ -252,13 +252,15 @@ class ScopedComputerTransport(ComputerTransport):
         private signed transport and nonce-bound response verification; no
         Computer scope, workspace lease, or user shell is involved.
         """
+        from .mcp_artifact_binding import operation_input_limit
         if (not self.backend.startswith("namespace:")
                 or type(operation) is not dict
                 or operation.get("op") not in {"check", "oauth", "discover", "invoke",
                                                "probe", "primitive", "interactive", "catalog", "app_resource", "app_catalog", "app_read"}
-                or len(json.dumps(operation, separators=(",", ":")).encode()) > 128_000):
+                or len(json.dumps(operation, separators=(",", ":")).encode()) > operation_input_limit(operation)):
             raise ValueError("Invalid restricted MCP dispatch")
-        return await self._call("POST", "/v2/computer/mcp-operation", operation, timeout=55)
+        path="/v2/computer/mcp-artifact-operation" if operation.get("artifact_bound") is True else "/v2/computer/mcp-operation"
+        return await self._call("POST", path, operation, timeout=55)
 
     async def create(self, *, scope: ComputerScope, profile: str = "general",
                      ttl_seconds: int = 900) -> dict:

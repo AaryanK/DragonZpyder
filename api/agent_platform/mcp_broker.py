@@ -261,6 +261,7 @@ async def invoke_granted_mcp_tool(
     unattended_read_ids: frozenset[str] | None = None,
     timeout_seconds: int = 18,
     expected_schema_sha256: str | None = None,
+    artifact_bound: bool = False,
 ) -> ToolOutcome:
     """Invoke the same adapted tool callable used by chat agents.
 
@@ -274,13 +275,22 @@ async def invoke_granted_mcp_tool(
     if type(arguments) is not dict:
         raise ValueError("MCP tool arguments must be an object")
     data = _json_bytes(arguments)
-    if len(data) > 16000:
+    if len(data) > 16000 and not artifact_bound:
         raise ValueError("MCP tool arguments exceed execution bound")
     alias = tool_alias(provider_id, capability_id)
     matched = [tool for tool in tools if getattr(tool, "name", None) == alias]
     if len(matched) != 1:
         raise ValueError("Authorized MCP tool not discovered uniquely")
     selected = matched[0]
+    if artifact_bound:
+        from .mcp_artifact_binding import MAX_ARTIFACT_WIRE_BYTES,validate_wire_artifacts
+        from .mcp_network_boundary import RestrictedTool
+        from .mcp_host import ModernTool
+        if (unattended_read_ids is not None or not isinstance(selected,(RestrictedTool,ModernTool))
+                or selected._grant.sdk_mode!="sdk_auto" or len(data)>MAX_ARTIFACT_WIRE_BYTES
+                or getattr(selected,"_audience","model")!="model"):
+            raise PermissionError("Artifact transport outside reviewed foreground action")
+        validate_wire_artifacts(selected._grant.url,capability_id,arguments)
     if expected_schema_sha256 is not None:
         if schema_digest(input_schema(selected)) != expected_schema_sha256:
             raise ValueError("MCP tool schema changed; describe again before invocation")
@@ -292,7 +302,9 @@ async def invoke_granted_mcp_tool(
     # The official adapter uses content_and_artifact. A plain argument call
     # drops ToolMessage.artifact (including MCP structured_content). Invoke
     # with a ToolCall envelope so both status and structured output survive.
-    if getattr(selected, "response_format", None) == "content_and_artifact":
+    if artifact_bound and isinstance(selected,RestrictedTool):
+        result=await asyncio.wait_for(selected.ainvoke_artifact_bound(arguments),timeout=timeout_seconds)
+    elif getattr(selected, "response_format", None) == "content_and_artifact":
         from langchain_core.messages import ToolMessage
         tool_message = await asyncio.wait_for(selected.ainvoke({
             "type": "tool_call", "id": str(uuid4()), "name": alias,

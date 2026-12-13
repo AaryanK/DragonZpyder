@@ -10,7 +10,7 @@ Rejected output repair remains within the configured gateway ceiling and origina
 
 ## Remaining release gates
 
-- Review actual Gmail/MCP attachment schema and implement provider-specific server-side binary binding through the general capability broker. Do not guess schemas or put file bytes in model arguments.
+- Qualify the reviewed Gmail send_message artifact adapter (official schema: https://developers.google.com/workspace/gmail/api/reference/mcp/tools_list/send_message). Foreground callers supply artifact_ids separately; the encrypted action ledger pins metadata and the server resolves bytes at approved dispatch. The new private transport route preserves ordinary 16 KB/128 KB argument limits, with a 10 MiB aggregate file allowance for the reviewed attachment contract. Extend adapters only after exact provider schema review.
 - Instrument per-tool response/schema sizes and use reference-preserving active-turn compaction; confirm the cause of the production token spike.
 - Add adaptive budget escalation within reviewed provider/account ceilings; persistent continuation of incomplete runs must reconcile mutation receipts.
 - Distinguish intermediate and final artifact lifecycle in storage/UI; add objective validation for requested output composition and external delivery.

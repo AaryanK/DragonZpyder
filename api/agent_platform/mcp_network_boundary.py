@@ -33,6 +33,7 @@ import httpx
 MODERN_PYTHON = "/opt/dz-mcp-sdk2/bin/python"
 GITHUB_URL = "https://api.githubcopilot.com/mcp"
 MAX_INPUT = 128_000
+from .mcp_artifact_binding import MAX_ARTIFACT_WIRE_BYTES,operation_input_limit
 MAX_OUTPUT = 256_000
 MAX_APP_OUTPUT = 2 * 1024 * 1024
 
@@ -341,7 +342,7 @@ async def run_operation(operation):
         modern = raw["sdk_mode"] == "sdk_auto"
     output_limit = _output_limit(operation)
     payload = _json(operation)
-    if len(payload) > MAX_INPUT:
+    if len(payload) > operation_input_limit(operation,MAX_INPUT):
         raise BoundaryDenied("Operation exceeds input bound")
     if remote_runner_enabled():
         # The same fixed namespace implementation runs on the existing private
@@ -550,6 +551,14 @@ class RestrictedTool:
             "name":self._remote_name,"arguments":arguments,
             "digest":schema_digest(self.args_schema),**({"audience":"app"} if self._audience=="app" else {})})
 
+    async def ainvoke_artifact_bound(self, arguments):
+        from .mcp_broker import schema_digest
+        if self._audience!="model":
+            raise BoundaryDenied("Artifact transport unavailable to app audience")
+        return await run_operation({"op":"invoke","grant":_grant_payload(self._grant),
+            "name":self._remote_name,"arguments":arguments,"artifact_bound":True,
+            "digest":schema_digest(self.args_schema)})
+
 
 async def discover(grant,*,audience="model"):
     data=await run_operation({"op":"discover","grant":_grant_payload(grant),**({"audience":"app"} if audience=="app" else {})})
@@ -633,7 +642,8 @@ async def _mcp(operation):
     if operation["op"]=="invoke" and grant.sdk_mode=="sdk_auto":
         from .mcp_host import modern_invoke
         outcome=await modern_invoke(grant,name=operation["name"],arguments=operation["arguments"],
-                                    expected_schema_sha256=operation["digest"],**({"audience":"app"} if audience=="app" else {}))
+                                    expected_schema_sha256=operation["digest"],**({"audience":"app"} if audience=="app" else {}),
+                                    **({"artifact_bound":True} if operation.get("artifact_bound") is True else {}))
         return outcome.result
     tools=await discover_granted_mcp_tools([grant],max_tools=len(grant.capability_ids),**({"audience":"app"} if audience=="app" else {}))
     if operation["op"]=="discover":
@@ -675,10 +685,12 @@ async def _child(host_ns):
         # Credentials enter stdin only after namespace and relay readiness.
         sys.stdout.buffer.write(_READY)
         sys.stdout.buffer.flush()
-        raw=sys.stdin.buffer.read(MAX_INPUT+1)
-        if len(raw)>MAX_INPUT:
+        raw=sys.stdin.buffer.read(MAX_ARTIFACT_WIRE_BYTES+1)
+        if len(raw)>MAX_ARTIFACT_WIRE_BYTES:
             raise BoundaryDenied("Operation exceeds bound")
         op=json.loads(raw)
+        if len(raw)>operation_input_limit(op,MAX_INPUT):
+            raise BoundaryDenied("Operation exceeds bound")
         value={"ready":True} if op.get("op")=="check" else await (_oauth(op) if op.get("op")=="oauth" else _mcp(op))
         data=_json({"ok":True,"value":value})
         if len(data)>_output_limit(op):
@@ -696,10 +708,12 @@ async def _runner_entry():
             or os.geteuid() != 10002 or os.getegid() != 10002
             or any(gid != 10002 for gid in os.getgroups()) or remote_runner_enabled()):
         raise BoundaryDenied("Invalid execution host identity")
-    raw = sys.stdin.buffer.read(MAX_INPUT + 1)
-    if len(raw) > MAX_INPUT:
+    raw = sys.stdin.buffer.read(MAX_ARTIFACT_WIRE_BYTES + 1)
+    if len(raw) > MAX_ARTIFACT_WIRE_BYTES:
         raise BoundaryDenied("Operation exceeds input bound")
     operation = json.loads(raw)
+    if len(raw)>operation_input_limit(operation,MAX_INPUT):
+        raise BoundaryDenied("Operation exceeds input bound")
     if not isinstance(operation, dict) or operation.get("op") not in {
         "check", "oauth", "discover", "invoke", "probe", "primitive", "interactive", "catalog", "app_resource", "app_catalog", "app_read"
     }:

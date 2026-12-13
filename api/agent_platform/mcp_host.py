@@ -396,7 +396,7 @@ async def advertised_tool_catalog(grant):
             for x in names if not secret or secret not in x["name"]]
 
 
-async def modern_invoke(grant, *, name, arguments, expected_schema_sha256,audience="model"):
+async def modern_invoke(grant, *, name, arguments, expected_schema_sha256,audience="model",artifact_bound=False):
     """One SDK session and one live schema check per isolated invocation.
 
     Preserve the broker's grant, digest, argument, failure and receipt checks.
@@ -416,7 +416,8 @@ async def modern_invoke(grant, *, name, arguments, expected_schema_sha256,audien
             return await invoke_granted_mcp_tool(
                 tools=[tool],provider_id=grant.provider_id,capability_id=name,
                 approved_ids=grant.capability_ids,arguments=arguments,
-                expected_schema_sha256=expected_schema_sha256,timeout_seconds=30)
+                expected_schema_sha256=expected_schema_sha256,timeout_seconds=30,
+                **({"artifact_bound":True} if artifact_bound else {}))
 
 
 async def modern_discover(grant,*,audience="model"):
