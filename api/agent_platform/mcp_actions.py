@@ -390,6 +390,46 @@ async def cancel(manager,owner,aid):
     return approval_view(manager,owner,row)
 
 
+async def _verify_sent_attachment_metadata(manager,*,owner,payload,sent,arguments,authorize):
+    """One authorized read of the exact returned message; never resend."""
+    from .google_workspace_mcp import endpoint,ISSUER
+    from .workspace_results import result_object,gmail_sent_metadata
+    from .mcp_network_boundary import child_failure
+    policy=payload["policy"]
+    if (policy.get("provider")!="googlegmail" or policy.get("endpoint")!=endpoint("gmail")
+            or policy.get("issuer")!=ISSUER or policy.get("tool")!="send_message"
+            or not payload.get("artifact_binding")):
+        return None
+    data=result_object(sent)
+    message_id=data.get("id") if isinstance(data,dict) else None
+    evidence={"status":"unconfirmed","attachment_bytes_verified":False,"recipient_delivery_verified":False}
+    if not isinstance(message_id,str) or not 1<=len(message_id)<=200:
+        return {**evidence,"reason":"message_id_missing"}
+    try:
+        async with asyncio.timeout(15):
+            await authorize()
+            grant=await manager.grant(owner=owner,alias=payload["connection_id"],
+                capability="get_message",authorized=True,
+                automatic_chat=bool(payload.get("routine_automatic_chat")))
+            if grant.url!=endpoint("gmail") or grant.capability_ids!=frozenset({"get_message"}):
+                raise ConnectionDenied("Sent readback account changed")
+            tools=await discover_granted_mcp_tools([grant],max_tools=1)
+            if len(tools)!=1:
+                raise ConnectionDenied("Sent readback schema unavailable")
+            await authorize()
+            response=await invoke_granted_mcp_tool(tools=tools,provider_id=payload["connection_id"],
+                capability_id="get_message",approved_ids=grant.capability_ids,
+                arguments={"messageId":message_id,"messageFormat":"PLAIN_TEXT"},
+                expected_schema_sha256=schema_digest(input_schema(tools[0])),timeout_seconds=10)
+            if gmail_sent_metadata(sent,response.result,arguments):
+                return {**evidence,"status":"sent_metadata_verified",
+                        "attachment_count":len(arguments.get("attachments",[]))}
+            return {**evidence,"reason":"metadata_mismatch"}
+    except Exception as exc:
+        reason="read_authority_unavailable" if isinstance(exc,(ConnectionDenied,PermissionError)) else child_failure(exc)
+        return {**evidence,"reason":reason}
+
+
 async def approve(manager,*,owner,aid,approval_digest,authorize,answers=None,routine_request=None,result_sink=None):
     """Called by the user endpoint or trusted current-turn routine policy.
 
@@ -424,6 +464,7 @@ async def approve(manager,*,owner,aid,approval_digest,authorize,answers=None,rou
     receipt=None
     continuation=None
     provider_result=None
+    send_result=None
     final=None
     try:
         async with asyncio.timeout(60):
@@ -491,6 +532,7 @@ async def approve(manager,*,owner,aid,approval_digest,authorize,answers=None,rou
                 else:
                     state="cancelled" if outcome.get("denied") else "completed"
                     if state=="completed" and "result" in outcome and policy.get("provider_driven_form"):
+                        send_result=outcome["result"]
                         from .mcp_managed_catalog import _redact
                         safe=_redact(outcome["result"],grant.headers["Authorization"][7:])
                         if artifact_bound:
@@ -505,6 +547,7 @@ async def approve(manager,*,owner,aid,approval_digest,authorize,answers=None,rou
                     arguments=dispatch_arguments,expected_schema_sha256=payload["schema_sha256"],timeout_seconds=30,
                     **({"artifact_bound":artifact_bound} if artifact_bound else {}))
                 receipt=asdict(outcome.receipt)
+                send_result=outcome.result
                 state="completed"
                 # Persist the observed provider receipt before result projection.
                 # A subsequent crash cannot lose this completed approval record.
@@ -556,6 +599,24 @@ async def approve(manager,*,owner,aid,approval_digest,authorize,answers=None,rou
                         owner,aid,state,json.dumps(receipt) if receipt else None)
     if final is None:
         raise ConnectionDenied("Action completion unconfirmed")
+    # Persist the send receipt first. Verification is read-only; a failed
+    # readback cannot erase a confirmed provider response or authorize replay.
+    if state=="completed" and send_result is not None and payload.get("artifact_binding"):
+        evidence=await _verify_sent_attachment_metadata(manager,owner=owner,payload=payload,
+            sent=send_result,arguments=dispatch_arguments,authorize=authorize)
+        if evidence is not None:
+            try:
+                stored=json.loads(final["receipt"]) if isinstance(final["receipt"],str) else final["receipt"]
+                if isinstance(stored,dict):
+                    async with manager.pool.acquire() as db:
+                        verified=await db.fetchrow("""UPDATE dz_mcp_action_approvals
+                            SET receipt=$3::jsonb WHERE owner_id=$1 AND id=$2 AND state='completed'
+                            AND receipt=$4::jsonb RETURNING *""",
+                            owner,aid,json.dumps({**stored,"sent_readback":evidence}),json.dumps(stored))
+                    if verified is not None:
+                        final=verified
+            except Exception:
+                pass  # The original observed send receipt remains authoritative.
     if result_sink is not None and state=="completed" and provider_result is not None:
         result_sink.update(provider_result)
     return approval_view(manager,owner,final)
