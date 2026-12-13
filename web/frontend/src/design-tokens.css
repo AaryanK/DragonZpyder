@@ -726,3 +726,5 @@ body:has(.v4-settings-shell){background:var(--dz-shell-bg)}
 
 #app-shell.dz-luminous-v4 .fe15-file-visual img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;border-radius:inherit}
 #app-shell.dz-luminous-v4 .fe15-file-visual small{z-index:1}
+
+#app-shell.dz-luminous-v4 .v4-app-grid .fe15-app-group{grid-column:1/-1;margin:5px 0 0;font-size:14px;font-weight:650;color:var(--v4-muted)}
