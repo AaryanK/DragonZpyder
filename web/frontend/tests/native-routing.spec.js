@@ -2313,3 +2313,34 @@ test("research desk previews, rearranges, preserves edits, saves project and rel
  await expect(controls).toHaveCount(0);
  expect(writes).toHaveLength(2);
 });
+
+
+test("adaptive desk accepts optional registered panels and never auto-opens historical proposals",async({page})=>{
+ const cid="00000000-0000-4000-8000-000000000611",rid="00000000-0000-4000-8000-000000000612";
+ const layout={panels:[{id:"chat",size:3},{id:"files",size:2},{id:"activity",size:1}]};
+ const widget={version:7,type:"workspace_layout_auto",title:"Development results",layout};
+ const fence=["\x60\x60\x60dz-ui",JSON.stringify(widget),"\x60\x60\x60"].join("\n");
+ await page.setViewportSize({width:1560,height:900});
+ await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+ await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+ await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{id:"adaptive-owner",display_name:"Adaptive fixture"}}));
+ await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id:cid,title:"Adaptive conversation"}]}}));
+ await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+ await page.route("**/dz/v2/personal/projects",r=>r.fulfill({json:{projects:[]}}));
+ await page.route("**/dz/v2/personal/conversations/"+cid+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",content:fence,widget_request_id:rid}]}}));
+ await page.route("**/dz/v2/personal/workflows",r=>r.fulfill({json:{workflows:[]}}));
+ await page.route("**/dz/v2/personal/goals",r=>r.fulfill({json:{goals:[]}}));
+ await page.goto("/app");
+ const button=page.getByRole("button",{name:"Preview workspace layout",exact:true});
+ await expect(button).toBeVisible();
+ await expect(page.getByRole("region",{name:"Workspace layout controls"})).toHaveCount(0);
+ await button.click();
+ const controls=page.getByRole("region",{name:"Workspace layout controls"});
+ await expect(controls).toBeVisible();
+ await expect(page.getByRole("region",{name:"Files",exact:true})).toContainText("No recorded conversation files");
+ await expect(page.getByRole("region",{name:"Activity",exact:true})).toContainText("No execution receipt");
+ await expect(page.getByRole("region",{name:"Work Area",exact:true})).not.toBeVisible();
+ await controls.getByRole("button",{name:"Move Files earlier"}).click();
+ await controls.getByRole("button",{name:"Cancel",exact:true}).click();
+ await expect(controls).toHaveCount(0);
+});
