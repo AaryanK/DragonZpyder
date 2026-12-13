@@ -207,14 +207,15 @@ async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=Non
                             raise ConnectionDenied("Workspace continuation arguments changed; inspect original action")
                     return approval_view(manager,owner,existing)
             count=await db.fetchval("""SELECT count(*) FROM dz_mcp_action_approvals WHERE owner_id=$1
-                AND (created_at>now()-interval '1 day')""",owner)
+                AND (created_at>now()-interval '1 day') AND COALESCE(receipt->>'provider_read','false')<>'true'""",owner)
             pending=await db.fetchval("""SELECT count(*) FROM dz_mcp_action_approvals WHERE owner_id=$1
                 AND state IN ('pending','executing') AND expires_at>now()""",owner)
-            if count>=25 or pending>=5:
+            if (not provider_read and count>=25) or pending>=5:
                 raise ConnectionDenied("Action approval allowance exhausted")
             row=await db.fetchrow("""INSERT INTO dz_mcp_action_approvals
-                (id,owner_id,approval_digest,encrypted_payload,expires_at,state)
-                VALUES($1,$2,$3,$4,now()+interval '15 minutes','pending') RETURNING *""",aid,owner,fingerprint,sealed)
+                (id,owner_id,approval_digest,encrypted_payload,expires_at,state,receipt)
+                VALUES($1,$2,$3,$4,now()+interval '15 minutes','pending',$5::jsonb) RETURNING *""",aid,owner,fingerprint,sealed,
+                json.dumps({"provider_read":True}) if provider_read else None)
     return approval_view(manager,owner,row)
 
 
@@ -225,7 +226,7 @@ async def list_pending(manager,owner):
             WHEN state='executing' AND claimed_at<now()-interval '2 minutes' THEN 'uncertain'
             ELSE state END AS visible_state
             FROM dz_mcp_action_approvals WHERE owner_id=$1 AND created_at>now()-interval '7 days'
-            ORDER BY created_at DESC LIMIT 25""",owner)
+            ORDER BY (state='pending' AND expires_at>now()) DESC,created_at DESC LIMIT 25""",owner)
     return [approval_view(manager,owner,row) for row in rows]
 
 
@@ -409,7 +410,22 @@ async def approve(manager,*,owner,aid,approval_digest,authorize,answers=None,rou
             state="uncertain"
             if policy.get("interactive_form"):
                 from .mcp_interactive import invoke_round
-                outcome=await invoke_round(grant,tool,payload,answers)
+                try:
+                    outcome=await invoke_round(grant,tool,payload,answers)
+                except Exception as exc:
+                    from .workspace_results import TRANSIENT
+                    from .mcp_network_boundary import child_failure
+                    if not policy.get("provider_read") or payload.get("continuation") or answers is not None or child_failure(exc) not in TRANSIENT:
+                        raise
+                    await authorize()
+                    fresh_record,fresh_policy,fresh_grant,fresh_tool=await resolve(manager,owner,payload["connection_id"],policy["tool"],
+                        provider_read=True,automatic_chat=bool(payload.get("routine_automatic_chat")))
+                    if (fresh_policy!=policy or fresh_record["label"]!=payload["account_label"]
+                            or schema_digest(input_schema(fresh_tool))!=payload["schema_sha256"]
+                            or digest(str(getattr(fresh_tool,"description","")))!=payload["description_sha256"]):
+                        raise ConnectionDenied("Reviewed read definition changed")
+                    outcome=await invoke_round(fresh_grant,fresh_tool,payload,None)
+                    grant=fresh_grant
                 continuation=outcome["continuation"]
                 receipt=outcome["receipt"]
                 if continuation is not None:
@@ -441,6 +457,8 @@ async def approve(manager,*,owner,aid,approval_digest,authorize,answers=None,rou
         from .workspace_results import failure
         receipt={"kind":"provider_failure",**failure(exc,read=bool(payload["policy"].get("provider_read"))),
                  "effect_verified":False}
+    if payload["policy"].get("provider_read"):
+        receipt={**(receipt or {}),"provider_read":True}
     async with manager.pool.acquire() as db:
         if state=="pending":
             # The original expiry is never extended. Atomically rotate the
