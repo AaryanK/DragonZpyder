@@ -1,5 +1,15 @@
 # Codebase change records
 
+## 2026-12-13 — Response-bound application composition
+
+- `api/agent_platform/first_party_chat.py`: Validate response-bound component layout and require completed owner/conversation request for explicit saves.
+- `api/agent_platform/surfaces/web.py`: Advertise typed application composition, shared datasets and bounded native result views.
+- `api/tests/test_product_appearance.py`: Exercise application binding and reject cross-conversation reusable project saves.
+- `web/frontend/src/workspace-layout.js`: Validate dynamic component IDs and preserve exact response binding during docking.
+- `web/frontend/src/GenerativeUI.jsx`: Validate application descriptors and render shared dataset views without executing generated code.
+- `web/frontend/src/WorkspaceDesk.jsx`: Resolve original response for independently docked components and preserve conversation scope.
+- `web/frontend/src/design-tokens.css`: Style generated application panes, task boards and shared totals.
+
 ## 2026-12-13 — Recursive workspace composition and docking
 
 - `api/agent_platform/first_party_chat.py`, `api/agent_platform/surfaces/web.py`, `api/tests/test_product_appearance.py`, `web/frontend/src/workspace-layout.js`: bounded declarative split/tab tree, legacy compatibility, exact registered panel validation and revision-preserving persistence.

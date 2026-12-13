@@ -342,18 +342,28 @@ async def unassign_project(project_id:UUID,conversation_id:UUID,request:Request)
 # Project layout is presentation state only. It never grants execution authority.
 class DeskPanel(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    id: Literal["chat", "work", "sources", "files", "activity", "apps"]
+    id: str = Field(min_length=1,max_length=26)
     size: int = Field(ge=1, le=4, strict=True)
+
+class DeskApplicationRef(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    request_id: UUID
+    widget_index: int=Field(ge=0,le=63,strict=True)
 
 class DeskLayout(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    panels: list[DeskPanel] = Field(min_length=2, max_length=6)
-    columns: list[list[Literal["chat","work","sources","files","activity","apps"]]] | None = Field(default=None,min_length=1,max_length=6)
+    panels: list[DeskPanel] = Field(min_length=2, max_length=10)
+    columns: list[list[str]] | None = Field(default=None,min_length=1,max_length=10)
     tree: dict | None = None
+    application: DeskApplicationRef | None = None
 
     @model_validator(mode="after")
     def unique_panels(self):
         ids = {p.id for p in self.panels}
+        native={"chat","work","sources","files","activity","apps"}
+        dynamic=ids-native
+        if dynamic and (self.application is None or len(dynamic)>8 or any(not re.fullmatch(r"c_[a-z][a-z0-9_]{0,23}",p) for p in dynamic)) or self.application is not None and not dynamic or self.application is None and len(ids)>6:
+            raise ValueError("Invalid application component binding")
         if len(ids) != len(self.panels) or "chat" not in ids:
             raise ValueError("Include chat exactly once and do not repeat any panel")
         if self.tree is not None:
@@ -366,7 +376,7 @@ class DeskLayout(BaseModel):
                 if kind=="panel" and set(node)=={"type","id"} and isinstance(node.get("id"),str) and node["id"] in ids:
                     return [node["id"]]
                 children=node.get("children")
-                if not isinstance(children,list) or not 2<=len(children)<=6:
+                if not isinstance(children,list) or not 2<=len(children)<=10:
                     raise ValueError("Invalid layout children")
                 if kind=="tabs" and set(node)=={"type","children"} and all(isinstance(c,dict) and c.get("type")=="panel" for c in children):
                     return [p for c in children for p in walk(c,depth+1)]
@@ -378,7 +388,7 @@ class DeskLayout(BaseModel):
                 raise ValueError("Every panel must occur exactly once")
         if self.columns is not None:
             flat=[p for column in self.columns for p in column]
-            if any(not column or len(column)>6 for column in self.columns) or len(flat)!=len(ids) or set(flat)!=ids:
+            if any(not column or len(column)>10 for column in self.columns) or len(flat)!=len(ids) or set(flat)!=ids:
                 raise ValueError("Every panel must occur in exactly one nonempty column")
         return self
 
@@ -388,13 +398,19 @@ class DeskLayoutPatch(BaseModel):
     layout: DeskLayout | None
     conversation_id: UUID
 
+    @model_validator(mode="after")
+    def reusable_project_only(self):
+        if self.layout is not None and self.layout.application is not None:
+            raise ValueError("Response-bound applications are saved to a conversation, not a project")
+        return self
+
 def _desk_snapshot(row):
     if row is None:
         return {"revision": 0, "layout": None, "previous_layout": None}
     def decode(value):
         if value is None:
             return None
-        return DeskLayout.model_validate(json.loads(value) if isinstance(value, str) else value).model_dump(exclude_none=True)
+        return DeskLayout.model_validate(json.loads(value) if isinstance(value, str) else value).model_dump(mode="json",exclude_none=True)
     return {"revision": int(row["revision"]), "layout": decode(row["layout"]),
             "previous_layout": decode(row["previous_layout"])}
 
@@ -412,7 +428,7 @@ async def _write_desk(db, owner, project_id, payload):
             raise HTTPException(409, "Conversation is no longer in this project")
         if prior["revision"] != payload.expected_revision:
             raise HTTPException(409, "Project layout changed; refresh before saving")
-        layout = payload.layout.model_dump(exclude_none=True) if payload.layout is not None else None
+        layout = payload.layout.model_dump(mode="json",exclude_none=True) if payload.layout is not None else None
         if layout == prior["layout"]:
             return prior
         revision = prior["revision"] + 1
@@ -440,9 +456,12 @@ async def _write_conversation_desk(db, owner, cid, payload):
     async with db.transaction():
         await _project_lock(db,owner)
         prior=await _read_conversation_desk(db,owner,cid)
+        if payload.layout is not None and payload.layout.application is not None:
+            if not await db.fetchval("SELECT 1 FROM dz_first_party_chat_requests WHERE owner_id=$1 AND conversation_id=$2 AND request_id=$3 AND status='completed'",owner,cid,payload.layout.application.request_id):
+                raise HTTPException(404,"Application response not found in this conversation")
         if prior["revision"]!=payload.expected_revision:
             raise HTTPException(409,"Conversation layout changed; refresh before saving")
-        layout=payload.layout.model_dump(exclude_none=True) if payload.layout is not None else None
+        layout=payload.layout.model_dump(mode="json",exclude_none=True) if payload.layout is not None else None
         if layout==prior["layout"]:
             return prior
         revision=prior["revision"]+1

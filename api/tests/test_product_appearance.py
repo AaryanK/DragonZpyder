@@ -267,3 +267,18 @@ def test_recursive_workspace_tree_contract():
     for invalid in [{"type":"panel","id":"chat"},{"type":"split","axis":"horizontal","children":[{"type":"panel","id":"work"},{"type":"panel","id":"chat"},{"type":"panel","id":"chat"}]},{**tree,"css":"bad"}]:
         with pytest.raises(ValidationError):
             DeskLayout(panels=panels,tree=invalid)
+
+
+def test_application_layout_requires_conversation_binding():
+    from agent_platform.first_party_chat import DeskLayout, DeskLayoutPatch
+    from uuid import uuid4
+    panels=[{"id":"chat","size":2},{"id":"c_grid","size":3}]
+    with pytest.raises(ValidationError):
+        DeskLayout(panels=panels)
+    binding={"request_id":str(uuid4()),"widget_index":0}
+    layout={"panels":panels,"application":binding}
+    assert DeskLayout(**layout).model_dump(mode="json",exclude_none=True)==layout
+    with pytest.raises(ValidationError):
+        DeskLayoutPatch(conversation_id=uuid4(),expected_revision=0,layout=layout)
+    with pytest.raises(ValidationError):
+        DeskLayout(panels=panels,application={**binding,"widget_index":64})
