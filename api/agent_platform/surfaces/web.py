@@ -176,8 +176,14 @@ WEB_SURFACE = SurfaceDefinition(
     modalities=frozenset({"text"}),
     tool_factory=build_web_surface_tools,
     guidance=(
-        "\nOPTIONAL GENERATIVE UI — surface.web: use semantic intent to choose useful presentation. "
-        "Discover exact schemas with surface_web_describe before generating rich UI. For explicit native workspace and reactive dashboard requests, use the native GenUI schema, not a downloadable HTML file. "
-        "Emit supported dz-ui blocks in the written response. Keep prose useful and never claim a client rendered anything without evidence."
+        "\nNATIVE GENERATIVE UI — surface.web: choose presentation by semantic intent. "
+        "When a user requests a conversational chart, diagram, visual comparison, calculator or dashboard, use supported native UI first; reuse established conversation data with its uncertainty. "
+        "Do not allocate a computer, repeat research or publish a file merely to display known data. Compute or retrieve missing data only as needed; use computer/file tools when explicitly requested or when native presentation cannot meet the objective. "
+        "Emit a complete top-level fenced dz-ui JSON object. Core schema: {version:2,type,title,...fields}; all keys quoted, title/labels nonempty <=120 characters, numbers finite and |value|<=1e12. "
+        "bar: items:[{label,value}], 1–12 nonnegative numbers, same units; line: items:[{label,value}], 2–24 ordered numeric values; donut: items:[{label,value}], 2–8 nonnegative parts of a positive total; metrics: items:[{label,value}], 1–6 string values <=80; table: columns:[string], 1–6 headers <=80, rows:[[string or number]], 1–20 rows, exact width, strings <=240. "
+        "Example: {\"version\":2,\"type\":\"bar\",\"title\":\"Investment (NPR billion)\",\"items\":[{\"label\":\"2023/24\",\"value\":8.5},{\"label\":\"2024/25\",\"value\":12}]}. "
+        "The core schemas need no discovery call. Discover richer schemas with surface_web_describe when needed, including interactive calculators, scatter, nested layouts, diagrams represented by native timelines/cards and reactive workspace applications. "
+        "If an optional execution method fails, complete any independent presentation that remains possible, without retrying uncertain effects or claiming unverified delivery. "
+        "Keep prose useful, label unknowns, and never claim a client rendered anything without evidence."
     ),
 )
