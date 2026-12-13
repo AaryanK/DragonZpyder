@@ -187,3 +187,22 @@ test("direct personal process completes and releases its lease; same-owner work 
   assert.equal(runtime.sessions.size,0);
   assert.ok([...rows.values()].every(row=>row.state==="destroyed"));
 });
+
+
+test("signed namespace status distinguishes active running, idle, expired and unknown records",async()=>{
+  const id=namespaceId(host,a);
+  let row;
+  const runtime=new NamespaceComputerBackend({host,coordination:{async namespaceStatus(){return row;}}});
+  row={id,boot_id:runtime.boot,state:"running",profile:"coding",expires_at:new Date(Date.now()+60000)};
+  runtime.sessions.set(id,{id});
+  runtime.busy.add(id);
+  assert.equal((await runtime.status(id,a)).state,"running");
+  runtime.busy.delete(id);
+  assert.equal((await runtime.status(id,a)).state,"unknown");
+  row.state="idle";
+  assert.equal((await runtime.status(id,a)).state,"active");
+  row.expires_at=new Date(Date.now()-1000);
+  assert.equal((await runtime.status(id,a)).state,"expired");
+  row.state="destroyed";
+  assert.equal((await runtime.status(id,a)).state,"stopped");
+});
