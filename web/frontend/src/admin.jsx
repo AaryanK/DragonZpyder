@@ -19,7 +19,7 @@ function OpsTable({ title, rows, columns, onRequestInspect }) {
   const pageCount=Math.max(1,Math.ceil(filtered.length/25)),current=Math.min(page,pageCount-1);
   return <section className="table-box"><h2>{title}</h2>{values.length>5&&<div className="ops-table-toolbar"><label>Filter <input type="search" aria-label={"Filter "+title} value={query} onChange={e=>{setQuery(e.target.value);setPage(0);}} placeholder="Search returned records"/></label><small>{filtered.length} of {values.length} returned records</small></div>}<div className="table-scroll">
     <table><thead><tr>{columns.map(([key,label]) => <th key={key} aria-sort={sort?.key===key?(sort.direction===1?"ascending":"descending"):"none"}><button className="ops-sort" onClick={()=>{setSort(s=>({key,direction:s?.key===key?-s.direction:1}));setPage(0);}}>{label}{sort?.key===key?(sort.direction===1?" ↑":" ↓"):""}</button></th>)}</tr></thead>
-      <tbody>{filtered.slice(current*25,current*25+25).map((row,i) => <tr key={i}>{columns.map(([key]) => <td key={key}>{row[key] == null ? "Unknown" : key==="request_id"&&onRequestInspect&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(String(row[key]))?<button className="ops-sort" title="Inspect this request" onClick={()=>onRequestInspect(String(row[key]))}>{String(row[key])}</button>:String(row[key])}</td>)}</tr>)}
+      <tbody>{filtered.slice(current*25,current*25+25).map((row,i) => <tr key={i}>{columns.map(([key]) => <td key={key}>{row[key] == null ? "Unknown" : key==="request_id"&&onRequestInspect&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(String(row[key]))?<div className="admin-request-cell"><button className="admin-inspect" title={"Inspect request "+String(row[key])} onClick={()=>onRequestInspect(String(row[key]))}>Inspect →</button><span>{String(row[key])}</span></div>:String(row[key])}</td>)}</tr>)}
         {!filtered.length && <tr><td colSpan={columns.length}>{values.length?"No matching records.":"No records returned."}</td></tr>}</tbody></table></div>{pageCount>1&&<div className="ops-table-toolbar"><button disabled={current===0} onClick={()=>setPage(current-1)}>Previous</button><span>Page {current+1} of {pageCount}</span><button disabled={current===pageCount-1} onClick={()=>setPage(current+1)}>Next</button></div>}</section>;
 }
 function Distribution({title, values}) {
@@ -199,7 +199,7 @@ function Overview({checks}) {
   return <><p className="data-note">Independent read-only integration checks. Available with zero records means no returned samples, not successful end-to-end capability execution.</p>
     <section className="stats">{[["Available sources",checks.filter(c=>c.state==="available").length],["Unconfigured",checks.filter(c=>c.state==="unconfigured").length],["Unavailable",checks.filter(c=>c.state==="unavailable").length]].map(([label,value])=><article className="stat" key={label}><span>{label}</span><strong>{value}</strong></article>)}</section>
     <OpsTable title="Live data coverage" rows={checks} columns={[["source","Data source"],["state","Read status"],["records","Reported records / series"]]}/>
-    <p className="data-note">Use Infrastructure for deployment metadata, Configuration for runtime gates, Repository for source inventory and Product & harness for native activity. No model calls are made by these checks.</p>
+    <p className="data-note">Use Services & deployments for deployment metadata, Settings & connected apps for feature settings, Source files for repository inventory and Accounts & product usage for activity. No model calls are made by these checks.</p>
   </>;
 }
 
@@ -341,8 +341,83 @@ function downloadEvidence(data){
   const a=document.createElement("a");a.href=url;a.download="dragonzpyder-evidence-"+data.view+".jsonl";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
 const evidenceUuid=value=>typeof value==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
-function EvidencePanel(){
-  const [view,setView]=useState("catalog"),[input,setInput]=useState(""),[requestId,setRequestId]=useState("");
+
+const ADMIN_GROUPS=[
+ ["Start here",[
+ ["overview","Home","Find what you need and check connected data sources."],
+ ["evidence/recent","Find a request","Browse recent requests and inspect their execution."],
+ ["evidence/incidents","What went wrong?","Find failed, incomplete or potentially stalled work."],
+ ["evidence/live","Live activity","See recent recorded requests, models and workflows."],
+ ["evidence/alerts","Warnings","Review conditions that need attention."]]],
+ ["How the AI works",[
+ ["evidence/request","Inspect a request by ID","See tools, models, workflows and delivery for one request."],
+ ["evidence/tools","Tool performance","Review observed tool outcomes and connected-app history."],
+ ["observations","Individual model calls","See models actually used, tokens, time, errors and cost."],
+ ["evidence/delivery","Did the response arrive?","Check client acknowledgments and response timing."],
+ ["evidence/coverage","Missing diagnostic data","Find missing receipts and trace coverage."],
+ ["langfuse","Detailed trace records","Inspect Langfuse observation metadata."]]],
+ ["Automations and capabilities",[
+ ["evidence/workflows","Scheduled work & automations","See workflow states, schedules, retries and events."],
+ ["evidence/hatchet","Background workers","Check Hatchet worker and queue health."],
+ ["evidence/resources","Files, computers, media & voice","Review storage, computer allocations and media usage."],
+ ["evidence/capabilities","Capability checks","Review historical test and scheduled-work receipts."],
+ ["configuration","Settings & connected apps","Register MCP providers and manage supported features."]]],
+ ["People and spending",[
+ ["activity","Accounts & product usage","See accounts, sessions, conversations and memory counts."],
+ ["evidence/product","Engagement & retention","See whether people return and use the product."],
+ ["usage","AI spending & tokens","Review model cost, usage and latency."],
+ ["evidence/costs","Budgets & cost records","Inspect costs and reserved budgets without double-counting."],
+ ["evidence/invoices","Compare invoices","Compare recorded usage with configured invoice totals."]]],
+ ["Servers and development",[
+ ["railway","Services & deployments","See service versions and deployment status on Railway."],
+ ["resources","Server resource usage","Review CPU, memory, disk and network activity."],
+ ["traffic_history","Traffic over time","See historical request volumes, status and latency."],
+ ["traffic","Recent website traffic","Review sampled requests and coarse client estimates."],
+ ["github","Code changes & CI","See GitHub commits, pull requests and build checks."],
+ ["repository","Source files","Search the tracked repository inventory."],
+ ["evidence/catalog","Database inventory","Advanced: inspect database tables and columns."]]]
+];
+const ADMIN_PAGES=ADMIN_GROUPS.flatMap(([,pages])=>pages);
+function adminRoute(){
+ const raw=location.hash.slice(1),parts=raw.split("/");
+ if(raw==="evidence")return "evidence/recent";
+ if(parts.length===3&&parts[0]==="evidence"&&parts[1]==="request"&&evidenceUuid(parts[2]))return raw;
+ return ADMIN_PAGES.some(([id])=>id===raw)?raw:"overview";
+}
+function adminPage(route){return ADMIN_PAGES.find(([id])=>id===route.split("/").slice(0,2).join("/"))||ADMIN_PAGES[0];}
+function AdminNavigation({route,choose}){
+ const [search,setSearch]=useState("");
+ const q=search.trim().toLowerCase(),isId=evidenceUuid(q);
+ const groups=ADMIN_GROUPS.map(([group,pages])=>[group,pages.filter(page=>!q||page.join(" ").toLowerCase().includes(q))]).filter(([,pages])=>pages.length);
+ const go=id=>{choose(id);setSearch("");};
+ return <nav className="ops-tabs admin-nav" aria-label="Admin navigation">
+ <label className="admin-search-label">Find a page or paste a request ID<input type="search" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search admin…" onKeyDown={e=>{if(e.key==="Enter"&&isId)go("evidence/request/"+q);}}/></label>
+ {isId&&<button onClick={()=>go("evidence/request/"+q)}>Inspect this request →</button>}
+ {groups.map(([group,pages])=><div className="admin-nav-group" key={group}><h3>{group}</h3>{pages.map(([id,label,help])=><button key={id} title={help} aria-current={adminPage(route)[0]===id?"page":undefined} aria-pressed={adminPage(route)[0]===id} onClick={()=>go(id)}>{label}</button>)}</div>)}
+ {!groups.length&&!isId&&<p className="data-note">No matching pages. Try “request”, “cost”, “tools” or “workflow”.</p>}
+ <a className="admin-lab-link" href="/tests">Run AI capability tests ↗</a></nav>;
+}
+function AdminHome({choose}){
+ const tasks=[["evidence/recent","Find a conversation request"],["evidence/incidents","Investigate a failure"],["evidence/live","See what is happening now"],["usage","Check how much the AI costs"],["evidence/workflows","Check scheduled work"],["configuration","Manage connected apps"],["activity","See who uses the product"],["railway","Check servers and deployments"]];
+ return <section className="admin-home"><h3>What do you want to do?</h3><div className="admin-task-grid">{tasks.map(([id,label])=><button key={id} className="admin-task" onClick={()=>choose(id)}><strong>{label}<span aria-hidden="true"> →</span></strong><span>{adminPage(id)[2]}</span></button>)}</div>
+ <p className="data-note">The checks below show whether connected data sources respond. Availability alone does not prove product health.</p><Operations source="overview"/></section>;
+}
+const EVIDENCE_LABELS={requests:"Request record",workflows:"Related workflows",tool_events:"Tool activity (recorded sequence)",callback_receipts:"Execution summaries",callback_events:"Detailed model and tool calls",failure_diagnostic:"Why the request may have failed",failed_callback_receipts:"Failed request execution summaries",failed_callback_events:"Calls in failed requests",failed_workflow_callback_receipts:"Failed workflow execution summaries",failed_workflow_callback_events:"Calls in failed workflows",browser_delivery:"Response delivery to the client",tool_selection:"How tools were selected",failed_chat_tool_selection:"Tool selection in failed requests",failed_workflow_tool_selection:"Tool selection in failed workflows",subsystem_boundaries:"Execution stages",failed_chat_boundaries:"Stages in failed requests",failed_workflow_boundaries:"Stages in failed workflows",browser_client_timings:"Client response timings",durable_execution_journal:"Saved execution history",requests_needing_attention:"Requests needing attention",inference_failure_groups:"Model failure categories",uncertain_request_diagnostic_coverage:"Available failure diagnostics",uncertain_request_failure_groups:"Request failure categories",workflow_attention:"Workflows needing attention",stale_journal_attempts:"Execution attempts needing review",combined_recent_activity:"Combined recent activity",evaluated_rules:"Warning checks"};
+function friendlyEvidenceName(name){return EVIDENCE_LABELS[name]||name.replaceAll("_"," ").replace(/^./,s=>s.toUpperCase());}
+function RequestSummary({data,requestId}){
+ const [copy,setCopy]=useState("");
+ const report=data.sources?.requests,rows=report?.rows||[];
+ if(report?.state!=="available"||rows.length!==1)return <div className="admin-request-summary"><h3>Request could not be uniquely identified</h3><p>The request record is missing, unavailable or ambiguous. Check the ID; no outcome can be inferred.</p></div>;
+ const r=rows[0],ack=data.sources?.browser_delivery?.rows?.[0]?.client_received_at,tools=data.sources?.tool_events,calls=data.inference;
+ const metrics=[["Request record",r.status||"Unknown"],["Reported task outcome",r.execution_status||"Unknown"],["Recorded tool events",tools?.state==="available"?String(tools.rows?.length??0)+(tools.truncated?" (partial)":""):"Unknown"],["Recorded model calls",calls?.recorded_calls==null?"Unknown":String(calls.recorded_calls)+(calls.truncated?" (partial)":"")],["Response acknowledgment",ack?"Received by client":"Not confirmed"]];
+ return <div className="admin-request-summary"><div className="admin-request-heading"><div><h3>Request at a glance</h3><p className="data-note">Created: {r.created_at||"Unknown"} · Last update: {r.updated_at||"Unknown"}</p></div><button onClick={async()=>{try{await navigator.clipboard.writeText(requestId);setCopy("Copied");}catch{setCopy("Copy unavailable");}}}>{copy||"Copy request ID"}</button></div>
+ <div className="stats">{metrics.map(([label,value])=><article className="stat" key={label}><span>{label}</span><strong>{value}</strong></article>)}</div><p className="data-note">A stored response or returned tool is not proof that the task succeeded. A client acknowledgment does not prove that a file or external action was delivered. Tool events may include multiple events per call.</p></div>;
+}
+
+function EvidencePanel({route,choose}){
+  const view=route.split("/")[1]||"recent",requestId=route.split("/")[2]||"";
+  const [input,setInput]=useState(requestId);
+  useEffect(()=>{setInput(requestId)},[requestId]);
   const [data,setData]=useState(null),[error,setError]=useState(""),[busy,setBusy]=useState(false),[revision,setRevision]=useState(0);
   const [recentDraft,setRecentDraft]=useState({start:"",end:"",conversation_id:""}),[recentFilter,setRecentFilter]=useState({}),[offset,setOffset]=useState(0);
   useEffect(()=>{
@@ -362,23 +437,28 @@ function EvidencePanel(){
     const timer=setTimeout(()=>setRevision(v=>v+1),15000);
     return ()=>clearTimeout(timer);
   },[view,busy,revision]);
-  const inspectRequest=id=>{if(!evidenceUuid(id)){setError("Invalid request identifier; no evidence lookup sent.");return;}setInput(id);setRequestId(id);setView("request");setRevision(v=>v+1);};
+  const inspectRequest=id=>{if(!evidenceUuid(id)){setError("Invalid request identifier; no evidence lookup sent.");return;}setInput(id);choose("evidence/request/"+id);setRevision(v=>v+1);};
   return <section><p className="data-note">Read-only persisted metadata. Source unavailability is not zero activity; results are bounded. No customer content or credentials.</p>
-    <div className="toolbar"><label>Evidence view <select value={view} onChange={e=>{setView(e.target.value);setError("");setBusy(false);setData(null)}}><option value="catalog">Database inventory</option><option value="recent">Recent requests</option><option value="request">Request explorer</option><option value="coverage">Inference coverage and failures</option><option value="tools">Observed tool performance</option><option value="workflows">Workflow and event operations</option><option value="product">Product engagement and retention</option><option value="incidents">Incident candidates</option><option value="hatchet">Hatchet worker and queue health</option><option value="resources">Artifacts, computer, media and voice</option><option value="costs">Cost and budget ledgers</option><option value="capabilities">Capability and canary evidence</option><option value="live">Live activity (15s polling)</option><option value="delivery">Browser delivery receipts</option><option value="alerts">Operational alerts</option><option value="invoices">Invoice reconciliation</option></select></label><button disabled={busy||(view==="request"&&!requestId)} onClick={()=>setRevision(v=>v+1)}>Refresh</button></div>
-    {view==="request"&&<form className="toolbar" onSubmit={e=>{e.preventDefault();const id=input.trim();if(!evidenceUuid(id)){setError("Enter a valid request UUID.");return;}inspectRequest(id)}}><label>Request UUID <input required value={input} onChange={e=>setInput(e.target.value)} maxLength={36}/></label><button disabled={busy}>Inspect</button></form>}
-    {view==="recent"&&<form className="toolbar" onSubmit={e=>{e.preventDefault();if(recentDraft.conversation_id.trim()&&!evidenceUuid(recentDraft.conversation_id.trim())){setError("Enter a valid conversation UUID or leave it blank.");return;}if(recentDraft.start&&recentDraft.end&&recentDraft.start>recentDraft.end){setError("The start date must not follow the end date.");return;}setOffset(0);setRecentFilter(Object.fromEntries(Object.entries(recentDraft).filter(([,v])=>v.trim()).map(([k,v])=>[k,v.trim()])))}}><label>From (UTC)<input type="date" value={recentDraft.start} onChange={e=>setRecentDraft(d=>({...d,start:e.target.value}))}/></label><label>Through (UTC)<input type="date" value={recentDraft.end} onChange={e=>setRecentDraft(d=>({...d,end:e.target.value}))}/></label><label>Conversation UUID<input maxLength={36} value={recentDraft.conversation_id} onChange={e=>setRecentDraft(d=>({...d,conversation_id:e.target.value}))}/></label><button disabled={busy}>Apply filters</button><button type="button" disabled={busy} onClick={()=>{setRecentDraft({start:"",end:"",conversation_id:""});setRecentFilter({});setOffset(0)}}>Clear</button></form>}
+    <div className="admin-inline-actions">{view==="request"&&<button onClick={()=>choose("evidence/recent")}>← Browse recent requests</button>}<button disabled={busy||(view==="request"&&!requestId)} onClick={()=>setRevision(v=>v+1)}>Refresh data</button></div>
+    {view==="request"&&<form className="toolbar" onSubmit={e=>{e.preventDefault();const id=input.trim();if(!evidenceUuid(id)){setError("Enter a valid request UUID.");return;}inspectRequest(id)}}><label>Request ID (UUID) <input required value={input} onChange={e=>setInput(e.target.value)} maxLength={36}/></label><button disabled={busy}>Inspect</button></form>}
+    {view==="recent"&&<form className="toolbar" onSubmit={e=>{e.preventDefault();if(recentDraft.conversation_id.trim()&&!evidenceUuid(recentDraft.conversation_id.trim())){setError("Enter a valid conversation UUID or leave it blank.");return;}if(recentDraft.start&&recentDraft.end&&recentDraft.start>recentDraft.end){setError("The start date must not follow the end date.");return;}setOffset(0);setRecentFilter(Object.fromEntries(Object.entries(recentDraft).filter(([,v])=>v.trim()).map(([k,v])=>[k,v.trim()])))}}><label>From (UTC)<input type="date" value={recentDraft.start} onChange={e=>setRecentDraft(d=>({...d,start:e.target.value}))}/></label><label>Through (UTC)<input type="date" value={recentDraft.end} onChange={e=>setRecentDraft(d=>({...d,end:e.target.value}))}/></label><label>Conversation ID (optional)<input maxLength={36} value={recentDraft.conversation_id} onChange={e=>setRecentDraft(d=>({...d,conversation_id:e.target.value}))}/></label><button disabled={busy}>Apply filters</button><button type="button" disabled={busy} onClick={()=>{setRecentDraft({start:"",end:"",conversation_id:""});setRecentFilter({});setOffset(0)}}>Clear</button></form>}
     {busy&&<p role="status">Loading persisted evidence…</p>}{error&&<p role="alert">{error}</p>}
-    {data&&<><p className="data-note">Observed at {data.observed_at}</p>{data.note&&<p>{data.note}</p>}
-      <div className="toolbar"><button onClick={()=>downloadEvidence(data)}>Export returned evidence (JSONL)</button>{data.pagination&&<><button disabled={busy||offset===0} onClick={()=>setOffset(o=>Math.max(0,o-100))}>Previous page</button><span>Page {Math.floor(offset/100)+1}</span><button disabled={busy||data.pagination.next_offset==null} onClick={()=>setOffset(data.pagination.next_offset)}>Next page</button></>}</div>
-      {Object.entries(data.sources||{}).map(([name,report])=>view==="catalog"?<section key={name}><h2>{name} connection</h2><EvidenceTable title={name+" tables"} report={report.tables}/><EvidenceTable title={name+" columns"} report={report.columns}/></section>:<EvidenceTable key={name} title={name} report={report} onRequestInspect={inspectRequest}/>)}
+    {data&&<><p className="data-note">Observed at {data.observed_at}</p>{view==="request"&&<RequestSummary key={requestId} data={data} requestId={requestId}/>}
+      <div className="toolbar"><button onClick={()=>downloadEvidence(data)}>Download diagnostic data (JSONL)</button>{data.pagination&&<><button disabled={busy||offset===0} onClick={()=>setOffset(o=>Math.max(0,o-100))}>Previous page</button><span>Page {Math.floor(offset/100)+1}</span><button disabled={busy||data.pagination.next_offset==null} onClick={()=>setOffset(data.pagination.next_offset)}>Next page</button></>}</div>
+      {view==="request"?<>
+        {["failure_diagnostic","tool_events","browser_delivery","workflows"].map(name=><EvidenceTable key={name} title={friendlyEvidenceName(name)} report={data.sources?.[name]} onRequestInspect={inspectRequest}/>)}
+        <details className="admin-details"><summary>Detailed execution records and technical diagnostics</summary>{Object.entries(data.sources||{}).filter(([name])=>!["failure_diagnostic","tool_events","browser_delivery","workflows"].includes(name)).map(([name,report])=><EvidenceTable key={name} title={friendlyEvidenceName(name)} report={report} onRequestInspect={inspectRequest}/>)}</details>
+      </>:Object.entries(data.sources||{}).map(([name,report])=>view==="catalog"?<section key={name}><h2>{name} connection</h2><EvidenceTable title={name+" tables"} report={report.tables}/><EvidenceTable title={name+" columns"} report={report.columns}/></section>:<EvidenceTable key={name} title={friendlyEvidenceName(name)} report={report} onRequestInspect={inspectRequest}/>)}
+      {data.note&&<details className="admin-details"><summary>What this data can and cannot tell you</summary><p>{data.note}</p></details>}
       {view==="request"&&<>{data.inference?<><p>Recorded inference calls: {data.inference.recorded_calls??"Unknown"}{data.inference.truncated?" · truncated":""}</p><OpsTable title="Correlated inference observations" rows={data.inference.observations} columns={OBS_COLUMNS}/></>:<p>Inference correlation unavailable or withheld.</p>}</>}
     </>}
   </section>
 }
 function AdminPage() {
-  const sections=[["overview","Overview"],["activity","Product & harness"],["evidence","Operational evidence"],["usage","Model usage"],["observations","Inference calls"],["configuration","Configuration"],["railway","Infrastructure"],["resources","Resources"],["traffic_history","Traffic history"],["traffic","Recent traffic"],["github","Engineering"],["repository","Repository"],["langfuse","Traces"]];
-  const [tab,setTab]=useState(()=>sections.some(([key])=>key===location.hash.slice(1))?location.hash.slice(1):"overview");
-  const choose=key=>{setTab(key);history.replaceState(null,"","#"+key);};
+  const [route,setRoute]=useState(adminRoute);
+  const tab=route.split("/")[0],page=adminPage(route);
+  useEffect(()=>{const sync=()=>setRoute(adminRoute());window.addEventListener("hashchange",sync);return()=>window.removeEventListener("hashchange",sync)},[]);
+  const choose=key=>{setRoute(key);if(location.hash!=="#"+key)location.hash=key;};
   const [days, setDays] = useState(30);
   const [filter, setFilter] = useState("");
   const [applied, setApplied] = useState("");
@@ -414,12 +494,12 @@ function AdminPage() {
     <main className="admin-layout">
       <header className="admin-header">
         <div><a href="/" className="brand"><img src="/brand-icon.png" alt="" width="28" height="28"/> DragonZpyder</a>
-          <div className="eyebrow">Private operations</div><h1>Operations control center</h1>
-          <p>Production inventory, traffic samples, engineering activity and AI observability.</p></div>
+          <div className="eyebrow">Private administration</div><h1>Control center</h1>
+          <p>Find requests, understand failures, manage the AI and check spending.</p></div>
         <a href="/account" className="account-link">Account ↗</a>
       </header>
-      <div className="ops-shell"><nav className="ops-tabs" aria-label="Operations sections">{sections.map(([key,label])=><button key={key} aria-pressed={tab===key} onClick={()=>choose(key)}>{label}</button>)}</nav><div className="ops-content"><h2 className="ops-page-title">{sections.find(([key])=>key===tab)?.[1]}</h2>
-      {tab==="evidence" ? <EvidencePanel/> : tab==="observations" ? <ObservationPanel/> : tab!=="usage" ? <Operations key={tab} source={tab}/> : <>
+      <div className="ops-shell"><AdminNavigation route={route} choose={choose}/><div className="ops-content"><div className="admin-page-heading"><h2 className="ops-page-title">{page[1]}</h2><p>{page[2]}</p></div>
+      {tab==="overview" ? <AdminHome choose={choose}/> : tab==="evidence" ? <EvidencePanel route={route} choose={choose}/> : tab==="observations" ? <ObservationPanel/> : tab!=="usage" ? <Operations key={tab} source={tab}/> : <>
       <form className="toolbar" onSubmit={e => {
         e.preventDefault();
         if (!filter || /^[a-z0-9_-]{2,60}$/.test(filter)) setApplied(filter);
