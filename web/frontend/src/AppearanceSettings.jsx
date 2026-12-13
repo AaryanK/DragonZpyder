@@ -45,6 +45,8 @@ export function AppearanceEditor({ownerId,account,embedded=false}){
  <TypographyPicker font={draft.font} onChange={font=>setDraft(p=>({...p,font}))}/>
  {slider("Font size","fontScale",85,125)}
  {select("Navigation","navPosition",[["auto","Automatic"],["left","Left"],["top","Top"],["bottom","Bottom"]])}
+ {select("Default workspace","workspacePreset",[["auto","Adapt to task"],["chat","Chat only"],["research","Research"],["documents","Documents and files"],["development","Files and execution"],["apps","Connected apps"]])}
+ <small>Account default on Web. Explicit chat and project layouts take precedence. App availability is checked when opening the view.</small>
  {select("Density","density",[["comfortable","Comfortable"],["compact","Compact"],["spacious","Spacious"]])}
  {slider("Sidebar width","sidebarWidth",210,340)}{slider("Corners","cornerRadius",12,32)}{slider("Glass blur","glassBlur",0,32)}{slider("Message width","messageWidth",600,1100)}
  <label className="dz-preference-checkbox"><input type="checkbox" checked={draft.navLabels} onChange={e=>setDraft(p=>({...p,navLabels:e.target.checked}))}/> Show navigation labels</label>

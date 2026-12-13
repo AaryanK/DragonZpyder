@@ -3360,3 +3360,12 @@ Source-grounded discovery only, not native interactive GenUI or signed APK accep
 - `web/frontend/src/McpAppHost.jsx`: allow the bounded resource initialization message only from the parent; retain smaller app message limit.
 - `web/frontend/tests/native-routing.spec.js`: qualify real official SDK fixture within the resource-specific size bound.
 - `web/frontend/tests/ui.spec.js`: update rollback fixture to assert unavailable capabilities are not advertised.
+
+## 2026-12-13 — Account workspace presets and named layout previews
+- `api/agent_platform/product_appearance.py`: additive registered workspacePreset enum in existing owner revision-checked appearance preference, no new store.
+- `web/frontend/src/ProductAppearance.jsx`: validate workspace preset and avoid returning previous session's account preference receipt.
+- `web/frontend/src/AppearanceSettings.jsx`: account workspace default control with explicit save and precedence explanation.
+- `web/frontend/src/workspace-layout.js`: trusted research, documents, development, apps named layout definitions.
+- `web/frontend/src/WorkspaceDesk.jsx`: precedence chat override > project layout > account default; automatic mode only when account chose auto; reversible preset previews.
+- `web/frontend/src/PersonalTemplate.jsx`: bind account receipt and prevent conflicting local automatic switch when a fixed preset is chosen.
+- `api/tests/test_product_appearance.py`: owner isolation, revision conflict and invalid preset tests.

@@ -5,13 +5,13 @@ import {subscribeTranscript,getTranscriptSnapshot,getInitialTranscriptSnapshot} 
 import {extractGenerativeUI} from "./GenerativeUI.jsx";
 import {McpWorkspaceApps} from "./McpAppHost.jsx";
 import {NativeFileLibrary} from "./NativeFileLibrary.jsx";
-import {DEFAULT_DESK,DESK_COMPONENTS,DESK_IDS,validDeskLayout,deskSnapshot,editDesk,moveDesk,verifyRecordedLinks} from "./workspace-layout.js";
+import {DEFAULT_DESK,DESK_PRESETS,DESK_COMPONENTS,DESK_IDS,validDeskLayout,deskSnapshot,editDesk,moveDesk,verifyRecordedLinks} from "./workspace-layout.js";
 
 const route="/dz/v2/personal/projects";
 const uuid=v=>typeof v==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
 const names=Object.fromEntries(DESK_IDS.map(id=>[id,DESK_COMPONENTS[id].title]));
 const projectPath=id=>route+"/"+encodeURIComponent(id)+"/layout";
-export function useWorkspaceDesk(state,enabled){
+export function useWorkspaceDesk(state,enabled,accountPreset="auto"){
  const session=enabled&&state.firstParty&&!state.archiveSelected&&uuid(state.conversationId)?state.session:null;
  const cid=session?state.conversationId:null;
  const [loaded,setLoaded]=React.useState(null),[draft,setDraft]=React.useState(null),[local,setLocal]=React.useState(null),[error,setError]=React.useState(null),[busy,setBusy]=React.useState(false),[reload,setReload]=React.useState(0);
@@ -23,9 +23,11 @@ export function useWorkspaceDesk(state,enabled){
  const receipt=scoped(loaded)?loaded:null,preview=scoped(draft)?draft:null;
  const chatEntry=local?.session===session?local.chats.get(cid):undefined;
  const chatLayout=chatEntry?.layout;
- const saved=chatLayout!==undefined?chatLayout:receipt?.snapshot?.layout??null;
+ const personal=Object.hasOwn(DESK_PRESETS,accountPreset)?DESK_PRESETS[accountPreset]:null;
+ const projectLayout=receipt?.snapshot?.layout??null;
+ const saved=chatLayout!==undefined?chatLayout:projectLayout??personal;
  const layout=preview?.layout??saved;
- const autoAllowed=!(autoChoice?.session===session&&autoChoice.disabled.has(cid));
+ const autoAllowed=accountPreset==="auto"&&!(autoChoice?.session===session&&autoChoice.disabled.has(cid));
  const current=()=>Boolean(session&&workspaceState.session===session&&workspaceState.conversationId===cid&&!workspaceState.archiveSelected);
  React.useEffect(()=>{
    const c=new AbortController(),ctx={session,cid,c,writing:false};active.current=ctx;
@@ -62,7 +64,7 @@ export function useWorkspaceDesk(state,enabled){
    setDraft({session,cid,layout:proposals[0].layout,base:receipt.snapshot?.revision??null,projectId:receipt.project?.id??null,automatic:true});
  },[session,cid,receipt,transcript,autoAllowed,saved,busy,preview]);
  function toggleAutomatic(){
-   if(!current())return;
+   if(!current()||accountPreset!=="auto")return;
    setAutoChoice(old=>{const disabled=new Set(old?.session===session?old.disabled:[]);if(disabled.has(cid))disabled.delete(cid);else disabled.add(cid);return {session,disabled};});
    if(autoAllowed&&preview?.automatic)setDraft(null);
  }
@@ -112,7 +114,7 @@ export function useWorkspaceDesk(state,enabled){
      }
    }finally{ctx.writing=false;if(active.current===ctx)setBusy(false);}
  }
- return {session,cid,layout,preview,receipt,autoAllowed,toggleAutomatic,chatOverride:chatLayout!==undefined,busy,conflict,error:scoped(error)?error.message:"",propose,edit,cancel,keep,resetChat,rebase,refresh:()=>setReload(n=>n+1),save:()=>{if(preview&&!conflict)void write(preview.layout,preview.base);},undo:()=>{if(!preview&&receipt?.snapshot?.revision>0)void write(receipt.snapshot.previous_layout,receipt.snapshot.revision);}};
+ return {session,cid,layout,preview,receipt,autoAllowed,accountPreset,personalDefault:Boolean(!preview&&chatLayout===undefined&&!projectLayout&&personal),toggleAutomatic,chatOverride:chatLayout!==undefined,busy,conflict,error:scoped(error)?error.message:"",propose,edit,cancel,keep,resetChat,rebase,refresh:()=>setReload(n=>n+1),save:()=>{if(preview&&!conflict)void write(preview.layout,preview.base);},undo:()=>{if(!preview&&receipt?.snapshot?.revision>0)void write(receipt.snapshot.previous_layout,receipt.snapshot.revision);}};
 }
 
 function useDeskData(desk,visible){
@@ -191,10 +193,11 @@ export function WorkspaceDesk({desk,enabled,children,activity,renderFiles}){
  const ordered=[...layout.panels.map(p=>p.id),...DESK_IDS.filter(id=>!layout.panels.some(p=>p.id===id))];
  return <div className={"dz-desk"+(visible?" dz-desk-active":"")} style={visible?{"--desk-columns":layout.panels.map(p=>"minmax(0,"+p.size+"fr)").join(" ")}:undefined}>
  {visible&&<section className="dz-desk-controls" aria-label="Workspace layout controls">
- <div className="dz-desk-toolbar"><strong>{desk.preview?.automatic?"Automatic task layout · not saved":desk.preview?"Layout preview · not saved":desk.chatOverride?"This chat layout":"Project layout"}</strong><span>{desk.receipt?.project?"Project: "+desk.receipt.project.name:"This chat is not assigned to a verified project."}</span>
+ <div className="dz-desk-toolbar"><strong>{desk.preview?.automatic?"Automatic task layout · not saved":desk.preview?"Layout preview · not saved":desk.chatOverride?"This chat layout":desk.personalDefault?"Account default layout":"Project layout"}</strong><span>{desk.receipt?.project?"Project: "+desk.receipt.project.name:"This chat is not assigned to a verified project."}</span>
  {desk.preview?<><button disabled={desk.busy} onClick={desk.keep}>Keep for this chat</button><button disabled={desk.busy||desk.conflict||!desk.receipt?.project||desk.preview.base===null} onClick={desk.save}>Save to this project</button><button disabled={desk.busy} onClick={desk.cancel}>Cancel</button></>:<>{desk.chatOverride&&<button disabled={desk.busy} onClick={desk.resetChat}>Undo chat layout</button>}{desk.receipt?.snapshot?.revision>0&&<button disabled={desk.busy} onClick={desk.undo}>Undo project layout</button>}</>}
  {desk.conflict&&<button disabled={desk.busy} onClick={desk.rebase}>Use latest revision for this draft</button>}
- <button disabled={desk.busy} onClick={desk.refresh}>Refresh project</button><button type="button" aria-pressed={!desk.autoAllowed} onClick={desk.toggleAutomatic}>{desk.autoAllowed?"Disable automatic layouts":"Enable automatic layouts"}</button></div>
+ <button disabled={desk.busy} onClick={desk.refresh}>Refresh project</button><button type="button" disabled={desk.accountPreset!=="auto"} aria-pressed={!desk.autoAllowed} onClick={desk.toggleAutomatic}>{desk.autoAllowed?"Disable automatic layouts":"Enable automatic layouts"}</button></div>
+ <label>Preview a workspace <select aria-label="Preview a workspace preset" value="" disabled={desk.busy} onChange={e=>{if(Object.hasOwn(DESK_PRESETS,e.target.value))desk.propose(DESK_PRESETS[e.target.value]);}}><option value="">Choose a layout</option><option value="research">Research</option><option value="documents">Documents and files</option><option value="development">Files and execution</option><option value="apps">Connected apps</option></select></label>
  {desk.error&&<p role="alert">{desk.error}</p>}
  <div className="dz-desk-arrange">{layout.panels.map((p,i)=><div key={p.id} onDragOver={e=>{if(dragging.current&&!desk.busy)e.preventDefault();}} onDrop={e=>{e.preventDefault();if(dragging.current&&!desk.busy)desk.edit(dragging.current,"drag",p.id);dragging.current=null;}}><strong draggable={!desk.busy} title="Drag to rearrange" onDragStart={e=>{dragging.current=p.id;e.dataTransfer.effectAllowed="move";e.dataTransfer.setData("text/plain",p.id);}} onDragEnd={()=>{dragging.current=null;}}>{names[p.id]}</strong><button aria-label={"Move "+names[p.id]+" earlier"} disabled={desk.busy||i===0} onClick={()=>desk.edit(p.id,"move",-1)}>←</button><button aria-label={"Move "+names[p.id]+" later"} disabled={desk.busy||i===layout.panels.length-1} onClick={()=>desk.edit(p.id,"move",1)}>→</button><button aria-label={"Resize "+names[p.id]+" smaller"} disabled={desk.busy||p.size===1} onClick={()=>desk.edit(p.id,"resize",-1)}>−</button><button aria-label={"Resize "+names[p.id]+" larger"} disabled={desk.busy||p.size===4} onClick={()=>desk.edit(p.id,"resize",1)}>+</button></div>)}</div>
  </section>}

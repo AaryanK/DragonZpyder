@@ -161,3 +161,19 @@ def test_desk_layout_validation_revision_and_owner_scope():
             await _read_desk(db,"c",p)
         assert exc.value.status_code==404
     asyncio.run(run())
+
+
+def test_workspace_preset_is_a_revision_checked_account_preference():
+    async def run():
+        db=DB()
+        initial=await get_appearance(db,owner="first")
+        assert initial["preferences"]["workspacePreset"]=="auto"
+        changed=await update_appearance(db,owner="first",payload=AppearanceInput(expected_revision=0,patch=AppearancePatch(workspacePreset="research")))
+        assert changed["preferences"]["workspacePreset"]=="research"
+        assert changed["revision"]==1
+        assert (await get_appearance(db,owner="second"))["preferences"]["workspacePreset"]=="auto"
+        with pytest.raises(HTTPException):
+            await update_appearance(db,owner="first",payload=AppearanceInput(expected_revision=0,patch=AppearancePatch(workspacePreset="chat")))
+        with pytest.raises(ValidationError):
+            AppearancePatch(workspacePreset="custom-js")
+    asyncio.run(run())

@@ -9,6 +9,12 @@ export const DESK_COMPONENTS=Object.freeze({
 });
 export const DESK_IDS=Object.freeze(Object.keys(DESK_COMPONENTS));
 export const DEFAULT_DESK=Object.freeze({panels:Object.freeze([{id:"chat",size:2},{id:"work",size:3},{id:"sources",size:1}].map(Object.freeze))});
+export const DESK_PRESETS=Object.freeze({
+ research:DEFAULT_DESK,
+ documents:Object.freeze({panels:Object.freeze([{id:"chat",size:2},{id:"files",size:3},{id:"work",size:2}].map(Object.freeze))}),
+ development:Object.freeze({panels:Object.freeze([{id:"chat",size:2},{id:"files",size:3},{id:"activity",size:2}].map(Object.freeze))}),
+ apps:Object.freeze({panels:Object.freeze([{id:"chat",size:2},{id:"apps",size:3},{id:"activity",size:1}].map(Object.freeze))})
+});
 const exact=(v,keys)=>v!==null&&typeof v==="object"&&!Array.isArray(v)&&Object.keys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k));
 export function validDeskLayout(v){
  return exact(v,["panels"])&&Array.isArray(v.panels)&&v.panels.length>=2&&v.panels.length<=DESK_IDS.length&&v.panels.every(p=>exact(p,["id","size"])&&DESK_IDS.includes(p.id)&&Number.isInteger(p.size)&&p.size>=1&&p.size<=4)&&new Set(v.panels.map(p=>p.id)).size===v.panels.length&&v.panels.some(p=>p.id==="chat");
