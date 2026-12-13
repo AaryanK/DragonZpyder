@@ -117,3 +117,15 @@ def test_component_contracts_extend_existing_surface_discovery_without_authority
         assert "focus" in by_id["workspace_application"]["interactions"]
         assert all(x["authority"] == "existing_host_and_provider_checks" and x["durable_execution"] == "discover_separately" for x in contracts)
         assert "cad" not in by_id and "terminal" not in by_id
+
+def test_widget_catalog_covers_all_generations_and_preserves_action_semantics():
+    from agent_platform.surfaces.web import WIDGET_CONTRACTS
+    by_id={x["id"]:x for x in WIDGET_CONTRACTS}
+    assert len(by_id)==len(WIDGET_CONTRACTS)
+    assert by_id["calculator"]["placement"]=="inline_panel"
+    assert by_id["metrics"]["versions"]==list(range(1,8))
+    assert by_id["workspace_application"]["state"]=="conversation_revision"
+    assert by_id["reply_form"]["placement"]=="inline_only"
+    assert by_id["action_review"]["source"]=="backend_action"
+    assert by_id["app_result"]["source"]=="recorded_mcp_result"
+    assert all(set(x)=={"id","versions","placement","state","source","interactions"} for x in WIDGET_CONTRACTS)

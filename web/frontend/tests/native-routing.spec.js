@@ -3118,6 +3118,7 @@ test("switch recorded applications and reopen original shared state by saved obj
 test("legacy GenUI calculator opens in the adaptive workspace with one shared live value",async({page})=>{
  const cid="00000000-0000-4000-8000-000000000811",other="00000000-0000-4000-8000-000000000812",rid="00000000-0000-4000-8000-000000000813";
  const proposal={version:2,type:"calculator",title:"Legacy budget",operation:"product",inputs:[{label:"Units",initial:2},{label:"Price",initial:10}],resultLabel:"Total"};
+ const rid2="00000000-0000-4000-8000-000000000814",second={version:1,type:"checklist",title:"Review tasks",items:[{label:"Inspect inputs"},{label:"Check result"}]};
  const fence=d=>["\x60\x60\x60dz-ui",JSON.stringify(d),"\x60\x60\x60"].join("\n");
  await page.context().addCookies([{name:"__Host-dz_csrf",value:"test",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
  let writes=0,chatWrites=0;
@@ -3139,7 +3140,7 @@ test("legacy GenUI calculator opens in the adaptive workspace with one shared li
    return r.fulfill({json:snapshot});
  });
  await page.route("**/dz/v2/personal/conversations/"+other+"/layout",r=>r.fulfill({json:{revision:0,layout:null,previous_layout:null}}));
- await page.route("**/dz/v2/personal/conversations/"+cid+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",widget_request_id:rid,content:fence(proposal)}]}}));
+ await page.route("**/dz/v2/personal/conversations/"+cid+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",widget_request_id:rid,content:fence(proposal)},{role:"assistant",widget_request_id:rid2,content:fence(second)}]}}));
  await page.route("**/dz/v2/personal/conversations/"+other+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",content:"Unrelated chat."}]}}));
  await page.route("**/dz/v2/personal/workflows",r=>r.fulfill({json:{workflows:[]}}));
  await page.route("**/dz/v2/personal/goals",r=>r.fulfill({json:{goals:[]}}));
@@ -3153,7 +3154,18 @@ test("legacy GenUI calculator opens in the adaptive workspace with one shared li
  await pane.getByRole("spinbutton",{name:"Price"}).fill("20");
  await expect(inline.getByRole("spinbutton",{name:"Price"})).toHaveValue("20");
  await expect(pane.locator("output")).toHaveText("100");
- expect(chatWrites).toBe(0);expect(writes).toBe(0);
+ await page.getByText("Customize layout",{exact:true}).click();
+ await page.getByRole("combobox",{name:"Add recorded application"}).selectOption(rid2+":0");
+ const tasks=page.locator(".dz-application-pane").filter({has:page.getByRole("checkbox",{name:"Inspect inputs"})});
+ await expect(tasks.getByRole("checkbox",{name:"Inspect inputs"})).toBeVisible();
+ await tasks.getByRole("checkbox",{name:"Inspect inputs"}).check();
+ await expect(page.locator(".message-content").getByRole("checkbox",{name:"Inspect inputs"})).toBeChecked();
+ await expect(pane.locator("output")).toHaveText("100");
+ await page.getByRole("button",{name:"Keep for this chat",exact:true}).click();
+ await expect.poll(()=>snapshot.layout?.bindings?.length).toBe(2);
+ await page.reload();
+ await expect(page.locator(".dz-application-pane").filter({has:page.getByRole("checkbox",{name:"Inspect inputs"})})).toBeVisible();
+ expect(chatWrites).toBe(1);expect(writes).toBe(0);
 });
 
 test("semantic matrix and analysis share edits, sorting, undo and initial save",async({page})=>{

@@ -1016,6 +1016,7 @@ Existing paths: `web/main.py`, `web/frontend/src/runtime.jsx`, `web/frontend/src
 - [`api/agent_platform/surfaces/android.py`](../../api/agent_platform/surfaces/android.py) — Native Android text presentation contract and lazy Surface discovery tool.
 
 - [`web/frontend/src/workspace-layout.js`](../../web/frontend/src/workspace-layout.js) — Bounded layout and source verification helpers.
+- [`web/frontend/src/component-contracts.js`](../../web/frontend/src/component-contracts.js) — Versioned catalog for existing GenUI types and safe placement policy; checked against server surface and renderers.
 - [`web/frontend/src/spatial-mesh.js`](../../web/frontend/src/spatial-mesh.js) — Bounded binary STL inspection and deterministic display-camera actions.
 - [`web/frontend/src/SpatialArtifactPreview.jsx`](../../web/frontend/src/SpatialArtifactPreview.jsx) — Local Three.js mesh preview, metadata fallback and accessible display controls.
 - [`web/frontend/src/WorkspaceDesk.jsx`](../../web/frontend/src/WorkspaceDesk.jsx) — Research desk presentation controller and trusted panels.

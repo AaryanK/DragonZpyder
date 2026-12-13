@@ -1,5 +1,510 @@
 """Web presentation schema and model guidance; no execution authority."""
+import json
 from .registry import SurfaceDefinition
+
+# Metadata for the existing GenUI renderer, mirrored in the Web build context.
+WIDGET_CONTRACTS = json.loads(r'''[
+  {
+    "id": "metrics",
+    "versions": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7
+    ],
+    "placement": "inline_panel",
+    "state": "none",
+    "source": "generated",
+    "interactions": [
+      "inspect"
+    ]
+  },
+  {
+    "id": "bar",
+    "versions": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7
+    ],
+    "placement": "inline_panel",
+    "state": "none",
+    "source": "generated",
+    "interactions": [
+      "inspect"
+    ]
+  },
+  {
+    "id": "checklist",
+    "versions": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7
+    ],
+    "placement": "inline_panel",
+    "state": "session_explicit",
+    "source": "generated",
+    "interactions": [
+      "edit",
+      "remember"
+    ]
+  },
+  {
+    "id": "table",
+    "versions": [
+      2,
+      3,
+      4,
+      5,
+      6,
+      7
+    ],
+    "placement": "inline_panel",
+    "state": "none",
+    "source": "generated",
+    "interactions": [
+      "inspect"
+    ]
+  },
+  {
+    "id": "line",
+    "versions": [
+      2,
+      3,
+      4,
+      5,
+      6,
+      7
+    ],
+    "placement": "inline_panel",
+    "state": "none",
+    "source": "generated",
+    "interactions": [
+      "inspect"
+    ]
+  },
+  {
+    "id": "donut",
+    "versions": [
+      2,
+      3,
+      4,
+      5,
+      6,
+      7
+    ],
+    "placement": "inline_panel",
+    "state": "none",
+    "source": "generated",
+    "interactions": [
+      "inspect"
+    ]
+  },
+  {
+    "id": "timeline",
+    "versions": [
+      2,
+      3,
+      4,
+      5,
+      6,
+      7
+    ],
+    "placement": "inline_panel",
+    "state": "none",
+    "source": "generated",
+    "interactions": [
+      "inspect"
+    ]
+  },
+  {
+    "id": "cards",
+    "versions": [
+      2,
+      3,
+      4,
+      5,
+      6,
+      7
+    ],
+    "placement": "inline_panel",
+    "state": "none",
+    "source": "generated",
+    "interactions": [
+      "inspect"
+    ]
+  },
+  {
+    "id": "accordion",
+    "versions": [
+      2,
+      3,
+      4,
+      5,
+      6,
+      7
+    ],
+    "placement": "inline_panel",
+    "state": "none",
+    "source": "generated",
+    "interactions": [
+      "inspect"
+    ]
+  },
+  {
+    "id": "form",
+    "versions": [
+      2,
+      3,
+      4,
+      5,
+      6,
+      7
+    ],
+    "placement": "inline_panel",
+    "state": "session_explicit",
+    "source": "generated",
+    "interactions": [
+      "edit",
+      "reset",
+      "remember"
+    ]
+  },
+  {
+    "id": "calculator",
+    "versions": [
+      2,
+      3,
+      4,
+      5,
+      6,
+      7
+    ],
+    "placement": "inline_panel",
+    "state": "session_explicit",
+    "source": "generated",
+    "interactions": [
+      "edit",
+      "reset",
+      "remember"
+    ]
+  },
+  {
+    "id": "layout",
+    "versions": [
+      2,
+      3,
+      4,
+      5,
+      6,
+      7
+    ],
+    "placement": "inline_panel",
+    "state": "children",
+    "source": "generated",
+    "interactions": [
+      "inspect"
+    ]
+  },
+  {
+    "id": "reply_form",
+    "versions": [
+      3
+    ],
+    "placement": "inline_only",
+    "state": "user_reviewed_draft",
+    "source": "generated",
+    "interactions": [
+      "edit",
+      "stage_reply"
+    ]
+  },
+  {
+    "id": "reply_choices",
+    "versions": [
+      3
+    ],
+    "placement": "inline_only",
+    "state": "user_reviewed_draft",
+    "source": "generated",
+    "interactions": [
+      "edit",
+      "stage_reply"
+    ]
+  },
+  {
+    "id": "reply_checklist",
+    "versions": [
+      3
+    ],
+    "placement": "inline_only",
+    "state": "user_reviewed_draft",
+    "source": "generated",
+    "interactions": [
+      "edit",
+      "stage_reply"
+    ]
+  },
+  {
+    "id": "live_records",
+    "versions": [
+      4
+    ],
+    "placement": "inline_panel",
+    "state": "view_local",
+    "source": "authenticated_source",
+    "interactions": [
+      "load",
+      "refresh"
+    ]
+  },
+  {
+    "id": "action_review",
+    "versions": [
+      5
+    ],
+    "placement": "inline_only",
+    "state": "host_review",
+    "source": "backend_action",
+    "interactions": [
+      "review"
+    ]
+  },
+  {
+    "id": "execution_records",
+    "versions": [
+      6
+    ],
+    "placement": "inline_panel",
+    "state": "none",
+    "source": "recorded_execution",
+    "interactions": [
+      "inspect"
+    ]
+  },
+  {
+    "id": "tabs",
+    "versions": [
+      7
+    ],
+    "placement": "inline_panel",
+    "state": "children",
+    "source": "generated",
+    "interactions": [
+      "select_tab"
+    ]
+  },
+  {
+    "id": "data_grid",
+    "versions": [
+      7
+    ],
+    "placement": "inline_panel",
+    "state": "view_local",
+    "source": "generated",
+    "interactions": [
+      "filter",
+      "sort"
+    ]
+  },
+  {
+    "id": "multi_line",
+    "versions": [
+      7
+    ],
+    "placement": "inline_panel",
+    "state": "none",
+    "source": "generated",
+    "interactions": [
+      "inspect"
+    ]
+  },
+  {
+    "id": "text",
+    "versions": [
+      7
+    ],
+    "placement": "inline_panel",
+    "state": "none",
+    "source": "generated",
+    "interactions": [
+      "inspect"
+    ]
+  },
+  {
+    "id": "scatter",
+    "versions": [
+      7
+    ],
+    "placement": "inline_panel",
+    "state": "none",
+    "source": "generated",
+    "interactions": [
+      "inspect"
+    ]
+  },
+  {
+    "id": "progress",
+    "versions": [
+      7
+    ],
+    "placement": "inline_panel",
+    "state": "none",
+    "source": "generated",
+    "interactions": [
+      "inspect"
+    ]
+  },
+  {
+    "id": "artifact_preview",
+    "versions": [
+      7
+    ],
+    "placement": "inline_panel",
+    "state": "artifact_revision",
+    "source": "recorded_artifact",
+    "interactions": [
+      "inspect",
+      "open_supported_editor"
+    ]
+  },
+  {
+    "id": "app_result",
+    "versions": [
+      7
+    ],
+    "placement": "inline_panel",
+    "state": "provider_owned",
+    "source": "recorded_mcp_result",
+    "interactions": [
+      "inspect",
+      "open_reviewed_view"
+    ]
+  },
+  {
+    "id": "workspace_sheet",
+    "versions": [
+      7
+    ],
+    "placement": "inline_panel",
+    "state": "conversation_revision",
+    "source": "recorded_dataset",
+    "interactions": [
+      "edit",
+      "save",
+      "reload"
+    ]
+  },
+  {
+    "id": "workspace_object",
+    "versions": [
+      7
+    ],
+    "placement": "inline_panel",
+    "state": "conversation_revision",
+    "source": "saved_object",
+    "interactions": [
+      "edit",
+      "save",
+      "reload"
+    ]
+  },
+  {
+    "id": "appearance_editor",
+    "versions": [
+      7
+    ],
+    "placement": "inline_only",
+    "state": "account_revision",
+    "source": "authenticated_account",
+    "interactions": [
+      "edit",
+      "save"
+    ]
+  },
+  {
+    "id": "workspace_layout",
+    "versions": [
+      7
+    ],
+    "placement": "composition",
+    "state": "conversation_or_project_revision",
+    "source": "recorded_layout",
+    "interactions": [
+      "preview",
+      "arrange",
+      "save"
+    ]
+  },
+  {
+    "id": "workspace_layout_auto",
+    "versions": [
+      7
+    ],
+    "placement": "composition",
+    "state": "conversation_or_project_revision",
+    "source": "recorded_layout",
+    "interactions": [
+      "preview",
+      "arrange",
+      "save"
+    ]
+  },
+  {
+    "id": "workspace_layout_rearrange",
+    "versions": [
+      7
+    ],
+    "placement": "composition",
+    "state": "conversation_or_project_revision",
+    "source": "recorded_layout",
+    "interactions": [
+      "preview",
+      "arrange",
+      "save"
+    ]
+  },
+  {
+    "id": "workspace_application",
+    "versions": [
+      7
+    ],
+    "placement": "composition",
+    "state": "conversation_revision",
+    "source": "recorded_application",
+    "interactions": [
+      "preview",
+      "arrange",
+      "edit",
+      "save"
+    ]
+  },
+  {
+    "id": "workspace_application_auto",
+    "versions": [
+      7
+    ],
+    "placement": "composition",
+    "state": "conversation_revision",
+    "source": "recorded_application",
+    "interactions": [
+      "preview",
+      "arrange",
+      "edit",
+      "save"
+    ]
+  }
+]''')
 
 WEB_UI_GUIDE = (
     "\nOPTIONAL GENERATIVE UI: choose the smallest helpful component by semantic intent, "
@@ -134,7 +639,7 @@ WEB_UI_GUIDE = (
     "The existing artifact_preview widget and file library can inspect authorized binary STL meshes, within 50,000 triangles. Local rotation, pan, zoom, reset and mesh bounds do not imply exact CAD geometry, units, assemblies or parametric editing. Client WebGL availability is not guaranteed. Do not claim ASCII STL, 3DXML, STEP or other spatial format rendering is supported by this preview. "
     "To change the layout of an existing saved response-bound application without duplicating its state, read workspace_layout_get and emit {version:7,type:workspace_layout_rearrange,title,layout}. Preserve layout.application (the exact recorded request_id and widget_index) or layout.bindings (individual exact recorded component sources) and their original source identities; change panel sizes/order/tree. Mixed-source workspace layout bindings are [{id,request_id,widget_index,component_id}], maximum eight distinct sources. Never invent source references. User controls can add or remove previously recorded application components. The client resolves the original recorded application and validates the full layout before offering a reversible preview. Never invent an application identity. "
     "Saved conversation layout discovery and explicitly confirmed scheduled layout mutations use workspace_layout_get and workspace_layout_update when available. Persisted layout is not evidence of actual device rendering. The web client checks for saved revisions while visible and defers background application changes during unsaved dataset edits or manual layout preview. "
-    "Existing GenUI widgets remain first-class components of the adaptive workspace. Supported standalone widgets can be explicitly opened in the workspace from the transcript, preserving their recorded response identity, renderer and applicable shared local values. They can also be composed as reviewed nested widgets in workspace_application. Reply widgets and top-level account/action review retain their dedicated controls; no new action authority is implied. "
+    "The widget_contracts catalog describes every supported GenUI type, schema versions, placement, state and source. It is presentation metadata, not tool authority. Use only its supported version/type pairs. Existing GenUI widgets remain first-class components of the adaptive workspace. Supported standalone widgets can be explicitly opened in the workspace from the transcript, preserving their recorded response identity, renderer and applicable shared local values. They can also be composed as reviewed nested widgets in workspace_application. Reply widgets and top-level account/action review retain their dedicated controls; no new action authority is implied. "
     "Widget interactions are local and are not conversation replies, except for the explicit native appearance and project layout saves just described. When a task needs a real "
     "action, use the authorized tools and approval workflow instead. Do not present a generated "
     "visual as independent verification. Avoid widgets for code-only, writing, translations "
@@ -181,6 +686,7 @@ def build_web_surface_tools() -> tuple:
         apps_enabled=app_views_enabled()
         return {"surface": "web", "schema_version": 7, "guidance": WEB_UI_GUIDE,
                 "component_contract_version": 1,
+                "widget_contracts": WIDGET_CONTRACTS,
                 "component_contracts": web_component_contracts(apps_enabled=apps_enabled),
                 "workspace": {
                     "layout_types": ["workspace_layout", "workspace_layout_auto", "workspace_layout_rearrange", "workspace_application", "workspace_application_auto"],

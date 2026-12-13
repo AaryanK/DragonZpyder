@@ -1,4 +1,6 @@
 import {evaluateWorkbook} from "../src/workbook-calc.js";
+import {WIDGET_CONTRACTS,widgetContract,canDockWidget} from "../src/component-contracts.js";
+import {readFileSync,existsSync} from "node:fs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {inspectBinarySTL,spatialViewAction} from "../src/spatial-mesh.js";
@@ -169,4 +171,24 @@ test("mixed-source composition keeps original state identities across docking an
  const removed=removeRecordedPanel(docked,both.bindings[1].id);
  assert.deepEqual(layoutBindings(removed),[both.bindings[0]]);
  assert.equal(validDeskLayout({...both,bindings:[both.bindings[0]]}),false);
+});
+
+test("every existing renderer has a versioned placement contract; legacy replies retain dedicated semantics",()=>{
+ const types=WIDGET_CONTRACTS.map(x=>x.id);
+ assert.equal(new Set(types).size,types.length);
+ assert.ok(canDockWidget({type:"calculator",version:2}));
+ assert.equal(canDockWidget({type:"calculator",version:1}),false);
+ assert.equal(canDockWidget({type:"layout",version:3,children:[{type:"reply_form",version:3}]}),false);
+ assert.ok(canDockWidget({type:"layout",version:2,children:[{type:"metrics",version:1}]}));
+ assert.equal(widgetContract("unknown"),null);
+ const source=readFileSync(new URL("../src/GenerativeUI.jsx",import.meta.url),"utf8");
+ const renderers=source.slice(source.indexOf("const renderers="),source.indexOf("export function GenerativeUI("));
+ const actual=[...renderers.matchAll(/(?:\{|,)([a-z_]+):(?:d=>|\(d[,)]|\(d,)/g)].map(m=>m[1]).sort();
+ assert.deepEqual(actual,types.slice().sort());
+ const server=new URL("../../../api/agent_platform/surfaces/web.py",import.meta.url);
+ if(process.env.DZ_WEB_BUILD_CONTEXT!=="web-only"){
+  assert.ok(existsSync(server),"Full-repo CI must include server contract");
+  const py=readFileSync(server,"utf8"),match=py.match(/WIDGET_CONTRACTS = json\.loads\(r'''([\s\S]+?)'''\)/);
+  assert.ok(match);assert.deepEqual(JSON.parse(match[1]),WIDGET_CONTRACTS);
+ }
 });

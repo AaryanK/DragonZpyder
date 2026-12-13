@@ -4,6 +4,7 @@ import {useWorkspaceState,workspaceState,requestJson} from "./runtime.jsx";
 import {marked} from "marked";
 import {validDeskLayout,validApplicationLayout,normalizeProposalLayout,componentId,DESK_COMPONENTS,deskTree,bindingKey,projectRecordedDataset,deriveNumericDataset,buildDatasetArguments,datasetMatrix,aggregateDatasetComparison,responseBoundLayout,layoutBindings} from "./workspace-layout.js";
 import {useSharedWorksheet,saveWorkspaceBatch} from "./workspace-state.js";
+import {widgetContract,canDockWidget} from "./component-contracts.js";
 import {LiveRecords,validLiveSource} from "./LiveRecords.jsx";
 import {useRememberedWidget,RememberWidget} from "./WidgetState.jsx";
 import {McpActionReview} from "./McpActionReview.jsx";
@@ -41,7 +42,7 @@ function validApplication(x){
  if(!validApplicationLayout(x.layout,ids)||!ds.every(d=>exact(d,["id","title","kind","items"])&&typeof d.id==="string"&&/^d_[a-z][a-z0-9_]{0,23}$/.test(d.id)&&label(d.title)&&["numeric","tasks","text","toggle"].includes(d.kind)&&bounded(d.items,2,24)&&d.items.every(i=>point(i,d.kind==="tasks"?v=>[0,1,2].includes(v):d.kind==="text"?v=>typeof v==="string"&&v.length<=500:d.kind==="toggle"?v=>[0,1].includes(v):number))&&new Set(d.items.map(i=>i.label)).size===d.items.length)||new Set(ds.map(d=>d.id)).size!==ds.length)return false;
  return x.components.every(c=>{
   if(!componentId(c.id)||!label(c.title))return false;
-  if(exact(c,["id","title","widget"]))return validGenerativeUI(c.widget,true,1)&&!["reply_form","reply_choices","reply_checklist"].includes(c.widget.type);
+  if(exact(c,["id","title","widget"]))return validGenerativeUI(c.widget,true,1)&&canDockWidget(c.widget);
   if(exact(c,["id","title","dataset","view","result_id","path","label_key","value_key"])||exact(c,["id","title","dataset","view","result_id","path","label_key","value_key","input_argument"])){
    return ((c.view==="import"&&!Object.hasOwn(c,"input_argument"))||(c.view==="exchange"&&bindingKey(c.input_argument)))&&ds.some(d=>d.id===c.dataset)&&typeof c.result_id==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(c.result_id)&&Array.isArray(c.path)&&c.path.length<=8&&c.path.every(bindingKey)&&bindingKey(c.label_key)&&bindingKey(c.value_key)&&c.label_key!==c.value_key;
   }
@@ -60,11 +61,10 @@ function validApplication(x){
 // Adapt an already validated standalone GenUI block into the same native
 // workspace. This is a client projection, not a second serialized schema.
 // The widget keeps the original response index and nested state paths.
-const dockableTypes=new Set(["metrics","bar","checklist","table","line","donut","timeline","cards","accordion","form","calculator","layout","tabs","data_grid","multi_line","text","scatter","progress","artifact_preview","app_result","workspace_sheet","workspace_object","live_records","execution_records"]);
 export function resolveWorkspaceApplication(data){
  if(!validGenerativeUI(data))return null;
  if(applicationTypes.includes(data.type))return data;
- if(!dockableTypes.has(data.type))return null;
+ if(!canDockWidget(data))return null;
  return {version:7,type:"workspace_application",title:data.title,layout:{panels:[{id:"chat",size:2},{id:"c_widget",size:3}]},datasets:[],components:[{id:"c_widget",title:data.title,widget:data}],originalWidget:true};
 }
 export function bindApplicationLayout(data,index,requestId){
@@ -74,7 +74,7 @@ export function bindApplicationLayout(data,index,requestId){
  return validDeskLayout(layout)?layout:null;
 }
 export function validGenerativeUI(x,nested=false,depth=nested?1:0){
-  if(depth>3||!object(x)||![1,2,3,4,5,6,7].includes(x.version)||!label(x.title))return false;
+  if(depth>3||!object(x)||!label(x.title)||!widgetContract(x.type)?.versions.includes(x.version))return false;
   if(x.version===7){
     if(["workspace_layout","workspace_layout_auto"].includes(x.type))return !nested&&exact(x,["version","type","title","layout"])&&!responseBoundLayout(x.layout)&&validDeskLayout(x.layout);
     if(x.type==="workspace_layout_rearrange")return !nested&&exact(x,["version","type","title","layout"])&&responseBoundLayout(x.layout)&&validDeskLayout(x.layout);
@@ -569,7 +569,7 @@ const renderers={workspace_application:(d,onStage,origin,onNavigate,path,evidenc
 export function GenerativeUI({data,nested=false,onStage,origin,onNavigate,path="0",evidence}){
   const state=useWorkspaceState();
   if(!validGenerativeUI(data,nested))return null;
-  const promote=!nested&&dockableTypes.has(data.type)&&typeof evidence?.onLayoutPreview==="function"&&origin&&state.firstParty&&state.session===origin.session&&state.conversationId===origin.conversationId&&state.selectionVersion===origin.selectionVersion&&!state.archiveSelected?bindApplicationLayout(data,Number(path),origin.requestId):null;
+  const promote=!nested&&canDockWidget(data)&&typeof evidence?.onLayoutPreview==="function"&&origin&&state.firstParty&&state.session===origin.session&&state.conversationId===origin.conversationId&&state.selectionVersion===origin.selectionVersion&&!state.archiveSelected?bindApplicationLayout(data,Number(path),origin.requestId):null;
   return <section className={"v4-generated-ui"+(nested?" v4-generated-nested":"")} aria-label={data.title}>
     <h3>{data.title}</h3>{!nested&&<p className="v4-generated-caption">{["workspace_layout","workspace_layout_auto","workspace_layout_rearrange",...applicationTypes].includes(data.type)?"Workspace layout proposal · reversible preview":data.type==="appearance_editor"?"Native account editor · explicit save required":data.type==="workspace_object"?"Existing saved application object · shared values":data.type==="live_records"?"Source-backed panel · user-initiated read":data.type==="action_review"?"Backend-owned approval records · explicit review required":data.type==="execution_records"?"Backend-reported current-response receipt":"Assistant-generated presentation · generated values are not independently verified."}</p>}
     {renderers[data.type](data,onStage,origin,onNavigate,path,evidence)}

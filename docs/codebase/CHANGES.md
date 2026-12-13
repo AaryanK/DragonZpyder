@@ -1,5 +1,14 @@
 # Codebase change records
 
+## 2026-12-13 — Unified versioned GenUI component catalog and composition qualification
+
+- `web/frontend/src/component-contracts.js`: Declare schema versions, placement, state, source and interactions of every existing GenUI renderer; reject incompatible nested reply placements.
+- `web/frontend/src/GenerativeUI.jsx`: Apply the catalog to renderer admission and native promotion while keeping structural validators and existing action semantics.
+- `api/agent_platform/surfaces/web.py`: Expose the corresponding contract metadata through the existing surface discovery; no competing capability registry.
+- `api/tests/test_surface_registry.py`: Verify version, placement and authority semantics of the discovered catalog.
+- `web/frontend/scripts/test-workspace-runtime.mjs`: Check the actual renderer keys, catalog parity and supported legacy placement against the server source in full-repository CI.
+- `web/frontend/tests/native-routing.spec.js`: Qualify mixed legacy calculator/checklist composition, live shared values and persisted layout restoration across browser reload.
+
 ## 2026-12-13 — Mixed-source adaptive workspace composition
 
 - `web/frontend/src/workspace-layout.js`: Validate independent recorded component bindings, retain identities during layout edits, add/remove recorded views without copying source state, and exclude response-bound references from portable layout exports.
