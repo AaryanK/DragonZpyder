@@ -17,14 +17,15 @@ const probes={
   freecad: `QT_QPA_PLATFORM=offscreen /usr/bin/python3 -c "import sys; sys.path.insert(0,'/usr/lib/freecad-python3/lib'); import FreeCAD, Part; b=Part.makeBox(2,3,4); assert abs(b.Volume-24)<1e-6; b.exportStep('probe.step')" && test -s probe.step`,
   manimgl: `printf 'from manimlib import *\\nclass Probe(Scene):\\n    def construct(self):\\n        self.play(ShowCreation(Circle()), run_time=0.5)\\n        self.wait(0.5)\\n' > probe.py && LIBGL_ALWAYS_SOFTWARE=1 EGL_PLATFORM=surfaceless PYOPENGL_PLATFORM=egl PYGLET_HEADLESS=true /opt/dz-manimgl/bin/manimgl probe.py Probe -w -r 426x240 --fps 12 --video_dir ./media && video=$(find media -name '*.mp4' -print -quit) && test -n "$video" && ffmpeg -v error -i "$video" -f null -`,
   extended: `sleep 65 && printf extended-ok`,
+  durable: `sleep 125 && printf durable-ok`,
 };
 let failed=0;
 for(const [name,command] of Object.entries(probes)){
   try{
-    const seconds=name==="extended"?90:60;
+    const seconds=name==="durable"?150:name==="extended"?90:60;
     const receipt=await runNamespace({tool:"terminal.exec",arguments:{command,timeout_seconds:seconds},workspace:[]},{timeoutSeconds:seconds+30});
     const result=receipt?.packet?.result;
-    if(receipt?.cleanup!==true||result?.exit_code!==0||(name==="extended"&&result?.stdout!=="extended-ok"))throw new Error(JSON.stringify(result??{}));
+    if(receipt?.cleanup!==true||result?.exit_code!==0||(name==="extended"&&result?.stdout!=="extended-ok")||(name==="durable"&&result?.stdout!=="durable-ok"))throw new Error(JSON.stringify(result??{}));
     console.log("DZ_WORKSTATION_EXTENDED "+name+"=pass");
   }catch(error){
     failed++;
