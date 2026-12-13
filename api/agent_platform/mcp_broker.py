@@ -94,7 +94,8 @@ def _connection(grant: McpGrant, *, metadata_only: bool = False) -> dict:
         and p.port in (None, 8080)
     )
     if (not (public or staging_private) or host not in grant.allowed_hosts
-            or not p.path or p.path == "/" or p.username or p.password
+            or ((not p.path or p.path == "/") and not (public and not grant.headers))
+            or p.username or p.password
             or p.query or p.fragment):
         raise ValueError("MCP endpoint is not explicitly approved")
     if grant.primitive_kind is None:
