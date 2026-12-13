@@ -16,7 +16,7 @@ from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from time import monotonic_ns
 from datetime import datetime, timedelta, timezone
-from uuid import UUID, uuid4
+from uuid import UUID, uuid4, uuid5, NAMESPACE_URL
 
 import asyncpg
 from fastapi import APIRouter, HTTPException, Request
@@ -47,6 +47,8 @@ class ChatInput(BaseModel):
     allow_durable: bool = Field(default=False, strict=True)
     conversation_id: UUID | None = None
     request_id: UUID | None = None
+    # An owner-bound prior connection-blocked request, not a new user objective.
+    resume_request_id: UUID | None = None
     # Aliases must belong to the authenticated user and are rechecked at use.
     mcp_connection_ids: list[str] = Field(default_factory=list, max_length=10)
 
@@ -763,7 +765,10 @@ def _restore_ledger_answers(rows, evidence_rows):
     for row in rows:
         tid=row.get("_history_turn_id")
         if row["role"]=="user" and tid in by_turn:
-            restored.extend([row,answer(by_turn[tid],tid)])
+            # Only the server-created continuation turn marker can hide a synthetic input.
+            if not tid.startswith("connection-resume:"):
+                restored.append(row)
+            restored.append(answer(by_turn[tid],tid))
             present.add(tid)
         elif row["role"]=="assistant" and tid in present:
             continue
@@ -948,6 +953,8 @@ def _attach_history_source_evidence(rows, evidence_rows):
 
 def _fingerprint(payload: ChatInput) -> str:
     exclude = {"request_id"}
+    if payload.resume_request_id is None:
+        exclude.add("resume_request_id")
     if payload.interaction_modality == "text":
         exclude.add("interaction_modality")  # preserve existing text request fingerprints
     if not payload.attachment_ids:
@@ -971,6 +978,7 @@ _progress_ready = False
 _failure_evidence_ready = False
 # Bound only after the request reservation, private to this execution context.
 _failure_capture = ContextVar("dz_request_failure_capture", default=None)
+_resume_root = ContextVar("dz_connection_resume_root", default=None)
 
 
 def _failure_snapshot(exc, capture):
@@ -1534,6 +1542,32 @@ def _workflow_draft_message(record):
             +plan["request_id"]+"\nApproval expires at "+record["expires_at"]+" UTC (offset shown).")
 
 
+def _connection_resume_id(parent: UUID) -> UUID:
+    # A stable child identity makes concurrent/repeated resume clicks idempotent.
+    return uuid5(NAMESPACE_URL, "dragonzpyder:mcp-connection-resume:" + str(parent))
+
+
+def _resume_payload(incoming: ChatInput, saved: dict) -> tuple[ChatInput, UUID]:
+    """Recover exactly the original request; never accept client-added scope."""
+    parent=incoming.resume_request_id
+    if (parent is None or incoming.request_id != _connection_resume_id(parent)
+            or incoming.conversation_id is None or incoming.interaction_modality!="text"
+            or saved.get("termination_reason")!="external_connection_required"
+            or saved.get("conversation_id")!=str(incoming.conversation_id)
+            or not isinstance(saved.get("mcp_connection_request"),dict)):
+        raise HTTPException(409,"Connection continuation is no longer available")
+    snapshot=saved.get("connection_resume")
+    if not isinstance(snapshot,dict):
+        raise HTTPException(409,"Original request cannot be restored; send a new request explicitly")
+    try:
+        original=ChatInput.model_validate(snapshot["payload"])
+        root=UUID(snapshot["root_request_id"])
+    except (KeyError,ValueError,TypeError):
+        raise HTTPException(409,"Original request cannot be restored") from None
+    return original.model_copy(update={"request_id":incoming.request_id,
+        "conversation_id":incoming.conversation_id,"resume_request_id":parent}),root
+
+
 async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None, *, authority=None):
     if authority is not None:
         await authority()
@@ -1547,6 +1581,19 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
     if (authority is None and payload.request_id is None
             and os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED") == "1"):
         payload = payload.model_copy(update={"request_id": uuid4()})
+    submitted=payload
+    resume_root=None
+    if payload.resume_request_id is not None:
+        if authority is not None or os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED")!="1":
+            raise HTTPException(403,"Connection continuation unavailable")
+        async with _conversation_db() as db:
+            row=await db.fetchrow("""SELECT response FROM dz_first_party_chat_requests
+                WHERE owner_id=$1 AND request_id=$2 AND conversation_id=$3 AND status='completed'""",
+                user,payload.resume_request_id,payload.conversation_id)
+        if row is None:
+            raise HTTPException(409,"Connection continuation unavailable")
+        saved=json.loads(row["response"]) if isinstance(row["response"],str) else row["response"]
+        payload,resume_root=_resume_payload(payload,saved or {})
     if payload.attachment_ids:
         if len(set(payload.attachment_ids)) != len(payload.attachment_ids):
             raise HTTPException(422, "Duplicate attachment IDs")
@@ -1575,7 +1622,7 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
     if os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED") != "1":
         raise HTTPException(503, "Request ledger is not enabled")
     request_id = payload.request_id
-    fingerprint = _fingerprint(payload)
+    fingerprint = _fingerprint(submitted)
     conversation_id = payload.conversation_id or uuid4()
     async with _conversation_db() as db:
         if payload.conversation_id is not None:
@@ -1609,6 +1656,7 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
     capture = {"stage":"execution","collector":None,
                "progress":progress if isinstance(progress,ExecutionProgress) else None}
     capture_token = _failure_capture.set(capture)
+    resume_token = _resume_root.set(resume_root)
     journal = None
     journal_outcome = "scope_ended_unconfirmed"
     try:
@@ -1626,6 +1674,14 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
                 result = await (_execute_chat(payload, request, user, conversation_id, emit) if emit is not None else _execute_chat(payload, request, user, conversation_id))
         capture["stage"] = "persistence"
         result["request_id"] = str(request_id)
+        if payload.resume_request_id is not None:
+            result["resume_of"]=str(payload.resume_request_id)
+        if result.get("termination_reason")=="external_connection_required" and isinstance(result.get("mcp_connection_request"),dict):
+            # Original user input and consent flags only; no credentials or tool data.
+            snapshot=payload.model_dump(mode="json",exclude={"resume_request_id"})
+            result["connection_resume"]={"payload":snapshot,"root_request_id":str(resume_root or request_id)}
+            result["mcp_connection_request"]={**result["mcp_connection_request"],
+                "resume_id":str(_connection_resume_id(request_id))}
         if isinstance(progress, ExecutionProgress):
             await progress.stop()
             result["progress_events"] = progress.events
@@ -1670,6 +1726,7 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
             if journal is not None:
                 await journal.close(journal_outcome)
         finally:
+            _resume_root.reset(resume_token)
             _failure_capture.reset(capture_token)
 
 
@@ -1850,7 +1907,7 @@ async def _run_checkpointed_turn(agent, prompt, config, db, user, request_id, em
                           summarize_checkpoint_evidence)
     from .execution_contract import inference_recovery_reason
 
-    turn_id = str(uuid4())
+    turn_id = ("connection-resume:" if _resume_root.get() else "") + str(uuid4())
     reason = None
     try:
         result = await _invoke_cancellable(agent, {
@@ -1908,6 +1965,8 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     artifact_tools = []
     quality_receipts = {}
     message = payload.message
+    if payload.resume_request_id is not None:
+        message += "\n\n[Server continuation of the original task after app authorization. Check actual account state and prior receipts. Complete only outstanding work; never repeat completed or uncertain writes. A failed read can be retried when safe. Retain the original constraints.]"
     if payload.attachment_ids and not artifacts.enabled():
         raise HTTPException(503,"Agent attachments unavailable")
     if artifacts.enabled():
@@ -2027,7 +2086,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                     scheduled=False, objective=payload.message, conversation_id=conversation_id,
                     automatic_account_ids=automatic,live_actions=live_actions, telemetry=run_telemetry,
                     **({"public_entries":public_entries} if public_entries else {}),
-                    routine_request=(payload.request_id,payload.message) if discover_apps and payload.request_id else None,
+                    routine_request=(_resume_root.get() or payload.request_id,payload.message) if discover_apps and payload.request_id else None,
                     **({"app_results":app_results} if app_results is not None else {}),
                     **({"authorize":authority or authorize_apps} if authority or discover_apps else {}),
                 ))
