@@ -1039,8 +1039,18 @@ Existing paths: `web/main.py`, `web/frontend/src/runtime.jsx`, `web/frontend/src
 - [`api/agent_platform/external_workflows.py`](../../api/agent_platform/external_workflows.py) — Caller-owned renewable grant and durable workflow ledger adapter.
 - [`api/tests/test_external_workflows.py`](../../api/tests/test_external_workflows.py) — Exact grant and external workflow scope regression tests.
 
+
+### Reactive workspace foundation
+
+- [`web/frontend/src/workspace-state.js`](../../web/frontend/src/workspace-state.js) — Bounded shared session-local numeric worksheet state with conversation and response scope.
+
+- [`web/frontend/src/workbook-calc.js`](../../web/frontend/src/workbook-calc.js) — Bounded local arithmetic/SUM evaluation of retained native workbook specifications, without executing formula code.
+
 - [`api/agent_platform/workspace_results.py`](../../api/agent_platform/workspace_results.py) — Workspace result validation, fixed error categories and bounded native card projection.
 - [`web/frontend/src/WorkspaceResultCards.jsx`](../../web/frontend/src/WorkspaceResultCards.jsx) — Native receipt-derived Gmail, Calendar and document presentation.
+
+- [`web/frontend/scripts/test-workspace-runtime.mjs`](../../web/frontend/scripts/test-workspace-runtime.mjs) — Pure recursive layout and docking contract tests.
+- [`api/agent_platform/office_package_editor.py`](../../api/agent_platform/office_package_editor.py) — Bounded package-preserving Office field editor.
 
 ## Universal artifact and media interoperability
 

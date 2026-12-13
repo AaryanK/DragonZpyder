@@ -314,3 +314,147 @@ def test_pdf_page_preview_when_pymupdf_available(tmp_path,monkeypatch,capsys):
     raw=(tmp_path/preview["path"]).read_bytes()
     assert raw.startswith(b"\xff\xd8\xff") and hashlib.sha256(raw).hexdigest()==preview["image_sha256"]
     assert preview["ocr_status"]=="not_requested"
+
+
+@pytest.mark.parametrize("kind,spec",[
+    ("docx",{"title":"Original","paragraphs":["Body text"]}),
+    ("pptx",{"title":"Original","slides":[{"title":"Slide title","bullets":["Body text"]}]}),
+    ("xlsx",{"title":"Original","rows":[["Name",10],["Other",20]]}),
+])
+def test_imported_office_package_edit_preserves_other_parts(kind,spec):
+    from zipfile import ZipFile
+    from agent_platform.office_package_editor import inspect_office,edit_office
+    original=render_document(kind,spec)
+    fields=inspect_office(original,kind)["package_fields"]
+    field=next(f for f in fields if f["value"] in ("Body text","Name"))
+    changed=edit_office(original,kind,{field["id"]:"=1+1"})
+    after={f["id"]:f["value"] for f in inspect_office(changed,kind)["package_fields"]}
+    assert after[field["id"]]=="=1+1"
+    with ZipFile(BytesIO(original)) as a,ZipFile(BytesIO(changed)) as b:
+        assert a.namelist()==b.namelist()
+        exceptions={field["id"].rsplit(":",1)[0],"xl/workbook.xml"}
+        assert all(a.read(n)==b.read(n) for n in a.namelist() if n not in exceptions)
+    if kind=="xlsx":
+        from openpyxl import load_workbook
+        cell=load_workbook(BytesIO(changed)).active["A1"]
+        assert cell.value=="=1+1" and cell.data_type=="s"
+    with pytest.raises(ValueError):
+        edit_office(original,kind,{"not-an-editable-field":"x"})
+
+
+def test_office_rejects_active_and_oversized_parts():
+    from zipfile import ZipFile
+    from agent_platform.office_package_editor import inspect_office
+    out=BytesIO()
+    with ZipFile(out,"w") as z:
+        z.writestr("[Content_Types].xml","<Types/>")
+        z.writestr("word/document.xml","<document/>")
+        z.writestr("word/vbaProject.bin",b"active")
+    with pytest.raises(ValueError):
+        inspect_office(out.getvalue(),"docx")
+
+def test_pptx_printer_settings_exception_does_not_allow_other_binary_parts():
+    from zipfile import ZipFile
+    from agent_platform.office_package_editor import inspect_office
+    original=render_document("pptx",{"title":"Original","slides":[{"title":"Slide","bullets":["Body"]}]})
+    with ZipFile(BytesIO(original)) as z:
+        printer=next(n for n in z.namelist() if n.startswith("ppt/printerSettings/") and n.endswith(".bin"))
+        assert printer
+    assert inspect_office(original,"pptx")["package_fields"]
+    for extra in ("ppt/embeddings/object1.bin","ppt/arbitrary.bin","ppt/vbaProject.bin"):
+        out=BytesIO()
+        with ZipFile(BytesIO(original)) as src,ZipFile(out,"w") as dest:
+            for name in src.namelist():
+                dest.writestr(name,src.read(name))
+            dest.writestr(extra,b"unsupported")
+        with pytest.raises(ValueError):
+            inspect_office(out.getvalue(),"pptx")
+    out=BytesIO()
+    with ZipFile(BytesIO(original)) as src,ZipFile(out,"w") as dest:
+        for name in src.namelist():
+            data=src.read(name)
+            if name=="[Content_Types].xml":
+                data=data.replace(b"application/vnd.openxmlformats-officedocument.presentationml.printerSettings",b"application/octet-stream")
+            dest.writestr(name,data)
+    with pytest.raises(ValueError,match="Unsupported binary Office part type"):
+        inspect_office(out.getvalue(),"pptx")
+
+def test_native_workbook_range_functions_and_dependency_validation():
+    from openpyxl import load_workbook
+    spec={"rows":[[2],[4],["text"],[None],[False]],"formulas":{
+        "B1":"=AVERAGE(A1:A5)","B2":"=MIN(A1:A5)","B3":"=MAX(A1:A5)",
+        "B4":"=COUNT(A1:A5)","B5":"=SUM(B1:B4)"},
+        "expected_values":{"B1":3,"B2":2,"B3":4,"B4":2,"B5":11}}
+    data=render_document("xlsx",spec)
+    sheet=load_workbook(BytesIO(data)).active
+    for ref,formula in spec["formulas"].items():
+        assert sheet[ref].value==formula and sheet[ref].data_type=="f"
+    for formula in ("=AVERAGE(B1:B2)","=MAX(A5:A1)","=COUNT(A1:ZZ500)",
+                    "=WEBSERVICE(A1)"):
+        with pytest.raises(ValueError):
+            render_document("xlsx",{"rows":[[2]],"formulas":{"B1":formula}})
+    with pytest.raises(ValueError,match="Formula calculation failed"):
+        render_document("xlsx",{"rows":[["text"]],"formulas":{"B1":"=AVERAGE(A1:A2)"},
+                                "expected_values":{"B1":0}})
+
+
+
+def test_native_workbook_multisheet_and_charts():
+    from openpyxl import load_workbook
+    from openpyxl.chart import BarChart,LineChart
+    chart={"type":"bar","title":"Sales","category_column":1,"value_columns":[2],"end_row":3}
+    spec={"rows":[["Month","Sales"],["Jan",10],["Feb",20]],"charts":[chart],
+          "sheets":[{"name":"Totals","rows":[["Type","Value"],["A",3],["B",4]],"formulas":{"B4":"=SUM(B2:B3)"},"expected_values":{"B4":7},
+                     "charts":[{**chart,"type":"line","title":"Totals"}]}]}
+    book=load_workbook(BytesIO(render_document("xlsx",spec)))
+    assert book.sheetnames==["Data","Totals"]
+    assert book["Data"]["B3"].value==20
+    assert book["Totals"]["B4"].value=="=SUM(B2:B3)"
+    assert isinstance(book["Data"]._charts[0],BarChart)
+    assert isinstance(book["Totals"]._charts[0],LineChart)
+    assert "Data" in book["Data"]._charts[0].series[0].val.numRef.f
+    assert "Totals" in book["Totals"]._charts[0].series[0].val.numRef.f
+    with pytest.raises(ValueError,match="sheet name"):
+        render_document("xlsx",{**spec,"sheets":[{"name":"data","rows":[[1]]}]})
+    with pytest.raises(ValueError,match="workbook chart"):
+        render_document("xlsx",{**spec,"charts":[{**chart,"value_columns":[1]}]})
+    with pytest.raises(ValueError):
+        render_document("xlsx",{**spec,"sheets":[{"name":"Other","rows":[[1]],"formulas":{"A1":"=Data!B2"}}]})
+
+
+def test_word_native_rich_runs_and_inline_image_readback():
+    from docx import Document
+    from PIL import Image
+    raw=BytesIO()
+    Image.new("RGB",(8,8),(12,34,56)).save(raw,format="PNG")
+    image={"format":"PNG","data_base64":base64.b64encode(raw.getvalue()).decode(),"width":2,"alt":"Example"}
+    run={"text":"Formatted text","bold":True,"italic":True,"underline":True,"size":18,"color":"#123456"}
+    spec={"title":"Report","rich_paragraphs":[{"alignment":"center","runs":[run]}],"images":[image]}
+    doc=Document(BytesIO(render_document("docx",spec)))
+    rich=next(p for p in doc.paragraphs if p.text=="Formatted text")
+    assert rich.runs[0].bold and rich.runs[0].italic and rich.runs[0].underline
+    assert rich.runs[0].font.size.pt==18 and str(rich.runs[0].font.color.rgb)=="123456"
+    assert len(doc.inline_shapes)==1 and doc.inline_shapes[0]._inline.docPr.get("descr")=="Example"
+    with pytest.raises(ValueError,match="Word image"):
+        render_document("docx",{**spec,"images":[{**image,"data_base64":"not an image"}]})
+    with pytest.raises(ValueError,match="Word run"):
+        render_document("docx",{**spec,"rich_paragraphs":[{"alignment":"center","runs":[{**run,"size":200}]}]})
+
+
+def test_native_slide_elements_and_blank_layout_readback():
+    from pptx import Presentation
+    from pptx.util import Inches
+    element={"type":"rectangle","text":"Custom text","x":1,"y":2,"w":3,"h":1,"fill":"#D9E9ED","color":"#17354A","size":18,"bold":True}
+    spec={"title":"Composition","slides":[{"title":"Canvas","layout":"blank","elements":[element]},
+          {"title":"Standard","bullets":["Body"],"elements":[{**element,"type":"ellipse","text":"Circle"}]}]}
+    deck=Presentation(BytesIO(render_document("pptx",spec)))
+    assert len(deck.slides)==2
+    shape=next(x for x in deck.slides[0].shapes if x.name=="DZ authored element 1")
+    assert (shape.left,shape.top,shape.width,shape.height)==tuple(Inches(n) for n in (1,2,3,1))
+    assert shape.text=="Custom text"
+    assert shape.text_frame.paragraphs[0].font.bold
+    assert str(shape.fill.fore_color.rgb)=="D9E9ED"
+    with pytest.raises(ValueError,match="slide element position"):
+        render_document("pptx",{"slides":[{"title":"Outside","elements":[{**element,"x":13}]}]})
+    with pytest.raises(ValueError,match="slide layout"):
+        render_document("pptx",{"slides":[{"title":"Invalid","layout":"blank","bullets":["Hidden content"]}]})

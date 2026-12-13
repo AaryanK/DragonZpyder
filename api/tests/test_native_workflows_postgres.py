@@ -513,3 +513,76 @@ def test_mcp_action_wait_persists_without_running_model_and_blocks_unconfirmed_r
             async with factory() as db:
                 await db.execute("DELETE FROM dz_native_workflows WHERE goal_id=$1",goal)
     asyncio.run(run())
+
+
+def test_workspace_saved_state_real_postgres_concurrency_and_workflow_readback():
+    from agent_platform import first_party_chat as chat
+    from agent_platform.workflow_chains import ToolChain,execute_chain
+    dsn=os.environ["DRAGONZPYDER_BUDGET_TEST_DSN"]
+    schema="workspace_test_"+uuid4().hex
+    owner="owner-"+uuid4().hex
+    cid,other,rid=uuid4(),uuid4(),uuid4()
+    path,digest="0.1","a"*64
+    @asynccontextmanager
+    async def db_factory():
+        db=await asyncpg.connect(dsn)
+        try:
+            await db.execute('SET search_path TO "'+schema+'"')
+            yield db
+        finally:
+            await db.close()
+    async def authorize():
+        pass
+    async def run():
+        root=await asyncpg.connect(dsn)
+        try:
+            await root.execute('CREATE SCHEMA "'+schema+'"')
+            async with db_factory() as db:
+                await db.execute("""CREATE TABLE dz_first_party_conversations(id uuid PRIMARY KEY,owner_id text NOT NULL);
+                    CREATE TABLE dz_first_party_chat_requests(owner_id text,conversation_id uuid,request_id uuid,status text);""")
+                await chat.prepare_conversation_layouts(db)
+                await chat.prepare_workspace_values(db)
+                await db.execute("INSERT INTO dz_first_party_conversations VALUES($1,$2),($3,$2)",cid,owner,other)
+                await db.execute("INSERT INTO dz_first_party_chat_requests VALUES($1,$2,$3,'completed')",owner,cid,rid)
+                initial=await chat._write_workspace_values(db,owner,cid,rid,path,digest,
+                    chat.WorkspaceValuesPatch(expected_revision=0,values=["1","2"]))
+                assert initial=={"revision":1,"values":["1","2"]}
+                layout={"panels":[{"id":"chat","size":2},{"id":"work","size":3}]}
+                await chat._write_conversation_desk(db,owner,cid,chat.ConversationLayoutPatch(expected_revision=0,layout=layout))
+            async def concurrent(values):
+                async with db_factory() as db:
+                    return await chat._write_workspace_values(db,owner,cid,rid,path,digest,
+                        chat.WorkspaceValuesPatch(expected_revision=1,values=values))
+            outcomes=await asyncio.gather(concurrent(["3","4"]),concurrent(["5","6"]),return_exceptions=True)
+            assert sum(isinstance(x,dict) for x in outcomes)==1
+            assert sum(isinstance(x,HTTPException) and x.status_code==409 for x in outcomes)==1
+            async with db_factory() as db:
+                key=await chat._workspace_value_key(db,owner,cid,rid,path,digest)
+                assert (await chat._read_workspace_values(db,key))["revision"]==2
+                assert (await chat._read_conversation_desk(db,owner,cid))["layout"]==layout
+                assert (await chat._read_conversation_desk(db,owner,other))["layout"] is None
+                for user,conv in (("other-owner",cid),(owner,other)):
+                    with pytest.raises(HTTPException) as exc:
+                        await chat._workspace_value_key(db,user,conv,rid,path,digest)
+                    assert exc.value.status_code==404
+            target={"request_id":str(rid),"path":path,"digest":digest}
+            chain=ToolChain.model_validate({"steps":[{"id":"read","tool":"workspace_values_get","arguments":target},
+                {"id":"data","tool":"workflow_value","arguments":{"value":[12,34]}},
+                {"id":"write","tool":"workspace_values_update","arguments":target,
+                 "bindings":{"expected_revision":{"source":"read","path":["result","revision"]},
+                             "values":{"source":"data","path":["result","value"]}}}],
+                "result":{"source":"write","path":["result","values"]}})
+            bound=chat.workspace_value_tools(owner=owner,conversation_id=cid,db_factory=db_factory,authorize=authorize,durable=True)
+            result=await execute_chain(chain,tools=bound,dependencies={},origin={},authorize=authorize,allow_computer=False)
+            assert result["output"]==["12","34"]
+            async with db_factory() as db:
+                key=await chat._workspace_value_key(db,owner,cid,rid,path,digest)
+                assert await chat._read_workspace_values(db,key)=={"revision":3,"values":["12","34"]}
+                with pytest.raises(HTTPException) as exc:
+                    await chat._write_workspace_values(db,owner,cid,rid,path,digest,
+                        chat.WorkspaceValuesPatch(expected_revision=3,values=["0","1"],value_kind="toggle"))
+                assert exc.value.status_code==409
+        finally:
+            await root.execute('DROP SCHEMA IF EXISTS "'+schema+'" CASCADE')
+            await root.close()
+    asyncio.run(run())

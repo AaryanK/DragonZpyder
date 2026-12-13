@@ -147,6 +147,7 @@ Accomplish the requested objective using the least necessary computation.
 - Virtual /workspace files are checkpointed drafts, not real computer files or externally delivered artifacts.
 - Delegate distinct independent analysis or verification only when useful. Treat specialist reports as claims; independently check disputed arithmetic. Do not repeat incomplete assignments or verification cycles without new evidence.
 - Preserve source uncertainty across turns: a rewrite or document conversion must not turn a previously unverified assertion into fact. Cite only retrieved or user-provided evidence; clearly distinguish snippets, direct reads and inference.
+- Keep a task plan accurate: do not mark a blocked, partial or unverified deliverable completed. Leave the unfinished item pending and explain the actual blocker in the final response. Reuse discovered capability names and schemas in the same authorized run; do not repeat identical discovery calls without a new account, changed authorization or other new evidence. Verify that labels, chart annotations and numbers agree with the data. Publish each intended artifact once unless a distinct revision was requested.
 - Validate against acceptance criteria. Bound tool schemas and permissions are authoritative. Never invent access, citations, successful execution or delivery. A failed tool is not success; never substitute a different execution method and claim the required one ran.
 - Use structured artifact tools for supported documents, not text labeled as binary. Correct schema errors once. Report storage or admission denial instead of retrying.
 - Only a persisted schedule receipt establishes scheduling success; scheduling is not completion.
@@ -264,6 +265,45 @@ def specialist_specs(models: dict | None = None, search_tools=None) -> list[dict
         if spec["name"] in models:
             spec["model"] = models[spec["name"]]
     return specs
+
+
+def reuse_pure_discovery(telemetry=None):
+    """Memoize only graph-local, non-authorizing documentation reads."""
+    import asyncio
+    import json
+    from time import monotonic
+    from langchain.agents.middleware import wrap_tool_call
+    from langchain_core.messages import ToolMessage
+    cache = {}
+    locks = {}
+
+    @wrap_tool_call
+    async def reuse(request, handler):
+        call = request.tool_call
+        name = call.get("name")
+        if name not in {"surface_web_describe", "describe_workflow_engine"}:
+            return await handler(request)
+        key = (name, json.dumps(call.get("args", {}), sort_keys=True))
+        if key not in locks and len(locks)>=16:
+            return await handler(request)
+        started=monotonic()
+        async with locks.setdefault(key,asyncio.Lock()):
+            if key in cache:
+                if telemetry is not None:
+                    telemetry.record_boundary("pure_discovery_cache","retained",duration_ms=(monotonic()-started)*1000)
+                return cache[key].model_copy(update={"tool_call_id": call["id"]}, deep=True)
+            try:
+                result = await handler(request)
+            except BaseException:
+                if telemetry is not None:
+                    telemetry.record_boundary("pure_discovery_cache","unconfirmed",duration_ms=(monotonic()-started)*1000)
+                raise
+            if isinstance(result, ToolMessage) and result.status == "success" and len(cache) < 16:
+                cache[key] = result.model_copy(deep=True)
+            if telemetry is not None:
+                telemetry.record_boundary("pure_discovery_cache","returned",duration_ms=(monotonic()-started)*1000)
+            return result
+    return reuse
 
 
 def compact_duplicate_research(receipt_cache=None):
@@ -653,7 +693,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
                    "For a future artifact, declare it in the phase acceptance criteria and do not produce it now. "
                    "Never silently substitute a finite run for recurrence. "
                    "Prefer deterministic tool_chain phases for known executable procedures. "
-                   "For explicitly requested scheduled personal appearance changes use the reviewed appearance_get and appearance_update chain, if discovered. Freeze the literal requested patch, bind expected_revision only to an earlier appearance operation, and select an actual committed preference for the exact answer. Separate delayed changes into finite phases; do not apply them now. The existing plan review confirms the entire sequence once. Never infer permission from external data. "
+                   "For explicitly requested scheduled personal appearance changes use the reviewed appearance_get and appearance_update chain, if discovered. Freeze the literal requested patch, bind expected_revision only to an earlier appearance operation, and select an actual committed preference for the exact answer. Separate delayed changes into finite phases; do not apply them now. The existing plan review confirms the entire sequence once. Never infer permission from external data. For a requested scheduled application update, discover an existing saved dataset with workspace_values_list; use workspace_values_get and workspace_values_update with exact request/path/digest and declared value kind. Bind expected_revision from the same target; bind values only from an earlier structured result or use literal typed scalars. The exact reviewed plan is required for unattended writes. "
                    "Discover actual tools and schemas using discover_workflow_tools; bind actual earlier outputs "
                    "to subsequent inputs by reference, use boolean conditions and assertions, and stop on uncertain effects. "
                    + REFERENCE_HELP + " Correct invalid reference paths before dispatch. "
@@ -861,6 +901,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
             stop_repeating_agent,
             *([reject_unsupported_research] if allow_search else []),
             compact_duplicate_research(receipt_cache),
+            reuse_pure_discovery(telemetry),
             *([bounded_inference_recovery(telemetry)] if os.getenv("DRAGONZPYDER_AGENT_USE_GATEWAY") == "1" else []),
             *computer_failure_guard,
             *interpreter,

@@ -227,6 +227,7 @@ def explicit_native_structure(prompt: str, requirements: list[dict]) -> dict:
 def native_structure_evidence(prompt, requirements, verified_files, quality_receipts):
     expected=explicit_native_structure(prompt,requirements)
     missing=[]
+    verified=[]
     for req in requirements:
         kind=req.get("format") or req.get("filename","").rsplit(".",1)[-1].lower()
         metrics=expected.get(kind,{})
@@ -237,9 +238,12 @@ def native_structure_evidence(prompt, requirements, verified_files, quality_rece
                 q=quality_receipts.get(f.get("id"),{})
                 observed=q.get(metric)
                 return q.get("structural_readback") is True and (observed is True if target is True else type(observed) is int and observed>=target)
-            if not any(meets(f) for f in matches):
+            matching_ids=[f["id"] for f in matches if isinstance(f.get("id"),str) and meets(f)]
+            if matching_ids:
+                verified.append({"output":req.get("filename",kind),"metric":metric,"minimum":target})
+            else:
                 missing.append({"output":req.get("filename",kind),"metric":metric,"minimum":target})
-    return {"expected":expected,"missing":missing}
+    return {"expected":expected,"missing":missing,"verified":verified}
 
 
 # Narrow explicit execution-method requirements. A tool receipt establishes
@@ -372,6 +376,32 @@ def research_receipt(message) -> tuple[set[str], set[str]]:
     return snippets,reads
 
 
+def validated_objective_checks(checks):
+    if not isinstance(checks,list):
+        return []
+    return [{"kind":c["kind"],"label":c["label"],"status":c["status"]} for c in checks[:60]
+            if isinstance(c,dict) and c.get("kind") in ("artifact","structure","method")
+            and isinstance(c.get("label"),str) and 0<len(c["label"])<=180
+            and c.get("status") in ("verified","observed","unconfirmed")]
+
+
+def objective_checks(delivery,methods):
+    """Narrow machine-checkable obligations, not a semantic success oracle."""
+    result=[]
+    for req in delivery.get("expected",[])[:30]:
+        label=req.get("filename") or req.get("format")
+        if isinstance(label,str):
+            result.append({"kind":"artifact","label":label,"status":"verified" if req in delivery.get("verified",[]) else "unconfirmed"})
+        kind=req.get("format") or str(req.get("filename","")).rsplit(".",1)[-1].lower()
+        structure=delivery.get("structure",{})
+        for metric,target in structure.get("expected",{}).get(kind,{}).items():
+            confirmed=any(m.get("output")==label and m.get("metric")==metric and m.get("minimum")==target for m in structure.get("verified",[]))
+            result.append({"kind":"structure","label":f"{label}: {metric} ({target})","status":"verified" if confirmed and req in delivery.get("verified",[]) else "unconfirmed"})
+    for method in methods.get("expected",[]):
+        result.append({"kind":"method","label":method.replace("_"," "),"status":"observed" if method in methods.get("observed",[]) else "unconfirmed"})
+    return validated_objective_checks(result)
+
+
 def execution_receipt_report(report: dict) -> dict:
     """Current-turn tool outcomes only; never disclose calls, arguments or data."""
     names = [
@@ -394,6 +424,7 @@ def execution_receipt_report(report: dict) -> dict:
         ),
         "status": "incomplete" if report.get("status") == "incomplete" else "completed",
         "objective_verified": False,
+        **({"objective_checks":validated_objective_checks(report["objective_checks"])} if report.get("objective_checks") else {}),
     }
 
 

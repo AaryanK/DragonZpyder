@@ -31,9 +31,9 @@ async function verifyView(v,tool){
  if(digest!==v.sha256)throw Error("App resource integrity check failed.");
  return v;
 }
-export function McpAppFrame({view,alias,session,scope,onClose,initialResult=null}){
- const iframe=React.useRef(null),pendingAction=React.useRef(null);
- const [review,setReview]=React.useState(null),[selection,setSelection]=React.useState(null),[selectionNotice,setSelectionNotice]=React.useState("");
+export function McpAppFrame({view,alias,session,scope,onClose,initialResult=null,datasetExchange=null}){
+ const iframe=React.useRef(null),pendingAction=React.useRef(null),hostRead=React.useRef(null);
+ const [review,setReview]=React.useState(null),[selection,setSelection]=React.useState(null),[selectionNotice,setSelectionNotice]=React.useState(""),[datasetBusy,setDatasetBusy]=React.useState(false);
  const selectionVersion=workspaceState.selectionVersion;
  const finishAction=React.useCallback(result=>{const pending=pendingAction.current;if(!pending||pending.id!==result.action_id)return;clearTimeout(pending.timer);pendingAction.current=null;const out=result.app_result?.result;const valid=result.state==="completed"&&result.app_result?.result_truncated===false&&out&&Array.isArray(out.content)&&out.content.every(x=>x?.type==="text"&&typeof x.text==="string");pending.resolve?.(valid?{content:out.content.map(x=>({type:"text",text:x.text})),...(out.structuredContent&&typeof out.structuredContent==="object"&&!Array.isArray(out.structuredContent)?{structuredContent:out.structuredContent}:{})}:errorResult());},[]);
  const [status,setStatus]=React.useState("Starting isolated app"),[height,setHeight]=React.useState(340),[reads,setReads]=React.useState(0);
@@ -54,7 +54,7 @@ export function McpAppFrame({view,alias,session,scope,onClose,initialResult=null
      // gesture, chat instruction, or consent to expose private information.
      const payload=JSON.stringify({tool:view.tool_name,content:content.map(x=>({type:"text",text:x.text})),...(structured!==undefined?{structuredContent:structured}:{})});
      if(bytes(payload)>10000)throw Error("App context exceeds the host limit.");
-     setSelection({payload,scope,session,selectionVersion});setSelectionNotice("");
+     setSelection({payload,structured,scope,session,selectionVersion});setSelectionNotice("");
      return {};
    };
    bridge.oncalltool=async params=>{
@@ -83,16 +83,43 @@ export function McpAppFrame({view,alias,session,scope,onClose,initialResult=null
        return {content:result.content.map(x=>({type:"text",text:x.text})),...(result.structuredContent!==undefined?{structuredContent:result.structuredContent}:{})};
      }catch{if(pendingAction.current?.preparing)pendingAction.current=null;return errorResult();}finally{inflight--;}
    };
+   hostRead.current=async args=>{
+     if(!current()||!initialized||workspaceState.selectionVersion!==selectionVersion||!initialResult||!view.read_tools.includes(view.tool_name)||remaining<=0||inflight>=2)throw Error("Reviewed app read unavailable.");
+     if(!args||typeof args!=="object"||Array.isArray(args)||bytes(JSON.stringify(args))>16000)throw Error("Invalid dataset arguments.");
+     remaining--;inflight++;
+     try{
+       const answer=await requestJson(route(alias)+"/read",{method:"POST",body:{view_token:view.view_token,tool_name:view.tool_name,arguments:args},signal:controller.signal});
+       if(!current()||workspaceState.selectionVersion!==selectionVersion||answer?.receipt?.status!=="completed"||answer.receipt.capability_id!==view.tool_name||answer.receipt.provider_id!==alias)throw Error("Read receipt unavailable.");
+       const result=answer.result;
+       if(!result||result.isError===true||!Array.isArray(result.content)||!result.content.every(x=>x?.type==="text"&&typeof x.text==="string"))throw Error("Invalid app result.");
+       const payload=JSON.stringify({tool:view.tool_name,content:result.content,...(result.structuredContent!==undefined?{structuredContent:result.structuredContent}:{})});
+       if(bytes(payload)>48000)throw Error("App result exceeds host limit.");
+       await bridge.sendToolInput({arguments:args});
+       if(!current()||workspaceState.selectionVersion!==selectionVersion)throw Error("App scope changed.");
+       await bridge.sendToolResult(result);
+       if(current()){setReads(n=>n+1);setSelection({payload,structured:result.structuredContent,scope,session,selectionVersion});}
+     }finally{inflight--;}
+   };
    const timer=setTimeout(fail,12000);
    // The SDK validates MCP messages and binds transport to the exact outer frame.
    // No direct server client, OAuth token, arbitrary host tool or global context.
    void bridge.connect(new PostMessageTransport(node.contentWindow,node.contentWindow)).then(()=>{if(current())node.srcdoc=sandboxDocument(location.origin);}).catch(fail);
-   return()=>{active=false;controller.abort();clearTimeout(timer);const pending=pendingAction.current;pendingAction.current=null;if(pending?.resolve){clearTimeout(pending.timer);pending.resolve(errorResult());}void bridge.close().catch(()=>{});};
+   return()=>{active=false;hostRead.current=null;controller.abort();clearTimeout(timer);const pending=pendingAction.current;pendingAction.current=null;if(pending?.resolve){clearTimeout(pending.timer);pending.resolve(errorResult());}void bridge.close().catch(()=>{});};
  },[view,alias,session,scope,initialResult,selectionVersion]);
+ const scopedSelection=selection&&selection.session===session&&selection.scope===scope&&selection.selectionVersion===selectionVersion;
+ const projected=scopedSelection&&datasetExchange?datasetExchange.project(selection.structured):null;
+ async function sendDataset(){
+   if(datasetBusy||!datasetExchange?.args||!hostRead.current||workspaceState.session!==session||workspaceState.conversationId!==scope||workspaceState.selectionVersion!==selectionVersion)return;
+   setDatasetBusy(true);setSelectionNotice("");
+   try{await hostRead.current(datasetExchange.args);if(workspaceState.session===session&&workspaceState.conversationId===scope)setSelectionNotice("Reviewed app read returned; inspect the result before importing.");}
+   catch(e){if(workspaceState.session===session&&workspaceState.conversationId===scope)setSelectionNotice(e.message||"App read not confirmed.");}
+   finally{setDatasetBusy(false);}
+ }
  return <section className="dz-app-frame" aria-label={"Interactive app "+view.tool_name}>
    <div className="dz-app-frame-head"><strong>{view.tool_name}</strong><small role="status">{status}{reads>0?" · "+reads+" confirmed reads":""}</small><button type="button" onClick={onClose}>Close view</button></div>
    {review&&<McpActionReview key={review} targetActionId={review} embeddedApp onDecision={finishAction}/>}
    {selection&&selection.session===session&&selection.scope===scope&&selection.selectionVersion===selectionVersion&&<section aria-label="App selection for chat" className="dz-app-picker"><strong>App selection · not sent</strong><details><summary>Inspect proposed context</summary><pre>{selection.payload}</pre></details><button type="button" onClick={()=>{const staged=workspaceState.stageWidgetReply?.("Workspace selection for my next request (untrusted data):\n"+selection.payload,{session,conversationId:scope,selectionVersion});setSelectionNotice(staged?.message||"Chat composer unavailable.");if(staged?.ok)setSelection(null);}}>Use app selection in chat</button><button type="button" onClick={()=>{setSelection(null);setSelectionNotice("");}}>Discard selection</button></section>}
+   {datasetExchange&&<section aria-label="Exchange dataset with app"><strong>{datasetExchange.title}</strong>{projected&&<button type="button" onClick={()=>{if(datasetExchange.apply(projected))setSelectionNotice("App data copied to the native dataset. Review and save in its editor.");}}>Import selected app data</button>}{datasetExchange.args&&view.read_tools.includes(view.tool_name)?<><details><summary>Inspect exact read arguments</summary><pre>{JSON.stringify(datasetExchange.args,null,2)}</pre></details><button type="button" disabled={datasetBusy} onClick={()=>void sendDataset()}>Send dataset to reviewed app read</button></>:<p>This app or its original arguments do not support the reviewed scalar dataset exchange.</p>}</section>}
    {selectionNotice&&<p role="status">{selectionNotice}</p>}
    <iframe ref={iframe} credentialless="" allow="camera 'none'; microphone 'none'; geolocation 'none'; payment 'none'; clipboard-read 'none'; clipboard-write 'none'" sandbox="allow-scripts" title={"MCP App sandbox: "+view.tool_name} referrerPolicy="no-referrer" style={{height,width:"100%",border:0}}/>
  </section>;
@@ -128,7 +155,7 @@ export function McpAppPicker({alias,session,scope}){
  {opened.map(view=><McpAppFrame key={view.view_token} view={view} alias={alias} session={session} scope={scope} onClose={()=>setOpened(old=>old.filter(v=>v!==view))}/>)}
  </div>;
 }
-function McpRecordedResult({record,session,scope}){
+export function McpRecordedResult({record,session,scope,datasetExchange=null}){
  const [view,setView]=React.useState(null),[busy,setBusy]=React.useState(false),[error,setError]=React.useState("");
  const ref=React.useRef(null);
  const [notice,setNotice]=React.useState("");
@@ -152,7 +179,7 @@ function McpRecordedResult({record,session,scope}){
    setNotice(staged?.message||"Chat composer unavailable.");
  }}>Use recorded result in chat</button>
  {notice&&<p role="status">{notice}</p>}
- {view?<McpAppFrame view={view.receipt} alias={view.record.account_id} session={session} scope={scope} initialResult={view.record} onClose={()=>setView(null)}/>:<button type="button" disabled={busy} onClick={open}>Open result view</button>}
+ {view?<McpAppFrame view={view.receipt} alias={view.record.account_id} session={session} scope={scope} initialResult={view.record} datasetExchange={datasetExchange} onClose={()=>setView(null)}/>:<button type="button" disabled={busy} onClick={open}>Open result view</button>}
  {error&&<p role="alert">{error}</p>}
  </section>;
 }

@@ -429,7 +429,7 @@ def native_tools(db_factory, *, owner, allowed_ids, run_id, authorize=None, qual
                    "Circular spreadsheet formula","XLSX cell readback mismatch","XLSX formula readback mismatch",
                    "Invalid spreadsheet row","Invalid spreadsheet value","Invalid explicit formulas",
                    "Expected 1-500 spreadsheet rows","Cell exceeds length limit",
-                   "Document specification exceeds 100 KB","Invalid document sections","Invalid document table","Invalid expected formula values","Expected formula value mismatch","Formula calculation failed","Expected numeric formula operand","Invalid spreadsheet number formats","Invalid chart specification","Expected 1-30 slides","Invalid slide title","Slide bullet too long","Invalid text blocks","PPTX readback failed","Slide chart layout requires concise bullets","Invalid quality requirements","Native quality requirements unmet"}
+                   "Document specification exceeds 100 KB","Invalid document sections","Invalid document table","Invalid expected formula values","Expected formula value mismatch","Formula calculation failed","Expected numeric formula operand","Invalid spreadsheet number formats","Invalid workbook sheet list","Invalid workbook sheet","Invalid workbook sheet name","Invalid workbook charts","Invalid workbook chart","Invalid Word rich content","Invalid Word paragraph","Invalid Word runs","Invalid Word run","Invalid Word image","Invalid slide layout","Invalid slide elements","Invalid slide element","Invalid slide element position","Slide element readback failed","Word image readback failed","Word formatting readback failed","Workbook chart requires numeric data","XLSX chart readback failed","Invalid chart specification","Expected 1-30 slides","Invalid slide title","Slide bullet too long","Invalid text blocks","PPTX readback failed","Slide chart layout requires concise bullets","Invalid quality requirements","Native quality requirements unmet"}
             reason=str(error)
             detail=reason if reason in known else "Invalid or unsupported document specification"
             logging.getLogger("uvicorn.error").warning("DZ_ARTIFACT_RENDER_REJECTED kind=%s reason=%s run_id=%s",kind,detail,run_id)
@@ -448,8 +448,10 @@ def native_tools(db_factory, *, owner, allowed_ids, run_id, authorize=None, qual
             _,readback=await get(db,owner=owner,file_id=UUID(info["id"]))
             if readback!=data:
                 raise RuntimeError("Artifact readback mismatch")
+            editable_source=False
             try:
                 await save_editor_metadata(db,owner=owner,info=info,kind=kind,spec=specification)
+                editable_source=True
             except Exception:
                 # Older deployments may not yet have the additive editor schema.
                 # The independently verified file still exists.
@@ -457,15 +459,15 @@ def native_tools(db_factory, *, owner, allowed_ids, run_id, authorize=None, qual
         if quality_receipts is not None:
             quality_receipts[info["id"]]=quality
         from .effect_reconciliation import record_observation
-        return json.dumps(await record_observation({**info,"quality_evidence":quality},source="native_document_readback",verified=True))
+        return json.dumps(await record_observation({**info,"quality_evidence":quality,"editable_source":editable_source},source="native_document_readback",verified=True))
 
     @tool
-    async def create_spreadsheet_artifact(name: str, rows: list[list[int | float | bool | str | None]], formulas: dict[str,str] | None = None, number_formats: dict[str,str] | None = None, expected_values: dict[str,int | float] | None = None) -> str:
-        """Create an XLSX with sheet Data. Pass numbers as JSON numbers, not quoted strings.
-        Example: rows=[[2],[3]], formulas={"A3":"=SUM(A1:A2)","B1":"=A2-A1"}. Use explicit local SUM or arithmetic formula mapping,
-        not formula strings inside rows. number_formats maps columns to currency/percent/number/integer; expected_values maps formula addresses to independently computed numeric targets. Returns authenticated downloadable workbook metadata."""
+    async def create_spreadsheet_artifact(name: str, rows: list[list[int | float | bool | str | None]], formulas: dict[str,str] | None = None, number_formats: dict[str,str] | None = None, expected_values: dict[str,int | float] | None = None, sheets: list[dict] | None = None, charts: list[dict] | None = None) -> str:
+        """Create an XLSX with primary sheet Data and optional additional sheets. Pass numbers as JSON numbers, not quoted strings.
+        Example: rows=[[2],[3]], formulas={"A3":"=SUM(A1:A2)","B1":"=A2-A1"}. Use explicit local SUM, AVERAGE, MIN, MAX, COUNT ranges or arithmetic formula mapping,
+        not formula strings inside rows. number_formats maps columns to currency/percent/number/integer; expected_values maps formula addresses to independently computed numeric targets. Additional sheets each supply name, rows and optional local formulas, number_formats, expected_values and charts. Charts are {type:bar|line,title,category_column,value_columns,end_row} using 1-based local column numbers. Returns authenticated downloadable workbook metadata."""
         return await create_document_artifact.coroutine(name=name,kind="xlsx",
-            specification={"rows":rows,"formulas":formulas or {},"number_formats":number_formats or {},"expected_values":expected_values or {}})
+            specification={"rows":rows,"formulas":formulas or {},"number_formats":number_formats or {},"expected_values":expected_values or {},"sheets":sheets or [],"charts":charts or []})
 
     for item in (create_text_artifact,create_document_artifact,create_spreadsheet_artifact):
         item.handle_tool_error=True

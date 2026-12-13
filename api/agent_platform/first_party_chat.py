@@ -11,6 +11,8 @@ import asyncio
 import hashlib
 import json
 import logging
+import math
+import re
 import os
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
@@ -207,6 +209,44 @@ async def prepare_projects(db):
             if not await db.fetchval("SELECT has_table_privilege(current_user,$1,$2)",table,privilege):
                 raise RuntimeError("Project storage permissions missing")
 
+async def prepare_conversation_layouts(db):
+    # Isolated readiness: missing migration privileges must not disable projects.
+    if not await db.fetchval("SELECT to_regclass('dz_personal_conversation_layouts') IS NOT NULL"):
+        async with db.transaction():
+            await db.execute("SELECT pg_advisory_xact_lock(hashtextextended('dz-personal-conversation-layout-schema',0))")
+            await db.execute("""CREATE TABLE IF NOT EXISTS dz_personal_conversation_layouts (
+                owner_id text NOT NULL, conversation_id uuid NOT NULL,
+                revision bigint NOT NULL CHECK (revision > 0),
+                layout jsonb, previous_layout jsonb,
+                PRIMARY KEY(owner_id,conversation_id),
+                FOREIGN KEY(conversation_id) REFERENCES dz_first_party_conversations(id) ON DELETE CASCADE);""")
+    for privilege in ("SELECT","INSERT","UPDATE","DELETE"):
+        if not await db.fetchval("SELECT has_table_privilege(current_user,$1,$2)","dz_personal_conversation_layouts",privilege):
+            raise RuntimeError("Conversation layout storage permissions missing")
+
+
+async def prepare_workspace_values(db):
+    if not await db.fetchval("SELECT to_regclass('dz_personal_workspace_values') IS NOT NULL"):
+        async with db.transaction():
+            await db.execute("SELECT pg_advisory_xact_lock(hashtextextended('dz-personal-workspace-values-schema',0))")
+            await db.execute("""CREATE TABLE IF NOT EXISTS dz_personal_workspace_values (
+                owner_id text NOT NULL, conversation_id uuid NOT NULL, request_id uuid NOT NULL,
+                widget_path text NOT NULL, schema_hash char(64) NOT NULL,
+                revision bigint NOT NULL CHECK (revision > 0), values_json jsonb NOT NULL,
+                value_kind text CHECK (value_kind IN ('numeric','text','toggle','tasks')),
+                PRIMARY KEY(owner_id,conversation_id,request_id,widget_path,schema_hash),
+                FOREIGN KEY(conversation_id) REFERENCES dz_first_party_conversations(id) ON DELETE CASCADE);""")
+    if not await db.fetchval("""SELECT EXISTS (SELECT 1 FROM pg_attribute
+        WHERE attrelid='dz_personal_workspace_values'::regclass AND attname='value_kind' AND NOT attisdropped)"""):
+        async with db.transaction():
+            await db.execute("SELECT pg_advisory_xact_lock(hashtextextended('dz-personal-workspace-values-schema',0))")
+            await db.execute("""ALTER TABLE dz_personal_workspace_values ADD COLUMN IF NOT EXISTS
+                value_kind text CHECK (value_kind IN ('numeric','text','toggle','tasks'))""")
+    for privilege in ("SELECT","INSERT","UPDATE","DELETE"):
+        if not await db.fetchval("SELECT has_table_privilege(current_user,$1,$2)","dz_personal_workspace_values",privilege):
+            raise RuntimeError("Workspace value storage permissions missing")
+
+
 def _projects_ready(request):
     if not getattr(request.app.state,"personal_projects_ready",False):
         raise HTTPException(503,"Project storage unavailable")
@@ -236,7 +276,7 @@ async def list_projects(request: Request):
     groups={}
     for row in chats:
         groups.setdefault(row["project_id"],[]).append({"id":str(row["id"]),"title":row["title"]})
-    return {"projects":[{"id":str(row["id"]),"name":row["name"],"conversations":groups.get(row["id"],[])} for row in rows]}
+    return {"projects":[{"id":str(row["id"]),"name":row["name"],"conversations":groups.get(row["id"],[])} for row in rows], "conversation_layouts_enabled":bool(getattr(request.app.state,"personal_conversation_layouts_ready",False))}
 
 @router.post("/projects")
 async def create_project(payload:ProjectCreate,request:Request):
@@ -310,18 +350,54 @@ async def unassign_project(project_id:UUID,conversation_id:UUID,request:Request)
 # Project layout is presentation state only. It never grants execution authority.
 class DeskPanel(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    id: Literal["chat", "work", "sources", "files", "activity", "apps"]
+    id: str = Field(min_length=1,max_length=26)
     size: int = Field(ge=1, le=4, strict=True)
+
+class DeskApplicationRef(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    request_id: UUID
+    widget_index: int=Field(ge=0,le=63,strict=True)
 
 class DeskLayout(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    panels: list[DeskPanel] = Field(min_length=2, max_length=6)
+    panels: list[DeskPanel] = Field(min_length=2, max_length=10)
+    columns: list[list[str]] | None = Field(default=None,min_length=1,max_length=10)
+    tree: dict | None = None
+    application: DeskApplicationRef | None = None
 
     @model_validator(mode="after")
     def unique_panels(self):
         ids = {p.id for p in self.panels}
+        native={"chat","work","sources","files","activity","apps"}
+        dynamic=ids-native
+        if dynamic and (self.application is None or len(dynamic)>8 or any(not re.fullmatch(r"c_[a-z][a-z0-9_]{0,23}",p) for p in dynamic)) or self.application is not None and not dynamic or self.application is None and len(ids)>6:
+            raise ValueError("Invalid application component binding")
         if len(ids) != len(self.panels) or "chat" not in ids:
             raise ValueError("Include chat exactly once and do not repeat any panel")
+        if self.tree is not None:
+            if self.columns is not None:
+                raise ValueError("Choose columns or a layout tree, not both")
+            def walk(node, depth=0):
+                if depth>4 or not isinstance(node,dict):
+                    raise ValueError("Invalid layout tree")
+                kind=node.get("type")
+                if kind=="panel" and set(node)=={"type","id"} and isinstance(node.get("id"),str) and node["id"] in ids:
+                    return [node["id"]]
+                children=node.get("children")
+                if not isinstance(children,list) or not 2<=len(children)<=10:
+                    raise ValueError("Invalid layout children")
+                if kind=="tabs" and set(node)=={"type","children"}:
+                    return [p for c in children for p in walk(c,depth+1)]
+                if kind=="split" and set(node)=={"type","axis","children"} and node.get("axis") in ("horizontal","vertical"):
+                    return [p for c in children for p in walk(c,depth+1)]
+                raise ValueError("Invalid layout tree")
+            flat=walk(self.tree)
+            if len(flat)!=len(ids) or set(flat)!=ids:
+                raise ValueError("Every panel must occur exactly once")
+        if self.columns is not None:
+            flat=[p for column in self.columns for p in column]
+            if any(not column or len(column)>10 for column in self.columns) or len(flat)!=len(ids) or set(flat)!=ids:
+                raise ValueError("Every panel must occur in exactly one nonempty column")
         return self
 
 class DeskLayoutPatch(BaseModel):
@@ -330,13 +406,19 @@ class DeskLayoutPatch(BaseModel):
     layout: DeskLayout | None
     conversation_id: UUID
 
+    @model_validator(mode="after")
+    def reusable_project_only(self):
+        if self.layout is not None and self.layout.application is not None:
+            raise ValueError("Response-bound applications are saved to a conversation, not a project")
+        return self
+
 def _desk_snapshot(row):
     if row is None:
         return {"revision": 0, "layout": None, "previous_layout": None}
     def decode(value):
         if value is None:
             return None
-        return DeskLayout.model_validate(json.loads(value) if isinstance(value, str) else value).model_dump()
+        return DeskLayout.model_validate(json.loads(value) if isinstance(value, str) else value).model_dump(mode="json",exclude_none=True)
     return {"revision": int(row["revision"]), "layout": decode(row["layout"]),
             "previous_layout": decode(row["previous_layout"])}
 
@@ -354,7 +436,7 @@ async def _write_desk(db, owner, project_id, payload):
             raise HTTPException(409, "Conversation is no longer in this project")
         if prior["revision"] != payload.expected_revision:
             raise HTTPException(409, "Project layout changed; refresh before saving")
-        layout = payload.layout.model_dump() if payload.layout is not None else None
+        layout = payload.layout.model_dump(mode="json",exclude_none=True) if payload.layout is not None else None
         if layout == prior["layout"]:
             return prior
         revision = prior["revision"] + 1
@@ -364,6 +446,233 @@ async def _write_desk(db, owner, project_id, payload):
             owner, project_id, revision, json.dumps(layout) if layout is not None else None,
             json.dumps(prior["layout"]) if prior["layout"] is not None else None)
         return {"revision": revision, "layout": layout, "previous_layout": prior["layout"]}
+
+class ConversationLayoutPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_revision: int = Field(ge=0, le=9007199254740990, strict=True)
+    layout: DeskLayout | None
+
+
+async def _read_conversation_desk(db, owner, cid):
+    await _require_conversation(db,user=owner,conversation_id=cid)
+    return _desk_snapshot(await db.fetchrow(
+        "SELECT revision,layout,previous_layout FROM dz_personal_conversation_layouts WHERE owner_id=$1 AND conversation_id=$2",
+        owner,cid))
+
+
+async def _write_conversation_desk(db, owner, cid, payload):
+    async with db.transaction():
+        await _project_lock(db,owner)
+        prior=await _read_conversation_desk(db,owner,cid)
+        if payload.layout is not None and payload.layout.application is not None:
+            if not await db.fetchval("SELECT 1 FROM dz_first_party_chat_requests WHERE owner_id=$1 AND conversation_id=$2 AND request_id=$3 AND status='completed'",owner,cid,payload.layout.application.request_id):
+                raise HTTPException(404,"Application response not found in this conversation")
+        if prior["revision"]!=payload.expected_revision:
+            raise HTTPException(409,"Conversation layout changed; refresh before saving")
+        layout=payload.layout.model_dump(mode="json",exclude_none=True) if payload.layout is not None else None
+        if layout==prior["layout"]:
+            return prior
+        revision=prior["revision"]+1
+        await db.execute("""INSERT INTO dz_personal_conversation_layouts(owner_id,conversation_id,revision,layout,previous_layout)
+            VALUES($1,$2,$3,$4::jsonb,$5::jsonb) ON CONFLICT(owner_id,conversation_id) DO UPDATE
+            SET revision=excluded.revision,layout=excluded.layout,previous_layout=excluded.previous_layout""",
+            owner,cid,revision,json.dumps(layout) if layout is not None else None,
+            json.dumps(prior["layout"]) if prior["layout"] is not None else None)
+        return {"revision":revision,"layout":layout,"previous_layout":prior["layout"]}
+
+
+def _conversation_layouts_ready(request):
+    if not getattr(request.app.state,"personal_conversation_layouts_ready",False):
+        raise HTTPException(503,"Conversation layout storage unavailable")
+
+
+@router.get("/conversations/{conversation_id}/layout")
+async def read_conversation_layout(conversation_id:UUID,request:Request):
+    owner=await _owner(request,changing=False)
+    _conversation_layouts_ready(request)
+    async with _conversation_db() as db:
+        return await _read_conversation_desk(db,owner,conversation_id)
+
+
+@router.patch("/conversations/{conversation_id}/layout")
+async def write_conversation_layout(conversation_id:UUID,payload:ConversationLayoutPatch,request:Request):
+    owner=await _owner(request,changing=True)
+    _conversation_layouts_ready(request)
+    async with _conversation_db() as db:
+        return await _write_conversation_desk(db,owner,conversation_id,payload)
+
+
+class WorkspaceValuesPatch(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    expected_revision:int=Field(ge=0,le=9007199254740990,strict=True)
+    values:list[str]=Field(min_length=2,max_length=24)
+    value_kind:Literal["numeric","text","toggle","tasks"]="numeric"
+
+    @model_validator(mode="after")
+    def numeric_values(self):
+        for v in self.values:
+            if self.value_kind=="text":
+                if len(v)>500 or any(ord(c)<32 and c not in "\t\n\r" for c in v):
+                    raise ValueError("Invalid text value")
+                continue
+            if self.value_kind in ("toggle","tasks"):
+                if v not in (("0","1") if self.value_kind=="toggle" else ("0","1","2")):
+                    raise ValueError("Invalid state value")
+                continue
+            if len(v)>32 or not re.fullmatch(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?",v):
+                raise ValueError("Invalid numeric worksheet value")
+            if not math.isfinite(float(v)) or abs(float(v))>1e12:
+                raise ValueError("Worksheet value outside bounds")
+        return self
+
+
+async def _workspace_value_key(db,owner,cid,rid,path,digest):
+    if not re.fullmatch(r"(?:[0-9]|[1-5][0-9]|6[0-3])(?:\.[0-7]){0,3}",path) or not re.fullmatch(r"[a-f0-9]{64}",digest):
+        raise HTTPException(422,"Invalid widget identity")
+    await _require_conversation(db,user=owner,conversation_id=cid)
+    if not await db.fetchval("""SELECT 1 FROM dz_first_party_chat_requests
+            WHERE owner_id=$1 AND conversation_id=$2 AND request_id=$3 AND status='completed'""",owner,cid,rid):
+        raise HTTPException(404,"Completed response not found")
+    return owner,cid,rid,path,digest
+
+
+async def _read_workspace_values(db,key):
+    row=await db.fetchrow("""SELECT revision,values_json FROM dz_personal_workspace_values
+        WHERE owner_id=$1 AND conversation_id=$2 AND request_id=$3 AND widget_path=$4 AND schema_hash=$5""",*key)
+    if row is None:
+        return {"revision":0,"values":None}
+    values=row["values_json"]
+    values=json.loads(values) if isinstance(values,str) else values
+    return {"revision":int(row["revision"]),"values":values}
+
+
+async def _write_workspace_values(db,owner,cid,rid,path,digest,payload,*,require_existing_kind=False):
+    async with db.transaction():
+        await _project_lock(db,owner)
+        key=await _workspace_value_key(db,owner,cid,rid,path,digest)
+        prior=await _read_workspace_values(db,key)
+        if prior["revision"]!=payload.expected_revision:
+            raise HTTPException(409,"Workspace values changed; review latest before saving")
+        kind=await db.fetchval("""SELECT value_kind FROM dz_personal_workspace_values
+            WHERE owner_id=$1 AND conversation_id=$2 AND request_id=$3 AND widget_path=$4 AND schema_hash=$5""",*key)
+        if (kind is not None and kind!=payload.value_kind) or (require_existing_kind and kind!=payload.value_kind):
+            raise HTTPException(409,"Dataset type does not match; review and save from the original editor")
+        if prior["values"]==payload.values and kind is not None:
+            return prior
+        if prior["revision"]==0:
+            count=await db.fetchval("SELECT count(*) FROM dz_personal_workspace_values WHERE owner_id=$1 AND conversation_id=$2",owner,cid)
+            total=await db.fetchval("SELECT count(*) FROM dz_personal_workspace_values WHERE owner_id=$1",owner)
+            if count>=128 or total>=4096:
+                raise HTTPException(429,"Saved workspace value quota reached")
+        revision=prior["revision"]+1
+        await db.execute("""INSERT INTO dz_personal_workspace_values
+            (owner_id,conversation_id,request_id,widget_path,schema_hash,revision,values_json,value_kind)
+            VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8) ON CONFLICT(owner_id,conversation_id,request_id,widget_path,schema_hash)
+            DO UPDATE SET revision=excluded.revision,values_json=excluded.values_json,value_kind=excluded.value_kind""",*key,revision,json.dumps(payload.values),payload.value_kind)
+        return {"revision":revision,"values":payload.values}
+
+
+# Durable workspace operations target existing saved datasets in one bound
+# conversation. Neither the model nor an external provider selects the owner.
+from .capability_hub import WorkflowContract, with_workflow_contract
+
+WORKSPACE_VALUE_CONTRACTS={
+    "workspace_values_get":WorkflowContract("Saved dataset identity, revision and scalar values","read"),
+    "workspace_values_update":WorkflowContract("Committed saved dataset revision and exact scalar values","write",("expected_revision","values")),
+}
+
+
+def _workspace_scalar_values(values,kind):
+    """Convert JSON scalars only, preserving the declared dataset type."""
+    if not isinstance(values,list) or not 2<=len(values)<=24:
+        raise ValueError("Invalid dataset values")
+    result=[]
+    for value in values:
+        if isinstance(value,str):
+            result.append(value)
+        elif kind=="numeric" and type(value) in (int,float) and abs(value)<=1e12 and math.isfinite(value):
+            result.append(str(value))
+        elif kind=="toggle" and type(value) is bool:
+            result.append("1" if value else "0")
+        elif kind=="toggle" and type(value) is int and value in (0,1):
+            result.append(str(value))
+        elif kind=="tasks" and type(value) is int and value in (0,1,2):
+            result.append(str(value))
+        else:
+            raise ValueError("Invalid typed dataset value")
+    return result
+
+
+def workspace_value_tools(*,owner,conversation_id,db_factory,authorize,durable=False):
+    from langchain_core.tools import tool, ToolException
+
+    @tool
+    async def workspace_values_list()->dict:
+        """List saved dataset identities and current revisions for this conversation only."""
+        await authorize()
+        async with db_factory() as db:
+            await _require_conversation(db,user=owner,conversation_id=conversation_id)
+            rows=await db.fetch("""SELECT request_id,widget_path,schema_hash,revision,value_kind
+                FROM dz_personal_workspace_values WHERE owner_id=$1 AND conversation_id=$2
+                ORDER BY request_id,widget_path,schema_hash LIMIT 128""",owner,conversation_id)
+        return {"datasets":[{"request_id":str(row["request_id"]),"path":row["widget_path"],
+            "digest":str(row["schema_hash"]),"revision":int(row["revision"]),"value_kind":row["value_kind"]} for row in rows]}
+
+    @tool
+    async def workspace_values_get(request_id:UUID,path:str,digest:str)->dict:
+        """Read an exact existing saved dataset in the bound conversation. Use list to discover identities."""
+        await authorize()
+        async with db_factory() as db:
+            key=await _workspace_value_key(db,owner,conversation_id,request_id,path,digest)
+            receipt=await _read_workspace_values(db,key)
+        if receipt["revision"]==0:
+            raise ToolException("Saved dataset not found")
+        return {"request_id":str(request_id),"path":path,"digest":digest,**receipt}
+
+    @tool
+    async def workspace_values_update(request_id:UUID,path:str,digest:str,expected_revision:int,values:list[str|int|float|bool],value_kind:Literal["numeric","text","toggle","tasks"]="numeric")->dict:
+        """For a confirmed workflow only: replace the exact saved dataset values with literal or earlier bound typed scalar values. Preserve its length and revision. Never create a dataset or mutate an external app."""
+        if not durable:
+            raise ToolException("Use an explicitly confirmed workflow for unattended dataset updates; the foreground editor is unchanged")
+        await authorize()
+        payload=WorkspaceValuesPatch(expected_revision=expected_revision,values=_workspace_scalar_values(values,value_kind),value_kind=value_kind)
+        async with db_factory() as db:
+            key=await _workspace_value_key(db,owner,conversation_id,request_id,path,digest)
+            prior=await _read_workspace_values(db,key)
+            if prior["revision"]==0 or prior["revision"]!=expected_revision or len(prior["values"])!=len(payload.values):
+                raise ToolException("Saved dataset missing, changed or incompatible; no update")
+            # Existing values must also satisfy the same bounded scalar contract.
+            WorkspaceValuesPatch(expected_revision=expected_revision,values=prior["values"],value_kind=value_kind)
+            receipt=await _write_workspace_values(db,owner,conversation_id,request_id,path,digest,payload,require_existing_kind=True)
+            checked=await _read_workspace_values(db,key)
+            if checked!=receipt or checked["values"]!=payload.values:
+                raise ToolException("Dataset write outcome unconfirmed; do not replay")
+        from .effect_reconciliation import record_observation
+        return await record_observation({"request_id":str(request_id),"path":path,"digest":digest,**checked},
+                                        source="workspace_dataset_readback",verified=True)
+
+    bound=[with_workflow_contract(t,WORKSPACE_VALUE_CONTRACTS[t.name]) for t in (workspace_values_get,workspace_values_update)]
+    return bound if durable else [workspace_values_list,*bound]
+
+
+@router.get("/conversations/{conversation_id}/widgets/{request_id}/{path}/{digest}")
+async def read_workspace_values(conversation_id:UUID,request_id:UUID,path:str,digest:str,request:Request):
+    owner=await _owner(request,changing=False)
+    if not getattr(request.app.state,"personal_workspace_values_ready",False):
+        raise HTTPException(503,"Workspace value storage unavailable")
+    async with _conversation_db() as db:
+        key=await _workspace_value_key(db,owner,conversation_id,request_id,path,digest)
+        return await _read_workspace_values(db,key)
+
+
+@router.patch("/conversations/{conversation_id}/widgets/{request_id}/{path}/{digest}")
+async def write_workspace_values(conversation_id:UUID,request_id:UUID,path:str,digest:str,payload:WorkspaceValuesPatch,request:Request):
+    owner=await _owner(request,changing=True)
+    if not getattr(request.app.state,"personal_workspace_values_ready",False):
+        raise HTTPException(503,"Workspace value storage unavailable")
+    async with _conversation_db() as db:
+        return await _write_workspace_values(db,owner,conversation_id,request_id,path,digest,payload)
+
 
 @router.get("/projects/{project_id}/layout")
 async def read_project_layout(project_id: UUID, request: Request):
@@ -783,7 +1092,8 @@ async def messages(conversation_id: UUID, request: Request):
         try:
             async with _conversation_db() as db:
                 saved = await db.fetch("""SELECT DISTINCT ON (a.id)
-                    a.id,a.filename,a.content_type,a.byte_count,a.sha256,a.direction
+                    a.id,a.filename,a.content_type,a.byte_count,a.sha256,a.direction,
+                    (to_jsonb(a)->>\'editor_source\') IS NOT NULL AS editable_source
                     FROM dz_first_party_chat_requests r
                     CROSS JOIN LATERAL jsonb_array_elements(
                         CASE WHEN jsonb_typeof(r.response->'artifacts')='array'
@@ -794,7 +1104,7 @@ async def messages(conversation_id: UUID, request: Request):
                     WHERE r.owner_id=$1 AND r.conversation_id=$2 AND r.status='completed'
                     ORDER BY a.id LIMIT 100""", user, conversation_id)
             from .artifacts import metadata
-            outputs = [metadata(a) for a in saved]
+            outputs = [{**metadata(a),"editable_source":bool(a.get("editable_source"))} for a in saved]
             outputs_available = True
         except (asyncpg.UndefinedTableError, asyncpg.UndefinedColumnError):
             # Older schemas can still restore text history.
@@ -1059,11 +1369,13 @@ def _attach_history_source_evidence(rows, evidence_rows):
                 items = execution.get(key)
                 return [n for n in items[:40] if isinstance(n, str)
                         and re.fullmatch(r"[A-Za-z0-9_-]{1,80}", n)] if isinstance(items, list) else []
+            from .execution_contract import validated_objective_checks
             execution_by_message[message] = {
                 "tool_names": names("tool_names"),
                 "failed_tool_names": names("failed_tool_names"),
                 "failed_tool_count": execution["failed_tool_count"],
                 "status": execution["status"], "objective_verified": False,
+                **({"objective_checks":validated_objective_checks(execution["objective_checks"])} if execution.get("objective_checks") else {}),
             }
         values = row["source_hashes"]
         if isinstance(values, str):
@@ -2637,7 +2949,9 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                         and os.getenv("DRAGONZPYDER_PERSONAL_MEMORY_RECALL_ENABLED","1")=="1"))
                 product_tools=user_context_tools(user_context)
                 if user_context.appearance_ready:
-                    product_tools.extend(appearance_tools(owner=user,db_factory=_conversation_db,authorize=authorize_product_context))
+                    product_tools.extend(appearance_tools(owner=user,db_factory=_conversation_db,authorize=authorize_product_context,foreground_message=payload.message))
+                if getattr(request.app.state,"personal_workspace_values_ready",False):
+                    product_tools.extend(workspace_value_tools(owner=user,conversation_id=conversation_id,db_factory=_conversation_db,authorize=authorize_product_context))
             if computer_run is not None and (memory_tools or product_tools) and getattr(computer_run, 'warm_reuse_enabled', False):
                 computer_run.disable_warm_reuse()
             agent = build_agent(
@@ -2829,7 +3143,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         if emit is not None:
             emit({"type":"reset"})
     from .execution_contract import (
-        explicit_artifact_requirements, artifact_matches, artifact_delivery_evidence, native_structure_evidence,
+        explicit_artifact_requirements, artifact_matches, artifact_delivery_evidence, native_structure_evidence, objective_checks,
     )
     deferred_request = bool(workflow_draft or workflow or cron or event_subscription or event_requested or event_confirmation_id or confirmation_id or
                             _automatic_durable_requested(payload,authority))
@@ -2842,10 +3156,11 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         async with _conversation_db() as db:
             # to_jsonb permits older deployments without the additive role column.
             files = await db.fetch("""SELECT id,filename,content_type,byte_count,sha256,direction,
-                COALESCE(to_jsonb(a)->>'delivery_role','unclassified') AS delivery_role
+                COALESCE(to_jsonb(a)->>'delivery_role','unclassified') AS delivery_role,
+                (to_jsonb(a)->>'editor_source') IS NOT NULL AS editable_source
                 FROM dz_agent_artifacts a WHERE owner_id=$1 AND run_id=$2 AND direction='generated'
                 AND storage_state='ready' ORDER BY created_at""",user,artifact_run)
-            generated = [artifacts.metadata(row) for row in files if row["delivery_role"]!="intermediate"]
+            generated = [{**artifacts.metadata(row),"editable_source":bool(row.get("editable_source"))} for row in files if row["delivery_role"]!="intermediate"]
             intermediate_artifacts=[{**artifacts.metadata(row),"delivery_role":"intermediate"}
                                     for row in files if row["delivery_role"]=="intermediate"]
             if (requirements or emit is not None) and generated:
@@ -2858,7 +3173,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                                 continue
                             try:
                                 checked, _ = await artifacts.get(db, owner=user, file_id=UUID(info["id"]))
-                                valid = checked == info
+                                valid = checked == {k:v for k,v in info.items() if k!="editable_source"}
                             except Exception:
                                 valid = False
                             if valid and required:
@@ -2896,6 +3211,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         report["answer"]="No usable source evidence was observed for the requested web retrieval. The requested research is not verified."
         if emit is not None:
             emit({"type":"reset"})
+    report["objective_checks"]=objective_checks(delivery,methods)
     research["answer_source_hashes"] = run_telemetry.answer_source_evidence(report["answer"][:MAX_AGENT_RESPONSE_TEXT])
     usage_evidence = None
     try:

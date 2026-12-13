@@ -64,9 +64,9 @@ def _formula_dependencies(address, formula):
     target = coordinate(address)
     if not isinstance(formula, str) or len(formula) > 256 or not formula.startswith("="):
         raise ValueError("Invalid formula")
-    summed = re.fullmatch(r"=SUM\(([A-Z]{1,2}[1-9][0-9]{0,2}):([A-Z]{1,2}[1-9][0-9]{0,2})\)", formula)
+    summed = re.fullmatch(r"=(SUM|AVERAGE|MIN|MAX|COUNT)\(([A-Z]{1,2}[1-9][0-9]{0,2}):([A-Z]{1,2}[1-9][0-9]{0,2})\)", formula)
     if summed:
-        (r1, c1), (r2, c2) = [coordinate(ref) for ref in summed.groups()]
+        (r1, c1), (r2, c2) = [coordinate(ref) for ref in summed.groups()[1:]]
         if r1 > r2 or c1 > c2:
             raise ValueError("Invalid SUM range")
         deps = {(r, c) for r in range(r1, r2+1) for c in range(c1, c2+1)}
@@ -152,7 +152,7 @@ def _report_sections(spec):
 
 
 def _verify_expected_values(sheet, expected):
-    """Evaluate only the previously validated local arithmetic/SUM subset.
+    """Evaluate only the previously validated local arithmetic and range-function subset.
     
     This is an independent numeric check against declared expected values,
     not a complete spreadsheet engine or an assurance of source correctness.
@@ -175,11 +175,24 @@ def _verify_expected_values(sheet, expected):
             return cell.value
         formula=cell.value
         _formula_dependencies(address,formula)
-        match=re.fullmatch(r"=SUM\(([A-Z]{1,2}[1-9][0-9]{0,2}):([A-Z]{1,2}[1-9][0-9]{0,2})\)",formula)
+        match=re.fullmatch(r"=(SUM|AVERAGE|MIN|MAX|COUNT)\(([A-Z]{1,2}[1-9][0-9]{0,2}):([A-Z]{1,2}[1-9][0-9]{0,2})\)",formula)
         if match:
-            left,top,right,bottom=range_boundaries(":".join(match.groups()))
+            function,start,end=match.groups()
+            left,top,right,bottom=range_boundaries(start+":"+end)
             values=(read(c.coordinate) for row in sheet.iter_rows(min_row=top,max_row=bottom,min_col=left,max_col=right) for c in row)
-            result=sum(finite(v) for v in values if type(v) in (int,float))
+            numbers=[finite(v) for v in values if type(v) in (int,float)]
+            if function=="SUM":
+                result=sum(numbers)
+            elif function=="COUNT":
+                result=len(numbers)
+            elif function=="AVERAGE":
+                if not numbers:
+                    raise ValueError("Formula calculation failed")
+                result=sum(numbers)/len(numbers)
+            elif function=="MIN":
+                result=min(numbers,default=0)
+            else:
+                result=max(numbers,default=0)
         else:
             def expr(node):
                 if isinstance(node,ast.Constant):return finite(node.value)
@@ -220,6 +233,187 @@ def _chart_data(spec):
         if not isinstance(s,dict) or set(s)!={"name","values"} or not isinstance(s["name"],str) or not 1<=len(s["name"])<=50 or not isinstance(s["values"],list) or len(s["values"])!=len(categories) or any(type(v) not in (int,float) or not math.isfinite(v) for v in s["values"]):
             raise ValueError("Invalid chart specification")
     return categories,series,title
+
+
+def _workbook_sheets(spec):
+    extra=spec.get("sheets",[])
+    if not isinstance(extra,list) or len(extra)>7:
+        raise ValueError("Invalid workbook sheet list")
+    result=[("Data",spec)]
+    seen={"data"}
+    for item in extra:
+        if not isinstance(item,dict) or set(item)-{"name","rows","formulas","number_formats","expected_values","charts"}:
+            raise ValueError("Invalid workbook sheet")
+        name=item.get("name")
+        if (not isinstance(name,str) or not 1<=len(name)<=31 or name!=name.strip()
+                or re.search(r"[\[\]:*?/\\\x00-\x1f]",name) or name.startswith("'") or name.endswith("'")
+                or name.casefold() in seen):
+            raise ValueError("Invalid workbook sheet name")
+        seen.add(name.casefold())
+        result.append((name,item))
+    return result
+
+
+def _add_workbook_charts(ws, charts):
+    from openpyxl.chart import BarChart,LineChart,Reference
+    from openpyxl.utils import get_column_letter
+    if not isinstance(charts,list) or len(charts)>4:
+        raise ValueError("Invalid workbook charts")
+    for index,entry in enumerate(charts):
+        if not isinstance(entry,dict) or set(entry)!={"type","title","category_column","value_columns","end_row"}:
+            raise ValueError("Invalid workbook chart")
+        kind,title,category,values,end=(entry[k] for k in ("type","title","category_column","value_columns","end_row"))
+        if (kind not in ("bar","line") or not isinstance(title,str) or len(title)>100
+                or type(category) is not int or not 1<=category<=ws.max_column
+                or type(end) is not int or not 2<=end<=ws.max_row
+                or not isinstance(values,list) or not 1<=len(values)<=4
+                or any(type(c) is not int or not 1<=c<=ws.max_column or c==category for c in values)
+                or len(set(values))!=len(values)):
+            raise ValueError("Invalid workbook chart")
+        chart=BarChart() if kind=="bar" else LineChart()
+        chart.title=title
+        chart.height=8
+        chart.width=15
+        for col in values:
+            if not any(type(ws.cell(row,col).value) in (int,float) or ws.cell(row,col).data_type=="f" for row in range(2,end+1)):
+                raise ValueError("Workbook chart requires numeric data")
+            if any(ws.cell(row,col).value is not None and type(ws.cell(row,col).value) not in (int,float)
+                   and ws.cell(row,col).data_type!="f" for row in range(2,end+1)):
+                raise ValueError("Workbook chart requires numeric data")
+            chart.add_data(Reference(ws,min_col=col,min_row=1,max_row=end),titles_from_data=True)
+        chart.set_categories(Reference(ws,min_col=category,min_row=2,max_row=end))
+        ws.add_chart(chart,get_column_letter(ws.max_column+2)+str(2+index*17))
+
+
+def _word_rich_content(doc, spec):
+    from docx.shared import Pt, RGBColor, Inches
+    from PIL import Image
+    import base64
+    import binascii
+    rich=spec.get("rich_paragraphs",[])
+    images=spec.get("images",[])
+    if not isinstance(rich,list) or len(rich)>30 or not isinstance(images,list) or len(images)>4:
+        raise ValueError("Invalid Word rich content")
+    expected=[]
+    for entry in rich:
+        if not isinstance(entry,dict) or set(entry)!={"runs","alignment"} or entry["alignment"] not in ("left","center","right","justify"):
+            raise ValueError("Invalid Word paragraph")
+        runs=entry["runs"]
+        if not isinstance(runs,list) or not 1<=len(runs)<=20:
+            raise ValueError("Invalid Word runs")
+        from docx.enum.text import WD_ALIGN_PARAGRAPH
+        alignment={"left":WD_ALIGN_PARAGRAPH.LEFT,"center":WD_ALIGN_PARAGRAPH.CENTER,"right":WD_ALIGN_PARAGRAPH.RIGHT,"justify":WD_ALIGN_PARAGRAPH.JUSTIFY}[entry["alignment"]]
+        paragraph=doc.add_paragraph()
+        paragraph.alignment=alignment
+        for item in runs:
+            if (not isinstance(item,dict) or set(item)!={"text","bold","italic","underline","size","color"}
+                    or not isinstance(item["text"],str) or len(item["text"])>3000
+                    or any(type(item[k]) is not bool for k in ("bold","italic","underline"))
+                    or type(item["size"]) is not int or not 8<=item["size"]<=48
+                    or not isinstance(item["color"],str) or not re.fullmatch(r"#[a-fA-F0-9]{6}",item["color"])):
+                raise ValueError("Invalid Word run")
+            run=paragraph.add_run(item["text"])
+            run.bold=item["bold"]
+            run.italic=item["italic"]
+            run.underline=item["underline"]
+            run.font.size=Pt(item["size"])
+            run.font.color.rgb=RGBColor.from_string(item["color"][1:].upper())
+        expected.append((len(doc.paragraphs)-1,entry))
+    image_bytes=[]
+    for entry in images:
+        if (not isinstance(entry,dict) or set(entry)!={"data_base64","format","alt","width"}
+                or not isinstance(entry["data_base64"],str) or len(entry["data_base64"])>65536
+                or entry["format"] not in ("PNG","JPEG")
+                or not isinstance(entry["alt"],str) or len(entry["alt"])>200
+                or type(entry["width"]) not in (int,float) or not math.isfinite(entry["width"]) or not 1<=entry["width"]<=6):
+            raise ValueError("Invalid Word image")
+        try:
+            raw=base64.b64decode(entry["data_base64"],validate=True)
+            if not 1<=len(raw)<=49152:
+                raise ValueError("Invalid Word image")
+            with Image.open(BytesIO(raw)) as im:
+                w,h=im.size
+                if im.format!=entry["format"] or not 1<=w<=2048 or not 1<=h<=2048 or getattr(im,"n_frames",1)!=1:
+                    raise ValueError("Invalid Word image")
+                im.verify()
+        except (ValueError,OSError,binascii.Error,Image.DecompressionBombError):
+            raise ValueError("Invalid Word image") from None
+        picture=doc.add_picture(BytesIO(raw),width=Inches(min(entry["width"],7.5*w/h)))
+        picture._inline.docPr.set("descr",entry["alt"])
+        image_bytes.append(raw)
+    return expected,image_bytes
+
+
+def _verify_word_rich_content(doc,data,expected,images):
+    if len(doc.inline_shapes)!=len(images):
+        raise ValueError("Word image readback failed")
+    for index,entry in expected:
+        paragraph=doc.paragraphs[index]
+        if len(paragraph.runs)!=len(entry["runs"]):
+            raise ValueError("Word formatting readback failed")
+        for run,item in zip(paragraph.runs,entry["runs"]):
+            if (run.text!=item["text"] or run.bold!=item["bold"] or run.italic!=item["italic"]
+                    or run.underline!=item["underline"] or run.font.size.pt!=item["size"]
+                    or str(run.font.color.rgb)!=item["color"][1:].upper()):
+                raise ValueError("Word formatting readback failed")
+    with zipfile.ZipFile(BytesIO(data)) as archive:
+        media=[archive.read(name) for name in archive.namelist() if name.startswith("word/media/")]
+        if any(raw not in media for raw in images):
+            raise ValueError("Word image readback failed")
+
+
+def _slide_elements(slide, elements, slide_width, slide_height):
+    from pptx.util import Inches,Pt
+    from pptx.dml.color import RGBColor
+    from pptx.enum.shapes import MSO_SHAPE
+    if not isinstance(elements,list) or len(elements)>20:
+        raise ValueError("Invalid slide elements")
+    expected=[]
+    for i,entry in enumerate(elements):
+        if not isinstance(entry,dict) or set(entry)!={"type","text","x","y","w","h","fill","color","size","bold"}:
+            raise ValueError("Invalid slide element")
+        kind=entry["type"]
+        if (kind not in ("textbox","rectangle","ellipse") or not isinstance(entry["text"],str)
+                or len(entry["text"])>500 or type(entry["size"]) is not int or not 8<=entry["size"]<=60
+                or type(entry["bold"]) is not bool or not isinstance(entry["color"],str)
+                or not re.fullmatch(r"#[0-9a-fA-F]{6}",entry["color"])
+                or (entry["fill"] is not None and (not isinstance(entry["fill"],str)
+                    or not re.fullmatch(r"#[0-9a-fA-F]{6}",entry["fill"])))):
+            raise ValueError("Invalid slide element")
+        if any(type(entry[k]) not in (int,float) or abs(entry[k])>14 or not math.isfinite(entry[k]) for k in ("x","y","w","h")):
+            raise ValueError("Invalid slide element position")
+        x,y,w,h=[Inches(entry[k]) for k in ("x","y","w","h")]
+        if min(x,y)<0 or min(w,h)<Inches(.25) or x+w>slide_width or y+h>slide_height:
+            raise ValueError("Invalid slide element position")
+        shape=(slide.shapes.add_textbox(x,y,w,h) if kind=="textbox"
+               else slide.shapes.add_shape(MSO_SHAPE.RECTANGLE if kind=="rectangle" else MSO_SHAPE.OVAL,x,y,w,h))
+        name="DZ authored element "+str(i+1)
+        shape.name=name
+        if entry["fill"] is None:
+            shape.fill.background()
+        else:
+            shape.fill.solid()
+            shape.fill.fore_color.rgb=RGBColor.from_string(entry["fill"][1:].upper())
+        shape.line.fill.background()
+        tf=shape.text_frame
+        tf.word_wrap=True
+        tf.text=entry["text"]
+        for paragraph in tf.paragraphs:
+            paragraph.font.size=Pt(entry["size"])
+            paragraph.font.bold=entry["bold"]
+            paragraph.font.color.rgb=RGBColor.from_string(entry["color"][1:].upper())
+        expected.append((name,(x,y,w,h),entry["text"]))
+    return expected
+
+
+def _verify_slide_elements(slide,expected):
+    actual={shape.name:shape for shape in slide.shapes if shape.name.startswith("DZ authored element ")}
+    if len(actual)!=len(expected):
+        raise ValueError("Slide element readback failed")
+    for name,bounds,text in expected:
+        shape=actual.get(name)
+        if shape is None or (shape.left,shape.top,shape.width,shape.height)!=bounds or shape.text!=text:
+            raise ValueError("Slide element readback failed")
 
 
 def render_document(kind: str, spec: dict) -> bytes:
@@ -341,81 +535,93 @@ def render_document(kind: str, spec: dict) -> bytes:
                             cell._tc.get_or_add_tcPr().append(shade)
                 repeat=OxmlElement("w:tblHeader")
                 table.rows[0]._tr.get_or_add_trPr().append(repeat)
+        expected_rich,expected_images=_word_rich_content(doc,spec)
         doc.save(out)
         verified=Document(BytesIO(out.getvalue()))
+        _verify_word_rich_content(verified,out.getvalue(),expected_rich,expected_images)
         if not verified.paragraphs or len(verified.tables)!=sum("table" in s for s in sections):
             raise ValueError("DOCX readback failed")
     elif kind=="xlsx":
         from openpyxl import Workbook, load_workbook
         from openpyxl.styles import Font, PatternFill, Alignment
         from openpyxl.utils import get_column_letter
-        rows=spec.get("rows",[])
-        if not isinstance(rows,list) or not rows or len(rows)>500:
-            raise ValueError("Expected 1-500 spreadsheet rows")
-        formulas=spec.get("formulas",{})
-        if not isinstance(formulas,dict) or len(formulas)>100:
-            raise ValueError("Invalid explicit formulas")
+        sheets=_workbook_sheets(spec)
         book=Workbook()
-        ws=book.active
-        ws.title="Data"
-        for i,row in enumerate(rows,1):
-            if not isinstance(row,list) or len(row)>40:
-                raise ValueError("Invalid spreadsheet row")
-            for j,value in enumerate(row,1):
-                if value is not None and type(value) not in (str,int,float,bool):
-                    raise ValueError("Invalid spreadsheet value")
-                if isinstance(value,str) and len(value)>3000:
-                    raise ValueError("Cell exceeds length limit")
-                cell=ws.cell(i,j,value)
-                # Treat all strings as literal data, not spreadsheet formulas.
-                if isinstance(value,str):
-                    cell.data_type="s"
-                if i==1:
-                    cell.font=Font(bold=True,color="FFFFFF")
-                    cell.fill=PatternFill("solid",fgColor="263746")
-        # Only bounded local SUM ranges and arithmetic; strings remain literal.
-        # Validate all dependencies before inserting any formula.
-        _validate_formulas(formulas)
-        for address,formula in formulas.items():
-            ws[address]=formula
-        formats=spec.get("number_formats",{})
-        allowed_formats={"currency":'"$"#,##0.00;[Red]("$"#,##0.00)',"percent":"0.00%","number":"#,##0.00","integer":"#,##0"}
-        if not isinstance(formats,dict) or len(formats)>40:
-            raise ValueError("Invalid spreadsheet number formats")
-        for col,fmt in formats.items():
-            if not isinstance(col,str) or not re.fullmatch(r"[A-Z]{1,2}",col) or not isinstance(fmt,str) or fmt not in allowed_formats or ws[col+"1"].column>40:
+        for index,(name,sheet_spec) in enumerate(sheets):
+            ws=book.active if index==0 else book.create_sheet()
+            ws.title=name
+            rows=sheet_spec.get("rows",[])
+            if not isinstance(rows,list) or not rows or len(rows)>500:
+                raise ValueError("Expected 1-500 spreadsheet rows")
+            formulas=sheet_spec.get("formulas",{})
+            if not isinstance(formulas,dict) or len(formulas)>100:
+                raise ValueError("Invalid explicit formulas")
+            for i,row in enumerate(rows,1):
+                if not isinstance(row,list) or len(row)>40:
+                    raise ValueError("Invalid spreadsheet row")
+                for j,value in enumerate(row,1):
+                    if value is not None and type(value) not in (str,int,float,bool):
+                        raise ValueError("Invalid spreadsheet value")
+                    if type(value) is float and not math.isfinite(value):
+                        raise ValueError("Invalid spreadsheet value")
+                    if isinstance(value,str) and len(value)>3000:
+                        raise ValueError("Cell exceeds length limit")
+                    cell=ws.cell(i,j,value)
+                    # Treat all strings as literal data, not spreadsheet formulas.
+                    if isinstance(value,str):
+                        cell.data_type="s"
+                    if i==1:
+                        cell.font=Font(bold=True,color="FFFFFF")
+                        cell.fill=PatternFill("solid",fgColor="263746")
+            # Only bounded local range functions and arithmetic; strings remain literal.
+            # Validate all dependencies before inserting any formula.
+            _validate_formulas(formulas)
+            for address,formula in formulas.items():
+                ws[address]=formula
+            formats=sheet_spec.get("number_formats",{})
+            allowed_formats={"currency":'"$"#,##0.00;[Red]("$"#,##0.00)',"percent":"0.00%","number":"#,##0.00","integer":"#,##0"}
+            if not isinstance(formats,dict) or len(formats)>40:
                 raise ValueError("Invalid spreadsheet number formats")
-            for row in range(2,ws.max_row+1):
-                ws[col+str(row)].number_format=allowed_formats[fmt]
-        for j in range(1,ws.max_column+1):
-            width=max((len(str(ws.cell(i,j).value or "")) for i in range(1,ws.max_row+1)),default=0)
-            ws.column_dimensions[get_column_letter(j)].width=min(44,max(12,width+3))
-        for i,row in enumerate(ws.iter_rows(),1):
-            for cell in row:
-                cell.alignment=Alignment(vertical="center",wrap_text=True)
-                if i>1 and i%2==0:
-                    cell.fill=PatternFill("solid",fgColor="EFF4F6")
-        ws.freeze_panes="A2"
-        ws.row_dimensions[1].height=24
-        ws.sheet_view.showGridLines=False
+            for col,fmt in formats.items():
+                if not isinstance(col,str) or not re.fullmatch(r"[A-Z]{1,2}",col) or not isinstance(fmt,str) or fmt not in allowed_formats or ws[col+"1"].column>40:
+                    raise ValueError("Invalid spreadsheet number formats")
+                for row in range(2,ws.max_row+1):
+                    ws[col+str(row)].number_format=allowed_formats[fmt]
+            for j in range(1,ws.max_column+1):
+                width=max((len(str(ws.cell(i,j).value or "")) for i in range(1,ws.max_row+1)),default=0)
+                ws.column_dimensions[get_column_letter(j)].width=min(44,max(12,width+3))
+            for i,row in enumerate(ws.iter_rows(),1):
+                for cell in row:
+                    cell.alignment=Alignment(vertical="center",wrap_text=True)
+                    if i>1 and i%2==0:
+                        cell.fill=PatternFill("solid",fgColor="EFF4F6")
+            ws.freeze_panes="A2"
+            ws.row_dimensions[1].height=24
+            ws.sheet_view.showGridLines=False
+            _add_workbook_charts(ws,sheet_spec.get("charts",[]))
         book.save(out)
         readback=load_workbook(BytesIO(out.getvalue()),read_only=False,keep_links=False)
         try:
-            if "Data" not in readback.sheetnames:
+            if readback.sheetnames!=[name for name,_ in sheets]:
                 raise ValueError("XLSX readback failed")
-            from openpyxl.utils import get_column_letter
-            actual = {(get_column_letter(j)+str(i)):cell for i,row in enumerate(readback["Data"].iter_rows(),1) for j,cell in enumerate(row,1)}
-            for i,row in enumerate(rows,1):
-                for j,expected in enumerate(row,1):
-                    address=get_column_letter(j)+str(i)
+            for name,sheet_spec in sheets:
+                rows=sheet_spec["rows"]
+                formulas=sheet_spec.get("formulas",{})
+                from openpyxl.utils import get_column_letter
+                actual = {(get_column_letter(j)+str(i)):cell for i,row in enumerate(readback[name].iter_rows(),1) for j,cell in enumerate(row,1)}
+                for i,row in enumerate(rows,1):
+                    for j,expected in enumerate(row,1):
+                        address=get_column_letter(j)+str(i)
+                        cell=actual.get(address)
+                        if address not in formulas and not _cell_readback_matches(cell.value if cell else None, expected):
+                            raise ValueError("XLSX cell readback mismatch")
+                for address,formula in formulas.items():
                     cell=actual.get(address)
-                    if address not in formulas and not _cell_readback_matches(cell.value if cell else None, expected):
-                        raise ValueError("XLSX cell readback mismatch")
-            for address,formula in formulas.items():
-                cell=actual.get(address)
-                if cell is None or cell.value != formula or cell.data_type!="f":
-                    raise ValueError("XLSX formula readback mismatch")
-            _verify_expected_values(readback["Data"],spec.get("expected_values",{}))
+                    if cell is None or cell.value != formula or cell.data_type!="f":
+                        raise ValueError("XLSX formula readback mismatch")
+                _verify_expected_values(readback[name],sheet_spec.get("expected_values",{}))
+                if len(readback[name]._charts)!=len(sheet_spec.get("charts",[])):
+                    raise ValueError("XLSX chart readback failed")
         finally:
             readback.close()
     else:
@@ -432,12 +638,20 @@ def render_document(kind: str, spec: dict) -> bytes:
         deck.slide_width=Inches(13.3333)
         deck.slide_height=Inches(7.5)
         deck.core_properties.title=title
+        expected_elements=[]
         for entry in slides:
             if not isinstance(entry,dict) or not isinstance(entry.get("title"),str) or len(entry["title"])>100:
                 raise ValueError("Invalid slide title")
             bullets=strings(entry.get("bullets",[]),6)
             if any(len(b)>180 for b in bullets):
                 raise ValueError("Slide bullet too long")
+            layout=entry.get("layout","standard")
+            if layout not in ("standard","blank") or layout=="blank" and (bullets or "chart" in entry):
+                raise ValueError("Invalid slide layout")
+            if layout=="blank":
+                slide=deck.slides.add_slide(deck.slide_layouts[6])
+                expected_elements.append(_slide_elements(slide,entry.get("elements",[]),deck.slide_width,deck.slide_height))
+                continue
             slide=deck.slides.add_slide(deck.slide_layouts[1])
             heading=slide.shapes.title
             heading.left,heading.top,heading.width,heading.height=Inches(.65),Inches(.55),Inches(12),Inches(1.0)
@@ -485,10 +699,13 @@ def render_document(kind: str, spec: dict) -> bytes:
             p.text=str(len(deck.slides))
             p.font.size=Pt(10)
             p.font.color.rgb=RGBColor.from_string("64748B")
+            expected_elements.append(_slide_elements(slide,entry.get("elements",[]),deck.slide_width,deck.slide_height))
         deck.save(out)
         checked=Presentation(BytesIO(out.getvalue()))
         if len(checked.slides)!=len(slides) or sum(s.has_chart for sl in checked.slides for s in sl.shapes)!=sum("chart" in s for s in slides):
             raise ValueError("PPTX readback failed")
+        for slide,expected in zip(checked.slides,expected_elements):
+            _verify_slide_elements(slide,expected)
     data=out.getvalue()
     if len(data)>10*1024*1024:
         raise ValueError("Generated artifact exceeds limit")
@@ -590,13 +807,17 @@ def native_quality_evidence(kind, data, spec):
         from openpyxl import load_workbook
         book=load_workbook(BytesIO(data),read_only=False,keep_links=False)
         try:
-            ws=book["Data"]
-            formulas={cell.coordinate for row in ws.iter_rows() for cell in row if cell.data_type=="f"}
-            checked=set(spec.get("expected_values",{}))
-            evidence.update(rows=ws.max_row,columns=ws.max_column,formulas=len(formulas),
-                expected_values_checked=len(checked & formulas),
-                all_formula_values_checked=bool(formulas) and formulas<=checked)
-            if formulas and formulas-checked:
+            count=confirmed=0
+            for name,sheet_spec in _workbook_sheets(spec):
+                ws=book[name]
+                formulas={cell.coordinate for row in ws.iter_rows() for cell in row if cell.data_type=="f"}
+                checked=set(sheet_spec.get("expected_values",{}))
+                count+=len(formulas)
+                confirmed+=len(checked & formulas)
+            evidence.update(rows=book["Data"].max_row,columns=book["Data"].max_column,formulas=count,
+                expected_values_checked=confirmed,all_formula_values_checked=bool(count) and count==confirmed,
+                sheets=len(book.sheetnames),charts=sum(len(ws._charts) for ws in book.worksheets))
+            if count!=confirmed:
                 warnings.append("formula_values_not_all_checked")
         finally:
             book.close()

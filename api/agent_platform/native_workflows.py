@@ -324,6 +324,11 @@ def uses_appearance(phases):
                                   for s in p.tool_chain.steps) for p in phases)
 
 
+def uses_workspace_values(phases):
+    return any(p.tool_chain and any(s.tool in {"workspace_values_get","workspace_values_update"}
+                                  for s in p.tool_chain.steps) for p in phases)
+
+
 def workflow_action_keys(phases):
     from .mcp_actions import WORKFLOW_ACTION_NAMES, workflow_action_key
     keys=[]
@@ -361,6 +366,9 @@ def trigger_scope(plan, *, dispatched=False):
                 raise WorkflowPlanRejected("trigger_computer_unavailable")
             if not uses_computer_steps(plan.phases):
                 raise WorkflowPlanRejected("trigger_computer_scope_unused")
+    if any(step.tool=="workspace_values_update" and "expected_revision" not in step.bindings
+           for phase in plan.phases if phase.tool_chain for step in phase.tool_chain.steps):
+        raise WorkflowPlanRejected("trigger_workspace_revision_binding_required")
     if not dispatched and (plan.attachment_ids or plan.origin_artifacts):
         raise WorkflowPlanRejected("trigger_initial_artifacts_unsupported")
     if any(p.wait_for_mcp_action_id is not None for p in plan.phases):
@@ -712,6 +720,8 @@ async def create_workflow(plan:WorkflowPlan,request:Request):
         raise HTTPException(422,"Workspace snapshots are server-authored")
     if not enabled():
         raise HTTPException(503,"Durable workflows unavailable")
+    if uses_workspace_values(plan.phases) and not getattr(request.app.state,"personal_workspace_values_ready",False):
+        raise HTTPException(503,"Workspace dataset capability unavailable")
     if plan.allow_appearance and not getattr(request.app.state,"personal_appearance_ready",False):
         raise HTTPException(503,"Appearance capability unavailable")
     try:
@@ -912,6 +922,7 @@ def native_workflow_tools(*,owner,session_hash,conversation_id,request_id,
         Explicitly selected metered media tools may be used in deterministic finite plans.
         Authorized appearance changes may use
         deterministic appearance_get and appearance_update with revision checks.
+        Confirmed workflows may update an existing saved dataset in this conversation using workspace_values_get and workspace_values_update. Freeze target identity; values may be literal or a typed scalar array from an earlier structured step. For recurring/event plans bind expected_revision from a same-target read in each wake; require the write step as acceptance evidence.
         Include every write step ID in required_tool_steps. Read-only MCP describe_tool and
         invoke_tool use selected accounts and the exact discovered schema hash.
         For an explicitly requested finite external action use describe_mcp_action in
@@ -941,7 +952,7 @@ def native_workflow_tools(*,owner,session_hash,conversation_id,request_id,
                 # not a new approval for every invocation during execution.
                 direct = (dispatch_allowed and (not use_computer or allow_computer)
                           and not workflow_action_keys(phases)
-                          and not any(p.tool_chain and any(t.tool=="appearance_update" for t in p.tool_chain.steps) for p in phases))
+                          and not any(p.tool_chain and any(t.tool in {"appearance_update","workspace_values_update"} for t in p.tool_chain.steps) for p in phases))
                 if not direct:
                     if prepare_draft is None:
                         raise WorkflowAdmissionRejected(403,"workflow_confirmation_required","Explicit workflow authority required")
@@ -1653,7 +1664,7 @@ async def execute_phase(goal_id,app_state):
                         chain_tools=[*native_artifacts,*delegated]
                         async def authorize_bound():
                             await authorize()
-                            if uses_appearance([phase]):
+                            if uses_appearance([phase]) or uses_workspace_values([phase]):
                                 await verify_authority(owner,row["session_hash"])
                         chain_tools.extend(await REGISTRY.bind(plan,BindingContext(
                             owner,authorize_bound,_conversation_db,app_state,run_id,tuple(selected),run_telemetry),
