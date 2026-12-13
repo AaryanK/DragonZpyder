@@ -16,6 +16,7 @@
     "@modelcontextprotocol/ext-apps": "2.1.0",
     "dompurify": "^3.2.6",
     "highlight.js": "^11.11.1",
+    "katex": "0.19.1",
     "livekit-client": "2.22.4",
     "marked": "^15.0.12",
     "pdfjs-dist": "6.5.438",
