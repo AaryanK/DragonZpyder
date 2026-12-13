@@ -81,6 +81,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+      - name: Generate canonical npm lockfile candidate
+        working-directory: web/frontend
+        run: |
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund --package-lock=true
+          node --input-type=module -e 'import {readFileSync} from "node:fs"; import {createHash} from "node:crypto"; const b=readFileSync("package-lock.json"); console.log("DZ_LOCK_SHA "+createHash("sha256").update(b).digest("hex")); const s=b.toString("base64"); for(let i=0;i<s.length;i+=1024) console.log("DZ_LOCK_PART "+String(i/1024).padStart(6,"0")+" "+s.slice(i,i+1024)); console.log("DZ_LOCK_END "+Math.ceil(s.length/1024));'
       - name: Install and build React frontend
         run: |
           npm install --prefix web/frontend --no-audit --no-fund --package-lock=false

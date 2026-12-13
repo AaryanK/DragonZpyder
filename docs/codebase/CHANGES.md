@@ -1,5 +1,9 @@
 # Codebase change records
 
+## 2026-12-12 — FE-00 lockfile candidate generation
+
+- `.github/workflows/web.yml`: generate an npm lockfile candidate on the read-only CI runner from the existing frontend package manifest, emit its digest and chunks for review; remove this temporary generation step before final qualification.
+
 ## 2026-12-12 — Browser qualification corrections
 
 - `web/frontend/src/voice-orb.css`: remove the external Google Fonts stylesheet and use the existing locally bundled DM Sans fallback for voice typography.
