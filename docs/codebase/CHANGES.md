@@ -1,5 +1,14 @@
 # Codebase change records
 
+## 2026-12-13 — Conversational visualization and independent recovery
+
+- `api/agent_platform/surfaces/web.py`: Expose bounded core visual schemas directly; prefer native conversation visuals when adequate and discover advanced schemas on demand.
+- `api/agent_platform/runtime.py` and `api/agent_platform/first_party_chat.py`: Preserve independent inert charts and tables after unconfirmed file/computer operations without claiming execution or delivery; retain conservative incomplete receipts.
+- `web/frontend/src/GenerativeUI.jsx` and `web/frontend/src/PersonalTemplate.jsx`: Render validated read-only recovery visuals even after an execution blocker, with numeric scale, value inspection and accessible chart data.
+- `apps/sandbox_runner/namespace_backend.mjs`: Avoid exclusive session locks during routine reaper reads; retain local and database fencing when reclaiming expired sessions. Log bounded conflict stages without raw provider data.
+- `api/agent_platform/computer_run.py`: Log bounded operation and HTTP status for computer errors.
+- `api/tests/test_native_harness_extensions.py`, `web/frontend/tests/native-routing.spec.js` and `apps/sandbox_runner/namespace_backend.test.mjs`: Add recovery, refresh and runner contention regression coverage; CI and live qualification required. Historical HTTP 409 is observed, but its exact cause is unconfirmed.
+
 ## 2026-12-13 — Slide layout accessibility
 
 - `web/frontend/src/NativeFileLibrary.jsx`: Give the slide layout selector an explicit accessible name independent of its option text.
