@@ -201,3 +201,42 @@ def test_explicit_account_default_request_is_distinct():
     assert explicit_account_workspace_request("Set my default workspace to research")
     assert explicit_account_workspace_request("Change the layout for all conversations")
     assert not explicit_account_workspace_request("What is my default workspace?")
+
+
+def test_conversation_layout_revision_and_owner_isolation():
+    from agent_platform.first_party_chat import ConversationLayoutPatch,_read_conversation_desk,_write_conversation_desk
+    from uuid import uuid4
+    class LayoutDB:
+        def __init__(self):
+            self.owners={}
+            self.rows={}
+        @asynccontextmanager
+        async def transaction(self):
+            yield
+        async def fetchrow(self,sql,*args):
+            if "dz_first_party_conversations" in sql:
+                cid,owner=args
+                return {"id":cid} if self.owners.get(cid)==owner else None
+            return self.rows.get(args)
+        async def execute(self,sql,*args):
+            if "pg_advisory_xact_lock" in sql:
+                return
+            owner,cid,revision,layout,previous=args
+            self.rows[(owner,cid)]={"revision":revision,"layout":layout,"previous_layout":previous}
+    async def run():
+        db=LayoutDB()
+        cid,other=uuid4(),uuid4()
+        db.owners={cid:"a",other:"a"}
+        layout={"panels":[{"id":"work","size":3},{"id":"chat","size":2}]}
+        first=await _write_conversation_desk(db,"a",cid,ConversationLayoutPatch(expected_revision=0,layout=layout))
+        assert first=={"revision":1,"layout":layout,"previous_layout":None}
+        assert (await _read_conversation_desk(db,"a",other))["layout"] is None
+        with pytest.raises(HTTPException) as denied:
+            await _read_conversation_desk(db,"b",cid)
+        assert denied.value.status_code==404
+        with pytest.raises(HTTPException) as stale:
+            await _write_conversation_desk(db,"a",cid,ConversationLayoutPatch(expected_revision=0,layout=None))
+        assert stale.value.status_code==409
+        restored=await _write_conversation_desk(db,"a",cid,ConversationLayoutPatch(expected_revision=1,layout=None))
+        assert restored=={"revision":2,"layout":None,"previous_layout":layout}
+    asyncio.run(run())

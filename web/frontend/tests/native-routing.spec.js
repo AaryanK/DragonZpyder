@@ -2727,7 +2727,8 @@ test("nested worksheet shares working state between chat and work area without a
  const nested={version:7,type:"layout",title:"Working results",columns:1,children:[sheet,{version:7,type:"data_grid",title:"Comparison",columns:["Item","Value"],rows:[["A",7],["B",8]]}]};
  const proposal={version:7,type:"workspace_layout",title:"Worksheet layout",layout:{panels:[{id:"work",size:3},{id:"chat",size:2}]}};
  const fence=d=>["\x60\x60\x60dz-ui",JSON.stringify(d),"\x60\x60\x60"].join("\n");
- let writes=0;
+ let writes=0,chatWrites=0;
+ let snapshot={revision:0,layout:null,previous_layout:null};
  await page.setViewportSize({width:1560,height:900});
  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
  await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{request_ledger_enabled:true,artifacts_enabled:true}}));
@@ -2739,7 +2740,12 @@ test("nested worksheet shares working state between chat and work area without a
  });
  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id:cid,title:"Worksheet conversation"},{id:other,title:"Unrelated conversation"}]}}));
  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
- await page.route("**/dz/v2/personal/projects",r=>r.fulfill({json:{projects:[]}}));
+ await page.route("**/dz/v2/personal/projects",r=>r.fulfill({json:{projects:[],conversation_layouts_enabled:true}}));
+ await page.route("**/dz/v2/personal/conversations/"+cid+"/layout",r=>{
+   if(r.request().method()==="PATCH"){const body=r.request().postDataJSON();expect(body.expected_revision).toBe(snapshot.revision);chatWrites++;snapshot={revision:snapshot.revision+1,layout:body.layout,previous_layout:snapshot.layout};}
+   return r.fulfill({json:snapshot});
+ });
+ await page.route("**/dz/v2/personal/conversations/"+other+"/layout",r=>r.fulfill({json:{revision:0,layout:null,previous_layout:null}}));
  await page.route("**/dz/v2/personal/conversations/"+cid+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",widget_request_id:rid,content:fence(proposal)+"\n\n"+fence(nested)}]}}));
  await page.route("**/dz/v2/personal/conversations/"+other+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",content:"Unrelated chat."}]}}));
  await page.route("**/dz/v2/personal/workflows",r=>r.fulfill({json:{workflows:[]}}));
@@ -2759,10 +2765,14 @@ test("nested worksheet shares working state between chat and work area without a
  await expect(chat.getByLabel("Worksheet total")).toHaveText("63");
  await expect(work.locator("polyline")).not.toHaveAttribute("points",before);
  await page.getByRole("button",{name:"Keep for this chat",exact:true}).click();
+ await expect(page.getByRole("region",{name:"Workspace layout controls"})).toContainText("This chat layout");
  await page.locator("#sidebar").getByRole("button",{name:"Unrelated conversation",exact:true}).click();
  await expect(page.getByText("Unrelated chat.",{exact:true})).toBeVisible();
  await expect(page.getByRole("region",{name:"Workspace layout controls"})).toHaveCount(0);
  await page.locator("#sidebar").getByRole("button",{name:"Worksheet conversation",exact:true}).click();
  await expect(work.getByRole("spinbutton",{name:"January value"})).toHaveValue("30");
- expect(writes).toBe(0);
+ await page.reload();
+ await expect(work.getByRole("spinbutton",{name:"January value"})).toHaveValue("12");
+ await expect(page.getByRole("region",{name:"Workspace layout controls"})).toContainText("This chat layout");
+ expect(writes).toBe(0);expect(chatWrites).toBe(1);
 });

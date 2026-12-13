@@ -204,6 +204,22 @@ async def prepare_projects(db):
             if not await db.fetchval("SELECT has_table_privilege(current_user,$1,$2)",table,privilege):
                 raise RuntimeError("Project storage permissions missing")
 
+async def prepare_conversation_layouts(db):
+    # Isolated readiness: missing migration privileges must not disable projects.
+    if not await db.fetchval("SELECT to_regclass('dz_personal_conversation_layouts') IS NOT NULL"):
+        async with db.transaction():
+            await db.execute("SELECT pg_advisory_xact_lock(hashtextextended('dz-personal-conversation-layout-schema',0))")
+            await db.execute("""CREATE TABLE IF NOT EXISTS dz_personal_conversation_layouts (
+                owner_id text NOT NULL, conversation_id uuid NOT NULL,
+                revision bigint NOT NULL CHECK (revision > 0),
+                layout jsonb, previous_layout jsonb,
+                PRIMARY KEY(owner_id,conversation_id),
+                FOREIGN KEY(conversation_id) REFERENCES dz_first_party_conversations(id) ON DELETE CASCADE);""")
+    for privilege in ("SELECT","INSERT","UPDATE","DELETE"):
+        if not await db.fetchval("SELECT has_table_privilege(current_user,$1,$2)","dz_personal_conversation_layouts",privilege):
+            raise RuntimeError("Conversation layout storage permissions missing")
+
+
 def _projects_ready(request):
     if not getattr(request.app.state,"personal_projects_ready",False):
         raise HTTPException(503,"Project storage unavailable")
@@ -233,7 +249,7 @@ async def list_projects(request: Request):
     groups={}
     for row in chats:
         groups.setdefault(row["project_id"],[]).append({"id":str(row["id"]),"title":row["title"]})
-    return {"projects":[{"id":str(row["id"]),"name":row["name"],"conversations":groups.get(row["id"],[])} for row in rows]}
+    return {"projects":[{"id":str(row["id"]),"name":row["name"],"conversations":groups.get(row["id"],[])} for row in rows], "conversation_layouts_enabled":bool(getattr(request.app.state,"personal_conversation_layouts_ready",False))}
 
 @router.post("/projects")
 async def create_project(payload:ProjectCreate,request:Request):
@@ -361,6 +377,58 @@ async def _write_desk(db, owner, project_id, payload):
             owner, project_id, revision, json.dumps(layout) if layout is not None else None,
             json.dumps(prior["layout"]) if prior["layout"] is not None else None)
         return {"revision": revision, "layout": layout, "previous_layout": prior["layout"]}
+
+class ConversationLayoutPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_revision: int = Field(ge=0, le=9007199254740990, strict=True)
+    layout: DeskLayout | None
+
+
+async def _read_conversation_desk(db, owner, cid):
+    await _require_conversation(db,user=owner,conversation_id=cid)
+    return _desk_snapshot(await db.fetchrow(
+        "SELECT revision,layout,previous_layout FROM dz_personal_conversation_layouts WHERE owner_id=$1 AND conversation_id=$2",
+        owner,cid))
+
+
+async def _write_conversation_desk(db, owner, cid, payload):
+    async with db.transaction():
+        await _project_lock(db,owner)
+        prior=await _read_conversation_desk(db,owner,cid)
+        if prior["revision"]!=payload.expected_revision:
+            raise HTTPException(409,"Conversation layout changed; refresh before saving")
+        layout=payload.layout.model_dump() if payload.layout is not None else None
+        if layout==prior["layout"]:
+            return prior
+        revision=prior["revision"]+1
+        await db.execute("""INSERT INTO dz_personal_conversation_layouts(owner_id,conversation_id,revision,layout,previous_layout)
+            VALUES($1,$2,$3,$4::jsonb,$5::jsonb) ON CONFLICT(owner_id,conversation_id) DO UPDATE
+            SET revision=excluded.revision,layout=excluded.layout,previous_layout=excluded.previous_layout""",
+            owner,cid,revision,json.dumps(layout) if layout is not None else None,
+            json.dumps(prior["layout"]) if prior["layout"] is not None else None)
+        return {"revision":revision,"layout":layout,"previous_layout":prior["layout"]}
+
+
+def _conversation_layouts_ready(request):
+    if not getattr(request.app.state,"personal_conversation_layouts_ready",False):
+        raise HTTPException(503,"Conversation layout storage unavailable")
+
+
+@router.get("/conversations/{conversation_id}/layout")
+async def read_conversation_layout(conversation_id:UUID,request:Request):
+    owner=await _owner(request,changing=False)
+    _conversation_layouts_ready(request)
+    async with _conversation_db() as db:
+        return await _read_conversation_desk(db,owner,conversation_id)
+
+
+@router.patch("/conversations/{conversation_id}/layout")
+async def write_conversation_layout(conversation_id:UUID,payload:ConversationLayoutPatch,request:Request):
+    owner=await _owner(request,changing=True)
+    _conversation_layouts_ready(request)
+    async with _conversation_db() as db:
+        return await _write_conversation_desk(db,owner,conversation_id,payload)
+
 
 @router.get("/projects/{project_id}/layout")
 async def read_project_layout(project_id: UUID, request: Request):

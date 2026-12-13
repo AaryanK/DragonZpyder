@@ -201,6 +201,16 @@ async def lifespan(app: FastAPI):
                 app.state.personal_projects_ready=True
             except Exception:
                 log.warning("Personal project storage unavailable; ordinary chat unaffected")
+        app.state.personal_conversation_layouts_ready=False
+        if app.state.personal_projects_ready:
+            try:
+                from agent_platform.first_party_chat import _conversation_db, prepare_conversation_layouts
+                async with asyncio.timeout(10):
+                    async with _conversation_db() as db:
+                        await prepare_conversation_layouts(db)
+                app.state.personal_conversation_layouts_ready=True
+            except Exception:
+                log.warning("Conversation layout storage unavailable; project layouts unaffected")
         async with httpx.AsyncClient(timeout=90.0, follow_redirects=False) as client:
             app.state.http = client
             if (os.getenv("RAILWAY_ENVIRONMENT_NAME") == "staging" and

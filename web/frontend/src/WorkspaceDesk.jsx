@@ -11,6 +11,7 @@ const route="/dz/v2/personal/projects";
 const uuid=v=>typeof v==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
 const names=Object.fromEntries(DESK_IDS.map(id=>[id,DESK_COMPONENTS[id].title]));
 const projectPath=id=>route+"/"+encodeURIComponent(id)+"/layout";
+const chatPath=id=>"/dz/v2/personal/conversations/"+encodeURIComponent(id)+"/layout";
 export function useWorkspaceDesk(state,enabled,accountPreset="auto"){
  const session=enabled&&state.firstParty&&!state.archiveSelected&&uuid(state.conversationId)?state.session:null;
  const cid=session?state.conversationId:null;
@@ -22,7 +23,7 @@ export function useWorkspaceDesk(state,enabled,accountPreset="auto"){
  const scoped=x=>x?.session===session&&x?.cid===cid;
  const receipt=scoped(loaded)?loaded:null,preview=scoped(draft)?draft:null;
  const chatEntry=local?.session===session?local.chats.get(cid):undefined;
- const chatLayout=chatEntry?.layout;
+ const chatLayout=receipt?.chatSnapshot?receipt.chatSnapshot.layout??undefined:chatEntry?.layout;
  const personal=session&&Object.hasOwn(DESK_PRESETS,accountPreset)?DESK_PRESETS[accountPreset]:null;
  const projectLayout=receipt?.snapshot?.layout??null;
  const saved=chatLayout!==undefined?chatLayout:projectLayout??personal;
@@ -41,7 +42,8 @@ export function useWorkspaceDesk(state,enabled,accountPreset="auto"){
        if(matches.length>1)throw Error("Project membership is ambiguous.");
        const project=matches[0]||null;
        const snapshot=project?deskSnapshot(await requestJson(projectPath(project.id),{signal:c.signal})):null;
-       if(!c.signal.aborted&&active.current===ctx&&current())setLoaded({session,cid,project,snapshot});
+       const chatSnapshot=result.conversation_layouts_enabled===true?deskSnapshot(await requestJson(chatPath(cid),{signal:c.signal})):null;
+       if(!c.signal.aborted&&active.current===ctx&&current())setLoaded({session,cid,project,snapshot,chatSnapshot});
      }catch(e){if(!c.signal.aborted&&active.current===ctx)setError({session,cid,message:e.message||"Project layout unavailable."});}
    })();
    return()=>{c.abort();if(active.current===ctx)active.current=null;};
@@ -76,7 +78,7 @@ export function useWorkspaceDesk(state,enabled,accountPreset="auto"){
    const appResults=validMcpAppResults(row.mcpAppResults);
    const next=proposals.length===1&&validDeskLayout(proposals[0].layout)?proposals[0].layout:appResults.length?DESK_PRESETS.apps:null;
    if(!next)return;
-   setDraft({session,cid,layout:next,base:receipt.snapshot?.revision??null,projectId:receipt.project?.id??null,automatic:true});
+   setDraft({session,cid,layout:next,base:receipt.snapshot?.revision??null,projectId:receipt.project?.id??null,chatBase:receipt.chatSnapshot?.revision??null,automatic:true});
  },[session,cid,receipt,transcript,autoAllowed,saved,busy,preview]);
  function toggleAutomatic(){
    if(!current()||accountPreset!=="auto")return;
@@ -85,28 +87,48 @@ export function useWorkspaceDesk(state,enabled,accountPreset="auto"){
  }
  function propose(value){
    if(!current()||!validDeskLayout(value))return false;
-   setDraft({session,cid,layout:value,base:receipt?.snapshot?.revision??null,projectId:receipt?.project?.id??null});
+   setDraft({session,cid,layout:value,base:receipt?.snapshot?.revision??null,projectId:receipt?.project?.id??null,chatBase:receipt?.chatSnapshot?.revision??null});
    setError(null);return true;
  }
  function edit(id,kind,delta){
    if(!layout||!current()||busy)return;
    const next=kind==="drag"?moveDesk(layout,id,delta):editDesk(layout,id,kind,delta);
-   setDraft({session,cid,layout:next,base:preview?preview.base:receipt?.snapshot?.revision??null,projectId:preview?preview.projectId:receipt?.project?.id??null});
+   setDraft({session,cid,layout:next,base:preview?preview.base:receipt?.snapshot?.revision??null,projectId:preview?preview.projectId:receipt?.project?.id??null,chatBase:preview?preview.chatBase:receipt?.chatSnapshot?.revision??null});
  }
  function cancel(){if(current()&&!busy){if(preview?.automatic&&autoAllowed)toggleAutomatic();setDraft(null);setError(null);}}
  function keep(){
-   if(!preview||!current()||busy)return;
+   if(!preview||!receipt||!current()||busy)return;
+   if(receipt.chatSnapshot){if(!chatConflict)void writeChat(preview.layout,preview.chatBase);return;}
    setLocal(old=>{const chats=new Map(old?.session===session?old.chats:[]);chats.set(cid,{layout:preview.layout,previous:chats.get(cid)?.layout});return {session,chats};});
    setDraft(null);setError(null);
  }
  function resetChat(){
    if(!current()||busy)return;
+   if(receipt?.chatSnapshot){void writeChat(receipt.chatSnapshot.previous_layout,receipt.chatSnapshot.revision);return;}
    setLocal(old=>{const chats=new Map(old?.session===session?old.chats:[]);const entry=chats.get(cid);if(entry?.previous)chats.set(cid,{layout:entry.previous,previous:entry.layout});else chats.delete(cid);return {session,chats};});
  }
+ const chatConflict=Boolean(preview&&receipt?.chatSnapshot&&preview.chatBase!==receipt.chatSnapshot.revision);
+ function rebaseChat(){if(preview&&receipt?.chatSnapshot&&current()&&!busy){setDraft({...preview,chatBase:receipt.chatSnapshot.revision});setError(null);}}
  const conflict=Boolean(preview&&receipt?.snapshot&&(preview.base!==receipt.snapshot.revision||preview.projectId!==receipt.project?.id));
  function rebase(){
    if(!preview||!receipt?.project||!current()||busy)return;
    setDraft({...preview,base:receipt.snapshot.revision,projectId:receipt.project.id});setError(null);
+ }
+ async function writeChat(value,revision){
+   const ctx=active.current;
+   if(!receipt?.chatSnapshot||!current()||!ctx||ctx.writing||busy||!Number.isSafeInteger(revision)||ctx.c.signal.aborted)return;
+   ctx.writing=true;setBusy(true);setError(null);
+   try{
+     const chatSnapshot=deskSnapshot(await requestJson(chatPath(cid),{method:"PATCH",body:{expected_revision:revision,layout:value},signal:ctx.c.signal}));
+     if(!current()||active.current!==ctx)return;
+     if(JSON.stringify(chatSnapshot.layout)!==JSON.stringify(value))throw Error("Conversation layout save was not confirmed.");
+     setLoaded({...receipt,chatSnapshot});setDraft(null);
+   }catch(e){
+     if(current()&&active.current===ctx){
+       setError({session,cid,message:e.status===409?"Conversation layout changed. Your draft is preserved. Review the latest revision before saving.":e.message||"Conversation layout save not confirmed."});
+       if(e.status===409){try{const chatSnapshot=deskSnapshot(await requestJson(chatPath(cid),{signal:ctx.c.signal}));if(current()&&active.current===ctx)setLoaded({...receipt,chatSnapshot});}catch{}}
+     }
+   }finally{ctx.writing=false;if(active.current===ctx)setBusy(false);}
  }
  async function write(value,revision){
    const ctx=active.current;
@@ -121,7 +143,7 @@ export function useWorkspaceDesk(state,enabled,accountPreset="auto"){
      if(!current()||active.current!==ctx)return;
      if(JSON.stringify(snapshot.layout)!==JSON.stringify(value))throw Error("Layout save was not confirmed.");
      setLoaded({...receipt,snapshot});setDraft(null);
-     // A confirmed project save clears only this chat override.
+     // Project saves preserve server-owned conversation overrides; only the legacy tab override is cleared.
      setLocal(old=>{const chats=new Map(old?.session===session?old.chats:[]);chats.delete(cid);return {session,chats};});
    }catch(e){
      if(current()&&active.current===ctx){setError({session,cid,message:e.status===409?"Project layout changed. Your draft is preserved. Review the latest revision before saving.":e.message||"Layout save not confirmed."});
@@ -129,7 +151,7 @@ export function useWorkspaceDesk(state,enabled,accountPreset="auto"){
      }
    }finally{ctx.writing=false;if(active.current===ctx)setBusy(false);}
  }
- return {session,cid,layout,preview,receipt,autoAllowed,accountPreset,personalDefault:Boolean(!preview&&chatLayout===undefined&&!projectLayout&&personal),toggleAutomatic,chatOverride:chatLayout!==undefined,busy,conflict,error:scoped(error)?error.message:"",propose,edit,cancel,keep,resetChat,rebase,refresh:()=>setReload(n=>n+1),save:()=>{if(preview&&!conflict)void write(preview.layout,preview.base);},undo:()=>{if(!preview&&receipt?.snapshot?.revision>0)void write(receipt.snapshot.previous_layout,receipt.snapshot.revision);}};
+ return {session,cid,layout,preview,receipt,autoAllowed,accountPreset,personalDefault:Boolean(!preview&&chatLayout===undefined&&!projectLayout&&personal),toggleAutomatic,chatOverride:chatLayout!==undefined,busy,conflict,chatConflict,rebaseChat,error:scoped(error)?error.message:"",propose,edit,cancel,keep,resetChat,rebase,refresh:()=>setReload(n=>n+1),save:()=>{if(preview&&!conflict)void write(preview.layout,preview.base);},undo:()=>{if(!preview&&receipt?.snapshot?.revision>0)void write(receipt.snapshot.previous_layout,receipt.snapshot.revision);}};
 }
 
 // Traverse validated response widgets with the same path identity as the chat renderer.
@@ -220,8 +242,9 @@ export function WorkspaceDesk({desk,enabled,children,activity,renderFiles}){
  const ordered=[...layout.panels.map(p=>p.id),...DESK_IDS.filter(id=>!layout.panels.some(p=>p.id===id))];
  return <div className={"dz-desk"+(visible?" dz-desk-active":"")} style={visible?{"--desk-columns":layout.panels.map(p=>"minmax(0,"+p.size+"fr)").join(" ")}:undefined}>
  {visible&&<section className="dz-desk-controls" aria-label="Workspace layout controls">
- <div className="dz-desk-toolbar"><strong>{desk.preview?.automatic?"Automatic task layout · not saved":desk.preview?"Layout preview · not saved":desk.chatOverride?"This chat layout":desk.personalDefault?"Account default layout":"Project layout"}</strong><span>{desk.receipt?.project?"Project: "+desk.receipt.project.name:"This chat is not assigned to a verified project."}</span>
- {desk.preview?<><button disabled={desk.busy} onClick={desk.keep}>Keep for this chat</button><button disabled={desk.busy||desk.conflict||!desk.receipt?.project||desk.preview.base===null} onClick={desk.save}>Save to this project</button><button disabled={desk.busy} onClick={desk.cancel}>Cancel</button></>:<>{desk.chatOverride&&<button disabled={desk.busy} onClick={desk.resetChat}>Undo chat layout</button>}{desk.receipt?.snapshot?.revision>0&&<button disabled={desk.busy} onClick={desk.undo}>Undo project layout</button>}</>}
+ <div className="dz-desk-toolbar"><strong>{desk.preview?.automatic?"Automatic task layout · not saved":desk.preview?"Layout preview · not saved":desk.chatOverride?"This chat layout":desk.personalDefault?"Account default layout":"Project layout"}</strong><span>{desk.receipt?.project?"Project: "+desk.receipt.project.name:"This chat is not assigned to a verified project."}</span>{desk.chatOverride&&!desk.receipt?.chatSnapshot&&<span>Chat layout is local to this tab.</span>}{desk.preview&&desk.receipt?.chatSnapshot?.layout&&desk.receipt?.project&&<span>Saving a project layout preserves your separate chat override.</span>}
+ {desk.preview?<><button disabled={desk.busy||!desk.receipt||desk.chatConflict} onClick={desk.keep}>Keep for this chat</button><button disabled={desk.busy||desk.conflict||!desk.receipt?.project||desk.preview.base===null} onClick={desk.save}>Save to this project</button><button disabled={desk.busy} onClick={desk.cancel}>Cancel</button></>:<>{desk.chatOverride&&<button disabled={desk.busy} onClick={desk.resetChat}>Undo chat layout</button>}{desk.receipt?.snapshot?.revision>0&&<button disabled={desk.busy} onClick={desk.undo}>Undo project layout</button>}</>}
+ {desk.chatConflict&&<button disabled={desk.busy} onClick={desk.rebaseChat}>Use latest chat revision for this draft</button>}
  {desk.conflict&&<button disabled={desk.busy} onClick={desk.rebase}>Use latest revision for this draft</button>}
  <button disabled={desk.busy} onClick={desk.refresh}>Refresh project</button><button type="button" disabled={desk.accountPreset!=="auto"} aria-pressed={!desk.autoAllowed} onClick={desk.toggleAutomatic}>{desk.autoAllowed?"Disable automatic layouts":"Enable automatic layouts"}</button></div>
  <label>Preview a workspace <select aria-label="Preview a workspace preset" value="" disabled={desk.busy} onChange={e=>{if(Object.hasOwn(DESK_PRESETS,e.target.value))desk.propose(DESK_PRESETS[e.target.value]);}}><option value="">Choose a layout</option><option value="research">Research</option><option value="documents">Documents and files</option><option value="development">Files and execution</option><option value="apps">Connected apps</option></select></label>
