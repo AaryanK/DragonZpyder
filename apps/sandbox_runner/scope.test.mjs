@@ -138,3 +138,13 @@ test("long compute is trusted opt-in, bounded and remains offline",()=>{
   assert.throws(()=>parseToolArguments("terminal.exec",{background:true},480));
   assert.throws(()=>parseToolArguments("web.fetch",{url:"https://example.org"},480));
 });
+
+
+test("long compute allocation is explicit, personal, and disabled by default",()=>{
+  const request={scope:alice,ttlSeconds:720,longCommands:true};
+  assert.throws(()=>parseCreate(request));
+  assert.throws(()=>parseCreate({...request,ttlSeconds:180},true));
+  assert.throws(()=>parseCreate({...request,scope:{...alice,scopeKind:"workspace",workspaceId:"work-123"}},true));
+  assert.equal(parseCreate(request,true).longCommands,true);
+  assert.equal(parseCreate({scope:alice},true).longCommands,undefined);
+});
