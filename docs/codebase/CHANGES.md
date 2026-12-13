@@ -1,5 +1,9 @@
 # Codebase change records
 
+## 2026-12-13 — MCP namespace host dependency packaging correction
+
+- `apps/sandbox_runner/Dockerfile.namespace`: package the canonical Google Workspace OAuth policy module in the fixed MCP host image; import it explicitly under both pinned SDK interpreters at build time. All OAuth transport operations now have the dependency introduced by #379 without changing provider authority, namespace isolation or guest permissions. Image build and signed production preflight required.
+
 ## 2026-12-13 — Public MCP discovery parity and named-service routing
 
 - `api/agent_platform/first_party_chat.py`: load reviewed public entries before binding the app directory.
