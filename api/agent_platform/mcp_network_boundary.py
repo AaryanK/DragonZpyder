@@ -551,12 +551,12 @@ class RestrictedTool:
             "name":self._remote_name,"arguments":arguments,
             "digest":schema_digest(self.args_schema),**({"audience":"app"} if self._audience=="app" else {})})
 
-    async def ainvoke_artifact_bound(self, arguments):
+    async def ainvoke_artifact_bound(self, arguments, artifact_bound=True):
         from .mcp_broker import schema_digest
         if self._audience!="model":
             raise BoundaryDenied("Artifact transport unavailable to app audience")
         return await run_operation({"op":"invoke","grant":_grant_payload(self._grant),
-            "name":self._remote_name,"arguments":arguments,"artifact_bound":True,
+            "name":self._remote_name,"arguments":arguments,"artifact_bound":artifact_bound,
             "digest":schema_digest(self.args_schema)})
 
 
@@ -643,7 +643,7 @@ async def _mcp(operation):
         from .mcp_host import modern_invoke
         outcome=await modern_invoke(grant,name=operation["name"],arguments=operation["arguments"],
                                     expected_schema_sha256=operation["digest"],**({"audience":"app"} if audience=="app" else {}),
-                                    **({"artifact_bound":True} if operation.get("artifact_bound") is True else {}))
+                                    **({"artifact_bound":operation["artifact_bound"]} if "artifact_bound" in operation else {}))
         return outcome.result
     tools=await discover_granted_mcp_tools([grant],max_tools=len(grant.capability_ids),**({"audience":"app"} if audience=="app" else {}))
     if operation["op"]=="discover":

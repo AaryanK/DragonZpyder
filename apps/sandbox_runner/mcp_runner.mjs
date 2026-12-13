@@ -7,9 +7,15 @@ export const MAX_ARTIFACT_INPUT=15*1024*1024;
 function inputLimit(operation){
   if(!Object.hasOwn(operation,"artifact_bound"))return MAX_INPUT;
   const grant=operation.grant;
-  if(operation.artifact_bound!==true || operation.op!=="invoke" || operation.name!=="send_message" ||
+  const bound=operation.artifact_bound;
+  const convenience=bound===true && operation.name==="send_message" && grant?.url==="https://gmailmcp.googleapis.com/mcp/v1";
+  const generic=Array.isArray(bound) && bound.length>=1 && bound.length<=10 &&
+    bound.every(x=>x && Object.keys(x).length===2 && ["base64","utf8"].includes(x.encoding) &&
+      Array.isArray(x.path) && x.path.length>=1 && x.path.length<=16 &&
+      x.path.every(p=>(typeof p==="string"&&p.length>0&&p.length<=256)||(Number.isInteger(p)&&p>=0&&p<=10000)));
+  if((!convenience&&!generic) || operation.op!=="invoke" ||
      (operation.audience??"model")!=="model" || grant?.sdk_mode!=="sdk_auto" ||
-     grant?.url!=="https://gmailmcp.googleapis.com/mcp/v1" || !Array.isArray(grant.capabilities) ||
+     typeof grant?.url!=="string" || !grant.url.startsWith("https://") || !Array.isArray(grant.capabilities) ||
      !grant.capabilities.includes(operation.name))
     throw Object.assign(new Error("Unreviewed binary MCP operation"),{statusCode:422});
   return MAX_ARTIFACT_INPUT;

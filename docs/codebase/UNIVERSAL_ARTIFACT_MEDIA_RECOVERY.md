@@ -16,3 +16,7 @@ Rejected output repair remains within the configured gateway ceiling and origina
 - Distinguish intermediate and final artifact lifecycle in storage/UI; add objective validation for requested output composition and external delivery.
 - Qualify a real authorized send to a controlled test recipient, then verify the provider message and attachment digest. Unit and simulated media tests do not establish production email delivery.
 - Extend generic durable capability binding and run cross-tool, cross-account, cancellation, concurrency and recovery regression tests.
+
+## Provider-neutral schema binding
+
+The same signed transport accepts exact JSON paths with base64 or UTF-8 content for any existing authenticated SDK-auto action with a compatible live schema. Use `artifact_bindings` with file ID, path and encoding and an explicit null target. Actual resolved inputs are schema validated at preparation and execution; references remain in the approval ledger. The original Gmail adapter remains convenience syntax, not a platform limitation. URL-only, multipart and legacy protocol adapters still require their actual transport contracts. No production provider invocation is implied by synthetic tests.

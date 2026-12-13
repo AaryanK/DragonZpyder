@@ -16,3 +16,13 @@ test("reviewed private binary route handles attachment-sized data without liftin
   assert.throws(()=>encodeMcpOperation({...operation,name:"other"}));
   assert.throws(()=>encodeMcpOperation({...operation,grant:{...operation.grant,url:"https://other.example"}}));
 });
+
+
+test("generic provider attachment uses explicit paths on the same signed grant",()=>{
+  const op={op:"invoke",artifact_bound:[{path:["file","data"],encoding:"utf8"}],
+    name:"upload",arguments:{file:{data:"x".repeat(300000)}},
+    grant:{url:"https://files.example/mcp",sdk_mode:"sdk_auto",capabilities:["upload"]}};
+  assert.ok(encodeMcpOperation(op).length>128000);
+  assert.throws(()=>encodeMcpOperation({...op,name:"ungranted"}));
+  assert.throws(()=>encodeMcpOperation({...op,artifact_bound:[{path:["file","data"],encoding:"unknown"}]}));
+});

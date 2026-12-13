@@ -579,7 +579,7 @@ const server = http.createServer(async (req, res) => {
     }
     const payload = parseJson(raw);
     if (mcpRoute) {
-      if(mcpArtifactRoute!==(payload?.artifact_bound===true))
+      if(mcpArtifactRoute!==Object.hasOwn(payload??{},"artifact_bound"))
         return sendJson(res,422,{detail:"Invalid MCP artifact route"});
       // Same authenticated private control plane, independent of user sessions.
       if (req.method !== "POST" || !namespaceRuntime || !coordination || !mcpExecutionReady || process.env.DRAGONZPYDER_MCP_EXECUTION_HOST_ENABLED !== "1")

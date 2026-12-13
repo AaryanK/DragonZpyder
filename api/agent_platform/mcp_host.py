@@ -417,7 +417,7 @@ async def modern_invoke(grant, *, name, arguments, expected_schema_sha256,audien
                 tools=[tool],provider_id=grant.provider_id,capability_id=name,
                 approved_ids=grant.capability_ids,arguments=arguments,
                 expected_schema_sha256=expected_schema_sha256,timeout_seconds=30,
-                **({"artifact_bound":True} if artifact_bound else {}))
+                **({"artifact_bound":artifact_bound} if artifact_bound else {}))
 
 
 async def modern_discover(grant,*,audience="model"):

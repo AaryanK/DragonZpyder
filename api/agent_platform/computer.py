@@ -259,7 +259,7 @@ class ScopedComputerTransport(ComputerTransport):
                                                "probe", "primitive", "interactive", "catalog", "app_resource", "app_catalog", "app_read"}
                 or len(json.dumps(operation, separators=(",", ":")).encode()) > operation_input_limit(operation)):
             raise ValueError("Invalid restricted MCP dispatch")
-        path="/v2/computer/mcp-artifact-operation" if operation.get("artifact_bound") is True else "/v2/computer/mcp-operation"
+        path="/v2/computer/mcp-artifact-operation" if "artifact_bound" in operation else "/v2/computer/mcp-operation"
         return await self._call("POST", path, operation, timeout=55)
 
     async def create(self, *, scope: ComputerScope, profile: str = "general",

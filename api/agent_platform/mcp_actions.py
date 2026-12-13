@@ -139,7 +139,7 @@ def _approval_arguments(payload):
     return preview_arguments(payload["arguments"],payload["artifact_binding"])
 
 
-async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=None,automatic_chat=False,routine_request=None,dynamic=False,app_view=None,artifact_ids=None,artifact_context=None):
+async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=None,automatic_chat=False,routine_request=None,dynamic=False,app_view=None,artifact_ids=None,artifact_context=None,artifact_bindings=None):
     require_action_gate()
     if type(arguments) is not dict or len(canonical(arguments))>16000:
         raise ConnectionDenied("Action arguments exceed bound")
@@ -156,7 +156,21 @@ async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=Non
     if len(canonical(schema))>32000:
         raise ConnectionDenied("Action schema exceeds bound")
     binding=None
-    if artifact_ids is not None:
+    if artifact_ids is not None and artifact_bindings is not None:
+        raise ConnectionDenied("Choose one artifact binding form")
+    if artifact_bindings is not None:
+        if artifact_context is None or app_view is not None:
+            raise ConnectionDenied("Artifact action outside authenticated foreground context")
+        from .first_party_chat import _conversation_db
+        from .mcp_artifact_binding import prepare_schema_binding,materialize_binding
+        binding=await prepare_schema_binding(policy,arguments,artifact_bindings,owner=owner,
+            run_id=artifact_context["run_id"],selected_ids=artifact_context["selected_ids"],
+            db_factory=_conversation_db)
+        # Validate the exact resolved arguments without persisting bytes.
+        resolved=await materialize_binding(policy,arguments,binding,owner=owner,db_factory=_conversation_db)
+        validate_arguments(tool,resolved)
+        del resolved
+    elif artifact_ids is not None:
         if artifact_context is None or app_view is not None:
             raise ConnectionDenied("Artifact action outside authenticated foreground context")
         from .first_party_chat import _conversation_db
@@ -399,9 +413,10 @@ async def approve(manager,*,owner,aid,approval_digest,authorize,answers=None,rou
             artifact_bound="artifact_binding" in payload
             if artifact_bound:
                 from .first_party_chat import _conversation_db
-                from .mcp_artifact_binding import materialize_binding
+                from .mcp_artifact_binding import materialize_binding,wire_binding
                 dispatch_arguments=await materialize_binding(policy,dispatch_arguments,
                     payload["artifact_binding"],owner=owner,db_factory=_conversation_db)
+                artifact_bound=wire_binding(payload["artifact_binding"])
                 secret=grant.headers["Authorization"][7:]
                 if secret and secret in canonical(dispatch_arguments).decode():
                     raise ConnectionDenied("Credential echo in attachment action")
@@ -426,12 +441,15 @@ async def approve(manager,*,owner,aid,approval_digest,authorize,answers=None,rou
                 outcome=await invoke_granted_mcp_tool(tools=[tool],provider_id=payload["connection_id"],
                     capability_id=policy["tool"],approved_ids=grant.capability_ids,
                     arguments=dispatch_arguments,expected_schema_sha256=payload["schema_sha256"],timeout_seconds=30,
-                    **({"artifact_bound":True} if artifact_bound else {}))
+                    **({"artifact_bound":artifact_bound} if artifact_bound else {}))
                 receipt=asdict(outcome.receipt)
                 state="completed"
                 if result_sink is not None and (routine_request is not None or "app_view" in payload["policy"]):
                     from .mcp_managed_catalog import _redact
                     safe=_redact(outcome.result,grant.headers["Authorization"][7:])
+                    if artifact_bound:
+                        from .mcp_artifact_binding import redact_artifact_echo
+                        safe=redact_artifact_echo(safe,dispatch_arguments,artifact_bound)
                     data=json.dumps(safe,default=str,sort_keys=True).encode("utf-8")
                     provider_result={"result":data[:32000].decode("utf-8",errors="replace") if len(data)>32000 else safe,
                                      "result_truncated":len(data)>32000}

@@ -1,5 +1,22 @@
 # Codebase change records
 
+## 2026-12-13 — Schema-bound artifact interoperability
+
+- `api/agent_platform/mcp_artifact_binding.py`: Generalize authorized artifact reference paths and preserve ordinary argument limits; update recovery and provider-neutral regressions.
+- `api/agent_platform/mcp_actions.py`: Generalize authorized artifact reference paths and preserve ordinary argument limits; update recovery and provider-neutral regressions.
+- `api/agent_platform/mcp_managed_catalog.py`: Generalize authorized artifact reference paths and preserve ordinary argument limits; update recovery and provider-neutral regressions.
+- `api/agent_platform/mcp_broker.py`: Generalize authorized artifact reference paths and preserve ordinary argument limits; update recovery and provider-neutral regressions.
+- `api/agent_platform/mcp_network_boundary.py`: Generalize authorized artifact reference paths and preserve ordinary argument limits; update recovery and provider-neutral regressions.
+- `api/agent_platform/mcp_host.py`: Generalize authorized artifact reference paths and preserve ordinary argument limits; update recovery and provider-neutral regressions.
+- `api/agent_platform/computer.py`: Generalize authorized artifact reference paths and preserve ordinary argument limits; update recovery and provider-neutral regressions.
+- `apps/sandbox_runner/mcp_runner.mjs`: Generalize authorized artifact reference paths and preserve ordinary argument limits; update recovery and provider-neutral regressions.
+- `apps/sandbox_runner/server.mjs`: Generalize authorized artifact reference paths and preserve ordinary argument limits; update recovery and provider-neutral regressions.
+- `api/tests/test_first_party_agent_stream.py`: Generalize authorized artifact reference paths and preserve ordinary argument limits; update recovery and provider-neutral regressions.
+- `api/tests/test_mcp_artifact_binding.py`: Generalize authorized artifact reference paths and preserve ordinary argument limits; update recovery and provider-neutral regressions.
+- `apps/sandbox_runner/tests/mcp_artifact_transport.test.mjs`: Generalize authorized artifact reference paths and preserve ordinary argument limits; update recovery and provider-neutral regressions.
+
+Generic binary and text binding is limited to existing authenticated SDK-auto foreground action grants; no new provider authority. Live qualification pending.
+
 ## 2026-12-13 — Universal artifact and media interoperability
 
 - `api/agent_platform/artifacts.py`: Resolve authorized selected and same-run ready artifacts with immutable provenance checks.

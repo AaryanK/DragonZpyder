@@ -71,3 +71,47 @@ def test_large_transport_only_reviewed_attachment_destination():
         validate_wire_artifacts(GMAIL_ENDPOINT,"send_message",{**args,"draftId":"draft"})
     with pytest.raises(ValueError):
         validate_wire_artifacts(GMAIL_ENDPOINT,"send_message",{**args,"body":"x"*17000})
+
+
+def test_provider_neutral_exact_path_and_content_scope(monkeypatch):
+    from agent_platform.mcp_artifact_binding import prepare_schema_binding,wire_binding
+    fid, run=uuid4(),uuid4()
+    data=b"large content\n"*20000
+    meta={"id":str(fid),"filename":"fixture.txt","content_type":"text/plain",
+          "size":len(data),"sha256":hashlib.sha256(data).hexdigest()}
+    @asynccontextmanager
+    async def db_factory():
+        yield object()
+    async def require(db,**kw):
+        if kw["owner"]!="owner" or kw["run_id"]!=run or kw["file_id"]!=fid:
+            raise PermissionError()
+    async def describe(db,**kw):
+        return [meta]
+    async def get(db,**kw):
+        assert kw["owner"]=="owner" and kw["file_id"]==fid
+        return meta,data
+    monkeypatch.setattr(artifacts,"require_run_artifact",require)
+    monkeypatch.setattr(artifacts,"describe",describe)
+    monkeypatch.setattr(artifacts,"get",get)
+    policy={"provider":"fixture","endpoint":"https://files.example/mcp","mode":"sdk_auto","tool":"upload"}
+    args={"target":"folder","files":[{"content":None}]}
+    specs=[{"file_id":str(fid),"path":["files",0,"content"],"encoding":"utf8"}]
+    async def prep(owner="owner",refs=specs):
+        return await prepare_schema_binding(policy,args,refs,owner=owner,run_id=run,
+            selected_ids=(),db_factory=db_factory)
+    binding=asyncio.run(prep())
+    assert args["files"][0]["content"] is None
+    assert preview_arguments(args,binding)["files"][0]["content"]["sha256"]==meta["sha256"]
+    result=asyncio.run(materialize_binding(policy,args,binding,owner="owner",db_factory=db_factory))
+    assert result["files"][0]["content"]==data.decode()
+    op={"op":"invoke","artifact_bound":wire_binding(binding),"name":"upload","arguments":result,
+        "grant":{"url":policy["endpoint"],"sdk_mode":"sdk_auto","capabilities":["upload"]}}
+    assert operation_input_limit(op)==MAX_ARTIFACT_WIRE_BYTES
+    with pytest.raises(PermissionError):
+        asyncio.run(prep(owner="other"))
+    with pytest.raises(ValueError):
+        asyncio.run(prep(refs=specs+specs))
+    with pytest.raises(ValueError):
+        operation_input_limit({**op,"arguments":{**result,"target":"x"*17000}})
+    with pytest.raises(PermissionError):
+        operation_input_limit({**op,"audience":"app"})

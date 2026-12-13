@@ -261,7 +261,7 @@ async def invoke_granted_mcp_tool(
     unattended_read_ids: frozenset[str] | None = None,
     timeout_seconds: int = 18,
     expected_schema_sha256: str | None = None,
-    artifact_bound: bool = False,
+    artifact_bound: bool | list = False,
 ) -> ToolOutcome:
     """Invoke the same adapted tool callable used by chat agents.
 
@@ -290,7 +290,7 @@ async def invoke_granted_mcp_tool(
                 or selected._grant.sdk_mode!="sdk_auto" or len(data)>MAX_ARTIFACT_WIRE_BYTES
                 or getattr(selected,"_audience","model")!="model"):
             raise PermissionError("Artifact transport outside reviewed foreground action")
-        validate_wire_artifacts(selected._grant.url,capability_id,arguments)
+        validate_wire_artifacts(selected._grant.url,capability_id,arguments,artifact_bound)
     if expected_schema_sha256 is not None:
         if schema_digest(input_schema(selected)) != expected_schema_sha256:
             raise ValueError("MCP tool schema changed; describe again before invocation")
@@ -303,7 +303,7 @@ async def invoke_granted_mcp_tool(
     # drops ToolMessage.artifact (including MCP structured_content). Invoke
     # with a ToolCall envelope so both status and structured output survive.
     if artifact_bound and isinstance(selected,RestrictedTool):
-        result=await asyncio.wait_for(selected.ainvoke_artifact_bound(arguments),timeout=timeout_seconds)
+        result=await asyncio.wait_for(selected.ainvoke_artifact_bound(arguments,artifact_bound),timeout=timeout_seconds)
     elif getattr(selected, "response_format", None) == "content_and_artifact":
         from langchain_core.messages import ToolMessage
         tool_message = await asyncio.wait_for(selected.ainvoke({
