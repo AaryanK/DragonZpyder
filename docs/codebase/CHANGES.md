@@ -1,5 +1,17 @@
 # Codebase change records
 
+## 2026-12-13 — Objective reliability and artifact continuity
+
+- `api/admin_evidence.py`: Project closed failure categories in per-request callback evidence, excluding raw provider content.
+- `api/agent_platform/execution_contract.py`: Require a native video artifact for direct video creation rather than treating HTML or audio as fulfillment.
+- `api/agent_platform/first_party_chat.py`: Recover final artifacts across authenticated continuation ancestry, preserve original objective and exact routine action identity, and re-read recovered outputs.
+- `api/agent_platform/run_telemetry.py`: Retain allowlisted operational failure categories only for trusted tool envelopes.
+- `api/agent_platform/runtime.py`: Mark unresolved external action failures incomplete even when discovery succeeded.
+- `api/agent_platform/workspace_results.py`: Distinguish local permission and action-policy denial from provider failures.
+- `api/tests/test_cross_capability_media.py`: Exercise failed external actions, continuation ancestry, video format and diagnostic redaction.
+
+Initial API and general CI passed; authenticated cross-provider acceptance, automatic recovery and remaining objective/effect reconciliation are outstanding.
+
 ## 2026-12-13 — Google Workspace reconnect recovery
 
 - `web/frontend/src/NativeMcpCenter.jsx`: Expose reconnect on inactive Google accounts when no active connection exists for that service; focus its explicit scope chooser and reset the authorization selection to that service only. Do not start OAuth or grant scopes until the user confirms.
