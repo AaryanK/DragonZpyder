@@ -27,6 +27,21 @@ SERVICES = {
     "people": ("people", "Google Contacts", ("directory.readonly", "userinfo.profile", "contacts.readonly")),
 }
 
+# Exact read capabilities from Google's published tool reference (2026-12-12).
+# Do not classify unknown tools from their names or grant background access.
+# https://developers.google.com/workspace/guides/mcp-server-tools
+READ_TOOLS = {
+    "gmail": ("get_draft", "get_message", "get_thread", "list_drafts", "list_filters", "list_labels", "search_threads"),
+    "drive": ("download_file_content", "get_file_metadata", "get_file_permissions", "get_shared_drive_metadata", "list_file_revisions", "list_recent_files", "list_shared_drives", "read_file_content", "search_files"),
+    "docs": ("read_doc",),
+    "sheets": ("get_spreadsheet", "get_values"),
+    "slides": ("read_presentation", "read_slide_page", "read_slide_page_thumbnail"),
+    "calendar": ("get_event", "list_calendars", "list_events", "search_events", "suggest_time"),
+    "chat": ("get_notification_settings", "list_memberships", "list_messages", "search_conversations", "search_messages"),
+    "tasks": ("get_task", "list_task_lists", "list_tasks"),
+    "people": ("get_user_profile", "search_contacts", "search_directory_people"),
+}
+
 def endpoint(service):
     return "https://" + SERVICES[service][0] + ".googleapis.com/mcp/v1"
 
@@ -51,6 +66,7 @@ def provider_rows():
          "registration": "pre_registered", "client_id": client_id,
          "client_secret_env": SECRET_ENV, "token_endpoint_auth_method": "client_secret_post",
          "requested_scopes": [SCOPE_PREFIX + scope for scope in scopes],
+         "readonly_tools": list(READ_TOOLS[service]),
          "sdk_mode": "sdk_auto"}
         for service, (_, label, scopes) in SERVICES.items()
     ]
