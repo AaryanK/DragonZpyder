@@ -638,12 +638,13 @@ async function streamNativeRequest(body,requestId,onEvent,session){
   return await recoverNativeRequest(requestId,onEvent,session);
 }
 
-async function submitViaClientAdapter(message,requestId,{files=[],allowComputer=false,allowMedia=false,allowDurable=false,workflowConfirmation=false,onEvent,session,conversationId}={}){
+async function submitViaClientAdapter(message,requestId,{files=[],allowComputer=false,allowMedia=false,allowDurable=false,workflowConfirmation=false,resumeRequestId,onEvent,session,conversationId}={}){
   const body={message},capabilities=state.nativeCapabilities;
   if(state.session!==session)throw Error("Session changed before execution.");
   if(conversationId)body.conversation_id=conversationId;
   if(state.firstParty){
-    if(!workflowConfirmation&&state.selectedMcpConnections.length)body.mcp_connection_ids=[...state.selectedMcpConnections];
+    if(resumeRequestId)body.resume_request_id=resumeRequestId;
+    if(!resumeRequestId&&!workflowConfirmation&&state.selectedMcpConnections.length)body.mcp_connection_ids=[...state.selectedMcpConnections];
     if(capabilities.request_ledger_enabled)body.request_id=requestId;
     if(body.request_id&&capabilities.agent_stream_enabled&&capabilities.automatic_tools_enabled===true)body.automatic_tools=true;
     if(files.length)body.attachment_ids=await uploadAgentFiles(files,session);
@@ -667,7 +668,7 @@ async function submitViaClientAdapter(message,requestId,{files=[],allowComputer=
   return await api("/api/personal-agent/chat",{method:"POST",body});
 }
 
-async function sendMessage(message, { companion = false, fromComposer = false, workflowConfirmation = false } = {}) {
+async function sendMessage(message, { companion = false, fromComposer = false, workflowConfirmation = false, resumeRequestId, continuationId } = {}) {
   if (state.archiveSelected) { showToast("Start a new chat to continue.", 4000); return; }
   const selectedFiles=state.firstParty&&fromComposer?[...state.agentFiles]:[];
   const automatic=state.nativeCapabilities.automatic_tools_enabled===true&&state.nativeCapabilities.request_ledger_enabled===true&&state.nativeCapabilities.agent_stream_enabled===true;
@@ -703,9 +704,9 @@ async function sendMessage(message, { companion = false, fromComposer = false, w
     autoSizeInput();
     if (window.matchMedia("(max-width: 820px)").matches) messageInput.blur();
   }
-  appendMessage("user", clean+(selectedFiles.length?"\nAttached: "+selectedFiles.map(x=>x.name).join(", "):""));
+  if(!resumeRequestId)appendMessage("user", clean+(selectedFiles.length?"\nAttached: "+selectedFiles.map(x=>x.name).join(", "):""));
   const pending = appendMessage("assistant", "", { pending: true });
-  const requestId = crypto.randomUUID();
+  const requestId = continuationId||crypto.randomUUID();
   patchWorkspace({lastRequestId:requestId});
   if(state.firstParty&&state.nativeCapabilities.request_ledger_enabled===true)trackExecution(requestId);
   const progress=createExecutionProgress(clean);
@@ -722,7 +723,7 @@ async function sendMessage(message, { companion = false, fromComposer = false, w
     const deliveryStart=performance.now();
     let firstDeltaMs=null;
     let preview="";
-    const result = await submitViaClientAdapter(clean, requestId,{files:selectedFiles,allowComputer,allowMedia,allowDurable,workflowConfirmation,session:requestSession,conversationId:requestConversation,onEvent:event=>{
+    const result = await submitViaClientAdapter(clean, requestId,{files:selectedFiles,allowComputer,allowMedia,allowDurable,workflowConfirmation,resumeRequestId,session:requestSession,conversationId:requestConversation,onEvent:event=>{
       if(state.session!==requestSession)return;
       if(event.type==="request_identity"&&event.request_id===requestId){bindRunConversation(run,event.conversation_id);return;}
       progress.event(event);
@@ -1031,6 +1032,12 @@ function submitDraft(){
   if(window.dragonzpyderMesh?.isActive())return window.dragonzpyderMesh.submit(state.draft);
   return sendMessage(state.draft,{fromComposer:true});
 }
+function resumeConnection(parent,child,origin){
+  if(!validRequestId(parent)||!validRequestId(child)||!origin||state.session!==origin.session||state.conversationId!==origin.conversationId||state.selectionVersion!==origin.selectionVersion||state.archiveSelected||state.sending||state.recoveryLocked||state.runLimitReached)return false;
+  if(!state.nativeCapabilities.request_ledger_enabled||!state.firstParty)return false;
+  void sendMessage("Resume authorized app request.",{resumeRequestId:parent,continuationId:child});
+  return true;
+}
 function usePrompt(prompt){
   if(state.archiveSelected||state.sending||state.meshBusy||state.runLimitReached)return;
   if(window.dragonzpyderMesh?.isActive()){setWorkspaceDraft(prompt);messageInput.focus();}
@@ -1043,7 +1050,7 @@ listen(window,"online", () => {
 });
 listen(window,"offline", () => setRuntimeStatus("error", "Offline"));
 
-patchWorkspace({retryWorkflowSync:()=>void refreshConversationWorkflowResults(state.session),jumpLatest:()=>scrollToBottom(true),openConversation,renameCurrentConversation,removeAttachment,newChat:clearConversationSelection,returnToRunning,openRecoveredRequest,openApprovals,refreshApprovals,approve:approveAction,reject:rejectAction,logout,submitDraft,stageWidgetReply,confirmWorkflowReview,prompt:usePrompt,stopRequest:()=>{if(state.sending)void inspectHarnessRequest(true);}});
+patchWorkspace({retryWorkflowSync:()=>void refreshConversationWorkflowResults(state.session),jumpLatest:()=>scrollToBottom(true),openConversation,renameCurrentConversation,removeAttachment,newChat:clearConversationSelection,returnToRunning,openRecoveredRequest,openApprovals,refreshApprovals,approve:approveAction,reject:rejectAction,logout,submitDraft,stageWidgetReply,confirmWorkflowReview,prompt:usePrompt,resumeConnection,stopRequest:()=>{if(state.sending)void inspectHarnessRequest(true);}});
 autoSizeInput();
 void bootstrapAuth();
 
