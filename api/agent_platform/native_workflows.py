@@ -1038,13 +1038,14 @@ def make_native_workflow_task(hatchet):
                   concurrency=2,retries=2,execution_timeout=timedelta(minutes=18))
     async def run(input:WorkflowWake,ctx)->dict:
         endpoint,token=_worker_endpoint()
+        long_compute=os.getenv('DRAGONZPYDER_COMPUTER_DURABLE_LONG_COMMANDS_ENABLED')=='1'
         async with httpx.AsyncClient(trust_env=False,follow_redirects=False) as http:
             for _ in range(MAX_STEPS+1):
                 from observability import operation_span,outbound_trace_headers
                 with operation_span("worker.workflow.wake") as span:
                     span.set_attribute("dragonzpyder.goal_id",str(input.goal_id))
                     response=await http.post(endpoint,json=input.model_dump(mode="json",exclude_defaults=True),
-                        headers={"Authorization":"Bearer "+token,**outbound_trace_headers()},timeout=220)
+                        headers={"Authorization":"Bearer "+token,**outbound_trace_headers()},timeout=660 if long_compute else 220)
                     span.set_attribute("http.response.status_code",response.status_code)
                 if response.status_code!=200 or len(response.content)>16000:
                     raise RuntimeError("Workflow wake outcome unavailable")
@@ -1063,6 +1064,15 @@ def make_native_workflow_task(hatchet):
                 if result.get("state")!="active" or result.get("reason")=="sandbox_capacity_wait":
                     # The persisted wait marker is picked up by Hatchet maintenance.
                     # Do not hold an execution slot or replay an in-flight phase.
+                    return result
+                if long_compute:
+                    # One completed phase per wake leaves room for the next
+                    # full phase within Hatchet's independent execution limit.
+                    # Maintenance recovers a lost dispatch from persisted state.
+                    try:
+                        await run.aio_schedule(run_at=datetime.now(timezone.utc)+timedelta(seconds=1),input=input)
+                    except Exception:
+                        log.warning('DZ_LONG_COMPUTE_NEXT_PHASE_DISPATCH_UNCONFIRMED')
                     return result
         raise RuntimeError("Workflow exceeded phase bound")
     return run
