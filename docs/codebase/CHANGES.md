@@ -3232,3 +3232,11 @@ Production evidence: session starts and one canonical turn succeeded; a subseque
 - `api/agent_platform/mcp_connection_http.py`: Redirect successful browser OAuth's clean authenticated landing to the native Apps page instead of returning raw HTML; existing state, PKCE, session checks and native completion remain intact.
 - `api/tests/test_mcp_connections.py`: Assert callback redirect chain and clean native Apps destination without token exposure.
 - `web/frontend/tests/native-routing.spec.js`: Verify connected and available app discovery/filtering and collapsed historical action review; retain existing permission and continuation tests. CI and live acceptance pending.
+
+### FE08 — Native appearance editor and local preview
+- `web/frontend/src/AppearanceSettings.jsx`: shared local preview and explicit discard control for account preferences, including embedded editor mode.
+- `web/frontend/src/GenerativeUI.jsx`: allowlisted top-level native editor with origin checks and no generated mutation parameters.
+- `web/frontend/src/PersonalTemplate.jsx`: supply the existing account appearance controller to authorized response widgets and account settings.
+- `web/frontend/src/design-tokens.css`: scoped preview style tokens that never modify the real workspace before save.
+- `api/agent_platform/surfaces/web.py`: document the precise Web-only appearance editor contract and explicit save requirement.
+- `web/frontend/tests/native-routing.spec.js`: browser regression for local preview, discard, revision-checked save and rejection of injected patch values.
