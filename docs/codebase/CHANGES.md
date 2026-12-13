@@ -3268,3 +3268,55 @@ Source-grounded discovery only, not native interactive GenUI or signed APK accep
 - `web/frontend/src/admin.jsx`: validate correlation identifiers and date range locally before submitting read-only evidence requests.
 - `web/frontend/scripts/live-acceptance.mjs`: opt-in staging-only frontend case for returning login, draft reload, local appearance edits, revision readback, cross-owner isolation and cleanup.
 - `web/frontend/tests/native-routing.spec.js`: regression that prevents replaying uncertain workflow stop and requires refreshed records.
+
+
+## 2026-12-12 — Provider identity and app catalogue correction
+- `web/frontend/src/UiIcon.jsx`: trusted local GitHub mark and shared provider display names, with a generic fallback for unknown provider IDs; no authorization changes.
+- `web/frontend/src/NativeMcpCenter.jsx`: use branded provider identity in connected and available app cards; show catalogue before action review while retaining the review queue.
+- `web/frontend/src/WorkspaceControls.jsx`: compact branded provider picker, preserve connected/selected state separately from brand identity.
+- `web/workspace.css`: prevent scrollable composer menu children shrinking and truncate long descriptions without removing their accessible text.
+- `web/frontend/src/design-tokens.css`: constrain app card width and use theme-appropriate branded marks.
+- `web/frontend/tests/native-routing.spec.js`: mocked browser regression for provider mark and compact viewport menu layout; CI and live signed-in verification pending.
+
+
+## 2026-12-12 — Research desk workspace composer, first candidate
+- `api/agent_platform/first_party_chat.py`: additive owner/project layout records, validated three-panel schema, revision checks, prior layout, and current project conversation membership check inside the existing project lock; uses canonical browser session/CSRF and no execution grants.
+- `api/agent_platform/surfaces/web.py`: Web-only bounded workspace layout proposal guidance; explicit preview and user scope choice, no model CSS or mutation.
+- `api/tests/test_product_appearance.py`: mocked DB regression for layout validation, membership, owner/project isolation, revisions and undo.
+- `api/tests/test_fastapi_gateway.py`: route inventory for the new first-party project layout GET/PATCH.
+- `web/frontend/src/workspace-layout.js`: pure validator, bounded panel edits and existing recorded-source hash verification factored for reuse.
+- `web/frontend/src/WorkspaceDesk.jsx`: compose three trusted panes around the existing chat, local draft and chat override, explicit project save/undo, conflict handling, editable response tables and hash-matched sources. No new execution state or file system.
+- `web/frontend/src/PersonalTemplate.jsx`: preserve the chat subtree; wire exact final-response proposals and a manual preview control; share recorded-source verification.
+- `web/frontend/src/GenerativeUI.jsx`: exact version-seven top-level workspace layout schema and origin-bound preview action; no automatic mutation.
+- `web/frontend/src/design-tokens.css`: bounded workspace panel grid and mobile stack, focus and resize/move control styles.
+- `web/frontend/tests/native-routing.spec.js`: mocked browser journey for proposal, invalid layout, keyboard arrangement, local edits, draft, source evidence, cancellation, project save, reload, undo and project separation. CI/live signed-in evidence pending.
+
+
+## 2026-12-13 — Adaptive workspace registry and task-local composition
+- `api/agent_platform/first_party_chat.py`: validate 2–5 unique trusted panel IDs including mandatory chat; existing project revisions remain compatible.
+- `api/agent_platform/surfaces/web.py`: advertise available native and GenUI panel types and bounded final-response automatic layout proposals; manual preview stays distinct.
+- `web/frontend/src/workspace-layout.js`: trusted component descriptors and validated direct movement.
+- `web/frontend/src/WorkspaceDesk.jsx`: compose registered conversation data panels, preserve mounted work-area edits, bounded current-response automatic previews, user lock/cancel and drag reorder; never auto-save.
+- `web/frontend/src/GenerativeUI.jsx`: validate and render manual fallback for the automatic layout proposal type.
+- `web/frontend/src/PersonalTemplate.jsx`: wire existing artifact and execution views into the workspace; expose automatic layout toggle.
+- `web/frontend/src/design-tokens.css`: drag affordance and explicit hidden-panel behavior.
+- `api/tests/test_product_appearance.py`: variable panel validation coverage.
+- `web/frontend/tests/native-routing.spec.js`: browser fixture for optional panels and no automatic replay of restored proposals. CI and live acceptance pending.
+
+
+## 2026-12-13 — MCP Apps discovery and independent catalog concurrency
+- `api/agent_platform/mcp_host.py`: modern SDK discovery validates MCP Apps visibility and reports a bounded UI presence flag without exposing raw resource identifiers or granting render/execution authority; app-only tools excluded from model discovery and modern invocation recheck.
+- `api/agent_platform/mcp_managed_catalog.py`: carry live presence flags through the existing authorized catalog/cache, mark renderer unavailable, and overlap at most two independent metadata-only provider lookups with per-provider failure isolation.
+- `api/tests/test_mcp_host.py`: synthetic app metadata, visibility, malformed URI and compatibility regression tests.
+- `api/tests/test_dynamic_mcp_onboarding.py`: synthetic catalog presence flag and actual overlap/partial failure tests; no production or live provider evidence.
+
+
+## 2026-12-13 — Reviewed MCP App resource boundary
+- `api/agent_platform/mcp_host.py`: internal exact reviewed UI resource retrieval, freshly check tool-to-resource association on the same SDK connection, strict MIME/URI/size checks and digest, block UI resources in generic model-facing primitive reads. No public API or renderability claim.
+- `api/agent_platform/mcp_network_boundary.py`: dedicated isolated app resource operation using existing signed grant and bounded transport.
+- `api/tests/test_mcp_host.py`: synthetic resource identity, live association, MIME and size failures, app-only visibility and model text-path separation.
+
+
+## 2026-12-13 — Mixed capability graph concurrency
+- `api/agent_platform/harness.py`: instruct the existing graph to batch independent authorized reads, computations and surface discovery only when supported; preserve dependencies, write safety and individual failure evidence.
+- `api/tests/test_harness_tool_acceptance.py`: actual Deep Agents graph fixture issuing two managed MCP reads, native synthetic read and real Web Surface discovery in one message; event barrier proves overlapping reads and shared quota rejects a third operation. Remote transport mocked, no live concurrency claim.

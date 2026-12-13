@@ -1646,7 +1646,8 @@ test("Account settings loads MCP providers using the confirmed shared session",a
   await page.goto("/account");
   await page.getByRole("button",{name:/Manage connections/}).click();
   const panel=page.getByRole("dialog",{name:"DragonZpyder MCP connections"});
-  await expect(panel.getByText("github",{exact:true})).toBeVisible();
+  await expect(panel.getByText("GitHub",{exact:true})).toBeVisible();
+  await expect(panel.locator('[data-provider-brand="github"]')).toBeVisible();
   await expect(panel.getByRole("button",{name:"Connect",exact:true})).toBeEnabled();
   await expect.poll(()=>providerReads).toBeGreaterThan(0);
 });
@@ -2235,4 +2236,138 @@ test("unconfirmed workflow stop prevents another mutation until a fresh read",as
  await list.getByRole("button",{name:"Refresh workflows"}).click();
  await expect(list.getByRole("button",{name:"Stop workflow",exact:true})).toBeEnabled();
  expect(stops).toBe(1);
+});
+
+
+test("provider branding and compact picker remain usable in a short viewport",async({page})=>{
+ await page.setViewportSize({width:1000,height:650});
+ await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+ await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+ await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{id:"owner-apps",display_name:"Apps fixture"}}));
+ await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
+ await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+ await page.route("**/dz/internal/mcp/providers",r=>r.fulfill({json:{providers:[{provider_id:"github",description:"Use authorized GitHub repositories and issues. ".repeat(5),requested_scopes:[]}]}}));
+ await page.route("**/dz/internal/mcp/connections",r=>r.fulfill({json:{connections:[]}}));
+ await page.goto("/app");
+ await page.getByRole("button",{name:"Open attachment and input menu"}).click();
+ const menu=page.getByRole("group",{name:"Input options"});
+ const github=menu.getByRole("button",{name:/GitHub/});
+ await expect(github.locator('[data-provider-brand="github"]')).toBeVisible();
+ const search=menu.getByRole("searchbox",{name:"Search apps and tools"});
+ await expect(search).toBeVisible();
+ expect(await menu.evaluate(el=>Array.from(el.children).filter(x=>x.getClientRects().length>0).every((x,i,a)=>i===0||x.getBoundingClientRect().top>=a[i-1].getBoundingClientRect().bottom-1))).toBe(true);
+ await page.keyboard.press("Escape");
+ await page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Apps",exact:true}).click();
+ const apps=page.getByRole("region",{name:"DragonZpyder MCP connections"});
+ await expect(apps.locator('[data-provider-brand="github"]')).toBeVisible();
+ await expect(apps.getByText("GitHub",{exact:true})).toBeVisible();
+ await expect(apps.getByRole("button",{name:"Connect",exact:true})).toBeEnabled();
+});
+
+
+test("research desk previews, rearranges, preserves edits, saves project and reloads undo",async({page})=>{
+ const cid="00000000-0000-4000-8000-000000000501",other="00000000-0000-4000-8000-000000000502",pid="00000000-0000-4000-8000-000000000503",qid="00000000-0000-4000-8000-000000000504",rid="00000000-0000-4000-8000-000000000505";
+ const layout={panels:[{id:"chat",size:2},{id:"work",size:3},{id:"sources",size:1}]};
+ const proposal={version:7,type:"workspace_layout",title:"Research desk",layout};
+ const table={version:7,type:"data_grid",title:"Existing comparison",columns:["Material","Weight"],rows:[["Carbon",4],["Iron",9]]};
+ const fence=d=>["\x60\x60\x60dz-ui",JSON.stringify(d),"\x60\x60\x60"].join("\n");
+ const url="https://example.org/research";
+ const {createHash}=await import("node:crypto"),hash=createHash("sha256").update(url).digest("hex");
+ let snapshot={revision:0,layout:null,previous_layout:null},writes=[];
+ await page.setViewportSize({width:1560,height:900});
+ await page.context().addCookies([{name:"__Host-dz_csrf",value:"test",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
+ await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+ await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{request_ledger_enabled:true,artifacts_enabled:true}}));
+ await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+ await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{id:"desk-owner",display_name:"Desk fixture"}}));
+ await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id:cid,title:"Desk conversation"},{id:other,title:"Other conversation"}]}}));
+ await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+ await page.route("**/dz/v2/personal/projects",r=>r.fulfill({json:{projects:[{id:pid,name:"Research project",conversations:[{id:cid,title:"Desk conversation"}]},{id:qid,name:"Other project",conversations:[{id:other,title:"Other conversation"}]}]}}));
+ await page.route("**/dz/v2/personal/projects/"+qid+"/layout",r=>{expect(r.request().method()).toBe("GET");return r.fulfill({json:{revision:0,layout:null,previous_layout:null}});});
+ await page.route("**/dz/v2/personal/projects/"+pid+"/layout",r=>{
+   if(r.request().method()==="PATCH"){
+     const body=r.request().postDataJSON();
+     expect(r.request().headers()["x-dz-csrf"]).toBe("test");
+     expect(body.conversation_id).toBe(cid);
+     writes.push(body);
+     if(body.expected_revision!==snapshot.revision)return r.fulfill({status:409,json:{detail:"Project changed"}});
+     snapshot={revision:snapshot.revision+1,layout:body.layout,previous_layout:snapshot.layout};
+   }
+   return r.fulfill({json:snapshot});
+ });
+ await page.route("**/dz/v2/personal/conversations/"+cid+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",widget_request_id:rid,source_hashes:{[hash]:"direct_read"},content:"[Recorded research]("+url+") [Unverified](https://example.org/unverified)\n\n"+fence(table)+"\n\n"+fence(proposal)+"\n\n"+fence({...proposal,title:"Invalid layout",layout:{...layout,css:"invalid"}})}]}}));
+ await page.route("**/dz/v2/personal/conversations/"+other+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",content:"Other project."}]}}));
+ await page.route("**/dz/v2/personal/workflows",r=>r.fulfill({json:{workflows:[]}}));
+ await page.route("**/dz/v2/personal/goals",r=>r.fulfill({json:{goals:[]}}));
+ await page.goto("/app");
+ const preview=page.getByRole("button",{name:"Preview workspace layout",exact:true});
+ await expect(preview).toBeVisible();
+ await expect(page.getByRole("region",{name:"Invalid layout",exact:true})).toHaveCount(0);
+ const chat=page.locator("#message-input");
+ await chat.fill("Unsent research draft");
+ await preview.click();
+ const controls=page.getByRole("region",{name:"Workspace layout controls"}),work=page.getByRole("region",{name:"Work Area"}),sources=page.getByRole("region",{name:"Sources"});
+ await expect(controls).toContainText("Project: Research project");
+ await expect(controls).toContainText("Layout preview");
+ await expect(sources.getByRole("link",{name:"Recorded research"})).toHaveAttribute("href",url);
+ await expect(sources.getByRole("link",{name:"Unverified"})).toHaveCount(0);
+ const cell=work.getByRole("textbox",{name:"Weight row 1"});
+ await cell.fill("6");
+ const move=controls.getByRole("button",{name:"Move Work Area earlier"});
+ await move.focus();await page.keyboard.press("Enter");
+ await expect(cell).toHaveValue("6");
+ await expect(chat).toHaveValue("Unsent research draft");
+ await controls.getByRole("button",{name:"Cancel",exact:true}).click();
+ await expect(controls).toHaveCount(0);
+ expect(writes).toHaveLength(0);
+ await preview.click();
+ await expect(cell).toHaveValue("6");
+ await expect(chat).toHaveValue("Unsent research draft");
+ await page.setViewportSize({width:390,height:844});
+ await expect(work).toBeVisible();await expect(sources).toBeVisible();
+ await page.setViewportSize({width:1560,height:900});
+ await controls.getByRole("button",{name:"Save to this project"}).click();
+ await expect(controls).toContainText("Project layout");
+ expect(writes).toHaveLength(1);
+ await expect(chat).toHaveValue("Unsent research draft");
+ await page.reload();
+ await expect(controls).toContainText("Project layout");
+ await controls.getByRole("button",{name:"Undo project layout"}).click();
+ await expect(controls).toHaveCount(0);
+ expect(writes).toHaveLength(2);expect(snapshot.layout).toBeNull();
+ await page.locator("#sidebar").getByRole("button",{name:"Other conversation",exact:true}).click();
+ await expect(page.getByText("Other project.",{exact:true})).toBeVisible();
+ await expect(controls).toHaveCount(0);
+ expect(writes).toHaveLength(2);
+});
+
+
+test("adaptive desk accepts optional registered panels and never auto-opens historical proposals",async({page})=>{
+ const cid="00000000-0000-4000-8000-000000000611",rid="00000000-0000-4000-8000-000000000612";
+ const layout={panels:[{id:"chat",size:3},{id:"files",size:2},{id:"activity",size:1}]};
+ const widget={version:7,type:"workspace_layout_auto",title:"Development results",layout};
+ const fence=["\x60\x60\x60dz-ui",JSON.stringify(widget),"\x60\x60\x60"].join("\n");
+ await page.setViewportSize({width:1560,height:900});
+ await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+ await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+ await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{id:"adaptive-owner",display_name:"Adaptive fixture"}}));
+ await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id:cid,title:"Adaptive conversation"}]}}));
+ await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+ await page.route("**/dz/v2/personal/projects",r=>r.fulfill({json:{projects:[]}}));
+ await page.route("**/dz/v2/personal/conversations/"+cid+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",content:fence,widget_request_id:rid}]}}));
+ await page.route("**/dz/v2/personal/workflows",r=>r.fulfill({json:{workflows:[]}}));
+ await page.route("**/dz/v2/personal/goals",r=>r.fulfill({json:{goals:[]}}));
+ await page.goto("/app");
+ const button=page.getByRole("button",{name:"Preview workspace layout",exact:true});
+ await expect(button).toBeVisible();
+ await expect(page.getByRole("region",{name:"Workspace layout controls"})).toHaveCount(0);
+ await button.click();
+ const controls=page.getByRole("region",{name:"Workspace layout controls"});
+ await expect(controls).toBeVisible();
+ await expect(page.getByRole("region",{name:"Files",exact:true})).toContainText("No recorded conversation files");
+ await expect(page.getByRole("region",{name:"Activity",exact:true})).toContainText("No execution receipt");
+ await expect(page.getByRole("region",{name:"Work Area",exact:true})).not.toBeVisible();
+ await controls.getByRole("button",{name:"Move Files earlier"}).click();
+ await controls.getByRole("button",{name:"Cancel",exact:true}).click();
+ await expect(controls).toHaveCount(0);
 });

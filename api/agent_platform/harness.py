@@ -694,6 +694,14 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
     capability_middleware=[]
     surface_tools = list(surface_binding.tools)
     prompt += surface_binding.guidance
+    prompt += (
+        "\nIndependent authorized reads and pure computations may be issued together in one tool-call batch "
+        "when the model/provider supports it. Surface discovery can run alongside independent data reads. "
+        "Do not batch dependent operations, overlapping file edits, external mutations or actions requiring "
+        "an earlier result. Respect each tool's quota and live authorization; preserve individual failures "
+        "and synthesize partial evidence rather than replaying uncertain operations. A batch is not proof "
+        "of simultaneous execution; do not claim concurrency without observed execution evidence."
+    )
     if first_party_selection:
         # Keep the common foreground tools (including public web search and
         # virtual workspace) direct. Let the model choose optional families.

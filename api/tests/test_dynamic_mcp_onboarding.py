@@ -74,7 +74,7 @@ def test_independent_discovery_and_dynamic_action_binding(monkeypatch):
         grant_catalog=AsyncMock(return_value=broker.McpGrant(alias,config()["mcp_url"],
             frozenset({"service.example.com"}),{"Authorization":"Bearer synthetic"},
             frozenset(),"sdk_auto",isolated=True)))
-    remote=AsyncMock(return_value=[{"name":"lookup_42","description":"Find invoices by customer"}])
+    remote=AsyncMock(return_value=[{"name":"lookup_42","description":"Find invoices by customer","mcp_app_advertised":True}])
     monkeypatch.setattr(mcp_host,"advertised_tool_catalog",remote)
     monkeypatch.setattr(mcp_actions,"action_enabled",lambda:True)
     managed._ADVERTISED_CACHE.clear()
@@ -91,8 +91,30 @@ def test_independent_discovery_and_dynamic_action_binding(monkeypatch):
         found=await directory.ainvoke({"query":"find invoices"})
         assert any(x.get("tool_name")=="lookup_42" and x["provider_id"]==alias for x in found)
         assert live=={(alias,"lookup_42")}
-        assert (await inventory.ainvoke({"service":"example"}))["total"]==1
+        assert any(x.get("mcp_app_status")=="advertised_host_unavailable" for x in found)
+        result=await inventory.ainvoke({"service":"example"})
+        assert result["total"]==1
+        assert result["mcp_apps_advertised_by_tools"]==["lookup_42"]
+        assert result["mcp_app_status"]=="host_unavailable"
         account["automatic_chat"]=False
         assert (await inventory.ainvoke({"service":"example"}))["status"]=="enable_chat_access"
         assert remote.await_count==1
+    asyncio.run(scenario())
+
+
+def test_metadata_batch_overlaps_and_preserves_partial_results(monkeypatch):
+    async def scenario():
+        first,second=asyncio.Event(),asyncio.Event()
+        async def discover(manager,owner,alias,automatic):
+            assert owner=="owner"
+            if alias=="a":
+                first.set()
+                await second.wait()
+                return [{"name":"read","description":"Read"}]
+            second.set()
+            await first.wait()
+            raise connections.ConnectionDenied("fixture")
+        monkeypatch.setattr(managed,"_advertised_metadata",discover)
+        result=await asyncio.wait_for(managed._discover_metadata_batch(None,"owner",[("one","a"),("two","b")],set()),timeout=2)
+        assert result==[("one",[{"name":"read","description":"Read"}]),("two",None)]
     asyncio.run(scenario())

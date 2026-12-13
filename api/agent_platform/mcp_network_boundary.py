@@ -525,6 +525,11 @@ async def primitive(grant):
     return await run_operation({"op":"primitive","grant":_grant_payload(grant)})
 
 
+async def app_resource(grant, *, tool_name):
+    return await run_operation({"op":"app_resource","grant":_grant_payload(grant),
+                                "tool_name":tool_name})
+
+
 async def interactive(grant, payload, answers):
     return await run_operation({"op":"interactive","grant":_grant_payload(grant),
                                 "payload":payload,"answers":answers})
@@ -533,7 +538,7 @@ async def interactive(grant, payload, answers):
 async def _mcp(operation):
     from .mcp_broker import (McpGrant, discover_granted_mcp_tools, input_schema,
                              invoke_granted_mcp_tool, tool_alias)
-    from .mcp_host import probe_grant, read_granted_primitive, advertised_tool_catalog
+    from .mcp_host import probe_grant, read_granted_primitive, advertised_tool_catalog, read_reviewed_app_resource
     raw=operation["grant"]
     grant=McpGrant(raw["provider_id"], raw["url"], frozenset({_public_host(raw["url"])}),
                    raw["headers"], frozenset(raw["capabilities"]), raw["sdk_mode"],
@@ -552,6 +557,8 @@ async def _mcp(operation):
         return await probe_grant(grant)
     if operation["op"]=="primitive":
         return await read_granted_primitive(grant)
+    if operation["op"]=="app_resource":
+        return await read_reviewed_app_resource(grant,tool_name=operation["tool_name"])
     if operation["op"]=="invoke" and grant.sdk_mode=="sdk_auto":
         from .mcp_host import modern_invoke
         outcome=await modern_invoke(grant,name=operation["name"],arguments=operation["arguments"],
@@ -623,7 +630,7 @@ async def _runner_entry():
         raise BoundaryDenied("Operation exceeds input bound")
     operation = json.loads(raw)
     if not isinstance(operation, dict) or operation.get("op") not in {
-        "check", "oauth", "discover", "invoke", "probe", "primitive", "interactive", "catalog"
+        "check", "oauth", "discover", "invoke", "probe", "primitive", "interactive", "catalog", "app_resource"
     }:
         raise BoundaryDenied("Invalid execution host operation")
     value = await run_operation(operation)

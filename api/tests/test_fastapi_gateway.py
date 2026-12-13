@@ -305,7 +305,7 @@ def test_native_browser_endpoint_contract_is_mounted():
             ("GET", "/memory"), ("POST", "/memory"), ("DELETE", "/memory/{memory_id}"),
             ("GET", "/appearance"), ("PATCH", "/appearance"),
             ("GET", "/projects"), ("POST", "/projects"), ("PATCH", "/projects/{project_id}"),
-            ("DELETE", "/projects/{project_id}"), ("PUT", "/projects/{project_id}/conversations/{conversation_id}"),
+            ("DELETE", "/projects/{project_id}"), ("GET", "/projects/{project_id}/layout"), ("PATCH", "/projects/{project_id}/layout"), ("PUT", "/projects/{project_id}/conversations/{conversation_id}"),
             ("DELETE", "/projects/{project_id}/conversations/{conversation_id}"),
             ("GET", "/goals"), ("GET", "/goals/{goal_id}"), ("POST", "/goals/{goal_id}/cancel"),
             ("GET", "/workflows"), ("GET", "/workflows/{goal_id}"), ("POST", "/workflows/{goal_id}/cancel"),

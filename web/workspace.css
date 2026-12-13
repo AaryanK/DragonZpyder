@@ -679,3 +679,12 @@ html[data-workspace-theme="light"] .dz-menu-foot{border-top-color:#eee1d8;color:
 .dz-menu-message{padding:7px 10px;opacity:.8}
 .dz-provider-option .dz-provider-state{opacity:1;font-size:11px}
 .dz-provider-option[aria-pressed="true"]{border-color:currentColor}
+
+/* Keep each menu item in normal flow; the menu scrolls, its children never shrink. */
+.dz-add-menu>*{flex-shrink:0}
+.dz-add-menu .dz-menu-action,.dz-add-menu .camera-button{height:auto;min-height:44px;flex-shrink:0;box-sizing:border-box}
+.dz-add-menu .dz-menu-search{box-sizing:border-box;min-height:38px;flex-shrink:0}
+.dz-add-menu .dz-provider-option>span:last-child{min-width:0;overflow-wrap:anywhere}
+.dz-add-menu .dz-provider-brand{color:inherit}
+
+.dz-add-menu .dz-provider-description{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}

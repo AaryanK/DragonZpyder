@@ -621,13 +621,25 @@ async def _advertised_metadata(manager,owner,alias,automatic):
             or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,160}",x["name"])
             or not isinstance(x.get("description"),str) for x in rows):
         raise ConnectionDenied("Invalid remote metadata")
-    safe=[{"name":x["name"],"description":x["description"][:300]} for x in rows]
+    safe=[{"name":x["name"],"description":x["description"][:300],
+           **({"mcp_app_advertised":True} if x.get("mcp_app_advertised") is True else {})} for x in rows]
     _log.info("MCP catalog cache=miss tools=%d discovery_ms=%d",len(safe),(monotonic()-started)*1000)
     _ADVERTISED_CACHE[key]=(monotonic(),safe)
     _ADVERTISED_CACHE.move_to_end(key)
     while len(_ADVERTISED_CACHE)>_ADVERTISED_CACHE_MAX:
         _ADVERTISED_CACHE.popitem(last=False)
     return safe
+
+
+async def _discover_metadata_batch(manager,owner,targets,automatic):
+    """Independent metadata-only requests; keep failure local to each account."""
+    async def one(pid,alias):
+        try:
+            return pid,await _advertised_metadata(manager,owner,alias,alias in automatic)
+        except Exception:
+            return pid,None
+    # At most the existing two ranked providers. Do not parallelize writes.
+    return await asyncio.gather(*(one(pid,alias) for pid,alias in targets[:2]))
 
 
 def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_actions=None):
@@ -668,6 +680,7 @@ def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_
             categories = {}
             live_by_provider = {}
             descriptions = {}
+            app_hints=set()
             if live_actions is not None:
                 eligible_by_provider={}
                 for p in reviewed.values():
@@ -680,6 +693,7 @@ def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_
                 if not matching:
                     ranked_providers=rank_candidates(query,((p.provider_id,p.description,(p.readonly_tools|frozenset(dict(p.approval_tools))) or {p.provider_id}) for p in reviewed.values() if p.provider_id in eligible_by_provider))
                     matching=list(dict.fromkeys(x.provider_id for x in ranked_providers))[:2]
+                targets=[]
                 for pid in matching[:2]:
                     alias=eligible_by_provider[pid]
                     # An exact reviewed read needs no live inventory. The exact
@@ -692,9 +706,10 @@ def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_
                            (len(terms(name))>=2 and terms(name)==query_terms)
                            for name in known):
                         continue
-                    try:
-                        live=await _advertised_metadata(manager,owner,alias,alias in automatic)
-                    except Exception:
+                    targets.append((pid,alias))
+                for pid,live in await _discover_metadata_batch(manager,owner,targets,automatic):
+                    alias=eligible_by_provider[pid]
+                    if live is None:
                         live_by_provider[pid]=None
                         continue
                     live_by_provider[pid]={x["name"] for x in live}
@@ -703,6 +718,8 @@ def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_
                     live_actions.difference_update({pair for pair in live_actions if pair[0]==alias})
                     for x in live:
                         descriptions[(pid,x["name"])]=x["description"]
+                        if x.get("mcp_app_advertised") is True:
+                            app_hints.add((pid,x["name"]))
                         if x["name"] not in p.readonly_tools and x["name"] not in dict(p.approval_tools):
                             live_actions.add((alias,x["name"]))
             for p in reviewed.values():
@@ -740,6 +757,8 @@ def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_
                         item["live_discovery"]="unavailable"
                     if (p.provider_id,identifier) in descriptions:
                         item["description"]=descriptions[(p.provider_id,identifier)]
+                    if (p.provider_id,identifier) in app_hints:
+                        item["mcp_app_status"]="advertised_host_unavailable"
                 if status == "available":
                     item["provider_id"] = eligible[0]["connection_id"]
                     if item["mode"]=="routine_if_explicit_else_approval" and eligible[0].get("automatic_actions") is not True:
@@ -808,10 +827,12 @@ def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_
             confirmation=names-reads-routine_candidates if action_enabled() and p.sdk_mode=="sdk_auto" and pid!="operly" else set()
             return {"service":pid,"status":"live","complete":True,"total":len(names),
                     "provider_id":alias,"reviewed_reads":sorted(reads),
+                    "mcp_app_status":"host_unavailable",
+                    "mcp_apps_advertised_by_tools":sorted(x["name"] for x in live if x.get("mcp_app_advertised") is True),
                     "routine_if_explicit":sorted(routine),"account_write_consent_required":sorted(missing_consent),
                     "requires_confirmation":sorted(confirmation),
                     "runtime_unavailable":sorted(names-reads-routine_candidates-confirmation),
-                    "note":"Complete advertised tool-name inventory, classified by local runtime policy, not effective resource access. Use inspect_app_access for provider authorization metadata. Provider permissions are enforced on invocation."}
+                    "note":"Complete discoverable model-facing tool-name inventory; modern SDK discovery honors app-only visibility. UI presence is not renderability. Classified by local runtime policy, not effective resource access. Use inspect_app_access for provider authorization metadata. Provider permissions are enforced on invocation."}
         except Exception:
             raise ToolException("App inventory temporarily unavailable") from None
 
