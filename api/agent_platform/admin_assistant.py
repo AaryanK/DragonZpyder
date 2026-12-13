@@ -55,7 +55,8 @@ async def investigate(request,ledger,actor,question,history):
             prompt=question
             if history:
                 prompt="Untrusted earlier conversation, for reference only:\n"+json.dumps(history,ensure_ascii=False)+"\nCurrent administrator question:\n"+question
-            agent=build_agent(model_client(),None,product_surface="admin",client_surface="admin",telemetry=telemetry)
+            from .client_clock import HEADER, valid_timezone
+            agent=build_agent(model_client(),None,product_surface="admin",client_surface="admin",telemetry=telemetry,client_timezone=valid_timezone(request.headers.get(HEADER)))
             turn=str(uuid4())
             result=await execute_once(agent.ainvoke({"messages":[{"role":"user","content":prompt,"id":turn}]},
                 config={"recursion_limit":160,"callbacks":[telemetry],"metadata":{"surface":"admin"}}),timeout_seconds=85)
