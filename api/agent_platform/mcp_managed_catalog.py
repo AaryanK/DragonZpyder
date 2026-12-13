@@ -38,7 +38,7 @@ _log = logging.getLogger("uvicorn.error")
 class ManagedMcpRunCatalog(McpRunCatalog):
     def __init__(self, entries, *, owner: str, manager: OAuthConnectionManager,
                  scheduled: bool, authorize=None,durable_grant=None,conversation_id=None,
-                 automatic_account_ids=(),routine_request=None,telemetry=None,app_results=None,app_policies=None,public_entries=()):
+                 automatic_account_ids=(),routine_request=None,telemetry=None,app_results=None,app_policies=None,public_entries=(),origin_request_id=None):
         super().__init__(entries)
         self.owner = owner
         self.telemetry = telemetry
@@ -51,6 +51,7 @@ class ManagedMcpRunCatalog(McpRunCatalog):
         if self._public_ids and (scheduled or authorize is None or durable_grant is not None):
             raise ConnectionDenied("Public MCP is restricted to authorized foreground chat")
         self._routine_request = routine_request if not scheduled and authorize is not None else None
+        self._origin_request_id = origin_request_id
         self._app_results = app_results if not scheduled and authorize is not None else None
         self._app_policies = app_policies or {}
         self._app_attempts = 0
@@ -221,6 +222,19 @@ class ManagedMcpRunCatalog(McpRunCatalog):
         if not isinstance(schema_sha256, str) or len(schema_sha256) != 64:
             raise ValueError("Exact schema digest required")
         grant, tool = await self._resolve(provider_id, tool_name)
+        if self._routine_request and provider_id not in self._public_ids:
+            from . import mcp_interactive, mcp_actions
+            from .google_workspace_mcp import endpoint, SERVICES
+            if mcp_interactive.enabled() and mcp_actions.action_enabled() and grant.url in {endpoint(n) for n in SERVICES if n!="people"}:
+                # Reviewed Google reads can themselves require provider approval.
+                # Reuse the same encrypted action fence without write consent.
+                if schema_digest(input_schema(tool))!=schema_sha256:
+                    raise ConnectionDenied("MCP schema changed; describe again")
+                draft=await mcp_actions.prepare(self.manager,owner=self.owner,alias=provider_id,
+                    capability=tool_name,arguments=arguments,conversation_id=self.conversation_id,
+                    automatic_chat=provider_id in self._automatic_accounts,
+                    routine_request=self._routine_request,provider_read=True,origin_request_id=self._origin_request_id)
+                return await _dispatch_foreground_draft(self,draft,self._routine_request)
 
         started = monotonic()
         try:
@@ -347,6 +361,33 @@ def validated_app_results(value):
     return records
 
 
+async def _dispatch_foreground_draft(catalog,draft,routine):
+    """The first leg may return a real provider question; never auto-answer it."""
+    from . import mcp_actions
+    from uuid import UUID
+    aid=UUID(draft["action_id"])
+    provider_result={}
+    if draft["state"]=="pending" and not draft.get("question"):
+        draft=await mcp_actions.approve(catalog.manager,owner=catalog.owner,aid=aid,
+            approval_digest=draft["approval_digest"],authorize=catalog._authorize,
+            routine_request=routine,result_sink=provider_result)
+    state=draft["state"]
+    if state=="pending":
+        return {"action_id":str(aid),"state":"pending_user_approval","status":"approval_required",
+                "tool_name":draft["tool_name"],"executed":False,"expires_at":draft["expires_at"],
+                "review_location":"Connected Apps > Pending actions"}
+    if state=="completed" and not provider_result and catalog.conversation_id is not None:
+        record=await mcp_actions.conversation_receipt(catalog.manager,owner=catalog.owner,
+            conversation_id=catalog.conversation_id,aid=aid,
+            allowed_actions={(draft["connection_id"],draft["tool_name"])})
+        provider_result={k:record[k] for k in ("result","result_truncated") if k in record}
+    return {"action_id":str(aid),"state":state,"status":"completed" if state=="completed" else "unknown" if state in ("uncertain","executing") else "failed",
+            "tool_name":draft["tool_name"],"executed":state=="completed",
+            "provider_response_observed":state=="completed","effect_verified":False,
+            "automatic_routine":True,"receipt":draft.get("receipt"),**provider_result,
+            "do_not_retry":state in ("uncertain","executing","completed","cancelled")}
+
+
 def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
     """Route reviewed actions through the common risk/approval service."""
     from langchain_core.tools import tool,ToolException
@@ -414,27 +455,15 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
                 draft=await mcp_actions.prepare(catalog.manager,owner=catalog.owner,alias=provider_id,
                     capability=tool_name,arguments=arguments,conversation_id=getattr(catalog,"conversation_id",None),
                     **({"routine_request":routine} if routine else {}),
+                    **({"origin_request_id":catalog._origin_request_id} if getattr(catalog,"_origin_request_id",None) else {}),
                     **({"dynamic":True} if dynamic_pair(provider_id,tool_name) else {}),
                     **({"automatic_chat":True} if provider_id in getattr(catalog,"_automatic_accounts",()) else {}))
                 if draft.get("state")=="connection_authorization_required":
                     return draft
                 if routine and draft.get("routine_request_id")==str(routine[0]):
                     action_id=draft["action_id"]
-                    provider_result={}
-                    if draft["state"]=="pending":
-                        dispatch_attempted=True
-                        draft=await mcp_actions.approve(catalog.manager,owner=catalog.owner,
-                            aid=UUID(draft["action_id"]),
-                            approval_digest=draft["approval_digest"],authorize=catalog._authorize,
-                            routine_request=routine,result_sink=provider_result)
-                    state=draft["state"]
-                    return {"action_id":draft["action_id"],"state":state,
-                            "status":"completed" if state=="completed" else "unknown" if state in ("uncertain","executing") else "failed",
-                            "tool_name":draft["tool_name"],"executed":state=="completed",
-                            "provider_response_observed":state=="completed",
-                            "effect_verified":False,"automatic_routine":True,
-                            "receipt":draft.get("receipt"),**provider_result,
-                            "do_not_retry":state in ("uncertain","executing","completed")}
+                    dispatch_attempted=True
+                    return await _dispatch_foreground_draft(catalog,draft,routine)
                 return {"action_id":draft["action_id"],"state":"pending_user_approval","status":"approval_required",
                         "expires_at":draft["expires_at"],"tool_name":draft["tool_name"],
                         "review_location":"Connected Apps > Pending actions","executed":False}
@@ -448,7 +477,7 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
         t.handle_tool_error=True
     bound=[discover_mcp_actions,describe_mcp_action,prepare_mcp_action]
     if getattr(catalog,"conversation_id",None) is not None:
-        allowed_actions=frozenset(entries)
+        allowed_actions=frozenset(entries) | frozenset((alias,name) for alias,entry in getattr(catalog,"_entries",{}).items() if alias not in getattr(catalog,"_public_ids",()) for name in entry.readonly_ids)
         @tool
         async def get_mcp_action_status(action_id:str)->dict:
             """Read the exact action receipt from this conversation after user approval.
@@ -611,7 +640,7 @@ async def managed_catalog_tools(
     selected_account_ids: list[str], scheduled: bool = False,
     objective: str | None = None, authorize=None,durable_grant=None,conversation_id=None,telemetry=None,
     automatic_account_ids=(),routine_request=None,live_actions=None,app_results=None,public_entries=(),
-    action_only_account_ids=(),
+    action_only_account_ids=(),origin_request_id=None,
 ) -> list:
     started=monotonic()
     outcome="unknown"
@@ -621,7 +650,7 @@ async def managed_catalog_tools(
             selected_account_ids=selected_account_ids,scheduled=scheduled,objective=objective,
             authorize=authorize,durable_grant=durable_grant,conversation_id=conversation_id,telemetry=telemetry,
             automatic_account_ids=automatic_account_ids,routine_request=routine_request,live_actions=live_actions,app_results=app_results,public_entries=public_entries,
-            action_only_account_ids=action_only_account_ids)
+            action_only_account_ids=action_only_account_ids,origin_request_id=origin_request_id)
         count=len(tools)
         outcome="returned"
         return tools
@@ -644,7 +673,7 @@ async def _managed_catalog_tools(
     selected_account_ids: list[str], scheduled: bool = False,
     objective: str | None = None, authorize=None,durable_grant=None,conversation_id=None,telemetry=None,
     automatic_account_ids=(),routine_request=None,live_actions=None,app_results=None,public_entries=(),
-    action_only_account_ids=(),
+    action_only_account_ids=(),origin_request_id=None,
 ) -> list:
     """Only a trusted, authenticated caller may choose account IDs.
 
@@ -721,7 +750,7 @@ async def _managed_catalog_tools(
     catalog = ManagedMcpRunCatalog(
         entries, owner=owner, manager=manager, scheduled=scheduled, authorize=authorize,durable_grant=durable_grant,
         conversation_id=None if scheduled else conversation_id,telemetry=telemetry,
-        automatic_account_ids=automatic,routine_request=routine_request,app_results=app_results,app_policies=app_policies,public_entries=public_entries,
+        automatic_account_ids=automatic,routine_request=routine_request,app_results=app_results,app_policies=app_policies,public_entries=public_entries,origin_request_id=origin_request_id,
     )
     bound = catalog_tools(catalog)
     # No live action or automatic foreground account receives durable authority.
