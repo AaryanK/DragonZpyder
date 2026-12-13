@@ -2776,3 +2776,38 @@ test("nested worksheet shares working state between chat and work area without a
  await expect(page.getByRole("region",{name:"Workspace layout controls"})).toContainText("This chat layout");
  expect(writes).toBe(0);expect(chatWrites).toBe(1);
 });
+
+
+test("native retained-source workbook recalculates and saves verified expected values",async({page})=>{
+ const id="00000000-0000-4000-8000-000000000821",revision="00000000-0000-4000-8000-000000000822",cid="00000000-0000-4000-8000-000000000823";
+ const files=[{id,filename:"values.xlsx",direction:"generated",size:1000,editable_source:true}];
+ await page.context().addCookies([{name:"__Host-dz_csrf",value:"test",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
+ await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+ await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{artifacts_enabled:true}}));
+ await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+ await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{id:"editor-owner",display_name:"Editor fixture"}}));
+ await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id:cid,title:"Workbook conversation"}]}}));
+ await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+ await page.route("**/dz/v2/personal/conversations/"+cid+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",content:"Workbook ready.",artifacts:files}]}}));
+ await page.route("**/dz/v2/personal/projects",r=>r.fulfill({json:{projects:[]}}));
+ await page.route("**/dz/v2/personal/files",r=>r.fulfill({json:{files,next_offset:null}}));
+ await page.route("**/dz/v2/personal/files/"+id+"/editor",r=>r.fulfill({json:{kind:"xlsx",specification:{title:"Values",rows:[[10],[20],[null]],formulas:{A3:"=SUM(A1:A2)"},expected_values:{A3:30}}}}));
+ await page.route("**/dz/v2/personal/files/"+id+"/revisions",r=>{
+   const body=r.request().postDataJSON();
+   expect(body.specification.rows[0][0]).toBe(15);
+   expect(body.specification.expected_values).toEqual({A3:35});
+   const next={id:revision,filename:body.filename,direction:"upload",size:1000,editable_source:true,parent_artifact_id:id,integrity_verified:true};files.push(next);
+   return r.fulfill({json:next});
+ });
+ await page.goto("/app");
+ await page.getByRole("button",{name:"Open editor for values.xlsx",exact:true}).click();
+ const dialog=page.getByRole("dialog",{name:"Edit workspace: values.xlsx"});
+ await dialog.getByRole("button",{name:"Edit document",exact:true}).click();
+ await expect(dialog.getByLabel("Calculated A3",{exact:true})).toHaveText("30");
+ await dialog.getByRole("textbox",{name:"Row 1, column 1",exact:true}).fill("15");
+ await expect(dialog.getByLabel("Calculated A3",{exact:true})).toHaveText("35");
+ await dialog.getByRole("button",{name:"Save edited document"}).click();
+ await expect(dialog.getByText(/Saved a separate copy/)).toBeVisible();
+ await dialog.getByRole("button",{name:"Close editor workspace"}).click();
+ await expect(dialog).toHaveCount(0);
+});
