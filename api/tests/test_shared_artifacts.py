@@ -420,3 +420,22 @@ def test_native_workbook_multisheet_and_charts():
         render_document("xlsx",{**spec,"charts":[{**chart,"value_columns":[1]}]})
     with pytest.raises(ValueError):
         render_document("xlsx",{**spec,"sheets":[{"name":"Other","rows":[[1]],"formulas":{"A1":"=Data!B2"}}]})
+
+
+def test_word_native_rich_runs_and_inline_image_readback():
+    from docx import Document
+    from PIL import Image
+    raw=BytesIO()
+    Image.new("RGB",(8,8),(12,34,56)).save(raw,format="PNG")
+    image={"format":"PNG","data_base64":base64.b64encode(raw.getvalue()).decode(),"width":2,"alt":"Example"}
+    run={"text":"Formatted text","bold":True,"italic":True,"underline":True,"size":18,"color":"#123456"}
+    spec={"title":"Report","rich_paragraphs":[{"alignment":"center","runs":[run]}],"images":[image]}
+    doc=Document(BytesIO(render_document("docx",spec)))
+    rich=next(p for p in doc.paragraphs if p.text=="Formatted text")
+    assert rich.runs[0].bold and rich.runs[0].italic and rich.runs[0].underline
+    assert rich.runs[0].font.size.pt==18 and str(rich.runs[0].font.color.rgb)=="123456"
+    assert len(doc.inline_shapes)==1 and doc.inline_shapes[0]._inline.docPr.get("descr")=="Example"
+    with pytest.raises(ValueError,match="Word image"):
+        render_document("docx",{**spec,"images":[{**image,"data_base64":"not an image"}]})
+    with pytest.raises(ValueError,match="Word run"):
+        render_document("docx",{**spec,"rich_paragraphs":[{"alignment":"center","runs":[{**run,"size":200}]}]})

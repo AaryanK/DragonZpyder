@@ -46,13 +46,44 @@ function WorkbookSheetEditor({spec,onChange,disabled}){
 
 }
 
+const defaultWordRun=()=>({text:"",bold:false,italic:false,underline:false,size:11,color:"#17354A"});
+function WordRichEditor({spec,onChange,disabled}){
+ const rich=Array.isArray(spec.rich_paragraphs)?spec.rich_paragraphs:[],images=Array.isArray(spec.images)?spec.images:[];
+ const [notice,setNotice]=useState(""),[busy,setBusy]=useState(false);
+ const latest=useRef({spec,onChange}),active=useRef(true);
+ latest.current={spec,onChange};
+ useEffect(()=>{active.current=true;return()=>{active.current=false;};},[]);
+ const update=patch=>onChange({...spec,...patch});
+ const changeParagraph=(i,patch)=>update({rich_paragraphs:rich.map((p,j)=>j===i?{...p,...patch}:p)});
+ const changeRun=(i,j,patch)=>changeParagraph(i,{runs:rich[i].runs.map((r,k)=>j===k?{...r,...patch}:r)});
+ async function addImage(file){
+  if(!file||busy)return;
+  if(!["image/png","image/jpeg"].includes(file.type)||file.size<1||file.size>49152){setNotice("Select a PNG or JPEG up to 48 KiB.");return;}
+  setBusy(true);setNotice("");
+  try{
+   const data=new Uint8Array(await file.arrayBuffer());
+   const value=btoa(Array.from(data,b=>String.fromCharCode(b)).join(""));
+   if(!active.current)return;
+   const {spec:now,onChange:commit}=latest.current;
+   const prior=Array.isArray(now.images)?now.images:[];
+   if(prior.length>=4){setNotice("Maximum four images.");return;}
+   const next={...now,images:[...prior,{format:file.type==="image/png"?"PNG":"JPEG",data_base64:value,alt:file.name.slice(0,200),width:4}]};
+   if(new TextEncoder().encode(JSON.stringify(next)).length>100000){setNotice("Document source would exceed the 100 KB limit.");return;}
+   commit(next);
+  }catch{if(active.current)setNotice("Image could not be read.");}
+  finally{if(active.current)setBusy(false);}
+ }
+ return <fieldset disabled={disabled} aria-label="Rich Word content"><legend>Formatted paragraphs and images</legend>{rich.map((paragraph,i)=><fieldset key={i}><legend>Formatted paragraph {i+1}</legend><label>Alignment<select value={paragraph.alignment} onChange={e=>changeParagraph(i,{alignment:e.target.value})}>{["left","center","right","justify"].map(x=><option key={x}>{x}</option>)}</select></label><div style={{textAlign:paragraph.alignment,whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{paragraph.runs.map((r,j)=><span key={j} style={{fontWeight:r.bold?700:400,fontStyle:r.italic?"italic":"normal",textDecoration:r.underline?"underline":"none",fontSize:r.size+"pt",color:r.color}}>{r.text}</span>)}</div>{paragraph.runs.map((r,j)=><fieldset key={j}><legend>Text run {j+1}</legend><label>Text<textarea rows={2} maxLength={3000} value={r.text} onChange={e=>changeRun(i,j,{text:e.target.value})}/></label>{["bold","italic","underline"].map(k=><label key={k}><input type="checkbox" checked={r[k]} onChange={e=>changeRun(i,j,{[k]:e.target.checked})}/>{k}</label>)}<label>Font size<input type="number" min={8} max={48} value={r.size} onChange={e=>{const n=e.target.valueAsNumber;if(Number.isInteger(n)&&n>=8&&n<=48)changeRun(i,j,{size:n});}}/></label><label>Text color<input type="color" value={r.color} onChange={e=>changeRun(i,j,{color:e.target.value})}/></label><button type="button" disabled={paragraph.runs.length<=1} onClick={()=>changeParagraph(i,{runs:paragraph.runs.filter((_,k)=>k!==j)})}>Remove text run</button></fieldset>)}<button type="button" disabled={paragraph.runs.length>=20} onClick={()=>changeParagraph(i,{runs:[...paragraph.runs,defaultWordRun()]})}>Add text run</button><button type="button" onClick={()=>update({rich_paragraphs:rich.filter((_,j)=>j!==i)})}>Remove formatted paragraph</button></fieldset>)}<button type="button" disabled={rich.length>=30} onClick={()=>update({rich_paragraphs:[...rich,{alignment:"left",runs:[defaultWordRun()]}]})}>Add formatted paragraph</button>
+ <fieldset><legend>Inline images</legend>{images.map((img,i)=><div key={i}>{["PNG","JPEG"].includes(img.format)&&typeof img.data_base64==="string"&&img.data_base64.length<=65536&&/^[A-Za-z0-9+/]*={0,2}$/.test(img.data_base64)&&<img style={{maxWidth:"100%",maxHeight:220,objectFit:"contain"}} src={"data:image/"+(img.format==="PNG"?"png":"jpeg")+";base64,"+img.data_base64} alt={img.alt}/>}<label>Alternative text<input maxLength={200} value={img.alt} onChange={e=>update({images:images.map((x,j)=>j===i?{...x,alt:e.target.value}:x)})}/></label><label>Width (inches)<input type="number" min={1} max={6} step={0.25} value={img.width} onChange={e=>{const v=e.target.valueAsNumber;if(v>=1&&v<=6)update({images:images.map((x,j)=>j===i?{...x,width:v}:x)});}}/></label><button type="button" onClick={()=>update({images:images.filter((_,j)=>i!==j)})}>Remove image</button></div>)}<label>Insert local image<input type="file" accept="image/png,image/jpeg" disabled={busy||images.length>=4} onChange={e=>{const f=e.target.files?.[0];e.target.value="";void addImage(f);}}/></label><p>PNG/JPEG up to 48 KiB each, at most four and within the document source limit. Images are appended after the formatted paragraphs.</p>{notice&&<p role="status">{notice}</p>}</fieldset></fieldset>;
+}
+
 function StructuredDocumentEditor({kind,spec,onChange,disabled}){
   const update=patch=>onChange({...spec,...patch});
 
   const title=<label>Title<input disabled={disabled} value={spec.title||""} maxLength={200} onChange={e=>update({title:e.target.value})}/></label>;
   if(kind==="pdf"||kind==="docx"){
     const paragraphs=Array.isArray(spec.paragraphs)?spec.paragraphs:[];
-    return <fieldset disabled={disabled} className="dz-editor-fields">{title}{paragraphs.map((p,i)=><div key={i}><label>Paragraph {i+1}<textarea rows={4} maxLength={3000} value={p} onChange={e=>update({paragraphs:paragraphs.map((x,j)=>j===i?e.target.value:x)})}/></label><button type="button" onClick={()=>update({paragraphs:paragraphs.filter((_,j)=>i!==j)})}>Remove paragraph</button></div>)}<button type="button" disabled={paragraphs.length>=100} onClick={()=>update({paragraphs:[...paragraphs,""]})}>Add paragraph</button><SectionEditor sections={spec.sections||[]} onChange={sections=>update({sections})}/></fieldset>;
+    return <fieldset disabled={disabled} className="dz-editor-fields">{title}{paragraphs.map((p,i)=><div key={i}><label>Paragraph {i+1}<textarea rows={4} maxLength={3000} value={p} onChange={e=>update({paragraphs:paragraphs.map((x,j)=>j===i?e.target.value:x)})}/></label><button type="button" onClick={()=>update({paragraphs:paragraphs.filter((_,j)=>i!==j)})}>Remove paragraph</button></div>)}<button type="button" disabled={paragraphs.length>=100} onClick={()=>update({paragraphs:[...paragraphs,""]})}>Add paragraph</button><SectionEditor sections={spec.sections||[]} onChange={sections=>update({sections})}/>{kind==="docx"&&<WordRichEditor spec={spec} onChange={onChange} disabled={disabled}/>}</fieldset>;
   }
   if(kind==="pptx"){
     const slides=Array.isArray(spec.slides)?spec.slides:[];

@@ -285,6 +285,83 @@ def _add_workbook_charts(ws, charts):
         ws.add_chart(chart,get_column_letter(ws.max_column+2)+str(2+index*17))
 
 
+def _word_rich_content(doc, spec):
+    from docx.shared import Pt, RGBColor, Inches
+    from PIL import Image
+    import base64
+    import binascii
+    rich=spec.get("rich_paragraphs",[])
+    images=spec.get("images",[])
+    if not isinstance(rich,list) or len(rich)>30 or not isinstance(images,list) or len(images)>4:
+        raise ValueError("Invalid Word rich content")
+    expected=[]
+    for entry in rich:
+        if not isinstance(entry,dict) or set(entry)!={"runs","alignment"} or entry["alignment"] not in ("left","center","right","justify"):
+            raise ValueError("Invalid Word paragraph")
+        runs=entry["runs"]
+        if not isinstance(runs,list) or not 1<=len(runs)<=20:
+            raise ValueError("Invalid Word runs")
+        from docx.enum.text import WD_ALIGN_PARAGRAPH
+        alignment={"left":WD_ALIGN_PARAGRAPH.LEFT,"center":WD_ALIGN_PARAGRAPH.CENTER,"right":WD_ALIGN_PARAGRAPH.RIGHT,"justify":WD_ALIGN_PARAGRAPH.JUSTIFY}[entry["alignment"]]
+        paragraph=doc.add_paragraph()
+        paragraph.alignment=alignment
+        for item in runs:
+            if (not isinstance(item,dict) or set(item)!={"text","bold","italic","underline","size","color"}
+                    or not isinstance(item["text"],str) or len(item["text"])>3000
+                    or any(type(item[k]) is not bool for k in ("bold","italic","underline"))
+                    or type(item["size"]) is not int or not 8<=item["size"]<=48
+                    or not isinstance(item["color"],str) or not re.fullmatch(r"#[a-fA-F0-9]{6}",item["color"])):
+                raise ValueError("Invalid Word run")
+            run=paragraph.add_run(item["text"])
+            run.bold=item["bold"]
+            run.italic=item["italic"]
+            run.underline=item["underline"]
+            run.font.size=Pt(item["size"])
+            run.font.color.rgb=RGBColor.from_string(item["color"][1:].upper())
+        expected.append((len(doc.paragraphs)-1,entry))
+    image_bytes=[]
+    for entry in images:
+        if (not isinstance(entry,dict) or set(entry)!={"data_base64","format","alt","width"}
+                or not isinstance(entry["data_base64"],str) or len(entry["data_base64"])>65536
+                or entry["format"] not in ("PNG","JPEG")
+                or not isinstance(entry["alt"],str) or len(entry["alt"])>200
+                or type(entry["width"]) not in (int,float) or not math.isfinite(entry["width"]) or not 1<=entry["width"]<=6):
+            raise ValueError("Invalid Word image")
+        try:
+            raw=base64.b64decode(entry["data_base64"],validate=True)
+            if not 1<=len(raw)<=49152:
+                raise ValueError("Invalid Word image")
+            with Image.open(BytesIO(raw)) as im:
+                w,h=im.size
+                if im.format!=entry["format"] or not 1<=w<=2048 or not 1<=h<=2048 or getattr(im,"n_frames",1)!=1:
+                    raise ValueError("Invalid Word image")
+                im.verify()
+        except (ValueError,OSError,binascii.Error,Image.DecompressionBombError):
+            raise ValueError("Invalid Word image") from None
+        picture=doc.add_picture(BytesIO(raw),width=Inches(min(entry["width"],7.5*w/h)))
+        picture._inline.docPr.set("descr",entry["alt"])
+        image_bytes.append(raw)
+    return expected,image_bytes
+
+
+def _verify_word_rich_content(doc,data,expected,images):
+    if len(doc.inline_shapes)!=len(images):
+        raise ValueError("Word image readback failed")
+    for index,entry in expected:
+        paragraph=doc.paragraphs[index]
+        if len(paragraph.runs)!=len(entry["runs"]):
+            raise ValueError("Word formatting readback failed")
+        for run,item in zip(paragraph.runs,entry["runs"]):
+            if (run.text!=item["text"] or run.bold!=item["bold"] or run.italic!=item["italic"]
+                    or run.underline!=item["underline"] or run.font.size.pt!=item["size"]
+                    or str(run.font.color.rgb)!=item["color"][1:].upper()):
+                raise ValueError("Word formatting readback failed")
+    with zipfile.ZipFile(BytesIO(data)) as archive:
+        media=[archive.read(name) for name in archive.namelist() if name.startswith("word/media/")]
+        if any(raw not in media for raw in images):
+            raise ValueError("Word image readback failed")
+
+
 def render_document(kind: str, spec: dict) -> bytes:
     if kind not in MIME or not isinstance(spec,dict):
         raise ValueError("Unsupported document type or invalid specification")
@@ -404,8 +481,10 @@ def render_document(kind: str, spec: dict) -> bytes:
                             cell._tc.get_or_add_tcPr().append(shade)
                 repeat=OxmlElement("w:tblHeader")
                 table.rows[0]._tr.get_or_add_trPr().append(repeat)
+        expected_rich,expected_images=_word_rich_content(doc,spec)
         doc.save(out)
         verified=Document(BytesIO(out.getvalue()))
+        _verify_word_rich_content(verified,out.getvalue(),expected_rich,expected_images)
         if not verified.paragraphs or len(verified.tables)!=sum("table" in s for s in sections):
             raise ValueError("DOCX readback failed")
     elif kind=="xlsx":
