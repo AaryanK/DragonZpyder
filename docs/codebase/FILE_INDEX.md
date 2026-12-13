@@ -1038,3 +1038,13 @@ Existing paths: `web/main.py`, `web/frontend/src/runtime.jsx`, `web/frontend/src
 
 - [`api/agent_platform/external_workflows.py`](../../api/agent_platform/external_workflows.py) — Caller-owned renewable grant and durable workflow ledger adapter.
 - [`api/tests/test_external_workflows.py`](../../api/tests/test_external_workflows.py) — Exact grant and external workflow scope regression tests.
+
+## Universal artifact and media interoperability
+
+- [`api/agent_platform/mcp_artifact_binding.py`](../../api/agent_platform/mcp_artifact_binding.py) — Define reviewed provider-specific artifact binding and bounded Gmail attachment materialization.
+- [`api/agent_platform/media_composition.py`](../../api/agent_platform/media_composition.py) — Provide deterministic FFmpeg probing, muxing and duration and decode validation.
+- [`api/tests/test_cross_capability_media.py`](../../api/tests/test_cross_capability_media.py) — Exercise run-scoped artifact access, composition validation and inference recovery.
+- [`api/tests/test_mcp_artifact_binding.py`](../../api/tests/test_mcp_artifact_binding.py) — Exercise reviewed attachment binding, immutable metadata and authority failures.
+- [`apps/sandbox_runner/tests/mcp_artifact_transport.test.mjs`](../../apps/sandbox_runner/tests/mcp_artifact_transport.test.mjs) — Exercise private attachment route size, destination and action constraints.
+- [`docs/codebase/UNIVERSAL_ARTIFACT_MEDIA_RECOVERY.md`](../../docs/codebase/UNIVERSAL_ARTIFACT_MEDIA_RECOVERY.md) — Capability design, limitations and qualification plan.
+- [`apps/sandbox_runner/tests/README.md`](../../apps/sandbox_runner/tests/README.md) — Runner test directory guide.

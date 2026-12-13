@@ -1,5 +1,30 @@
 # Codebase change records
 
+## 2026-12-13 — Universal artifact and media interoperability
+
+- `api/agent_platform/artifacts.py`: Resolve authorized selected and same-run ready artifacts with immutable provenance checks.
+- `api/agent_platform/computer.py`: Expose deterministic media probe and composition operations through existing computer authority.
+- `api/agent_platform/computer_artifacts.py`: Resolve same-run artifact references through the scoped computer boundary.
+- `api/agent_platform/first_party_chat.py`: Bind authenticated run artifact context to foreground MCP action preparation.
+- `api/agent_platform/harness.py`: Bound inference recovery attempts without repeating completed tool invocations.
+- `api/agent_platform/mcp_actions.py`: Resolve reviewed attachment references at execution using pinned immutable metadata.
+- `api/agent_platform/mcp_artifact_binding.py`: Define reviewed provider-specific artifact binding and bounded Gmail attachment materialization.
+- `api/agent_platform/mcp_broker.py`: Carry verified artifact-bound operations across the existing MCP dispatch boundary.
+- `api/agent_platform/mcp_host.py`: Support the reviewed attachment transport without raising ordinary model argument limits.
+- `api/agent_platform/mcp_managed_catalog.py`: Advertise reviewed artifact binding metadata on the authorized action surface.
+- `api/agent_platform/mcp_network_boundary.py`: Route reviewed attachment operations through a signed isolated execution channel.
+- `api/agent_platform/media_composition.py`: Provide deterministic FFmpeg probing, muxing and duration and decode validation.
+- `api/agent_platform/media_tools.py`: Reuse scoped run artifact resolution for media tool inputs.
+- `api/tests/test_cross_capability_media.py`: Exercise run-scoped artifact access, composition validation and inference recovery.
+- `api/tests/test_mcp_artifact_binding.py`: Exercise reviewed attachment binding, immutable metadata and authority failures.
+- `apps/sandbox_runner/Dockerfile.namespace`: Package required attachment binding dependency in the isolated runner image.
+- `apps/sandbox_runner/mcp_runner.mjs`: Enforce separate reviewed artifact transport constraints on the private runner.
+- `apps/sandbox_runner/server.mjs`: Expose signed private artifact operation route without widening ordinary requests.
+- `apps/sandbox_runner/tests/mcp_artifact_transport.test.mjs`: Exercise private attachment route size, destination and action constraints.
+- `apps/sandbox_runner/package.json`: Include the new artifact transport regression in the standard runner test command.
+
+CI and live qualification pending; no production readiness inferred.
+
 ## 2026-12-13 — UI integration reconciliation with durable capability registry
 
 - Reconcile develop's external workflow delegation, live MCP discovery and safe wire diagnostics with result-bound Apps, native workspace layouts, and editor changes. Retain literal appearance patch validation, exact finite-plan confirmation and live Personal session checks; allow upstream's explicitly approved bounded deterministic recurring/event appearance changes, and use the shared durable registry for binding. No production qualification inferred from reconciliation.
