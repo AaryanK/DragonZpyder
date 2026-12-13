@@ -1,5 +1,14 @@
 # Codebase change records
 
+## 2026-12-13 — Crash-safe deterministic chain checkpoints
+
+- `api/agent_platform/workflow_chains.py`: Persist encrypted dispatch fences and completed step receipts; resume undispatched non-VM steps and recover completed VM chains.
+- `api/agent_platform/native_workflows.py`: Persist encrypted dispatch fences and completed step receipts; resume undispatched non-VM steps and recover completed VM chains.
+- `api/agent_platform/first_party_chat.py`: Persist encrypted dispatch fences and completed step receipts; resume undispatched non-VM steps and recover completed VM chains.
+- `api/tests/test_workflow_capability_bindings.py`: Persist encrypted dispatch fences and completed step receipts; resume undispatched non-VM steps and recover completed VM chains.
+
+Unknown effects and missing VM state remain non-replayable. CI and crash injection pending.
+
 ## 2026-12-13 — Bounded recurring multimedia resource scope
 
 - `api/agent_platform/native_workflows.py`: Allow explicitly reviewed deterministic multimedia trigger plans under existing media and sandbox admission, expose resource scope at confirmation, test denial.

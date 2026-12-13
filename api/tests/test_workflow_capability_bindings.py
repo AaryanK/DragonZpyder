@@ -254,3 +254,35 @@ def test_recurring_media_and_computer_require_exact_resource_scope(monkeypatch):
     monkeypatch.setenv("DRAGONZPYDER_NATIVE_DURABLE_COMPUTER_ENABLED","0")
     with pytest.raises(WorkflowPlanRejected,match="trigger_computer_unavailable"):
         trigger_scope(plan)
+
+
+def test_chain_checkpoint_recovers_settled_step_and_never_replays_pending():
+    from agent_platform.workflow_chains import ChainCheckpoint,ChainOutcomeUnconfirmed
+    from uuid import uuid4
+    called=[]
+    @tool
+    async def provider_custom(value:int)->dict:
+        """Record a deterministic test invocation."""
+        called.append(value)
+        return {"value":value*2}
+    bound=with_workflow_contract(provider_custom,WorkflowContract("value","write",("value",)))
+    cp=ChainCheckpoint(None,owner="owner",run_id=uuid4(),plan_sha256="a"*64)
+    async def commit():
+        pass
+    cp._commit=commit
+    plan=chain()
+    async def auth():
+        pass
+    async def execute():
+        return await execute_chain(plan,tools=[bound],dependencies={},origin={},
+                                   authorize=auth,allow_computer=False,checkpoint=cp)
+    first=asyncio.run(execute())
+    assert first["output"]==42 and called==[21]
+    cp.terminal=None
+    recovered=asyncio.run(execute())
+    assert recovered["output"]==42 and called==[21]
+    cp.terminal=None
+    cp.entries["output"]["state"]="pending"
+    with pytest.raises(ChainOutcomeUnconfirmed):
+        asyncio.run(execute())
+    assert called==[21]

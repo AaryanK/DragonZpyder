@@ -36,3 +36,7 @@ The storyboard compositor accepts up to eight ordered image/narration pairs, der
 ## Recurring multimedia
 
 Bounded Hatchet cron occurrences and existing one-shot events now accept deterministic media/computer plans with exact resource review. Each occurrence still receives a fresh request ID, finite goal budget, per-phase sandbox admission and existing metered media call/key limits. No indefinite renewal, inherited sandbox, or automatic approval of changed plans. Automatic foreground discovery can offer these scopes; operator readiness is rechecked at dispatch. UI review shows metered media. Live qualification remains pending.
+
+## Automatic deterministic-chain crash recovery
+
+The workflow worker persists an encrypted checkpoint for each phase, with a durable pending fence before a tool call and settled output after the receipt. Recovery reconstructs completed outputs and skips them; pending calls are not replayed. Completed VM chains may finalize after confirmed VM destruction; an interrupted VM phase without a complete checkpoint remains uncertain. Existing maintenance wake delivery resumes non-VM chains from safe step boundaries. This is not a universal exactly-once guarantee.

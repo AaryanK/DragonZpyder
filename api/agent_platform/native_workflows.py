@@ -1491,21 +1491,39 @@ async def execute_phase(goal_id,app_state):
             chain_result=None
             phase_computer=plan.allow_computer and (phase.tool_chain is None or any(
                 workflow_plan_contracts(plan)[step.tool].requires_computer for step in phase.tool_chain.steps))
+            checkpoint=None
             try:
                 if phase.tool_chain is None:
                     model=model_client(parent_job_id=str(goal_id))
-                elif recovering:
-                    return await stop("chain_outcome_unconfirmed","uncertain")
-                if recovering:
-                    # Never dispatch a paid model or external tool after an
-                    # uncertain in-flight step. Exact persisted answer only.
+                elif artifacts.enabled():
+                    from .workflow_chains import ChainCheckpoint
+                    checkpoint=ChainCheckpoint(db,owner=owner,run_id=run_id,
+                                               plan_sha256=row["plan_sha256"])
+                    if not await checkpoint.open(recovering=recovering):
+                        return await stop("chain_outcome_unconfirmed","uncertain")
+                if recovering and phase.tool_chain is not None:
+                    if checkpoint is None:
+                        return await stop("chain_outcome_unconfirmed","uncertain")
+                    chain_result=checkpoint.completed_result()
+                    if chain_result is None and phase_computer:
+                        # A destroyed or inaccessible VM cannot be reconstructed
+                        # from receipts alone. Recover only completed VM phases.
+                        return await stop("computer_chain_workspace_unconfirmed","uncertain")
+                    if chain_result is not None:
+                        current={"messages":chain_result["messages"],"files":workspace}
+                        if phase_computer:
+                            allocation=await db.fetchrow("SELECT state FROM dz_computer_allocations WHERE run_id=$1",run_id)
+                            if not allocation or allocation["state"]!="destroyed":
+                                return await stop("computer_cleanup_unconfirmed","uncertain")
+                if recovering and phase.tool_chain is None:
+                    # No replay of an uncertain agent phase: exact final checkpoint only.
                     agent=build_agent(model,runtime._checkpointer,parent_job_id=str(goal_id))
                     current=await read_current_turn(agent,config,turn_id=str(run_id),prompt=prompt,require_answer=True)
-                    if plan.allow_computer:
+                    if phase_computer:
                         allocation=await db.fetchrow("SELECT state FROM dz_computer_allocations WHERE run_id=$1",run_id)
                         if allocation and allocation["state"]!="destroyed":
                             return await stop("computer_cleanup_unconfirmed","uncertain")
-                else:
+                elif chain_result is None:
                     # Acquire a sandbox reservation and the phase fence in ONE
                     # transaction. If capacity is full no model/tool is invoked.
                     await authorize()
@@ -1549,7 +1567,7 @@ async def execute_phase(goal_id,app_state):
                         run=admitted_run(db_factory=_conversation_db,owner=owner,run_id=run_id,
                             policy=policy,transport=transport,authorize=authorize,pre_reserved=True)
                         run.telemetry=run_telemetry
-                    else:
+                    elif not recovering:
                         claimed=await db.fetchval("""UPDATE dz_native_workflows SET state='inflight',updated_at=now()
                             WHERE goal_id=$1 AND state='active' AND next_sequence=$2 AND NOT cancel_requested
                             RETURNING goal_id""",goal_id,seq)
@@ -1617,7 +1635,7 @@ async def execute_phase(goal_id,app_state):
                         try:
                             chain_result=await asyncio.wait_for(execute_chain(phase.tool_chain,tools=chain_tools,
                                 dependencies=chain_dependencies,origin=origin,authorize=authorize,
-                                allow_computer=phase_computer,telemetry=run_telemetry),timeout=180 if run or plan.allow_media else 90)
+                                allow_computer=phase_computer,telemetry=run_telemetry,checkpoint=checkpoint),timeout=180 if run or plan.allow_media else 90)
                             current={"messages":chain_result["messages"],"files":workspace}
                         finally:
                             if run and not await run.close():

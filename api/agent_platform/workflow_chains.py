@@ -314,7 +314,95 @@ def discovery_tool(tools, *, agent_tools=()):
                 "wait":"Hatchet schedules the initial wake; in-chain durable waits are not implemented."}
     return discover_workflow_tools
 
-async def execute_chain(chain:ToolChain,*,tools,dependencies,origin,authorize,allow_computer,telemetry=None):
+class ChainCheckpoint:
+    """Encrypted step receipts, committed independently of the phase cursor.
+
+    Only the trusted worker holding the workflow advisory lock uses this store.
+    A pending record is never proof of no effect. Do not replay it.
+    """
+    def __init__(self, db, *, owner, run_id, plan_sha256):
+        self.db,self.owner,self.run_id,self.plan_sha256=db,owner,run_id,plan_sha256
+        self.entries={}
+        self.terminal=None
+        self.revision=0
+
+    def _aad(self):
+        return json.dumps(["dz-chain-checkpoint-v1",self.owner,str(self.run_id),self.plan_sha256],
+                          separators=(",",":")).encode()
+
+    def _seal(self):
+        import os
+        from .artifacts import cipher
+        raw=json.dumps({"entries":self.entries,"terminal":self.terminal},
+                       ensure_ascii=False,allow_nan=False,separators=(",",":")).encode()
+        if len(raw)>4*1024*1024:
+            raise ValueError("Chain checkpoint exceeds bound")
+        nonce=os.urandom(12)
+        return nonce+cipher().encrypt(nonce,raw,self._aad())
+
+    async def open(self, *, recovering):
+        from .artifacts import cipher
+        row=await self.db.fetchrow("""SELECT plan_sha256,revision,payload FROM dz_chain_checkpoints
+            WHERE owner_id=$1 AND run_id=$2""",self.owner,self.run_id)
+        if row is None:
+            if recovering:
+                return False
+            self.revision=1
+            inserted=await self.db.fetchval("""INSERT INTO dz_chain_checkpoints
+                (owner_id,run_id,plan_sha256,revision,payload) VALUES($1,$2,$3,1,$4)
+                ON CONFLICT DO NOTHING RETURNING revision""",
+                self.owner,self.run_id,self.plan_sha256,self._seal())
+            return inserted==1
+        if not recovering or row["plan_sha256"]!=self.plan_sha256:
+            return False
+        raw=bytes(row["payload"])
+        value=json.loads(cipher().decrypt(raw[:12],raw[12:],self._aad()))
+        self.entries,self.terminal=value["entries"],value["terminal"]
+        self.revision=row["revision"]
+        return True
+
+    async def _commit(self):
+        revision=await self.db.fetchval("""UPDATE dz_chain_checkpoints SET revision=revision+1,payload=$5,
+            updated_at=now() WHERE owner_id=$1 AND run_id=$2 AND plan_sha256=$3
+            AND revision=$4 RETURNING revision""",self.owner,self.run_id,self.plan_sha256,self.revision,self._seal())
+        if revision!=self.revision+1:
+            raise RuntimeError("Chain checkpoint fence lost")
+        self.revision=revision
+
+    def lookup(self,step,args):
+        entry=self.entries.get(step.id)
+        if entry is None:
+            return None
+        if entry["tool"]!=step.tool or entry["args"]!=args or entry["state"]!="settled":
+            raise ChainOutcomeUnconfirmed("chain_checkpoint_step_unconfirmed",step_id=step.id,tool_name=step.tool)
+        return entry
+
+    async def begin(self,step,args,call_id):
+        if step.id in self.entries:
+            raise ChainOutcomeUnconfirmed("chain_checkpoint_step_unconfirmed",step_id=step.id,tool_name=step.tool)
+        self.entries[step.id]={"tool":step.tool,"args":args,"call_id":call_id,"state":"pending"}
+        await self._commit()
+
+    async def settle(self,step,output):
+        entry=self.entries[step.id]
+        if entry["state"]!="pending":
+            raise RuntimeError("Chain checkpoint already settled")
+        entry.update(state="settled",output=output)
+        await self._commit()
+
+    async def complete(self,result):
+        from langchain_core.messages import messages_to_dict
+        self.terminal={**result,"messages":messages_to_dict(result["messages"])}
+        await self._commit()
+
+    def completed_result(self):
+        if self.terminal is None:
+            return None
+        from langchain_core.messages import messages_from_dict
+        return {**self.terminal,"messages":messages_from_dict(self.terminal["messages"])}
+
+
+async def execute_chain(chain:ToolChain,*,tools,dependencies,origin,authorize,allow_computer,telemetry=None,checkpoint=None):
     """Execute bound tools once, collecting real tool receipts and selected output."""
     from langchain_core.messages import AIMessage, ToolMessage
     from langchain_core.tools import ToolException
@@ -343,6 +431,21 @@ async def execute_chain(chain:ToolChain,*,tools,dependencies,origin,authorize,al
             packed(args)
         except ChainFailure as exc:
             raise ChainFailure(str(exc),step_id=step.id,tool_name=step.tool) from exc
+        if checkpoint is not None:
+            prior=checkpoint.lookup(step,args)
+            if prior is not None:
+                call={"name":step.tool,"args":args,"id":prior["call_id"],"type":"tool_call"}
+                messages.append(AIMessage(content="",tool_calls=[call]))
+                output=prior["output"]
+                outputs[step.id]=output
+                if output["ok"]:
+                    messages.append(ToolMessage(content=packed(output["result"]),name=step.tool,tool_call_id=call["id"]))
+                    successful.append(step.tool)
+                    successful_steps.append(step.id)
+                else:
+                    messages.append(ToolMessage(content="Known tool contract failure",name=step.tool,tool_call_id=call["id"],status="error"))
+                    failed+=1
+                continue
         binding=registry[step.tool]
         contract=binding.contract
         actual=binding.tool.model_copy(update={"handle_tool_error":False,"handle_validation_error":False})
@@ -370,6 +473,9 @@ async def execute_chain(chain:ToolChain,*,tools,dependencies,origin,authorize,al
             raise ChainFailure("chain_tool_arguments_invalid",step_id=step.id,tool_name=step.tool) from exc
         call_id=str(uuid4())
         call={"name":step.tool,"args":args,"id":call_id,"type":"tool_call"}
+        # Persist before dispatch, so an interrupted external effect cannot replay.
+        if checkpoint is not None:
+            await checkpoint.begin(step,args,call_id)
         # This is a deterministic dispatch descriptor, not model-generated text.
         messages.append(AIMessage(content="",tool_calls=[call]))
         try:
@@ -396,6 +502,8 @@ async def execute_chain(chain:ToolChain,*,tools,dependencies,origin,authorize,al
             successful.append(step.tool)
             successful_steps.append(step.id)
             outputs[step.id]={"ok":True,"result":result}
+            if checkpoint is not None:
+                await checkpoint.settle(step,outputs[step.id])
         except (ChainFailure,ToolException) as exc:
             if not contract.can_continue_on_error:
                 raise ChainOutcomeUnconfirmed("chain_effect_outcome_unconfirmed",step_id=step.id,tool_name=step.tool) from exc
@@ -405,6 +513,8 @@ async def execute_chain(chain:ToolChain,*,tools,dependencies,origin,authorize,al
                 code=str(exc) if isinstance(exc,ChainFailure) else "chain_tool_failed"
                 raise ChainFailure(code,step_id=step.id,tool_name=step.tool) from exc
             outputs[step.id]={"ok":False,"error":"tool_failed"}
+            if checkpoint is not None:
+                await checkpoint.settle(step,outputs[step.id])
         except ChainOutcomeUnconfirmed:
             raise
         except TimeoutError as exc:
@@ -415,4 +525,7 @@ async def execute_chain(chain:ToolChain,*,tools,dependencies,origin,authorize,al
     value=read_ref(chain.result,outputs)
     packed(value)
     answer=value if isinstance(value,str) else packed(value)
-    return {"answer":answer,"output":value,"messages":messages,"successful_tools":successful,"successful_step_ids":successful_steps,"failed_tool_count":failed}
+    result={"answer":answer,"output":value,"messages":messages,"successful_tools":successful,"successful_step_ids":successful_steps,"failed_tool_count":failed}
+    if checkpoint is not None:
+        await checkpoint.complete(result)
+    return result
