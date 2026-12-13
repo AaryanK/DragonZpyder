@@ -330,3 +330,44 @@ def test_reviewed_ui_resource_is_bound_to_live_tool_and_separate_from_text(monke
         with pytest.raises(host.McpHostUnavailable,match="association changed"):
             await host.read_reviewed_app_resource(g,tool_name="lookup")
     asyncio.run(scenario())
+
+
+def test_app_audience_read_uses_existing_broker_and_excludes_model_only(monkeypatch):
+    item=tool("lookup")
+    item.meta={"ui":{"visibility":["app"]}}
+    client=SimpleNamespace(list_tools=AsyncMock(return_value=page([item])),
+        session=SimpleNamespace(call_tool=AsyncMock(return_value={"content":[{"type":"text","text":"fixture"}]})))
+    @asynccontextmanager
+    async def connection(g,**kwargs):
+        yield client
+    monkeypatch.setattr(host,"open_sdk_client",connection)
+    async def scenario():
+        g=grant()
+        assert await host.list_approved(client,frozenset({"lookup"}))=={}
+        result=await host.invoke_app_read(g,name="lookup",arguments={"x":2})
+        assert result["receipt"]["status"]=="completed" and result["receipt"]["capability_id"]=="lookup"
+        assert result["result"]["content"]==[{"type":"text","text":"fixture"}]
+        assert client.session.call_tool.await_count==1
+        item.meta={"ui":{"visibility":["model"]}}
+        with pytest.raises(host.McpHostUnavailable,match="app audience"):
+            await host.invoke_app_read(g,name="lookup",arguments={"x":2})
+        with pytest.raises(host.McpHostUnavailable,match="Exact MCP app read"):
+            await host.invoke_app_read(g,name="unknown",arguments={})
+        assert client.session.call_tool.await_count==1
+    asyncio.run(scenario())
+
+
+def test_host_only_app_catalog_uses_live_model_visible_association(monkeypatch):
+    item=tool("lookup")
+    item.meta={"ui":{"resourceUri":"ui://example/view.html"}}
+    other=tool("hidden")
+    other.meta={"ui":{"visibility":["app"],"resourceUri":"ui://example/hidden.html"}}
+    client=SimpleNamespace(protocol_version="2026-07-28",server_capabilities={"tools":{},"resources":{}},
+        list_tools=AsyncMock(return_value=page([item,other])))
+    @asynccontextmanager
+    async def connection(g,**kwargs):
+        assert kwargs.get("metadata_only") is True
+        yield client
+    monkeypatch.setattr(host,"open_sdk_client",connection)
+    result=asyncio.run(host.app_resource_catalog(grant()))
+    assert result==[{"tool_name":"lookup","resource_uri":"ui://example/view.html"}]
