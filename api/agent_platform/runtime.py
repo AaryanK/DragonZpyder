@@ -412,7 +412,12 @@ def summarize_agent_result(result: dict) -> dict:
     # current-turn tool evidence, not the model's confident language.
     delivery_tools={"create_text_artifact","create_document_artifact","create_spreadsheet_artifact","computer_publish_file"}
     terminal_failure=None
-    if "schedule_workflow" in failed_names and "schedule_workflow" not in successful:
+    if any(name in failed_names for name in ("prepare_mcp_action", "create_workspace_document")):
+        # A returned response or unrelated successful action cannot establish that
+        # a rejected external write was completed. Until exact effect reconciliation
+        # exists for this turn, keep the objective incomplete rather than replaying.
+        terminal_failure=("external_action_failed","An external action failed or was denied. Inspect its receipt before retrying; no completion is confirmed for that action.")
+    elif "schedule_workflow" in failed_names and "schedule_workflow" not in successful:
         terminal_failure=("workflow_not_confirmed","No successful scheduling receipt was returned. The workflow is not confirmed.")
     elif set(failed_names)&delivery_tools and not set(successful)&delivery_tools:
         terminal_failure=("artifact_not_delivered","No downloadable artifact was successfully published. Check the tool error before retrying.")
