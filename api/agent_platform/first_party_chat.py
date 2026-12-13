@@ -1553,9 +1553,9 @@ def _resume_payload(incoming: ChatInput, saved: dict) -> tuple[ChatInput, UUID]:
     parent=incoming.resume_request_id
     if (parent is None or incoming.request_id != _connection_resume_id(parent)
             or incoming.conversation_id is None or incoming.interaction_modality!="text"
-            or saved.get("termination_reason")!="external_connection_required"
+            or saved.get("termination_reason") not in ("external_connection_required","external_approval_required")
             or saved.get("conversation_id")!=str(incoming.conversation_id)
-            or not isinstance(saved.get("mcp_connection_request"),dict)):
+            or not isinstance(saved.get("mcp_connection_request") if saved.get("termination_reason")=="external_connection_required" else saved.get("mcp_approval_request"),dict)):
         raise HTTPException(409,"Connection continuation is no longer available")
     snapshot=saved.get("connection_resume")
     if not isinstance(snapshot,dict):
@@ -1595,19 +1595,29 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
             raise HTTPException(409,"Connection continuation unavailable")
         saved=json.loads(row["response"]) if isinstance(row["response"],str) else row["response"]
         payload,resume_root=_resume_payload(payload,saved or {})
-        requirement=saved["mcp_connection_request"]
         manager=getattr(request.app.state,"mcp_connections",None)
         if manager is None:
             raise HTTPException(503,"Connection service unavailable")
-        try:
-            accounts=await manager.list_connections(user)
-        except Exception:
-            raise HTTPException(503,"Connection status unavailable") from None
-        matches=[a for a in accounts if a.get("provider_id")==requirement.get("provider_id")
-            and a.get("status")=="active" and a.get("automatic_chat") is True
-            and (requirement.get("mode")!="enable" or a.get("connection_id")==requirement.get("connection_id"))]
-        if len(matches)!=1:
-            raise HTTPException(409,"Required account access is not confirmed")
+        if saved["termination_reason"]=="external_approval_required":
+            from .mcp_actions import _bound_receipt
+            try:
+                receipt=await _bound_receipt(manager,owner=user,conversation_id=payload.conversation_id,
+                    aid=saved["mcp_approval_request"]["action_id"])
+            except Exception:
+                raise HTTPException(409,"Provider approval not confirmed") from None
+            if receipt.get("state")!="completed":
+                raise HTTPException(409,"Provider action has not completed")
+        else:
+            requirement=saved["mcp_connection_request"]
+            try:
+                accounts=await manager.list_connections(user)
+            except Exception:
+                raise HTTPException(503,"Connection status unavailable") from None
+            matches=[a for a in accounts if a.get("provider_id")==requirement.get("provider_id")
+                and a.get("status")=="active" and a.get("automatic_chat") is True
+                and (requirement.get("mode")!="enable" or a.get("connection_id")==requirement.get("connection_id"))]
+            if len(matches)!=1:
+                raise HTTPException(409,"Required account access is not confirmed")
     if payload.attachment_ids:
         if len(set(payload.attachment_ids)) != len(payload.attachment_ids):
             raise HTTPException(422, "Duplicate attachment IDs")
@@ -1700,12 +1710,13 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
         result["request_id"] = str(request_id)
         if payload.resume_request_id is not None:
             result["resume_of"]=str(payload.resume_request_id)
-        if result.get("termination_reason")=="external_connection_required" and isinstance(result.get("mcp_connection_request"),dict):
+        if ((result.get("termination_reason")=="external_connection_required" and isinstance(result.get("mcp_connection_request"),dict))
+                or (result.get("termination_reason")=="external_approval_required" and isinstance(result.get("mcp_approval_request"),dict))):
             # Original user input and consent flags only; no credentials or tool data.
             snapshot=payload.model_dump(mode="json",exclude={"resume_request_id"})
             result["connection_resume"]={"payload":snapshot,"root_request_id":str(resume_root or request_id)}
-            result["mcp_connection_request"]={**result["mcp_connection_request"],
-                "resume_id":str(_connection_resume_id(request_id))}
+            control="mcp_connection_request" if result.get("termination_reason")=="external_connection_required" else "mcp_approval_request"
+            result[control]={**result[control],"resume_id":str(_connection_resume_id(request_id))}
         if isinstance(progress, ExecutionProgress):
             await progress.stop()
             result["progress_events"] = progress.events
@@ -1990,7 +2001,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     quality_receipts = {}
     message = payload.message
     if payload.resume_request_id is not None:
-        message += "\n\n[Server continuation of the original task after app authorization. Check actual account state and prior receipts. Complete only outstanding work; never repeat completed or uncertain writes. A failed read can be retried when safe. Retain the original constraints.]"
+        message += "\n\n[Server continuation of the original task after app authorization or provider approval. Check actual account state and prior receipts, including get_mcp_action_status for any approved operation. Complete only outstanding work; never repeat completed or uncertain writes. A failed read can be retried when safe. Retain the original constraints.]"
     if payload.attachment_ids and not artifacts.enabled():
         raise HTTPException(503,"Agent attachments unavailable")
     if artifacts.enabled():
@@ -2596,6 +2607,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         "status": report["status"],
         "termination_reason": report.get("termination_reason"),
         "mcp_connection_request": report.get("mcp_connection_request"),
+        "mcp_approval_request": report.get("mcp_approval_request"),
         "execution_receipts": execution_receipt_report(report),
         "thread_checkpointed": True,
         "history_turn_id": report.get("history_turn_id"),
