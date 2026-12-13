@@ -169,6 +169,13 @@ async def callback(request: Request, state: str = "", code: str = "",
             owner=owner, session_secret=session, state=state, code=code,
             issuer_response=iss,
         )
+    except (BoundaryDenied, TimeoutError):
+        # State is single-use. Do not replay a possibly consumed provider code.
+        redirect = ("/dz/internal/mcp/connection-unavailable"
+                    if callback_url().endswith("/dz/internal/mcp/oauth/callback")
+                    else "/internal/mcp/connection-unavailable")
+        return RedirectResponse(redirect, status_code=303,
+                                headers={"Cache-Control":"no-store","Referrer-Policy":"no-referrer"})
     except ConnectionDenied:
         raise HTTPException(403, "OAuth callback rejected") from None
     # Immediately replace the code/state-bearing URL before showing a page.
@@ -180,6 +187,21 @@ async def callback(request: Request, state: str = "", code: str = "",
     return RedirectResponse(redirect, status_code=303,
                             headers={"Cache-Control": "no-store",
                                      "Referrer-Policy": "no-referrer"})
+
+
+@router.get("/connection-unavailable", response_class=HTMLResponse)
+async def connection_unavailable(request: Request):
+    _enabled()
+    await _session(request, changing=False)
+    return HTMLResponse(
+        '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+        '<title>Connection unavailable · DragonZpyder</title>'
+        '<style>body{font:16px system-ui;background:#19181b;color:#f5f2ed;display:grid;place-items:center;min-height:100vh;margin:0}'
+        'main{max-width:420px;padding:28px}a{color:#ffac84}p{line-height:1.5}strong{color:#ff9463}</style>'
+        '<main><strong>DZ · DragonZpyder</strong><h1>Connection could not be completed</h1>'
+        '<p>The account provider returned to DragonZpyder, but our connection service was unavailable. New access was not confirmed.</p>'
+        '<p>Close this window and start a new connection attempt in your original chat, or <a href="/app?panel=connections">return to Apps</a>.</p></main></html>',
+        status_code=503, headers={"Cache-Control":"no-store","Referrer-Policy":"no-referrer"})
 
 
 @router.get("/connected", response_class=HTMLResponse)
