@@ -1,5 +1,17 @@
 # Codebase change records
 
+## 2026-12-13 — Google Workspace stateless routing repair
+
+- `api/agent_platform/mcp_host.py`: Use stateless transport for pinned Google endpoints and send Mcp-Method and applicable Mcp-Name routing headers; safely classify known HTTP 400 JSON-RPC failures; preserve signed grants, schema checks and explicit provider approval.
+- `api/agent_platform/mcp_network_boundary.py`: Preserve fixed protocol rejection categories and provider/stage diagnostics without raw provider text.
+- `apps/sandbox_runner/mcp_runner.mjs`: Accept fixed header mismatch and unsupported protocol-version receipts across the isolated execution boundary.
+- `api/tests/test_mcp_interactive.py`: Assert exact routing headers on six service fixtures and known HTTP 400 classifications.
+- `api/tests/mcp_egress_authenticated_ci.py`: Qualify six real public catalogs through isolated egress.
+- `api/tests/mcp_egress_ci_fixture.py`: Pin six Google hosts in the disposable CI relay.
+- `api/tests/mcp_egress_linux_canary.sh`: Run credential-free Workspace discovery alongside existing authenticated GitHub checks.
+
+Supersedes the Google transport portion of PR #395 on current develop. No Langfuse, OAuth scope, account, or production configuration changes. Live authenticated execution remains a separate qualification gate.
+
 ## 2026-12-13 — Independent answer and effect reconciliation
 
 - `api/agent_platform/harness.py`: Request a bounded independent answer draft after a failed operation, without replay or unsupported success claims.

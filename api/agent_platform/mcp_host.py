@@ -179,9 +179,32 @@ class GoogleStatelessClient:
                 "io.modelcontextprotocol/clientInfo":{"name":"DragonZpyder","version":"1.0"},
                 "io.modelcontextprotocol/clientCapabilities":{"elicitation":{"form":{}}} if self.interactive else {}}}
         request={"jsonrpc":"2.0","id":request_id,"method":method,"params":params}
-        async with self.http.stream("POST",self.grant.url,json=request,headers={
-            "Content-Type":"application/json","Accept":"application/json, text/event-stream",
-            "MCP-Protocol-Version":self.protocol_version}) as response:
+        headers={"Content-Type":"application/json","Accept":"application/json, text/event-stream",
+                 "MCP-Protocol-Version":self.protocol_version,"Mcp-Method":method}
+        if method=="tools/call":
+            # Route only the exact signed tool identity already checked in call_tool.
+            name=params["name"]
+            if not isinstance(name,str) or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,160}",name):
+                raise McpHostUnavailable("MCP tool not advertised")
+            headers["Mcp-Name"]=name
+        async with self.http.stream("POST",self.grant.url,json=request,headers=headers) as response:
+            # A modern protocol header rejection is an HTTP 400 JSON-RPC error.
+            # Inspect only bounded JSON and exact known codes, never remote text.
+            if response.status_code==400 and response.headers.get("content-type","").split(";")[0].strip().lower()=="application/json":
+                diagnostic=bytearray()
+                async for chunk in response.aiter_bytes():
+                    diagnostic.extend(chunk)
+                    if len(diagnostic)>16384:
+                        break
+                if len(diagnostic)<=16384:
+                    try:
+                        obj=json.loads(diagnostic)
+                    except (ValueError,UnicodeError,RecursionError):
+                        obj=None
+                    if isinstance(obj,dict) and obj.get("jsonrpc")=="2.0" and obj.get("id")==request_id and isinstance(obj.get("error"),dict):
+                        code=obj["error"].get("code")
+                        if type(code) is int and code in (-32020,-32021,-32022,-32601,-32602):
+                            self._result(obj,request_id)
             response.raise_for_status()
             content_type=response.headers.get("content-type","").split(";")[0].strip().lower()
             if content_type not in ("application/json","text/event-stream"):
@@ -211,7 +234,11 @@ class GoogleStatelessClient:
         if "error" in obj:
             error=obj["error"]
             code=error.get("code") if isinstance(error,dict) else None
-            raise McpHostUnavailable({-32021:"Workspace approval capability required",
+            if type(code) is not int: code=None
+            raise McpHostUnavailable({-32020:"Workspace MCP header mismatch",
+                -32021:"Workspace approval capability required",
+                -32022:"Workspace MCP protocol version unsupported",
+                -32601:"MCP tool not advertised",
                 -32602:"MCP arguments do not satisfy the advertised schema"}.get(code,"Modern MCP protocol rejected tool call"))
         if not isinstance(obj.get("result"),dict):
             raise McpHostUnavailable("Invalid Workspace response result")
@@ -267,7 +294,7 @@ class GoogleStatelessClient:
 
 def use_google_stateless_transport(grant, *, interactive_form=False):
     from .google_workspace_mcp import endpoint,SERVICES
-    return bool(interactive_form and grant.url in {endpoint(service) for service in SERVICES})
+    return grant.url in {endpoint(service) for service in SERVICES}
 
 
 @asynccontextmanager
@@ -303,11 +330,10 @@ async def open_sdk_client(grant,*,interactive_form=False,metadata_only=False):
                 event_hooks={"request":[check_request]},
                 limits=httpx.Limits(max_connections=4,max_keepalive_connections=2)) as http:
             if use_google_stateless_transport(grant,interactive_form=interactive_form):
-                # Keep ordinary discovery/invocation on the already deployed
-                # SDK path. The unqualified stateless implementation is only
-                # used by the separately gated approval service. No automatic
-                # transport fallback after any tool call.
-                client=GoogleStatelessClient(http,grant,True)
+                # Google Workspace endpoints use stateless JSON-RPC. Ordinary
+                # calls must not advertise elicitation or negotiate a session.
+                # No fallback or replay after any tool call.
+                client=GoogleStatelessClient(http,grant,interactive_form)
                 # tools/list is independently supported by Workspace; do not
                 # make optional server metadata discovery a prerequisite.
                 yield client
@@ -481,7 +507,7 @@ async def _call_tool_once(client, name, arguments):
                  for cls in type(exc).__mro__):
             reason = "Modern MCP protocol rejected tool call"
         else:
-            reason = "Modern MCP tool call unsuccessful"
+            raise _sdk_transport_failure(exc) from None
         raise McpHostUnavailable(reason) from None
 
 

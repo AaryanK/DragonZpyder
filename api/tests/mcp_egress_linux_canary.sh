@@ -106,3 +106,6 @@ find "$fixture_dir" -type d -exec chmod 0555 {} +
 [[ -n "${PROBE_TOKEN:-}" ]]
 printf "%s\n" "$PROBE_TOKEN" | guest env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$fixture_dir/api" /tmp/dz-mcp-ci-venv/bin/python "$fixture_dir/api/tests/mcp_egress_authenticated_ci.py"
 printf "%s\n" "$PROBE_TOKEN" | guest env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$fixture_dir/api" /tmp/dz-mcp-ci-sdk2/bin/python "$fixture_dir/api/tests/mcp_egress_authenticated_ci.py" modern
+
+# Public Google metadata only: no GitHub or Google credential in stdin/environment.
+guest env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$fixture_dir/api" /tmp/dz-mcp-ci-sdk2/bin/python "$fixture_dir/api/tests/mcp_egress_authenticated_ci.py" workspace-public </dev/null

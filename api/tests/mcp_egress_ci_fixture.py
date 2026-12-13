@@ -13,7 +13,10 @@ import threading
 PROXY_HOST = "10.231.72.1"
 PROXY_PORT = 18443
 CANARY_PORT = 18444
-HOSTS = frozenset({"github.com", "api.github.com", "api.githubcopilot.com"})
+HOSTS = frozenset({"github.com", "api.github.com", "api.githubcopilot.com",
+                   "gmailmcp.googleapis.com", "people.googleapis.com",
+                   "docsmcp.googleapis.com", "sheetsmcp.googleapis.com",
+                   "calendarmcp.googleapis.com", "drivemcp.googleapis.com"})
 
 
 def public_addresses(host):
