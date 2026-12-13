@@ -139,6 +139,11 @@ def clean_env(extra: dict[str, Any] | None = None) -> dict[str, str]:
         'OMP_NUM_THREADS': '1',
         'MKL_NUM_THREADS': '1',
         'NUMEXPR_NUM_THREADS': '1',
+        'MALLOC_ARENA_MAX': '2',
+        'LP_NUM_THREADS': '1',
+        'MESA_SHADER_CACHE_DISABLE': 'true',
+        'MPLBACKEND': 'Agg',
+        'PYTHONDONTWRITEBYTECODE': '1',
         'OPERLY_COMPUTER_NETWORK_POLICY': network_policy(),
     }
     (STATE / 'tmp').mkdir(parents=True, exist_ok=True)
