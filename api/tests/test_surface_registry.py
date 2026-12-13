@@ -10,7 +10,12 @@ def test_builtin_surface_binding():
     web = SURFACES.bind(product="dragonzpyder", name="web", modality="text")
     assert [t.name for t in web.tools] == ["surface_web_describe"]
     assert "surface.web" in web.guidance
-    assert asyncio.run(web.tools[0].ainvoke({}))["schema_version"] == 7
+    result=asyncio.run(web.tools[0].ainvoke({}))
+    assert result["schema_version"]==7
+    workspace=result["workspace"]
+    assert {x["id"] for x in workspace["components"]}=={"chat","work","sources","files","activity"}
+    assert workspace["mandatory_panels"]==["chat"] and workspace["max_panels"]==5
+    assert workspace["mcp_apps_host_enabled"] is False
     android = SURFACES.bind(product="dragonzpyder", name="android", modality="text")
     assert [t.name for t in android.tools] == ["surface_android_describe"]
     description=asyncio.run(android.tools[0].ainvoke({}))
