@@ -610,7 +610,8 @@ class OAuthConnectionManager:
             details = {"verifier": verifier, "issuer": provider.issuer,
                        "token_url": meta["token_endpoint"], "client": info,
                        "label": label or provider.provider_id, "automatic_chat": automatic_chat,
-                       "automatic_actions": automatic_actions,"requested_scopes":list(scopes)}
+                       "automatic_actions": automatic_actions,
+                       **({"requested_scopes":list(scopes)} if requested_scopes is not None else {})}
             async with self.pool.acquire() as db:
                 values = (_digest(state), owner, _digest(session_secret), provider_id,
                           self.cipher.seal(owner, _digest(state), details), _NOW() + timedelta(minutes=10))
