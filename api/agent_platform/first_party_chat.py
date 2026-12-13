@@ -1369,8 +1369,9 @@ def _attach_history_source_evidence(rows, evidence_rows):
                 items = execution.get(key)
                 return [n for n in items[:40] if isinstance(n, str)
                         and re.fullmatch(r"[A-Za-z0-9_-]{1,80}", n)] if isinstance(items, list) else []
-            from .execution_contract import validated_objective_checks
+            from .execution_contract import validated_objective_checks, validated_reconciliation_fields
             execution_by_message[message] = {
+                **validated_reconciliation_fields(execution),
                 "tool_names": names("tool_names"),
                 "failed_tool_names": names("failed_tool_names"),
                 "failed_tool_count": execution["failed_tool_count"],
