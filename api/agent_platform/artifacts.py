@@ -397,15 +397,17 @@ def native_tools(db_factory, *, owner, allowed_ids, run_id, authorize=None, qual
             _,readback=await get(db,owner=owner,file_id=UUID(info["id"]))
             if readback!=data:
                 raise RuntimeError("Artifact readback mismatch")
+            editable_source=False
             try:
                 await save_editor_metadata(db,owner=owner,info=info,kind=kind,spec=specification)
+                editable_source=True
             except Exception:
                 # Older deployments may not yet have the additive editor schema.
                 # The independently verified file still exists.
                 pass
         if quality_receipts is not None:
             quality_receipts[info["id"]]=quality
-        return json.dumps({**info,"quality_evidence":quality})
+        return json.dumps({**info,"quality_evidence":quality,"editable_source":editable_source})
 
     @tool
     async def create_spreadsheet_artifact(name: str, rows: list[list[int | float | bool | str | None]], formulas: dict[str,str] | None = None, number_formats: dict[str,str] | None = None, expected_values: dict[str,int | float] | None = None) -> str:

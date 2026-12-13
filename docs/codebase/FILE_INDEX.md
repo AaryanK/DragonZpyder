@@ -1043,3 +1043,5 @@ Existing paths: `web/main.py`, `web/frontend/src/runtime.jsx`, `web/frontend/src
 ### Reactive workspace foundation
 
 - [`web/frontend/src/workspace-state.js`](../../web/frontend/src/workspace-state.js) — Bounded shared session-local numeric worksheet state with conversation and response scope.
+
+- [`web/frontend/src/workbook-calc.js`](../../web/frontend/src/workbook-calc.js) — Bounded local arithmetic/SUM evaluation of retained native workbook specifications, without executing formula code.
