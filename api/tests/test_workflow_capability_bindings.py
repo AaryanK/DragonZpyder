@@ -107,3 +107,39 @@ def test_finite_appearance_plan_requires_exact_write_receipt():
 def test_success_receipt_distinguishes_skipped_steps():
     bound = with_workflow_contract(custom_tool(), WorkflowContract("value", "pure", ("value",)))
     assert run(chain(), [bound])["successful_step_ids"] == ["input", "output"]
+
+
+def test_arbitrary_connected_mcp_action_requires_selected_account_and_exact_identity():
+    from uuid import uuid4
+    from agent_platform.native_workflows import WorkflowPlan, WorkflowPlanRejected, validate_plan
+    alias = "c" + "a" * 30
+    args = {"provider_id": alias, "tool_name": "arbitrary.new_tool", "dynamic": True,
+            "schema_sha256": "a" * 64, "policy_sha256": "b" * 64,
+            "description_sha256": "c" * 64, "account_sha256": "d" * 64,
+            "arguments": {"value": 1}}
+    plan = WorkflowPlan.model_validate({
+        "objective": "Invoke approved connector action", "conversation_id": str(uuid4()),
+        "request_id": str(uuid4()), "mcp_connection_ids": [alias],
+        "phases": [{"id": "action", "objective": "Execute the exact action",
+                    "required_tool_steps": ["write"],
+                    "tool_chain": {"steps": [{"id": "write", "tool": "invoke_workflow_mcp_action",
+                                              "arguments": args}],
+                                   "result": {"source": "write", "path": ["result"]}}}]})
+    validate_plan(plan)
+    with pytest.raises(WorkflowPlanRejected, match="workflow_action_account_not_selected"):
+        validate_plan(plan.model_copy(update={"mcp_connection_ids": []}))
+    plan.phases[0].tool_chain.steps[0].arguments["schema_sha256"] = "guess"
+    with pytest.raises(WorkflowPlanRejected, match="invalid_workflow_action_identity"):
+        validate_plan(plan)
+
+
+def test_workflow_action_preview_cannot_execute_without_trusted_worker_binding():
+    from langchain_core.tools import ToolException
+    from agent_platform.mcp_actions import workflow_action_tools
+    preview = workflow_action_tools()[0]
+    args = {"provider_id": "c" + "a" * 30, "tool_name": "new_tool",
+            "schema_sha256": "a" * 64, "policy_sha256": "b" * 64,
+            "description_sha256": "c" * 64, "account_sha256": "d" * 64,
+            "dynamic": True, "arguments": {}}
+    with pytest.raises(ToolException):
+        asyncio.run(preview.ainvoke(args))

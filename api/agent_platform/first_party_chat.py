@@ -1392,7 +1392,7 @@ def _make_workflow_draft(kind,plan,cron=None):
                 or not 1<=cron["max_runs"]<=MAX_RUNS or not 1<=cron["days"]<=MAX_DAYS
                 or plan.start_at is not None or plan.start_after_minutes!=1
                 or plan.attachment_ids or plan.mcp_connection_ids or plan.allow_computer
-                or any(p.wait_for_mcp_action_id is not None for p in plan.phases)):
+                or plan.allow_appearance or any(p.wait_for_mcp_action_id is not None for p in plan.phases)):
             raise ValueError("Invalid bounded recurring proposal")
     if plan.start_at is not None and plan.start_at<=datetime.now(timezone.utc)+timedelta(seconds=10):
         raise ValueError("Requested absolute start has passed")
@@ -1426,7 +1426,9 @@ def _workflow_draft_message(record):
     plan=record["plan"]
     scope={"isolated_computer":plan["allow_computer"],
            "selected_attachment_ids":plan["attachment_ids"],
-           "selected_mcp_connections":plan["mcp_connection_ids"]}
+           "selected_mcp_connections":plan["mcp_connection_ids"],
+           **({"appearance":True} if plan.get("allow_appearance") else {}),
+           **({"surface":plan["client_surface"]} if plan.get("client_surface") else {})}
     trigger=(record["cron"] if record["kind"]=="cron" else
         ({"start_at":plan["start_at"]} if plan.get("start_at") else
          {"start_after_confirmation_minutes":plan["start_after_minutes"]}))

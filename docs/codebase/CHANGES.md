@@ -3302,3 +3302,16 @@ Source-grounded discovery only, not native interactive GenUI or signed APK accep
 - `api/agent_platform/mcp_durable_grants.py`: add trusted workflow contract declarations, plan context, worker binding or deterministic receipt regression coverage for the unified capability increment.
 - `api/tests/test_workflow_capability_bindings.py`: add trusted workflow contract declarations, plan context, worker binding or deterministic receipt regression coverage for the unified capability increment.
 - `api/agent_platform/harness.py`: inventory bound capabilities after all provider families are constructed.
+
+
+## 2026-12-13 — Exact finite MCP action execution
+
+- `api/agent_platform/mcp_actions.py`: connect exact finite workflow action authorization and live schema/account checks without expanding foreground routine approval.
+- `api/agent_platform/mcp_managed_catalog.py`: connect exact finite workflow action authorization and live schema/account checks without expanding foreground routine approval.
+- `api/agent_platform/native_workflows.py`: connect exact finite workflow action authorization and live schema/account checks without expanding foreground routine approval.
+- `api/agent_platform/harness.py`: connect exact finite workflow action authorization and live schema/account checks without expanding foreground routine approval.
+- `api/agent_platform/first_party_chat.py`: connect exact finite workflow action authorization and live schema/account checks without expanding foreground routine approval.
+- `api/agent_platform/mcp_durable_grants.py`: connect exact finite workflow action authorization and live schema/account checks without expanding foreground routine approval.
+- `api/agent_platform/hatchet_cron.py`: connect exact finite workflow action authorization and live schema/account checks without expanding foreground routine approval.
+- `api/agent_platform/hatchet_library_events.py`: connect exact finite workflow action authorization and live schema/account checks without expanding foreground routine approval.
+- `api/tests/test_workflow_capability_bindings.py`: connect exact finite workflow action authorization and live schema/account checks without expanding foreground routine approval.

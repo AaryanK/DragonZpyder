@@ -293,6 +293,8 @@ def workflow_plan_contracts(plan):
     if plan.mcp_connection_ids:
         from .mcp_managed_catalog import MCP_READ_WORKFLOW_CONTRACTS
         contracts.update(MCP_READ_WORKFLOW_CONTRACTS)
+        from .mcp_actions import WORKFLOW_ACTION_NAME, WORKFLOW_ACTION_CONTRACT
+        contracts[WORKFLOW_ACTION_NAME]=WORKFLOW_ACTION_CONTRACT
     return contracts
 
 
@@ -302,6 +304,20 @@ def uses_appearance(phases):
                                   for s in p.tool_chain.steps) for p in phases)
 
 
+def workflow_action_keys(phases):
+    from .mcp_actions import WORKFLOW_ACTION_NAME, workflow_action_key
+    keys=[]
+    for phase in phases:
+        if phase.tool_chain is not None:
+            for step in phase.tool_chain.steps:
+                if step.tool==WORKFLOW_ACTION_NAME:
+                    try:
+                        keys.append(workflow_action_key(step.arguments))
+                    except ValueError:
+                        raise WorkflowPlanRejected("invalid_workflow_action_identity") from None
+    return keys
+
+
 def validate_plan(plan:WorkflowPlan):
     from .artifact_evidence import _workspace_path
     from .artifacts import filename
@@ -309,6 +325,8 @@ def validate_plan(plan:WorkflowPlan):
     contracts=workflow_plan_contracts(plan)
     if plan.allow_appearance != uses_appearance(plan.phases):
         raise WorkflowPlanRejected("invalid_appearance_scope")
+    if not {key[0] for key in workflow_action_keys(plan.phases)}<=set(plan.mcp_connection_ids):
+        raise WorkflowPlanRejected("workflow_action_account_not_selected")
     if plan.phases[0].wait_after_previous_minutes:
         raise WorkflowPlanRejected("first_phase_wait_requires_start_trigger")
     seen=set()
@@ -490,8 +508,8 @@ async def schedule(*,owner,session_hash,plan,http,origin_budget=None,trigger_fir
     ceiling=require_gate()
     if trigger_fired and any(p.wait_for_mcp_action_id is not None for p in plan.phases):
         raise WorkflowPlanRejected("mcp_action_wait_finite_only")
-    if trigger_fired and plan.allow_appearance:
-        raise WorkflowPlanRejected("appearance_workflow_finite_only")
+    if trigger_fired and (plan.allow_appearance or workflow_action_keys(plan.phases)):
+        raise WorkflowPlanRejected("mutation_workflow_finite_only")
     plan=plan.model_copy(update={"acceptance_version":2})
     require_acceptance(plan)
     now=datetime.now(timezone.utc)
@@ -657,7 +675,8 @@ async def workflow_status(owner,goal_id):
             "scheduled_wake_at":row.get("scheduled_wake_at") if row["state"]=="active" and row["next_sequence"]==0 else None,
             "next_timed_phase_at":(phase_due_at(WorkflowPlan.model_validate(as_json(row["plan"])),row["next_sequence"],phases[-1]["created_at"] if phases else None).isoformat() if row["state"]=="active" and row["blocked_reason"]=="timed_phase_wait" and row["next_sequence"]<len(plan_phases) else None),
             "phase_plan":[{"id":p["id"],"title":p["objective"][:400],
-                "required_artifact_names":p.get("required_artifact_names",[])[:20]} for p in plan_phases],
+                "required_artifact_names":p.get("required_artifact_names",[])[:20],
+                **({"required_tool_steps":p["required_tool_steps"]} if p.get("required_tool_steps") else {})} for p in plan_phases],
             "phase_receipts":results,"created_at":row["created_at"].isoformat(),"updated_at":row["updated_at"].isoformat(),
             "acceptance_verified":(row["state"]=="completed" and len(results)==len(as_json(row["plan"])["phases"])
                 and all(r["report"].get("acceptance_verified") is True for r in results)),
@@ -818,17 +837,22 @@ def native_workflow_tools(*,owner,session_hash,conversation_id,request_id,
         do not rely on another phase's conversation memory. Independent phases may be listed separately
         but this engine executes them in stored order, not concurrently. Do not nest new schedules.
         For an explicitly requested dependency on an existing MCP action in this same chat, set wait_for_mcp_action_id to its exact ID; the worker waits for a completed provider receipt, not proof of external effect. Never invent IDs or execute the action from the workflow.
-        No external mutations or unattended media generation. Authorized appearance changes
-        may use deterministic appearance_get and appearance_update with revision checks.
+        No unattended media generation. Authorized appearance changes may use
+        deterministic appearance_get and appearance_update with revision checks.
         Include every write step ID in required_tool_steps. Read-only MCP describe_tool and
         invoke_tool use selected accounts and the exact discovered schema hash.
+        For an explicitly requested finite external action use describe_mcp_action in
+        the current chat, then invoke_workflow_mcp_action in a deterministic plan.
+        Copy exact identity hashes and selected account; only arguments can be data bindings.
+        The exact action plan requires user confirmation once, before any wake.
+        No interactive actions or automatic replay of uncertain writes.
         Use selected reviewed read capabilities, authorized compute if granted, and publish artifacts for later phases.
         Declare required_workspace_paths for files a phase must read, and
         required_input_artifact_names for stored files it must inspect/import, and
         required_artifact_names for files it must publish. Every phase must
-        declare a published output or expected_answer for an exact, objectively
-        checkable response; do not invent an expected answer to open-ended research.
-        Include BOTH fields required_artifact_names and expected_answer in EVERY phase.\n        Artifact-only: required_artifact_names=["report.txt"], expected_answer=null.\n        Exact-answer-only: required_artifact_names=[], expected_answer="specified result".\n        Never leave both empty. Preserve the user-specified filename and answer exactly.\n        The current virtual workspace is snapshotted; do not recreate missing inputs."""
+        declare a published output, exact expected_answer or required_tool_steps for
+        deterministic receipts; do not invent an expected answer to open-ended research.
+        Include BOTH fields required_artifact_names and expected_answer in EVERY phase.\n        Artifact-only: required_artifact_names=["report.txt"], expected_answer=null.\n        Exact-answer-only: required_artifact_names=[], expected_answer="specified result".\n        For receipt-only deterministic phases leave both empty and supply required_tool_steps. Preserve the user-specified filename and answer exactly.\n        The current virtual workspace is snapshotted; do not recreate missing inputs."""
         nonlocal schedule_attempts,dispatch_closed
         async with schedule_lock:
             if dispatch_closed or schedule_attempts>=2:
@@ -838,7 +862,10 @@ def native_workflow_tools(*,owner,session_hash,conversation_id,request_id,
             try:
                 require_gate()
                 await verify_authority(owner,session_hash)
-                direct = dispatch_allowed and (not use_computer or allow_computer)
+                # One exact-plan confirmation for unattended external actions,
+                # not a new approval for every invocation during execution.
+                direct = (dispatch_allowed and (not use_computer or allow_computer)
+                          and not workflow_action_keys(phases))
                 if not direct:
                     if prepare_draft is None:
                         raise WorkflowAdmissionRejected(403,"workflow_confirmation_required","Explicit workflow authority required")
@@ -903,7 +930,7 @@ def native_workflow_tools(*,owner,session_hash,conversation_id,request_id,
                                     ". Correct the plan once only; no goal was scheduled."+hint) from None
             except ValidationError as exc:
                 # Do not export input values, exception context, or arbitrary locations.
-                fields={"objective","phases","id","depends_on","expected_answer","required_workspace_paths","required_artifact_names","required_input_artifact_names","start_after_minutes","start_at","wait_after_previous_minutes","tool_chain","steps","tool","arguments","bindings","source","path","when","on_error","result"}
+                fields={"objective","phases","id","depends_on","expected_answer","required_workspace_paths","required_artifact_names","required_input_artifact_names","start_after_minutes","start_at","wait_after_previous_minutes","required_tool_steps","tool_chain","steps","tool","arguments","bindings","source","path","when","on_error","result"}
                 invalid=sorted({part for item in exc.errors(include_input=False,include_context=False,include_url=False) for part in item.get("loc",()) if isinstance(part,str) and part in fields})
                 log.warning("Workflow plan schema rejected fields=%s",",".join(invalid))
                 if schedule_attempts>=2 or stage!="plan_validation":
@@ -938,7 +965,7 @@ def native_workflow_tools(*,owner,session_hash,conversation_id,request_id,
         except Exception:raise ToolException("Workflow cancellation unavailable") from None
 
     for t in (schedule_workflow,inspect_workflow,stop_workflow):t.handle_tool_error=True
-    schedule_workflow.handle_validation_error="Invalid workflow arguments. Each phase must explicitly include required_artifact_names (list, possibly empty) and expected_answer (exact text or null); at least one must be nonempty. Correct before dispatch."
+    schedule_workflow.handle_validation_error="Invalid workflow arguments. Each phase must explicitly include required_artifact_names (list, possibly empty) and expected_answer (exact text or null); at least one must be nonempty unless required_tool_steps identifies deterministic receipts. Correct before dispatch."
     return [schedule_workflow,inspect_workflow,stop_workflow]
 
 
@@ -1458,15 +1485,24 @@ async def execute_phase(goal_id,app_state):
                     native_artifacts=artifacts.native_tools(_conversation_db,owner=owner,
                         allowed_ids=selected,run_id=run_id,authorize=authorize)
                     delegated=[]
+                    phase_action_keys=workflow_action_keys([phase])
                     if plan.mcp_connection_ids:
                         from .mcp_managed_catalog import managed_catalog_tools
                         manager=getattr(app_state,"mcp_connections",None)
                         if manager is None:raise PermissionError("Scheduled MCP unavailable")
                         from .mcp_durable_grants import checked_grant
                         grant=checked_grant(row,owner,goal_id)
+                        action_accounts={key[0] for key in workflow_action_keys(plan.phases)}
                         delegated=await managed_catalog_tools(manager=manager,owner=owner,
                             selected_account_ids=plan.mcp_connection_ids,scheduled=True,authorize=authorize,telemetry=run_telemetry,
-                            **({"durable_grant":grant} if grant is not None else {}))
+                            **({"durable_grant":grant} if grant is not None else {}),
+                            **({"action_only_account_ids":action_accounts} if action_accounts else {}))
+                        if phase_action_keys:
+                            if grant is not None:
+                                raise PermissionError("Read-only connector grant cannot authorize actions")
+                            from .mcp_actions import workflow_action_tools
+                            delegated.extend(workflow_action_tools(manager=manager,owner=owner,
+                                allowed=phase_action_keys,authorize=authorize))
                     computer_binding=None
                     if phase_computer:
                         from .computer_artifacts import ComputerArtifacts

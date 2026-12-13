@@ -190,7 +190,7 @@ async def create_draft(*,owner,session_hash,plan,event_type,filters,include_even
         raise HTTPException(503,"Native events unavailable")
     native.require_gate()
     await native.verify_authority(owner,session_hash)
-    if plan.attachment_ids or plan.mcp_connection_ids or plan.allow_computer or plan.workspace_snapshot or plan.start_at or plan.origin_artifacts:
+    if plan.attachment_ids or plan.mcp_connection_ids or plan.allow_computer or plan.workspace_snapshot or plan.start_at or plan.origin_artifacts or plan.allow_appearance:
         raise ValueError("Initial event scope excludes attachments, private connectors and computer")
     if any(p.wait_for_mcp_action_id is not None for p in plan.phases):
         raise ValueError("MCP action waits are finite-workflow dependencies only")

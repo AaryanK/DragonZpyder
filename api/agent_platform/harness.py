@@ -46,9 +46,9 @@ _WORKFLOW_GUIDE = {
         "for a relative start or start_at with an explicit offset within 30 days. Later phases can "
         "wait_after_previous_minutes (up to seven days) from the committed earlier receipt. "
         "Each phase declares id, objective, earlier dependencies, required_artifact_names and "
-        "expected_answer; one acceptance field must be meaningful. For open-ended work use a "
+        "expected_answer; one acceptance field must be meaningful, or deterministic required_tool_steps. For open-ended work use a "
         "real published artifact, not an invented exact answer. Independent phases are still serial. "
-        "No nested schedules, external mutations or unattended media. Use inspect_workflow "
+        "No nested schedules or unattended media. Exact approved finite MCP actions use deterministic workflow steps. Use inspect_workflow "
         "for persisted evidence and stop_workflow for cancellation."
     ),
     "chains": (
@@ -595,7 +595,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
                    "Pass artifacts or workspace snapshots through declared dependencies, not implicit chat memory. "
                    "Use a separate verification phase for complex deliverables when useful. "
                    "Independent phases still execute in stored order; do not promise parallel execution. "
-                   "Each phase needs a concrete published artifact or a genuinely specified exact answer. "
+                   "Each phase needs a concrete published artifact, a genuinely specified exact answer, or required deterministic step receipts. "
                    "Declare actual input workspace paths for verification; do not substitute unrelated research. "
                    "Finish writing required origin files before scheduling; the scheduler captures that immutable snapshot. "
                    "It runs through Hatchet and this same harness. A schedule receipt is not completion; "
@@ -663,6 +663,9 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
                         *surface_binding.tools,*synthetic_tools]
             if isinstance(getattr(t,"name",None),str) and callable(getattr(t,"ainvoke",None))
         ]
+        if any(t.name=="describe_mcp_action" for t in delegated_tools):
+            from .mcp_actions import workflow_action_tools
+            workflow_candidates.extend(workflow_action_tools())
         workflow_tools.append(discovery_tool(workflow_candidates,agent_tools=workflow_candidates))
     # Only trusted first-party text runs receive the selection catalog. Worker
     # phases, delegated voice and specialists do not gain new capabilities.

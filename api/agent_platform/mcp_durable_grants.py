@@ -51,7 +51,7 @@ class ApproveGrant(BaseModel):
 
 
 def eligible(row):
-    from .native_workflows import WorkflowPlan,plan_digest
+    from .native_workflows import WorkflowPlan,plan_digest,workflow_action_keys
     plan=decode(row["plan"])
     if plan_digest(plan)!=row["plan_sha256"]:
         raise ConnectionDenied("Workflow integrity mismatch")
@@ -59,7 +59,7 @@ def eligible(row):
     if (row["state"]!="active" or row["next_sequence"]!=0 or row["cancel_requested"]
             or row.get("connector_grant") is not None or not parsed.mcp_connection_ids
             or parsed.allow_computer or parsed.attachment_ids or parsed.workspace_snapshot is not None
-            or parsed.origin_artifacts or parsed.allow_appearance):
+            or parsed.origin_artifacts or parsed.allow_appearance or workflow_action_keys(parsed.phases)):
         raise ConnectionDenied("Only unstarted finite MCP workflows without computer or initial files qualify")
     return parsed,plan
 

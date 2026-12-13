@@ -30,3 +30,7 @@ removal requires consumer migration and dependency audit.
 ## Second increment
 
 Finite plans now persist a recognized surface and exact appearance scope. Worker bindings reconstruct appearance and selected reviewed MCP read broker tools; deterministic required step receipts are a separate acceptance path. Old plans omit default new fields. Appearance writes remain revision checked and finite; independent device rendering is not asserted. Live arbitrary MCP writes, external caller registration and generic durable provider reconstruction are not yet implemented. Do not equate these changes with production qualification.
+
+## Third increment
+
+Finite deterministic chains can name dynamically discovered modern MCP actions through the existing managed broker, with literal selected account and schema/policy/description/account hashes. Chat proposals require exact one-time workflow confirmation; the worker reauthorizes and rediscovers each action. No raw credentials, interactive action rounds, retry after uncertain effects, or arbitrary callback endpoints. The read-only long-lived grant cannot authorize these actions. Tests and live qualification remain required.

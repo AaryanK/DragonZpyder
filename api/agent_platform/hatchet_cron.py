@@ -138,7 +138,7 @@ async def create(*,owner,session_hash,plan,expression,max_runs,days):
     expression = expression_envelope(expression)
     if not 1 <= max_runs <= MAX_RUNS or not 1 <= days <= MAX_DAYS:
         raise ValueError("Cron grant bounds exceeded")
-    if plan.attachment_ids or plan.mcp_connection_ids or plan.allow_computer or plan.workspace_snapshot or plan.origin_artifacts:
+    if plan.attachment_ids or plan.mcp_connection_ids or plan.allow_computer or plan.workspace_snapshot or plan.origin_artifacts or plan.allow_appearance:
         raise ValueError("Initial cron scope is native read-only work with no attached files, private connectors or computer")
     if any(p.wait_for_mcp_action_id is not None for p in plan.phases):
         raise ValueError("MCP action waits are finite-workflow dependencies only")
