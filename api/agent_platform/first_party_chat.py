@@ -2582,18 +2582,58 @@ async def _continuation_context(db, *, owner, conversation_id, previous_id, sele
     if not isinstance(report,dict) or report.get("status")!="incomplete":
         raise HTTPException(409,"Previous request is not a recorded incomplete execution")
     from . import artifacts
+    # Follow only server-recorded continuation links in this owner's conversation.
+    # An email-only continuation may have no artifacts of its own; the PDF and
+    # final video can have been created in different ancestors.
+    ancestors=[previous_id]
+    seen={previous_id}
+    prior=report
+    for _ in range(7):
+        try:
+            parent=UUID(str(prior.get("resumed_from_request_id")))
+        except (ValueError,TypeError,AttributeError):
+            break
+        if parent in seen:
+            break
+        ancestor=await db.fetchrow("""SELECT status,response,cancel_requested FROM dz_first_party_chat_requests
+            WHERE owner_id=$1 AND conversation_id=$2 AND request_id=$3""",owner,conversation_id,parent)
+        if ancestor is None or ancestor["status"]!="completed" or ancestor["cancel_requested"]:
+            break
+        raw_parent=ancestor["response"]
+        prior=json.loads(raw_parent) if isinstance(raw_parent,str) else raw_parent
+        if not isinstance(prior,dict) or prior.get("status")!="incomplete":
+            break
+        ancestors.append(parent)
+        seen.add(parent)
     available=[]
     if artifacts.enabled():
-        available=await db.fetch("""SELECT id,filename,content_type,byte_count,sha256,direction
-            FROM dz_agent_artifacts WHERE owner_id=$1 AND run_id=$2 AND direction='generated'
-            AND storage_state='ready' ORDER BY created_at DESC,id LIMIT 100""",owner,previous_id)
-    ids=list(dict.fromkeys([*selected,*[r["id"] for r in available]]))[:5]
+        available=await db.fetch("""SELECT id,filename,content_type,byte_count,sha256,direction,
+            COALESCE(to_jsonb(a)->>'delivery_role','unclassified') AS delivery_role
+            FROM dz_agent_artifacts a WHERE owner_id=$1 AND run_id=ANY($2::uuid[])
+            AND direction='generated' AND storage_state='ready'
+            AND COALESCE(to_jsonb(a)->>'delivery_role','unclassified')<>'intermediate'
+            ORDER BY CASE WHEN to_jsonb(a)->>'delivery_role'='final' THEN 0 ELSE 1 END,
+                     created_at DESC,id LIMIT 100""",owner,ancestors)
+    # Keep explicit selections first; prioritize final outputs and diversity of
+    # formats so draft versions of one video cannot crowd out the companion PDF.
+    ordered=[]
+    for role in ("final","unclassified"):
+        group=[r for r in available if r.get("delivery_role","unclassified")==role]
+        formats=set()
+        for item in group:
+            fmt=item["filename"].rsplit(".",1)[-1].lower()
+            if fmt not in formats:
+                ordered.append(item["id"])
+                formats.add(fmt)
+        ordered.extend(item["id"] for item in group)
+    ids=list(dict.fromkeys([*selected,*ordered]))[:5]
     info={"previous_request_id":str(previous_id),
           "termination_reason":str(report.get("termination_reason","unknown"))[:200],
           "prior_answer":str(report.get("message",report.get("answer","")))[:4000],
           "recoverable_artifacts":[artifacts.metadata(r) for r in available if r["id"] in ids],
           "omitted_artifact_count":sum(r["id"] not in ids for r in available),
-          "requires_reconciliation":report.get("recovery_requires_reconciliation") is True}
+          "requires_reconciliation":report.get("recovery_requires_reconciliation") is True,
+          "ancestor_count":len(ancestors)}
     return ids,info
 
 
