@@ -3359,3 +3359,13 @@ Source-grounded discovery only, not native interactive GenUI or signed APK accep
 - `api/agent_platform/harness.py`: permit exact approved deterministic trigger plans with current connector authority and retain scope boundaries for unattended operations.
 - `api/agent_platform/mcp_durable_grants.py`: permit exact approved deterministic trigger plans with current connector authority and retain scope boundaries for unattended operations.
 - `api/tests/test_workflow_capability_bindings.py`: permit exact approved deterministic trigger plans with current connector authority and retain scope boundaries for unattended operations.
+
+
+## 2026-12-13 — Renewable external workflow delegation and CI qualification
+
+- `api/agent_platform/external_callers.py`: add caller-owned renewable workflow delegation using shared Hatchet wake and deterministic chain execution, or enroll its regression tests in CI.
+- `api/agent_platform/native_workflows.py`: add caller-owned renewable workflow delegation using shared Hatchet wake and deterministic chain execution, or enroll its regression tests in CI.
+- `api/main.py`: add caller-owned renewable workflow delegation using shared Hatchet wake and deterministic chain execution, or enroll its regression tests in CI.
+- `.github/workflows/dragonzpyder-api.yml`: add caller-owned renewable workflow delegation using shared Hatchet wake and deterministic chain execution, or enroll its regression tests in CI.
+- `api/agent_platform/external_workflows.py`: add caller-owned renewable workflow delegation using shared Hatchet wake and deterministic chain execution, or enroll its regression tests in CI.
+- `api/tests/test_external_workflows.py`: add caller-owned renewable workflow delegation using shared Hatchet wake and deterministic chain execution, or enroll its regression tests in CI.

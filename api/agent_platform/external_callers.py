@@ -46,6 +46,11 @@ class CallerProfile:
     caller_id: str
     endpoint: str
     max_daily_runs: int
+    renewal_tool: str | None = None
+
+    @property
+    def renewal_token_env(self):
+        return "DZ_EXTERNAL_CALLER_" + self.caller_id.upper() + "_RENEWAL_TOKEN"
 
     @property
     def token_env(self):
@@ -65,7 +70,8 @@ def profiles():
         raise ValueError("Invalid external caller configuration")
     result = {}
     for row in rows:
-        if not isinstance(row, dict) or set(row) != {"caller_id","endpoint","max_daily_runs"}:
+        if (not isinstance(row, dict) or not {"caller_id","endpoint","max_daily_runs"}<=set(row)
+                or set(row)-{"caller_id","endpoint","max_daily_runs","renewal_tool"}):
             raise ValueError("Invalid external caller profile")
         caller, endpoint, limit = row["caller_id"], row["endpoint"], row["max_daily_runs"]
         if not isinstance(caller,str) or not _CALLER.fullmatch(caller) or caller in result:
@@ -78,7 +84,10 @@ def profiles():
             raise ValueError("Exact public HTTPS MCP endpoint required")
         if type(limit) is not int or not 1<=limit<=1000:
             raise ValueError("Invalid external run budget")
-        result[caller] = CallerProfile(caller,endpoint,limit)
+        renewal=row.get("renewal_tool")
+        if renewal is not None and (not isinstance(renewal,str) or not _TOOL.fullmatch(renewal)):
+            raise ValueError("Invalid renewal capability")
+        result[caller] = CallerProfile(caller,endpoint,limit,renewal)
     return result
 
 
@@ -189,6 +198,8 @@ async def bind_tools(profile,payload,authorize):
     from .mcp_managed_catalog import _redact
     token=payload.delegated_token.get_secret_value()
     names=frozenset(payload.tool_names)
+    if profile.renewal_tool in names:
+        raise ValueError("Grant renewal is never a model capability")
     if (not enabled() or not sdk_auto_ready() or not 32<=len(token)<=8192
             or "\r" in token or "\n" in token or token in payload.prompt
             or len(names)!=len(payload.tool_names)

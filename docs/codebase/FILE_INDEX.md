@@ -1030,3 +1030,6 @@ Existing paths: `web/main.py`, `web/frontend/src/runtime.jsx`, `web/frontend/src
 - [`api/tests/test_external_callers.py`](../../api/tests/test_external_callers.py) — External caller configuration and isolation tests.
 
 - [`api/agent_platform/workflow_providers.py`](../../api/agent_platform/workflow_providers.py) — Trusted durable provider composition and scoped reconstruction.
+
+- [`api/agent_platform/external_workflows.py`](../../api/agent_platform/external_workflows.py) — Caller-owned renewable grant and durable workflow ledger adapter.
+- [`api/tests/test_external_workflows.py`](../../api/tests/test_external_workflows.py) — Exact grant and external workflow scope regression tests.

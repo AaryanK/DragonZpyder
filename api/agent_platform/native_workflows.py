@@ -6,6 +6,7 @@ identity on every wake. Hatchet carries opaque IDs only. No Operly dependency,
 external mutations, hidden scheduling, or automatic replay of an uncertain turn.
 """
 from __future__ import annotations
+from typing import Literal
 
 import asyncio
 from datetime import datetime,timedelta,timezone
@@ -249,6 +250,7 @@ class WorkflowPlan(BaseModel):
 class WorkflowWake(BaseModel):
     model_config=ConfigDict(extra="forbid")
     goal_id:UUID
+    scope:Literal["personal","external"]="personal"
 
 
 def plan_digest(plan):
@@ -1040,7 +1042,7 @@ def make_native_workflow_task(hatchet):
                 from observability import operation_span,outbound_trace_headers
                 with operation_span("worker.workflow.wake") as span:
                     span.set_attribute("dragonzpyder.goal_id",str(input.goal_id))
-                    response=await http.post(endpoint,json={"goal_id":str(input.goal_id)},
+                    response=await http.post(endpoint,json=input.model_dump(mode="json",exclude_defaults=True),
                         headers={"Authorization":"Bearer "+token,**outbound_trace_headers()},timeout=220)
                     span.set_attribute("http.response.status_code",response.status_code)
                 if response.status_code!=200 or len(response.content)>16000:
@@ -1053,7 +1055,7 @@ def make_native_workflow_task(hatchet):
                     due=datetime.fromisoformat(result["next_wake_at"])
                     try:
                         await run.aio_schedule(run_at=max(due,datetime.now(timezone.utc)+timedelta(seconds=1)),
-                                               input=WorkflowWake(goal_id=input.goal_id))
+                                               input=input)
                     except Exception:
                         log.warning("DZ_TIMED_WAIT_DISPATCH_UNCONFIRMED")
                     return result
@@ -1136,14 +1138,16 @@ def make_sandbox_maintenance_task(hatchet):
             result=response.json()
         # Hatchet owns dispatch; PostgreSQL carries only a bounded retry lease.
         goal_ids=result.pop("wake_goal_ids",[])
-        if not isinstance(goal_ids,list) or len(goal_ids)>8:
+        external_ids=result.pop("external_wake_goal_ids",[])
+        if (not isinstance(external_ids,list) or len(external_ids)>8
+                or not isinstance(goal_ids,list) or len(goal_ids)>8):
             raise RuntimeError("Invalid maintenance dispatch receipt")
         task=make_native_workflow_task(hatchet)
         scheduled=0
-        for goal_id in goal_ids:
+        for scope,goal_id in [*(("personal",x) for x in goal_ids),*(("external",x) for x in external_ids)]:
             try:
                 await task.aio_schedule(run_at=datetime.now(timezone.utc)+timedelta(seconds=1),
-                                        input=WorkflowWake(goal_id=UUID(goal_id)))
+                                        input=WorkflowWake(goal_id=UUID(goal_id),scope=scope))
                 scheduled+=1
             except Exception:
                 # A lost scheduling response leaves the DB retry lease intact.
@@ -1178,6 +1182,9 @@ async def sandbox_maintenance(payload:SandboxMaintenanceInput,request:Request):
                 log.warning("DZ_SANDBOX_MAINTENANCE_UNAVAILABLE")
                 result={"cleanup_unconfirmed":True}
             result["wake_goal_ids"]=await claim_capacity_waiters(_conversation_db)
+            if getattr(request.app.state,"external_workflows_ready",False):
+                from .external_workflows import claim_waiters
+                result["external_wake_goal_ids"]=await claim_waiters()
             from .hatchet_library_events import flush_outbox
             try:
                 result["library_events_sent"]=await asyncio.wait_for(flush_outbox(),timeout=15)
@@ -1208,6 +1215,9 @@ async def wake(payload:WorkflowWake,request:Request):
     with operation_span("api.workflow.wake",parent_headers=request.headers,
                         linked_traceparent=scheduling_parent) as span:
         span.set_attribute("dragonzpyder.goal_id",str(payload.goal_id))
+        if payload.scope=="external":
+            from .external_workflows import execute_phase as execute_external_phase
+            return await execute_external_phase(payload.goal_id,request.app.state)
         result=await execute_phase(payload.goal_id,request.app.state)
     if result.get("state") in ("completed","blocked","uncertain","cancelled"):
         try:
