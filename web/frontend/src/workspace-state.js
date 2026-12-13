@@ -39,10 +39,10 @@ async function endpoint(data,origin,path){
  const hash=Array.from(new Uint8Array(bytes),x=>x.toString(16).padStart(2,"0")).join("");
  return "/dz/v2/personal/conversations/"+origin.conversationId+"/widgets/"+origin.requestId+"/"+path+"/"+hash;
 }
-function validReceipt(r,n,data){
- return r&&Number.isSafeInteger(r.revision)&&r.revision>=0&&(r.revision===0?r.values===null:Array.isArray(r.values)&&r.values.length===n&&r.values.every(v=>validValue(data,v)));
+function validReceipt(r,n,data,validateValues){
+ return r&&Number.isSafeInteger(r.revision)&&r.revision>=0&&(r.revision===0?r.values===null:Array.isArray(r.values)&&r.values.length===n&&r.values.every(v=>validValue(data,v))&&(!validateValues||validateValues(r.values)));
 }
-export function useSharedWorksheet(data,origin,path){
+export function useSharedWorksheet(data,origin,path,{validateValues}={}){
  const entry=entryFor(data,origin,path);
  const [local,setLocal]=React.useState(()=>({values:data.items.map(i=>String(i.value)),revision:null,dirty:false,status:"Local preview"}));
  const localSnapshot=()=>local;
@@ -56,7 +56,7 @@ export function useSharedWorksheet(data,origin,path){
    if(!current(origin))return;
    const r=await requestJson(url);
    if(!current(origin))return;
-   if(!validReceipt(r,data.items.length,data))throw Error("Invalid workspace receipt");
+   if(!validReceipt(r,data.items.length,data,validateValues))throw Error("Invalid workspace receipt");
    entry.loaded=true;
    if(background&&entry.state.dirty)return;
    if(background&&entry.state.revision!==null&&r.revision<entry.state.revision)return;
@@ -79,21 +79,21 @@ export function useSharedWorksheet(data,origin,path){
   if(!entry){if(!origin)setLocal(old=>({...old,values:typeof next==="function"?next(old.values):next}));return;}
   if(!current(origin)||entryFor(data,origin,path)!==entry||entry.busy&&!entry.background&&entry.state.revision!==null)return;
   const result=typeof next==="function"?next(entry.state.values):next;
-  if(!Array.isArray(result)||result.length!==data.items.length||result.some(v=>typeof v!=="string"||v.length>(kindOf(data)==="text"?500:32)))return;
+  if(!Array.isArray(result)||result.length!==data.items.length||result.some(v=>typeof v!=="string"||v.length>(kindOf(data)==="text"?500:32))||validateValues&&!validateValues(result))return;
   entry.update({values:result.slice(),dirty:true,status:"Unsaved changes"});
  };
  async function save(){
-  if(!entry||!current(origin)||entry.busy||entry.state.revision===null||!entry.state.dirty||!entry.state.values.every(v=>validValue(data,v)))return;
+  if(!entry||!current(origin)||entry.busy||entry.state.revision===null||!entry.state.dirty||!entry.state.values.every(v=>validValue(data,v))||validateValues&&!validateValues(entry.state.values))return;
   entry.busy=true;entry.update({status:"Saving…"});
   try{
    const url=await endpoint(data,origin,path);
    if(!current(origin))return;
    const r=await requestJson(url,{method:"PATCH",body:{expected_revision:entry.state.revision,values:entry.state.values,...(kindOf(data)!=="numeric"?{value_kind:kindOf(data)}:{})}});
    if(!current(origin))return;
-   if(!validReceipt(r,data.items.length,data)||JSON.stringify(r.values)!==JSON.stringify(entry.state.values))throw Error("Save not confirmed");
+   if(!validReceipt(r,data.items.length,data,validateValues)||JSON.stringify(r.values)!==JSON.stringify(entry.state.values))throw Error("Save not confirmed");
    entry.update({revision:r.revision,dirty:false,status:"Saved to this conversation"});
   }catch(e){if(current(origin))entry.update({status:e.status===409?"Conflict: saved values changed on another device. Reload saved values or keep your unsaved draft.":"Save not confirmed; draft retained",revision:e.status===409?null:entry.state.revision});}
   finally{entry.busy=false;entry.update({});}
  }
- return {values:state.values,setValues,status:state.status,canSave:!!entry&&state.revision!==null&&state.dirty&&state.values.every(v=>validValue(data,v))&&!entry.busy,save,canReload:!!entry&&!entry.busy,reload:()=>{if(!entry?.state.dirty||window.confirm("Discard unsaved values and reload the saved worksheet?"))void load(true);}};
+ return {values:state.values,setValues,status:state.status,canSave:!!entry&&state.revision!==null&&state.dirty&&state.values.every(v=>validValue(data,v))&&(!validateValues||validateValues(state.values))&&!entry.busy,save,canReload:!!entry&&!entry.busy,reload:()=>{if(!entry?.state.dirty||window.confirm("Discard unsaved values and reload the saved worksheet?"))void load(true);}};
 }
