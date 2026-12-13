@@ -1,0 +1,231 @@
+"""Deterministic authoring and resumable Workspace batch planning.
+
+Compile native requests, not executable code. Preserve the exact request order.
+Explicitly opted-in multi-batch plans are not atomic across provider requests.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import re
+
+
+def _wire(value):
+    return json.dumps(value, sort_keys=True, ensure_ascii=False, allow_nan=False,
+                      separators=(",", ":")).encode()
+
+
+def plan_digest(kind, drive, editor, creation, batches, minima, checks):
+    return hashlib.sha256(_wire([kind, drive, editor, creation, batches, minima, checks])).hexdigest()
+
+
+def partition(updates, id_key, *, allow_multiple=False):
+    if not isinstance(updates, dict) or id_key in updates:
+        raise ValueError("Invalid Workspace update")
+    requests = updates.get("requests")
+    if not isinstance(requests, list) or not 1 <= len(requests) <= 1000:
+        raise ValueError("Invalid Workspace request count")
+    if any(type(r) is not dict or len(r) != 1 for r in requests):
+        raise ValueError("Invalid Workspace request")
+    # Non-request fields (e.g. writeControl) may have one-shot revision
+    # semantics; never silently reuse them across independently atomic batches.
+    def size(rows):
+        return len(_wire({**updates, "requests": rows, id_key: "x"*200}))
+    if size(requests) <= 15000:
+        return [updates]
+    if not allow_multiple or set(updates) != {"requests"}:
+        raise ValueError("Plan exceeds one action; explicitly enable ordered batches")
+    batches, current = [], []
+    for request in requests:
+        if size([request]) > 15000:
+            raise ValueError("Single Workspace request exceeds action bound")
+        if current and size(current+[request]) > 15000:
+            batches.append({"requests": current})
+            current = []
+        current.append(request)
+    batches.append({"requests": current})
+    if len(batches) > 16:
+        raise ValueError("Workspace batch count exceeds bound")
+    return batches
+
+
+def _text(value, limit):
+    if not isinstance(value, str) or not value.strip() or len(value) > limit:
+        raise ValueError("Invalid authoring text")
+    if any(ord(c) < 32 and c not in "\n\t" for c in value):
+        raise ValueError("Invalid control character")
+    return value
+
+
+def _utf16(text):
+    return len(text.encode("utf-16-le"))//2
+
+
+def document(spec):
+    """Create a title, subtitle, native heading hierarchy and styled paragraphs."""
+    if not isinstance(spec, dict) or set(spec)-{"title","subtitle","sections"}:
+        raise ValueError("Invalid document authoring specification")
+    rows = [("TITLE", _text(spec.get("title"), 180))]
+    if spec.get("subtitle"):
+        rows.append(("SUBTITLE", _text(spec["subtitle"], 250)))
+    sections = spec.get("sections")
+    if not isinstance(sections,list) or not 1 <= len(sections) <= 40:
+        raise ValueError("Invalid document sections")
+    for section in sections:
+        if not isinstance(section,dict) or set(section)-{"heading","paragraphs","level"}:
+            raise ValueError("Invalid document section")
+        level=section.get("level",1)
+        if type(level) is not int or level not in (1,2,3):
+            raise ValueError("Invalid heading level")
+        rows.append(("HEADING_"+str(level),_text(section.get("heading"),180)))
+        paragraphs=section.get("paragraphs")
+        if not isinstance(paragraphs,list) or not 1 <= len(paragraphs) <= 30:
+            raise ValueError("Invalid document paragraphs")
+        for paragraph in paragraphs:
+            rows.append(("NORMAL_TEXT",_text(paragraph,4000)))
+    # Insert individual blocks so a long document can be partitioned safely.
+    requests, index = [], 1
+    for style, text in rows:
+        value=text+"\n"
+        end=index+_utf16(value)
+        requests.extend([
+            {"insertText":{"location":{"index":index},"text":value}},
+            {"updateParagraphStyle":{"range":{"startIndex":index,"endIndex":end},
+             "paragraphStyle":{"namedStyleType":style},"fields":"namedStyleType"}},
+        ])
+        index=end
+    return {"requests":requests}
+
+
+def _rgb(r,g,b):
+    return {"red":r,"green":g,"blue":b}
+
+
+def presentation(spec):
+    """Native 16:9 text and diagram-card layouts with distinct hierarchy."""
+    if not isinstance(spec,dict) or set(spec)!={"slides"}:
+        raise ValueError("Invalid presentation specification")
+    slides=spec["slides"]
+    if not isinstance(slides,list) or not 1 <= len(slides) <= 30:
+        raise ValueError("Invalid slide count")
+    req=[]
+    navy=_rgb(.05,.10,.18)
+    ink=_rgb(.94,.96,.99)
+    teal=_rgb(.20,.83,.75)
+    def box(page, obj, text, x,y,w,h, size,color, bold=False, filled=False):
+        req.append({"createShape":{"objectId":obj,"shapeType":"RECTANGLE" if filled else "TEXT_BOX",
+                    "elementProperties":{"pageObjectId":page,"size":{"width":{"magnitude":w,"unit":"PT"},
+                    "height":{"magnitude":h,"unit":"PT"}},"transform":{"scaleX":1,"scaleY":1,
+                    "translateX":x,"translateY":y,"unit":"PT"}}}})
+        if filled:
+            req.append({"updateShapeProperties":{"objectId":obj,"shapeProperties":{
+                "shapeBackgroundFill":{"solidFill":{"color":{"rgbColor":_rgb(.12,.20,.31)}}},
+                "outline":{"propertyState":"NOT_RENDERED"},"contentAlignment":"MIDDLE"},
+                "fields":"shapeBackgroundFill,outline,contentAlignment"}})
+        req.extend([{"insertText":{"objectId":obj,"text":text}},
+                    {"updateTextStyle":{"objectId":obj,"textRange":{"type":"ALL"},
+                     "style":{"fontFamily":"Arial","fontSize":{"magnitude":size,"unit":"PT"},
+                     "foregroundColor":{"opaqueColor":{"rgbColor":color}},"bold":bold},
+                     "fields":"fontFamily,fontSize,foregroundColor,bold"}}])
+    for i,slide in enumerate(slides):
+        if not isinstance(slide,dict) or set(slide)-{"title","subtitle","cards"}:
+            raise ValueError("Invalid slide")
+        page=f"dz_slide_{i:03d}"
+        title=_text(slide.get("title"),70)
+        cards=slide.get("cards",[])
+        if not isinstance(cards,list) or len(cards)>4:
+            raise ValueError("Invalid slide cards")
+        req.extend([{"createSlide":{"objectId":page,"slideLayoutReference":{"predefinedLayout":"BLANK"}}},
+                    {"updatePageProperties":{"objectId":page,"pageProperties":{"pageBackgroundFill":{
+                     "solidFill":{"color":{"rgbColor":navy}}}},"fields":"pageBackgroundFill"}}])
+        box(page,page+"_title",title,35,24,650,78,29,ink,True)
+        if slide.get("subtitle"):
+            box(page,page+"_sub",_text(slide["subtitle"],130),35,108,650,58,16,teal)
+        n=len(cards)
+        for j,card in enumerate(cards):
+            if not isinstance(card,dict) or set(card)!={"heading","body"}:
+                raise ValueError("Invalid slide card")
+            text=_text(card["heading"],30)+"\n"+_text(card["body"],75)
+            w=(650-14*(n-1))/n
+            box(page,page+f"_card_{j}",text,35+j*(w+14),177,w,178,15,ink,filled=True)
+        if not n and not slide.get("subtitle"):
+            raise ValueError("Slide requires supporting content")
+    return {"requests":req}
+
+
+def spreadsheet(spec):
+    """Native workbook grids, actual formulas, input formatting and line/bar charts."""
+    if not isinstance(spec,dict) or set(spec)!={"sheets"}:
+        raise ValueError("Invalid spreadsheet specification")
+    sheets=spec["sheets"]
+    if not isinstance(sheets,list) or not 1 <= len(sheets) <= 8:
+        raise ValueError("Invalid sheet count")
+    req, names=[],set()
+    for i,sheet in enumerate(sheets):
+        if not isinstance(sheet,dict) or set(sheet)-{"name","rows","formats","charts"}:
+            raise ValueError("Invalid sheet specification")
+        name=_text(sheet.get("name"),80)
+        if name.casefold() in names: raise ValueError("Duplicate sheet name")
+        names.add(name.casefold())
+        rows=sheet.get("rows")
+        if not isinstance(rows,list) or not 2 <= len(rows) <= 300 or any(not isinstance(r,list) or not 1 <= len(r) <= 30 for r in rows):
+            raise ValueError("Invalid grid")
+        cols=max(map(len,rows))
+        # The native blank workbook normally contains sheetId=0; the first
+        # sheet is renamed rather than adding an unused default tab.
+        sid=0 if i==0 else 1000+i
+        props={"sheetId":sid,"title":name,"gridProperties":{"rowCount":max(len(rows)+5,20),
+              "columnCount":max(cols,5),"frozenRowCount":1}}
+        if i==0:
+            req.append({"updateSheetProperties":{"properties":props,"fields":"title,gridProperties"}})
+        else:
+            req.append({"addSheet":{"properties":props}})
+        formats=sheet.get("formats",{})
+        if not isinstance(formats,dict) or any(not k.isdigit() or not 0<=int(k)<cols or v not in ("NUMBER","CURRENCY","PERCENT","DATE") for k,v in formats.items()):
+            raise ValueError("Invalid number formats")
+        for ri,row in enumerate(rows):
+            values=[]
+            for ci,value in enumerate(row):
+                if isinstance(value,dict) and set(value)=={"formula"}:
+                    formula=_text(value["formula"],500)
+                    if not formula.startswith("="):raise ValueError("Invalid formula")
+                    entered={"formulaValue":formula}
+                elif type(value) is bool: entered={"boolValue":value}
+                elif type(value) in (int,float) and math.isfinite(value): entered={"numberValue":value}
+                elif isinstance(value,str) and len(value)<=1000: entered={"stringValue":value}
+                elif value is None: entered={}
+                else: raise ValueError("Invalid cell value")
+                cell={"userEnteredValue":entered}
+                if ri==0:
+                    cell["userEnteredFormat"]={"backgroundColor":_rgb(.05,.16,.27),
+                        "textFormat":{"bold":True,"foregroundColor":_rgb(1,1,1)},"wrapStrategy":"WRAP"}
+                elif str(ci) in formats:
+                    cell["userEnteredFormat"]={"numberFormat":{"type":formats[str(ci)]}}
+                values.append(cell)
+            req.append({"updateCells":{"start":{"sheetId":sid,"rowIndex":ri,"columnIndex":0},
+                        "rows":[{"values":values}],"fields":"userEnteredValue,userEnteredFormat"}})
+        req.append({"updateDimensionProperties":{"range":{"sheetId":sid,"dimension":"COLUMNS","startIndex":0,"endIndex":cols},
+                    "properties":{"pixelSize":145},"fields":"pixelSize"}})
+        charts=sheet.get("charts",[])
+        if not isinstance(charts,list) or len(charts)>4: raise ValueError("Invalid charts")
+        for j,chart in enumerate(charts):
+            if not isinstance(chart,dict) or set(chart)!={"title","kind","category","values"} or chart["kind"] not in ("LINE","COLUMN"):
+                raise ValueError("Invalid chart")
+            category=chart["category"]
+            values=chart["values"]
+            if type(category) is not int or not 0<=category<cols or not isinstance(values,list) or not 1<=len(values)<=4 or any(type(v) is not int or not 0<=v<cols or v==category for v in values):
+                raise ValueError("Invalid chart ranges")
+            def source(col):
+                return {"sourceRange":{"sources":[{"sheetId":sid,"startRowIndex":0,"endRowIndex":len(rows),
+                         "startColumnIndex":col,"endColumnIndex":col+1}]}}
+            req.append({"addChart":{"chart":{"spec":{"title":_text(chart["title"],100),
+                "basicChart":{"chartType":chart["kind"],"headerCount":1,"domains":[{"domain":source(category)}],
+                "series":[{"series":source(v),"targetAxis":"LEFT_AXIS"} for v in values]}},
+                "position":{"overlayPosition":{"anchorCell":{"sheetId":sid,"rowIndex":len(rows)+1+j*18,"columnIndex":0},
+                "widthPixels":640,"heightPixels":320}}}}})
+    return {"requests":req}
+
+
+def compile_authoring(kind, spec):
+    return {"docs":document,"slides":presentation,"sheets":spreadsheet}[kind](spec)

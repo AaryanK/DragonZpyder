@@ -149,7 +149,7 @@ def _approval_arguments(payload):
     return preview_arguments(payload["arguments"],payload["artifact_binding"])
 
 
-async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=None,automatic_chat=False,routine_request=None,dynamic=False,app_view=None,provider_read=False,origin_request_id=None,operation_key=None,artifact_ids=None,artifact_context=None,artifact_bindings=None):
+async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=None,automatic_chat=False,routine_request=None,dynamic=False,app_view=None,provider_read=False,origin_request_id=None,operation_key=None,workspace_plan_digest=None,artifact_ids=None,artifact_context=None,artifact_bindings=None):
     require_action_gate()
     if type(arguments) is not dict or len(canonical(arguments))>16000:
         raise ConnectionDenied("Action arguments exceed bound")
@@ -219,8 +219,12 @@ async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=Non
         payload["routine_automatic_chat"]=bool(automatic_chat)
         stable={**payload,"origin_request_id":payload["routine_request_id"]}
         if operation_key is not None:
-            if operation_key not in ("workspace-create","workspace-populate"):
+            if operation_key not in ("workspace-create","workspace-populate") and operation_key not in {"workspace-populate-"+str(i) for i in range(1,17)}:
                 raise ConnectionDenied("Invalid internal operation key")
+            if workspace_plan_digest is not None:
+                if not isinstance(workspace_plan_digest,str) or len(workspace_plan_digest)!=64 or any(ch not in "0123456789abcdef" for ch in workspace_plan_digest):
+                    raise ConnectionDenied("Invalid Workspace plan digest")
+                payload["workspace_plan_digest"]=workspace_plan_digest
             payload["operation_key"]=operation_key
             # One deterministic stage per original request; changed parameters
             # may not produce a new mutation on a continuation.
@@ -237,7 +241,7 @@ async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=Non
                 if existing is not None:
                     if operation_key is not None:
                         prior=manager.cipher.open(owner,"action:"+str(aid),existing["encrypted_payload"])
-                        if any(prior.get(k)!=payload.get(k) for k in ("connection_id","policy","arguments","schema_sha256","description_sha256","conversation_id","operation_key")):
+                        if any(prior.get(k)!=payload.get(k) for k in ("connection_id","policy","arguments","schema_sha256","description_sha256","conversation_id","operation_key","workspace_plan_digest")):
                             raise ConnectionDenied("Workspace continuation arguments changed; inspect original action")
                     return approval_view(manager,owner,existing)
             count=await db.fetchval("""SELECT count(*) FROM dz_mcp_action_approvals WHERE owner_id=$1

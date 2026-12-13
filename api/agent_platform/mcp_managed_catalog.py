@@ -508,7 +508,7 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
             return {**failure(exc,read=True),"retryable":False,"do_not_retry":False,"executed":False}
 
     @tool
-    async def create_workspace_document(drive_account:str,editor_account:str,kind:str,creation:dict,updates:dict,quality_requirements:dict|None=None)->dict:
+    async def create_workspace_document(drive_account:str,editor_account:str,kind:str,creation:dict,updates:dict,quality_requirements:dict|None=None,authoring:dict|None=None,allow_multiple_batches:bool=False,expected_cells:list[dict]|None=None)->dict:
         """Create one native Google Doc, Sheet, or Slides deck via Drive then populate and read it back.
         Use only on a user-requested new native file. Discover both services with list_app_tools first.
         kind is docs, sheets, or slides. creation is the exact Drive create_file arguments; supply
@@ -520,10 +520,19 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
         Check calculation errors, requested features, and nonempty content after readback.
         Use native heading styles, tables, charts and diagrams when requested; inspect rendered
         output separately and validate financial/business formulas against independent expectations.
+        Optional authoring compiles a native structured spec instead of raw updates (pass updates={}):
+        docs {title,subtitle,sections:[{heading,paragraphs,level}]}; slides {slides:[{title,subtitle,cards:[{heading,body}]}]};
+        sheets {sheets:[{name,rows,formats,charts}]} with formula cells {"formula":"=..."},
+        zero-based column formats and chart category/values columns. Raw updates remain supported.
+        Set allow_multiple_batches for ordered non-atomic population of larger artifacts.
+        For sheets, independently calculate expected_cells [{sheet,cell,expected,formula?,tolerance?}]
+        and use these assertions to catch valid-looking but incorrect formulas.
         Preserve existing file IDs on partial failure; never replay uncertain writes.
         """
         from .workspace_results import result_object,failure
         from .workspace_quality import inspect, requirements, read_arguments
+        from .workspace_authoring import compile_authoring, partition, plan_digest
+        from .workspace_cell_checks import validate_checks, compare_checks
         from .google_workspace_mcp import endpoint
         editors={"docs":("update_doc","read_doc","documentId","document"),
                  "sheets":("update_spreadsheet","get_spreadsheet","spreadsheetId","spreadsheet"),
@@ -533,6 +542,11 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
         write,read,id_key,mime=editors[kind]
         expected="application/vnd.google-apps."+mime
         try:
+            if authoring is not None:
+                if updates:raise ValueError("Choose authoring or raw updates")
+                updates=compile_authoring(kind,authoring)
+            checks=validate_checks(expected_cells)
+            if checks and kind!="sheets":raise ValueError("Cell checks require a spreadsheet")
             if (type(creation) is not dict or type(updates) is not dict or id_key in updates
                 or not isinstance(creation.get("title"),str) or not creation["title"].strip()
                 or creation.get("disableConversionToGoogleType") is True
@@ -540,17 +554,18 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
                 raise ValueError("Invalid creation plan")
             minima=requirements(kind,quality_requirements,updates)
             # Match the actual action admission bound before creating an empty file.
-            if (len(mcp_actions.canonical(creation))>16000 or
-                len(mcp_actions.canonical({**updates,id_key:"x"*200}))>16000):
+            if len(mcp_actions.canonical(creation))>16000:
                 return {"status":"failed","stage":"preflight","error_code":"workspace_plan_exceeds_action_bound",
                         "message":"Use a bounded creation plan; no file was created.","do_not_retry":False}
+            batches=partition(updates,id_key,allow_multiple=allow_multiple_batches)
+            fingerprint=plan_digest(kind,drive_account,editor_account,creation,batches,minima,checks)
             if not dynamic_pair(drive_account,"create_file") or not dynamic_pair(editor_account,write):
                 return {"status":"failed","error_code":"workspace_catalog_missing","message":"Discover the live Drive and editor actions before creating a file."}
             await catalog._authorize()
             # Preflight BOTH actual account grants and editor schema before any write.
             for account,name,service,args in (
                 (drive_account,"create_file","drive",creation),
-                (editor_account,write,kind,{**updates,id_key:"pending_document_id"})):
+                (editor_account,write,kind,{**batches[0],id_key:"pending_document_id"})):
                 record,policy,grant,remote=await mcp_actions.resolve(catalog.manager,catalog.owner,account,name,
                     dynamic=True,automatic_chat=account in catalog._automatic_accounts)
                 if grant.url!=endpoint(service) or not policy.get("provider_driven_form"):
@@ -560,6 +575,9 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
                         "provider_id":record["provider_id"],"connection_id":account,"mode":"enable"}
                 from .mcp_broker import validate_arguments
                 validate_arguments(remote,args)
+                if service==kind:
+                    for batch in batches[1:]:
+                        validate_arguments(remote,{**batch,id_key:"pending_document_id"})
             # Read capability must also be present before creation.
             read_info=await catalog.describe(editor_account,read)
         except Exception as exc:
@@ -571,7 +589,7 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
                     capability=name,arguments=args,conversation_id=catalog.conversation_id,
                     routine_request=catalog._routine_request,dynamic=True,
                     automatic_chat=account in catalog._automatic_accounts,
-                    origin_request_id=catalog._origin_request_id,operation_key=key)
+                    origin_request_id=catalog._origin_request_id,operation_key=key,workspace_plan_digest=fingerprint)
                 if draft.get("state")=="connection_authorization_required":return draft
                 return await _dispatch_foreground_draft(catalog,draft,catalog._routine_request)
         try:
@@ -585,12 +603,21 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
                     "message":"Drive returned a response but the expected native file identity was not confirmed.",
                     "do_not_retry":True,"action_id":created.get("action_id")}
         ident=file["id"]
-        try:
-            edited=await stage(editor_account,write,{**updates,id_key:ident},"workspace-populate")
-        except Exception as exc:
-            return {**failure(exc),"stage":"populate","file_id":ident}
-        if edited.get("status")!="completed" and edited.get("status")!="unknown":
-            return {**edited,"stage":"populate","file_id":ident,"create_action_id":created.get("action_id"),"view_url":file.get("viewUrl")}
+        completed_batches=0
+        for index,batch in enumerate(batches):
+            key="workspace-populate" if index==0 else "workspace-populate-"+str(index)
+            try:
+                edited=await stage(editor_account,write,{**batch,id_key:ident},key)
+            except Exception as exc:
+                return {**failure(exc),"stage":"populate","file_id":ident,"completed_batches":completed_batches,
+                        "view_url":file.get("viewUrl"),"do_not_retry":True}
+            if edited.get("status")=="completed":
+                completed_batches+=1
+                continue
+            if edited.get("status")!="unknown":
+                return {**edited,"stage":"populate","file_id":ident,"create_action_id":created.get("action_id"),
+                        "view_url":file.get("viewUrl"),"completed_batches":completed_batches}
+            break
         # A read is safe even when the population mutation is uncertain. Do not
         # infer that its exact effect occurred just from a nonempty artifact.
         try:
@@ -600,13 +627,17 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
             return {**failure(exc,read=True),"stage":"readback","file_id":ident,"do_not_retry":True}
         if checked.get("status") in ("approval_required","unknown","failed"):
             return {**checked,"stage":"readback","file_id":ident}
-        quality=inspect(kind,ident,result_object(checked.get("result")),minima,
-                        truncated=bool(checked.get("result_truncated")))
+        data=result_object(checked.get("result"))
+        quality=inspect(kind,ident,data,minima,truncated=bool(checked.get("result_truncated")))
+        assertions=compare_checks(data,checks) if quality["status"]!="incomplete" else {"status":"incomplete","checked":0,"issues":[]}
+        quality["expected_cells"]=assertions
+        if assertions["status"] in ("needs_repair","incomplete") and quality["status"]=="structural_pass":
+            quality["status"]=assertions["status"]
         status=("unknown" if edited.get("status")=="unknown" else
                 "completed" if quality["status"]=="structural_pass" else "failed")
         return {"status":status,"stage":"readback","file_id":ident,"mime_type":expected,
             "view_url":file.get("viewUrl"),"create_action_id":created.get("action_id"),
-            "update_action_id":edited.get("action_id"),"readback_observed":quality["status"]!="incomplete",
+            "update_action_id":edited.get("action_id"),"completed_batches":completed_batches,"total_batches":len(batches),"readback_observed":quality["status"]!="incomplete",
             "objective_verified":False,"quality":quality,"do_not_retry":True,
             "message":"Preserve this file; inspect and repair defects in place. Structural checks do not verify visual design or semantic correctness."}
 
