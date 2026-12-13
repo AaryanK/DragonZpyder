@@ -1,5 +1,15 @@
 # Codebase change records
 
+## 2026-12-13 — AUI00 / first adaptive-interface increment
+
+- `api/agent_platform/surfaces/web.py`: Expose versioned descriptive component contracts from existing surface discovery and distinguish presentation from runtime authority.
+- `api/tests/test_surface_registry.py`: Exercise component identity, actual host gating and separate durable capability discovery.
+- `web/frontend/src/workspace-layout.js`: Add a reversible single-panel focus projection without modifying the persisted layout or tab choices.
+- `web/frontend/src/WorkspaceDesk.jsx`: Provide conversation-scoped local focus selection and restoration, keeping chat and all application panes mounted.
+- `web/frontend/src/GenerativeUI.jsx`: Format financial margin results to at most two decimal places.
+- `web/frontend/scripts/test-workspace-runtime.mjs`: Verify focus projection and restoration without persisted layout mutation.
+- `web/frontend/tests/native-routing.spec.js`: Exercise application focus and restoration with an edited shared dataset and verify no layout write.
+
 ## 2026-12-13 — Slide layout accessibility
 
 - `web/frontend/src/NativeFileLibrary.jsx`: Give the slide layout selector an explicit accessible name independent of its option text.

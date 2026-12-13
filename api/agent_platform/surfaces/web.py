@@ -136,6 +136,29 @@ WEB_UI_GUIDE = (
 )
 
 
+def web_component_contracts(*, apps_enabled: bool) -> list[dict]:
+    """Describe implemented presentations; these declarations never grant tools."""
+    base = [
+        ("chat", "panel", "conversation", "none", ["navigate", "compose"], "authenticated_chat"),
+        ("work", "panel", "validated_response_widgets", "component_specific", ["inspect", "edit_supported_values"], "recorded_response"),
+        ("sources", "panel", "recorded_retrieval", "none", ["inspect"], "recorded_source_evidence"),
+        ("files", "panel", "conversation_artifacts", "immutable_revision", ["inspect", "edit_supported_source", "download"], "owner_scoped_artifact"),
+        ("activity", "panel", "execution_receipts", "none", ["inspect"], "recorded_execution"),
+        ("workspace_sheet", "widget", "numeric_dataset", "revision_checked_explicit_save", ["edit", "save", "reload"], "bound_conversation"),
+        ("workspace_application", "composition", "typed_datasets_and_reviewed_widgets", "revision_checked_explicit_save", ["preview", "dock", "resize", "focus", "save", "reload"], "bound_response"),
+        ("workspace_layout", "composition", "registered_panels", "revision_checked_explicit_save", ["preview", "dock", "resize", "focus", "save"], "bound_conversation_or_project"),
+    ]
+    if apps_enabled:
+        base.append(("apps", "panel", "reviewed_mcp_views", "provider_specific", ["open_reviewed_view", "inspect"], "connected_provider_and_reviewed_resource"))
+    return [{"id": identifier, "version": 1, "kind": kind, "source": source,
+             "persistence": persistence, "interactions": interactions,
+             "prerequisite": prerequisite, "availability": "conditional",
+             "input_modalities": ["keyboard", "pointer", "touch"],
+             "authority": "existing_host_and_provider_checks",
+             "durable_execution": "discover_separately"}
+            for identifier, kind, source, persistence, interactions, prerequisite in base]
+
+
 def build_web_surface_tools() -> tuple:
     # Identity and HTTP ingress can recognize a surface without loading the
     # optional agent runtime. Only the selected harness constructs its tools.
@@ -149,6 +172,8 @@ def build_web_surface_tools() -> tuple:
         from ..mcp_connection_http import app_views_enabled
         apps_enabled=app_views_enabled()
         return {"surface": "web", "schema_version": 7, "guidance": WEB_UI_GUIDE,
+                "component_contract_version": 1,
+                "component_contracts": web_component_contracts(apps_enabled=apps_enabled),
                 "workspace": {
                     "layout_types": ["workspace_layout", "workspace_layout_auto", "workspace_application", "workspace_application_auto"],
                     "min_panels": 2, "max_panels": 6 if apps_enabled else 5, "mandatory_panels": ["chat"],
@@ -161,6 +186,7 @@ def build_web_surface_tools() -> tuple:
                         *([{"id":"apps","kind":"mcp","source":"reviewed_mcp_views","requires_connected_provider":True}] if apps_enabled else []),
                     ],
                     "automatic_mode":"reversible_current_final_response_preview",
+                    "focus_mode":"user_controlled_local_single_panel_view; preserves mounted chat and datasets",
                     "persistent_save":"explicit_revision_checked_conversation_or_project_write",
                     "mcp_apps_host_enabled":apps_enabled,
                 }}

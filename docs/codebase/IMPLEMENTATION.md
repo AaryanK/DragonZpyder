@@ -1,5 +1,50 @@
 # Implementation and execution flows
 
+## Universal adaptive computing environment — AUI00 reconciliation (2026-12-13)
+
+Baseline: develop `a28350cf64bedcbe7bc52881d3a64c0a1bb76a50`, 825 tree entries, with 50 open PRs returned on the first review page. This is a targeted architectural audit of the modules below and branch/PR metadata, not an exhaustive line-by-line audit or production certification. The four user screenshots demonstrate native layout and sample dataset rendering, separate task-state controls, and real PR data represented as text; they do not prove persistence, reactive edits, authorization, accessibility, or durable execution.
+
+### Reuse boundaries and dependency map
+
+| Stage | Existing evidence at baseline | Gap / next acceptance |
+| --- | --- | --- |
+| AUI00 | `docs/codebase/IMPLEMENTATION.md`, `FILE_INDEX.md`, actual tree and PR inventory | Complete component-by-component audit and CI/live evidence matrix; reconcile overlapping branches before integration. |
+| AUI01 | `api/agent_platform/capability_hub.py` binds run-scoped tools and durable providers; `surfaces/registry.py` binds exact product/client/modality; `surfaces/web.py` and `workspace-layout.js` declare presentation | Extend existing surface discovery with typed versioned component descriptors, then contract parity and explicit capability references; no second tool registry. |
+| AUI02 | `product_appearance.py` owner-revision preferences; `AppearanceSettings.jsx`, `ui-preferences.js` | Add device-specific, task and accessibility preferences only after scope precedence and privacy decisions; test account isolation. |
+| AUI03 | `GenerativeUI.jsx` bounded v7 application/layout, `WorkspaceDesk.jsx` exact response binding and preview | General component graph and app-first view; independent application lifecycle and semantic objects beyond scalar arrays. |
+| AUI04 | `workspace-state.js` typed bounded datasets, revision-checked explicit saves and refresh; `first_party_chat.py` storage | Stable object identity independent of response position, transactions, undo/redo, multi-device/collaboration; live concurrency fixture execution. |
+| AUI05 | `surfaces/web.py` schema examples and `product_appearance.py` guarded account updates | Natural-language changes to existing application composition, not only new proposals; validate/repair presentation before response finalization. |
+| AUI06 | `WorkspaceDesk.jsx`, `workspace-layout.js` docking, resizing, tabs, keyboard alternatives | Less intrusive controls, local focus mode, drag dividers, accessible direct manipulation; preserve mounted state and saved layout. |
+| AUI07 | `useWorkspaceDesk` fresh final response automatic preview with manual/saved precedence | Contextual switching and explicit restoration policies, active-edit guards and event-driven proposals. |
+| AUI08 | Existing appearance font scale and density, `design-tokens.css` breakpoints and focus styles | WCAG 2.2 AA target, keyboard/screen-reader actual tests, RTL/localization, chart and scene alternatives, low bandwidth. |
+| AUI09 | `first_party_voice.py`, `modular_voice.py`, browser voice clients and separate surface modality binding | Shared deterministic interaction action schema; touch/stylus/voice parity, camera permission and local gesture evaluation. |
+| AUI10 | `computer.py`, `computer_capabilities.py`, `computer_run.py`, isolated runner; PR #393 extends CPU workloads | Qualify #393 and dynamic install/provisioning, signed allocations, cancellation, licensing and resource contracts; no duplicate computer infrastructure. |
+| AUI11 | Artifact store, `NativeFileLibrary.jsx`, existing media preview | No general CAD/3D geometry or gesture engine established by audit. Start with one supported visualization format and source-preserving geometry path; separate mesh vs authoritative geometry. |
+| AUI12 | `mcp_connection_http.py`, `McpAppHost.jsx`, `mcp_actions.py`, `workspace-layout.js` recorded scalar exchange | Structured provider object schemas, compatible live views, confirmed actions and host gating; no arbitrary provider UI claims. |
+| AUI13 | `native_workflows.py`, `workflow_chains.py`, `workflow_providers.py`, `event_registry.py`, Hatchet cron and library events | Live authorize/execute/reconcile saved datasets; workspace switching events and active-edit policy; reuse existing event registry, not new scheduler. |
+| AUI14 | Owner-scoped saved conversation/project layout in `first_party_chat.py` | Portable config without credentials/response-bound references; import validation/version migrations and sharing permission decisions. |
+| AUI15 | Surface factory and capability hub extension points | Reviewed component SDK contract, package lifecycle and sandbox; no arbitrary JS execution. |
+| AUI16 | Explicit account appearance and optional automatic task previews | User-controlled preference feedback, adaptation explanations and undo; avoid inferred demographic attributes. |
+| AUI17 | Existing execution receipts, `run_telemetry.py`, browser and PostgreSQL suites | Full scenario E2E, accessibility/security/performance and recovery qualification; staging service inventory and rollout gates. |
+
+Dependency order: AUI00 → AUI01 → (AUI02, AUI03, AUI04). AUI03+04 → AUI05/06/07; AUI02+03+06 → AUI08; AUI01+04+08 → AUI09; AUI01+existing runner qualification → AUI10; AUI03+04+09+10 → AUI11; AUI01+03+04+existing MCP → AUI12; AUI04+07+12+existing Hatchet → AUI13; AUI02+03+04 → AUI14; AUI01+12+14 → AUI15; AUI02+07+08+14 → AUI16. AUI17 runs throughout, and gates each release.
+
+Overlap: #373 (layout registry; earlier stacked work), #374 (MCP resource boundary), #393 (CPU workstation, not qualified), #395 (Google stateless transport and diagnostics), #394 (cross-turn action resolution), #324/#320 (harness consolidation/root registry), #289 (signed external event ingress). Historical feat/adaptive-interface-foundation is 9 ahead / 1915 behind develop at audit; contains a separate AdaptiveInterface implementation. Do not merge or revive that implementation wholesale. Inspect its incremental ideas and port only missing validated behavior. No competing PR is modified here.
+
+### Decisions to establish before consequential changes
+
+- Scope precedence and synchronization: account, device, project, conversation, task; local presentation vs persisted state and shared/collaborative edits.
+- Extension model: reviewed built-in manifests first; third-party executable packages need signing/review/isolation decisions before implementation.
+- App-first persistent configuration: allow temporary focus without changing existing chat-required schema; decide permanent chat-optional layout migration and universal recovery affordance before persistence changes.
+- State ownership: existing response-bound datasets remain compatible; design stable object IDs and schema/version migration before replacing keys. Provider state stays authoritative at the provider.
+- Multimodal/spatial runtime: CPU default and opt-in camera; agree first supported CAD format and geometry kernel/provisioning acceptance. Do not install the entire candidate catalog.
+- Automatic adaptation: no surprise switches during editing; establish explicit triggers and user override. No changes to authorization, permissions or production deployment policy.
+
+First increment: extend existing surface discovery with descriptive component contracts and a local focus projection for registered panes. This does not introduce a new state manager or registry, make chat optional in saved schemas, authorize new tools, or implement the entire universal component SDK. Focus preserves layout/tab selection and mounted state and does not issue a model call. Native margin display uses at most two decimals. Pure and browser fixtures cover projection and restoration; API, browser and live qualification remain mandatory.
+
+Representative acceptance: software-development workspace (repository + code/terminal once actual supported), financial/scientific analysis (edit → compute → chart → save/reload), education (editable simulation with meaningful local controls), CAD (source-preserving inspect/manipulate/export), accessibility-first (keyboard and assistive technology). Cross-cutting: real authorized MCP reads/actions, workflow updates while browser closed, conflict isolation, restoration, no false claims and performance measurement. Do not classify a mock screenshot as a live acceptance result.
+
+
 ## Standalone Node inference API retirement (2026-12-09, review branch)
 
 The Python FastAPI entrypoint and authenticated compatibility aliases remain authoritative. The unused standalone Node API, its package manifest, test suite and CI job are removed; the former Operly JSON-completion success contract and stream rejection are exercised in the retained FastAPI gateway suite with a mocked provider and ledger. Existing web Node tooling, proxy compatibility, public routes, authorization and metering remain unchanged. Railway API and Web use Uvicorn; the agent worker uses the Python module entrypoint. No production cutover, paid provider calls or database changes; CI, downstream-client parity and rollback review remain required before merge.

@@ -1,7 +1,7 @@
 import {evaluateWorkbook} from "../src/workbook-calc.js";
 import test from "node:test";
 import assert from "node:assert/strict";
-import {normalizeProposalLayout,buildDatasetArguments,deriveNumericDataset,projectRecordedDataset,validDeskLayout,deskGrid,dockDesk,editDesk,DEFAULT_DESK} from "../src/workspace-layout.js";
+import {focusDeskGrid,normalizeProposalLayout,buildDatasetArguments,deriveNumericDataset,projectRecordedDataset,validDeskLayout,deskGrid,dockDesk,editDesk,DEFAULT_DESK} from "../src/workspace-layout.js";
 test("recursive layouts, tabs, docking and legacy compatibility",()=>{
  const tree={panels:DEFAULT_DESK.panels,tree:{type:"split",axis:"horizontal",children:[{type:"split",axis:"vertical",children:[{type:"panel",id:"work"},{type:"panel",id:"sources"}]},{type:"panel",id:"chat"}]}};
  assert.ok(validDeskLayout(DEFAULT_DESK));assert.ok(validDeskLayout(tree));
@@ -89,4 +89,18 @@ test("tree-only proposals normalize safely and profit margin reacts to edited va
  assert.deepEqual(deriveNumericDataset(a,b,["100","150"],["60","90"],"profit_margin"),[{label:"Jan",value:40},{label:"Feb",value:40}]);
  assert.equal(deriveNumericDataset(a,b,["120","150"],["60","90"],"profit_margin")[0].value,50);
  assert.equal(deriveNumericDataset(a,b,["0","150"],["60","90"],"profit_margin"),null);
+});
+
+
+test("focus mode projects a single pane without changing the saved layout or tab choices",()=>{
+ const layout={panels:[{id:"chat",size:2},{id:"files",size:3},{id:"activity",size:1}],tree:{type:"split",axis:"horizontal",children:[{type:"panel",id:"chat"},{type:"tabs",children:[{type:"panel",id:"files"},{type:"panel",id:"activity"}]}]}};
+ const before=JSON.stringify(layout),choices={"0.1":"activity"};
+ const baseline=deskGrid(layout,choices);
+ const focus=focusDeskGrid(layout,choices,"files");
+ assert.deepEqual([...focus.visible],["files"]);
+ assert.equal(focus.cells.files.gridColumn,"1 / span 1");
+ assert.equal(focus.tabGroups.length,0);
+ assert.deepEqual([...focusDeskGrid(layout,choices,null).visible],[...baseline.visible]);
+ assert.deepEqual([...focusDeskGrid(layout,choices,"unknown").visible],[...baseline.visible]);
+ assert.equal(JSON.stringify(layout),before);
 });

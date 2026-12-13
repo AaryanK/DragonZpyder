@@ -425,7 +425,7 @@ function DerivedDatasetView({application,component,origin,index}){
  const b=useSharedWorksheet({version:7,type:"workspace_sheet",title:right.title,items:right.items},origin,index+"."+application.datasets.indexOf(right));
  const items=deriveNumericDataset(left,right,a.values,b.values,component.operation);
  if(!items)return <p role="status">Matching valid numeric values are required in both datasets.</p>;
- return <div><p>{left.title} · {component.operation} · {right.title}</p><dl className="dz-bound-records">{items.map(item=><React.Fragment key={item.label}><dt>{item.label}</dt><dd>{format(item.value)}{component.operation==="profit_margin"?"%":""}</dd></React.Fragment>)}</dl><Line items={items}/></div>;
+ return <div><p>{left.title} · {component.operation} · {right.title}</p><dl className="dz-bound-records">{items.map(item=><React.Fragment key={item.label}><dt>{item.label}</dt><dd>{component.operation==="profit_margin"?new Intl.NumberFormat(undefined,{maximumFractionDigits:2,minimumFractionDigits:0}).format(item.value)+"%":format(item.value)}</dd></React.Fragment>)}</dl><Line items={items}/></div>;
 }
 export function ApplicationPane({application,component,origin,index,evidence}){
  const dataset=application.datasets.find(d=>d.id===component.dataset);

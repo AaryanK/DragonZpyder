@@ -140,6 +140,14 @@ export function deskGrid(layout,tabChoices={}){
  }
  return {columns:tracks(xs),rows:"auto "+tracks(ys),cells,visible,tabGroups};
 }
+// A view-only projection: keep the authoritative layout and tab choices intact.
+export function focusDeskGrid(layout,tabChoices,focusId){
+ const grid=deskGrid(layout,tabChoices);
+ if(!focusId||!layout.panels.some(p=>p.id===focusId))return grid;
+ return {...grid,columns:"minmax(0,1fr)",rows:"auto minmax(0,1fr)",
+   cells:{...grid.cells,[focusId]:{gridColumn:"1 / span 1",gridRow:"2 / span 1"}},
+   visible:new Set([focusId]),tabGroups:[]};
+}
 export async function verifyRecordedLinks(list,sourceHashes){
  if(!sourceHashes||typeof sourceHashes!=="object"||!globalThis.crypto?.subtle)return [];
  const links=await Promise.all(list.slice(0,20).map(async link=>{

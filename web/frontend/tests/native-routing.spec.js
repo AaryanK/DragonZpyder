@@ -3037,6 +3037,12 @@ test("independent application panes share dataset and restore exact response lay
  await work.getByRole("spinbutton",{name:"January value"}).fill("30");
  await expect(total.getByLabel("Live values total")).toHaveText("63");
  await expect(chart.locator("polyline")).not.toHaveAttribute("points",before);
+ await page.getByRole("combobox",{name:"Focus workspace panel"}).selectOption("c_grid");
+ await expect(work.getByRole("spinbutton",{name:"January value"})).toHaveValue("30");
+ await expect(total).not.toBeVisible();
+ await page.getByRole("button",{name:"Restore all panels",exact:true}).click();
+ await expect(total.getByLabel("Live values total")).toHaveText("63");
+ expect(chatWrites).toBe(0);
  await work.getByRole("button",{name:"Save values"}).click();
  await expect(work.getByText(/Saved to this conversation/)).toBeVisible();
  await page.getByRole("button",{name:"Keep for this chat",exact:true}).click();
