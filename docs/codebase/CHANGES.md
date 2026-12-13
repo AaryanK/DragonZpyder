@@ -1,5 +1,15 @@
 # Codebase change records
 
+## 2026-12-13 — Cross-dataset and durable application integration
+
+- `web/frontend/src/workspace-layout.js`, `web/frontend/src/GenerativeUI.jsx`, `api/agent_platform/surfaces/web.py`: Add exact recorded structured MCP result projection into shared typed datasets (explicit user import), and reactive numeric comparisons across two matching datasets. Neither feature introduces executable generated code or external write authority.
+- `api/agent_platform/first_party_chat.py`: Persist saved dataset kinds, discover exact existing conversation dataset identities, and bind bounded revision-checked writes to confirmed finite workflows. Older rows without a recorded kind require an explicit editor save before durable mutation.
+- `api/agent_platform/native_workflows.py`, `api/agent_platform/workflow_chains.py`, `api/agent_platform/workflow_providers.py`: Rebind saved-dataset operations in the trusted phase, require exact target and literal values, require revision references to the same target, and reject recurring/event use until separately qualified. Require finite-plan confirmation for writes; recheck owner and live session authority. No arbitrary provider mutation or blind replay.
+- `api/agent_platform/execution_contract.py`: Require positive structural readback evidence for verified checks; missing evidence remains unconfirmed.
+- `web/frontend/scripts/test-workspace-runtime.mjs`, `api/tests/test_workflow_reference_contract.py`, `api/tests/test_harness_v2.py`: Add projection, comparison, chain scope, stale revision, and positive-evidence fixtures.
+- Verification: four pure JavaScript test cases executed against fetched source in an isolated JS runtime; all passed. Exact-head GitHub Actions, integrated API and browser tests, PostgreSQL/Hatchet staging qualification, authenticated acceptance and visual/performance review are outstanding. No merge or deployment.
+
+
 ## 2026-12-13 — Reactive workspace runtime follow-up
 
 - `api/agent_platform/harness.py`, `api/tests/test_harness_v2.py`: Correct discovery middleware constructor and initialize graph-local locks/timing; exercise coalescing, failures, telemetry and graph isolation.
