@@ -1,7 +1,7 @@
 import {ApiError,getCookie,errorDetail,requestJson,workspaceState as state,patchWorkspace,setWorkspaceDraft,clearWorkspaceConsent,readMcpSelection,clearMcpSelection} from "./runtime.jsx";
 import {clearRememberedWidgets} from "./WidgetState.jsx";
 import {readPersonalDraft,savePersonalDraft,clearPersonalDrafts} from "./draft-storage.js";
-import { createExecutionProgress, restoreExecutionProgress, clearTranscript, setTranscriptVisibility, setTranscriptFiles, setTranscriptNotice, addTranscriptRow, appendWorkflowResults, applyMcpActionUpdates, retainTranscript, restoreTranscript, releaseTranscript } from "./transcript-store.js";
+import { createExecutionProgress, restoreExecutionProgress, getTranscriptSnapshot, validWorkflowReview, clearTranscript, setTranscriptVisibility, setTranscriptFiles, setTranscriptNotice, addTranscriptRow, appendWorkflowResults, applyMcpActionUpdates, retainTranscript, restoreTranscript, releaseTranscript } from "./transcript-store.js";
 
 // Browser transport orchestration. React owns the workspace presentation.
 // Initialize only after the workspace has mounted, never during prerender.
@@ -373,7 +373,7 @@ async function openConversation(id, { archived = false } = {}) {
     for (const row of Array.isArray(history) ? history : []) {
       if (row.role !== "user" && row.role !== "assistant") continue;
       if(typeof row.content!=="string"||!row.content.trim())continue;
-      appendMessage(row.role === "user" ? "user" : "assistant", row.content, { restoring: true, sourceHashes:state.firstParty?row.source_hashes:undefined,widgetRequestId:state.firstParty&&validRequestId(row.widget_request_id)?row.widget_request_id:undefined,receipts:state.firstParty?row.execution_receipts:undefined,progress:state.firstParty&&row.role==="assistant"?restoreExecutionProgress(row.recorded_progress):undefined,artifacts:state.firstParty&&Array.isArray(row.artifacts)?row.artifacts:[],mcpConnectionRequest:state.firstParty?row.mcp_connection_request:undefined,recoveredResponse:state.firstParty&&row.recovered_response===true });
+      appendMessage(row.role === "user" ? "user" : "assistant", row.content, { restoring: true, sourceHashes:state.firstParty?row.source_hashes:undefined,widgetRequestId:state.firstParty&&validRequestId(row.widget_request_id)?row.widget_request_id:undefined,receipts:state.firstParty?row.execution_receipts:undefined,progress:state.firstParty&&row.role==="assistant"?restoreExecutionProgress(row.recorded_progress):undefined,artifacts:state.firstParty&&Array.isArray(row.artifacts)?row.artifacts:[],mcpConnectionRequest:state.firstParty?row.mcp_connection_request:undefined,workflowDraft:state.firstParty?row.workflow_draft:undefined,recoveredResponse:state.firstParty&&row.recovered_response===true });
     }
     if(state.firstParty&&Array.isArray(rows.artifacts)&&rows.artifacts.length){
       setTranscriptFiles(rows.artifacts);
@@ -638,12 +638,12 @@ async function streamNativeRequest(body,requestId,onEvent,session){
   return await recoverNativeRequest(requestId,onEvent,session);
 }
 
-async function submitViaClientAdapter(message,requestId,{files=[],allowComputer=false,allowMedia=false,allowDurable=false,onEvent,session,conversationId}={}){
+async function submitViaClientAdapter(message,requestId,{files=[],allowComputer=false,allowMedia=false,allowDurable=false,workflowConfirmation=false,onEvent,session,conversationId}={}){
   const body={message},capabilities=state.nativeCapabilities;
   if(state.session!==session)throw Error("Session changed before execution.");
   if(conversationId)body.conversation_id=conversationId;
   if(state.firstParty){
-    if(state.selectedMcpConnections.length)body.mcp_connection_ids=[...state.selectedMcpConnections];
+    if(!workflowConfirmation&&state.selectedMcpConnections.length)body.mcp_connection_ids=[...state.selectedMcpConnections];
     if(capabilities.request_ledger_enabled)body.request_id=requestId;
     if(body.request_id&&capabilities.agent_stream_enabled&&capabilities.automatic_tools_enabled===true)body.automatic_tools=true;
     if(files.length)body.attachment_ids=await uploadAgentFiles(files,session);
@@ -667,7 +667,7 @@ async function submitViaClientAdapter(message,requestId,{files=[],allowComputer=
   return await api("/api/personal-agent/chat",{method:"POST",body});
 }
 
-async function sendMessage(message, { companion = false, fromComposer = false } = {}) {
+async function sendMessage(message, { companion = false, fromComposer = false, workflowConfirmation = false } = {}) {
   if (state.archiveSelected) { showToast("Start a new chat to continue.", 4000); return; }
   const selectedFiles=state.firstParty&&fromComposer?[...state.agentFiles]:[];
   const automatic=state.nativeCapabilities.automatic_tools_enabled===true&&state.nativeCapabilities.request_ledger_enabled===true&&state.nativeCapabilities.agent_stream_enabled===true;
@@ -722,7 +722,7 @@ async function sendMessage(message, { companion = false, fromComposer = false } 
     const deliveryStart=performance.now();
     let firstDeltaMs=null;
     let preview="";
-    const result = await submitViaClientAdapter(clean, requestId,{files:selectedFiles,allowComputer,allowMedia,allowDurable,session:requestSession,conversationId:requestConversation,onEvent:event=>{
+    const result = await submitViaClientAdapter(clean, requestId,{files:selectedFiles,allowComputer,allowMedia,allowDurable,workflowConfirmation,session:requestSession,conversationId:requestConversation,onEvent:event=>{
       if(state.session!==requestSession)return;
       if(event.type==="request_identity"&&event.request_id===requestId){bindRunConversation(run,event.conversation_id);return;}
       progress.event(event);
@@ -747,7 +747,7 @@ async function sendMessage(message, { companion = false, fromComposer = false } 
       meta="DragonZpyder harness · "+(tools.length?"Reported tools: "+tools.join(", "):"No reported tool calls")+(result.run_id?" · Run: "+String(result.run_id).slice(0,90):"");
     }
     if(blocker)meta+=(meta?" · ":"")+"Blocked: "+blocker;
-    pending.update({content:text,pending:false,error:Boolean(blocker),widgetRequestId:result.dispatch==="dragonzpyder_first_party"&&state.nativeCapabilities.request_ledger_enabled===true&&!blocker?requestId:undefined,meta,receipts:trusted?result.execution_receipts:null,mcpConnectionRequest:result.dispatch==="dragonzpyder_first_party"?result.mcp_connection_request:undefined,sourceHashes:result.dispatch==="dragonzpyder_first_party"?result.research_evidence?.answer_source_hashes:undefined,artifacts:trusted&&Array.isArray(result.artifacts)?result.artifacts:[],approval:result.approval_id?openApprovals:null});
+    pending.update({content:text,pending:false,error:Boolean(blocker),widgetRequestId:result.dispatch==="dragonzpyder_first_party"&&state.nativeCapabilities.request_ledger_enabled===true&&!blocker?requestId:undefined,meta,receipts:trusted?result.execution_receipts:null,mcpConnectionRequest:result.dispatch==="dragonzpyder_first_party"?result.mcp_connection_request:undefined,workflowDraft:result.dispatch==="dragonzpyder_first_party"&&result.request_id===requestId?result.workflow_draft:undefined,sourceHashes:result.dispatch==="dragonzpyder_first_party"?result.research_evidence?.answer_source_hashes:undefined,artifacts:trusted&&Array.isArray(result.artifacts)?result.artifacts:[],approval:result.approval_id?openApprovals:null});
     // Best-effort receipt after applying a persisted native response to client state.
     // Never delay completion, retry execution, or acknowledge a different session.
     if(result.dispatch==="dragonzpyder_first_party"&&result.request_id===requestId&&state.session===requestSession){
@@ -1014,6 +1014,18 @@ function stageWidgetReply(message,origin){
   setWorkspaceDraft(message);autoSizeInput();messageInput.focus();
   return {ok:true,message:"Reply prepared in the composer. Review and press Send to continue."};
 }
+// This native control sends the existing exact user confirmation command.
+ // The server revalidates the frozen plan, identity, digest, expiry and scope.
+function confirmWorkflowReview(rowId,origin){
+  if(!origin||!state.firstParty||!state.session||state.session!==origin.session||state.conversationId!==origin.conversationId||state.selectionVersion!==origin.selectionVersion||state.archiveSelected||historyLoadingVersion===state.selectionVersion||state.session.nativeChatEnabled===false||window.dragonzpyderMesh?.isActive())return {ok:false,message:"The originating conversation is no longer available."};
+  if(state.sending||state.meshBusy||state.runLimitReached||state.recoveryLocked||legacyBusy)return {ok:false,message:"This chat is busy or needs request recovery."};
+  if(!state.nativeCapabilities.automatic_tools_enabled||!state.nativeCapabilities.request_ledger_enabled||!state.nativeCapabilities.agent_stream_enabled)return {ok:false,message:"Workflow confirmation is unavailable."};
+  const row=getTranscriptSnapshot().rows.filter(x=>!x.workflowResultId&&!x.mcpActionId&&!x.recoveredResponse).at(-1);
+  if(!row||row.id!==rowId||row.role!=="assistant"||row.pending||row.error||!validWorkflowReview(row.workflowDraft,row.widgetRequestId,origin.conversationId)||Date.parse(row.workflowDraft.expires_at)<=Date.now())return {ok:false,message:"This proposal is no longer current. Request a fresh review."};
+  // Do not alter an unrelated draft or inherit newly selected attachments.
+  void sendMessage("confirm workflow "+row.widgetRequestId,{workflowConfirmation:true});
+  return {ok:true};
+}
 function submitDraft(){
   if(state.archiveSelected||state.sending||state.meshBusy||state.runLimitReached)return;
   if(window.dragonzpyderMesh?.isActive())return window.dragonzpyderMesh.submit(state.draft);
@@ -1031,7 +1043,7 @@ listen(window,"online", () => {
 });
 listen(window,"offline", () => setRuntimeStatus("error", "Offline"));
 
-patchWorkspace({retryWorkflowSync:()=>void refreshConversationWorkflowResults(state.session),jumpLatest:()=>scrollToBottom(true),openConversation,renameCurrentConversation,removeAttachment,newChat:clearConversationSelection,returnToRunning,openRecoveredRequest,openApprovals,refreshApprovals,approve:approveAction,reject:rejectAction,logout,submitDraft,stageWidgetReply,prompt:usePrompt,stopRequest:()=>{if(state.sending)void inspectHarnessRequest(true);}});
+patchWorkspace({retryWorkflowSync:()=>void refreshConversationWorkflowResults(state.session),jumpLatest:()=>scrollToBottom(true),openConversation,renameCurrentConversation,removeAttachment,newChat:clearConversationSelection,returnToRunning,openRecoveredRequest,openApprovals,refreshApprovals,approve:approveAction,reject:rejectAction,logout,submitDraft,stageWidgetReply,confirmWorkflowReview,prompt:usePrompt,stopRequest:()=>{if(state.sending)void inspectHarnessRequest(true);}});
 autoSizeInput();
 void bootstrapAuth();
 

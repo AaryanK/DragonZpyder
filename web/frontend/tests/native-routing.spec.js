@@ -2142,3 +2142,37 @@ test("already authenticated login entry goes to chat, not account settings",asyn
   await expect(page).toHaveURL(/\/app$/);
   await expect(page.locator("#message-input")).toBeVisible();
 });
+
+
+test("workflow confirmation uses exact committed proposal and originating conversation without manual UUID entry",async({page})=>{
+  const cid="00000000-0000-4000-8000-000000000221",rid="00000000-0000-4000-8000-000000000222";
+  const proposal={kind:"finite",cron:null,digest:"a".repeat(64),expires_at:new Date(Date.now()+600000).toISOString(),plan:{request_id:rid,conversation_id:cid,objective:"Send a short reminder",start_after_minutes:5,start_at:null,phases:[{id:"remind",objective:"Send the reminder"}],attachment_ids:[],mcp_connection_ids:[],allow_computer:false}};
+  await page.context().addCookies([{name:"__Host-dz_csrf",value:"test",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{request_ledger_enabled:true,agent_stream_enabled:true,automatic_tools_enabled:true,durable_workflows_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{id:"workflow-review-owner",display_name:"Workflow fixture"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id:cid,title:"Reminder"}]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/v2/personal/conversations/"+cid+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",content:"Older untrusted proposal"},{role:"assistant",content:"Server proposal",widget_request_id:rid,workflow_draft:proposal}]}}));
+  let submissions=0;
+  await page.route("**/dz/v2/personal/chat/stream",r=>{
+    submissions++;
+    const body=r.request().postDataJSON();
+    expect(body.message).toBe("confirm workflow "+rid);
+    expect(body.conversation_id).toBe(cid);
+    expect(body.attachment_ids).toBeUndefined();
+    expect(body.automatic_tools).toBe(true);
+    return r.fulfill({contentType:"text/event-stream",body:"data: "+JSON.stringify({type:"done",response:{dispatch:"dragonzpyder_first_party",conversation_id:cid,request_id:body.request_id,status:"completed",message:"Workflow scheduled."}})+"\n\n"});
+  });
+  await page.goto("/app");
+  const review=page.getByRole("region",{name:"Review workflow proposal"});
+  await expect(review).toHaveCount(1);
+  await expect(review.getByText("5 minutes after confirmation")).toBeVisible();
+  await expect(review.getByText("Send a short reminder")).toBeVisible();
+  expect(submissions).toBe(0);
+  await review.getByRole("button",{name:"Confirm schedule"}).click();
+  await expect(page.getByText("Workflow scheduled.",{exact:true})).toBeVisible();
+  expect(submissions).toBe(1);
+  await expect(review.getByRole("button",{name:"Confirm schedule"})).toHaveCount(0);
+});
