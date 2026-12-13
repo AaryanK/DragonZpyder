@@ -41,7 +41,7 @@ export function makeTraceExporter(env=process.env,send=globalThis.fetch){
     const spans=queue.splice(0,MAX_BATCH);
     try{
       const response=await send(endpoint,{method:"POST",redirect:"error",
-        headers:{authorization:auth,"content-type":"application/json"},
+        headers:{authorization:auth,"content-type":"application/json","x-langfuse-ingestion-version":"4"},
         signal:AbortSignal.timeout(5000),
         body:JSON.stringify({resourceSpans:[{
           resource:{attributes:[{key:"service.name",value:{stringValue:"dragonzpyder-sandbox-runner"}}]},
