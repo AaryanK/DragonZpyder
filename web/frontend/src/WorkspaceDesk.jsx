@@ -3,6 +3,7 @@ import {marked} from "marked";
 import {requestJson,workspaceState} from "./runtime.jsx";
 import {subscribeTranscript,getTranscriptSnapshot,getInitialTranscriptSnapshot} from "./transcript-store.js";
 import {extractGenerativeUI} from "./GenerativeUI.jsx";
+import {McpWorkspaceApps} from "./McpAppHost.jsx";
 import {DEFAULT_DESK,DESK_COMPONENTS,DESK_IDS,validDeskLayout,deskSnapshot,editDesk,moveDesk,verifyRecordedLinks} from "./workspace-layout.js";
 
 const route="/dz/v2/personal/projects";
@@ -168,7 +169,7 @@ export function WorkspaceDesk({desk,enabled,children,activity,renderFiles}){
  const dragging=React.useRef(null);
  const data=React.useSyncExternalStore(subscribeTranscript,getTranscriptSnapshot,getInitialTranscriptSnapshot);
  const files=visible&&data.visible&&!data.mesh&&!data.archived?[...new Map([...data.files,...data.rows.flatMap(r=>Array.isArray(r.artifacts)?r.artifacts:[])].filter(f=>f&&typeof f.id==="string").map(f=>[f.id,f])).values()].slice(0,100):[];
- const panels={chat:React.cloneElement(children,{key:"chat"}),work:<WorkArea key="work" desk={desk} tables={tables}/>,sources:<section key="sources" className="dz-desk-pane" aria-label="Sources"><h2>Sources</h2>{sources===undefined?<p role="status">Checking recorded sources…</p>:sources===null?<p role="alert">Recorded sources unavailable.</p>:sources.length===0?<p>No recorded sources in this conversation.</p>:<ul>{sources.map(s=><li key={s.url}><a href={s.url} target="_blank" rel="noopener noreferrer nofollow">{s.title}</a><small>{s.host} · {s.evidence==="direct_read"?"Page read":"Search result"}</small></li>)}</ul>}</section>,files:<section className="dz-desk-pane" aria-label="Files"><h2>Files</h2>{files.length?renderFiles(files):<p>No recorded conversation files yet.</p>}</section>,activity:<section className="dz-desk-pane" aria-label="Activity"><h2>Activity</h2>{activity}</section>};
+ const panels={chat:React.cloneElement(children,{key:"chat"}),work:<WorkArea key="work" desk={desk} tables={tables}/>,sources:<section key="sources" className="dz-desk-pane" aria-label="Sources"><h2>Sources</h2>{sources===undefined?<p role="status">Checking recorded sources…</p>:sources===null?<p role="alert">Recorded sources unavailable.</p>:sources.length===0?<p>No recorded sources in this conversation.</p>:<ul>{sources.map(s=><li key={s.url}><a href={s.url} target="_blank" rel="noopener noreferrer nofollow">{s.title}</a><small>{s.host} · {s.evidence==="direct_read"?"Page read":"Search result"}</small></li>)}</ul>}</section>,files:<section className="dz-desk-pane" aria-label="Files"><h2>Files</h2>{files.length?renderFiles(files):<p>No recorded conversation files yet.</p>}</section>,activity:<section className="dz-desk-pane" aria-label="Activity"><h2>Activity</h2>{activity}</section>,apps:<McpWorkspaceApps session={desk.session} scope={desk.cid} visible={visible&&layout.panels.some(p=>p.id==="apps")}/>};
  const ordered=[...layout.panels.map(p=>p.id),...DESK_IDS.filter(id=>!layout.panels.some(p=>p.id===id))];
  return <div className={"dz-desk"+(visible?" dz-desk-active":"")} style={visible?{"--desk-columns":layout.panels.map(p=>"minmax(0,"+p.size+"fr)").join(" ")}:undefined}>
  {visible&&<section className="dz-desk-controls" aria-label="Workspace layout controls">
