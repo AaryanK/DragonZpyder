@@ -2236,3 +2236,29 @@ test("unconfirmed workflow stop prevents another mutation until a fresh read",as
  await expect(list.getByRole("button",{name:"Stop workflow",exact:true})).toBeEnabled();
  expect(stops).toBe(1);
 });
+
+
+test("provider branding and compact picker remain usable in a short viewport",async({page})=>{
+ await page.setViewportSize({width:1000,height:650});
+ await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+ await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+ await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{id:"owner-apps",display_name:"Apps fixture"}}));
+ await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
+ await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+ await page.route("**/dz/internal/mcp/providers",r=>r.fulfill({json:{providers:[{provider_id:"github",description:"Use authorized GitHub repositories and issues. ".repeat(5),requested_scopes:[]}]}}));
+ await page.route("**/dz/internal/mcp/connections",r=>r.fulfill({json:{connections:[]}}));
+ await page.goto("/app");
+ await page.getByRole("button",{name:"Open attachment and input menu"}).click();
+ const menu=page.getByRole("group",{name:"Input options"});
+ const github=menu.getByRole("button",{name:/GitHub/});
+ await expect(github.locator('[data-provider-brand="github"]')).toBeVisible();
+ const search=menu.getByRole("searchbox",{name:"Search apps and tools"});
+ await expect(search).toBeVisible();
+ expect(await menu.evaluate(el=>Array.from(el.children).filter(x=>x.getClientRects().length>0).every((x,i,a)=>i===0||x.getBoundingClientRect().top>=a[i-1].getBoundingClientRect().bottom-1))).toBe(true);
+ await page.keyboard.press("Escape");
+ await page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Apps",exact:true}).click();
+ const apps=page.getByRole("region",{name:"DragonZpyder MCP connections"});
+ await expect(apps.locator('[data-provider-brand="github"]')).toBeVisible();
+ await expect(apps.getByText("GitHub",{exact:true})).toBeVisible();
+ await expect(apps.getByRole("button",{name:"Connect",exact:true})).toBeEnabled();
+});
