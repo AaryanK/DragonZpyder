@@ -1,7 +1,18 @@
 # Native Workspace authoring qualification
 
-Production regression (2026-12-13): the generated spreadsheet had 211 formulas, 46 error cells, zero charts and incorrect relative references; the document lacked native headings and tables; the presentation contained a blank slide. These findings are artifact readback evidence, not root-cause traces.
+Production regression (2026-12-13): spreadsheet with 211 formulas, 46 error cells, no charts and incorrect relative references; document without native headings/tables; presentation with blank slide. This is artifact readback evidence, not root-cause traces.
 
-This change adds bounded readback checks to the existing composite creation tool, preflights the existing action size limit before creating a file, preserves resource IDs, and attempts a safe read when population is uncertain. It does not authorize replay or claim semantic correctness.
+## Current implementation
 
-Remaining gates before production: authenticated Google Docs/Sheets/Slides acceptance, bounded/paginated readbacks for large files and provider schema variants, multi-batch resumable authoring, independent calculation oracles (including scenario perturbation and expected values), native diagrams and visual rendering/repair, exact mutation reconciliation and delivery, existing-file editing coverage, and CI. The separate objective recovery PR must be reconciled before merge. No permission or scope expansion.
+- Native structured authoring: Docs title/subtitle/heading/body; Sheets grids, formulas, inputs, charts and conditional formatting; Slides native styled text and card shapes. Existing exact raw provider requests remain supported.
+- Bound ordered batches, preflight size/schema checks, stable original-request ledger stages and whole-plan digest. Stop on unresolved writes; retain resource ID and completed-batch count. Provider batches are independently atomic, not a transaction across the entire plan.
+- Resource identity checks, formula error detection, missing formula/grid evidence, exact planned cell/formula/text comparison, optional independent numeric assertions, feature counts, blank-slide and off-canvas geometry checks.
+- Schema-aware bounded sheet-range verification, with incomplete results never represented as complete; separate read-only verification for existing native files.
+
+## Release gates
+
+1. All changed code and integration tests green; validate package/runtime imports and PostgreSQL replay fences.
+2. Real authorized Drive/editor tests: native creation, existing file edits, provider approvals, uncertain mutations, multiple batches, continuation, resource/account mismatches, large readbacks, and correct file delivery.
+3. Full authoring capabilities: native Docs tables and diagrams, page layout and pagination; presentation visual variety, actual rendering and bounded repair; richer Sheets formula-generation and independent scenario perturbation/calculation oracles.
+4. Verify actual rendered pixels from provider export or equivalent authoritative render using approved compute/vision; structural and geometry checks are not visual approval.
+5. Exact external-effect reconciliation on timeout after commit, including lost create identity, provider-specific proof and recovery. Integrate #404 and transport/media work before merge. No automatic uncertain mutation replay, permission expansion or deployment.

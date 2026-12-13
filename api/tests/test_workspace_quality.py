@@ -112,3 +112,24 @@ def test_bounded_workbook_readback_merge():
     assert authoring_ranges({"sheets":[{"name":"A'B","rows":[[1,2],[3,4]]}]})==["'A''B'!A1:B2"]
     with pytest.raises(ValueError):
         merge_sheet_readbacks("book",inventory,[{"spreadsheetId":"wrong"}])
+
+
+def test_exact_planned_formula_and_input_readback():
+    from agent_platform.workspace_quality import compare_authoring
+    spec={"sheets":[{"name":"Plan","rows":[["MRR"],[{"formula":"=A1*2"}]]}]}
+    data={"sheets":[{"properties":{"title":"Plan"},"data":[{"rowData":[
+        {"values":[{"userEnteredValue":{"stringValue":"MRR"}}]},
+        {"values":[{"userEnteredValue":{"formulaValue":"=A1*3"}}]}]}]}]}
+    assert compare_authoring("sheets",data,spec)["status"]=="needs_repair"
+    data["sheets"][0]["data"][0]["rowData"][1]["values"][0]["userEnteredValue"]["formulaValue"]="=A1*2"
+    assert compare_authoring("sheets",data,spec)["status"]=="pass"
+
+
+def test_off_canvas_affine_geometry():
+    from agent_platform.workspace_quality import off_canvas
+    def pt(n):return {"magnitude":n,"unit":"PT"}
+    page={"width":pt(720),"height":pt(405)}
+    element={"size":{"width":pt(200),"height":pt(80)},"transform":{"unit":"PT","translateX":600,"translateY":10}}
+    assert off_canvas(element,page)
+    element["transform"]["translateX"]=500
+    assert not off_canvas(element,page)

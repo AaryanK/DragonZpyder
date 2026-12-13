@@ -530,7 +530,7 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
         Preserve existing file IDs on partial failure; never replay uncertain writes.
         """
         from .workspace_results import result_object,failure
-        from .workspace_quality import inspect, requirements, read_arguments, authoring_ranges, merge_sheet_readbacks
+        from .workspace_quality import inspect, requirements, read_arguments, authoring_ranges, merge_sheet_readbacks, compare_authoring
         from .workspace_authoring import compile_authoring, partition, plan_digest
         from .workspace_cell_checks import validate_checks, compare_checks
         from .google_workspace_mcp import endpoint
@@ -553,6 +553,15 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
                 or not isinstance(updates.get("requests"),list) or not updates["requests"]):
                 raise ValueError("Invalid creation plan")
             minima=requirements(kind,quality_requirements,updates)
+            if authoring is not None and kind=="sheets":
+                minima["sheets"]=max(minima.get("sheets",0),len(authoring["sheets"]))
+                minima["charts"]=max(minima.get("charts",0),sum(len(s.get("charts",[])) for s in authoring["sheets"]))
+                minima["conditional_formats"]=max(minima.get("conditional_formats",0),sum(len(s.get("conditional_formats",[])) for s in authoring["sheets"]))
+                minima["formulas"]=max(minima.get("formulas",0),sum(isinstance(c,dict) for s in authoring["sheets"] for row in s["rows"] for c in row))
+            if authoring is not None and kind=="slides":
+                minima["slides"]=max(minima.get("slides",0),len(authoring["slides"]))
+            if authoring is not None and kind=="docs":
+                minima["headings"]=max(minima.get("headings",0),len(authoring["sections"]))
             if creation.get("contentMimeType")!=expected:
                 raise ValueError("Workspace creation MIME type mismatch")
             # Match the actual action admission bound before creating an empty file.
@@ -657,6 +666,11 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
         quality=inspect(kind,ident,data,minima,truncated=truncated)
         assertions=compare_checks(data,checks) if quality["status"]!="incomplete" else {"status":"incomplete","checked":0,"issues":[]}
         quality["expected_cells"]=assertions
+        if authoring is not None:
+            comparison=compare_authoring(kind,data,authoring) if quality["status"]!="incomplete" else {"status":"incomplete","checked":0,"issues":[]}
+            quality["planned_content"]=comparison
+            if comparison["status"] in ("needs_repair","incomplete") and quality["status"]=="structural_pass":
+                quality["status"]=comparison["status"]
         if assertions["status"] in ("needs_repair","incomplete") and quality["status"]=="structural_pass":
             quality["status"]=assertions["status"]
         status=("unknown" if edited.get("status")=="unknown" else

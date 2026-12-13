@@ -17,7 +17,7 @@ LIMITS = {
 MASKS = {
     "docs": "documentId,body(content(paragraph(elements(textRun(content),inlineObjectElement),paragraphStyle(namedStyleType)),table,tableOfContents)),inlineObjects,tabs",
     "sheets": "spreadsheetId,sheets(properties(sheetId,title),charts(chartId),conditionalFormats,data(startRow,startColumn,rowData(values(userEnteredValue,effectiveValue))))",
-    "slides": "presentationId,slides(objectId,pageElements(objectId,shape(shapeType,text(textElements(textRun(content))),shapeProperties),image,table,line,elementGroup,video,sheetsChart))",
+    "slides": "presentationId,pageSize,slides(objectId,pageElements(objectId,size,transform,shape(shapeType,text(textElements(textRun(content))),shapeProperties),image,table,line,elementGroup,video,sheetsChart))",
 }
 
 
@@ -146,7 +146,7 @@ def inspect(kind, ident, data, minima, *, truncated=False):
             issue("empty_workbook")
     else:
         slides = objects(data.get("slides"))
-        counts.update(slides=len(slides), visual_slides=0, blank_slides=0, native_shapes=0)
+        counts.update(slides=len(slides), visual_slides=0, blank_slides=0, native_shapes=0, off_canvas_elements=0)
         if not slides:
             issue("empty_presentation")
         def elements(rows, depth=0):
@@ -170,6 +170,10 @@ def inspect(kind, ident, data, minima, *, truncated=False):
             return content, visual
         for index, slide in enumerate(slides):
             content, visual = elements(slide.get("pageElements"))
+            for item in objects(slide.get("pageElements")):
+                if off_canvas(item,data.get("pageSize")):
+                    counts["off_canvas_elements"]+=1
+                    issue("element_outside_page",slide=index+1)
             counts["visual_slides"] += visual
             if not content:
                 counts["blank_slides"] += 1
@@ -224,3 +228,93 @@ def authoring_ranges(spec):
             result.append(name+"A"+str(i+1)+":"+end+str(min(len(rows),i+step)))
     if len(result)>120:raise ValueError("Workbook requires excessive verification reads")
     return result
+
+
+def off_canvas(item,page):
+    """Check affine geometry for top-level elements; not a pixel-render check."""
+    import math
+    def points(d):
+        if not isinstance(d,dict):return None
+        value=d.get("magnitude")
+        if type(value) not in (int,float) or not math.isfinite(value):return None
+        return value if d.get("unit")=="PT" else value/12700 if d.get("unit")=="EMU" else None
+    if not isinstance(page,dict):return False
+    width,height=points(page.get("width")),points(page.get("height"))
+    size=item.get("size",{})
+    w,h=points(size.get("width")),points(size.get("height"))
+    t=item.get("transform",{})
+    if None in (width,height,w,h) or not isinstance(t,dict):return False
+    unit=t.get("unit")
+    if unit not in ("PT","EMU"):return False
+    scale=1 if unit=="PT" else 1/12700
+    x,y=t.get("translateX",0),t.get("translateY",0)
+    sx,sy=t.get("scaleX",1),t.get("scaleY",1)
+    kx,ky=t.get("shearX",0),t.get("shearY",0)
+    if any(type(v) not in (int,float) or not math.isfinite(v) for v in (x,y,sx,sy,kx,ky)):return False
+    corners=[(scale*x+sx*a+kx*b,scale*y+ky*a+sy*b) for a,b in ((0,0),(w,0),(0,h),(w,h))]
+    return any(a<-2 or b<-2 or a>width+2 or b>height+2 for a,b in corners)
+
+
+def compare_authoring(kind,data,spec):
+    """Compare structured content to the exact plan, independent of receipt state."""
+    import math
+    if not isinstance(data,dict):return {"status":"incomplete","checked":0,"issues":[]}
+    issues=[]; checked=0
+    def fail(code,**detail):
+        if len(issues)<50:issues.append({"code":code,**detail})
+    if kind=="sheets":
+        actual={}
+        for sheet in objects(data.get("sheets")):
+            name=sheet.get("properties",{}).get("title")
+            for grid in objects(sheet.get("data")):
+                for i,row in enumerate(objects(grid.get("rowData"))):
+                    for j,c in enumerate(objects(row.get("values"))):
+                        actual[(name,grid.get("startRow",0)+i,grid.get("startColumn",0)+j)]=c.get("userEnteredValue",{})
+        for sheet in spec["sheets"]:
+            for i,row in enumerate(sheet["rows"]):
+                for j,value in enumerate(row):
+                    if value is None:continue
+                    checked+=1
+                    got=actual.get((sheet["name"],i,j),{})
+                    if isinstance(value,dict):ok=got.get("formulaValue")==value["formula"]
+                    elif type(value) is bool:ok=got.get("boolValue") is value
+                    elif type(value) in (int,float):
+                        n=got.get("numberValue")
+                        ok=type(n) in (int,float) and math.isclose(n,value,rel_tol=1e-12,abs_tol=1e-12)
+                    else:ok=got.get("stringValue")==value
+                    if not ok:fail("planned_cell_mismatch",sheet=sheet["name"],row=i+1,column=j+1)
+    elif kind=="slides":
+        actual={s.get("objectId"):s for s in objects(data.get("slides"))}
+        for i,slide in enumerate(spec["slides"]):
+            page=f"dz_slide_{i:03d}"
+            current=actual.get(page,{})
+            items={e.get("objectId"):e for e in objects(current.get("pageElements"))}
+            wanted={page+"_title":slide["title"]}
+            if slide.get("subtitle"):wanted[page+"_sub"]=slide["subtitle"]
+            for j,c in enumerate(slide.get("cards",[])):wanted[page+f"_card_{j}"]=c["heading"]+"\n"+c["body"]
+            for key,value in wanted.items():
+                checked+=1
+                runs=objects(items.get(key,{}).get("shape",{}).get("text",{}).get("textElements"))
+                text="".join(str(r.get("textRun",{}).get("content","")) for r in runs).rstrip("\n")
+                if text!=value:fail("planned_slide_content_mismatch",slide=i+1,object_id=key)
+    else:
+        body=data.get("body",{})
+        if not isinstance(body,dict) or not isinstance(body.get("content"),list):
+            return {"status":"incomplete","checked":0,"issues":[]}
+        actual=[]
+        for block in objects(body["content"]):
+            p=block.get("paragraph",{})
+            text="".join(str(e.get("textRun",{}).get("content","")) for e in objects(p.get("elements"))).rstrip("\n")
+            if text.strip():actual.append((p.get("paragraphStyle",{}).get("namedStyleType","NORMAL_TEXT"),text))
+        wanted=[("TITLE",spec["title"])]
+        if spec.get("subtitle"):wanted.append(("SUBTITLE",spec["subtitle"]))
+        for section in spec["sections"]:
+            wanted.append(("HEADING_"+str(section.get("level",1)),section["heading"]))
+            for text in section["paragraphs"]:
+                wanted.extend(("NORMAL_TEXT",p) for p in text.split("\n") if p.strip())
+        for i,(style,text) in enumerate(wanted):
+            checked+=1
+            if i>=len(actual) or actual[i]!=(style,text):
+                fail("planned_document_paragraph_mismatch",paragraph=i+1)
+        if len(actual)!=len(wanted):fail("planned_document_paragraph_count_mismatch")
+    return {"status":"needs_repair" if issues else "pass","checked":checked,"issues":issues}

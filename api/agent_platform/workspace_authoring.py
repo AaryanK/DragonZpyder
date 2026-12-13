@@ -67,8 +67,11 @@ def document(spec):
     if not isinstance(spec, dict) or set(spec)-{"title","subtitle","sections"}:
         raise ValueError("Invalid document authoring specification")
     rows = [("TITLE", _text(spec.get("title"), 180))]
+    if "\n" in rows[0][1]:raise ValueError("Title must occupy one paragraph")
     if spec.get("subtitle"):
-        rows.append(("SUBTITLE", _text(spec["subtitle"], 250)))
+        subtitle=_text(spec["subtitle"],250)
+        if "\n" in subtitle:raise ValueError("Subtitle must occupy one paragraph")
+        rows.append(("SUBTITLE",subtitle))
     sections = spec.get("sections")
     if not isinstance(sections,list) or not 1 <= len(sections) <= 40:
         raise ValueError("Invalid document sections")
@@ -78,7 +81,9 @@ def document(spec):
         level=section.get("level",1)
         if type(level) is not int or level not in (1,2,3):
             raise ValueError("Invalid heading level")
-        rows.append(("HEADING_"+str(level),_text(section.get("heading"),180)))
+        heading=_text(section.get("heading"),180)
+        if "\n" in heading:raise ValueError("Heading must occupy one paragraph")
+        rows.append(("HEADING_"+str(level),heading))
         paragraphs=section.get("paragraphs")
         if not isinstance(paragraphs,list) or not 1 <= len(paragraphs) <= 30:
             raise ValueError("Invalid document paragraphs")
