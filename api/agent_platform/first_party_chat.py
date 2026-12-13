@@ -3139,7 +3139,9 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     if computer_run is not None and computer_run.failure_code and workflow_draft is None and not (workflow or cron or event_subscription):
         report["status"]="incomplete"
         report["termination_reason"]="computer_execution_unconfirmed"
-        report["answer"]="Native computer execution was blocked or could not be confirmed ("+computer_run.failure_code+"). Any completed output is listed separately; do not treat this as successful execution."
+        from .runtime import preserve_independent_presentation
+        notice="Native computer execution was blocked or could not be confirmed ("+computer_run.failure_code+"). Any completed output is listed separately; do not treat this as successful execution."
+        report["answer"]=preserve_independent_presentation(report["answer"], notice)
         if emit is not None:
             emit({"type":"reset"})
     from .execution_contract import (
