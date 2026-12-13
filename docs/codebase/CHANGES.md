@@ -1,5 +1,11 @@
 # Codebase change records
 
+## 2026-12-13 — Adaptive specification correspondence and legacy view synchronization
+
+- `web/frontend/src/GenerativeUI.jsx`: Share transient grid sort/filter and tab selection through the existing exact-response mounted widget state. No automatic persistence, execution, or provider access.
+- `web/frontend/tests/native-routing.spec.js`: Cover inline-to-workspace grid promotion, two-way view state changes and zero implicit writes. Exact-head execution pending.
+- `docs/codebase/IMPLEMENTATION.md`: Cross-reference all AUI stages and original acceptance criteria, identify overlapping scientific #402, CPU #393 and provider branches, record exact-head CI results and distinguish the functional browser success from the unresolved FE15 visual gate. No full roadmap completion or production deployment claimed.
+
 ## 2026-12-13 — Isolate restored application switch qualification
 
 - `web/frontend/tests/native-routing.spec.js`: Remove unused third rearrangement response from the two-application switch fixture, select the test conversation explicitly, and bound individual browser operations to surface the actual failing stage rather than an opaque suite timeout. Exact-head browser acceptance remains required.
