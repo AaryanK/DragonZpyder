@@ -513,7 +513,7 @@ function TranscriptRow({row,files,inlineFiles=[],v4=false,onStage,origin,onNavig
     {row.meta&&<div className="message-meta">{row.meta}</div>}
     {!pending&&row.progress?<ExecutionCard store={row.progress.store} collapseCompleted receipt={row.receipts} showFiles={!v4}/>:<ReceiptEvidence receipt={row.receipts}/>}
     {row.approval&&<div className="approval-inline"><b>Approval required</b><p>Review the exact action before allowing execution.</p><button type="button" className="approve-btn" onClick={row.approval}>Review approval</button></div>}
-    {v4&&origin&&row.mcpActionState==="pending"&&row.mcpActionId&&<McpActionReview key={row.mcpActionId} inline origin={origin} targetActionId={row.mcpActionId} continueTask={continueApproval}/>}
+    {v4&&origin&&row.mcpActionState==="pending"&&row.mcpActionId&&<McpActionReview key={row.mcpActionId} inline origin={origin} targetActionId={row.mcpActionId} continueTask={continueApproval} resumeParent={row.mcpRequestId} resumeId={row.mcpResumeId}/>}
     {v4&&origin&&latestTask&&!pending&&row.mcpConnectionRequest&&<McpConnectionInline request={row.mcpConnectionRequest} origin={origin} parentRequestId={row.widgetRequestId}/>}
     {row.recovery&&<RecoveryActions check={row.recovery}/>}
   </div></article>;
