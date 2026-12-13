@@ -1,7 +1,7 @@
 // Private, signed control-plane route only. No Computer session or caller command.
 import { spawn } from "node:child_process";
 
-const OPS=new Set(["check","oauth","discover","invoke","probe","primitive","interactive","catalog"]);
+const OPS=new Set(["check","oauth","discover","invoke","probe","primitive","interactive","catalog","app_resource","app_catalog","app_read"]);
 const MAX_INPUT=128000, MAX_OUTPUT=256000;
 // Match the API's two-operation allowance. Other API processes may share
 // this host, so bound admission centrally instead of rejecting normal bursts.
