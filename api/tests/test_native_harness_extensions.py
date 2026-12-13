@@ -1116,3 +1116,17 @@ def test_recovery_cannot_override_external_blocker_or_add_active_widget():
     assert "requires approval" in report["answer"]
     assert "Computer operation unconfirmed" in report["answer"]
     assert validated_reconciliation_fields({"objective_status":"verified","tool_execution_status":"unconfirmed"})=={"tool_execution_status":"unconfirmed"}
+
+
+def test_scientific_surface_schema_and_recovery():
+    import json
+    from agent_platform.surfaces.web import WEB_SURFACE, SCIENTIFIC_UI_GUIDE, WEB_UI_GUIDE
+    from agent_platform.runtime import preserve_independent_presentation
+    assert "scientific_view" in WEB_SURFACE.guidance
+    assert "scientific_view" in WEB_UI_GUIDE
+    assert "scene" in SCIENTIFIC_UI_GUIDE and "plot" in SCIENTIFIC_UI_GUIDE
+    assert "No executable code" in SCIENTIFIC_UI_GUIDE
+    panel={"version":7,"type":"scientific_view","title":"Force","columns":1,"controls":[],
+           "panels":[{"kind":"value","title":"Acceleration","expr":["div",20,5],"unit":"m/s²"}]}
+    content="\n".join(["```dz-ui",json.dumps(panel),"```"])
+    assert "scientific_view" in preserve_independent_presentation(content,"Optional operation failed.")
