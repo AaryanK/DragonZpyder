@@ -64,7 +64,7 @@ def _utf16(text):
 
 def document(spec):
     """Create a title, subtitle, native heading hierarchy and styled paragraphs."""
-    if not isinstance(spec, dict) or set(spec)-{"title","subtitle","sections"}:
+    if not isinstance(spec, dict) or set(spec)-{"title","subtitle","sections","template_id"}:
         raise ValueError("Invalid document authoring specification")
     rows = [("TITLE", _text(spec.get("title"), 180))]
     if "\n" in rows[0][1]:raise ValueError("Title must occupy one paragraph")
@@ -90,7 +90,13 @@ def document(spec):
         for paragraph in paragraphs:
             rows.append(("NORMAL_TEXT",_text(paragraph,4000)))
     # Insert individual blocks so a long document can be partitioned safely.
+    from .document_templates import profile,rgb
+    design=profile("docs",spec.get("template_id"))
     requests, index = [], 1
+    if design:
+        margin={"magnitude":72*design["margin"],"unit":"PT"}
+        requests.append({"updateDocumentStyle":{"documentStyle":{"marginTop":margin,"marginBottom":margin,
+            "marginLeft":margin,"marginRight":margin},"fields":"marginTop,marginBottom,marginLeft,marginRight"}})
     for style, text in rows:
         value=text+"\n"
         end=index+_utf16(value)
@@ -99,6 +105,16 @@ def document(spec):
             {"updateParagraphStyle":{"range":{"startIndex":index,"endIndex":end},
              "paragraphStyle":{"namedStyleType":style},"fields":"namedStyleType"}},
         ])
+        if design:
+            size=design["title"] if style=="TITLE" else design["heading"] if style.startswith("HEADING_") else design["body"]
+            color=design["accent"] if style.startswith("HEADING_") or style=="SUBTITLE" else design["ink"]
+            requests.append({"updateTextStyle":{"range":{"startIndex":index,"endIndex":end-1},
+                "textStyle":{"weightedFontFamily":{"fontFamily":design["font"]},"fontSize":{"magnitude":size,"unit":"PT"},
+                "foregroundColor":{"color":{"rgbColor":rgb(color)}}},"fields":"weightedFontFamily,fontSize,foregroundColor"}})
+            if style=="NORMAL_TEXT":
+                requests.append({"updateParagraphStyle":{"range":{"startIndex":index,"endIndex":end},
+                    "paragraphStyle":{"lineSpacing":116,"spaceAbove":{"magnitude":0,"unit":"PT"},"spaceBelow":{"magnitude":8,"unit":"PT"}},
+                    "fields":"lineSpacing,spaceAbove,spaceBelow"}})
         index=end
     return {"requests":requests}
 
@@ -109,7 +125,7 @@ def _rgb(r,g,b):
 
 def presentation(spec):
     """Native 16:9 text and diagram-card layouts with distinct hierarchy."""
-    if not isinstance(spec,dict) or set(spec)!={"slides"}:
+    if not isinstance(spec,dict) or set(spec)-{"slides","template_id"} or "slides" not in spec:
         raise ValueError("Invalid presentation specification")
     slides=spec["slides"]
     if not isinstance(slides,list) or not 1 <= len(slides) <= 30:
@@ -118,6 +134,14 @@ def presentation(spec):
     navy=_rgb(.05,.10,.18)
     ink=_rgb(.94,.96,.99)
     teal=_rgb(.20,.83,.75)
+    from .document_templates import profile,rgb
+    design=profile("slides",spec.get("template_id"))
+    card_bg=_rgb(.12,.20,.31)
+    if design:
+        navy=_rgb(.97,.98,.99)
+        ink=rgb(design["ink"])
+        teal=rgb(design["accent"])
+        card_bg=rgb(design["paper"])
     def box(page, obj, text, x,y,w,h, size,color, bold=False, filled=False):
         req.append({"createShape":{"objectId":obj,"shapeType":"RECTANGLE" if filled else "TEXT_BOX",
                     "elementProperties":{"pageObjectId":page,"size":{"width":{"magnitude":w,"unit":"PT"},
@@ -125,7 +149,7 @@ def presentation(spec):
                     "translateX":x,"translateY":y,"unit":"PT"}}}})
         if filled:
             req.append({"updateShapeProperties":{"objectId":obj,"shapeProperties":{
-                "shapeBackgroundFill":{"solidFill":{"color":{"rgbColor":_rgb(.12,.20,.31)}}},
+                "shapeBackgroundFill":{"solidFill":{"color":{"rgbColor":card_bg}}},
                 "outline":{"propertyState":"NOT_RENDERED"},"contentAlignment":"MIDDLE"},
                 "fields":"shapeBackgroundFill,outline,contentAlignment"}})
         req.extend([{"insertText":{"objectId":obj,"text":text}},
@@ -134,7 +158,7 @@ def presentation(spec):
                      "foregroundColor":{"opaqueColor":{"rgbColor":color}},"bold":bold},
                      "fields":"fontFamily,fontSize,foregroundColor,bold"}}])
     for i,slide in enumerate(slides):
-        if not isinstance(slide,dict) or set(slide)-{"title","subtitle","cards"}:
+        if not isinstance(slide,dict) or set(slide)-{"title","subtitle","cards","layout"}:
             raise ValueError("Invalid slide")
         page=f"dz_slide_{i:03d}"
         title=_text(slide.get("title"),70)
@@ -148,12 +172,25 @@ def presentation(spec):
         if slide.get("subtitle"):
             box(page,page+"_sub",_text(slide["subtitle"],130),35,108,650,58,16,teal)
         n=len(cards)
+        layout=slide.get("layout","cards")
+        if layout not in ("cards","comparison","stack","title"):
+            raise ValueError("Invalid slide layout")
+        if layout=="title" and n:raise ValueError("Title layout cannot contain cards")
+        if layout=="comparison" and n!=2:raise ValueError("Comparison requires two cards")
         for j,card in enumerate(cards):
             if not isinstance(card,dict) or set(card)!={"heading","body"}:
                 raise ValueError("Invalid slide card")
             text=_text(card["heading"],30)+"\n"+_text(card["body"],75)
-            w=(650-14*(n-1))/n
-            box(page,page+f"_card_{j}",text,35+j*(w+14),177,w,178,15,ink,filled=True)
+            if layout=="stack":
+                h=(178-8*(n-1))/n
+                box(page,page+f"_card_{j}",text,35,177+j*(h+8),650,h,15,ink,filled=True)
+            else:
+                # Two-by-two grid for three/four cards rather than narrow columns.
+                columns=min(n,2) if n>=3 else n
+                lines=(n+columns-1)//columns
+                w=(650-14*(columns-1))/columns
+                h=(178-10*(lines-1))/lines
+                box(page,page+f"_card_{j}",text,35+(j%columns)*(w+14),177+(j//columns)*(h+10),w,h,15,ink,filled=True)
         if not n and not slide.get("subtitle"):
             raise ValueError("Slide requires supporting content")
     return {"requests":req}
@@ -161,11 +198,14 @@ def presentation(spec):
 
 def spreadsheet(spec):
     """Native workbook grids, actual formulas, input formatting and line/bar charts."""
-    if not isinstance(spec,dict) or set(spec)!={"sheets"}:
+    if not isinstance(spec,dict) or set(spec)-{"sheets","template_id"} or "sheets" not in spec:
         raise ValueError("Invalid spreadsheet specification")
     sheets=spec["sheets"]
     if not isinstance(sheets,list) or not 1 <= len(sheets) <= 8:
         raise ValueError("Invalid sheet count")
+    from .document_templates import profile,rgb
+    design=profile("sheets",spec.get("template_id"))
+    header_color=rgb(design["ink"]) if design else _rgb(.05,.16,.27)
     setup,req,names=[],[],set()
     for i,sheet in enumerate(sheets):
         if not isinstance(sheet,dict) or set(sheet)-{"name","rows","formats","charts","inputs","conditional_formats"}:
@@ -210,7 +250,7 @@ def spreadsheet(spec):
                 else: raise ValueError("Invalid cell value")
                 cell={"userEnteredValue":entered}
                 if ri==0:
-                    cell["userEnteredFormat"]={"backgroundColor":_rgb(.05,.16,.27),
+                    cell["userEnteredFormat"]={"backgroundColor":header_color,
                         "textFormat":{"bold":True,"foregroundColor":_rgb(1,1,1)},"wrapStrategy":"WRAP"}
                 elif str(ci) in formats:
                     cell["userEnteredFormat"]={"numberFormat":{"type":formats[str(ci)]}}

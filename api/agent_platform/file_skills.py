@@ -293,7 +293,8 @@ def authoring_skill_tool():
         """Load concise reviewed instructions for one authoring or verification skill."""
         if skill not in _AUTHORING_SKILLS:
             raise ToolException("Unknown authoring skill")
-        return _AUTHORING_SKILLS[skill]
+        from .document_templates import describe
+        return _AUTHORING_SKILLS[skill]+describe(skill)
     load_authoring_skill.handle_tool_error=True
     return load_authoring_skill
 

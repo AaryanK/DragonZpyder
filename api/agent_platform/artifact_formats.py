@@ -421,6 +421,11 @@ def render_document(kind: str, spec: dict) -> bytes:
         raise ValueError("Unsupported document type or invalid specification")
     if len(json.dumps(spec,ensure_ascii=False).encode())>100_000:
         raise ValueError("Document specification exceeds 100 KB")
+    from .document_templates import profile
+    design=profile(kind,spec.get("template_id"))
+    ink_hex=design["ink"] if design else "17354A"
+    accent_hex=design["accent"] if design else "166B72"
+    paper_hex=design["paper"] if design else "EFF4F6"
     out=BytesIO()
     title=spec.get("title","Untitled")
     if not isinstance(title,str) or len(title)>200:
@@ -433,7 +438,7 @@ def render_document(kind: str, spec: dict) -> bytes:
 
     if kind=="pdf":
         from reportlab.lib.styles import getSampleStyleSheet
-        from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
+        from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, PageBreak
         from reportlab.lib import colors
         from reportlab.lib.styles import ParagraphStyle
         from reportlab.lib.enums import TA_LEFT
@@ -448,25 +453,28 @@ def render_document(kind: str, spec: dict) -> bytes:
             values.extend([section.get("heading",""),*section.get("paragraphs",[])])
             values.extend(v for row in section.get("table",[]) for v in row)
         _check_pdf_glyphs(font, values)
-        navy=colors.HexColor("#17354A")
-        teal=colors.HexColor("#166B72")
+        navy=colors.HexColor("#"+ink_hex)
+        teal=colors.HexColor("#"+accent_hex)
         for name in ("Title","BodyText","Heading2"):
             style[name].fontName=_PDF_FONT
             style[name].textColor=navy
-        style["Title"].fontSize=26
-        style["Title"].leading=32
+        style["Title"].fontSize=design["title"] if design else 26
+        style["Title"].leading=style["Title"].fontSize+6
         style["Title"].alignment=TA_LEFT
         style["Title"].spaceAfter=18
-        style["BodyText"].fontSize=10
-        style["BodyText"].leading=15
-        style["Heading2"].fontSize=15
-        style["Heading2"].leading=20
+        style["BodyText"].fontSize=design["body"] if design else 10
+        style["BodyText"].leading=style["BodyText"].fontSize+5
+        style["Heading2"].fontSize=design["heading"] if design else 15
+        style["Heading2"].leading=style["Heading2"].fontSize+5
         style["Heading2"].spaceBefore=12
         cell_style=ParagraphStyle("Cell",fontName=_PDF_FONT,fontSize=9,leading=12,textColor=navy)
         header_style=ParagraphStyle("Header",parent=cell_style,textColor=colors.white)
         def para(value,style_):
             return Paragraph(escape(value).replace("\n","<br/>"),style_)
         story=[para(title,style["Title"])]
+        if design and design["cover"]:
+            story=[Spacer(1,100),para(title,style["Title"]),Spacer(1,12),
+                   para(design["label"],style["Heading2"]),PageBreak()]
         def body(items):
             for paragraph in items:
                 story.extend([para(paragraph,style["BodyText"]),Spacer(1,5)])
@@ -478,9 +486,9 @@ def render_document(kind: str, spec: dict) -> bytes:
             if "table" in section:
                 rows=section["table"]
                 table=Table([[para(v,header_style if i==0 else cell_style) for v in row] for i,row in enumerate(rows)],
-                    colWidths=[468/len(rows[0])]*len(rows[0]),repeatRows=1,hAlign="LEFT")
+                    colWidths=[(612-2*(72*design["margin"] if design else 64))/len(rows[0])]*len(rows[0]),repeatRows=1,hAlign="LEFT")
                 table.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,0),navy),
-                    ("ROWBACKGROUNDS",(0,1),(-1,-1),[colors.HexColor("#EFF4F6"),colors.white]),
+                    ("ROWBACKGROUNDS",(0,1),(-1,-1),[colors.HexColor("#"+paper_hex),colors.white]),
                     ("VALIGN",(0,0),(-1,-1),"TOP"),("TOPPADDING",(0,0),(-1,-1),6),
                     ("BOTTOMPADDING",(0,0),(-1,-1),6),("LINEBELOW",(0,-1),(-1,-1),.5,teal)]))
                 story.extend([table,Spacer(1,10)])
@@ -491,7 +499,7 @@ def render_document(kind: str, spec: dict) -> bytes:
             canvas.setFont(_PDF_FONT,8)
             canvas.setFillColor(navy)
             canvas.drawRightString(w-doc.rightMargin,30,str(doc.page))
-        SimpleDocTemplate(out,title=title,leftMargin=64,rightMargin=64,topMargin=58,bottomMargin=52).build(story,onFirstPage=footer,onLaterPages=footer)
+        SimpleDocTemplate(out,title=title,leftMargin=72*design["margin"] if design else 64,rightMargin=72*design["margin"] if design else 64,topMargin=58,bottomMargin=52).build(story,onFirstPage=footer,onLaterPages=footer)
         if not len(PdfReader(BytesIO(out.getvalue())).pages):
             raise ValueError("PDF readback failed")
     elif kind=="docx":
@@ -503,14 +511,39 @@ def render_document(kind: str, spec: dict) -> bytes:
         sections=_report_sections(spec)
         for page in doc.sections:
             page.top_margin=page.bottom_margin=Inches(.75)
-            page.left_margin=page.right_margin=Inches(.85)
-        for name,size in (("Normal",11),("Title",28),("Heading 1",16)):
+            page.left_margin=page.right_margin=Inches(design["margin"] if design else .85)
+        for name,size in (("Normal",design["body"] if design else 11),("Title",design["title"] if design else 28),("Heading 1",design["heading"] if design else 16)):
             font=doc.styles[name].font
-            font.name="Calibri"
+            font.name=design["font"] if design else "Calibri"
             font.size=Pt(size)
-            font.color.rgb=RGBColor.from_string("17354A")
-        doc.styles["Normal"].paragraph_format.space_after=Pt(6)
-        doc.add_heading(title,0)
+            font.color.rgb=RGBColor.from_string(accent_hex if design and name=="Heading 1" else ink_hex)
+        normal=doc.styles["Normal"].paragraph_format
+        normal.space_after=Pt(8 if design else 6)
+        if design:
+            normal.line_spacing=1.16
+            doc.styles["Heading 1"].paragraph_format.keep_with_next=True
+            doc.core_properties.title=title
+            doc.core_properties.subject=design["label"]
+            from docx.enum.text import WD_ALIGN_PARAGRAPH
+            page=doc.sections[0]
+            page.different_first_page_header_footer=design["cover"]
+            h=page.header.paragraphs[0]
+            h.text=design["label"].upper()
+            h.runs[0].font.size=Pt(9)
+            h.runs[0].font.color.rgb=RGBColor.from_string(accent_hex)
+            footer=page.footer.paragraphs[0]
+            footer.alignment=WD_ALIGN_PARAGRAPH.RIGHT
+            footer.add_run("Page ").font.size=Pt(9)
+            field=OxmlElement("w:fldSimple")
+            field.set(qn("w:instr"),"PAGE")
+            footer._p.append(field)
+        heading=doc.add_heading(title,0)
+        if design and design["cover"]:
+            heading.paragraph_format.space_before=Pt(110)
+            p=doc.add_paragraph(design["label"])
+            p.runs[0].font.color.rgb=RGBColor.from_string(accent_hex)
+            p.runs[0].font.size=Pt(16)
+            doc.add_page_break()
         for paragraph in strings(spec.get("paragraphs",[]),100,30_000):
             doc.add_paragraph(paragraph)
         for section in sections:
@@ -531,7 +564,11 @@ def render_document(kind: str, spec: dict) -> bytes:
                             run.bold=True
                             run.font.color.rgb=RGBColor.from_string("FFFFFF")
                             shade=OxmlElement("w:shd")
-                            shade.set(qn("w:fill"),"17354A")
+                            shade.set(qn("w:fill"),ink_hex)
+                            cell._tc.get_or_add_tcPr().append(shade)
+                        elif design and i%2:
+                            shade=OxmlElement("w:shd")
+                            shade.set(qn("w:fill"),paper_hex)
                             cell._tc.get_or_add_tcPr().append(shade)
                 repeat=OxmlElement("w:tblHeader")
                 table.rows[0]._tr.get_or_add_trPr().append(repeat)
@@ -572,7 +609,7 @@ def render_document(kind: str, spec: dict) -> bytes:
                         cell.data_type="s"
                     if i==1:
                         cell.font=Font(bold=True,color="FFFFFF")
-                        cell.fill=PatternFill("solid",fgColor="263746")
+                        cell.fill=PatternFill("solid",fgColor=ink_hex if design else "263746")
             # Only bounded local range functions and arithmetic; strings remain literal.
             # Validate all dependencies before inserting any formula.
             _validate_formulas(formulas)
@@ -594,7 +631,7 @@ def render_document(kind: str, spec: dict) -> bytes:
                 for cell in row:
                     cell.alignment=Alignment(vertical="center",wrap_text=True)
                     if i>1 and i%2==0:
-                        cell.fill=PatternFill("solid",fgColor="EFF4F6")
+                        cell.fill=PatternFill("solid",fgColor=paper_hex)
             ws.freeze_panes="A2"
             ws.row_dimensions[1].height=24
             ws.sheet_view.showGridLines=False
@@ -657,12 +694,13 @@ def render_document(kind: str, spec: dict) -> bytes:
             heading.left,heading.top,heading.width,heading.height=Inches(.65),Inches(.55),Inches(12),Inches(1.0)
             heading.text=entry["title"]
             for p in heading.text_frame.paragraphs:
-                p.font.size=Pt(30)
+                p.font.size=Pt(design["title"] if design else 30)
                 p.font.bold=True
-                p.font.color.rgb=RGBColor.from_string("17354A")
+                p.font.color.rgb=RGBColor.from_string(ink_hex)
+                if design:p.font.name=design["font"]
             accent=slide.shapes.add_shape(MSO_SHAPE.RECTANGLE,0,0,deck.slide_width,Inches(.12))
             accent.fill.solid()
-            accent.fill.fore_color.rgb=RGBColor.from_string("166B72")
+            accent.fill.fore_color.rgb=RGBColor.from_string(accent_hex)
             accent.line.fill.background()
             body=slide.placeholders[1]
             body.left,body.top,body.width,body.height=Inches(.72),Inches(1.8),Inches(11.7 if "chart" not in entry else 5.1),Inches(4.85)
@@ -675,7 +713,8 @@ def render_document(kind: str, spec: dict) -> bytes:
                 p=tf.paragraphs[0] if i==0 else tf.add_paragraph()
                 p.text=bullet
                 p.font.size=Pt(20 if len(bullets)>4 or "chart" in entry else 23)
-                p.font.color.rgb=RGBColor.from_string("253B4A")
+                p.font.color.rgb=RGBColor.from_string(ink_hex if design else "253B4A")
+                if design:p.font.name=design["font"]
                 p.space_after=Pt(12)
             if "chart" in entry:
                 categories,series,chart_title=_chart_data(entry["chart"])

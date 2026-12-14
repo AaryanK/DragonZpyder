@@ -458,3 +458,34 @@ def test_native_slide_elements_and_blank_layout_readback():
         render_document("pptx",{"slides":[{"title":"Outside","elements":[{**element,"x":13}]}]})
     with pytest.raises(ValueError,match="slide layout"):
         render_document("pptx",{"slides":[{"title":"Invalid","layout":"blank","bullets":["Hidden content"]}]})
+
+
+def test_builtin_template_profiles_and_native_docx_layout():
+    from agent_platform.document_templates import catalog,profile
+    from agent_platform.artifact_formats import render_document
+    from docx import Document
+    from io import BytesIO
+    assert len(catalog())>=9
+    report=Document(BytesIO(render_document("docx",{"template_id":"executive_report","title":"Decision report",
+        "sections":[{"heading":"Findings","paragraphs":["Evidence"],"table":[["Metric","Value"],["Cost","10"]]}]})))
+    assert report.core_properties.subject=="Executive report"
+    assert len(report.tables)==1 and report.sections[0].different_first_page_header_footer
+    assert "PAGE" in report.sections[0].footer._element.xml
+    assert report.styles["Title"].font.size.pt==30
+    with pytest.raises(ValueError):
+        profile("docx","../private/template")
+    with pytest.raises(ValueError):
+        profile("xlsx","technical_whitepaper")
+
+
+def test_template_native_workspace_style_and_card_grid():
+    from agent_platform.workspace_authoring import compile_authoring
+    doc=compile_authoring("docs",{"template_id":"technical_whitepaper","title":"Architecture",
+        "sections":[{"heading":"System","paragraphs":["Body"]}]})
+    assert "updateDocumentStyle" in doc["requests"][0]
+    assert any("updateTextStyle" in r for r in doc["requests"])
+    slide=compile_authoring("slides",{"template_id":"technical_deck","slides":[{"title":"Architecture",
+        "cards":[{"heading":str(i),"body":"System component"} for i in range(4)]}]})
+    cards=[r["createShape"] for r in slide["requests"] if "createShape" in r and "_card_" in r["createShape"]["objectId"]]
+    assert len(cards)==4
+    assert cards[0]["elementProperties"]["transform"]["translateY"]<cards[2]["elementProperties"]["transform"]["translateY"]
