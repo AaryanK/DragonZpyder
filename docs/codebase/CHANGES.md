@@ -1,5 +1,13 @@
 # Codebase change records
 
+## 2026-12-14 — Native Google PDF review export
+
+- `api/agent_platform/workspace_pdf_preview.py`: Verify exact Drive identity, PDF MIME, base64 bounds and readback; store a same-run intermediate artifact without forwarding binary content to inference.
+- `api/agent_platform/artifacts.py`: Atomically mark internal PDF previews as intermediate and suppress automatic library generation events for them.
+- `api/agent_platform/mcp_actions.py`: Bind preview run identity to the exact authorized Drive read and persist compact preview metadata through provider approval.
+- `api/agent_platform/mcp_managed_catalog.py`: Expose bounded native PDF preview export using the reviewed Drive read grant and ordinary provider approval path.
+- `api/tests/test_workspace_quality.py`: Exercise strict PDF preview identity, MIME and transport limits.
+
 ## 2026-12-14 — Professional Workspace templates and isolated rendering
 
 - `.github/workflows/mcp-connections.yml`: Run native Workspace regression tests and trigger on structured authoring and template changes.

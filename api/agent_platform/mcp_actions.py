@@ -149,7 +149,7 @@ def _approval_arguments(payload):
     return preview_arguments(payload["arguments"],payload["artifact_binding"])
 
 
-async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=None,automatic_chat=False,routine_request=None,dynamic=False,app_view=None,provider_read=False,origin_request_id=None,operation_key=None,workspace_plan_digest=None,workspace_read_context=None,artifact_ids=None,artifact_context=None,artifact_bindings=None):
+async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=None,automatic_chat=False,routine_request=None,dynamic=False,app_view=None,provider_read=False,origin_request_id=None,operation_key=None,workspace_plan_digest=None,workspace_read_context=None,workspace_preview_run_id=None,artifact_ids=None,artifact_context=None,artifact_bindings=None):
     require_action_gate()
     if type(arguments) is not dict or len(canonical(arguments))>16000:
         raise ConnectionDenied("Action arguments exceed bound")
@@ -162,6 +162,14 @@ async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=Non
         **({"dynamic":True} if dynamic else {}),
         **({"provider_read":True} if provider_read else {}),
         **({"app_view":app_view} if app_view is not None else {}))
+    if workspace_preview_run_id is not None:
+        from .google_workspace_mcp import endpoint
+        from .workspace_pdf_preview import request
+        if (not provider_read or not routine_request or not conversation_id or
+            grant.url!=endpoint("drive") or capability!="download_file_content" or
+            not policy.get("provider_driven_form") or arguments!=request(arguments.get("fileId"))):
+            raise ConnectionDenied("Invalid Workspace preview read")
+        workspace_preview_run_id=str(UUID(str(workspace_preview_run_id)))
     if policy.get("interactive_form"):
         from .mcp_interactive import enabled
         if not enabled():raise ConnectionDenied("Interactive MCP actions unavailable")
@@ -221,6 +229,8 @@ async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=Non
         payload["routine_automatic_chat"]=bool(automatic_chat)
         if workspace_read_context is not None:
             payload["workspace_read_context"]=workspace_read_context
+        if workspace_preview_run_id is not None:
+            payload["workspace_preview_run_id"]=workspace_preview_run_id
         stable={**payload,"origin_request_id":payload["routine_request_id"]}
         if operation_key is not None:
             if operation_key not in ("workspace-create","workspace-populate") and operation_key not in {"workspace-populate-"+str(i) for i in range(1,17)}:
@@ -490,11 +500,25 @@ async def approve(manager,*,owner,aid,approval_digest,authorize,answers=None,rou
                 else:
                     state="cancelled" if outcome.get("denied") else "completed"
                     if state=="completed" and "result" in outcome and policy.get("provider_driven_form"):
-                        from .mcp_managed_catalog import _redact
-                        safe=_redact(outcome["result"],grant.headers["Authorization"][7:])
-                        data=json.dumps(safe,default=str,sort_keys=True).encode("utf-8")
-                        provider_result={"result":data[:32000].decode("utf-8",errors="replace") if len(data)>32000 else safe,
-                                         "result_truncated":len(data)>32000}
+                        if "workspace_preview_run_id" in payload:
+                            # Exact reviewed PDF export. Persist only an opaque
+                            # intermediate artifact reference, never raw base64.
+                            from .workspace_pdf_preview import store
+                            from .first_party_chat import _conversation_db
+                            try:
+                                summary=await store(outcome["result"],owner=owner,
+                                    run_id=payload["workspace_preview_run_id"],file_id=payload["arguments"]["fileId"],
+                                    authorize=authorize,db_factory=_conversation_db)
+                            except Exception:
+                                summary={"preview_status":"unconfirmed","file_id":payload["arguments"]["fileId"],
+                                         "visual_verified":False}
+                            provider_result={"result":{"structuredContent":summary},"result_truncated":False}
+                        else:
+                            from .mcp_managed_catalog import _redact
+                            safe=_redact(outcome["result"],grant.headers["Authorization"][7:])
+                            data=json.dumps(safe,default=str,sort_keys=True).encode("utf-8")
+                            provider_result={"result":data[:32000].decode("utf-8",errors="replace") if len(data)>32000 else safe,
+                                             "result_truncated":len(data)>32000}
             else:
                 outcome=await invoke_granted_mcp_tool(tools=[tool],provider_id=payload["connection_id"],
                     capability_id=policy["tool"],approved_ids=grant.capability_ids,

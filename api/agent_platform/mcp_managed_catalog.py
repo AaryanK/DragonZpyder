@@ -214,15 +214,14 @@ class ManagedMcpRunCatalog(McpRunCatalog):
         }
 
     async def invoke(self, provider_id: str, tool_name: str, arguments: dict,
-                     schema_sha256: str, *, workspace_read_context=None) -> dict:
+                     schema_sha256: str, *, workspace_read_context=None, workspace_preview_run_id=None) -> dict:
         async with self._operation("invoke",provider_id):
-            if workspace_read_context is None:
-                return await self._invoke(provider_id,tool_name,arguments,schema_sha256)
             return await self._invoke(provider_id,tool_name,arguments,schema_sha256,
-                                      workspace_read_context=workspace_read_context)
+                **({"workspace_read_context":workspace_read_context} if workspace_read_context is not None else {}),
+                **({"workspace_preview_run_id":workspace_preview_run_id} if workspace_preview_run_id is not None else {}))
 
     async def _invoke(self, provider_id: str, tool_name: str, arguments: dict,
-                      schema_sha256: str, *, workspace_read_context=None) -> dict:
+                      schema_sha256: str, *, workspace_read_context=None, workspace_preview_run_id=None) -> dict:
         if not isinstance(schema_sha256, str) or len(schema_sha256) != 64:
             raise ValueError("Exact schema digest required")
         grant, tool = await self._resolve(provider_id, tool_name)
@@ -238,8 +237,11 @@ class ManagedMcpRunCatalog(McpRunCatalog):
                     capability=tool_name,arguments=arguments,conversation_id=self.conversation_id,
                     automatic_chat=provider_id in self._automatic_accounts,
                     routine_request=self._routine_request,provider_read=True,origin_request_id=self._origin_request_id,
-                    **({"workspace_read_context":workspace_read_context} if workspace_read_context is not None else {}))
+                    **({"workspace_read_context":workspace_read_context} if workspace_read_context is not None else {}),
+                    **({"workspace_preview_run_id":workspace_preview_run_id} if workspace_preview_run_id is not None else {}))
                 return await _dispatch_foreground_draft(self,draft,self._routine_request)
+        if workspace_preview_run_id is not None:
+            raise ConnectionDenied("Trusted Workspace preview path unavailable")
 
         started = monotonic()
         for attempt in range(2):
@@ -745,6 +747,39 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
             except Exception as exc:
                 return {**failure(exc,read=True),"file_id":file_id}
         bound.append(verify_workspace_document)
+        if getattr(catalog,"_artifact_context",None) is not None:
+            @tool
+            async def export_workspace_pdf_preview(drive_account:str,file_id:str)->dict:
+                """Export an exact authorized Drive resource to a private same-run PDF preview.
+                Use after native Docs/Sheets/Slides creation or editing when visual review is required.
+                The provider's existing read permissions and approval flow still apply.
+                On success pass artifact_id to computer_read_pdf_page, then review each page image.
+                Preview size is bounded by MCP transport; no claim of visual success from export alone.
+                """
+                from .workspace_pdf_preview import request
+                from .workspace_results import result_object,failure
+                from .google_workspace_mcp import endpoint
+                from uuid import uuid4
+                try:
+                    args=request(file_id)
+                    await catalog._authorize()
+                    grant,_=await catalog._resolve(drive_account,"download_file_content")
+                    if grant.url!=endpoint("drive"):
+                        raise ConnectionDenied("Workspace preview service mismatch")
+                    info=await catalog.describe(drive_account,"download_file_content")
+                    result=await catalog.invoke(drive_account,"download_file_content",args,info["schema_sha256"],
+                        workspace_read_context=mcp_actions.digest([file_id,str(uuid4())]),
+                        workspace_preview_run_id=catalog._artifact_context["run_id"])
+                    if result.get("status")!="completed":
+                        return {**result,"file_id":file_id}
+                    data=result_object(result.get("result"))
+                    if not isinstance(data,dict) or data.get("preview_status")!="ready":
+                        return {"status":"failed","file_id":file_id,"error_code":"workspace_preview_unconfirmed",
+                                "visual_verified":False}
+                    return {"status":"completed",**data}
+                except Exception as exc:
+                    return {**failure(exc,read=True),"file_id":file_id,"visual_verified":False}
+            bound.append(export_workspace_pdf_preview)
     if getattr(catalog,"conversation_id",None) is not None:
         allowed_actions=frozenset(entries) | frozenset((alias,name) for alias,entry in getattr(catalog,"_entries",{}).items() if alias not in getattr(catalog,"_public_ids",()) for name in entry.readonly_ids)
         @tool

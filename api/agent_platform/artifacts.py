@@ -130,7 +130,7 @@ def _decrypt(enc, row, owner, file_id, ciphertext):
     return data
 
 
-async def put(db, *, owner, name, mime, data, direction="upload", run_id=None, artifact_id=None, publish_library_event=False):
+async def put(db, *, owner, name, mime, data, direction="upload", run_id=None, artifact_id=None, publish_library_event=False, internal_preview=False):
     enc=cipher()
     name=filename(name)
     mime=media_type(mime)
@@ -138,6 +138,8 @@ async def put(db, *, owner, name, mime, data, direction="upload", run_id=None, a
         raise HTTPException(413,"Artifact size must be 1 byte to 10 MiB")
     if direction not in ("upload","generated") or (direction=="generated" and not isinstance(run_id,UUID)):
         raise ValueError("Invalid artifact provenance")
+    if internal_preview and (direction!="generated" or publish_library_event or mime!="application/pdf" or not isinstance(artifact_id,UUID)):
+        raise ValueError("Invalid internal preview provenance")
     if direction=="generated":
         import asyncio
         from .artifact_formats import validate_generated_format
@@ -165,6 +167,8 @@ async def put(db, *, owner, name, mime, data, direction="upload", run_id=None, a
                 raise HTTPException(409,"Artifact publication identity conflict")
             if row["storage_state"] in ("deleting","deleted"):
                 raise HTTPException(409,"Artifact deletion in progress")
+            if internal_preview and row.get("delivery_role")!="intermediate":
+                raise HTTPException(409,"Preview artifact classification conflict")
             if row["storage_state"]=="ready":
                 return metadata(row)
             # Pending writes are reconciled by readback only, never overwritten.
@@ -177,7 +181,11 @@ async def put(db, *, owner, name, mime, data, direction="upload", run_id=None, a
                 owner,file_id,name,mime,len(data),digest,nonce,None if key else encrypted,
                 direction,run_id,key,"pending" if key else "ready")
             created=True
-        if row["storage_state"]=="ready" and (publish_library_event or direction=="generated"):
+            if internal_preview:
+                row=await db.fetchrow("""UPDATE dz_agent_artifacts SET delivery_role='intermediate'
+                    WHERE owner_id=$1 AND id=$2 AND run_id=$3 RETURNING *""",owner,file_id,run_id)
+                if row is None:raise ValueError("Preview classification failed")
+        if row["storage_state"]=="ready" and not internal_preview and (publish_library_event or direction=="generated"):
             from .hatchet_library_events import record_upload,record_generated
             if direction=="generated":
                 await record_generated(db,metadata(row),owner=owner)
@@ -204,7 +212,7 @@ async def put(db, *, owner, name, mime, data, direction="upload", run_id=None, a
                     AND id=$2 AND storage_state='ready'""",owner,file_id)
             if ready is None:
                 raise ValueError("Artifact no longer available")
-            if publish_library_event or direction=="generated":
+            if not internal_preview and (publish_library_event or direction=="generated"):
                 from .hatchet_library_events import record_upload,record_generated
                 if direction=="generated":
                     await record_generated(db,metadata(ready),owner=owner)

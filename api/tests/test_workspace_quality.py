@@ -191,3 +191,17 @@ def test_structured_formula_security_and_literal_cells():
           "sheets":[{"name":"Inputs","rows":[["Literal"],['=IMPORTXML("https://example.invalid","//x")']]}]})
     cell=result["requests"][2]["updateCells"]["rows"][0]["values"][0]
     assert "stringValue" in cell["userEnteredValue"] and "formulaValue" not in cell["userEnteredValue"]
+
+
+def test_native_pdf_preview_identity_type_and_transport_bounds():
+    import base64
+    from agent_platform.workspace_pdf_preview import decode,request,MAX_PREVIEW_BYTES
+    raw=b"%PDF-1.7\nsynthetic fixture\n%%EOF"
+    data={"id":"file123","mimeType":"application/pdf","content":base64.b64encode(raw).decode()}
+    assert request("file123")=={"fileId":"file123","exportMimeType":"application/pdf"}
+    assert decode({"structuredContent":data},"file123")==raw
+    for bad in ({**data,"id":"other123"},{**data,"mimeType":"text/html"},
+                {**data,"content":"not base64"},{**data,"content":"a"*(4*MAX_PREVIEW_BYTES)}):
+        with pytest.raises(ValueError):decode({"structuredContent":bad},"file123")
+    with pytest.raises(ValueError):decode({"isError":True,"structuredContent":data},"file123")
+    with pytest.raises(ValueError):request("https://private.invalid")

@@ -2,6 +2,7 @@
 
 | Added path | Responsibility | Evidence |
 | --- | --- | --- |
+| [`workspace_pdf_preview.py`](../../api/agent_platform/workspace_pdf_preview.py) | Bound and store a provider-native PDF export as an internal same-run review artifact. | CI/live qualification pending |
 | [`document_templates.py`](../../api/agent_platform/document_templates.py) | Define versioned server-owned professional template profiles and authoring skill discovery without accepting executable template paths. | CI/live qualification pending |
 | [`office_visual_render.py`](../../api/agent_platform/office_visual_render.py) | Preflight Office packages in the isolated task environment and render bounded actual pages with a fresh LibreOffice profile. | CI/live qualification pending |
 | [`workspace_authoring.py`](../../api/agent_platform/workspace_authoring.py) | Generate native styled Workspace content, charts and cards; enforce ordered batch bounds and structured formula admission. | CI/live qualification pending |
