@@ -6,9 +6,9 @@ from datetime import datetime, timezone
 TOKEN_TOTALS = """
 SELECT min(occurred_at) AS retained_since, max(occurred_at) AS latest_record,
 count(*) AS model_calls, count(*) FILTER (WHERE status<>'ok') AS non_ok_calls,
-sum(total_tokens) AS total_tokens, sum(input_tokens) AS input_tokens,
-sum(output_tokens) AS output_tokens, count(*) FILTER (WHERE total_tokens IS NULL) AS missing_token_calls,
-sum(total_tokens) FILTER (WHERE occurred_at>=date_trunc('day',now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') AS today_tokens,
+sum(total_tokens)::bigint AS total_tokens, sum(input_tokens)::bigint AS input_tokens,
+sum(output_tokens)::bigint AS output_tokens, count(*) FILTER (WHERE total_tokens IS NULL) AS missing_token_calls,
+sum(total_tokens) FILTER (WHERE occurred_at>=date_trunc('day',now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')::bigint AS today_tokens,
 count(*) FILTER (WHERE occurred_at>=date_trunc('day',now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' AND total_tokens IS NULL) AS today_missing_token_calls,
 sum(provider_cost_usd)::text AS recorded_cost_usd
 FROM model_usage_events
@@ -16,7 +16,7 @@ FROM model_usage_events
 TOKEN_DAILY = """
 SELECT (occurred_at AT TIME ZONE 'UTC')::date::text AS day,
 count(*) AS model_calls,count(*) FILTER (WHERE status<>'ok') AS non_ok_calls,
-sum(total_tokens) AS total_tokens,sum(input_tokens) AS input_tokens,sum(output_tokens) AS output_tokens,
+sum(total_tokens)::bigint AS total_tokens,sum(input_tokens)::bigint AS input_tokens,sum(output_tokens)::bigint AS output_tokens,
 count(*) FILTER (WHERE total_tokens IS NULL) AS missing_token_calls,
 sum(provider_cost_usd)::text AS recorded_cost_usd
 FROM model_usage_events WHERE occurred_at>=((now() AT TIME ZONE 'UTC')::date-89)::timestamp AT TIME ZONE 'UTC'
