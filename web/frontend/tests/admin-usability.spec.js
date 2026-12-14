@@ -89,3 +89,31 @@ test("admin assistant does not retry or present success after an unavailable inv
   await expect(page.getByLabel("Your question")).toHaveValue("Check recent activity");
   expect(requests).toBe(1);
 });
+
+
+test("founder dashboard presents recorded metrics, unknowns, and navigable MCP inventory",async({page})=>{
+ await mockAdmin(page);
+ await page.route("**/admin/api/evidence?view=analytics",r=>r.fulfill({json:{view:"analytics",observed_at:"2026-12-13T12:00:00Z",sources:{retained_token_totals:available([{total_tokens:9000,today_tokens:1000,model_calls:24,missing_token_calls:2}]),engagement:available([{active_owners_today:2,active_owners_30_calendar_days:8}]),daily_token_usage:available([{day:"2026-12-13",total_tokens:1000,input_tokens:700,output_tokens:300}]),daily_activity:available([{day:"2026-12-13",active_owners:2}]),attributed_daily_tokens:available([{day:"2026-12-13",average_known_tokens_per_attributed_owner:300}])}}}));
+ await page.route("**/admin/api/evidence?view=mcp",r=>r.fulfill({json:{view:"mcp",sources:{reviewed_provider_catalog:available([{provider:"fixture",reviewed_read_tools:"list_items"}]),connection_counts:available([{provider_id:"fixture",connections:3}])}}}));
+ await page.goto("/admin.html");
+ await expect(page.getByRole("heading",{name:"Platform pulse"})).toBeVisible();
+ await expect(page.getByRole("button",{name:/Recorded tokens to date/})).toContainText("9,000");
+ await expect(page.getByRole("button",{name:/Active owners today/})).toContainText("2");
+ await expect(page.getByText("Sampled HTTP requests, not unique users;",{exact:false})).toBeVisible();
+ await page.getByRole("button",{name:"Pause automatic refresh"}).click();
+ await expect(page.getByRole("button",{name:"Resume automatic refresh"})).toBeVisible();
+ await page.getByRole("navigation",{name:"Admin navigation"}).getByRole("button",{name:"MCP integrations",exact:true}).click();
+ await expect(page.getByText("list_items",{exact:true})).toBeVisible();
+});
+
+test("saved admin investigations can be reopened after page navigation",async({page})=>{
+ await mockAdmin(page);
+ await page.route("**/admin/api/investigations",r=>r.fulfill({json:{investigations:[{id,question:"What failed?",created_at:"2026-12-13T10:00:00Z",status:"completed"}]}}));
+ await page.route("**/admin/api/investigations?id=*",r=>r.fulfill({json:{id,question:"What failed?",created_at:"2026-12-13T10:00:00Z",report:{answer:"Historical finding.",sources:[{label:"Request evidence",route:"#evidence/request/"+id}]}}}));
+ await page.goto("/admin.html#investigations");
+ await page.getByRole("button",{name:/What failed/}).click();
+ await expect(page.getByText("Historical finding.",{exact:true})).toBeVisible();
+ await expect(page.getByText(/Historical answer, not refreshed evidence/)).toBeVisible();
+ await page.getByRole("button",{name:"Request evidence ↗"}).click();
+ await expect(page.getByRole("heading",{name:"Request at a glance"})).toBeVisible();
+});
