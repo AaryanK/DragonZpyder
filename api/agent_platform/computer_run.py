@@ -114,6 +114,13 @@ class ComputerRun:
         return getattr(self._transport, 'personal_files', False) is True
 
     @property
+    def command_deadline_limit(self):
+        # Only a pre-reserved long workflow grant can expose multi-minute commands.
+        if self._pre_reserved and self._grant.deadline_seconds == 600:
+            return getattr(self._transport, 'durable_command_deadline_limit', 60)
+        return getattr(self._transport, 'command_deadline_limit', 60)
+
+    @property
     def warm_reuse_enabled(self):
         return self._warm_pool is not None
 
@@ -276,7 +283,13 @@ class ComputerRun:
                 if self.failure_code:
                     raise RuntimeError("Computer run stopped: "+self.failure_code)
                 raise RuntimeError("Computer run stopped or budget exhausted")
-            self._time_left()
+            remaining = self._time_left()
+            if tool_id in ('terminal.exec','python.exec'):
+                requested = args.get('timeout_seconds',30)
+                if type(requested) is not int or not 1 <= requested <= self.command_deadline_limit:
+                    raise ValueError('Computer command exceeds trusted grant')
+                if requested > 120 and remaining < requested + 35:
+                    raise ValueError('Insufficient remaining workflow time for command and cleanup')
             self._remaining -= 1
             if self._operation_admission_factory is not None:
                 return await self._execute_personal_operation(tool_id,args)
@@ -310,7 +323,8 @@ class ComputerRun:
                         return output
                     allocated = await self._observe("computer_allocate",asyncio.wait_for(
                         self._transport.create(scope=self._grant.scope, profile="coding",
-                            ttl_seconds=max(60, min(1800, self._grant.deadline_seconds + 120))),
+                            ttl_seconds=max(60, min(1800, self._grant.deadline_seconds + 120)),
+                            **({"long_commands": True} if self.command_deadline_limit == 480 else {})),
                         timeout=remaining))
                     self._sandbox_id = allocated["id"]
                     if self._warm_pool is not None:
@@ -421,6 +435,9 @@ class ComputerRun:
 def computer_tools(run: ComputerRun) -> list:
     """Native LangChain tools; scope and VM identifiers are captured server-side."""
     from langchain_core.tools import tool, ToolException
+    max_deadline = getattr(run, 'command_deadline_limit', 60)
+    if max_deadline not in (60,120,480):
+        max_deadline = 60
 
     async def execute(tool_id: str, args: dict):
         try:
@@ -451,7 +468,7 @@ def computer_tools(run: ComputerRun) -> list:
         """Run a bounded shell command in the isolated task VM, not the API host. Network is off."""
         if not isinstance(command, str) or not 1 <= len(command) <= 16000:
             raise ToolException("Invalid bounded shell command")
-        if not 1 <= timeout_seconds <= 60:
+        if not 1 <= timeout_seconds <= max_deadline:
             raise ToolException("Invalid command deadline")
         return await execute("terminal.exec", {"command":command, "cwd":_path(cwd),
                                                 "timeout_seconds":timeout_seconds})
@@ -459,7 +476,7 @@ def computer_tools(run: ComputerRun) -> list:
     @tool
     async def computer_python(code: str, cwd: str = ".", timeout_seconds: int = 30) -> dict:
         """Execute Python in the isolated task VM; suitable for deterministic computation and tests."""
-        if not isinstance(code, str) or not 1 <= len(code) <= 32000 or not 1 <= timeout_seconds <= 60:
+        if not isinstance(code, str) or not 1 <= len(code) <= 32000 or not 1 <= timeout_seconds <= max_deadline:
             raise ToolException("Invalid bounded Python request")
         return await execute("python.exec", {"code":code, "cwd":_path(cwd),
                                               "timeout_seconds":timeout_seconds})
@@ -495,6 +512,8 @@ def computer_tools(run: ComputerRun) -> list:
     for item in bound:
         if enabled():
             item.description = TOOL_DESCRIPTIONS[item.name]
+        if max_deadline > 60 and item.name in ('computer_shell','computer_python'):
+            item.description += f' Extended namespace commands: up to {max_deadline} seconds, subject to remaining run budget. No detached background process.'
         if run is not None and run.persistent_files_enabled:
             item.description += " In this configuration files belong to the authenticated user and persist across conversations. Inspect existing files and use distinct paths for unrelated work; each call executes an independent process; background processes are not yet supported."
         item.handle_tool_error = True

@@ -8,7 +8,7 @@ if os.getuid() != 10001 or len(sys.argv) < 4:
     raise SystemExit(70)
 parent = int(sys.argv[1])
 seconds = int(sys.argv[2])
-if not 10 <= seconds <= 95 or os.getppid() != parent:
+if not 10 <= seconds <= 515 or os.getppid() != parent:
     raise SystemExit(71)
 libc = ctypes.CDLL(None, use_errno=True)
 libc.prctl.argtypes = [ctypes.c_int, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong]
