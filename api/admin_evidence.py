@@ -1266,10 +1266,11 @@ async def evidence(ledger, view, request_id=None, *, filters=None, request=None)
     elif view == "errors":
         from admin_metrics import MODEL_ERRORS
         from admin_records import HTTP_ERRORS,HTTP_ERROR_GROUPS
-        names=("recent_http_errors","http_error_groups","recent_model_failures","requests_needing_attention","workflow_attention","tool_failure_summary")
+        names=("recent_http_errors","http_error_groups","recent_model_failures","requests_needing_attention","workflow_attention","tool_failure_summary","client_daily_activity","stale_journal_attempts")
         reports=await asyncio.gather(_read(_conversation_db,HTTP_ERRORS),_read(_conversation_db,HTTP_ERROR_GROUPS),
             _read(usage_db,MODEL_ERRORS),_read(_conversation_db,REQUEST_ATTENTION),
-            _read(_conversation_db,INCIDENT_WORKFLOWS),_read(_conversation_db,TOOL_SUMMARY))
+            _read(_conversation_db,INCIDENT_WORKFLOWS),_read(_conversation_db,TOOL_SUMMARY),
+            _read(_conversation_db,CLIENT_ACTIVITY_DAILY,limit=240),_read(_conversation_db,JOURNAL_ATTENTION))
         result["sources"].update(zip(names,reports))
         result["note"]=("Separate bounded sources for recent HTTP, model, request, workflow and tool failures. "
             "They can overlap; do not sum them into a unique incident count. HTTP history begins with journal deployment; "
