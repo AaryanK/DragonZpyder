@@ -1,5 +1,12 @@
 # Codebase change records
 
+## 2026-12-13 — Interrupted request objective recovery
+
+- `api/agent_platform/first_party_chat.py`: Attach a bounded private server-owned original objective and ancestry to the exact human checkpoint message. The existing maintenance worker recovers it only from that turn, retains non-intermediate verified files and exact returned video quality receipts matched to stored digests, and strips the private continuation snapshot from status responses. No inference, external action, or permission is replayed by recovery.
+- `api/tests/test_first_party_request_ledger.py`: Exercise LangChain message conversion, exact request identity and ancestry, rejection of untrusted or malformed objective metadata, and digest/receipt validation of recovered media.
+
+These changes make interrupted objective evidence more complete, but do not authorize unattended re-execution of unresolved operations. Legacy checkpoints without server-owned objective metadata remain incomplete and are never assigned a fabricated original objective. Exact-head CI and real restart/provider acceptance remain required.
+
 ## 2026-12-13 — Required reliability test coverage and path-specific records
 
 - `.github/workflows/dragonzpyder-api.yml`: Install and check FFmpeg/ffprobe before the agent tests, and explicitly run the cross-capability media, binary attachment binding, and dynamic onboarding regression suites. Previously the explicit CI selection omitted these suites.
