@@ -47,7 +47,7 @@ async def investigate(request,ledger,actor,question,history):
         raise RuntimeError("Admin assistant busy")
     async with _slots:
         rid=str(uuid4())
-        ctx=AdminReadContext(ledger,request.app.state.http,actor)
+        ctx=AdminReadContext(ledger,request.app.state.http,actor,request=request)
         token=ADMIN_READ_CONTEXT.set(ctx)
         origin=origin_context.set(("admin:"+actor,rid,None))
         telemetry=RunTelemetry()
@@ -63,10 +63,13 @@ async def investigate(request,ledger,actor,question,history):
             report=summarize_agent_result(exact_turn_state(result,turn_id=turn,prompt=prompt,require_answer=True))
             # No fabricated evidence references. UI links come only from tool reads.
             sources=list({(s["route"],s["label"]):s for s in ctx.sources}.values())
-            return {"answer":report["answer"],"status":report["status"],"sources":sources,
+            result={"answer":report["answer"],"status":report["status"],"sources":sources,
                     "request_id":rid,"admin_reads":ctx.reads,
                     "observed_tools":report.get("successful_tools",[]),
                     "note":"Analysis of bounded recorded data, not a verified external action."}
+            from admin_records import archive
+            result["archived"]=await archive(actor,question,result)
+            return result
         finally:
             log.info("Admin investigation actor=%s request=%s reads=%s",actor,rid,ctx.reads)
             origin_context.reset(origin)
