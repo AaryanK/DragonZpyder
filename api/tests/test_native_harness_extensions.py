@@ -1116,3 +1116,44 @@ def test_recovery_cannot_override_external_blocker_or_add_active_widget():
     assert "requires approval" in report["answer"]
     assert "Computer operation unconfirmed" in report["answer"]
     assert validated_reconciliation_fields({"objective_status":"verified","tool_execution_status":"unconfirmed"})=={"tool_execution_status":"unconfirmed"}
+
+
+def test_long_compute_requires_reserved_extended_grant():
+    from agent_platform.computer import ComputerScope
+    from agent_platform.computer_run import ComputerRun, ComputerRunGrant
+    scope=ComputerScope("personal","owner-test",str(uuid4()))
+    transport=SimpleNamespace(command_deadline_limit=120,durable_command_deadline_limit=480)
+    short=ComputerRun(transport,ComputerRunGrant(scope,deadline_seconds=180))
+    ordinary=ComputerRun(transport,ComputerRunGrant(scope,deadline_seconds=600))
+    durable=ComputerRun(transport,ComputerRunGrant(scope,deadline_seconds=600),
+                        admission=object(),pre_reserved=True)
+    assert short.command_deadline_limit==120
+    assert ordinary.command_deadline_limit==120
+    assert durable.command_deadline_limit==480
+
+
+def test_video_review_reports_actual_decode_and_signal_diagnostics(tmp_path, monkeypatch):
+    import json
+    import shutil
+    import subprocess
+    import hashlib
+    from agent_platform.video_review import video_review_program
+    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+        pytest.skip("ffmpeg not installed in this test environment")
+    pytest.importorskip("PIL")
+    monkeypatch.chdir(tmp_path)
+    subprocess.run(["ffmpeg","-v","error","-f","lavfi","-i","color=black:s=160x120:r=12",
+                    "-f","lavfi","-i","anullsrc=r=44100:cl=mono","-t","2",
+                    "-c:v","mpeg4","-c:a","aac","input.mp4"],check=True,timeout=20)
+    result=subprocess.run(["python","-c",video_review_program("input.mp4","preview.jpg")],
+                          capture_output=True,text=True,check=True,timeout=55)
+    report=json.loads(result.stdout)
+    assert report["source_sha256"]==hashlib.sha256((tmp_path/"input.mp4").read_bytes()).hexdigest()
+    assert report["image_sha256"]==hashlib.sha256((tmp_path/"preview.jpg").read_bytes()).hexdigest()
+    assert report["decode"]["status"]=="passed"
+    assert report["has_audio"] and len(report["sample_times"])==6
+    assert all(frame["near_uniform"] for frame in report["frame_stats"])
+    assert report["audio_video_duration_difference"] is not None
+    result=subprocess.run(["python","-c",video_review_program("input.mp4","preview.jpg")],
+                          capture_output=True,text=True,timeout=55)
+    assert result.returncode!=0  # never overwrite existing previews

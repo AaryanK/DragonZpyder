@@ -1,5 +1,12 @@
 # Codebase change records
 
+## 2026-12-13 — Workstation and reliability branch reconciliation
+
+- `api/agent_platform/computer_artifacts.py`: Preserve both newly merged workstation sampled visual review and digest-bound decoded-media publication, exact artifact scopes and bounded structural receipts. A matching review digest does not establish semantic quality.
+- `api/agent_platform/harness.py`: Retain both merged workstation review guidance and explicit original objective, attachment and validation instructions.
+
+Reconciled fixed branch heads against the current develop commit without discarding upstream paths. Fresh combined CI is required; CAD/GL tools remain deferred by the merged workstation scope change, not silently enabled.
+
 ## 2026-12-13 — Interrupted request objective recovery
 
 - `api/agent_platform/first_party_chat.py`: Attach a bounded private server-owned original objective and ancestry to the exact human checkpoint message. The existing maintenance worker recovers it only from that turn, retains non-intermediate verified files and exact returned video quality receipts matched to stored digests, and strips the private continuation snapshot from status responses. No inference, external action, or permission is replayed by recovery.
@@ -75,6 +82,46 @@ Retain newer pinned Google routing implementation from develop rather than reint
 - `api/tests/test_cross_capability_media.py`: Exercise failed external actions, continuation ancestry, video format and diagnostic redaction.
 
 Initial API and general CI passed; authenticated cross-provider acceptance, automatic recovery and remaining objective/effect reconciliation are outstanding.
+
+## 2026-12-13 — Scope reduction approved for workstation rollout
+
+- `apps/sandbox_runner/Dockerfile.namespace`: Exclude Blender and ManimGL until qualified; retain Manim Community, TeX, OpenSCAD and FreeCAD.
+- `.github/workflows/cpu-workstation.yml`: Qualify only the supported image and ordinary memory profile; retain all isolation and supported workload gates.
+- `apps/sandbox_runner/workstation_extended_qualification.mjs`: Remove deferred applications from required probes, assert original resource limits and explicitly log deferral.
+- `apps/sandbox_runner/namespace_backend.mjs`: Remove the experimental enlarged memory profile and ManimGL mount; retain ordinary trusted namespace configuration.
+- `apps/sandbox_runner/namespace_guest.py`: Restore original 1 GiB address-space hard limit.
+- `apps/sandbox_runner/namespace_backend.test.mjs`: Remove only tests for the deferred resource profile.
+- `api/agent_platform/computer_capabilities.py`: Advertise only retained engines; explicitly disclose deferral.
+- `apps/sandbox_runner/README.md`: Document narrowed rollout and unchanged isolation requirements.
+
+Previous exact-head qualification passed every retained workload. Blender failed file-size limits and ManimGL failed graphics context creation; neither is claimed qualified. Fresh CI and live deployment evidence remain required.
+
+
+## 2026-12-13 — Headless EGL and Blender failure isolation
+
+- `apps/sandbox_runner/Dockerfile.namespace`: Patch only the reviewed pinned ManimGL camera's default standalone context to explicitly select EGL, using the documented ModernGL headless backend. No X server or network fallback.
+- `apps/sandbox_runner/workstation_extended_qualification.mjs`: Independently exercise the EGL context, Blender version and startup, and compressed native Blender save/reopen with an eight-vertex mesh assertion. Retain all prior probes and report bounded more complete diagnostic output on failure.
+
+Head 15c5160d passed the expanded resource profile checks and five other workflows, but failed the workstation image qualification on Blender SIGXFSZ and ManimGL's default standalone context creation. The actual Blender source of the file-size signal remains unknown. The compressed-save path is a candidate repair, not established success. No sandbox resource or syscall policy change in this increment. Re-run the real image gate.
+
+## 2026-12-13 — Bounded native CAD/GL workstation qualification
+
+- `apps/sandbox_runner/namespace_backend.mjs`: Permit the fixed opt-in CAD/GL virtual address-space profile only on an operator-enabled service with a verified finite 2–4 GiB aggregate cgroup memory cap and single-session configuration. Keep the normal 1 GiB profile.
+- `apps/sandbox_runner/namespace_guest.py`: Set 3 GiB virtual address space only when selected by the trusted launcher. Retain hard process, file, core, CPU limits and namespace cleanup.
+- `apps/sandbox_runner/computer_tool.py`: Default bounded native allocator/graphics threads, noninteractive matplotlib and disabled Python bytecode writes; no capability/network expansion.
+- `.github/workflows/cpu-workstation.yml`: Qualify the expanded profile within a real 2 GiB aggregate memory cap, no additional swap and two CPUs.
+- `apps/sandbox_runner/workstation_extended_qualification.mjs`: Check exact hard limits inside the guest before retained CAD/ManimGL/long-command probes.
+- `apps/sandbox_runner/namespace_backend.test.mjs`: Verify fail-closed profile selection, no model parameter or additional mounts.
+- `apps/sandbox_runner/README.md`: Record opt-in contract and qualification limitations.
+
+Exact-head 16fa4165 passed Manim Community Cairo, TeX and MP4 decode, wheelhouse, OpenSCAD, FreeCAD and 65/125-second commands. Blender failed with a file-size signal and ManimGL failed with MemoryError. Larger virtual mappings and reduced allocator/thread overhead are candidate repairs, not proven fixes. The new exact-head image and all tests must pass; no production configuration changed.
+
+## 2026-12-13 — Constrained workstation encoder repair
+
+- `apps/sandbox_runner/Dockerfile.namespace`: Set the reviewed Manim 0.19 PyAV video encoder thread count to one at image build, with an exact source anchor; avoid automatic encoder thread pressure under the existing sandbox limits.
+- `apps/sandbox_runner/workstation_qualification.mjs`: Assert unchanged address-space and process limits and the installed encoder configuration before actual TeX scene render and MP4 decode.
+
+Previous exact-head image build, dependency checks and namespace isolation passed; video encoder open failed. Automatic codec threading is a candidate cause, not yet proven. Real image rebuild and complete workstation qualification remain mandatory.
 
 ## 2026-12-13 — Google Workspace reconnect recovery
 
@@ -4184,3 +4231,26 @@ Qualification gaps: production Drive/People/Calendar/Docs/Sheets/Slides/Gmail ca
 
 Production acceptance after PR #387 showed repeated schema failures, including previously working Gmail. The exact underlying remote rejection is not established; this containment restores the previous ordinary SDK path and adds fixed diagnostics. No credential, scope, deployment or approval-flag changes. Live Google verification is required; previous Drive/Contacts failures may remain.
 
+## CPU workstation reconciliation (2026-12-13)
+
+- `.github/workflows/cpu-workstation.yml`: Build exact CPU workstation image and run credential-free media, runner and namespace qualification.
+- `api/agent_platform/computer.py`: Carry explicit signed durable command grants and isolated workspace selection in one valid allocation payload.
+- `api/agent_platform/computer_artifacts.py`: Review video frames and audio signals; bind review evidence to published bytes while retaining effect receipts.
+- `api/agent_platform/computer_capabilities.py`: Describe verified-at-runtime CPU application inventory, offline wheels and output checks.
+- `api/agent_platform/computer_run.py`: Enforce trusted command deadline budgets and retain default foreground bounds.
+- `api/agent_platform/harness.py`: Guide task-specific rendered artifact inspection and correction without unverified quality claims.
+- `api/agent_platform/native_workflows.py`: Bound longer authorized compute phases and separately schedule continuation while preserving checkpoint recovery.
+- `api/agent_platform/video_review.py`: Sample decoded video frames and bounded audio diagnostics with exact source digest and restricted demuxers.
+- `api/tests/test_native_harness_extensions.py`: Exercise long-compute grant policy and real media diagnostics with synthetic fixtures.
+- `api/tests/test_workstation_video_review.py`: Test low frame rates, mismatched audio duration and rejection of disguised playlists.
+- `apps/sandbox_runner/Dockerfile.namespace`: Build CPU-only scientific, animation and CAD tooling with reviewed offline wheel cache.
+- `apps/sandbox_runner/computer_tool.py`: Support bounded longer namespace execution without widening legacy VM limits.
+- `apps/sandbox_runner/namespace_backend.mjs`: Select per-session long-command authorization, mount reviewed runtime assets read-only and preserve disk separation.
+- `apps/sandbox_runner/namespace_guest.py`: Apply bounded command watchdog and CPU allowance while preserving private guest isolation.
+- `apps/sandbox_runner/namespace_launch.py`: Extend the fixed host launcher watchdog bound for authorized long computation.
+- `apps/sandbox_runner/scope.mjs`: Validate signed long-command allocation requests and preserve explicit snapshot filesystem selection.
+- `apps/sandbox_runner/scope.test.mjs`: Verify long commands are denied by default and bounded when explicitly authorized.
+- `apps/sandbox_runner/workstation_extended_qualification.mjs`: Exercise CAD, ManimGL, offline packages and multi-minute execution in a synthetic namespace.
+- `apps/sandbox_runner/workstation_qualification.mjs`: Verify CPU package imports, Cairo math rendering, LaTeX and decode inside a synthetic namespace.
+- `.github/workflows/cpu-workstation.yml`: Qualify private procfs mounts on the disposable offline CI host; retain actual isolation and software gates.
+- `apps/sandbox_runner/namespace_backend.mjs`: Record bounded stderr only for the fixed credential-free startup probe, without exposing production workload output.
