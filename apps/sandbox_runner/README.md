@@ -1,8 +1,66 @@
 # DragonZpyder isolated computer execution plane
 
-## Shared namespace execution host for MCP (2026-12-10)
+## CPU workstation expansion (candidate)
 
-The existing private Computer service can additionally host the fixed MCP protocol executor. Build `apps/sandbox_runner/Dockerfile.namespace` from the repository root so the API's canonical MCP code is packaged directly. The exact signed `/v2/computer/mcp-operation` route requires durable nonce coordination and `DRAGONZPYDER_MCP_EXECUTION_HOST_ENABLED=1`; it is not a user Computer tool or session. UID/GID 10002 is separate from all Computer guests (10001); credentials are transient stdin and only enter the isolated SDK child after namespace attestation. The API keeps identity, grants, approvals and encrypted durable credentials. No direct-connect fallback. The existing Computer guest stays offline. The API must explicitly set `DRAGONZPYDER_MCP_REMOTE_RUNNER_ENABLED=1` only after the host is deployed; actual signed preflight, OAuth and Computer regression acceptance remain necessary.
+The guest retains the ordinary 1 GiB virtual address-space hard limit. The candidate enlarged CAD/GL profile is deferred together with Blender and ManimGL; no new resource entitlement is introduced.
+
+The namespace image adds Manim Community 0.19 (Cairo), TeX/dvisvgm, ImageMagick,
+Pandoc and general-purpose scientific, imaging, video, audio and spreadsheet
+libraries. Existing FFmpeg, Python, Node and document tools remain. No GPU,
+network policy change, new provider, or privileged user installation.
+
+Build from the repository root using Dockerfile.namespace. Image build checks
+pip dependency consistency, imports and CLI presence. On a separate,
+credential-free qualification service, run the existing namespace qualification
+and then `DRAGONZPYDER_NAMESPACE_QUALIFY_ONLY=1 node workstation_qualification.mjs`
+from /app. The latter uses the actual filtered guest Python path, checks package
+versions, renders a small original Euler identity clip with MathTex and Cairo,
+and checks dimensions, duration and full decoding. Both checks must pass before
+rollout. Check image size, cold start, memory and existing MCP/Computer regression
+tests before deploying. Build-time imports alone do not prove guest execution.
+
+Additional CPU capabilities are FreeCAD and OpenSCAD. Run `DRAGONZPYDER_NAMESPACE_QUALIFY_ONLY=1 node workstation_extended_qualification.mjs` in the dedicated qualification deployment to test the retained CAD engines, offline packages and extended commands. Blender and ManimGL are intentionally excluded from the image and release gate; earlier failures remain recorded. No relaxation of UNIX socket or network isolation is introduced.
+The candidate wheelhouse supports offline project-local Python installation
+from a small reviewed cache; approved local wheels can also be used. Arbitrary
+online package fetching and system package installation by users are not supported.
+
+An opt-in 120-second namespace command limit requires
+`DRAGONZPYDER_COMPUTER_EXTENDED_COMMANDS_ENABLED=1` on both runner and API/worker.
+The default remains 60 seconds. The signed transport, namespace watchdog,
+guest supervisor and per-process CPU deadline are extended together. Existing
+run budgets and admission limits continue to apply. No background process
+survival, durable render queue or cancellation semantics are claimed.
+
+The existing authorized visual review tool now also samples six video frames
+with timestamps, checks source and preview digests, and invokes the same
+metered vision operation. It does not verify every frame, audio or mathematical
+correctness; the harness must repair identified issues and re-review.
+No production availability is claimed. Image build, real namespace tests,
+capacity and regression checks remain rollout gates.
+
+### Durable multi-minute compute and stronger artifact review (candidate)
+Set DRAGONZPYDER_COMPUTER_DURABLE_LONG_COMMANDS_ENABLED=1 on runner, API and
+Hatchet worker only after qualification. Existing pre-reserved authorized
+workflow phases may run for 600 seconds, with individual commands capped at
+480 seconds and remaining-time headroom. Foreground commands remain at 60 or
+opt-in 120 seconds. Hatchet's wake transport is bounded at 660 seconds and
+queues the next persisted phase separately. For longer workloads, split into
+checkpointed phases with explicit artifact handoffs. Existing cancellation
+checks, admission, spend reservations, no-replay fences and watchdog remain.
+A cancellation during a running command does not yet guarantee immediate guest
+termination: it can run until its watchdog expires and cleanup is confirmed.
+This is not arbitrary hours-long single-process execution or resumable process
+memory. Qualify actual multi-minute compute, authority revocation, cancellation,
+phase continuation, restart and timeout behavior on a separate service.
+
+Video review also reports bounded full-stream decoding when time permits,
+black/silent intervals, sampled luminance and audio/video stream durations.
+The vision tool accepts task-specific criteria and ties review evidence to the
+published source digest; changed bytes invalidate the review. These are advisory
+signals, not full frame-by-frame or semantic audio review. Model-guided correction
+requires rerendering and reviewing again. No arbitrary online dependency fetching,
+privileged install, host/device access or new network entitlement is introduced.
+
 
 ## 2026-12-04 — Railway-native Computer service (qualification pending)
 
