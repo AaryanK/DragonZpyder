@@ -527,7 +527,10 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
         Optional authoring compiles a native structured spec instead of raw updates (pass updates={}):
         docs {title,subtitle,sections:[{heading,paragraphs,level}]}; slides {slides:[{title,subtitle,cards:[{heading,body}]}]};
         sheets {sheets:[{name,rows,formats,charts}]} with formula cells {"formula":"=..."},
-        zero-based column formats and chart category/values columns. Raw updates remain supported.
+        zero-based column formats and chart category/values columns. Optional template_id selects
+        a built-in profile from load_authoring_skill; slides additionally accept layout
+        cards/comparison/stack/title. Structured formulas only admit local approved functions.
+        Raw updates remain supported through the existing authorization path.
         For a hypothetical SaaS forecast use authoring={template:"saas_forecast",assumptions:{...}}
         with explicitly provided inputs or clearly labeled defaults. This creates three live scenarios,
         dashboard and independent numeric checks; it does not fetch real financial data.

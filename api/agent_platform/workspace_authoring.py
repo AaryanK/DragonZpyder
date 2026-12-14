@@ -240,8 +240,8 @@ def spreadsheet(spec):
             values=[]
             for ci,value in enumerate(row):
                 if isinstance(value,dict) and set(value)=={"formula"}:
-                    formula=_text(value["formula"],500)
-                    if not formula.startswith("="):raise ValueError("Invalid formula")
+                    from .workspace_formula_security import validate_formula
+                    formula=validate_formula(value["formula"])
                     entered={"formulaValue":formula}
                 elif type(value) is bool: entered={"boolValue":value}
                 elif type(value) in (int,float) and math.isfinite(value): entered={"numberValue":value}

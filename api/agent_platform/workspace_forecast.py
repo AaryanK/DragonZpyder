@@ -106,4 +106,4 @@ def build(spec):
                    "charts":[{"title":"Scenario revenue comparison","kind":"COLUMN","category":0,"values":[3]}]})
     # Put dashboard first, so the workbook opens on the executive summary.
     sheets=[sheets[-1],*sheets[:-1]]
-    return {"sheets":sheets},checks
+    return {"sheets":sheets,"template_id":"financial_model"},checks
