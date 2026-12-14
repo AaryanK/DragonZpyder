@@ -38,6 +38,10 @@ RUN /usr/bin/python3 -m venv --copies /opt/dz-manimgl \
     && /opt/dz-manimgl/bin/pip check \
     && chmod -R a+rX,go-w /opt/dz-manimgl \
     && command -v blender && command -v openscad && command -v freecadcmd
+# ManimGL 1.7.2 selects the default X11 standalone context on Linux.
+# The worker has no X server or network. Explicitly select Mesa's headless
+# EGL backend, as supported by ModernGL; fail closed on an upstream change.
+RUN /opt/dz-manimgl/bin/python -c 'from pathlib import Path; p=Path("/opt/dz-manimgl/lib/python3.11/site-packages/manimlib/camera/camera.py"); s=p.read_text(); a="moderngl.create_standalone_context()"; assert s.count(a)==1, "ManimGL camera patch anchor changed"; p.write_text(s.replace(a, "moderngl.create_standalone_context(backend=\x27egl\x27)"))'
 # A small reviewed offline package cache. Install into user workspace only.
 RUN mkdir -p /opt/dz-wheelhouse \
     && /opt/operly-py/bin/pip download --only-binary=:all: --dest /opt/dz-wheelhouse \
