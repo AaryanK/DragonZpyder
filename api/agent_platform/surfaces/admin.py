@@ -9,7 +9,7 @@ import os
 
 from .registry import SurfaceDefinition
 
-EvidenceView = Literal["catalog","recent","request","coverage","tools","workflows","product","incidents","hatchet","resources","costs","capabilities","live","delivery","alerts","invoices"]
+EvidenceView = Literal["catalog","recent","request","coverage","tools","workflows","product","incidents","hatchet","resources","costs","capabilities","live","delivery","alerts","invoices","analytics","errors","mcp"]
 OperationsSource = Literal["overview","railway","resources","traffic_history","traffic","github","repository","langfuse","activity","configuration"]
 
 @dataclass
@@ -17,6 +17,7 @@ class AdminReadContext:
     ledger: object
     http: object
     actor: str
+    request: object = None
     reads: int = 0
     inspected: set[str] = field(default_factory=set)
     sources: list[dict] = field(default_factory=list)
@@ -64,7 +65,7 @@ def build_admin_surface_tools():
 
     @tool
     async def surface_admin_evidence(view: EvidenceView, request_id: str = "", start: str = "", end: str = "", conversation_id: str = "", offset: int = 0) -> dict:
-        """Read admin evidence: recent requests (UTC dates, offset pages of 100), a request by UUID, live activity, incidents, alerts, tool performance, workflows, Hatchet, product, resources, costs, capability checks, delivery, coverage, invoices or database catalog. For request view supply the exact UUID. Read-only; no customer content."""
+        """Read admin evidence: recent requests (UTC dates, offset pages of 100), a request by UUID, live activity, incidents, alerts, tool performance, workflows, Hatchet, product, resources, costs, capability checks, delivery, coverage, invoices, analytics (daily and retained tokens, active users and attributed per-owner token averages), errors (recent HTTP/model/request/tool/workflow failures), MCP inventory and adoption, or database catalog. For request view supply the exact UUID. Read-only; no customer content."""
         try:
             ctx.admit()
             if ADMIN_READ_CONTEXT.get() is not ctx:
@@ -74,6 +75,7 @@ def build_admin_surface_tools():
             if view=="recent":
                 params={k:v for k,v in {"start":start,"end":end,"conversation_id":conversation_id,"offset":str(offset)}.items() if v}
                 options["filters"]=recent_filters(params)
+            if view=="mcp": options["request"]=ctx.request
             result=await evidence(ctx.ledger,view,origin,**options)
             route="#evidence/"+view+("/"+str(origin) if origin else "")
             if origin and result.get("sources",{}).get("requests",{}).get("state")=="available" and len(result["sources"]["requests"].get("rows",[]))==1:
