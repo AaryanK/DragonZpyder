@@ -1682,6 +1682,64 @@ def recoverable_checkpoint_turn(values,request_id):
         return None
 
 
+def checkpoint_recovery_objective(current, request_id):
+    """Read only the exact server-authored human message's private metadata.
+
+    Never derive authorization or the original objective from generated text,
+    an augmented prompt, a provider response, or an older conversation turn.
+    """
+    messages=current.get("messages",[]) if isinstance(current,dict) else []
+    if not messages:
+        return {}
+    turn=messages[0]
+    expected=checkpoint_turn_id(request_id)
+    if getattr(turn,"type",None)!="human" or getattr(turn,"id",None) not in (expected,"connection-resume:"+expected):
+        return {}
+    meta=getattr(turn,"response_metadata",{})
+    snapshot=meta.get("dz_recovery_objective") if isinstance(meta,dict) else None
+    if not isinstance(snapshot,dict) or set(snapshot)!={"root_request_id","message","parent_request_id"}:
+        return {}
+    try:
+        root=UUID(snapshot["root_request_id"])
+        parent=UUID(snapshot["parent_request_id"]) if snapshot["parent_request_id"] is not None else None
+        original=snapshot["message"]
+        if (not isinstance(original,str) or not 1<=len(original.strip())<=12000
+                or parent==request_id or (parent is None and root!=request_id)):
+            return {}
+    except (ValueError,TypeError,AttributeError):
+        return {}
+    return {"incomplete_resume":{"root_request_id":str(root),"message":original},
+            **({"resumed_from_request_id":str(parent)} if parent is not None else {})}
+
+
+def checkpoint_video_quality(current, verified):
+    """Recover only exact stored-output structural receipts from this turn."""
+    from .tool_outcomes import tool_outcome
+    by_id={f.get("id"):f.get("sha256") for f in verified}
+    receipts={}
+    for message in current.get("messages",[]):
+        if (getattr(message,"type",None)!="tool" or getattr(message,"name",None)!="computer_publish_file"
+                or tool_outcome(message)!="returned"):
+            continue
+        try:
+            raw=message.content
+            value=json.loads(raw) if isinstance(raw,str) and len(raw)<=32000 else raw
+            q=value.get("media_validation")
+            fid=value.get("id")
+            if (fid not in by_id or not isinstance(q,dict) or q.get("sha256")!=by_id[fid]
+                    or q.get("structural_readback") is not True or q.get("decode_checked") is not True
+                    or type(q.get("duration_ms")) is not int or not 0<q["duration_ms"]<=600000
+                    or type(q.get("video_frames")) is not int or q["video_frames"]<1
+                    or type(q.get("audio_stream")) is not bool or type(q.get("audio_signal")) is not bool):
+                continue
+            receipts[fid]={"id":fid,"sha256":q["sha256"],"structural_readback":True,"decode_checked":True,
+                **{k:q[k] for k in ("duration_ms","video_frames","audio_stream","audio_signal")},
+                "semantic_verified":False,"visual_reviewed":False}
+        except (ValueError,TypeError,AttributeError,KeyError):
+            continue
+    return list(receipts.values())
+
+
 async def recover_interrupted_request(db, *, owner, request_id, row, runtime):
     """Reconcile a stale request from its exact checkpoint, without any dispatch.
 
@@ -1716,8 +1774,10 @@ async def recover_interrupted_request(db, *, owner, request_id, row, runtime):
         from . import artifacts
         verified=[]
         if artifacts.enabled():
-            rows=await db.fetch("""SELECT id FROM dz_agent_artifacts WHERE owner_id=$1 AND run_id=$2
-                AND direction='generated' AND storage_state='ready' ORDER BY created_at DESC LIMIT 20""",
+            rows=await db.fetch("""SELECT id FROM dz_agent_artifacts a WHERE owner_id=$1 AND run_id=$2
+                AND direction='generated' AND storage_state='ready'
+                AND COALESCE(to_jsonb(a)->>'delivery_role','unclassified')<>'intermediate'
+                ORDER BY CASE WHEN to_jsonb(a)->>'delivery_role'='final' THEN 0 ELSE 1 END,created_at DESC LIMIT 20""",
                 owner,request_id)
             for item in rows:
                 try:
@@ -1730,7 +1790,9 @@ async def recover_interrupted_request(db, *, owner, request_id, row, runtime):
                             "External effects may be unconfirmed; reconcile them before continuing. No action was replayed.",
                   "dispatch":"dragonzpyder_first_party","status":"incomplete",
                   "termination_reason":"interrupted_execution_recovered",
-                  "history_turn_id":checkpoint_turn_id(request_id),"artifacts":verified,
+                  "history_turn_id":current["messages"][0].id,"artifacts":verified,
+                  "artifact_quality":checkpoint_video_quality(current,verified),
+                  **checkpoint_recovery_objective(current,request_id),
                   "execution_receipts":execution_receipt_report(report),
                   "thread_checkpointed":True,"objective_verified":False,
                   "recovery_requires_reconciliation":True,"continuation_available":True}
@@ -1794,7 +1856,8 @@ async def request_status(request_id: UUID, request: Request):
                 recovered=await recover_interrupted_request(db,owner=user,request_id=request_id,row=row,
                     runtime=getattr(request.app.state,"agent_runtime",None))
             if recovered is not None:
-                result.update(status="completed",response=recovered)
+                result.update(status="completed",response={k:v for k,v in recovered.items()
+                    if k not in {"connection_resume","incomplete_resume"}})
         except Exception:
             # Status reads must remain usable if checkpoint recovery is unavailable.
             pass
@@ -2532,7 +2595,7 @@ def _exact_turn_state(values, turn_id, prompt, *, require_answer):
         raise RuntimeError("Current turn unavailable") from exc
 
 
-async def _run_checkpointed_turn(agent, prompt, config, db, user, request_id, emit, *, workflow_context=()):
+async def _run_checkpointed_turn(agent, prompt, config, db, user, request_id, emit, *, workflow_context=(), recovery_objective=None):
     """Recover bounded failures without executing the request twice."""
     from .runtime import (controlled_termination_reason, summarize_agent_result,
                           summarize_checkpoint_evidence)
@@ -2540,9 +2603,14 @@ async def _run_checkpointed_turn(agent, prompt, config, db, user, request_id, em
 
     turn_id = ("connection-resume:" if _resume_root.get() else "") + (checkpoint_turn_id(request_id) if request_id is not None else str(uuid4()))
     reason = None
+    turn={"role":"user","content":prompt,"id":turn_id}
+    if recovery_objective is not None:
+        # LangChain response metadata survives the checkpoint but is not
+        # an instruction or part of the provider-facing prompt content.
+        turn["response_metadata"]={"dz_recovery_objective":recovery_objective}
     try:
         result = await _invoke_cancellable(agent, {
-            "messages": [*workflow_context, {"role": "user", "content": prompt, "id": turn_id}],
+            "messages": [*workflow_context, turn],
         }, config, db, user, request_id, emit)
         _exact_turn_state(result, turn_id, prompt, require_answer=True)
     except HTTPException:
@@ -3092,8 +3160,11 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 background = context_messages(await workflow_results(db, user, conversation_id, limit=12))
                 from .mcp_actions import context_messages as mcp_context_messages
                 background.extend(mcp_context_messages(await _conversation_mcp_updates(request,user,conversation_id)))
+                recovery_objective=({"root_request_id":str(objective_root),"message":objective_message,
+                    "parent_request_id":str(continuation_parent) if continuation_parent is not None else None}
+                    if original_objective_available and objective_root is not None and payload.request_id is not None else None)
                 report = await _run_checkpointed_turn(agent, message, config, db, user, payload.request_id, emit,
-                    **({"workflow_context": background} if background else {}))
+                    **({"workflow_context": background} if background else {}),recovery_objective=recovery_objective)
             else:
                 await authority()
                 turn = asyncio.create_task(_run_checkpointed_turn(agent, message, config, db, user, payload.request_id, emit))
