@@ -1145,7 +1145,7 @@ async def _origin_key(connect, request_id):
     return None
 
 
-async def evidence(ledger, view, request_id=None, *, filters=None):
+async def evidence(ledger, view, request_id=None, *, filters=None, request=None):
     from agent_platform.first_party_chat import _conversation_db
     from identity.http_bridge import _identity_db
 
@@ -1253,6 +1253,36 @@ async def evidence(ledger, view, request_id=None, *, filters=None):
                           "Old inflight timestamps and retry due dates are attention signals, not proof of a stalled worker. "
                           "Claimed cron runs do not establish completion. Outbox sent markers do not establish downstream "
                           "receipt. Hatchet internal queues and worker heartbeats are not queried.")
+    elif view == "analytics":
+        from admin_metrics import TOKEN_TOTALS,TOKEN_DAILY,attributed_tokens
+        names=("retained_token_totals","daily_token_usage","engagement","daily_activity","attributed_daily_tokens")
+        reports=await asyncio.gather(_read(usage_db,TOKEN_TOTALS,limit=1),_read(usage_db,TOKEN_DAILY,limit=90),
+            _read(_conversation_db,PRODUCT_ACTIVITY,limit=1),_read(_conversation_db,PRODUCT_DAILY,limit=30),
+            attributed_tokens(_conversation_db,usage_db))
+        result["sources"].update(zip(names,reports))
+        result["note"]=("UTC calendar days. Cumulative totals cover retained model usage records, not necessarily all historical consumption. "
+            "Missing tokens are unknown, not zero. Daily average is known tokens per distinct owner of matched recent first-party chat origins; "
+            "not a platform-wide average or a count of registered accounts. Scheduled and unlinked usage is not included in that average.")
+    elif view == "errors":
+        from admin_metrics import MODEL_ERRORS
+        from admin_records import HTTP_ERRORS,HTTP_ERROR_GROUPS
+        names=("recent_http_errors","http_error_groups","recent_model_failures","requests_needing_attention","workflow_attention","tool_failure_summary")
+        reports=await asyncio.gather(_read(_conversation_db,HTTP_ERRORS),_read(_conversation_db,HTTP_ERROR_GROUPS),
+            _read(usage_db,MODEL_ERRORS),_read(_conversation_db,REQUEST_ATTENTION),
+            _read(_conversation_db,INCIDENT_WORKFLOWS),_read(_conversation_db,TOOL_SUMMARY))
+        result["sources"].update(zip(names,reports))
+        result["note"]=("Separate bounded sources for recent HTTP, model, request, workflow and tool failures. "
+            "They can overlap; do not sum them into a unique incident count. HTTP history begins with journal deployment; "
+            "handled logical failures may not have HTTP error status. Missing records do not establish success.")
+    elif view == "mcp":
+        from admin_metrics import mcp_inventory,mcp_accounts
+        registry,connections,history=await asyncio.gather(mcp_inventory(),
+            mcp_accounts(request) if request is not None else asyncio.sleep(0,result={"state":"unavailable","rows":[],"truncated":False}),
+            _read(_conversation_db,MCP_CONNECTION_HISTORY))
+        result["sources"].update({"reviewed_provider_catalog":registry,"connection_counts":connections,"recent_connection_operations":history})
+        result["note"]=("Reviewed registry capabilities are not a live remote tool list or proof of account authorization. "
+            "Connection state is persisted; an expired access token may be refreshable. Counts are grouped by provider and state; "
+            "owners can appear in several groups. History is pseudonymous and sampled; no account secrets are returned.")
     elif view == "product":
         names = ("engagement", "daily_activity", "first_observed_retention")
         queries = ((PRODUCT_ACTIVITY, 1), (PRODUCT_DAILY, 30), (PRODUCT_RETENTION, 60))
