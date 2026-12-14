@@ -1,5 +1,18 @@
 # Codebase change records
 
+## 2026-12-13 — Required reliability test coverage and path-specific records
+
+- `.github/workflows/dragonzpyder-api.yml`: Install and check FFmpeg/ffprobe before the agent tests, and explicitly run the cross-capability media, binary attachment binding, and dynamic onboarding regression suites. Previously the explicit CI selection omitted these suites.
+- `api/agent_platform/mcp_interactive.py`: Carry exact scoped artifact binding descriptors through provider-driven interactive invocation and validate materialized arguments.
+- `api/agent_platform/mcp_network_boundary.py`: Preserve the signed binary descriptor in isolated interactive operations without expanding ordinary input bounds.
+- `api/agent_platform/media_tools.py`: Resolve prior published artifacts using trusted foreground scope, retaining explicit scheduled and voice grants.
+- `api/tests/test_mcp_artifact_binding.py`: Exercise large binary forms, restricted identities and read-only Sent metadata verification without resending.
+- `api/tests/test_shared_artifacts_postgres.py`: Exercise real owner/conversation/digest authorization, output discovery and cancellation in PostgreSQL.
+- `apps/sandbox_runner/mcp_runner.mjs`: Admit exact pinned signed Workspace binary forms, preserving ordinary and app payload limits.
+- `apps/sandbox_runner/tests/mcp_artifact_transport.test.mjs`: Verify acceptance of actual-sized binary forms and rejection of foreign identity, unreviewed policy and ordinary oversized requests.
+
+Head 8199ebed passed API, general CI, scoped sandbox and isolated MCP checks, but failed the documentation gate because grouped path records did not match its one-path-per-line parser. Dedicated new suites were not all run. Fresh exact-head CI remains mandatory.
+
 ## 2026-12-13 — Digest-bound video quality and exact historical action receipts
 
 - `api/agent_platform/media_composition.py`: Add an isolated video validation program using fixed container demuxers, source digest before/after decoding, positive decoded frame count, measured duration and a non-silent audio signal check. Extend narration-timed static storyboards to four minutes at 12 fps, retaining wall-clock and storage bounds. No claim of speech recognition or visual synchronization.
