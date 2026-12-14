@@ -105,6 +105,14 @@ async def lifespan(app: FastAPI):
     await parent_budget.open()
     log.warning("Atomic parent-budget gateway status=%s",
                 "ready" if parent_budget.active else "disabled")
+    app.state.admin_records_ready=False
+    if len(os.getenv("DRAGONZPYDER_ADMIN_TOKEN",""))>=40:
+        try:
+            from admin_records import prepare
+            await prepare()
+            app.state.admin_records_ready=True
+        except Exception:
+            log.warning("Admin records storage unavailable; ordinary API unaffected")
     agent_runtime = None
     mcp_pool = None
     try:
@@ -310,7 +318,17 @@ async def headers(request: Request, call_next):
             return JSONResponse({"detail":"Voice turn requires bounded Content-Length"},status_code=411,headers={"cache-control":"no-store"})
         if int(length)>7_700_000:
             return JSONResponse({"detail":"Voice utterance exceeds bound"},status_code=413,headers={"cache-control":"no-store"})
-    response = await call_next(request)
+    from admin_records import area_for,should_record,record
+    journal_ready=getattr(request.app.state,"admin_records_ready",False)
+    eligible=journal_ready and request.url.path!="/internal/admin/error-event"
+    try:
+        response = await call_next(request)
+    except Exception:
+        if eligible:
+            await record("api",area_for(request.url.path),request.method,500,"unhandled_exception")
+        raise
+    if eligible and should_record(response.status_code):
+        await record("api",area_for(request.url.path),request.method,response.status_code,"http_error")
     response.headers["x-content-type-options"] = "nosniff"
     response.headers["referrer-policy"] = "no-referrer"
     response.headers["cache-control"] = "no-store"
@@ -742,6 +760,47 @@ async def _inference(prefix: str, request: Request, stream_sink=None):
         return JSONResponse({"status": "created", "job_id": item["job_id"],
                              "atomic_gateway_enforced": True})
 
+    if path == "/internal/admin/error-event":
+        if not admin_authorized(request):
+            return denied(401,"Admin service authentication required")
+        if request.method!="POST":
+            return denied(405,"POST required")
+        if not getattr(request.app.state,"admin_records_ready",False):
+            return denied(503,"Error journal unavailable")
+        from admin_records import record
+        try:
+            raw=bytearray()
+            async for chunk in request.stream():
+                raw.extend(chunk)
+                if len(raw)>1024: return denied(413,"Error event too large")
+            item=json.loads(raw)
+            if not isinstance(item,dict) or set(item)!={"area","method","status","category"}:
+                raise ValueError()
+            if any(not isinstance(item[k],str) for k in ("area","method","category")) or type(item["status"]) is not int:
+                raise ValueError()
+            saved=await record("web",item["area"],item["method"],item["status"],item["category"])
+        except (ValueError,TypeError):
+            return denied(400,"Invalid error event")
+        return JSONResponse({"recorded":saved},status_code=200 if saved else 503)
+    if path == "/internal/admin/investigations":
+        if not admin_authorized(request):
+            return denied(401,"Admin service authentication required")
+        if request.method!="GET":
+            return denied(405,"GET required")
+        actor=request.headers.get("x-dz-admin-actor","")
+        if not re.fullmatch(r"[a-f0-9]{24}",actor):
+            return denied(403,"Trusted administrator actor required")
+        try:
+            ident=UUID(request.query_params["id"]) if "id" in request.query_params else None
+        except ValueError:
+            return denied(400,"Invalid investigation ID")
+        from admin_records import investigations
+        try:
+            result=await investigations(actor,ident)
+        except Exception:
+            return denied(503,"Investigation archive unavailable")
+        return JSONResponse(result,headers={"cache-control":"no-store"}) if result is not None else denied(404,"Investigation not found")
+
     if path == "/internal/admin/assistant":
         if not admin_authorized(request):
             return denied(401, "Admin service authentication required")
@@ -816,7 +875,7 @@ async def _inference(prefix: str, request: Request, stream_sink=None):
         if request.method != "GET":
             return denied(405, "Method not allowed")
         view = request.query_params.get("view", "coverage")
-        if view not in {"catalog", "recent", "request", "coverage", "tools", "workflows", "product", "incidents", "hatchet", "resources", "costs", "capabilities", "live", "delivery", "alerts", "invoices"}:
+        if view not in {"catalog", "recent", "request", "coverage", "tools", "workflows", "product", "incidents", "hatchet", "resources", "costs", "capabilities", "live", "delivery", "alerts", "invoices", "analytics", "errors", "mcp"}:
             return denied(400, "Invalid evidence view")
         origin_id = None
         if view == "request":
@@ -831,6 +890,7 @@ async def _inference(prefix: str, request: Request, stream_sink=None):
                 options["filters"] = recent_filters(request.query_params)
             except (ValueError, OverflowError):
                 return denied(400, "Invalid recent request filters")
+        if view=="mcp": options["request"]=request
         return JSONResponse(await evidence(ledger, view, origin_id, **options),
                             headers={"cache-control": "no-store"})
 
