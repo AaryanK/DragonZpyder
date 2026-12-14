@@ -1,5 +1,12 @@
 # Codebase change records
 
+## 2026-12-13 — Headless EGL and Blender failure isolation
+
+- `apps/sandbox_runner/Dockerfile.namespace`: Patch only the reviewed pinned ManimGL camera's default standalone context to explicitly select EGL, using the documented ModernGL headless backend. No X server or network fallback.
+- `apps/sandbox_runner/workstation_extended_qualification.mjs`: Independently exercise the EGL context, Blender version and startup, and compressed native Blender save/reopen with an eight-vertex mesh assertion. Retain all prior probes and report bounded more complete diagnostic output on failure.
+
+Head 15c5160d passed the expanded resource profile checks and five other workflows, but failed the workstation image qualification on Blender SIGXFSZ and ManimGL's default standalone context creation. The actual Blender source of the file-size signal remains unknown. The compressed-save path is a candidate repair, not established success. No sandbox resource or syscall policy change in this increment. Re-run the real image gate.
+
 ## 2026-12-13 — Bounded native CAD/GL workstation qualification
 
 - `apps/sandbox_runner/namespace_backend.mjs`: Permit the fixed opt-in CAD/GL virtual address-space profile only on an operator-enabled service with a verified finite 2–4 GiB aggregate cgroup memory cap and single-session configuration. Keep the normal 1 GiB profile.
