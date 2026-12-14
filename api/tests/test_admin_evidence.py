@@ -916,3 +916,64 @@ def test_device_clock_uses_local_day_and_date_specific_dst_offsets():
     assert repeated["status"]=="ambiguous"
     assert {x["utc"] for x in repeated["candidates"]}=={"2027-11-07T06:30:00+00:00","2027-11-07T07:30:00+00:00"}
     assert resolve("2026-12-14T08:00",None)["status"]=="timezone_required"
+
+
+def test_admin_metrics_do_not_divide_all_platform_tokens_by_registered_accounts():
+    from admin_metrics import attributed_tokens
+    from agent_platform.inference_telemetry import origin_key
+    from contextlib import asynccontextmanager
+    from uuid import uuid4
+    a,b,c=uuid4(),uuid4(),uuid4()
+    keys=[origin_key("owner-a",a),origin_key("owner-a",b),origin_key("owner-b",c)]
+    class Application:
+        @asynccontextmanager
+        async def transaction(self,*,readonly):
+            assert readonly
+            yield
+        async def fetch(self,sql):
+            return [{"owner_id":"owner-a","request_id":a},{"owner_id":"owner-a","request_id":b},{"owner_id":"owner-b","request_id":c}]
+    class Usage(Application):
+        async def fetch(self,sql,origins):
+            assert set(origins)==set(keys)
+            return [{"origin_key":keys[0],"day":"2026-12-13","tokens":100,"calls":1,"missing":0},
+                    {"origin_key":keys[1],"day":"2026-12-13","tokens":200,"calls":1,"missing":0},
+                    {"origin_key":keys[2],"day":"2026-12-13","tokens":None,"calls":1,"missing":1}]
+    @asynccontextmanager
+    async def app_db():
+        yield Application()
+    @asynccontextmanager
+    async def usage_db():
+        yield Usage()
+    result=asyncio.run(attributed_tokens(app_db,usage_db))
+    assert result["state"]=="available"
+    assert result["rows"]==[{"day":"2026-12-13","attributed_tokens":300,
+        "owners_with_known_tokens":1,"known_token_calls":2,"missing_token_calls":1,
+        "average_known_tokens_per_attributed_owner":300.0}]
+    assert "owner-a" not in str(result) and keys[0] not in str(result)
+
+
+def test_admin_error_event_scope_and_archive_authority(monkeypatch):
+    from fastapi.testclient import TestClient
+    import main, admin_records
+    monkeypatch.setenv("DRAGONZPYDER_ADMIN_TOKEN","A"*48)
+    monkeypatch.setattr(main.app.state,"admin_records_ready",True,raising=False)
+    calls=[]
+    async def fake_record(service,area,method,status,category):
+        calls.append((service,area,method,status,category))
+        return True
+    async def fake_archive(actor,ident):
+        return {"investigations":[]}
+    monkeypatch.setattr(admin_records,"record",fake_record)
+    monkeypatch.setattr(admin_records,"investigations",fake_archive)
+    client=TestClient(main.app)
+    token={"authorization":"Bearer "+"A"*48}
+    event={"area":"chat","method":"POST","status":503,"category":"http_error"}
+    assert client.post("/internal/admin/error-event",json=event).status_code==401
+    assert client.post("/internal/admin/error-event",json={**event,"payload":"secret"},headers=token).status_code==400
+    assert client.post("/internal/admin/error-event",json=event,headers=token).json()=={"recorded":True}
+    assert ("web","chat","POST",503,"http_error") in calls
+    assert client.get("/internal/admin/investigations",headers=token).status_code==403
+    assert client.get("/internal/admin/investigations",headers={**token,"x-dz-admin-actor":"a"*24}).status_code==200
+    assert admin_records.area_for("/v2/personal/chat/private-id")=="chat"
+    assert admin_records.area_for("/malicious/path")=="other"
+    assert admin_records.should_record(503) and not admin_records.should_record(200)
