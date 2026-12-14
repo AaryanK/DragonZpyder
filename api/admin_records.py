@@ -21,6 +21,7 @@ CREATE INDEX IF NOT EXISTS dz_admin_investigations_actor_idx ON dz_admin_investi
 AREAS=frozenset({"chat","voice","workflows","mcp","identity","admin","inference","files","web","other"})
 METHODS=frozenset({"GET","POST","PUT","PATCH","DELETE","HEAD","OPTIONS"})
 CATEGORIES=frozenset({"http_error","unhandled_exception"})
+_write_slots=asyncio.Semaphore(8)
 SERVICES=frozenset({"api","web"})
 
 def area_for(path):
@@ -47,9 +48,12 @@ async def record(service,area,method,status,category):
         return False
     # Structured service logs remain a fallback if database writes fail.
     log.warning("admin_http_error service=%s area=%s method=%s status=%s category=%s",service,area,method,status,category)
+    if _write_slots.locked():
+        log.warning("admin_http_error persistence_overloaded")
+        return False
     try:
         from agent_platform.first_party_chat import _conversation_db
-        async with asyncio.timeout(1):
+        async with _write_slots, asyncio.timeout(1):
             async with _conversation_db() as db:
                 await db.execute("INSERT INTO dz_admin_error_events(id,service,area,method,status,category) VALUES($1,$2,$3,$4,$5,$6)",uuid4(),service,area,method,status,category)
         return True
