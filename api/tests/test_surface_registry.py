@@ -129,3 +129,15 @@ def test_widget_catalog_covers_all_generations_and_preserves_action_semantics():
     assert by_id["action_review"]["source"]=="backend_action"
     assert by_id["app_result"]["source"]=="recorded_mcp_result"
     assert all(set(x)=={"id","versions","placement","state","source","interactions"} for x in WIDGET_CONTRACTS)
+
+
+def test_task_adaptive_composition_guidance_reuses_existing_contracts():
+    web = SURFACES.bind(product="dragonzpyder", name="web", modality="text")
+    assert "Task-adaptive composition:" in web.guidance
+    assert "no-code" in web.guidance
+    assert "memory_search tool is available" in web.guidance
+    assert "saved layouts, locks and active edits take precedence" in web.guidance
+    assert "Missing memory or failed recall must not block the task" in web.guidance
+    assert "Do not save inferred preferences" in web.guidance
+    assert "Preserve canonical source bindings" in web.guidance
+    assert [tool.name for tool in web.tools] == ["surface_web_describe"]
