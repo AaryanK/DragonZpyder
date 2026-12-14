@@ -23,9 +23,19 @@ GMAIL_ENDPOINT = "https://gmailmcp.googleapis.com/mcp/v1"
 ADAPTERS = {(GMAIL_ENDPOINT, "send_message"): "gmail_attachment_v1"}
 
 
+def artifact_form_allowed(policy):
+    if not policy.get("interactive_form"):
+        return True
+    # The reviewed Google stateless form path can retain exact binary
+    # arguments across explicit user-approved legs. No app/legacy callbacks.
+    from .google_workspace_mcp import is_google_workspace
+    return (policy.get("provider_driven_form") is True and not policy.get("provider_read")
+            and is_google_workspace(policy.get("provider"),policy.get("issuer"),policy.get("endpoint")))
+
+
 def adapter_for_policy(policy):
     if (policy.get("provider") != "googlegmail" or policy.get("mode") != "sdk_auto"
-            or policy.get("interactive_form") or policy.get("app_view")):
+            or not artifact_form_allowed(policy) or policy.get("app_view")):
         return None
     return ADAPTERS.get((policy.get("endpoint"), policy.get("tool")))
 
@@ -46,7 +56,7 @@ def _file_ids(ids):
     return parsed
 
 
-async def prepare_binding(policy, arguments, ids, *, owner, run_id, selected_ids, db_factory):
+async def prepare_binding(policy, arguments, ids, *, owner, run_id, selected_ids, db_factory, conversation_id=None):
     adapter = adapter_for_policy(policy)
     if adapter is None:
         raise PermissionError("No reviewed binary adapter for this action")
@@ -56,7 +66,8 @@ async def prepare_binding(policy, arguments, ids, *, owner, run_id, selected_ids
     async with db_factory() as db:
         for fid in parsed:
             await artifacts.require_run_artifact(db, owner=owner, file_id=fid,
-                selected_ids=selected_ids, run_id=run_id)
+                selected_ids=selected_ids, run_id=run_id,
+                **({"conversation_id":conversation_id} if conversation_id is not None else {}))
         rows = await artifacts.describe(db, owner=owner, ids=parsed)
     if sum(row["size"] for row in rows) > MAX_ARTIFACT_BYTES:
         raise ValueError("Combined attachments exceed artifact transport bound")
@@ -138,11 +149,24 @@ def operation_input_limit(operation, ordinary_limit=128000):
     if "artifact_bound" not in operation:
         return ordinary_limit
     grant = operation.get("grant", {})
-    if (operation.get("op") != "invoke"
+    kind=operation.get("op")
+    name=operation.get("name")
+    arguments=operation.get("arguments")
+    if kind=="interactive":
+        payload=operation.get("payload")
+        policy=payload.get("policy",{}) if isinstance(payload,dict) else {}
+        if (policy.get("interactive_form") is not True or not artifact_form_allowed(policy)
+                or policy.get("app_view") or policy.get("mode")!="sdk_auto"
+                or policy.get("tool")!=name or policy.get("endpoint")!=grant.get("url")
+                or payload.get("connection_id")!=grant.get("provider_id")
+                or grant.get("capabilities")!=[name] or "artifact_binding" in payload):
+            raise PermissionError("Invalid binary MCP interactive operation")
+        arguments=payload.get("arguments")
+    if (kind not in ("invoke","interactive")
             or operation.get("audience","model") != "model" or grant.get("sdk_mode") != "sdk_auto"
-            or operation.get("name") not in grant.get("capabilities", ())):
+            or name not in grant.get("capabilities", ())):
         raise PermissionError("Invalid binary MCP operation")
-    validate_wire_artifacts(grant.get("url"),operation.get("name"),operation.get("arguments"),operation["artifact_bound"])
+    validate_wire_artifacts(grant.get("url"),name,arguments,operation["artifact_bound"])
     return MAX_ARTIFACT_WIRE_BYTES
 
 
@@ -150,8 +174,8 @@ def operation_input_limit(operation, ordinary_limit=128000):
 # encoding. A trusted action policy, live schema and pinned artifact scope
 # authorize it; no provider names or field-name heuristics are needed.
 def schema_binding_allowed(policy):
-    return (policy.get("mode")=="sdk_auto" and not policy.get("interactive_form")
-            and not policy.get("app_view"))
+    return (policy.get("mode")=="sdk_auto" and artifact_form_allowed(policy)
+            and not policy.get("provider_read") and not policy.get("app_view"))
 
 
 def _validate_path(path):
@@ -197,7 +221,7 @@ def _validate_specs(specs, *, with_id=False):
             _file_ids([spec["file_id"]])
 
 
-async def prepare_schema_binding(policy,arguments,specs,*,owner,run_id,selected_ids,db_factory):
+async def prepare_schema_binding(policy,arguments,specs,*,owner,run_id,selected_ids,db_factory,conversation_id=None):
     if not schema_binding_allowed(policy) or type(arguments) is not dict:
         raise PermissionError("Artifact binding outside authorized MCP action")
     if len(json.dumps(arguments,ensure_ascii=True,allow_nan=False).encode())>16000:
@@ -209,7 +233,8 @@ async def prepare_schema_binding(policy,arguments,specs,*,owner,run_id,selected_
     async with db_factory() as db:
         for fid in dict.fromkeys(ids):
             await artifacts.require_run_artifact(db,owner=owner,file_id=fid,
-                selected_ids=selected_ids,run_id=run_id)
+                selected_ids=selected_ids,run_id=run_id,
+                **({"conversation_id":conversation_id} if conversation_id is not None else {}))
         rows=await artifacts.describe(db,owner=owner,ids=list(dict.fromkeys(ids)))
     by_id={row["id"]:row for row in rows}
     files=[]

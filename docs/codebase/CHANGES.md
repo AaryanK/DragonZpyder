@@ -1,5 +1,88 @@
 # Codebase change records
 
+## 2026-12-13 — Workstation and reliability branch reconciliation
+
+- `api/agent_platform/computer_artifacts.py`: Preserve both newly merged workstation sampled visual review and digest-bound decoded-media publication, exact artifact scopes and bounded structural receipts. A matching review digest does not establish semantic quality.
+- `api/agent_platform/harness.py`: Retain both merged workstation review guidance and explicit original objective, attachment and validation instructions.
+
+Reconciled fixed branch heads against the current develop commit without discarding upstream paths. Fresh combined CI is required; CAD/GL tools remain deferred by the merged workstation scope change, not silently enabled.
+
+## 2026-12-13 — Interrupted request objective recovery
+
+- `api/agent_platform/first_party_chat.py`: Attach a bounded private server-owned original objective and ancestry to the exact human checkpoint message. The existing maintenance worker recovers it only from that turn, retains non-intermediate verified files and exact returned video quality receipts matched to stored digests, and strips the private continuation snapshot from status responses. No inference, external action, or permission is replayed by recovery.
+- `api/tests/test_first_party_request_ledger.py`: Exercise LangChain message conversion, exact request identity and ancestry, rejection of untrusted or malformed objective metadata, and digest/receipt validation of recovered media.
+
+These changes make interrupted objective evidence more complete, but do not authorize unattended re-execution of unresolved operations. Legacy checkpoints without server-owned objective metadata remain incomplete and are never assigned a fabricated original objective. Exact-head CI and real restart/provider acceptance remain required.
+
+## 2026-12-13 — Required reliability test coverage and path-specific records
+
+- `.github/workflows/dragonzpyder-api.yml`: Install and check FFmpeg/ffprobe before the agent tests, and explicitly run the cross-capability media, binary attachment binding, and dynamic onboarding regression suites. Previously the explicit CI selection omitted these suites.
+- `api/agent_platform/mcp_interactive.py`: Carry exact scoped artifact binding descriptors through provider-driven interactive invocation and validate materialized arguments.
+- `api/agent_platform/mcp_network_boundary.py`: Preserve the signed binary descriptor in isolated interactive operations without expanding ordinary input bounds.
+- `api/agent_platform/media_tools.py`: Resolve prior published artifacts using trusted foreground scope, retaining explicit scheduled and voice grants.
+- `api/tests/test_mcp_artifact_binding.py`: Exercise large binary forms, restricted identities and read-only Sent metadata verification without resending.
+- `api/tests/test_shared_artifacts_postgres.py`: Exercise real owner/conversation/digest authorization, output discovery and cancellation in PostgreSQL.
+- `apps/sandbox_runner/mcp_runner.mjs`: Admit exact pinned signed Workspace binary forms, preserving ordinary and app payload limits.
+- `apps/sandbox_runner/tests/mcp_artifact_transport.test.mjs`: Verify acceptance of actual-sized binary forms and rejection of foreign identity, unreviewed policy and ordinary oversized requests.
+
+Head 8199ebed passed API, general CI, scoped sandbox and isolated MCP checks, but failed the documentation gate because grouped path records did not match its one-path-per-line parser. Dedicated new suites were not all run. Fresh exact-head CI remains mandatory.
+
+## 2026-12-13 — Digest-bound video quality and exact historical action receipts
+
+- `api/agent_platform/media_composition.py`: Add an isolated video validation program using fixed container demuxers, source digest before/after decoding, positive decoded frame count, measured duration and a non-silent audio signal check. Extend narration-timed static storyboards to four minutes at 12 fps, retaining wall-clock and storage bounds. No claim of speech recognition or visual synchronization.
+- `api/agent_platform/computer_artifacts.py`: Validate video before publication, enforce consistent filename/MIME, compare the validated digest with exported bytes, and retain structural receipts alongside independent storage readback.
+- `api/agent_platform/first_party_chat.py`: Pass the trusted quality receipt collector to computer publication; recover digest-matched video validation receipts from settled continuation ancestry and show upper duration bounds correctly.
+- `api/agent_platform/execution_contract.py`: Recognize explicit companion-output clauses after a direct creation request; require one exact published video to satisfy decode, non-silent audio when requested, and explicit duration-range obligations. Do not combine passing properties of different drafts.
+- `api/agent_platform/mcp_actions.py`, `api/agent_platform/mcp_managed_catalog.py`: Allow exact historical action receipt lookup to rebuild current dynamic discovery only after encrypted record integrity, owner and conversation checks. No redispatch.
+- `api/agent_platform/harness.py`: Distinguish decoded audio signal from verified spoken narration/caption quality and retain user requirements.
+- `api/tests/test_cross_capability_media.py`: Real FFmpeg positive/negative fixtures for audible, silent, video-only and fake MP4; verify duration range, companion file and exact digest constraints.
+- `api/tests/test_mcp_actions.py`: Verify historical receipt recovery, cross-owner/conversation denial before rediscovery and no duplicate mutation.
+
+Local command smoke tests using actual FFmpeg confirmed positive frames and progress for three synthetic files and peak audio -17.7 dB versus -91 dB for silence. These are not exact-head CI, provider acceptance or full semantic QA. Exact-head CI required. Google Gmail MCP get_message provides attachment metadata; as of 2026-12-01, RAW attachment retrieval requires a separate Gmail REST attachment read. No new REST egress or production scopes were authorized.
+
+## 2026-12-13 — Committed artifact continuity and provider-form attachment delivery
+
+- `api/agent_platform/artifacts.py`: Authorize historical generated outputs only with exact owner, current accepted request, same conversation, settled publishing request and committed artifact digest; exclude intermediate assets. Expose bounded metadata without retrieving bytes.
+- `api/agent_platform/first_party_chat.py`: Supply trusted foreground conversation scope to artifact, computer, media and MCP resolution, and bounded published metadata to the model independent of history compaction.
+- `api/agent_platform/computer_artifacts.py`, `api/agent_platform/media_tools.py`: Carry optional trusted conversation scope through byte resolution while retaining existing explicit workflow/voice grants.
+- `api/agent_platform/mcp_artifact_binding.py`: Bind authorized historical IDs; accept exact signed binary operations through pinned Google provider-driven forms while retaining aggregate and wire limits.
+- `api/agent_platform/mcp_actions.py`: Materialize bound bytes only for the dispatch leg, retain reference-only approval state, redact echoed bytes, and record bounded exact Gmail Sent metadata readback after completed send. Readback denial or mismatch never reopens a completed mutation.
+- `api/agent_platform/mcp_interactive.py`, `api/agent_platform/mcp_network_boundary.py`, `apps/sandbox_runner/mcp_runner.mjs`: Carry and validate the exact binary descriptor and signed connection/capability scope through provider approval legs. No blanket increase to ordinary request bounds.
+- `api/agent_platform/mcp_managed_catalog.py`, `api/agent_platform/harness.py`: Explain authorized cross-turn artifact binding and distinguish verified Sent metadata from attachment byte equality and recipient inbox delivery.
+- `api/agent_platform/workspace_results.py`: Match exact sent ID, labels, recipients, subject and attachment filename/MIME metadata without exposing those values in verification status.
+- `api/tests/test_mcp_artifact_binding.py`, `api/tests/test_shared_artifacts_postgres.py`, `apps/sandbox_runner/tests/mcp_artifact_transport.test.mjs`: Cover large binary provider-form transport, rejected foreign/app scopes, historical artifact authorization, exact sent metadata and read denial without mutation replay.
+
+Prior integrated revision 195cc96 passed all five workflows; all six Google public catalogs and both authenticated GitHub SDK reads passed isolation checks. New changes require exact-head CI and a real authorized Gmail attachment send/readback. Metadata verification does not prove bytes received or inbox delivery. The historical denial reason was not retained. No production deployment or external write was performed in this repair pass.
+
+
+## 2026-12-13 — Objective reliability integration and precise recovery
+
+- `api/agent_platform/mcp_managed_catalog.py`: Integrate #394's current-account action resolution before describe/prepare. Live metadata cache remains authority-rechecked; current exact schemas still gate dispatch.
+- `api/tests/test_dynamic_mcp_onboarding.py`: Integrate cross-turn discovery, external-recipient, unknown-tool and revocation regressions.
+- `api/admin_evidence.py`: Integrate #395 independent aggregate gateway coverage when application lookup cannot establish a unique correlation; retain newer develop transport implementation; expose missing advertised action code.
+- `api/tests/test_admin_evidence.py`: Cover absent, unavailable and ambiguous application ledger correlation without leaking owner/call IDs.
+- `api/observability.py`: Send the reviewed Langfuse ingestion version header.
+- `apps/sandbox_runner/trace_export.mjs`: Send the same ingestion version header from the isolated runner.
+- `api/agent_platform/first_party_chat.py`: Retain effective objective/selected artifacts through approval resumes; reject superseded continuation requests under the conversation lock; propagate reconciliation requirements from ancestors.
+- `api/agent_platform/runtime.py`: Clear only an exact proven pre-dispatch failure after a subsequent observed matching action receipt; retain unresolved/uncertain effects.
+- `api/agent_platform/execution_contract.py`: Keep objective status unconfirmed on an external action failure even when artifacts are verified.
+- `api/agent_platform/run_telemetry.py`: Include missing advertised action in the closed diagnostic code set.
+- `api/tests/test_cross_capability_media.py`: Cover exact matching, unrelated actions, reserved effects and approval ancestry.
+
+Retain newer pinned Google routing implementation from develop rather than reintroducing superseded #395 transport. Original CI: #393 image build and isolation passed but Manim/PyAV encoder failed; #395 authenticated GitHub reads passed both SDKs, public Workspace discovery blocked five services. Latest integrated CI and real authorized attachment send/readback remain required. No production scope expansion or deployment.
+
+## 2026-12-13 — Objective reliability and artifact continuity
+
+- `api/admin_evidence.py`: Project closed failure categories in per-request callback evidence, excluding raw provider content.
+- `api/agent_platform/execution_contract.py`: Require a native video artifact for direct video creation rather than treating HTML or audio as fulfillment.
+- `api/agent_platform/first_party_chat.py`: Recover final artifacts across authenticated continuation ancestry, preserve original objective and exact routine action identity, and re-read recovered outputs.
+- `api/agent_platform/run_telemetry.py`: Retain allowlisted operational failure categories only for trusted tool envelopes.
+- `api/agent_platform/runtime.py`: Mark unresolved external action failures incomplete even when discovery succeeded.
+- `api/agent_platform/workspace_results.py`: Distinguish local permission and action-policy denial from provider failures.
+- `api/tests/test_cross_capability_media.py`: Exercise failed external actions, continuation ancestry, video format and diagnostic redaction.
+
+Initial API and general CI passed; authenticated cross-provider acceptance, automatic recovery and remaining objective/effect reconciliation are outstanding.
+
 ## 2026-12-14 — Native Google PDF review export
 
 - `api/agent_platform/workspace_pdf_preview.py`: Verify exact Drive identity, PDF MIME, base64 bounds and readback; store a same-run intermediate artifact without forwarding binary content to inference.

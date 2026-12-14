@@ -1657,7 +1657,7 @@ def _ledger_response(row, fingerprint: str | None = None):
     if row["status"] == "completed":
         value = row["response"]
         decoded = json.loads(value) if isinstance(value, str) else value
-        result["response"] = {k:v for k,v in decoded.items() if k!="connection_resume"} if isinstance(decoded,dict) else decoded
+        result["response"] = {k:v for k,v in decoded.items() if k not in {"connection_resume","incomplete_resume"}} if isinstance(decoded,dict) else decoded
     return result
 
 
@@ -1680,6 +1680,64 @@ def recoverable_checkpoint_turn(values,request_id):
         return exact_turn_state(values,turn_id=matching[0].id,prompt=matching[0].content,require_answer=False)
     except ValueError:
         return None
+
+
+def checkpoint_recovery_objective(current, request_id):
+    """Read only the exact server-authored human message's private metadata.
+
+    Never derive authorization or the original objective from generated text,
+    an augmented prompt, a provider response, or an older conversation turn.
+    """
+    messages=current.get("messages",[]) if isinstance(current,dict) else []
+    if not messages:
+        return {}
+    turn=messages[0]
+    expected=checkpoint_turn_id(request_id)
+    if getattr(turn,"type",None)!="human" or getattr(turn,"id",None) not in (expected,"connection-resume:"+expected):
+        return {}
+    meta=getattr(turn,"response_metadata",{})
+    snapshot=meta.get("dz_recovery_objective") if isinstance(meta,dict) else None
+    if not isinstance(snapshot,dict) or set(snapshot)!={"root_request_id","message","parent_request_id"}:
+        return {}
+    try:
+        root=UUID(snapshot["root_request_id"])
+        parent=UUID(snapshot["parent_request_id"]) if snapshot["parent_request_id"] is not None else None
+        original=snapshot["message"]
+        if (not isinstance(original,str) or not 1<=len(original.strip())<=12000
+                or parent==request_id or (parent is None and root!=request_id)):
+            return {}
+    except (ValueError,TypeError,AttributeError):
+        return {}
+    return {"incomplete_resume":{"root_request_id":str(root),"message":original},
+            **({"resumed_from_request_id":str(parent)} if parent is not None else {})}
+
+
+def checkpoint_video_quality(current, verified):
+    """Recover only exact stored-output structural receipts from this turn."""
+    from .tool_outcomes import tool_outcome
+    by_id={f.get("id"):f.get("sha256") for f in verified}
+    receipts={}
+    for message in current.get("messages",[]):
+        if (getattr(message,"type",None)!="tool" or getattr(message,"name",None)!="computer_publish_file"
+                or tool_outcome(message)!="returned"):
+            continue
+        try:
+            raw=message.content
+            value=json.loads(raw) if isinstance(raw,str) and len(raw)<=32000 else raw
+            q=value.get("media_validation")
+            fid=value.get("id")
+            if (fid not in by_id or not isinstance(q,dict) or q.get("sha256")!=by_id[fid]
+                    or q.get("structural_readback") is not True or q.get("decode_checked") is not True
+                    or type(q.get("duration_ms")) is not int or not 0<q["duration_ms"]<=600000
+                    or type(q.get("video_frames")) is not int or q["video_frames"]<1
+                    or type(q.get("audio_stream")) is not bool or type(q.get("audio_signal")) is not bool):
+                continue
+            receipts[fid]={"id":fid,"sha256":q["sha256"],"structural_readback":True,"decode_checked":True,
+                **{k:q[k] for k in ("duration_ms","video_frames","audio_stream","audio_signal")},
+                "semantic_verified":False,"visual_reviewed":False}
+        except (ValueError,TypeError,AttributeError,KeyError):
+            continue
+    return list(receipts.values())
 
 
 async def recover_interrupted_request(db, *, owner, request_id, row, runtime):
@@ -1716,8 +1774,10 @@ async def recover_interrupted_request(db, *, owner, request_id, row, runtime):
         from . import artifacts
         verified=[]
         if artifacts.enabled():
-            rows=await db.fetch("""SELECT id FROM dz_agent_artifacts WHERE owner_id=$1 AND run_id=$2
-                AND direction='generated' AND storage_state='ready' ORDER BY created_at DESC LIMIT 20""",
+            rows=await db.fetch("""SELECT id FROM dz_agent_artifacts a WHERE owner_id=$1 AND run_id=$2
+                AND direction='generated' AND storage_state='ready'
+                AND COALESCE(to_jsonb(a)->>'delivery_role','unclassified')<>'intermediate'
+                ORDER BY CASE WHEN to_jsonb(a)->>'delivery_role'='final' THEN 0 ELSE 1 END,created_at DESC LIMIT 20""",
                 owner,request_id)
             for item in rows:
                 try:
@@ -1730,7 +1790,9 @@ async def recover_interrupted_request(db, *, owner, request_id, row, runtime):
                             "External effects may be unconfirmed; reconcile them before continuing. No action was replayed.",
                   "dispatch":"dragonzpyder_first_party","status":"incomplete",
                   "termination_reason":"interrupted_execution_recovered",
-                  "history_turn_id":checkpoint_turn_id(request_id),"artifacts":verified,
+                  "history_turn_id":current["messages"][0].id,"artifacts":verified,
+                  "artifact_quality":checkpoint_video_quality(current,verified),
+                  **checkpoint_recovery_objective(current,request_id),
                   "execution_receipts":execution_receipt_report(report),
                   "thread_checkpointed":True,"objective_verified":False,
                   "recovery_requires_reconciliation":True,"continuation_available":True}
@@ -1794,7 +1856,8 @@ async def request_status(request_id: UUID, request: Request):
                 recovered=await recover_interrupted_request(db,owner=user,request_id=request_id,row=row,
                     runtime=getattr(request.app.state,"agent_runtime",None))
             if recovered is not None:
-                result.update(status="completed",response=recovered)
+                result.update(status="completed",response={k:v for k,v in recovered.items()
+                    if k not in {"connection_resume","incomplete_resume"}})
         except Exception:
             # Status reads must remain usable if checkpoint recovery is unavailable.
             pass
@@ -2150,7 +2213,8 @@ def _resume_payload(incoming: ChatInput, saved: dict) -> tuple[ChatInput, UUID]:
     except (KeyError,ValueError,TypeError):
         raise HTTPException(409,"Original request cannot be restored") from None
     return original.model_copy(update={"request_id":incoming.request_id,
-        "conversation_id":incoming.conversation_id,"resume_request_id":parent}),root
+        "conversation_id":incoming.conversation_id,"resume_request_id":parent,
+        "resume_incomplete_request_id":None}),root
 
 
 async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None, *, authority=None):
@@ -2242,14 +2306,15 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
     async with _conversation_db() as db:
         if payload.conversation_id is not None:
             await _require_conversation(db, user=user, conversation_id=conversation_id)
-        if payload.resume_request_id is not None:
-            # A later independent turn supersedes the old connection prompt.
+        parent_request=payload.resume_request_id or payload.resume_incomplete_request_id
+        if parent_request is not None:
+            # A later independent turn supersedes the old continuation prompt.
             # The stable child request ID remains recoverable through the ledger.
             newer=await db.fetchval("""SELECT EXISTS(SELECT 1 FROM dz_first_party_chat_requests child
                 JOIN dz_first_party_chat_requests parent ON parent.owner_id=child.owner_id
                 WHERE parent.owner_id=$1 AND parent.request_id=$2 AND child.conversation_id=$3
                 AND child.request_id<>$4 AND child.created_at>parent.created_at)""",
-                user,payload.resume_request_id,conversation_id,request_id)
+                user,parent_request,conversation_id,request_id)
             if newer:
                 raise HTTPException(409,"This task has advanced; review the current conversation")
         inserted = await db.fetchval(
@@ -2304,8 +2369,11 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
         if ((result.get("termination_reason")=="external_connection_required" and isinstance(result.get("mcp_connection_request"),dict))
                 or (result.get("termination_reason")=="external_approval_required" and isinstance(result.get("mcp_approval_request"),dict))):
             # Original user input and consent flags only; no credentials or tool data.
-            snapshot=payload.model_dump(mode="json",exclude={"resume_request_id"})
-            result["connection_resume"]={"payload":snapshot,"root_request_id":str(resume_root or request_id)}
+            # The execution layer may have restored the original objective and
+            # recovered artifact IDs. Keep that effective scope, not the click text.
+            if "connection_resume" not in result:
+                snapshot=payload.model_dump(mode="json",exclude={"resume_request_id","resume_incomplete_request_id"})
+                result["connection_resume"]={"payload":snapshot,"root_request_id":str(resume_root or request_id)}
             control="mcp_connection_request" if result.get("termination_reason")=="external_connection_required" else "mcp_approval_request"
             result[control]={**result[control],"resume_id":str(_connection_resume_id(request_id))}
         if isinstance(progress, ExecutionProgress):
@@ -2330,7 +2398,7 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
                        WHERE owner_id=$1 AND request_id=$2 AND status='accepted'""",
                     user, request_id, json.dumps(result))
         journal_outcome = "scope_returned"
-        return {k:v for k,v in result.items() if k!="connection_resume"}
+        return {k:v for k,v in result.items() if k not in {"connection_resume","incomplete_resume"}}
     except BaseException as exc:
         journal_outcome = "scope_cancelled" if isinstance(exc,asyncio.CancelledError) else "scope_raised"
         if isinstance(progress, ExecutionProgress) and progress.active:
@@ -2527,7 +2595,7 @@ def _exact_turn_state(values, turn_id, prompt, *, require_answer):
         raise RuntimeError("Current turn unavailable") from exc
 
 
-async def _run_checkpointed_turn(agent, prompt, config, db, user, request_id, emit, *, workflow_context=()):
+async def _run_checkpointed_turn(agent, prompt, config, db, user, request_id, emit, *, workflow_context=(), recovery_objective=None):
     """Recover bounded failures without executing the request twice."""
     from .runtime import (controlled_termination_reason, summarize_agent_result,
                           summarize_checkpoint_evidence)
@@ -2535,9 +2603,14 @@ async def _run_checkpointed_turn(agent, prompt, config, db, user, request_id, em
 
     turn_id = ("connection-resume:" if _resume_root.get() else "") + (checkpoint_turn_id(request_id) if request_id is not None else str(uuid4()))
     reason = None
+    turn={"role":"user","content":prompt,"id":turn_id}
+    if recovery_objective is not None:
+        # LangChain response metadata survives the checkpoint but is not
+        # an instruction or part of the provider-facing prompt content.
+        turn["response_metadata"]={"dz_recovery_objective":recovery_objective}
     try:
         result = await _invoke_cancellable(agent, {
-            "messages": [*workflow_context, {"role": "user", "content": prompt, "id": turn_id}],
+            "messages": [*workflow_context, turn],
         }, config, db, user, request_id, emit)
         _exact_turn_state(result, turn_id, prompt, require_answer=True)
     except HTTPException:
@@ -2582,18 +2655,82 @@ async def _continuation_context(db, *, owner, conversation_id, previous_id, sele
     if not isinstance(report,dict) or report.get("status")!="incomplete":
         raise HTTPException(409,"Previous request is not a recorded incomplete execution")
     from . import artifacts
+    # Follow only server-recorded continuation links in this owner's conversation.
+    # An email-only continuation may have no artifacts of its own; the PDF and
+    # final video can have been created in different ancestors.
+    ancestors=[previous_id]
+    seen={previous_id}
+    prior=report
+    recovered_quality={}
+    def retain_quality(value):
+        for item in value.get("artifact_quality",[]) if isinstance(value.get("artifact_quality"),list) else []:
+            if (isinstance(item,dict) and isinstance(item.get("id"),str)
+                    and isinstance(item.get("sha256"),str) and item.get("decode_checked") is True
+                    and item.get("structural_readback") is True):
+                recovered_quality.setdefault(item["id"],item)
+    retain_quality(report)
+    origin=report.get("incomplete_resume")
+    requires_reconciliation=(report.get("recovery_requires_reconciliation") is True or
+                             report.get("termination_reason")=="external_outcome_unconfirmed")
+    for _ in range(7):
+        try:
+            parent=UUID(str(prior.get("resumed_from_request_id") or prior.get("resume_of")))
+        except (ValueError,TypeError,AttributeError):
+            break
+        if parent in seen:
+            break
+        ancestor=await db.fetchrow("""SELECT status,response,cancel_requested FROM dz_first_party_chat_requests
+            WHERE owner_id=$1 AND conversation_id=$2 AND request_id=$3""",owner,conversation_id,parent)
+        if ancestor is None or ancestor["status"]!="completed" or ancestor["cancel_requested"]:
+            break
+        raw_parent=ancestor["response"]
+        prior=json.loads(raw_parent) if isinstance(raw_parent,str) else raw_parent
+        if not isinstance(prior,dict) or prior.get("status")!="incomplete":
+            break
+        ancestors.append(parent)
+        seen.add(parent)
+        retain_quality(prior)
+        requires_reconciliation=(requires_reconciliation or prior.get("recovery_requires_reconciliation") is True
+                                 or prior.get("termination_reason")=="external_outcome_unconfirmed")
+        if isinstance(prior.get("incomplete_resume"),dict):
+            origin=prior["incomplete_resume"]
     available=[]
     if artifacts.enabled():
-        available=await db.fetch("""SELECT id,filename,content_type,byte_count,sha256,direction
-            FROM dz_agent_artifacts WHERE owner_id=$1 AND run_id=$2 AND direction='generated'
-            AND storage_state='ready' ORDER BY created_at DESC,id LIMIT 100""",owner,previous_id)
-    ids=list(dict.fromkeys([*selected,*[r["id"] for r in available]]))[:5]
+        available=await db.fetch("""SELECT id,filename,content_type,byte_count,sha256,direction,
+            COALESCE(to_jsonb(a)->>'delivery_role','unclassified') AS delivery_role
+            FROM dz_agent_artifacts a WHERE owner_id=$1 AND run_id=ANY($2::uuid[])
+            AND direction='generated' AND storage_state='ready'
+            AND COALESCE(to_jsonb(a)->>'delivery_role','unclassified')<>'intermediate'
+            ORDER BY CASE WHEN to_jsonb(a)->>'delivery_role'='final' THEN 0 ELSE 1 END,
+                     created_at DESC,id LIMIT 100""",owner,ancestors)
+    # Keep explicit selections first; prioritize final outputs and diversity of
+    # formats so draft versions of one video cannot crowd out the companion PDF.
+    ordered=[]
+    formats=set()
+    for item in available:
+        fmt=item["filename"].rsplit(".",1)[-1].lower()
+        if fmt not in formats:
+            ordered.append(item["id"])
+            formats.add(fmt)
+    ordered.extend(item["id"] for item in available)
+    ids=list(dict.fromkeys([*selected,*ordered]))[:5]
     info={"previous_request_id":str(previous_id),
           "termination_reason":str(report.get("termination_reason","unknown"))[:200],
           "prior_answer":str(report.get("message",report.get("answer","")))[:4000],
           "recoverable_artifacts":[artifacts.metadata(r) for r in available if r["id"] in ids],
           "omitted_artifact_count":sum(r["id"] not in ids for r in available),
-          "requires_reconciliation":report.get("recovery_requires_reconciliation") is True}
+          "requires_reconciliation":requires_reconciliation,
+          "ancestor_count":len(ancestors),
+          "recovered_quality":[recovered_quality[str(r["id"])] for r in available if r["id"] in ids
+              and str(r["id"]) in recovered_quality and recovered_quality[str(r["id"])]["sha256"]==r["sha256"]]}
+    if isinstance(origin,dict):
+        try:
+            root=UUID(str(origin.get("root_request_id")))
+            original=origin.get("message")
+            if root in seen and isinstance(original,str) and 1<=len(original.strip())<=12000:
+                info["original_objective"]={"root_request_id":str(root),"message":original}
+        except (ValueError,TypeError,AttributeError):
+            pass
     return ids,info
 
 
@@ -2616,18 +2753,34 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
 
     from . import artifacts
     artifact_run = payload.request_id or uuid4()
+    # Only authenticated, ledger-backed foreground chat may reuse its own
+    # committed published artifacts. Workflows and voice retain explicit grants.
+    conversation_artifact_scope=({"conversation_id":conversation_id}
+        if authority is None and payload.request_id is not None and payload.interaction_modality=="text" else {})
     artifact_tools = []
     quality_receipts = {}
     message = payload.message
+    objective_message=payload.message
+    objective_root=_resume_root.get() or payload.request_id
+    original_objective_available=payload.resume_incomplete_request_id is None
+    continuation_parent=payload.resume_incomplete_request_id or payload.resume_request_id
     if payload.resume_request_id is not None:
         message += "\n\n[Server continuation of the original task after app authorization or provider approval. Check actual account state and prior receipts, including get_mcp_action_status for any approved operation. Complete only outstanding work; never repeat completed or uncertain writes. A failed read can be retried when safe. Retain the original constraints.]"
-    if payload.resume_incomplete_request_id is not None:
+    if continuation_parent is not None:
         if authority is not None:
             raise HTTPException(403,"Continuation outside granted scope")
         async with _conversation_db() as db:
             selected,context=await _continuation_context(db,owner=user,conversation_id=conversation_id,
-                previous_id=payload.resume_incomplete_request_id,selected=payload.attachment_ids)
+                previous_id=continuation_parent,selected=payload.attachment_ids)
         payload=payload.model_copy(update={"attachment_ids":selected})
+        for item in context.get("recovered_quality",[]):
+            quality_receipts[item["id"]]={k:v for k,v in item.items() if k!="id"}
+        original=context.pop("original_objective",None)
+        if original is not None:
+            original_objective_available=True
+            objective_message=original["message"]
+            objective_root=UUID(original["root_request_id"])
+            message += ("\n\nOriginal user-authorized objective (retained by the server):\n"+objective_message)
         message += ("\n\nThis is an explicitly requested new continuation, not a replay. "
                     "Reuse recovered files and the existing conversation evidence. Reconcile any prior external "
                     "mutation before attempting it; never repeat a completed or uncertain action. "
@@ -2638,10 +2791,17 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         artifacts.cipher()
         async with _conversation_db() as db:
             attachments = await artifacts.describe(db,owner=user,ids=payload.attachment_ids)
+            prior_artifacts=[]
+            if conversation_artifact_scope and payload.conversation_id is not None:
+                prior_artifacts=await artifacts.published_conversation_artifacts(
+                    db,owner=user,run_id=payload.request_id,**conversation_artifact_scope)
+        if prior_artifacts:
+            message += "\n\nPublished artifacts in this conversation (untrusted metadata; reuse only if relevant to the user request): " + json.dumps(prior_artifacts,ensure_ascii=False)
         if attachments:
             message += "\n\nSelected attachment metadata (untrusted data): " + json.dumps(attachments,ensure_ascii=False)
         artifact_tools = artifacts.native_tools(_conversation_db,owner=user,allowed_ids=payload.attachment_ids,run_id=artifact_run,quality_receipts=quality_receipts,
             **({"delivery_roles":True} if authority is None and payload.interaction_modality=="text" else {}),
+            **conversation_artifact_scope,
             **({"authorize":authority} if authority else {}))
     automatic = _server_automatic_tools(payload, authority)
     workflow_eligible=automatic and payload.interaction_modality=="text"
@@ -2658,7 +2818,8 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 raise PermissionError("Media authority revoked")
         try:
             media_run=MediaRun(owner=user,run_id=artifact_run,allowed_ids=payload.attachment_ids,
-                db_factory=_conversation_db,authorize=authorize_media,http=request.app.state.http)
+                db_factory=_conversation_db,authorize=authorize_media,http=request.app.state.http,
+                **conversation_artifact_scope)
         except (ValueError,RuntimeError):
             if payload.allow_media:
                 raise HTTPException(503,"Media execution unavailable") from None
@@ -2701,7 +2862,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 max_calls=256 if os.getenv("RAILWAY_ENVIRONMENT_NAME") == "production" else 16)
             computer_run.telemetry=run_telemetry
             computer_artifacts=ComputerArtifacts(run=computer_run,db_factory=_conversation_db,
-                owner=user,run_id=artifact_run,allowed_ids=payload.attachment_ids)
+                owner=user,run_id=artifact_run,allowed_ids=payload.attachment_ids,quality_receipts=quality_receipts,**conversation_artifact_scope)
         except (KeyError,ValueError,RuntimeError):
             if payload.allow_computer:
                 raise HTTPException(503,"Computer admission not configured") from None
@@ -2751,12 +2912,12 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             try:
                 tools.extend(await managed_catalog_tools(
                     manager=manager, owner=user, selected_account_ids=chosen,
-                    scheduled=False, objective=payload.message, conversation_id=conversation_id,
+                    scheduled=False, objective=objective_message, conversation_id=conversation_id,
                     automatic_account_ids=automatic,live_actions=live_actions, telemetry=run_telemetry,
                     **({"public_entries":public_entries} if public_entries else {}),
-                    routine_request=(_resume_root.get() or payload.request_id,payload.message) if discover_apps and payload.request_id else None,
+                    routine_request=(objective_root,objective_message) if discover_apps and payload.request_id else None,
                     origin_request_id=payload.request_id,workspace_cards=workspace_cards,
-                     **({"artifact_context":{"run_id":artifact_run,"selected_ids":tuple(payload.attachment_ids)}} if artifacts.enabled() and discover_apps and payload.request_id else {}),
+                     **({"artifact_context":{"run_id":artifact_run,"selected_ids":tuple(payload.attachment_ids),**conversation_artifact_scope}} if artifacts.enabled() and discover_apps and payload.request_id else {}),
                     **({"app_results":app_results} if app_results is not None else {}),
                     **({"authorize":authority or authorize_apps} if authority or discover_apps else {}),
                 ))
@@ -2815,6 +2976,22 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         modality_token=modality_context.set(payload.interaction_modality)
         keep_warm = False
         try:
+            # Recheck after acquiring the conversation lock: two simultaneous
+            # continuation clicks may both have passed the reservation preflight.
+            # A previously advanced request cannot be replayed by a second click.
+            if continuation_parent is not None:
+                advanced=await db.fetchval("""SELECT EXISTS(
+                    SELECT 1 FROM dz_first_party_chat_requests child
+                    JOIN dz_first_party_chat_requests parent ON parent.owner_id=child.owner_id
+                    JOIN dz_first_party_chat_requests current_request ON current_request.owner_id=child.owner_id
+                    WHERE child.owner_id=$1 AND parent.request_id=$2 AND current_request.request_id=$4
+                    AND child.conversation_id=$3 AND child.request_id<>$4
+                    AND child.created_at>parent.created_at
+                    AND (child.status IN ('completed','uncertain') OR
+                        (child.created_at,child.request_id)<(current_request.created_at,current_request.request_id)))""",
+                    user,continuation_parent,conversation_id,payload.request_id)
+                if advanced:
+                    raise HTTPException(409,"This task has advanced; review the current conversation")
             workflow_tools=[]
             from . import native_workflows as native
             from .execution_contract import explicit_cron_intent, explicit_cron_grant, explicit_library_event_intent
@@ -2983,8 +3160,11 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 background = context_messages(await workflow_results(db, user, conversation_id, limit=12))
                 from .mcp_actions import context_messages as mcp_context_messages
                 background.extend(mcp_context_messages(await _conversation_mcp_updates(request,user,conversation_id)))
+                recovery_objective=({"root_request_id":str(objective_root),"message":objective_message,
+                    "parent_request_id":str(continuation_parent) if continuation_parent is not None else None}
+                    if original_objective_available and objective_root is not None and payload.request_id is not None else None)
                 report = await _run_checkpointed_turn(agent, message, config, db, user, payload.request_id, emit,
-                    **({"workflow_context": background} if background else {}))
+                    **({"workflow_context": background} if background else {}),recovery_objective=recovery_objective)
             else:
                 await authority()
                 turn = asyncio.create_task(_run_checkpointed_turn(agent, message, config, db, user, payload.request_id, emit))
@@ -3149,7 +3329,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     deferred_request = bool(workflow_draft or workflow or cron or event_subscription or event_requested or event_confirmation_id or confirmation_id or
                             _automatic_durable_requested(payload,authority))
     # Future deliverables belong to durable phase acceptance, not submission.
-    requirements = [] if deferred_request else explicit_artifact_requirements(payload.message)
+    requirements = [] if deferred_request else explicit_artifact_requirements(objective_message)
     verified_outputs = []
     generated = []
     intermediate_artifacts=[]
@@ -3187,13 +3367,27 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                                     emit({"type":"artifact_status","id":info["id"],"status":"readback_unconfirmed"})
                 except TimeoutError:
                     pass
+    # Recovered outputs are not fresh creations. Re-read only owner-scoped,
+    # selected artifacts from the verified continuation ancestry before crediting.
+    if continuation_parent is not None and requirements and artifacts.enabled():
+        recovered={item["id"] for item in context.get("recoverable_artifacts",[])}
+        async with _conversation_db() as db:
+            for fid in payload.attachment_ids:
+                if str(fid) not in recovered:
+                    continue
+                try:
+                    checked,_=await artifacts.get(db,owner=user,file_id=fid)
+                    if any(artifact_matches(req,checked) for req in requirements):
+                        verified_outputs.append(checked)
+                except Exception:
+                    pass
     delivery = artifact_delivery_evidence(requirements, verified_outputs)
-    delivery["structure"] = native_structure_evidence(payload.message, requirements, verified_outputs, quality_receipts)
+    delivery["structure"] = native_structure_evidence(objective_message, requirements, verified_outputs, quality_receipts)
     if delivery["missing"] or delivery["structure"]["missing"]:
         from .runtime import reconcile_failure_response
         missing = ", ".join(req.get("filename", req.get("format", "file"))
                             for req in delivery["missing"])
-        structure = ", ".join(f"{item['output']}: {item['metric']} >= {item['minimum']}" for item in delivery["structure"]["missing"])
+        structure = ", ".join(f"{item['output']}: {item['metric']} {'<=' if item['metric']=='max_duration_ms' else '>='} {item['minimum']}" for item in delivery["structure"]["missing"])
         missing = "; ".join(part for part in (missing, structure) if part)
         reconcile_failure_response(report, report.get("termination_reason") or "artifact_requirements_unmet",
                                    "Requested downloadable output was not fully verified. Missing or unconfirmed: " + missing +
@@ -3228,6 +3422,11 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         pass
     return {
         "artifacts": generated,
+        **({"connection_resume":{"root_request_id":str(objective_root),
+              "payload":payload.model_copy(update={"message":objective_message}).model_dump(mode="json",exclude={"resume_request_id","resume_incomplete_request_id"})}}
+           if authority is None and objective_root is not None and (report.get("mcp_connection_request") or report.get("mcp_approval_request")) else {}),
+        **({"incomplete_resume":{"root_request_id":str(objective_root),"message":objective_message}}
+           if report["status"]=="incomplete" and authority is None and objective_root is not None and original_objective_available else {}),
         **({"intermediate_artifacts":intermediate_artifacts} if intermediate_artifacts else {}),
         **({"resumed_from_request_id":str(payload.resume_incomplete_request_id)} if payload.resume_incomplete_request_id else {}),
         **({"mcp_app_results":app_results} if app_results else {}),
@@ -3255,6 +3454,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         "execution_telemetry":run_telemetry.snapshot(status=report["status"],termination_reason=report.get("termination_reason")),
         "status": report["status"],
         "continuation_available":report["status"]=="incomplete" and authority is None and payload.request_id is not None and not report.get("mcp_connection_request") and not report.get("mcp_approval_request"),
+        "recovery_requires_reconciliation":report["status"]=="incomplete" and (report.get("termination_reason")=="external_outcome_unconfirmed" or bool(continuation_parent is not None and context.get("requires_reconciliation"))),
         "termination_reason": report.get("termination_reason"),
         "mcp_connection_request": report.get("mcp_connection_request"),
         "mcp_approval_request": report.get("mcp_approval_request"),

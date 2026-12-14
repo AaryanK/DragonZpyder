@@ -124,6 +124,20 @@ def test_postgres_exact_approval_and_no_duplicate_dispatch(monkeypatch):
             assert await actions.workflow_wait(manager,**wait_args)=={"state":"ready","action_id":draft["action_id"]}
             assert receipt["state"]=="completed" and receipt["provider_response_observed"]
             assert not receipt["effect_verified"] and not receipt["requires_user_approval"]
+            # Previous turns need not have populated the current discovery cache.
+            rediscover=AsyncMock(return_value=True)
+            historical={**receipt_args,"allowed_actions":frozenset(),"resolve_allowed":rediscover}
+            assert (await actions.conversation_receipt(manager,**historical))["state"]=="completed"
+            rediscover.assert_awaited_once_with(alias,"update")
+            assert tool.ainvoke.await_count==1
+            rediscover.reset_mock()
+            for bad in ({"owner":"other"},{"conversation_id":uuid4()}):
+                with pytest.raises(connections.ConnectionDenied):
+                    await actions.conversation_receipt(manager,**{**historical,**bad})
+            rediscover.assert_not_awaited()
+            rediscover.return_value=False
+            with pytest.raises(connections.ConnectionDenied):
+                await actions.conversation_receipt(manager,**historical)
             assert tool.ainvoke.await_count==1
             updates=await actions.conversation_updates(manager,owner=owner,conversation_id=conversation_id)
             assert len(updates)==1 and updates[0]["action_id"]==draft["action_id"]

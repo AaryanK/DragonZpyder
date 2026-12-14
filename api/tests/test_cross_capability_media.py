@@ -194,3 +194,135 @@ def test_storyboard_uses_each_narration_duration(tmp_path):
     assert info["scene_timeline"][0]["end"]==pytest.approx(1,abs=0.05)
     assert info["scene_timeline"][1]["end"]==pytest.approx(3,abs=0.05)
     assert info["duration"]==pytest.approx(3,abs=0.25)
+
+
+def test_continuation_recovers_final_outputs_and_original_objective_across_turns(monkeypatch):
+    from uuid import uuid4
+    from agent_platform import artifacts, first_party_chat
+    owner="owner"
+    cid,root,previous,video,pdf,draft= [uuid4() for _ in range(6)]
+    original="Create a narrated video and send the video and PDF to the specified recipient."
+    monkeypatch.setattr(artifacts,"enabled",lambda:True)
+    monkeypatch.setattr(artifacts,"metadata",lambda row:{"id":str(row["id"]),"filename":row["filename"]})
+    class DB:
+        async def fetchrow(self,sql,user,conversation,request):
+            assert user==owner and conversation==cid
+            responses={
+                previous:{"status":"incomplete","resume_of":str(root)},
+                root:{"status":"incomplete","incomplete_resume":{"root_request_id":str(root),"message":original}},
+            }
+            if request not in responses:
+                return None
+            return {"status":"completed","response":responses[request],"cancel_requested":False}
+        async def fetch(self,sql,user,runs):
+            assert user==owner and runs==[previous,root]
+            assert "<>'intermediate'" in sql
+            return [{"id":video,"filename":"final.mp4","delivery_role":"final"},
+                    {"id":draft,"filename":"variant.mp4","delivery_role":"unclassified"},
+                    {"id":pdf,"filename":"guide.pdf","delivery_role":"unclassified"}]
+    ids,info=asyncio.run(first_party_chat._continuation_context(DB(),owner=owner,
+        conversation_id=cid,previous_id=previous,selected=[]))
+    assert ids==[video,pdf,draft]
+    assert info["ancestor_count"]==2
+    assert info["original_objective"]=={"root_request_id":str(root),"message":original}
+
+
+def test_failed_external_action_cannot_be_completed_by_successful_discovery():
+    from agent_platform.runtime import summarize_agent_result
+    from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+    report=summarize_agent_result({"messages":[
+        HumanMessage(content="Send the existing video."),
+        ToolMessage(content="{}",tool_call_id="discovery",name="describe_mcp_action",status="success"),
+        ToolMessage(content='{"status":"failed","executed":false}',tool_call_id="send",name="prepare_mcp_action"),
+        AIMessage(content="Successfully completed!")]})
+    assert report["status"]=="incomplete"
+    assert report["termination_reason"]=="external_action_failed"
+    assert "Successfully completed!" not in report["answer"]
+
+
+def test_video_objective_is_not_satisfied_by_html_or_audio():
+    from agent_platform.execution_contract import explicit_artifact_requirements,artifact_delivery_evidence
+    req=explicit_artifact_requirements("Make a interactive animative video explaining math.")
+    assert req==[{"format":"video"}]
+    files=[{"filename":"lesson.html","content_type":"text/html"},
+           {"filename":"speech.mp3","content_type":"audio/mpeg"},
+           {"filename":"fake.mp4","content_type":"text/html"}]
+    assert artifact_delivery_evidence(req,files)["missing"]==req
+    files.append({"filename":"lesson.mp4","content_type":"video/mp4"})
+    assert artifact_delivery_evidence(req,files)["missing"]==[]
+
+
+def test_local_action_denial_diagnostics_are_bounded():
+    from agent_platform.workspace_results import failure
+    from agent_platform.mcp_connections import ConnectionDenied
+    from agent_platform.run_telemetry import safe_tool_error_code
+    from langchain_core.messages import ToolMessage
+    info=failure(ConnectionDenied("private exception data"),read=True)
+    assert info["error_code"]=="action_policy_denied"
+    assert "private exception data" not in json.dumps(info)
+    assert safe_tool_error_code(ToolMessage(content=json.dumps(info),tool_call_id="a",name="prepare_mcp_action"))=="action_policy_denied"
+    assert safe_tool_error_code(ToolMessage(content='{"error_code":"private-value"}',tool_call_id="b",name="prepare_mcp_action")) is None
+    assert safe_tool_error_code(ToolMessage(content=json.dumps(info),tool_call_id="c",name="read_file")) is None
+
+
+def test_exact_predispatch_recovery_does_not_clear_unrelated_action():
+    from agent_platform.runtime import unresolved_action_failures
+    from langchain_core.messages import AIMessage, ToolMessage
+    args={"provider_id":"account","tool_name":"send_message","arguments":{"to":["one@example.com"]}}
+    def call(id,arguments):
+        return AIMessage(content="",tool_calls=[{"name":"prepare_mcp_action","args":arguments,"id":id}])
+    failed=ToolMessage(content='{"status":"failed","executed":false}',tool_call_id="a",name="prepare_mcp_action")
+    success=ToolMessage(content='{"state":"completed","executed":true,"provider_response_observed":true}',tool_call_id="b",name="prepare_mcp_action")
+    history=[call("a",args),failed]
+    assert not unresolved_action_failures([*history,call("b",args),success])
+    changed={**args,"arguments":{"to":["two@example.com"]}}
+    assert unresolved_action_failures([*history,call("b",changed),success])
+    claimed=ToolMessage(content='{"status":"failed","executed":false,"action_id":"reserved"}',tool_call_id="a",name="prepare_mcp_action")
+    assert unresolved_action_failures([call("a",args),claimed,call("b",args),success])
+    from agent_platform.execution_contract import execution_receipt_report
+    receipt=execution_receipt_report({"status":"incomplete","termination_reason":"external_action_failed",
+        "objective_checks":[{"kind":"artifact","label":"video","status":"verified"}]})
+    assert receipt["objective_status"]=="requirements_unconfirmed"
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg") or not shutil.which("ffprobe"), reason="FFmpeg required")
+def test_actual_video_decode_digest_and_audio_signal(tmp_path):
+    import hashlib
+    def make(name,audio):
+        argv=["ffmpeg","-nostdin","-v","error","-y","-f","lavfi","-i","color=blue:s=160x120:r=12:d=1"]
+        if audio:
+            argv+=["-f","lavfi","-i",audio,"-shortest","-c:a","aac"]
+        subprocess.run([*argv,"-c:v","libx264","-threads","1",name],
+                       cwd=tmp_path,check=True,capture_output=True,timeout=15)
+    def verify(name,check=True):
+        return subprocess.run([sys.executable,"-c",media_program("validate",path=name,format="mp4")],
+            cwd=tmp_path,capture_output=True,text=True,timeout=60,check=check)
+    make("audible.mp4","sine=frequency=440:duration=1")
+    data=json.loads(verify("audible.mp4").stdout)
+    assert data["sha256"]==hashlib.sha256((tmp_path/"audible.mp4").read_bytes()).hexdigest()
+    assert data["decode_checked"] and data["video_frames"]>=1 and data["audio_stream"] and data["audio_signal"]
+    make("silent.mp4","anullsrc=r=44100:cl=mono")
+    data=json.loads(verify("silent.mp4").stdout)
+    assert data["audio_stream"] and not data["audio_signal"]
+    make("visual.mp4",None)
+    data=json.loads(verify("visual.mp4").stdout)
+    assert not data["audio_stream"] and not data["audio_signal"]
+    (tmp_path/"fake.mp4").write_text("<html>not a video</html>")
+    assert verify("fake.mp4",check=False).returncode!=0
+
+
+def test_video_objective_requires_one_matching_duration_and_sound_receipt_and_companion():
+    from agent_platform.execution_contract import explicit_artifact_requirements,native_structure_evidence
+    prompt="Make a interactive animative video explaining math, with spoken audio, 3-4 mins long. Also send some PDF containing further information."
+    req=explicit_artifact_requirements(prompt)
+    assert req==[{"format":"video"},{"format":"pdf"}]
+    first={"id":"first","filename":"lesson.mp4","content_type":"video/mp4","sha256":"a"*64}
+    second={"id":"second","filename":"other.mp4","content_type":"video/mp4","sha256":"b"*64}
+    q={"structural_readback":True,"decode_checked":True,"sha256":first["sha256"],
+       "duration_ms":195000,"audio_stream":True,"audio_signal":True}
+    assert native_structure_evidence(prompt,req,[first],{"first":q})["missing"]==[]
+    for patch in ({"duration_ms":120000},{"duration_ms":250000},{"audio_signal":False},
+                  {"audio_stream":False},{"sha256":"c"*64},{"decode_checked":False}):
+        assert native_structure_evidence(prompt,req,[first],{"first":{**q,**patch}})["missing"]
+    assert native_structure_evidence(prompt,req,[first,second],
+        {"first":{**q,"audio_signal":False},"second":{**q,"sha256":second["sha256"],"duration_ms":1000}})["missing"]

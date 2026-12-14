@@ -358,6 +358,57 @@ def reconcile_failure_response(report: dict, reason: str, notice: str) -> None:
                   independent_content_retained=retained)
 
 
+def unresolved_action_failures(messages):
+    """Reconcile only exact, proven pre-dispatch failures with later receipts.
+
+    Arguments are used in memory for matching, never exported. A successful
+    different action, a missing receipt, or an uncertain dispatch cannot
+    clear an earlier failure.
+    """
+    from .tool_outcomes import tool_outcome
+    pending=[]
+    calls={}
+    names={"prepare_mcp_action","create_workspace_document"}
+    for message in messages:
+        if getattr(message,"type",None)=="ai":
+            for call in (getattr(message,"tool_calls",None) or [])[:100]:
+                if not isinstance(call,dict) or call.get("name") not in names:
+                    continue
+                ident=call.get("id")
+                if not isinstance(ident,str):
+                    continue
+                try:
+                    args=json.dumps(call.get("args"),sort_keys=True,separators=(",",":"),allow_nan=False)
+                    if len(args)<=64000:
+                        calls[ident]=(call["name"],args)
+                except (ValueError,TypeError,RecursionError):
+                    continue
+            continue
+        name=getattr(message,"name",None)
+        if getattr(message,"type",None)!="tool" or name not in names:
+            continue
+        key=calls.get(getattr(message,"tool_call_id",None))
+        if key and key[0]!=name:
+            key=None
+        raw=getattr(message,"content",None)
+        try:
+            value=json.loads(raw) if isinstance(raw,str) and len(raw)<=100000 else raw
+        except (ValueError,TypeError,RecursionError):
+            value=None
+        value=value if isinstance(value,dict) else {}
+        outcome=tool_outcome(message)
+        if outcome=="failed":
+            # A failure after an action was reserved is not proven undispatched.
+            safe=(value.get("executed") is False and not value.get("action_id")
+                  and value.get("state") not in ("uncertain","executing"))
+            pending.append((key,safe))
+        elif (outcome=="returned" and key is not None and
+                value.get("state")=="completed" and value.get("executed") is True
+                and value.get("provider_response_observed") is True):
+            pending=[item for item in pending if not (item[0]==key and item[1])]
+    return bool(pending)
+
+
 def summarize_agent_result(result: dict) -> dict:
     """Extract UI/evaluator-safe evidence without exposing model tool arguments."""
     messages = result.get("messages", []) if isinstance(result, dict) else []
@@ -412,7 +463,12 @@ def summarize_agent_result(result: dict) -> dict:
     # current-turn tool evidence, not the model's confident language.
     delivery_tools={"create_text_artifact","create_document_artifact","create_spreadsheet_artifact","computer_publish_file"}
     terminal_failure=None
-    if "schedule_workflow" in failed_names and "schedule_workflow" not in successful:
+    if unresolved_action_failures(turn_messages):
+        # A returned response or unrelated successful action cannot establish that
+        # a rejected external write was completed. Exact pre-dispatch failure
+        # recovery is allowed; uncertain actions and unrelated receipts are not.
+        terminal_failure=("external_action_failed","An external action failed or was denied. Inspect its receipt before retrying; no completion is confirmed for that action.")
+    elif "schedule_workflow" in failed_names and "schedule_workflow" not in successful:
         terminal_failure=("workflow_not_confirmed","No successful scheduling receipt was returned. The workflow is not confirmed.")
     elif set(failed_names)&delivery_tools and not set(successful)&delivery_tools:
         terminal_failure=("artifact_not_delivered","No downloadable artifact was successfully published. Check the tool error before retrying.")

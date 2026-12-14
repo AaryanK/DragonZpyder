@@ -31,7 +31,7 @@ def verify_bytes(packet, *, path, maximum=artifacts.MAX_BYTES):
 
 
 class ComputerArtifacts:
-    def __init__(self, *, run, db_factory, owner, run_id, allowed_ids):
+    def __init__(self, *, run, db_factory, owner, run_id, allowed_ids, conversation_id=None, quality_receipts=None):
         if (not isinstance(run,ComputerRun) or run.scope.kind!="personal"
                 or run.scope.principal_id!=owner or not isinstance(run_id,UUID)
                 or not callable(db_factory)):
@@ -43,6 +43,8 @@ class ComputerArtifacts:
         self.owner=owner
         self.run_id=run_id
         self.allowed_ids=frozenset(allowed_ids)
+        self.conversation_scope={"conversation_id":conversation_id} if conversation_id is not None else {}
+        self.quality_receipts=quality_receipts
         self._inspection_imports={}
         self._inspection_lock=asyncio.Lock()
         self._render_reviews={}
@@ -53,7 +55,7 @@ class ComputerArtifacts:
         async with self._inspection_lock:
             async with self.db_factory() as db:
                 await artifacts.require_run_artifact(db,owner=self.owner,file_id=fid,
-                    selected_ids=self.allowed_ids,run_id=self.run_id)
+                    selected_ids=self.allowed_ids,run_id=self.run_id,**self.conversation_scope)
                 info=(await artifacts.describe(db,owner=self.owner,ids=[fid]))[0]
             profile=file_profile(info["filename"])
             if not profile["bounded_inspection"]:
@@ -97,7 +99,7 @@ class ComputerArtifacts:
             raise PermissionError("File path required")
         async with self.db_factory() as db:
             info,data=await artifacts.get_for_run(db,owner=self.owner,file_id=file_id,
-                selected_ids=self.allowed_ids,run_id=self.run_id)
+                selected_ids=self.allowed_ids,run_id=self.run_id,**self.conversation_scope)
         packet=await self.run.execute("artifact.import",{
             "path":path,"content_base64":base64.b64encode(data).decode("ascii"),
             "content_type":info["content_type"]})
@@ -114,9 +116,30 @@ class ComputerArtifacts:
         mime=artifacts.media_type(mime)
         if path==".":
             raise ValueError("File path required")
+        # A byte-integrity receipt alone cannot establish playable video.
+        suffix=name.rsplit(".",1)[-1].lower()
+        video_types={"mp4":"video/mp4","m4v":"video/x-m4v","mov":"video/quicktime",
+                     "webm":"video/webm","mkv":"video/x-matroska","avi":"video/x-msvideo"}
+        evidence=None
+        if suffix in video_types or mime.startswith("video/"):
+            if suffix not in video_types or mime not in (video_types[suffix],"application/octet-stream"):
+                raise ValueError("Video filename and media type mismatch")
+            mime=video_types[suffix]
+            from .media_composition import media_program
+            result=await self.run.execute("python.exec",{"code":media_program("validate",path=path,format=suffix),
+                                                           "cwd":".","timeout_seconds":60})
+            evidence=_parser_response(result)
+            if (evidence.get("status")!="validated" or evidence.get("path")!=path
+                    or evidence.get("decode_checked") is not True or type(evidence.get("video_frames")) is not int
+                    or evidence["video_frames"]<1 or type(evidence.get("duration_ms")) is not int
+                    or not 0<evidence["duration_ms"]<=600000 or type(evidence.get("audio_stream")) is not bool
+                    or type(evidence.get("audio_signal")) is not bool):
+                raise ValueError("Video decode evidence unconfirmed")
         packet=await self.run.execute("artifact.export",{"path":path,"max_bytes":artifacts.MAX_BYTES})
         data=verify_bytes(packet,path=path)
         digest=hashlib.sha256(data).hexdigest()
+        if evidence is not None and evidence.get("sha256")!=digest:
+            raise ValueError("Video changed between validation and publication")
         # Same exact publication is idempotent; changed content creates a new
         # immutable version. The owner is fixed outside the model context.
         artifact_id=uuid5(self.run_id,digest+"\x00"+name+"\x00"+mime)
@@ -135,6 +158,13 @@ class ComputerArtifacts:
                 'review_kind':reviewed['kind'],'decode_status':reviewed['decode_status'] if matches else None,
                 'objective_verified':False}}
         from .effect_reconciliation import record_observation
+        if evidence is not None:
+            quality={"format":suffix,"structural_readback":True,"sha256":digest,
+                     **{k:evidence[k] for k in ("decode_checked","video_frames","duration_ms","audio_stream","audio_signal")},
+                     "semantic_verified":False,"visual_reviewed":bool(reviewed and reviewed["source_sha256"]==digest)}
+            if self.quality_receipts is not None:
+                self.quality_receipts[stored["id"]]=quality
+            return await record_observation({**stored,"media_validation":quality},source="computer_artifact_readback",verified=True)
         return await record_observation(stored,source="computer_artifact_readback",verified=True)
 
 
@@ -203,7 +233,7 @@ def computer_artifact_tools(binding):
 
     @tool
     async def computer_publish_file(path: str, filename: str, content_type: str="application/octet-stream") -> dict:
-        """Export a completed VM file into authenticated downloadable artifact storage. Returns only verified metadata, not file bytes."""
+        """Export a completed VM file into authenticated downloadable artifact storage. Video publication first requires an isolated full decode bound to the exact exported digest. Returns verified metadata and structural evidence, not file bytes or semantic approval."""
         try:
             return await binding.publish(path,filename,content_type)
         except Exception:

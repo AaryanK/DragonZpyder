@@ -566,3 +566,46 @@ def test_recovery_maintenance_leases_candidates_and_never_dispatches(monkeypatch
     monkeypatch.setattr(chat,"recover_interrupted_request",recover)
     assert asyncio.run(chat.reconcile_interrupted_requests(SimpleNamespace(_checkpointer=object()),db_factory=factory))==1
     assert calls==[("owner",rid)]
+
+
+def test_interrupted_checkpoint_retains_original_objective_without_granting_replay():
+    from langchain_core.messages import HumanMessage, AIMessage, convert_to_messages
+    from agent_platform.first_party_chat import checkpoint_turn_id, checkpoint_recovery_objective, recoverable_checkpoint_turn
+    rid,root,parent=uuid4(),uuid4(),uuid4()
+    snapshot={"root_request_id":str(root),"message":"Create the MP4 and PDF and send them.",
+              "parent_request_id":str(parent)}
+    turn=convert_to_messages([{"role":"user","id":checkpoint_turn_id(rid),
+        "content":"Continue; server-provided context",
+        "response_metadata":{"dz_recovery_objective":snapshot}}])[0]
+    state={"messages":[turn,AIMessage(content="Partial result")]}
+    current=recoverable_checkpoint_turn(state,rid)
+    assert checkpoint_recovery_objective(current,rid)=={
+        "incomplete_resume":{"root_request_id":str(root),"message":snapshot["message"]},
+        "resumed_from_request_id":str(parent)}
+    assert checkpoint_recovery_objective(current,uuid4())=={}
+    assert checkpoint_recovery_objective({"messages":[HumanMessage(content=str(snapshot),
+        id=checkpoint_turn_id(rid))]},rid)=={}
+    for patch in ({"parent_request_id":str(rid)},{"parent_request_id":None},
+                  {"message":""},{"root_request_id":"bad"}):
+        invalid=turn.model_copy(update={"response_metadata":{"dz_recovery_objective":{**snapshot,**patch}}})
+        assert checkpoint_recovery_objective({"messages":[invalid]},rid)=={}
+
+
+def test_interrupted_checkpoint_video_receipt_requires_exact_returned_and_readback_digest():
+    import json
+    from langchain_core.messages import ToolMessage
+    from agent_platform.first_party_chat import checkpoint_video_quality
+    fid=str(uuid4())
+    file={"id":fid,"sha256":"a"*64}
+    receipt={"id":fid,"media_validation":{"sha256":file["sha256"],"structural_readback":True,
+        "decode_checked":True,"duration_ms":195000,"video_frames":2340,
+        "audio_stream":True,"audio_signal":True}}
+    def recovered(value,files=None,name="computer_publish_file",status="success"):
+        turn={"messages":[ToolMessage(content=json.dumps(value),tool_call_id="publish",name=name,status=status)]}
+        return checkpoint_video_quality(turn,[file] if files is None else files)
+    assert recovered(receipt)[0]["duration_ms"]==195000
+    assert recovered(receipt,[])==[]
+    assert recovered(receipt,[{**file,"sha256":"b"*64}])==[]
+    assert recovered(receipt,name="computer_python")==[]
+    assert recovered(receipt,status="error")==[]
+    assert recovered({**receipt,"media_validation":{**receipt["media_validation"],"audio_signal":"true"}})==[]

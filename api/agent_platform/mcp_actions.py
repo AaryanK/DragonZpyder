@@ -186,7 +186,8 @@ async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=Non
         from .mcp_artifact_binding import prepare_schema_binding,materialize_binding
         binding=await prepare_schema_binding(policy,arguments,artifact_bindings,owner=owner,
             run_id=artifact_context["run_id"],selected_ids=artifact_context["selected_ids"],
-            db_factory=_conversation_db)
+            db_factory=_conversation_db,
+            **({"conversation_id":artifact_context["conversation_id"]} if artifact_context.get("conversation_id") is not None else {}))
         # Validate the exact resolved arguments without persisting bytes.
         resolved=await materialize_binding(policy,arguments,binding,owner=owner,db_factory=_conversation_db)
         validate_arguments(tool,resolved)
@@ -198,7 +199,8 @@ async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=Non
         from .mcp_artifact_binding import prepare_binding,schema_preview
         binding=await prepare_binding(policy,arguments,artifact_ids,owner=owner,
             run_id=artifact_context["run_id"],selected_ids=artifact_context["selected_ids"],
-            db_factory=_conversation_db)
+            db_factory=_conversation_db,
+            **({"conversation_id":artifact_context["conversation_id"]} if artifact_context.get("conversation_id") is not None else {}))
         validate_arguments(tool,schema_preview(arguments,binding))
     else:
         validate_arguments(tool,arguments)
@@ -282,7 +284,7 @@ async def list_pending(manager,owner):
     return [approval_view(manager,owner,row) for row in rows]
 
 
-async def _bound_receipt(manager,*,owner,conversation_id,aid,allowed_actions=None):
+async def _bound_receipt(manager,*,owner,conversation_id,aid,allowed_actions=None,resolve_allowed=None):
     """Read only the originating chat's exact approval state; never dispatch."""
     require_action_gate()
     try:
@@ -299,26 +301,43 @@ async def _bound_receipt(manager,*,owner,conversation_id,aid,allowed_actions=Non
     if row is None:
         raise ConnectionDenied("Action receipt unavailable")
     payload=manager.cipher.open(owner,"action:"+str(aid),row["encrypted_payload"])
-    if (digest(payload)!=row["approval_digest"] or payload.get("conversation_id")!=cid
-            or (allowed_actions is not None and (payload["connection_id"],payload["policy"]["tool"]) not in allowed_actions)):
+    if digest(payload)!=row["approval_digest"] or payload.get("conversation_id")!=cid:
         raise ConnectionDenied("Action receipt unavailable")
+    pair=(payload["connection_id"],payload["policy"]["tool"])
+    # Rebuild run-local dynamic discovery only after owner, conversation and
+    # encrypted receipt integrity are established. No action is dispatched.
+    if allowed_actions is not None and pair not in allowed_actions:
+        if resolve_allowed is None or not await resolve_allowed(*pair):
+            raise ConnectionDenied("Action receipt unavailable")
     state=row["visible_state"]
+    readback={}
+    if state=="completed":
+        stored=row.get("receipt")
+        if isinstance(stored,str):
+            try:
+                stored=json.loads(stored)
+            except ValueError:
+                stored=None
+        value=stored.get("sent_readback") if isinstance(stored,dict) else None
+        if isinstance(value,dict) and value.get("status") in ("sent_metadata_verified","unconfirmed"):
+            readback={"sent_readback":{"status":value["status"],
+                "attachment_bytes_verified":False,"recipient_delivery_verified":False}}
     # Only server-generated status fields. No opaque state, user answers,
     # argument values, provider response content, approval digest or credentials.
     return {"action_id":str(aid),"state":state,"expires_at":row["expires_at"].isoformat(),
             "provider_response_observed":state=="completed","effect_verified":False,
-            "requires_user_approval":state=="pending",
+            "requires_user_approval":state=="pending",**readback,
             "review_location":"Connected Apps > Pending actions" if state=="pending" else None,
             **(payload["provider_result"] if state=="completed" and allowed_actions is not None
                and payload["policy"].get("provider_driven_form") and isinstance(payload.get("provider_result"),dict) else {})}
 
 
-async def conversation_receipt(manager,*,owner,conversation_id,aid,allowed_actions):
+async def conversation_receipt(manager,*,owner,conversation_id,aid,allowed_actions,resolve_allowed=None):
     # A model-callable read always supplies the selected account/tool scope.
     if allowed_actions is None:
         raise ConnectionDenied("Action receipt unavailable")
     return await _bound_receipt(manager,owner=owner,conversation_id=conversation_id,
-                                aid=aid,allowed_actions=allowed_actions)
+                                aid=aid,allowed_actions=allowed_actions,resolve_allowed=resolve_allowed)
 
 
 async def workflow_wait(manager,*,owner,conversation_id,aid,now=None):
@@ -406,6 +425,46 @@ async def cancel(manager,owner,aid):
     return approval_view(manager,owner,row)
 
 
+async def _verify_sent_attachment_metadata(manager,*,owner,payload,sent,arguments,authorize):
+    """One authorized read of the exact returned message; never resend."""
+    from .google_workspace_mcp import endpoint,ISSUER
+    from .workspace_results import result_object,gmail_sent_metadata
+    from .mcp_network_boundary import child_failure
+    policy=payload["policy"]
+    if (policy.get("provider")!="googlegmail" or policy.get("endpoint")!=endpoint("gmail")
+            or policy.get("issuer")!=ISSUER or policy.get("tool")!="send_message"
+            or not payload.get("artifact_binding")):
+        return None
+    data=result_object(sent)
+    message_id=data.get("id") if isinstance(data,dict) else None
+    evidence={"status":"unconfirmed","attachment_bytes_verified":False,"recipient_delivery_verified":False}
+    if not isinstance(message_id,str) or not 1<=len(message_id)<=200:
+        return {**evidence,"reason":"message_id_missing"}
+    try:
+        async with asyncio.timeout(15):
+            await authorize()
+            grant=await manager.grant(owner=owner,alias=payload["connection_id"],
+                capability="get_message",authorized=True,
+                automatic_chat=bool(payload.get("routine_automatic_chat")))
+            if grant.url!=endpoint("gmail") or grant.capability_ids!=frozenset({"get_message"}):
+                raise ConnectionDenied("Sent readback account changed")
+            tools=await discover_granted_mcp_tools([grant],max_tools=1)
+            if len(tools)!=1:
+                raise ConnectionDenied("Sent readback schema unavailable")
+            await authorize()
+            response=await invoke_granted_mcp_tool(tools=tools,provider_id=payload["connection_id"],
+                capability_id="get_message",approved_ids=grant.capability_ids,
+                arguments={"messageId":message_id,"messageFormat":"PLAIN_TEXT"},
+                expected_schema_sha256=schema_digest(input_schema(tools[0])),timeout_seconds=10)
+            if gmail_sent_metadata(sent,response.result,arguments):
+                return {**evidence,"status":"sent_metadata_verified",
+                        "attachment_count":len(arguments.get("attachments",[]))}
+            return {**evidence,"reason":"metadata_mismatch"}
+    except Exception as exc:
+        reason="read_authority_unavailable" if isinstance(exc,(ConnectionDenied,PermissionError)) else child_failure(exc)
+        return {**evidence,"reason":reason}
+
+
 async def approve(manager,*,owner,aid,approval_digest,authorize,answers=None,routine_request=None,result_sink=None):
     """Called by the user endpoint or trusted current-turn routine policy.
 
@@ -440,6 +499,7 @@ async def approve(manager,*,owner,aid,approval_digest,authorize,answers=None,rou
     receipt=None
     continuation=None
     provider_result=None
+    send_result=None
     final=None
     try:
         async with asyncio.timeout(60):
@@ -475,7 +535,14 @@ async def approve(manager,*,owner,aid,approval_digest,authorize,answers=None,rou
             if policy.get("interactive_form"):
                 from .mcp_interactive import invoke_round
                 try:
-                    outcome=await invoke_round(grant,tool,payload,answers)
+                    # Materialize for this dispatch only; the encrypted approval
+                    # ledger retains references, never binary argument bytes.
+                    dispatch_payload=payload
+                    if artifact_bound:
+                        dispatch_payload={k:v for k,v in payload.items() if k!="artifact_binding"}
+                        dispatch_payload["arguments"]=dispatch_arguments
+                    outcome=await invoke_round(grant,tool,dispatch_payload,answers,
+                        **({"artifact_bound":artifact_bound} if artifact_bound else {}))
                 except Exception as exc:
                     from .workspace_results import TRANSIENT
                     from .mcp_network_boundary import child_failure
@@ -514,8 +581,12 @@ async def approve(manager,*,owner,aid,approval_digest,authorize,answers=None,rou
                                          "visual_verified":False}
                             provider_result={"result":{"structuredContent":summary},"result_truncated":False}
                         else:
+                            send_result=outcome["result"]
                             from .mcp_managed_catalog import _redact
                             safe=_redact(outcome["result"],grant.headers["Authorization"][7:])
+                            if artifact_bound:
+                                from .mcp_artifact_binding import redact_artifact_echo
+                                safe=redact_artifact_echo(safe,dispatch_arguments,artifact_bound)
                             data=json.dumps(safe,default=str,sort_keys=True).encode("utf-8")
                             provider_result={"result":data[:32000].decode("utf-8",errors="replace") if len(data)>32000 else safe,
                                              "result_truncated":len(data)>32000}
@@ -525,6 +596,7 @@ async def approve(manager,*,owner,aid,approval_digest,authorize,answers=None,rou
                     arguments=dispatch_arguments,expected_schema_sha256=payload["schema_sha256"],timeout_seconds=30,
                     **({"artifact_bound":artifact_bound} if artifact_bound else {}))
                 receipt=asdict(outcome.receipt)
+                send_result=outcome.result
                 state="completed"
                 # Persist the observed provider receipt before result projection.
                 # A subsequent crash cannot lose this completed approval record.
@@ -576,6 +648,28 @@ async def approve(manager,*,owner,aid,approval_digest,authorize,answers=None,rou
                         owner,aid,state,json.dumps(receipt) if receipt else None)
     if final is None:
         raise ConnectionDenied("Action completion unconfirmed")
+    # Persist the send receipt first. Verification is read-only; a failed
+    # readback cannot erase a confirmed provider response or authorize replay.
+    if state=="completed" and send_result is not None and payload.get("artifact_binding"):
+        try:
+            evidence=await _verify_sent_attachment_metadata(manager,owner=owner,payload=payload,
+                sent=send_result,arguments=dispatch_arguments,authorize=authorize)
+        except Exception:
+            evidence={"status":"unconfirmed","reason":"readback_unavailable",
+                      "attachment_bytes_verified":False,"recipient_delivery_verified":False}
+        if evidence is not None:
+            try:
+                stored=json.loads(final["receipt"]) if isinstance(final["receipt"],str) else final["receipt"]
+                if isinstance(stored,dict):
+                    async with manager.pool.acquire() as db:
+                        verified=await db.fetchrow("""UPDATE dz_mcp_action_approvals
+                            SET receipt=$3::jsonb WHERE owner_id=$1 AND id=$2 AND state='completed'
+                            AND receipt=$4::jsonb RETURNING *""",
+                            owner,aid,json.dumps({**stored,"sent_readback":evidence}),json.dumps(stored))
+                    if verified is not None:
+                        final=verified
+            except Exception:
+                pass  # The original observed send receipt remains authoritative.
     if result_sink is not None and state=="completed" and provider_result is not None:
         result_sink.update(provider_result)
     return approval_view(manager,owner,final)

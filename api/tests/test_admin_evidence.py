@@ -858,3 +858,31 @@ def test_admin_observation_filters_and_keyset_page():
     for bad in ({"start":"2026-12-01"},{"start":"2026-01-01","end":"2026-12-11"},{"app":"bad/app"},{"before_id":str(aid)},{"before_id":str(aid),"before_at":"2026-12-01T00:00:00"}):
         with pytest.raises(ValueError):
             observation_filters(bad)
+
+
+def test_request_evidence_preserves_independent_gateway_coverage(monkeypatch):
+    import asyncio
+    from uuid import uuid4
+    from types import SimpleNamespace
+    import admin_evidence as evidence_module
+
+    request_id = uuid4()
+    async def scenario(state, rows, expected):
+        calls = []
+        async def read(connect, sql, *args, limit=100):
+            calls.append((sql, args))
+            if sql == evidence_module.REQUEST:
+                return {"state": state, "rows": rows, "truncated": False}
+            assert "WHERE origin_request_id=$1" in sql
+            assert "owner_id" not in sql and "origin_key" not in sql
+            assert args == (request_id,)
+            return {"state": "available", "rows": [{"recorded_calls": 5}], "truncated": False}
+        monkeypatch.setattr(evidence_module, "_read", read)
+        result = await evidence_module.evidence(SimpleNamespace(pool=None), "request", request_id)
+        assert expected in result["note"]
+        assert result["sources"]["uncorrelated_gateway_coverage"]["rows"] == [{"recorded_calls": 5}]
+        assert "inference" not in result
+        assert len(calls) == 2
+    asyncio.run(scenario("available", [], "No persisted application request matched"))
+    asyncio.run(scenario("unavailable", [], "Application request lookup unavailable"))
+    asyncio.run(scenario("available", [{}, {}], "Multiple persisted application requests matched"))
