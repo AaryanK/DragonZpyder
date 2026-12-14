@@ -134,7 +134,20 @@ def build_admin_surface_tools():
         except Exception:
             return {"state":"unavailable","reason":"Operations source unavailable or invalid filters."}
 
-    return (surface_admin_evidence,surface_admin_usage,surface_admin_model_calls,surface_admin_operations)
+    @tool
+    async def surface_admin_saved_investigations(investigation_id: str = "") -> dict:
+        """List your own archived administrator investigations, or read one exact investigation UUID. These are historical reports, not refreshed evidence. No other administrator's reports are exposed."""
+        try:
+            ctx.admit()
+            if ADMIN_READ_CONTEXT.get() is not ctx: raise PermissionError()
+            from admin_records import investigations
+            result=await investigations(ctx.actor,UUID(investigation_id) if investigation_id else None)
+            ctx.sources.append({"label":"Saved investigations","route":"#investigations"})
+            return bounded_projection(result) if result is not None else {"state":"unavailable","reason":"Investigation not found."}
+        except Exception:
+            return {"state":"unavailable","reason":"Investigation archive unavailable or invalid ID."}
+
+    return (surface_admin_evidence,surface_admin_usage,surface_admin_model_calls,surface_admin_operations,surface_admin_saved_investigations)
 
 ADMIN_SURFACE=SurfaceDefinition(name="admin",product="admin",modalities=frozenset({"text"}),
     tool_factory=build_admin_surface_tools,
