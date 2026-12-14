@@ -2,7 +2,7 @@
 
 ## CPU workstation expansion (candidate)
 
-The default guest retains its 1 GiB virtual address-space hard limit. For native CAD/GL libraries that require larger mappings, an operator may opt into `DRAGONZPYDER_NAMESPACE_WORKSTATION_ENABLED=1` only after real qualification. The trusted launcher requires a finite 2–4 GiB aggregate cgroup memory cap and single-session configuration before using a fixed 3 GiB virtual address-space limit. This is not a per-task physical memory reservation or cgroup. Process, CPU, file, disk, network, credentials and cleanup boundaries remain unchanged. The expanded qualification uses a real 2 GiB Docker memory cap, no swap and two CPUs. No production activation is included.
+The guest retains the ordinary 1 GiB virtual address-space hard limit. The candidate enlarged CAD/GL profile is deferred together with Blender and ManimGL; no new resource entitlement is introduced.
 
 The namespace image adds Manim Community 0.19 (Cairo), TeX/dvisvgm, ImageMagick,
 Pandoc and general-purpose scientific, imaging, video, audio and spreadsheet
@@ -19,12 +19,7 @@ and checks dimensions, duration and full decoding. Both checks must pass before
 rollout. Check image size, cold start, memory and existing MCP/Computer regression
 tests before deploying. Build-time imports alone do not prove guest execution.
 
-Additional candidate capabilities now include ManimGL 1.7.2 in a separate
-read-only venv, Blender, FreeCAD and OpenSCAD. These are headless CPU-only.
-Run `DRAGONZPYDER_NAMESPACE_QUALIFY_ONLY=1 node workstation_extended_qualification.mjs`
-in the dedicated qualification deployment to check each independently. ManimGL's
-software EGL backend and graphical applications must pass the real filtered
-guest tests; no relaxation of UNIX socket or network isolation is introduced.
+Additional CPU capabilities are FreeCAD and OpenSCAD. Run `DRAGONZPYDER_NAMESPACE_QUALIFY_ONLY=1 node workstation_extended_qualification.mjs` in the dedicated qualification deployment to test the retained CAD engines, offline packages and extended commands. Blender and ManimGL are intentionally excluded from the image and release gate; earlier failures remain recorded. No relaxation of UNIX socket or network isolation is introduced.
 The candidate wheelhouse supports offline project-local Python installation
 from a small reviewed cache; approved local wheels can also be used. Arbitrary
 online package fetching and system package installation by users are not supported.

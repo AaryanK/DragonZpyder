@@ -14,7 +14,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     pkg-config python3-dev libcairo2-dev libpango1.0-dev libgl1 libegl1 \
     fonts-dejavu fonts-liberation texlive-latex-base texlive-latex-extra \
     texlive-fonts-recommended texlive-science dvisvgm imagemagick pandoc \
-    libegl-mesa0 libgl1-mesa-dri libgles2 blender openscad freecad \
+    libegl-mesa0 libgl1-mesa-dri libgles2 openscad freecad \
     && rm -rf /var/lib/apt/lists/* \
     && chmod u-s,g-s /usr/bin/bwrap
 RUN /usr/bin/python3 -m venv --copies /opt/operly-py \
@@ -33,15 +33,7 @@ RUN /opt/operly-py/bin/python -c 'from pathlib import Path; import manim; p=Path
 RUN /opt/operly-py/bin/pip check \
     && /opt/operly-py/bin/python -c "import manim, cv2, sympy, sklearn, skimage, seaborn, plotly, networkx, trimesh, moviepy, pydub, xlsxwriter" \
     && command -v latex && command -v dvisvgm && command -v pandoc && command -v ffprobe
-RUN /usr/bin/python3 -m venv --copies /opt/dz-manimgl \
-    && /opt/dz-manimgl/bin/pip install --no-cache-dir 'manimgl==1.7.2' \
-    && /opt/dz-manimgl/bin/pip check \
-    && chmod -R a+rX,go-w /opt/dz-manimgl \
-    && command -v blender && command -v openscad && command -v freecadcmd
-# ManimGL 1.7.2 selects the default X11 standalone context on Linux.
-# The worker has no X server or network. Explicitly select Mesa's headless
-# EGL backend, as supported by ModernGL; fail closed on an upstream change.
-RUN /opt/dz-manimgl/bin/python -c 'from pathlib import Path; p=Path("/opt/dz-manimgl/lib/python3.11/site-packages/manimlib/camera/camera.py"); s=p.read_text(); a="moderngl.create_standalone_context()"; assert s.count(a)==1, "ManimGL camera patch anchor changed"; p.write_text(s.replace(a, "moderngl.create_standalone_context(backend=\x27egl\x27)"))'
+RUN command -v openscad && command -v freecadcmd
 # A small reviewed offline package cache. Install into user workspace only.
 RUN mkdir -p /opt/dz-wheelhouse \
     && /opt/operly-py/bin/pip download --only-binary=:all: --dest /opt/dz-wheelhouse \

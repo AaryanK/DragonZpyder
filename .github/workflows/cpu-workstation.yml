@@ -60,7 +60,6 @@ jobs:
       - name: Check image inventory without network or service credentials
         run: |
           docker run --rm --network none --entrypoint /opt/operly-py/bin/python dz-workstation-ci -m pip check
-          docker run --rm --network none --entrypoint /opt/dz-manimgl/bin/python dz-workstation-ci -m pip check
           docker image inspect dz-workstation-ci --format '{{.Size}}'
       - name: Existing isolation and real namespace software qualification
         # Docker's outer default seccomp/AppArmor policy can deny nested user
@@ -83,4 +82,4 @@ jobs:
           echo DZ_CI_PRIVATE_PROC_PREFLIGHT_PASSED
           docker run "${flags[@]}" -e DRAGONZPYDER_NAMESPACE_QUALIFY_ONLY=1 dz-workstation-ci
           docker run "${flags[@]}" -e DRAGONZPYDER_NAMESPACE_QUALIFY_ONLY=1 --entrypoint node dz-workstation-ci workstation_qualification.mjs
-          docker run "${flags[@]}" --memory 2g --memory-swap 2g --cpus 2 -e DRAGONZPYDER_NAMESPACE_QUALIFY_ONLY=1 -e DRAGONZPYDER_NAMESPACE_WORKSTATION_ENABLED=1 --entrypoint node dz-workstation-ci workstation_extended_qualification.mjs
+          docker run "${flags[@]}" --memory 2g --memory-swap 2g --cpus 2 -e DRAGONZPYDER_NAMESPACE_QUALIFY_ONLY=1 --entrypoint node dz-workstation-ci workstation_extended_qualification.mjs

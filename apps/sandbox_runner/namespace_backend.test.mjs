@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
-import {namespaceArgs,namespaceId,validateSnapshot,NamespaceComputerBackend,personalFilesIdentity,workstationProfile} from "./namespace_backend.mjs";
+import {namespaceArgs,namespaceId,validateSnapshot,NamespaceComputerBackend,personalFilesIdentity} from "./namespace_backend.mjs";
 import {openCoordination,coordinationScopeHash} from "./coordination.mjs";
 import {parseScope} from "./scope.mjs";
 const host="0123456789abcdef0123456789abcdef";
@@ -256,17 +256,4 @@ test("read-only reaper polling does not lock a live session against publication"
   }finally{releaseStatus();await reaper;}
   assert.equal(runtime.sessions.size,1);
   await runtime.destroy(one.id,a);
-});
-
-test("workstation profile is operator-only and requires an actual finite memory cap",async()=>{
-  const on={DRAGONZPYDER_NAMESPACE_WORKSTATION_ENABLED:"1"};
-  const read=async()=>String(2*1024**3);
-  assert.equal(await workstationProfile({},async()=>{throw Error("must not read")}),false);
-  assert.equal(await workstationProfile(on,read),true);
-  for(const limit of ["max","garbage",String(1024**3),String(5*1024**3)])
-    await assert.rejects(workstationProfile(on,async()=>limit),{statusCode:503});
-  await assert.rejects(workstationProfile({...on,DRAGONZPYDER_NAMESPACE_MAX_SESSIONS:"2"},read),{statusCode:503});
-  assert.ok(!namespaceArgs().includes("DZ_NAMESPACE_WORKSTATION_PROFILE"));
-  assert.ok(namespaceArgs(null,true).includes("DZ_NAMESPACE_WORKSTATION_PROFILE"));
-  assert.ok(!namespaceArgs(null,true).includes("/sys/fs/cgroup"));
 });

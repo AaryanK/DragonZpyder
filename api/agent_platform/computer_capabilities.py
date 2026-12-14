@@ -93,10 +93,9 @@ Computer capability manifest (declared sandbox template; not live verification):
   For substantial renders, validate video dimensions, duration, decoding and
   actual visible frames before claiming completion. Headless CPU only; no
   GPU or graphical desktop entitlement. Online package installs remain unavailable.
-- Candidate additional CPU applications: /opt/dz-manimgl/bin/manimgl (3Blue1Brown),
-  Blender in background mode, OpenSCAD CLI and FreeCAD's command-line engine.
-  Confirm actual executable and headless rendering before promising any output.
-  ManimGL has its own Python environment; do not mix it with Manim Community.
+- Additional CPU applications: OpenSCAD CLI and FreeCAD's command-line engine.
+  Verify executable availability and actual output before promising results.
+  Blender and ManimGL are deferred and not included in this release.
 - For cached Python installation use the exact offline pip command above.
   User-supplied authorized local wheels can be installed into a project directory
   with --no-index. Never install into the image or attempt privileged installation.

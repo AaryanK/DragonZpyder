@@ -15,25 +15,7 @@ export function namespaceId(host,rawScope){
   if(!HOST.test(host||""))throw fail("Invalid namespace service identity");
   return "ns-"+host+"-"+coordinationScopeHash(parseScope(rawScope));
 }
-// A larger virtual-address space is useful for CAD/GL shared libraries, but
-// it is not physical memory. Only an operator-enabled, demonstrably capped
-// service may use it. The ordinary profile retains the existing hard limit.
-export async function workstationProfile(env=process.env,read=fs.readFile){
-  if(env.DRAGONZPYDER_NAMESPACE_WORKSTATION_ENABLED!=="1")return false;
-  if((env.DRAGONZPYDER_NAMESPACE_MAX_SESSIONS??"1")!=="1")
-    throw fail("Workstation profile requires single-session admission");
-  let limit=null;
-  for(const file of ["/sys/fs/cgroup/memory.max","/sys/fs/cgroup/memory/memory.limit_in_bytes"]){
-    try{
-      const value=(await read(file,"utf8")).trim();
-      if(/^[0-9]{1,16}$/.test(value)){limit=Number(value);break;}
-    }catch{}
-  }
-  if(!Number.isSafeInteger(limit)||limit<2*1024**3||limit>4*1024**3)
-    throw fail("Workstation profile requires a verified 2–4 GiB aggregate memory cap");
-  return true;
-}
-export function namespaceArgs(ownerDisk=null,workstation=false){
+export function namespaceArgs(ownerDisk=null){
   if(ownerDisk!==null&&(typeof ownerDisk!=="string"||!/^\/dz-computer-data\/owners\/[0-9a-f]{64}\/work$/.test(ownerDisk)))throw fail("Invalid personal disk mount");
   // Only image-owned application paths are visible. Never bind /, /app,
   // /run, host /proc, the service environment, sockets or secret directories.
@@ -49,7 +31,6 @@ export function namespaceArgs(ownerDisk=null,workstation=false){
     "--ro-bind-try","/etc/texmf","/etc/texmf",
     "--ro-bind-try","/var/lib/texmf","/var/lib/texmf",
     "--ro-bind","/opt/operly-py","/opt/operly-py",
-    "--ro-bind-try","/opt/dz-manimgl","/opt/dz-manimgl",
     "--ro-bind-try","/opt/dz-wheelhouse","/opt/dz-wheelhouse",
     "--ro-bind","/opt/operly-computer-tool.py","/opt/operly-computer-tool.py",
     "--ro-bind","/opt/dz-namespace-guest.py","/opt/dz-namespace-guest.py",
@@ -61,7 +42,6 @@ export function namespaceArgs(ownerDisk=null,workstation=false){
     "--setenv","LANG","C.UTF-8","--setenv","OPENBLAS_NUM_THREADS","1",
     "--setenv","OMP_NUM_THREADS","1","--setenv","MKL_NUM_THREADS","1",
     "--setenv","NUMEXPR_NUM_THREADS","1",
-    ...(workstation?["--setenv","DZ_NAMESPACE_WORKSTATION_PROFILE","1"]:[]),
     ...(ownerDisk?["--dir","/workspace/work","--bind",ownerDisk,"/workspace/work"]:[]),
     "--remount-ro","/","--chdir","/workspace",
     "--","/usr/bin/python3","-I","-B","-S","/opt/dz-namespace-guest.py"];
@@ -88,11 +68,10 @@ export async function runNamespace(input,{timeoutSeconds=90,ownerDisk=null}={}){
   const raw=Buffer.from(JSON.stringify(input));
   if(raw.length>MAX_PACKET)throw fail("Namespace request exceeds bound");
   if(!Number.isInteger(timeoutSeconds)||timeoutSeconds<10||timeoutSeconds>515)throw fail("Invalid namespace deadline");
-  const workstation=await workstationProfile();
   return new Promise((resolve,reject)=>{
     // GNU timeout is a separate watchdog. bwrap ties guest PID 1 to its
     // parent's lifetime. Closing the PID namespace kills all descendants.
-    const child=spawn("/usr/bin/python3",["-I","-B","-S","/opt/dz-namespace-launch.py",String(process.pid),String(timeoutSeconds),...namespaceArgs(ownerDisk,workstation)],
+    const child=spawn("/usr/bin/python3",["-I","-B","-S","/opt/dz-namespace-launch.py",String(process.pid),String(timeoutSeconds),...namespaceArgs(ownerDisk)],
       {uid:10001,gid:10001,detached:true,shell:false,stdio:["pipe","pipe","pipe"],
        env:{PATH:"/usr/bin:/bin",LANG:"C.UTF-8"}});
     let chunks=[],bytes=0,stderr=0,overflow=false;

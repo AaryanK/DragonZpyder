@@ -1,5 +1,19 @@
 # Codebase change records
 
+## 2026-12-13 — Scope reduction approved for workstation rollout
+
+- `apps/sandbox_runner/Dockerfile.namespace`: Exclude Blender and ManimGL until qualified; retain Manim Community, TeX, OpenSCAD and FreeCAD.
+- `.github/workflows/cpu-workstation.yml`: Qualify only the supported image and ordinary memory profile; retain all isolation and supported workload gates.
+- `apps/sandbox_runner/workstation_extended_qualification.mjs`: Remove deferred applications from required probes, assert original resource limits and explicitly log deferral.
+- `apps/sandbox_runner/namespace_backend.mjs`: Remove the experimental enlarged memory profile and ManimGL mount; retain ordinary trusted namespace configuration.
+- `apps/sandbox_runner/namespace_guest.py`: Restore original 1 GiB address-space hard limit.
+- `apps/sandbox_runner/namespace_backend.test.mjs`: Remove only tests for the deferred resource profile.
+- `api/agent_platform/computer_capabilities.py`: Advertise only retained engines; explicitly disclose deferral.
+- `apps/sandbox_runner/README.md`: Document narrowed rollout and unchanged isolation requirements.
+
+Previous exact-head qualification passed every retained workload. Blender failed file-size limits and ManimGL failed graphics context creation; neither is claimed qualified. Fresh CI and live deployment evidence remain required.
+
+
 ## 2026-12-13 — Headless EGL and Blender failure isolation
 
 - `apps/sandbox_runner/Dockerfile.namespace`: Patch only the reviewed pinned ManimGL camera's default standalone context to explicitly select EGL, using the documented ModernGL headless backend. No X server or network fallback.
