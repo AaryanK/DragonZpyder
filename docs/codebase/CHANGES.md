@@ -1,5 +1,28 @@
 # Codebase change records
 
+## 2026-12-14 — Professional Workspace templates and isolated rendering
+
+- `.github/workflows/mcp-connections.yml`: Run native Workspace regression tests and trigger on structured authoring and template changes.
+- `.github/workflows/scoped-sandbox-runner.yml`: Run credential-free actual Office conversion fixtures and active-content rejection tests.
+- `api/agent_platform/artifact_formats.py`: Apply versioned design profiles to native PDF, DOCX, XLSX and PPTX; use editable styles, covers, page fields and table palettes.
+- `api/agent_platform/artifacts.py`: Advertise optional built-in templates while preserving the existing authenticated artifact publication path.
+- `api/agent_platform/computer_artifacts.py`: Add source-bound Office rendering and optional image hash verification using the existing authorized computer and vision operations.
+- `api/agent_platform/document_templates.py`: Define versioned server-owned professional template profiles and authoring skill discovery without accepting executable template paths.
+- `api/agent_platform/file_skills.py`: Expose built-in template IDs and source-bound final-page review procedures to the authoring agent.
+- `api/agent_platform/mcp_actions.py`: Persist immutable Workspace plan fingerprints, stable batch identities and phase-specific readback contexts.
+- `api/agent_platform/mcp_managed_catalog.py`: Compile and validate native Workspace plans, retain resource IDs, read back exact content and never replay uncertain writes.
+- `api/agent_platform/office_visual_render.py`: Preflight Office packages in the isolated task environment and render bounded actual pages with a fresh LibreOffice profile.
+- `api/agent_platform/workspace_authoring.py`: Generate native styled Workspace content, charts and cards; enforce ordered batch bounds and structured formula admission.
+- `api/agent_platform/workspace_cell_checks.py`: Compare expected numeric values and formula identities with provider-calculated cells without evaluating remote expressions.
+- `api/agent_platform/workspace_forecast.py`: Build an editable scenario forecast with an independent numerical recurrence and dashboard assertions.
+- `api/agent_platform/workspace_formula_security.py`: Restrict structured spreadsheet formulas to approved local functions and distinguish literal strings from formulas.
+- `api/agent_platform/workspace_quality.py`: Validate native structures, planned content, bounded readbacks, formula errors and slide geometry without claiming pixel approval.
+- `api/tests/test_mcp_actions.py`: Exercise exact plan and ordered-stage receipt fencing with an isolated PostgreSQL fixture.
+- `api/tests/test_office_visual_render.py`: Exercise hostile-package rejection and actual DOCX/XLSX/PPTX raster conversion using trusted offline fixtures.
+- `api/tests/test_shared_artifacts.py`: Test professional built-in templates, cover styling, page fields and native Workspace layout requests.
+- `api/tests/test_workspace_quality.py`: Exercise structural validation, provider resource envelopes, calculation assertions and structured formula safety.
+- `apps/sandbox_runner/Dockerfile.namespace`: Install LibreOffice Writer, Calc and Impress plus fallback fonts in the network-isolated computer image.
+
 ## 2026-12-13 — Native Workspace authoring, readback and recovery
 
 - `api/agent_platform/workspace_authoring.py`, `api/agent_platform/workspace_forecast.py`: Compile structured Docs, Sheets and Slides authoring plans; bound ordered provider batches and freeze the exact plan digest; deterministic SaaS scenario template and independent calculation oracle.

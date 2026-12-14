@@ -438,6 +438,7 @@ def render_document(kind: str, spec: dict) -> bytes:
 
     if kind=="pdf":
         from reportlab.lib.styles import getSampleStyleSheet
+        from reportlab.lib.pagesizes import letter
         from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, PageBreak
         from reportlab.lib import colors
         from reportlab.lib.styles import ParagraphStyle
@@ -486,7 +487,7 @@ def render_document(kind: str, spec: dict) -> bytes:
             if "table" in section:
                 rows=section["table"]
                 table=Table([[para(v,header_style if i==0 else cell_style) for v in row] for i,row in enumerate(rows)],
-                    colWidths=[(612-2*(72*design["margin"] if design else 64))/len(rows[0])]*len(rows[0]),repeatRows=1,hAlign="LEFT")
+                    colWidths=[(612-2*72*design["margin"]-12 if design else 468)/len(rows[0])]*len(rows[0]),repeatRows=1,hAlign="LEFT")
                 table.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,0),navy),
                     ("ROWBACKGROUNDS",(0,1),(-1,-1),[colors.HexColor("#"+paper_hex),colors.white]),
                     ("VALIGN",(0,0),(-1,-1),"TOP"),("TOPPADDING",(0,0),(-1,-1),6),
@@ -499,7 +500,7 @@ def render_document(kind: str, spec: dict) -> bytes:
             canvas.setFont(_PDF_FONT,8)
             canvas.setFillColor(navy)
             canvas.drawRightString(w-doc.rightMargin,30,str(doc.page))
-        SimpleDocTemplate(out,title=title,leftMargin=72*design["margin"] if design else 64,rightMargin=72*design["margin"] if design else 64,topMargin=58,bottomMargin=52).build(story,onFirstPage=footer,onLaterPages=footer)
+        SimpleDocTemplate(out,title=title,pagesize=letter,leftMargin=72*design["margin"] if design else 64,rightMargin=72*design["margin"] if design else 64,topMargin=58,bottomMargin=52).build(story,onFirstPage=footer,onLaterPages=footer)
         if not len(PdfReader(BytesIO(out.getvalue())).pages):
             raise ValueError("PDF readback failed")
     elif kind=="docx":

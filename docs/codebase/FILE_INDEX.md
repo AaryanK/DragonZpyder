@@ -2,6 +2,16 @@
 
 | Added path | Responsibility | Evidence |
 | --- | --- | --- |
+| [`document_templates.py`](../../api/agent_platform/document_templates.py) | Define versioned server-owned professional template profiles and authoring skill discovery without accepting executable template paths. | CI/live qualification pending |
+| [`office_visual_render.py`](../../api/agent_platform/office_visual_render.py) | Preflight Office packages in the isolated task environment and render bounded actual pages with a fresh LibreOffice profile. | CI/live qualification pending |
+| [`workspace_authoring.py`](../../api/agent_platform/workspace_authoring.py) | Generate native styled Workspace content, charts and cards; enforce ordered batch bounds and structured formula admission. | CI/live qualification pending |
+| [`workspace_cell_checks.py`](../../api/agent_platform/workspace_cell_checks.py) | Compare expected numeric values and formula identities with provider-calculated cells without evaluating remote expressions. | CI/live qualification pending |
+| [`workspace_forecast.py`](../../api/agent_platform/workspace_forecast.py) | Build an editable scenario forecast with an independent numerical recurrence and dashboard assertions. | CI/live qualification pending |
+| [`workspace_formula_security.py`](../../api/agent_platform/workspace_formula_security.py) | Restrict structured spreadsheet formulas to approved local functions and distinguish literal strings from formulas. | CI/live qualification pending |
+| [`workspace_quality.py`](../../api/agent_platform/workspace_quality.py) | Validate native structures, planned content, bounded readbacks, formula errors and slide geometry without claiming pixel approval. | CI/live qualification pending |
+| [`test_office_visual_render.py`](../../api/tests/test_office_visual_render.py) | Exercise hostile-package rejection and actual DOCX/XLSX/PPTX raster conversion using trusted offline fixtures. | CI/live qualification pending |
+| [`test_workspace_quality.py`](../../api/tests/test_workspace_quality.py) | Exercise structural validation, provider resource envelopes, calculation assertions and structured formula safety. | CI/live qualification pending |
+| [`workspace-authoring-qualification.md`](../../docs/workspace-authoring-qualification.md) | Native Workspace authoring acceptance and release evidence. | CI/live qualification pending |
 | [`MCP_EGRESS_QUALIFICATION.md`](../../api/agent_platform/MCP_EGRESS_QUALIFICATION.md) | External MCP network boundary design and independent staging acceptance criteria. | Design only |
 | [`mcp_network_boundary.py`](../../api/agent_platform/mcp_network_boundary.py) | Single opt-in provider-independent namespace boundary; exact OAuth and signed grants, both SDK generations. | CI/live qualification pending |
 | [`test_mcp_github_boundary.py`](../../api/tests/test_mcp_github_boundary.py) | Offline DNS, grant, transport and gate regressions. | CI pending |

@@ -7,6 +7,7 @@ on:
       - "api/agent_platform/google_workspace_mcp.py"
       - "api/tests/test_google_workspace_mcp.py"
       - "api/agent_platform/workspace_*.py"
+      - "api/agent_platform/document_templates.py"
       - "api/tests/test_workspace_quality.py"
       - "apps/sandbox_runner/Dockerfile.namespace"
       - "api/agent_platform/personal_bridge.py"

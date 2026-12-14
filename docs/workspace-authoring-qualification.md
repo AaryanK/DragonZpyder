@@ -31,3 +31,12 @@ The official MCP references document repeated string field masks for Sheets and 
 ## SaaS forecast regression
 
 The structured `saas_forecast` template generates shared editable assumptions, three independently calculated scenario worksheets and a dashboard with native charts. Its formulas use current-row coordinates, and a separate numeric recurrence supplies more than 80 expected-cell checks including customer counts, ending cash and KPIs. It explicitly distinguishes ending MRR from revenue recognized over the average customer count. Default assumptions are hypothetical. No live financial data or mutation of user assumptions is required to test the numerical oracle.
+
+
+## Professional templates and safe visual rendering (2026-12-14)
+
+- Nine versioned built-in profiles: executive report, technical whitepaper, proposal, memo, letter, board presentation, technical presentation, financial model, operations tracker. Native local PDF/DOCX/PPTX/XLSX and structured Google authoring use compatible profile settings. Local reports have editable cover and header/footer fields, table styling and margins; Google Docs profiles apply native text and paragraph styles, not identical pagination.
+- Native slide card layouts include comparison, two-by-two grid and stack. Layout geometry is not proof of readability.
+- The isolated Office render tool converts selected or same-run DOCX/XLSX/PPTX to PDF in a fresh LibreOffice profile, then rasterizes individual pages with PyMuPDF. The source digest, page count and image digest are returned. Use the existing authorized vision review with the exact image digest; review again after revision. No unrestricted template downloads or arbitrary template engines.
+- Package preflight rejects active and linked content, unsafe archive names, DTD/entity declarations, macro parts and excessive expansion. Plain embedded XLSX chart workbooks receive recursive inspection. Structured spreadsheet formulas use a local function allowlist; raw authorized MCP calls retain their existing capability and are not protected by that compiler.
+- Render only inside the existing network-isolated computer. Direct fixture tests use synthetic files, not private user files or production credentials. The renderer is compatibility evidence, not a native Google export. Authenticated Google rendering, exact external mutation recovery, broader document templates, automatic repair orchestration and full production qualification remain release gates. No merge or deployment.

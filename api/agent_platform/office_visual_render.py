@@ -119,8 +119,12 @@ with tempfile.TemporaryDirectory(prefix="dz-office-") as temporary:
         if not 16<=len(image)<=3*1024*1024:raise ValueError("Rendered image limit")
         output="office-preview-"+digest[:24]+"-"+str(page)+".jpg"
         # Atomic replacement does not follow an existing output symlink.
-        temp=work/"preview.jpg";temp.write_bytes(image)
-        os.replace(temp,pathlib.Path.cwd()/output)
+        fd,name=tempfile.mkstemp(prefix=".office-render-",dir=pathlib.Path.cwd())
+        try:
+            with os.fdopen(fd,"wb") as f:f.write(image)
+            os.replace(name,pathlib.Path.cwd()/output)
+        finally:
+            if os.path.exists(name):os.unlink(name)
         print(json.dumps({"page":page,"total_pages":len(doc),"source_sha256":digest,
             "image_sha256":hashlib.sha256(image).hexdigest(),"path":output,"width":pix.width,"height":pix.height,
             "renderer":"libreoffice_pdf","text_blocks":len(p.get_text("blocks")),

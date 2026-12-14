@@ -174,3 +174,20 @@ def test_cross_tab_formulas_follow_all_sheet_creation():
     assert "addSheet" in updates[1]
     assert all("addSheet" not in req for req in updates[2:])
     assert updates[3]["updateCells"]["rows"][0]["values"][0]["userEnteredValue"]["formulaValue"]=="=Base!A2"
+
+
+def test_structured_formula_security_and_literal_cells():
+    from agent_platform.workspace_formula_security import validate_formula
+    assert validate_formula('=IF(A1<0,"N/A",SUM(A1:A3))')
+    assert validate_formula("='Monthly Forecast'!$B$2+1")
+    for unsafe in ('=IMPORTXML("https://example.invalid","//x")',
+                   '=IMAGE("https://example.invalid")',
+                   '=HYPERLINK("https://example.invalid",A1)',
+                   '=INDIRECT("A1")','=UnknownAddon(A1)','=WEBSERVICE("https://example.invalid")',
+                   '=[external.xlsx]Sheet1!A1'):
+        with pytest.raises(ValueError):
+            validate_formula(unsafe)
+    result=compile_authoring("sheets",{"template_id":"financial_model",
+          "sheets":[{"name":"Inputs","rows":[["Literal"],['=IMPORTXML("https://example.invalid","//x")']]}]})
+    cell=result["requests"][2]["updateCells"]["rows"][0]["values"][0]
+    assert "stringValue" in cell["userEnteredValue"] and "formulaValue" not in cell["userEnteredValue"]
