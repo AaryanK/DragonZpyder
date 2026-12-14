@@ -352,6 +352,8 @@ const ADMIN_GROUPS=[
  ["Start here",[
  ["overview","Home","Find what you need and check connected data sources."],
  ["assistant","Ask the admin assistant","Ask DragonZpyder to investigate real administrative records for you."],
+ ["investigations","Saved investigations","Reopen previous answers and supporting records."],
+ ["evidence/errors","Error history","Review recorded HTTP, model, tool, request and workflow failures."],
  ["evidence/recent","Find a request","Browse recent requests and inspect their execution."],
  ["evidence/incidents","What went wrong?","Find failed, incomplete or potentially stalled work."],
  ["evidence/live","Live activity","See recent recorded requests, models and workflows."],
@@ -368,8 +370,10 @@ const ADMIN_GROUPS=[
  ["evidence/hatchet","Background workers","Check Hatchet worker and queue health."],
  ["evidence/resources","Files, computers, media & voice","Review storage, computer allocations and media usage."],
  ["evidence/capabilities","Capability checks","Review historical test and scheduled-work receipts."],
+ ["evidence/mcp","MCP integrations","See configured providers, reviewed tools, account counts and observed operations."],
  ["configuration","Settings & connected apps","Register MCP providers and manage supported features."]]],
  ["People and spending",[
+ ["evidence/analytics","Users & token analytics","See daily activity, cumulative token counts and attributed per-user averages."],
  ["activity","Accounts & product usage","See accounts, sessions, conversations and memory counts."],
  ["evidence/product","Engagement & retention","See whether people return and use the product."],
  ["usage","AI spending & tokens","Review model cost, usage and latency."],
@@ -404,9 +408,78 @@ function AdminNavigation({route,choose}){
  {!groups.length&&!isId&&<p className="data-note">No matching pages. Try “request”, “cost”, “tools” or “workflow”.</p>}
  <a className="admin-lab-link" href="/tests">Run AI capability tests ↗</a></nav>;
 }
+
+function useAdminPoll(path,period=60000){
+ const [state,setState]=useState({data:null,error:"",busy:true}),[revision,setRevision]=useState(0);
+ const [live,setLive]=useState(true);
+ useEffect(()=>{
+   let stopped=false,timer,controller=new AbortController();
+   async function load(){
+     setState(s=>({...s,busy:true,error:""}));
+     try{
+       const r=await fetch(path,{credentials:"same-origin",cache:"no-store",signal:controller.signal});
+       if(!r.ok)throw Error("Source unavailable (HTTP "+r.status+")");
+       const data=await r.json();
+       if(!stopped)setState({data,error:"",busy:false});
+     }catch(e){if(!stopped)setState(s=>({...s,error:e.message||"Source unavailable",busy:false}));}
+     if(!stopped&&live)timer=setTimeout(load,period);
+   }
+   load();return()=>{stopped=true;clearTimeout(timer);controller.abort();};
+ },[path,revision,period,live]);
+ return {...state,live,setLive,refresh:()=>setRevision(x=>x+1)};
+}
+function firstAvailable(report){return report?.state==="available"?report.rows?.[0]||{}:{};}
+function rowsAvailable(report){return report?.state==="available"?report.rows||[]:[];}
+function AnalyticsSummary({data,choose}){
+ const s=data?.sources||{},t=firstAvailable(s.retained_token_totals),a=firstAvailable(s.engagement);
+ const daily=rowsAvailable(s.daily_token_usage),owners=rowsAvailable(s.daily_activity),attributed=rowsAvailable(s.attributed_daily_tokens),last=attributed.at(-1);
+ const tiles=[["Tokens today (UTC)",t.today_tokens,"evidence/analytics"],["Recorded tokens to date",t.total_tokens,"usage"],["Active owners today (UTC)",a.active_owners_today,"activity"],["Active owners · 30 days",a.active_owners_30_calendar_days,"evidence/product"],["Recorded model calls to date",t.model_calls,"observations"],["Average attributed tokens / owner · "+(last?.day||"no day"),last?.average_known_tokens_per_attributed_owner,"evidence/analytics"]];
+ return <><div className="stats">{tiles.map(([label,value,route])=><button className="stat admin-metric" key={label} onClick={()=>choose(route)}><span>{label}</span><strong>{formatInteger(value)}</strong></button>)}</div>
+ <p className="data-note">Ledger retained since {formatLocalTimestamp(t.retained_since)} · Missing token values: {formatInteger(t.missing_token_calls)} calls. Attributed averages exclude unlinked and standalone workflow usage and are based on up to 10,000 recent chat origins.</p>
+ <div className="ops-distributions"><SeriesChart title="Daily total tokens (UTC)" rows={daily} field="total_tokens" unit="tokens"/><SeriesChart title="Daily active request owners (UTC)" rows={owners} field="active_owners" unit="owners"/><SeriesChart title="Input tokens per day" rows={daily} field="input_tokens" unit="tokens"/><SeriesChart title="Output tokens per day" rows={daily} field="output_tokens" unit="tokens"/><SeriesChart title="Known tokens per attributed owner" rows={attributed} field="average_known_tokens_per_attributed_owner" unit="tokens"/></div></>;
+}
+function AdminDashboard({choose}){
+ const analytics=useAdminPoll("/admin/api/evidence?view=analytics",60000);
+ const errors=useAdminPoll("/admin/api/evidence?view=errors",30000);
+ const activity=useAdminPoll("/admin/api/operations?source=activity&days=30",60000);
+ const traffic=useAdminPoll("/admin/api/operations?source=traffic",60000);
+ const mcp=useAdminPoll("/admin/api/evidence?view=mcp",120000);
+ const all=[analytics,errors,activity,traffic,mcp];
+ const account=activity.data?.activity?.identity;
+ const s=errors.data?.sources||{},model=rowsAvailable(s.recent_model_failures),http=rowsAvailable(s.recent_http_errors);
+ const geo=traffic.data?.traffic;
+ const providers=mcp.data?.sources?.reviewed_provider_catalog;
+ const connections=mcp.data?.sources?.connection_counts;
+ return <section className="admin-dashboard"><div className="admin-request-heading"><div><h3>Platform pulse</h3><p className="data-note">Periodic refresh · source-specific timestamps · not a live event stream</p></div><div className="admin-inline-actions"><button onClick={()=>all.forEach(x=>x.refresh())}>Refresh now</button><button aria-pressed={analytics.live} onClick={()=>all.forEach(x=>x.setLive(!analytics.live))}>{analytics.live?"Pause automatic refresh":"Resume automatic refresh"}</button></div></div>
+ {all.some(x=>x.error)&&<p role="status" className="data-note">Some sources are unavailable; retained values may be stale. Open individual panels for details.</p>}
+ <div className="stats">{[["Total registered accounts",account?.state==="available"?account.accounts?.total_accounts:null,"activity"],["Active accounts",account?.state==="available"?account.accounts?.active_accounts:null,"activity"],["Reviewed MCP providers",providers?.state==="available"?providers.rows.length:null,"evidence/mcp"],["Recorded connections",connections?.state==="available"&&!connections.truncated?connections.rows.reduce((sum,r)=>sum+Number(r.connections),0):null,"evidence/mcp"]].map(([label,value,route])=><button className="stat admin-metric" key={label} onClick={()=>choose(route)}><span>{label}</span><strong>{formatInteger(value)}</strong></button>)}</div>
+ {analytics.data&&<AnalyticsSummary data={analytics.data} choose={choose}/>}
+ {!analytics.data&&<p className="data-note">{analytics.busy?"Loading token and user analytics…":"Analytics unavailable."}</p>}
+ <div className="ops-distributions"><section className="table-box"><h2>Recent failures</h2><p className="data-note">Separate sources, potentially overlapping; latest returned records only.</p>{model.slice(0,4).map((r,i)=><div className="admin-feed-row" key={"m"+i}><strong>{r.model||"Model"} · {r.failure_code||r.status}</strong><small>{formatLocalTimestamp(r.occurred_at)}</small>{r.request_id&&evidenceUuid(r.request_id)&&<button onClick={()=>choose("evidence/request/"+r.request_id)}>Inspect request</button>}</div>)}{http.slice(0,4).map((r,i)=><div className="admin-feed-row" key={"h"+i}><strong>{r.service} · {r.area} · HTTP {r.status}</strong><small>{formatLocalTimestamp(r.occurred_at)}</small></div>)}{!model.length&&!http.length&&<p>No matching records returned, or source unavailable.</p>}<button onClick={()=>choose("evidence/errors")}>Open error history →</button></section>
+ <section className="table-box"><h2>Where traffic comes from</h2><p className="data-note">Sampled HTTP requests, not unique users; GeoIP is approximate. {geo?.geo_state==="available"?"":"Country lookup unavailable or unconfigured."}</p>{geo?.geo_state==="available"&&<Distribution title="Sampled requests by country" values={geo.countries}/>}<button onClick={()=>choose("traffic")}>Open traffic details →</button></section></div>
+ <p className="data-note">Analytics observed {formatLocalTimestamp(analytics.data?.observed_at)} · Failure records observed {formatLocalTimestamp(errors.data?.observed_at)}</p></section>;
+}
+function SavedInvestigations({choose}){
+ const list=useAdminPoll("/admin/api/investigations",120000);
+ const [selected,setSelected]=useState(null),[error,setError]=useState(""),[busy,setBusy]=useState(false);
+ async function open(id){
+   if(!evidenceUuid(id)||busy)return;
+   setBusy(true);setError("");
+   try{const r=await fetch("/admin/api/investigations?id="+encodeURIComponent(id),{credentials:"same-origin",cache:"no-store"});if(!r.ok)throw Error("Investigation unavailable");setSelected(await r.json());}catch(e){setError(e.message);}finally{setBusy(false);}
+ }
+ function openSource(route){
+   if(typeof route!=="string"||!route.startsWith("#"))return;
+   const id=route.slice(1),parts=id.split("/");
+   if(ADMIN_PAGES.some(([key])=>key===id)||(parts.length===3&&parts[0]==="evidence"&&parts[1]==="request"&&evidenceUuid(parts[2])))choose(id);
+ }
+ return <section><p>Previous admin assistant answers, retained separately from personal chats.</p><div className="admin-inline-actions"><button onClick={list.refresh}>Refresh archive</button><button onClick={()=>choose("assistant")}>New investigation →</button>{selected&&<button onClick={()=>setSelected(null)}>Back to archive</button>}</div>{(list.error||error)&&<p role="alert">{error||list.error}</p>}
+ {selected?<article className="admin-chat-message assistant"><h3>{selected.question}</h3><p className="data-note">{formatLocalTimestamp(selected.created_at)} · Historical answer, not refreshed evidence</p><div className="admin-chat-text">{selected.report?.answer}</div><div className="admin-source-links">{selected.report?.sources?.map((s,i)=><button key={i} onClick={()=>openSource(s.route)}>{s.label} ↗</button>)}</div><button onClick={()=>{const blob=new Blob([JSON.stringify(selected,null,2)],{type:"application/json"}),url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download="admin-investigation-"+selected.id+".json";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}}>Download investigation</button></article>:<div className="admin-chat-log">{list.data?.investigations?.map(r=><button className="admin-task" key={r.id} disabled={busy} onClick={()=>open(r.id)}><strong>{r.question}</strong><span>{formatLocalTimestamp(r.created_at)} · {r.status||"Unknown status"} →</span></button>)}{list.data?.investigations?.length===0&&<p>No saved investigations.</p>}{list.data?.truncated&&<p className="data-note">Showing the latest 100 investigations.</p>}</div>}
+ </section>;
+}
+
 function AdminHome({choose}){
- const tasks=[["assistant","Ask the AI to investigate"],["evidence/recent","Find a conversation request"],["evidence/incidents","Investigate a failure"],["evidence/live","See what is happening now"],["usage","Check how much the AI costs"],["evidence/workflows","Check scheduled work"],["configuration","Manage connected apps"],["activity","See who uses the product"],["railway","Check servers and deployments"]];
- return <section className="admin-home"><h3>What do you want to do?</h3><div className="admin-task-grid">{tasks.map(([id,label])=><button key={id} className="admin-task" onClick={()=>choose(id)}><strong>{label}<span aria-hidden="true"> →</span></strong><span>{adminPage(id)[2]}</span></button>)}</div>
+ const tasks=[["assistant","Ask the AI to investigate"],["evidence/recent","Find a conversation request"],["evidence/errors","Investigate a failure"],["evidence/live","See what is happening now"],["usage","Check how much the AI costs"],["evidence/workflows","Check scheduled work"],["evidence/mcp","Inspect MCP integrations"],["activity","See who uses the product"],["railway","Check servers and deployments"]];
+ return <section className="admin-home"><AdminDashboard choose={choose}/><h3>What do you want to do?</h3><div className="admin-task-grid">{tasks.map(([id,label])=><button key={id} className="admin-task" onClick={()=>choose(id)}><strong>{label}<span aria-hidden="true"> →</span></strong><span>{adminPage(id)[2]}</span></button>)}</div>
  <p className="data-note">The checks below show whether connected data sources respond. Availability alone does not prove product health.</p><Operations source="overview"/></section>;
 }
 const EVIDENCE_LABELS={requests:"Request record",workflows:"Related workflows",tool_events:"Tool activity (recorded sequence)",callback_receipts:"Execution summaries",callback_events:"Detailed model and tool calls",failure_diagnostic:"Why the request may have failed",failed_callback_receipts:"Failed request execution summaries",failed_callback_events:"Calls in failed requests",failed_workflow_callback_receipts:"Failed workflow execution summaries",failed_workflow_callback_events:"Calls in failed workflows",browser_delivery:"Response delivery to the client",tool_selection:"How tools were selected",failed_chat_tool_selection:"Tool selection in failed requests",failed_workflow_tool_selection:"Tool selection in failed workflows",subsystem_boundaries:"Execution stages",failed_chat_boundaries:"Stages in failed requests",failed_workflow_boundaries:"Stages in failed workflows",browser_client_timings:"Client response timings",durable_execution_journal:"Saved execution history",requests_needing_attention:"Requests needing attention",inference_failure_groups:"Model failure categories",uncertain_request_diagnostic_coverage:"Available failure diagnostics",uncertain_request_failure_groups:"Request failure categories",workflow_attention:"Workflows needing attention",stale_journal_attempts:"Execution attempts needing review",combined_recent_activity:"Combined recent activity",evaluated_rules:"Warning checks"};
@@ -422,7 +495,7 @@ function RequestSummary({data,requestId}){
 }
 
 
-const ADMIN_EXAMPLES=["What went wrong in recent requests?","How much have model calls cost in the last 7 days?","Are any scheduled tasks stuck or failing?","What changed in the latest deployments?","Which tools have been failing most often?"];
+const ADMIN_EXAMPLES=["What failed recently across the product?","How many tokens have we processed to date, and what is daily usage?","Which MCP providers exist and how many accounts are connected?","What went wrong in recent requests?","How much have model calls cost in the last 7 days?","Are any scheduled tasks stuck or failing?","What changed in the latest deployments?","Which tools have been failing most often?"];
 function AdminAssistant({choose,draft,onDraftConsumed}){
  const [messages,setMessages]=useState([]),[question,setQuestion]=useState(""),[busy,setBusy]=useState(false),[error,setError]=useState("");
  const lock=React.useRef(false);
@@ -438,7 +511,7 @@ function AdminAssistant({choose,draft,onDraftConsumed}){
      if(!response.ok)throw Error("The investigation could not be completed (HTTP "+response.status+"). Check admin access or the agent service. No automatic retry.");
      const result=await response.json();
      if(typeof result.answer!=="string"||!Array.isArray(result.sources))throw Error("The assistant returned an invalid result.");
-     setMessages(old=>[...old,{role:"assistant",text:result.answer,sources:result.sources,status:result.status,reads:result.admin_reads}]);
+     setMessages(old=>[...old,{role:"assistant",text:result.answer,sources:result.sources,status:result.status,reads:result.admin_reads,archived:result.archived}]);
    }catch(e){setError(e.message||"Investigation unavailable.");setQuestion(q);}
    finally{lock.current=false;setBusy(false)}
  }
@@ -449,9 +522,9 @@ function AdminAssistant({choose,draft,onDraftConsumed}){
  }
  return <section className="admin-assistant">
    <div className="admin-assistant-intro"><h3>Ask in your own words</h3><p>DragonZpyder can look up the same recorded data you see in the control center and explain it. It can investigate and compare records, but cannot change production settings from this chat.</p>
-   <p className="data-note">Your local timezone: {Intl.DateTimeFormat().resolvedOptions().timeZone||"Unknown"}. Operational date filters use UTC. Uses paid model calls through the existing gateway. This conversation stays in this open page, separate from personal chats. Findings depend on available records.</p></div>
+   <p className="data-note">Your local timezone: {Intl.DateTimeFormat().resolvedOptions().timeZone||"Unknown"}. Operational date filters use UTC. Uses paid model calls through the existing gateway. Returned investigations are automatically archived in your private admin area when storage is available; do not include credentials or secrets. Follow-up context stays in this open page. Findings depend on available records.</p></div>
    {!messages.length&&<div className="admin-examples">{ADMIN_EXAMPLES.map(q=><button key={q} disabled={busy} onClick={()=>ask(q)}>{q} →</button>)}</div>}
-   <div className="admin-chat-log" aria-live="polite">{messages.map((m,i)=><article key={i} className={"admin-chat-message "+m.role}><h3>{m.role==="user"?"You":"DragonZpyder"}</h3><div className="admin-chat-text">{m.text}</div>{m.role==="assistant"&&<><p className="data-note">{m.status==="completed"?"Answer returned":"Investigation incomplete"} · {m.reads??"Unknown"} admin read attempts</p>{m.sources?.length>0?<div className="admin-source-links"><strong>Open supporting records</strong>{m.sources.map((s,j)=><button key={j} onClick={()=>openSource(s.route)}>{s.label} ↗</button>)}</div>:<p className="data-note">No supporting admin reads were returned for this answer.</p>}</>}</article>)}</div>
+   <div className="admin-chat-log" aria-live="polite">{messages.map((m,i)=><article key={i} className={"admin-chat-message "+m.role}><h3>{m.role==="user"?"You":"DragonZpyder"}</h3><div className="admin-chat-text">{m.text}</div>{m.role==="assistant"&&<><p className="data-note">{m.status==="completed"?"Answer returned":"Investigation incomplete"} · {m.reads??"Unknown"} admin read attempts · {m.archived===true?"Saved investigation":m.archived===false?"Archive unavailable; answer not saved":"Archive status unknown"}</p>{m.sources?.length>0?<div className="admin-source-links"><strong>Open supporting records</strong>{m.sources.map((s,j)=><button key={j} onClick={()=>openSource(s.route)}>{s.label} ↗</button>)}</div>:<p className="data-note">No supporting admin reads were returned for this answer.</p>}</>}</article>)}</div>
    {busy&&<p role="status">Investigating recorded admin data…</p>}{error&&<p className="error" role="alert">{error}</p>}
    <form className="admin-question" onSubmit={e=>{e.preventDefault();ask(question)}}><label htmlFor="admin-question">Your question</label><textarea id="admin-question" rows={3} maxLength={4000} value={question} onChange={e=>setQuestion(e.target.value)} placeholder="For example: why did the last video request fail?" disabled={busy}/><div className="admin-inline-actions"><button type="submit" disabled={busy||!question.trim()}>{busy?"Investigating…":"Ask DragonZpyder"}</button><button type="button" disabled={busy||!messages.length} onClick={()=>{setMessages([]);setError("");setQuestion("")}}>New investigation</button></div></form>
  </section>;
@@ -491,7 +564,7 @@ function EvidencePanel({route,choose,askAboutRequest}){
     return ()=>controller.abort();
   },[view,requestId,revision,recentFilter,offset]);
   useEffect(()=>{
-    if(!["live","alerts"].includes(view)||busy)return;
+    if(!["live","alerts","errors"].includes(view)||busy)return;
     const timer=setTimeout(()=>setRevision(v=>v+1),15000);
     return ()=>clearTimeout(timer);
   },[view,busy,revision]);
@@ -503,7 +576,7 @@ function EvidencePanel({route,choose,askAboutRequest}){
     {view==="request"&&<form className="toolbar" onSubmit={e=>{e.preventDefault();const id=input.trim();if(!evidenceUuid(id)){setError("Enter a valid request UUID.");return;}inspectRequest(id)}}><label>Request ID (UUID) <input required value={input} onChange={e=>setInput(e.target.value)} maxLength={36}/></label><button disabled={busy}>Inspect</button></form>}
     {view==="recent"&&<form className="toolbar" onSubmit={e=>{e.preventDefault();if(recentDraft.conversation_id.trim()&&!evidenceUuid(recentDraft.conversation_id.trim())){setError("Enter a valid conversation UUID or leave it blank.");return;}if(recentDraft.start&&recentDraft.end&&recentDraft.start>recentDraft.end){setError("The start date must not follow the end date.");return;}setOffset(0);setRecentFilter(Object.fromEntries(Object.entries(recentDraft).filter(([,v])=>v.trim()).map(([k,v])=>[k,v.trim()])))}}><label>From (UTC)<input type="date" value={recentDraft.start} onChange={e=>setRecentDraft(d=>({...d,start:e.target.value}))}/></label><label>Through (UTC)<input type="date" value={recentDraft.end} onChange={e=>setRecentDraft(d=>({...d,end:e.target.value}))}/></label><label>Conversation ID (optional)<input maxLength={36} value={recentDraft.conversation_id} onChange={e=>setRecentDraft(d=>({...d,conversation_id:e.target.value}))}/></label><button disabled={busy}>Apply filters</button><button type="button" disabled={busy} onClick={()=>{setRecentDraft({start:"",end:"",conversation_id:""});setRecentFilter({});setOffset(0)}}>Clear</button></form>}
     {busy&&<p role="status">Loading recorded activity…</p>}{error&&<p role="alert">{error}</p>}
-    {currentData&&<><p className="data-note">Observed at {formatLocalTimestamp(data.observed_at)} (local time) · UTC records remain in the tables.</p>{view==="request"&&<><RequestSummary key={requestId} data={data} requestId={requestId}/><RequestInvestigation data={data} requestId={requestId} choose={choose} askAboutRequest={askAboutRequest}/></>}
+    {currentData&&<>{view==="analytics"&&<AnalyticsSummary data={data} choose={choose}/>}<p className="data-note">Observed at {formatLocalTimestamp(data.observed_at)} (local time) · UTC records remain in the tables.</p>{view==="request"&&<><RequestSummary key={requestId} data={data} requestId={requestId}/><RequestInvestigation data={data} requestId={requestId} choose={choose} askAboutRequest={askAboutRequest}/></>}
       <div className="toolbar"><button onClick={()=>downloadEvidence(data)}>Download diagnostic data (JSONL)</button>{data.pagination&&<><button disabled={busy||offset===0} onClick={()=>setOffset(o=>Math.max(0,o-100))}>Previous page</button><span>Page {Math.floor(offset/100)+1}</span><button disabled={busy||data.pagination.next_offset==null} onClick={()=>setOffset(data.pagination.next_offset)}>Next page</button></>}</div>
       {view==="request"?<>
         {["failure_diagnostic","tool_events","browser_delivery","workflows"].map(name=><EvidenceTable key={name} title={friendlyEvidenceName(name)} report={data.sources?.[name]} onRequestInspect={inspectRequest}/>)}
@@ -563,7 +636,7 @@ function AdminPage() {
       </header>
       <div className="ops-shell"><AdminNavigation route={route} choose={choose}/><div className="ops-content"><div className="admin-page-heading"><h2 className="ops-page-title">{page[1]}</h2><p>{page[2]}</p></div>
       <div hidden={tab!=="assistant"}><AdminAssistant choose={choose} draft={assistantDraft} onDraftConsumed={clearAssistantDraft}/></div>
-      {tab==="assistant" ? null : tab==="overview" ? <AdminHome choose={choose}/> : tab==="evidence" ? <EvidencePanel route={route} choose={choose} askAboutRequest={askAboutRequest}/> : tab==="observations" ? <ObservationPanel/> : tab!=="usage" ? <Operations key={tab} source={tab}/> : <>
+      {tab==="assistant" ? null : tab==="investigations" ? <SavedInvestigations choose={choose}/> : tab==="overview" ? <AdminHome choose={choose}/> : tab==="evidence" ? <EvidencePanel route={route} choose={choose} askAboutRequest={askAboutRequest}/> : tab==="observations" ? <ObservationPanel/> : tab!=="usage" ? <Operations key={tab} source={tab}/> : <>
       <form className="toolbar" onSubmit={e => {
         e.preventDefault();
         if (!filter || /^[a-z0-9_-]{2,60}$/.test(filter)) setApplied(filter);
