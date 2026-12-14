@@ -121,7 +121,7 @@ def test_admin_surface_binds_only_scoped_read_tools(monkeypatch):
         token=ADMIN_READ_CONTEXT.set(ctx)
         try:
             binding=SURFACES.bind(product="admin",name="admin",modality="text")
-            assert {t.name for t in binding.tools}=={"surface_admin_evidence","surface_admin_usage","surface_admin_model_calls","surface_admin_operations"}
+            assert {t.name for t in binding.tools}=={"surface_admin_evidence","surface_admin_usage","surface_admin_model_calls","surface_admin_operations","surface_admin_saved_investigations"}
             reader=next(t for t in binding.tools if t.name=="surface_admin_evidence")
             result=await reader.ainvoke({"view":"live"})
             assert result["data"]["sources"]["requests"]["state"]=="unavailable"
