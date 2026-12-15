@@ -458,17 +458,20 @@ def execution_receipt_report(report: dict) -> dict:
 
 
 def inference_failure_code(error: Exception) -> str | None:
-    """Classify only known OpenAI-compatible SDK failures; never expose text.
+    """Classify typed local preflight and known SDK failures; never expose text.
 
     Do not classify MCP/tool errors as inference failures based on their HTTP
     status alone. A nested provider APIStatusError may be wrapped by LangGraph.
     """
+    from .gateway_context import LocalAgentRequestRejected
     seen: set[int] = set()
     current: BaseException | None = error
     for _ in range(5):
         if current is None or id(current) in seen:
             break
         seen.add(id(current))
+        if isinstance(current, LocalAgentRequestRejected):
+            return "INFERENCE_REQUEST_REJECTED"
         error_type = type(current)
         # Recognize SDK wrappers without classifying tool errors by prose.
         if error_type.__module__.startswith(("openai", "langchain_openai")):
