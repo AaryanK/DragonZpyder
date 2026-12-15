@@ -1,5 +1,11 @@
 # Codebase change records
 
+## 2026-12-14 — Adaptive workspace reload recovery and acceptance
+
+- `web/frontend/src/workspace-state.js`: Wake a remounted view after an abandoned initial dataset read settles; retain the current authenticated origin fence and never replay a write.
+- `web/frontend/tests/native-routing.spec.js`: Hold an initial dataset read across navigation and require a fresh read after return, with unchanged saved revision. Compress the official SDK security fixture to fit the existing 262144-byte extension manifest quota; retain sandbox and replay assertions.
+- `web/frontend/scripts/live-acceptance.mjs`: Require exact values for both datasets, full browser reload with unchanged revisions and layout, cross-owner single/batch/layout write denial, atomic rollback and guarded layout cleanup/readback. Disposable staging fixture and exact release attestation still required. No live acceptance or production deployment claimed.
+
 ## 2026-12-14 — Adaptive workspace write continuity
 
 - `web/frontend/src/workspace-layout.js`: Require exact successor revision and submitted values for changed/initial dataset write receipts.
