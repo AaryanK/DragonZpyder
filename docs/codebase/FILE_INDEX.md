@@ -1066,6 +1066,8 @@ Existing paths: `web/main.py`, `web/frontend/src/runtime.jsx`, `web/frontend/src
 
 - [`api/agent_platform/effect_reconciliation.py`](../../api/agent_platform/effect_reconciliation.py) — Exact-attempt proof registry, durable observations and native readback reconciliation.
 
+- [`api/agent_platform/foreground_recovery.py`](../../api/agent_platform/foreground_recovery.py) — Authenticated foreground recovery worker, operation reconciliation, original capability ceilings and bounded successor dispatch.
+
 ## CPU workstation qualification
 
 | File | Purpose | Evidence |

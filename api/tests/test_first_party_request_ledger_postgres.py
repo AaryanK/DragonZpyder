@@ -108,8 +108,8 @@ def test_authenticated_recovery_worker_reserves_exactly_one_successor(monkeypatc
             assert sum(r["state"]=="resumed" for r in results)==1
             assert calls==[(child,root,owner,cid)]
             assert (await resume_one(req))["state"]=="idle"
-            record=await db.fetchrow("SELECT recovery_child_id,recovery_operations,response FROM dz_first_party_chat_requests WHERE owner_id=$1 AND request_id=$2",owner,root)
-            assert record["recovery_child_id"]==child
+            record=await db.fetchrow("SELECT recovery_child_id,recovery_attempts,recovery_operations,response FROM dz_first_party_chat_requests WHERE owner_id=$1 AND request_id=$2",owner,root)
+            assert record["recovery_child_id"]==child and record["recovery_attempts"]==1
             assert json.loads(record["recovery_operations"])["state"]=="safe"
             parent_response=json.loads(record["response"])
             assert parent_response["recovery_successor_request_id"]==str(child) and not parent_response["continuation_available"]

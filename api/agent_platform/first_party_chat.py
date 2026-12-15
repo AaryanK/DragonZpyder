@@ -1528,7 +1528,7 @@ async def prepare_execution_progress():
         "ALTER TABLE IF EXISTS dz_first_party_chat_requests ADD COLUMN IF NOT EXISTS client_received_at timestamptz, ADD COLUMN IF NOT EXISTS client_delivery_metrics jsonb",
         "ALTER TABLE IF EXISTS dz_first_party_chat_requests ADD COLUMN IF NOT EXISTS recovery_checked_at timestamptz",
         "ALTER TABLE IF EXISTS dz_first_party_chat_requests ADD COLUMN IF NOT EXISTS objective_admission jsonb",
-        "ALTER TABLE IF EXISTS dz_first_party_chat_requests ADD COLUMN IF NOT EXISTS recovery_child_id uuid, ADD COLUMN IF NOT EXISTS recovery_claimed_at timestamptz, ADD COLUMN IF NOT EXISTS recovery_operations jsonb, ADD COLUMN IF NOT EXISTS recovery_attempts integer NOT NULL DEFAULT 0",
+        "ALTER TABLE IF EXISTS dz_first_party_chat_requests ADD COLUMN IF NOT EXISTS recovery_child_id uuid, ADD COLUMN IF NOT EXISTS recovery_claimed_at timestamptz, ADD COLUMN IF NOT EXISTS recovery_operations jsonb, ADD COLUMN IF NOT EXISTS recovery_attempts integer NOT NULL DEFAULT 0, ADD COLUMN IF NOT EXISTS foreground_dispatch_started boolean",
         "ALTER TABLE IF EXISTS dz_openrouter_voice_speech ADD COLUMN IF NOT EXISTS playback_ended_at timestamptz",
         "ALTER TABLE IF EXISTS dz_native_workflows ADD COLUMN IF NOT EXISTS scheduled_wake_at timestamptz",
         "ALTER TABLE IF EXISTS dz_native_workflows ADD COLUMN IF NOT EXISTS failure_report jsonb",
@@ -1799,7 +1799,7 @@ async def recover_interrupted_request(db, *, owner, request_id, row, runtime):
     if not await db.fetchval("SELECT pg_try_advisory_lock(hashtextextended($1,0))",lock):
         return None
     try:
-        stale=await db.fetchrow("""SELECT r.objective_admission FROM dz_first_party_chat_requests r
+        stale=await db.fetchrow("""SELECT r.objective_admission,r.foreground_dispatch_started FROM dz_first_party_chat_requests r
             WHERE r.owner_id=$1 AND r.request_id=$2 AND r.conversation_id=$3 AND NOT r.cancel_requested
             AND (r.status='uncertain' OR (r.status='accepted' AND r.updated_at<now()-interval '15 minutes'))
             AND NOT EXISTS(SELECT 1 FROM dz_first_party_chat_requests newer
@@ -1818,11 +1818,16 @@ async def recover_interrupted_request(db, *, owner, request_id, row, runtime):
         current=recoverable_checkpoint_turn(saved.checkpoint.get("channel_values"),request_id) if saved is not None else None
         if current is None and not durable_fields:
             return None
+        pre_dispatch=bool(current is None and durable_fields and stale["foreground_dispatch_started"] is False)
         if current is None and not await db.fetchval("""SELECT EXISTS(SELECT 1 FROM dz_first_party_conversations
                 WHERE owner_id=$1 AND id=$2)""",owner,cid):
-            # Admission may have preceded creation of the conversation. Retain
-            # its durable objective and do not invent a recoverable turn.
-            return None
+            # Only a new, server-reserved conversation with an authoritative
+            # never-dispatched fence can be materialized after process loss.
+            if not pre_dispatch or admission.get("parent_request_id") is not None or not isinstance(admission.get("payload"),dict) or admission["payload"].get("conversation_id") is not None:
+                return None
+            await db.execute("""INSERT INTO dz_first_party_conversations(id,owner_id,title)
+                VALUES($1,$2,$3) ON CONFLICT(id) DO NOTHING""",cid,owner,admission["message"].strip()[:80])
+            await _require_conversation(db,user=owner,conversation_id=cid)
         checkpoint_fields=checkpoint_recovery_objective(current,request_id) if current is not None else {}
         if durable_fields and checkpoint_fields and durable_fields!=checkpoint_fields:
             return None
@@ -1852,7 +1857,7 @@ async def recover_interrupted_request(db, *, owner, request_id, row, runtime):
             {q["id"]:q for q in quality})
         report["objective_checks"]=objective_checks(delivery,{})
         controls={}
-        blocked=current is None
+        blocked=current is None and not pre_dispatch
         if current is not None:
             from .tool_outcomes import unresolved_external_control,mcp_approval_request,mcp_connection_request
             messages=current["messages"]
@@ -1879,7 +1884,7 @@ async def recover_interrupted_request(db, *, owner, request_id, row, runtime):
                   "execution_receipts":execution_receipt_report(report),
                   "thread_checkpointed":current is not None,"objective_verified":False,
                   "recovery_requires_reconciliation":True,"continuation_available":bool(fields) and not blocked,
-                  "recovery_blocked":blocked,**controls}
+                  "recovery_blocked":blocked,"pre_dispatch_recovered":pre_dispatch,**controls}
         committed=await db.fetchval("""UPDATE dz_first_party_chat_requests SET status='completed',
             response=$4::jsonb,updated_at=now() WHERE owner_id=$1 AND request_id=$2 AND conversation_id=$3
             AND status IN ('accepted','uncertain') AND NOT cancel_requested RETURNING request_id""",
@@ -2441,8 +2446,9 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
                     pass
         inserted = await db.fetchval(
             """INSERT INTO dz_first_party_chat_requests
-               (owner_id, request_id, fingerprint, conversation_id, status,objective_admission)
-               VALUES ($1,$2,$3,$4,'accepted',$5::jsonb)
+               (owner_id, request_id, fingerprint, conversation_id, status,objective_admission,foreground_dispatch_started)
+               VALUES ($1,$2,$3,$4,'accepted',$5::jsonb,
+                 CASE WHEN ($5::jsonb)->>'recovery_session_hash' IS NOT NULL THEN false ELSE NULL END)
                ON CONFLICT (owner_id, request_id) DO NOTHING RETURNING request_id""",
             user, request_id, fingerprint, conversation_id,
             json.dumps(admission) if admission is not None else None)
@@ -3368,6 +3374,15 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                              "model_route": "default",
                              "selected_model": selected_model.model_name if hasattr(selected_model, "model_name") else None},
             }
+            if authority is None and payload.request_id is not None:
+                from .foreground_recovery import enabled as recovery_enabled
+                if recovery_enabled():
+                    dispatch=await db.fetchval("""UPDATE dz_first_party_chat_requests
+                        SET foreground_dispatch_started=true WHERE owner_id=$1 AND request_id=$2
+                        AND conversation_id=$3 AND status='accepted' AND NOT cancel_requested
+                        AND foreground_dispatch_started IS NOT TRUE RETURNING request_id""",user,payload.request_id,conversation_id)
+                    if dispatch!=payload.request_id:
+                        raise HTTPException(409,"Foreground dispatch already claimed or cancelled")
             if recovery_authority is not None:
                 await recovery_authority()
                 recovery_objective={"root_request_id":str(objective_root),"message":objective_message,

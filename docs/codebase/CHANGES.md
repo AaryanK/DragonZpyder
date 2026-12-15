@@ -1,5 +1,15 @@
 # Codebase change records
 
+## 2026-12-14 — Foreground pre-dispatch fence
+
+- `api/agent_platform/first_party_chat.py`: Atomically claim first graph dispatch and recover a server-reserved conversation before its first checkpoint only when no dispatch was possible.
+- `api/agent_platform/foreground_recovery.py`: Admit exact never-dispatched recovery proof and check cancellation across all ancestors and the current successor.
+- `api/agent_platform/migrations/20261125_first_party_request_ledger.sql`: Add a nullable dispatch fence so old rows remain unknown.
+- `api/tests/test_first_party_request_ledger_postgres.py`: Assert one durable successor reservation under concurrent worker wakes.
+- `docs/codebase/FILE_INDEX.md`: Index the foreground recovery module.
+- `docs/codebase/UNIVERSAL_ARTIFACT_MEDIA_RECOVERY.md`: Document authoritative pre-dispatch recovery.
+
+
 ## 2026-12-14 — Recovery artifact lineage
 
 - `api/agent_platform/artifacts.py`: Allow an exact authenticated recovery successor to read ready artifacts from its verified owner/conversation/ancestry, including intermediate work for reconstruction.

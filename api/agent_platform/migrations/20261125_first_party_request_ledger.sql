@@ -80,3 +80,6 @@ ALTER TABLE dz_first_party_chat_requests ADD COLUMN IF NOT EXISTS recovery_claim
 ALTER TABLE dz_first_party_chat_requests ADD COLUMN IF NOT EXISTS recovery_operations jsonb;
 
 ALTER TABLE dz_first_party_chat_requests ADD COLUMN IF NOT EXISTS recovery_attempts integer NOT NULL DEFAULT 0;
+
+-- NULL is legacy/unknown; false is an authoritative pre-dispatch fence.
+ALTER TABLE dz_first_party_chat_requests ADD COLUMN IF NOT EXISTS foreground_dispatch_started boolean;

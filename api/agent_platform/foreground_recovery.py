@@ -290,7 +290,7 @@ async def resume_one(request, *, db_factory=None):
         # Only interrupted requests, not arbitrary failure/approval responses.
         # A settled blocked proof is never retried by this unattended path.
         row=await db.fetchrow("""SELECT r.owner_id,r.request_id,r.conversation_id,r.objective_admission
-            ,r.response AS response,r.response->>'termination_reason' AS termination_reason,
+            ,r.response AS response,r.foreground_dispatch_started,r.response->>'termination_reason' AS termination_reason,
             r.response->>'recovery_blocked' AS recovery_blocked
             FROM dz_first_party_chat_requests r
             WHERE r.status='completed' AND NOT r.cancel_requested
@@ -339,7 +339,10 @@ async def resume_one(request, *, db_factory=None):
             saved=await asyncio.wait_for(runtime._checkpointer.aget_tuple({"configurable":{
                 "thread_id":personal_thread(owner,str(cid))}}),timeout=5)
             current=chat.recoverable_checkpoint_turn(saved.checkpoint.get("channel_values"),parent) if saved is not None else None
-            if current is None or chat.checkpoint_recovery_objective(current,parent)!=fields:
+            if (current is None and row["foreground_dispatch_started"] is False and
+                    (decoded(row["response"]) or {}).get("pre_dispatch_recovered") is True):
+                proof={"state":"safe","reason":"authoritative_never_dispatched","operations":[]}
+            elif current is None or chat.checkpoint_recovery_objective(current,parent)!=fields:
                 proof={"state":"blocked","reason":"checkpoint_mismatch","operations":[]}
             else:
                 proof=await reconcile_operations(db,owner=owner,parent=parent,root=root,cid=cid,current=current,
@@ -395,9 +398,12 @@ async def resume_one(request, *, db_factory=None):
                 JOIN dz_first_party_chat_requests r ON r.owner_id=p.owner_id AND r.conversation_id=p.conversation_id
                 WHERE p.owner_id=$1 AND p.request_id=$2 AND p.conversation_id=$3 AND r.request_id=$4
                 AND r.recovery_child_id=$5 AND NOT p.cancel_requested AND NOT r.cancel_requested
+                AND NOT EXISTS(SELECT 1 FROM dz_first_party_chat_requests x WHERE x.owner_id=p.owner_id
+                    AND x.conversation_id=p.conversation_id AND (x.request_id=ANY($6::uuid[]) OR x.request_id=$5)
+                    AND x.cancel_requested)
                 AND NOT EXISTS(SELECT 1 FROM dz_first_party_chat_requests n
                     WHERE n.owner_id=p.owner_id AND n.conversation_id=p.conversation_id AND n.request_id<>$5
-                    AND (n.created_at,n.request_id)>(p.created_at,p.request_id)))""",owner,parent,cid,root,successor)
+                    AND (n.created_at,n.request_id)>(p.created_at,p.request_id)))""",owner,parent,cid,root,successor,origins)
             if allowed is not True:
                 raise PermissionError("Recovery objective cancelled or superseded")
     await authorize()
