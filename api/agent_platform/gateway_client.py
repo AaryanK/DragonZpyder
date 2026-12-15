@@ -7,6 +7,7 @@ permission, parallel reservation or output ceiling is introduced.
 from __future__ import annotations
 
 import importlib
+import inspect
 import logging
 import os
 
@@ -29,7 +30,10 @@ def upstream_summary_templates():
         "deepagents.middleware.summarization",
         "langchain.agents.middleware.summarization",
     ):
-        module = importlib.import_module(module_name)
+        try:
+            module = importlib.import_module(module_name)
+        except ImportError:
+            continue
         for name in ("DEEPAGENTS_DEFAULT_SUMMARY_PROMPT", "DEFAULT_SUMMARY_PROMPT"):
             value = getattr(module, name, None)
             if isinstance(value, str):
@@ -61,6 +65,35 @@ def _summary_text(response):
         raise LocalAgentRequestRejected(400, "Empty context compaction result",
                                         code=REQUEST_SHAPE_CODE)
     return text
+
+
+def bounded_summary_runnable(model):
+    """Adapt the upstream summarizer hook without an independent retry layer.
+
+    The upstream middleware continues to decide what history to offload and
+    which messages to keep. This adapter only produces its bounded summary.
+    """
+    from langchain_core.messages import get_buffer_string
+    from langchain_core.runnables import RunnableLambda
+
+    def prompt(messages):
+        template = next(upstream_summary_templates(), None)
+        if template is None:
+            raise LocalAgentRequestRejected(400, "Installed summary template unavailable",
+                                            code=REQUEST_SHAPE_CODE)
+        kwargs = {"format": "xml"} if "format" in inspect.signature(get_buffer_string).parameters else {}
+        history = get_buffer_string(messages, **kwargs)
+        return template.format(messages=history).rstrip()
+
+    def run(messages, config):
+        return _summary_text(model.invoke(prompt(messages), config,
+                                         **model._summary_options({})))
+
+    async def arun(messages, config):
+        return _summary_text(await model.ainvoke(prompt(messages), config,
+                                                **model._summary_options({})))
+
+    return RunnableLambda(run, afunc=arun, name="dz_bounded_summary")
 
 
 class BoundedGatewayChatOpenAI(ChatOpenAI):
@@ -123,7 +156,8 @@ class BoundedGatewayChatOpenAI(ChatOpenAI):
             return super().invoke(input, config, stop=stop, **kwargs)
         prefix, parts, suffix = plan
         options = self._summary_options(kwargs)
-        log.info("DZ_AGENT_SUMMARY_COMPACTION parts=%d", len(parts))
+        log.info("DZ_AGENT_SUMMARY_COMPACTION source=upstream_summary_template parts=%d history_chars=%d",
+                 len(parts), sum(len(part) for part in parts))
         previous = ""
         for index, part in enumerate(parts, 1):
             prompt = summary_step_prompt(prefix, part, suffix, previous,
@@ -138,7 +172,8 @@ class BoundedGatewayChatOpenAI(ChatOpenAI):
             return await super().ainvoke(input, config, stop=stop, **kwargs)
         prefix, parts, suffix = plan
         options = self._summary_options(kwargs)
-        log.info("DZ_AGENT_SUMMARY_COMPACTION parts=%d", len(parts))
+        log.info("DZ_AGENT_SUMMARY_COMPACTION source=upstream_summary_template parts=%d history_chars=%d",
+                 len(parts), sum(len(part) for part in parts))
         previous = ""
         for index, part in enumerate(parts, 1):
             prompt = summary_step_prompt(prefix, part, suffix, previous,
