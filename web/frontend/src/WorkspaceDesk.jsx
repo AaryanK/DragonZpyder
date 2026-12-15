@@ -36,7 +36,7 @@ export function useWorkspaceDesk(state,enabled,accountPreset="auto",adaptiveSugg
  const saved=chatLayout!==undefined?chatLayout:projectLayout??personal;
  const layout=preview?.layout??saved;
  const profiles=validTaskProfiles(taskProfiles)?taskProfiles:{};
- const profileLoading=profileAccount?.loading===true;
+ const profileLoading=profileAccount?.loading===true,discovery=profileAccount?.discovery===true;
  const autoAllowed=adaptiveSuggestions&&accountPreset==="auto"&&!(autoChoice?.session===session&&autoChoice.disabled.has(cid));
  const current=()=>Boolean(session&&workspaceState.session===session&&workspaceState.conversationId===cid&&!workspaceState.archiveSelected);
  React.useEffect(()=>{
@@ -92,10 +92,11 @@ export function useWorkspaceDesk(state,enabled,accountPreset="auto",adaptiveSugg
    const proposed=proposal?(proposal.data.type==="workspace_application_auto"?bindApplicationLayout(proposal.data,proposal.index,row.widgetRequestId):proposal.data.layout):null;
    if(proposal&&!proposed)return;
    const evidence=taskEvidence({widgets:widgets.map(p=>p.data),artifacts:row.artifacts,appResults,hasSources:!!row.sourceHashes&&Object.values(row.sourceHashes).some(x=>["direct_read","search_result"].includes(x)),proposal:proposed});
+   if(!proposed&&!appResults.length&&!discovery&&(!evidence||!Object.hasOwn(profiles,evidence.task)))return;
    const decision=chooseTaskWorkspace({proposal:proposed,evidence,profiles:taskProfiles,feedback});
    if(!decision||!layoutRespectsLocks(layout,decision.layout))return;
    setDraft({session,cid,layout:decision.layout,category:decision.category,task:decision.task,personalized:decision.personalized,reason:decision.reason,base:receipt.snapshot?.revision??null,projectId:receipt.project?.id??null,chatBase:receipt.chatSnapshot?.revision??null,automatic:true});
- },[session,cid,receipt,transcript,autoAllowed,saved,busy,preview,feedback,taskProfiles,profileLoading]);
+ },[session,cid,receipt,transcript,autoAllowed,saved,busy,preview,feedback,taskProfiles,profileLoading,discovery]);
  // A saved workspace keeps its original source conversation and revisioned
  // data. Opening it is an explicit preview, not a duplicate or implicit save.
  function openNamed(item){
@@ -124,8 +125,9 @@ export function useWorkspaceDesk(state,enabled,accountPreset="auto",adaptiveSugg
  function propose(value,{preserveBase=false,lockChange=null,task=null}={}){
    if(!current()||busy||!validDeskLayout(value))return false;
    if(!layoutRespectsLocks(layout,value,lockChange)){setError({session,cid,message:"A locked panel would change. Unlock it explicitly before applying this layout."});return false;}
-   const category=Object.keys(DESK_PRESETS).find(k=>sameDeskLayout(DESK_PRESETS[k],value))||null;
-   setDraft({session,cid,layout:value,category,task:task??(preserveBase?preview?.task??null:null),base:preserveBase&&preview?preview.base:receipt?.snapshot?.revision??null,projectId:preserveBase&&preview?preview.projectId:receipt?.project?.id??null,chatBase:preserveBase&&preview?preview.chatBase:receipt?.chatSnapshot?.revision??null});
+   const chosenTask=task??(preserveBase?preview?.task??null:null);
+   const category=chosenTask||Object.keys(DESK_PRESETS).find(k=>sameDeskLayout(DESK_PRESETS[k],value))||null;
+   setDraft({session,cid,layout:value,category,task:chosenTask,base:preserveBase&&preview?preview.base:receipt?.snapshot?.revision??null,projectId:preserveBase&&preview?preview.projectId:receipt?.project?.id??null,chatBase:preserveBase&&preview?preview.chatBase:receipt?.chatSnapshot?.revision??null});
    setError(null);return true;
  }
  function edit(id,kind,delta){
@@ -363,7 +365,7 @@ function TaskProfileControls({desk,layout,locale}){
  }
  return <details className="dz-layout-portable"><summary>{t("Personal task workspaces")}</summary>
   <p>{t("Save a reusable layout for a task type. No files, data or access permissions are saved in the template.")}</p>
-  <label>{t("Task type")}<select value={task} onChange={e=>choose(e.target.value)}>{Object.entries(TASK_CATEGORIES).map(([id,name])=><option key={id} value={id}>{t(name)}</option>)}</select></label>
+  <label>{t("Task type")}<select value={task} disabled={account?.pending||desk.busy} onChange={e=>choose(e.target.value)}>{Object.entries(TASK_CATEGORIES).map(([id,name])=><option key={id} value={id}>{t(name)}</option>)}</select></label>
   <p>{t(stored?"Personal layout saved":"Using built-in layout")}</p>
   <div className="dz-center-row-actions">
    <button type="button" disabled={desk.busy} onClick={()=>{if(desk.propose(stored||TASK_LAYOUTS[task],{task}))notice(t("Layout preview · not saved"));}}>{t("Preview task workspace")}</button>
