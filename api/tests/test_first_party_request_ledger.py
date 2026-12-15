@@ -14,12 +14,12 @@ class LedgerDB:
     def __init__(self):
         self.rows = {}
 
-    async def fetchval(self, query, owner, rid, fingerprint, conversation):
+    async def fetchval(self, query, owner, rid, fingerprint, conversation, response=None):
         key = (owner, rid)
         if key in self.rows:
             return None
         self.rows[key] = dict(request_id=rid, fingerprint=fingerprint,
-                              conversation_id=conversation, status="accepted", response=None)
+                              conversation_id=conversation, status="accepted", response=response)
         return rid
 
     async def fetchrow(self, query, owner, rid, *scope):
@@ -635,3 +635,16 @@ def test_recovered_artifact_quality_survives_delivery_only_continuation():
     assert reconciled_artifact_quality([recovered,recovered],quality)==[{"id":fid,**quality[fid]}]
     assert reconciled_artifact_quality([{**recovered,"sha256":"b"*64}],quality)==[]
     assert reconciled_artifact_quality([],quality)==[]
+
+
+def test_objective_admission_is_original_and_private():
+    from agent_platform.first_party_chat import admitted_objective, admission_recovery_fields, _ledger_response
+    root,child=uuid4(),uuid4()
+    objective=admitted_objective(root,"Create a report and send it")
+    next_objective=admitted_objective(child,"Continue",parent=root,previous={"objective_admission":objective})
+    assert next_objective=={**objective,"parent_request_id":str(root)}
+    assert admission_recovery_fields(next_objective,child)["incomplete_resume"]=={"root_request_id":str(root),"message":objective["message"]}
+    assert admission_recovery_fields(objective,child)=={}
+    assert admitted_objective(child,"Continue",parent=root,previous={}) is None
+    ledger={"request_id":child,"conversation_id":uuid4(),"status":"completed","response":{"message":"ok","objective_admission":next_objective}}
+    assert _ledger_response(ledger)["response"]=={"message":"ok"}

@@ -1657,8 +1657,45 @@ def _ledger_response(row, fingerprint: str | None = None):
     if row["status"] == "completed":
         value = row["response"]
         decoded = json.loads(value) if isinstance(value, str) else value
-        result["response"] = {k:v for k,v in decoded.items() if k not in {"connection_resume","incomplete_resume"}} if isinstance(decoded,dict) else decoded
+        result["response"] = {k:v for k,v in decoded.items() if k not in {"connection_resume","incomplete_resume","objective_admission"}} if isinstance(decoded,dict) else decoded
     return result
+
+
+def admitted_objective(request_id, message, *, parent=None, previous=None):
+    """Retain the server-owned original objective independently of inference."""
+    if parent is None:
+        if not isinstance(message,str) or not 1<=len(message.strip())<=12000:
+            return None
+        return {"root_request_id":str(request_id),"message":message,"parent_request_id":None}
+    if not isinstance(previous,dict):
+        return None
+    source=previous.get("objective_admission") or previous.get("incomplete_resume")
+    if not isinstance(source,dict):
+        return None
+    try:
+        root=UUID(source["root_request_id"])
+        original=source["message"]
+        if root==request_id or parent==request_id or not isinstance(original,str) or not 1<=len(original.strip())<=12000:
+            return None
+    except (ValueError,TypeError,AttributeError,KeyError):
+        return None
+    return {"root_request_id":str(root),"message":original,"parent_request_id":str(parent)}
+
+
+def admission_recovery_fields(snapshot, request_id):
+    if not isinstance(snapshot,dict):
+        return {}
+    try:
+        root=UUID(snapshot["root_request_id"])
+        parent=UUID(snapshot["parent_request_id"]) if snapshot["parent_request_id"] is not None else None
+        message=snapshot["message"]
+        if (not isinstance(message,str) or not 1<=len(message.strip())<=12000
+                or parent==request_id or (parent is None and root!=request_id)):
+            return {}
+    except (ValueError,TypeError,AttributeError,KeyError):
+        return {}
+    return {"incomplete_resume":{"root_request_id":str(root),"message":message},
+            **({"resumed_from_request_id":str(parent)} if parent is not None else {})}
 
 
 def checkpoint_turn_id(request_id):
@@ -1755,22 +1792,36 @@ async def recover_interrupted_request(db, *, owner, request_id, row, runtime):
     if not await db.fetchval("SELECT pg_try_advisory_lock(hashtextextended($1,0))",lock):
         return None
     try:
-        stale=await db.fetchval("""SELECT EXISTS(SELECT 1 FROM dz_first_party_chat_requests
-            WHERE owner_id=$1 AND request_id=$2 AND conversation_id=$3 AND NOT cancel_requested
-            AND (status='uncertain' OR (status='accepted' AND updated_at<now()-interval '15 minutes')))""",
+        stale=await db.fetchrow("""SELECT r.response FROM dz_first_party_chat_requests r
+            WHERE r.owner_id=$1 AND r.request_id=$2 AND r.conversation_id=$3 AND NOT r.cancel_requested
+            AND (r.status='uncertain' OR (r.status='accepted' AND r.updated_at<now()-interval '15 minutes'))
+            AND NOT EXISTS(SELECT 1 FROM dz_first_party_chat_requests newer
+                WHERE newer.owner_id=r.owner_id AND newer.conversation_id=r.conversation_id
+                AND (newer.created_at,newer.request_id)>(r.created_at,r.request_id))""",
             owner,request_id,cid)
-        if not stale:
+        if stale is None:
             return None
+        raw=stale["response"]
+        prior=json.loads(raw) if isinstance(raw,str) else raw
+        admission=prior.get("objective_admission") if isinstance(prior,dict) else None
+        durable_fields=admission_recovery_fields(admission,request_id)
         from .execution_contract import personal_thread,execution_receipt_report
         from .runtime import summarize_checkpoint_evidence
         config={"configurable":{"thread_id":personal_thread(owner,str(cid))}}
         saved=await asyncio.wait_for(runtime._checkpointer.aget_tuple(config),timeout=5)
-        if saved is None:
+        current=recoverable_checkpoint_turn(saved.checkpoint.get("channel_values"),request_id) if saved is not None else None
+        if current is None and not durable_fields:
             return None
-        current=recoverable_checkpoint_turn(saved.checkpoint.get("channel_values"),request_id)
-        if current is None:
+        if current is None and not await db.fetchval("""SELECT EXISTS(SELECT 1 FROM dz_first_party_conversations
+                WHERE owner_id=$1 AND id=$2)""",owner,cid):
+            # Admission may have preceded creation of the conversation. Retain
+            # its durable objective and do not invent a recoverable turn.
             return None
-        report=summarize_checkpoint_evidence(current,termination_reason="interrupted_execution_recovered")
+        checkpoint_fields=checkpoint_recovery_objective(current,request_id) if current is not None else {}
+        if durable_fields and checkpoint_fields and durable_fields!=checkpoint_fields:
+            return None
+        report=(summarize_checkpoint_evidence(current,termination_reason="interrupted_execution_recovered")
+                if current is not None else {"status":"incomplete","termination_reason":"interrupted_execution_recovered"})
         from . import artifacts
         verified=[]
         if artifacts.enabled():
@@ -1790,12 +1841,13 @@ async def recover_interrupted_request(db, *, owner, request_id, row, runtime):
                             "External effects may be unconfirmed; reconcile them before continuing. No action was replayed.",
                   "dispatch":"dragonzpyder_first_party","status":"incomplete",
                   "termination_reason":"interrupted_execution_recovered",
-                  "history_turn_id":current["messages"][0].id,"artifacts":verified,
-                  "artifact_quality":checkpoint_video_quality(current,verified),
-                  **checkpoint_recovery_objective(current,request_id),
+                  "history_turn_id":current["messages"][0].id if current is not None else None,"artifacts":verified,
+                  "artifact_quality":checkpoint_video_quality(current,verified) if current is not None else [],
+                  **(durable_fields or checkpoint_fields),
+                  **({"objective_admission":admission} if durable_fields else {}),
                   "execution_receipts":execution_receipt_report(report),
-                  "thread_checkpointed":True,"objective_verified":False,
-                  "recovery_requires_reconciliation":True,"continuation_available":True}
+                  "thread_checkpointed":current is not None,"objective_verified":False,
+                  "recovery_requires_reconciliation":True,"continuation_available":bool(durable_fields or checkpoint_fields)}
         committed=await db.fetchval("""UPDATE dz_first_party_chat_requests SET status='completed',
             response=$4::jsonb,updated_at=now() WHERE owner_id=$1 AND request_id=$2 AND conversation_id=$3
             AND status IN ('accepted','uncertain') AND NOT cancel_requested RETURNING request_id""",
@@ -1857,7 +1909,7 @@ async def request_status(request_id: UUID, request: Request):
                     runtime=getattr(request.app.state,"agent_runtime",None))
             if recovered is not None:
                 result.update(status="completed",response={k:v for k,v in recovered.items()
-                    if k not in {"connection_resume","incomplete_resume"}})
+                    if k not in {"connection_resume","incomplete_resume","objective_admission"}})
         except Exception:
             # Status reads must remain usable if checkpoint recovery is unavailable.
             pass
@@ -2307,6 +2359,7 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
         if payload.conversation_id is not None:
             await _require_conversation(db, user=user, conversation_id=conversation_id)
         parent_request=payload.resume_request_id or payload.resume_incomplete_request_id
+        previous_objective=None
         if parent_request is not None:
             # A later independent turn supersedes the old continuation prompt.
             # The stable child request ID remains recoverable through the ledger.
@@ -2317,12 +2370,20 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
                 user,parent_request,conversation_id,request_id)
             if newer:
                 raise HTTPException(409,"This task has advanced; review the current conversation")
+            prior=await db.fetchrow("""SELECT response FROM dz_first_party_chat_requests
+                WHERE owner_id=$1 AND request_id=$2 AND conversation_id=$3
+                AND status='completed' AND NOT cancel_requested""",user,parent_request,conversation_id)
+            if prior is not None:
+                previous_objective=json.loads(prior["response"]) if isinstance(prior["response"],str) else prior["response"]
+        admission=(admitted_objective(request_id,payload.message,parent=parent_request,previous=previous_objective)
+                   if authority is None and payload.interaction_modality=="text" else None)
         inserted = await db.fetchval(
             """INSERT INTO dz_first_party_chat_requests
-               (owner_id, request_id, fingerprint, conversation_id, status)
-               VALUES ($1,$2,$3,$4,'accepted')
+               (owner_id, request_id, fingerprint, conversation_id, status,response)
+               VALUES ($1,$2,$3,$4,'accepted',$5::jsonb)
                ON CONFLICT (owner_id, request_id) DO NOTHING RETURNING request_id""",
-            user, request_id, fingerprint, conversation_id)
+            user, request_id, fingerprint, conversation_id,
+            json.dumps({"objective_admission":admission}) if admission is not None else None)
         if inserted is None:
             row = await db.fetchrow(
                 """SELECT request_id, fingerprint, conversation_id, status, response, cancel_requested
@@ -2363,6 +2424,8 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
             else:
                 result = await (_execute_chat(payload, request, user, conversation_id, emit) if emit is not None else _execute_chat(payload, request, user, conversation_id))
         capture["stage"] = "persistence"
+        if admission is not None:
+            result["objective_admission"]=admission
         result["request_id"] = str(request_id)
         if payload.resume_request_id is not None:
             result["resume_of"]=str(payload.resume_request_id)
@@ -2398,7 +2461,7 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
                        WHERE owner_id=$1 AND request_id=$2 AND status='accepted'""",
                     user, request_id, json.dumps(result))
         journal_outcome = "scope_returned"
-        return {k:v for k,v in result.items() if k not in {"connection_resume","incomplete_resume"}}
+        return {k:v for k,v in result.items() if k not in {"connection_resume","incomplete_resume","objective_admission"}}
     except BaseException as exc:
         journal_outcome = "scope_cancelled" if isinstance(exc,asyncio.CancelledError) else "scope_raised"
         if isinstance(progress, ExecutionProgress) and progress.active:
@@ -2676,7 +2739,7 @@ async def _continuation_context(db, *, owner, conversation_id, previous_id, sele
     origin=report.get("incomplete_resume")
     requires_reconciliation=(report.get("recovery_requires_reconciliation") is True or
                              report.get("termination_reason")=="external_outcome_unconfirmed")
-    for _ in range(7):
+    for _ in range(63):
         try:
             parent=UUID(str(prior.get("resumed_from_request_id") or prior.get("resume_of")))
         except (ValueError,TypeError,AttributeError):
@@ -2731,6 +2794,17 @@ async def _continuation_context(db, *, owner, conversation_id, previous_id, sele
         try:
             root=UUID(str(origin.get("root_request_id")))
             original=origin.get("message")
+            if root not in seen and isinstance(report.get("objective_admission"),dict):
+                # The private admission envelope is independent of the bounded
+                # artifact traversal. Confirm the root in this same conversation.
+                root_row=await db.fetchrow("""SELECT response FROM dz_first_party_chat_requests
+                    WHERE owner_id=$1 AND conversation_id=$2 AND request_id=$3 AND status='completed'
+                    AND NOT cancel_requested""",owner,conversation_id,root)
+                root_raw=root_row["response"] if root_row else None
+                root_value=json.loads(root_raw) if isinstance(root_raw,str) else root_raw
+                root_admission=root_value.get("objective_admission") if isinstance(root_value,dict) else None
+                if admission_recovery_fields(root_admission,root).get("incomplete_resume")=={"root_request_id":str(root),"message":original}:
+                    seen.add(root)
             if root in seen and isinstance(original,str) and 1<=len(original.strip())<=12000:
                 info["original_objective"]={"root_request_id":str(root),"message":original}
         except (ValueError,TypeError,AttributeError):
