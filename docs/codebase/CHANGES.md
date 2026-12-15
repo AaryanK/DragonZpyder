@@ -1,5 +1,9 @@
 # Codebase change records
 
+## 2026-12-15 — PI04 specialist protocol diagnosis
+
+- Real restricted CI run 49480210129 passed authenticated GitHub reads on both SDKs, Google Workspace public tool discovery, offline contracts, SDK conformance and PostgreSQL lifecycle. Consensus failed with a legacy SDK ExceptionGroup. `mcp_adapter.py`, `test_mcp_adapter.py`, `mcp_egress_authenticated_ci.py`, `mcp_egress_linux_canary.sh`: use reviewed modern SDK for the explicit Consensus preset, require SDK readiness, and add bounded phase/category diagnostics without raw provider responses. No auth bypass, automatic fallback, mutation or deployment. New live result pending.
+
 ## 2026-12-15 — PI06 Files mobile visual repair
 
 - `web/frontend/src/NativeFileLibrary.jsx`: move optional local CAD authoring after ordinary library records instead of ahead of filters and results. The verified STEP authoring control remains available and retains its existing behavior; ordinary file navigation stays first on mobile. Visual inspection of run 49478193667 confirmed the prior control displaced the first file tile. Keep all screenshot thresholds intact; new screenshot review required. Appearance settings controls are not removed to match the old baseline.

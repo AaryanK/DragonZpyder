@@ -144,7 +144,10 @@ async def specialist_public():
     independently of the tool completion receipt.
     """
     from agent_platform.mcp_adapter import reviewed_public_catalog_entries
+    server=socketserver.ThreadingTCPServer(("127.0.0.1",18443),LocalProxy)
+    threading.Thread(target=server.serve_forever,daemon=True).start()
     os.environ.update(
+        DRAGONZPYDER_MCP_SDK_AUTO_ENABLED="1",DRAGONZPYDER_MCP_ISOLATED_CHILD="1",
         DRAGONZPYDER_MCP_EXPERIMENTAL_ENABLED="1",
         DRAGONZPYDER_MCP_EGRESS_FIREWALL_ENFORCED="1",
         DRAGONZPYDER_MCP_PERSONAL_PUBLIC_CATALOG_ENABLED="1",
@@ -153,13 +156,16 @@ async def specialist_public():
         DRAGONZPYDER_MCP_PUBLIC_CATALOG_JSON="[]",
         HTTPS_PROXY=PROXY,HTTP_PROXY=PROXY,NO_PROXY="")
     catalog=McpRunCatalog(reviewed_public_catalog_entries())
+    print("BEGIN specialist exact schema discovery",flush=True)
     schema=await catalog.describe("consensus","search")
+    print("PASS specialist exact schema discovery",flush=True)
     assert "query" in schema["input_schema"].get("properties",{})
     try:
         await catalog.describe("consensus","create_thread")
         raise AssertionError("Research mutation was admitted")
     except PermissionError:
         pass
+    print("BEGIN specialist read invocation",flush=True)
     result=await catalog.invoke("consensus","search",{"query":"Effect of temperature on lithium ion battery capacity"},schema["schema_sha256"])
     assert result["receipt"]["status"]=="completed" and not result["result_truncated"]
     # The official SDK may return structured content or JSON text blocks.
@@ -186,6 +192,7 @@ async def specialist_public():
                and isinstance(p.get("url"),str) and p["url"].startswith("https://")
                for p in papers)
     print("PASS official Consensus specialist search, exact schema/receipt and independent paper metadata check",flush=True)
+    server.shutdown();server.server_close()
 
 
 if __name__ == "__main__":
@@ -193,7 +200,12 @@ if __name__ == "__main__":
         try:
             asyncio.run(asyncio.wait_for(specialist_public(),timeout=75))
         except Exception as exc:
-            print("BLOCKED specialist public search:",type(exc).__name__,flush=True)
+            from agent_platform.mcp_network_boundary import child_failure
+            safe={"Modern MCP HTTP authorization denied":"http_auth_denied","Modern MCP HTTP rate limited":"http_rate_limited",
+                  "Unqualified MCP protocol revision":"protocol_revision","Modern MCP HTTP endpoint not found":"http_not_found",
+                  "Modern MCP connection or operation unsuccessful":"sdk_transport_or_operation",
+                  "Modern MCP HTTP server error":"http_server_error","Modern MCP protocol rejected tool call":"sdk_protocol"}
+            print("BLOCKED specialist public search:",type(exc).__name__,safe.get(str(exc),child_failure(exc)),flush=True)
             raise SystemExit(1) from None
         raise SystemExit(0)
     if len(sys.argv)>1 and sys.argv[1]=="workspace-public":

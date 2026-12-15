@@ -173,8 +173,14 @@ def reviewed_public_catalog_entries(*, enabled_flag="DRAGONZPYDER_MCP_PERSONAL_P
             if parsed.hostname == "localhost" or "." not in parsed.hostname:
                 raise ValueError("Local endpoint forbidden")
             exact_names = frozenset(names)
+            mode="legacy_adapter"
+            if provider=="consensus" and os.getenv("DRAGONZPYDER_MCP_CONSENSUS_PUBLIC_SEARCH_ENABLED")=="1":
+                from .mcp_host import sdk_auto_ready
+                if not sdk_auto_ready():
+                    raise ValueError("Consensus specialist requires the reviewed modern MCP SDK")
+                mode="sdk_auto"
             entries.append(CatalogGrant(
-                McpGrant(provider, url, frozenset({parsed.hostname}), {}, exact_names, isolated=isolated),
+                McpGrant(provider, url, frozenset({parsed.hostname}), {}, exact_names, mode, isolated=isolated),
                 exact_names, description,
             ))
         McpRunCatalog(entries)  # Reject invalid/duplicate entries before binding any tools.

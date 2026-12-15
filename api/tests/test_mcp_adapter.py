@@ -82,11 +82,15 @@ def test_consensus_specialist_preset_requires_reviewed_host_and_explicit_opt_in(
     with pytest.raises(CapabilityHubError):
         reviewed_public_catalog_entries()
     monkeypatch.setenv("DRAGONZPYDER_MCP_TRUSTED_HOSTS","mcp.consensus.app")
+    monkeypatch.setattr("agent_platform.mcp_host.sdk_auto_ready",lambda:False)
+    with pytest.raises(CapabilityHubError):
+        reviewed_public_catalog_entries()
+    monkeypatch.setattr("agent_platform.mcp_host.sdk_auto_ready",lambda:True)
     entries=reviewed_public_catalog_entries()
     assert len(entries)==1
     entry=entries[0]
     assert entry.grant.url=="https://mcp.consensus.app/mcp"
-    assert entry.grant.headers=={} and entry.readonly_ids==frozenset({"search"})
+    assert entry.grant.headers=={} and entry.readonly_ids==frozenset({"search"}) and entry.grant.sdk_mode=="sdk_auto"
     from agent_platform.mcp_broker import McpRunCatalog
     catalog=McpRunCatalog(entries)
     assert catalog.search("scholarly literature research")[0]["provider_id"]=="consensus"
