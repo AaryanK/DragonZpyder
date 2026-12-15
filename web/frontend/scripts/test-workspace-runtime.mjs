@@ -411,3 +411,24 @@ test("personal task profiles route eight work types without copying response aut
  assert.deepEqual(workspaceCommand("show all panels"),{kind:"restore"});
  for(const text of ["save layout","approve","send email","focus files; delete","focus __proto__","preview nonexistent"])assert.equal(workspaceCommand(text),null);
 });
+
+
+test("concave and translated polygon prisms import through real OCCT and preserve bounds and enclosed volume",async()=>{
+ const {buildPolygonPrism,verifyPrismReadback}=await import("../src/cad-box.js");
+ const factory=(await import("occt-import-js")).default,occt=await factory();
+ const profile=[[0,0],[10,0],[10,3],[5,3],[5,6],[0,6]];
+ for(const sketch of [profile,profile.slice().reverse(),profile.map(([x,y])=>[x-20,y+5]),[[0,0],[6,0],[2,4]]]){
+  const prism=buildPolygonPrism(sketch,2),source=new TextDecoder().decode(prism.bytes),n=sketch.length;
+  assert.equal((source.match(/=ADVANCED_FACE\(/g)||[]).length,n+2);
+  assert.equal((source.match(/=EDGE_CURVE\(/g)||[]).length,3*n);
+  assert.equal((source.match(/=VERTEX_POINT\(/g)||[]).length,2*n);
+  const result=occt.ReadStepFile(prism.bytes,{linearUnit:"millimeter",linearDeflectionType:"bounding_box_ratio",linearDeflection:.001,angularDeflection:.5});
+  assert.equal(result.success,true);assert.ok(result.meshes.length);
+  const preview=packPreviewMeshes(result.meshes.map(m=>({name:m.name,positions:m.attributes.position.array,indices:m.index.array})));
+  const meta=inspectBinarySTL(preview.bytes);
+  assert.equal(verifyPrismReadback(meta,preview.bytes,prism),true);
+  assert.equal(verifyPrismReadback(meta,preview.bytes,{...prism,volume:prism.volume*2}),false);
+ }
+ assert.equal(buildPolygonPrism(profile,2).volume,90);
+ for(const sketch of [[[0,0],[10,10],[0,10],[10,0]],[[0,0],[10,0],[10,0]],[[0,0],[1,0],[2,0],[2,1],[0,1]],[[0,0],[1.00001,0],[0,1]],[[0,0],[1,0],[0,.001]]])assert.throws(()=>buildPolygonPrism(sketch,2));
+});
