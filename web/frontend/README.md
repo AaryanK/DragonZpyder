@@ -238,3 +238,42 @@ shared apps, reviewed extensions and bounded STEP authoring under their
 existing authorization and integrity contracts. Full Android parity, broad
 CAD authoring, physical assistive-device and real provider acceptance remain
 release gates.
+
+
+### Native MCP-backed adaptive workspaces
+
+In Apps or a workspace's Interactive apps panel, choose an active connected
+account and discover its native tools. The host lists configured read tools,
+configured approval actions and, where the existing live-action gate permits,
+live-discovered actions. A provider need not expose a ui:// resource. Opening
+a tool fetches its exact current schema, without running it. Primitive fields
+receive native controls; complex schemas use an explicit bounded JSON editor.
+Provider-specific recorded cards, value matrices and generic structured record
+tables are rendered from the returned read receipt. Three independent tools
+may remain open, including across providers. A typed value may be staged from
+a returned record into a compatible argument field in another tool; this
+does not submit the destination operation. User confirmation and all existing
+owner, account, schema, isolation and approval fences remain mandatory.
+An assistant can propose a dockable `native_mcp_tool` version 7 component with
+only a discovered account alias and exact tool name; it cannot provide the
+schema, authority, initial arguments or automatic execution.
+
+This uses the existing reviewed OAuth provider registry, MCP SDK/network
+boundary, broker and one-shot approval ledger. It does not register arbitrary
+server URLs or locally hosted engines and does not give ordinary native reads
+background authority. Live-discovered unknown capabilities are never
+classified as reads. External writes always prepare an exact approval here,
+even if chat has routine foreground authorization.
+
+Live qualification: use the existing staging runner with
+`DZ_ACCEPTANCE_CASE=native-mcp`, a disposable operator-test connected account
+alias in `DZ_ACCEPTANCE_MCP_ACCOUNT`, exact approved read tool in
+`DZ_ACCEPTANCE_MCP_READ` and explicit nonsensitive fixture object JSON in
+`DZ_ACCEPTANCE_MCP_ARGUMENTS`. Existing isolated staging origin,
+exact-release SHA and two disposable identities are mandatory. The case
+measures one actual provider read and checks CSRF, owner isolation and stale
+schema rejection without executing an external mutation. UI and action tests
+are separate browser/backend regression cases. Do not claim production or
+specialist CAD/graphics support from a generic form; review each engine's
+license, tenancy, endpoint, schema, domain adapter, state and artifact
+round-trip, permissions, performance and authenticated acceptance first.
