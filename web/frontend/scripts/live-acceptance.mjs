@@ -19,7 +19,7 @@ const expected=env.DZ_ACCEPTANCE_SHA||"";
 const config=async()=>{
   check(env.DZ_ACCEPTANCE_ENVIRONMENT==="staging","Explicit isolated staging required");
   check(/^[a-f0-9]{40}$/.test(expected),"Exact candidate SHA required");
-  check(["auth","computer","voice","frontend","workspace","adaptive","collaboration"].includes(caseName),"Unsupported acceptance case");
+  check(["auth","computer","voice","frontend","workspace","adaptive","collaboration","personalization"].includes(caseName),"Unsupported acceptance case");
   const u=new URL(env.DZ_ACCEPTANCE_ORIGIN||"");
   check(u.protocol==="https:"&&!u.username&&!u.password&&u.pathname==="/"&&!u.search&&!u.hash&&/(^|[.-])staging([.-]|$)/i.test(u.hostname),"Explicit HTTPS staging origin required");
   const credentials=[["A",env.DZ_ACCEPTANCE_EMAIL_A,env.DZ_ACCEPTANCE_PASSWORD_A],["B",env.DZ_ACCEPTANCE_EMAIL_B,env.DZ_ACCEPTANCE_PASSWORD_B]];
@@ -487,6 +487,73 @@ async function collaborationCase(cap){
   }
 }
 
+// Real owner-scoped preference persistence in two isolated browser contexts.
+// Only disposable operator identities may reach this case; never overwrite an
+// existing personal profile or retry an ambiguous mutation.
+async function personalizationCase(cfg){
+  stage="personalization_baseline";
+  const route="/dz/v2/personal/appearance";
+  const read=async person=>json(await req(person.ctx,route),"Account preference readback");
+  const canonical=value=>Array.isArray(value)?value.map(canonical):value&&typeof value==="object"?Object.fromEntries(Object.keys(value).sort().map(k=>[k,canonical(value[k])])):value;
+  const equal=(a,b)=>JSON.stringify(canonical(a))===JSON.stringify(canonical(b));
+  const prior=await read(owner),otherPrior=await read(other);
+  check(Number.isSafeInteger(prior.revision)&&equal(prior.preferences.taskWorkspaceProfiles,{}),"Clean disposable profile required");
+  check(equal(otherPrior.preferences.taskWorkspaceProfiles,{}),"Clean second disposable profile required");
+  check(prior.preferences.locale==="en","English acceptance fixture required");
+  const analysis={panels:[{id:"chat",size:1},{id:"work",size:4},{id:"files",size:1}]};
+  const spatial={panels:[{id:"chat",size:1},{id:"files",size:4}]};
+  const profiles={analysis,spatial},patch={taskWorkspaceProfiles:profiles};
+  let mutationAttempted=false,committed=null;
+  const assertOther=async()=>check(equal(await read(other),otherPrior),"Other owner preferences changed");
+  try{
+    stage="personalization_security";
+    const anonymous=await browser.newContext();contexts.push(anonymous);
+    await deny({ctx:anonymous},route);
+    const badCsrf=await req(owner.ctx,route,{method:"PATCH",csrf:false,data:{expected_revision:prior.revision,patch}});
+    check([401,403].includes(badCsrf.status()),"Invalid CSRF accepted");
+    const forbidden=await req(owner.ctx,route,{method:"PATCH",data:{expected_revision:prior.revision,patch:{taskWorkspaceProfiles:{analysis:{...analysis,application:{request_id:randomUUID(),widget_index:0}}}}}});
+    check(forbidden.status()===422,"Response-bound account template not rejected");
+    check(equal(await read(owner),prior),"Rejected write modified preferences");
+    await assertOther();
+    stage="personalization_commit";
+    mutationAttempted=true;
+    committed=await json(await req(owner.ctx,route,{method:"PATCH",data:{expected_revision:prior.revision,patch}}),"Save task profiles");
+    check(committed.revision===prior.revision+1&&equal(committed.preferences.taskWorkspaceProfiles,profiles),"Exact profile successor not confirmed");
+    check(equal(await read(owner),committed),"Owner readback differs");
+    await assertOther();
+    stage="personalization_second_session";
+    secondDevice=await login(cfg.credentials[0],{viewport:{width:390,height:844},isMobile:true,hasTouch:true});
+    check(secondDevice.me.id===owner.me.id&&equal(await read(secondDevice),committed),"Mobile independent session did not restore preferences");
+    const nextProfiles={analysis:{...analysis,panels:[...analysis.panels,{id:"activity",size:1}]},spatial};
+    const stale=await req(secondDevice.ctx,route,{method:"PATCH",data:{expected_revision:prior.revision,patch:{taskWorkspaceProfiles:nextProfiles}}});
+    check(stale.status()===409&&equal(await read(owner),committed),"Stale mobile write changed saved preferences");
+    const current=await json(await req(secondDevice.ctx,route,{method:"PATCH",data:{expected_revision:committed.revision,patch:{taskWorkspaceProfiles:nextProfiles}}}),"Mobile task preference save");
+    check(current.revision===committed.revision+1&&equal(current.preferences.taskWorkspaceProfiles,nextProfiles),"Mobile profile successor not confirmed");
+    committed=current;
+    await owner.page.reload({waitUntil:"domcontentloaded"});
+    check(equal(await read(owner),committed),"Desktop reload did not see mobile preferences");
+    await assertOther();
+    const removal=await json(await req(secondDevice.ctx,route,{method:"PATCH",data:{expected_revision:committed.revision,patch:{taskWorkspaceProfiles:{analysis:nextProfiles.analysis}}}}),"Remove one task profile");
+    check(removal.revision===committed.revision+1&&equal(removal.preferences.taskWorkspaceProfiles,{analysis:nextProfiles.analysis}),"Selective removal failed");
+    committed=removal;
+    check(equal(await read(owner),committed),"Selective removal readback failed");
+    await assertOther();
+    report("personalization",{owner_isolation:true,anonymous_denied:true,invalid_csrf_denied:true,response_binding_denied:true,stale_write_denied:true,independent_mobile_session:true,desktop_reload_readback:true,selective_removal:true,physical_device_verified:false,rendered_task_layout_verified:false});
+  }finally{
+    if(mutationAttempted){
+      stage="personalization_cleanup";
+      const latest=await read(owner);
+      if(equal(latest.preferences.taskWorkspaceProfiles,prior.preferences.taskWorkspaceProfiles))report("personalization_cleanup",{verified:true});
+      else{
+        check(committed&&equal(latest,committed),"Unconfirmed or concurrent profile mutation; manual fixture cleanup required");
+        const restored=await json(await req(owner.ctx,route,{method:"PATCH",data:{expected_revision:latest.revision,patch:{taskWorkspaceProfiles:prior.preferences.taskWorkspaceProfiles}}}),"Restore task profiles");
+        check(restored.revision===latest.revision+1&&equal(restored.preferences,prior.preferences),"Profile cleanup mismatch");
+        check(equal(await read(owner),restored),"Profile cleanup readback mismatch");
+        report("personalization_cleanup",{verified:true});
+      }
+    }
+  }
+}
 async function main(){
   const cfg=await config();origin=cfg.origin;
   stage="release_attestation";
@@ -509,7 +576,8 @@ async function main(){
   if(caseName==="workspace")await workspaceCase(cfg);
   if(caseName==="adaptive")await adaptiveCase(cfg);
   if(caseName==="collaboration")await collaborationCase(cap);
-  check(!owner.legacy.length&&!other.legacy.length,"Legacy route used during live acceptance");
+  if(caseName==="personalization")await personalizationCase(cfg);
+  check(!owner.legacy.length&&!other.legacy.length&&(!secondDevice||!secondDevice.legacy.length),"Legacy route used during live acceptance");
   report("acceptance",{case:caseName,passed:true});
 }
 try{await main();}
