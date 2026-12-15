@@ -3941,9 +3941,19 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 preference=(await read_personal_profile(db,owner=user)).get("execution_tradeoff")
                 if await _owner(request,changing=True)!=user:
                     raise PermissionError("Personal strategy authority revoked")
-            strategy=decide_execution_strategy(configured_model(),payload.execution_strategy,preference=preference,eligible=strategy_eligible)
-            model_route="reviewed_personal" if strategy["model"]!=configured_model() else "default"
-            selected_model=model_client(model_override=strategy["model"]) if model_route!="default" else model_client()
+            model_route="default"
+            if payload.execution_strategy!="default" and strategy_eligible and adaptive_model_enabled():
+                default_model=configured_model()
+                strategy=decide_execution_strategy(default_model,payload.execution_strategy,preference=preference)
+                if strategy["model"]!=default_model:
+                    model_route="reviewed_personal"
+                selected_model=model_client(model_override=strategy["model"]) if model_route!="default" else model_client()
+            else:
+                # Keep the default request path identical, including tests and legacy clients.
+                selected_model=model_client()
+                strategy={"requested":payload.execution_strategy,"applied":"default",
+                    "model":getattr(selected_model,"model_name",None),
+                    "reason":"default" if payload.execution_strategy=="default" else "selection_unavailable_for_request"}
             memory_tools=[]
             history_opted_in=False
             if (authority is None and getattr(request.app.state,"personal_memory_ready",False)

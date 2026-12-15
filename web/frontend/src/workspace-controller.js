@@ -753,6 +753,11 @@ async function sendMessage(message, { companion = false, fromComposer = false, w
       const tools=Array.isArray(raw)?raw.filter(name=>typeof name==="string"&&/^[A-Za-z_][A-Za-z0-9_-]{0,79}$/.test(name)).slice(0,20):[];
       meta="DragonZpyder harness · "+(tools.length?"Reported tools: "+tools.join(", "):"No reported tool calls")+(result.run_id?" · Run: "+String(result.run_id).slice(0,90):"");
     }
+    if(result.dispatch==="dragonzpyder_first_party"&&result.request_id===requestId&&executionStrategy&&result.execution_strategy?.requested===executionStrategy){
+      const labels={economy:"Cost efficiency",speed:"Speed",quality:"Quality first",default:"Default"};
+      const applied=result.execution_strategy.applied;
+      if(Object.hasOwn(labels,applied))meta+=(meta?" · ":"")+"Execution strategy: "+labels[applied]+(result.model_route==="reviewed_personal"?" (reviewed alternative)":" (default model retained)");
+    }
     if(blocker)meta+=(meta?" · ":"")+"Blocked: "+blocker;
     pending.update({content:text,pending:false,error:Boolean(blocker),widgetRequestId:result.dispatch==="dragonzpyder_first_party"&&state.nativeCapabilities.request_ledger_enabled===true&&!blocker?requestId:undefined,meta,receipts:trusted?result.execution_receipts:null,mcpConnectionRequest:result.dispatch==="dragonzpyder_first_party"?result.mcp_connection_request:undefined,workflowDraft:result.dispatch==="dragonzpyder_first_party"&&result.request_id===requestId?result.workflow_draft:undefined,sourceHashes:result.dispatch==="dragonzpyder_first_party"?result.research_evidence?.answer_source_hashes:undefined,mcpAppResults:result.dispatch==="dragonzpyder_first_party"&&result.request_id===requestId&&!blocker?validMcpAppResults(result.mcp_app_results):[],workspaceCards:result.dispatch==="dragonzpyder_first_party"&&result.request_id===requestId&&!blocker?result.workspace_cards:[],artifacts:trusted&&Array.isArray(result.artifacts)?result.artifacts:[],continuationAvailable:result.dispatch==="dragonzpyder_first_party"&&result.request_id===requestId&&result.status==="incomplete"&&result.continuation_available===true,recoveryRequiresReconciliation:result.recovery_requires_reconciliation===true,approval:result.approval_id?openApprovals:null});
     // Best-effort receipt after applying a persisted native response to client state.

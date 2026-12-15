@@ -1,5 +1,9 @@
 # Codebase change records
 
+## 2026-12-15 — PI03/PI06 strategy compatibility and native Android selection
+
+- Preserve the original default model construction path even when the reviewed selection policy is unavailable; add Web actual applied-strategy receipt metadata and native Android explicit one-message selection via the existing command menu. Clear Android selection across conversation changes and account clearing. No new inference authority; integrated browser/device qualification pending.
+
 ## 2026-12-15 — PI03 explicit reviewed Personal execution strategy
 
 - Add an operator-gated, foreground text request strategy (default, cost, speed, quality, confirmed personal preference) at the existing first-party request boundary. Reuse gateway model allowlist and startup-preflight reviewed profiles; compare only the same benchmark tier, minimum 30 samples and no weaker quality lower bound than the configured default. No core routing/retry changes, tool grants or automatic fallback after dispatch. Preserve old request fingerprints, default on confirmations/continuations and expose actual route decision. Add Web per-draft explicit selector and synthetic policy regressions. Actual benchmark/prod qualification pending.

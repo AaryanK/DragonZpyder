@@ -50,6 +50,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private String attachmentName="";
     private java.io.File cameraCapture;
     private String conversation="", lastAnswer="", pendingPrompt="";
+    private String executionStrategy="default",strategyConversation="";
     // Non-sensitive Activity recreation state; never persist auth tokens or replay a request.
     private String restoredConversation="", restoredDraft="";
     private boolean restorePending=false;
@@ -133,7 +134,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private void clearAccountView(){
         closeVoice();
         activeRequestId="";if(agentRequests!=null)agentRequests.reset();
-        conversation="";pendingPrompt="";attachment=null;pendingFileDownload=null;attachmentName="";transcript.clear();
+        conversation="";executionStrategy="default";strategyConversation="";pendingPrompt="";attachment=null;pendingFileDownload=null;attachmentName="";transcript.clear();
         meshMode=false;model="";modelAcceptsImages=false;restoredMesh=false;restoredModel="";restoredModelAcceptsImages=false;lastAnswer="";meshMessages=new JSONArray();history=new JSONArray();
         profileInitial="?";profileName="";profileLoadedFor="";profilePhoto=null;authEmail="";challengeId="";restoredDraft="";restoredConversation="";selectedMcpConnections.clear();
         restorePending=false;interruptedRequest=false;transcriptionModel="";queuedOAuthIntent=null;googleSignInPending=false;googleAttempt++;
@@ -556,10 +557,20 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         // Primary navigation lives in the drawer, not in a duplicate command list.
         if(!api.isFirstParty()){availableNames.add("Switch mode");availableIcons.add("more");availableActions.add(this::showModes);}
         availableNames.add("Dictate a message");availableIcons.add("mic");availableActions.add(this::dictate);
+        if(api.supportsAdaptiveStrategy()){availableNames.add("Execution strategy for next message");availableIcons.add("more");availableActions.add(this::chooseExecutionStrategy);}
         if(api.supportsVoice()){availableNames.add("Live voice");availableIcons.add("voice");availableActions.add(this::showVoice);}
         if(!api.isFirstParty()){availableNames.add("AI Mesh media");availableIcons.add("attach");availableActions.add(this::showMedia);}
         if(!api.isFirstParty()){availableNames.add("Your tools");availableIcons.add("connections");availableActions.add(this::showTools);}
         chatUi.showCommands(availableNames.toArray(new String[0]),availableIcons.toArray(new String[0]),availableActions.toArray(new Runnable[0]));
+    }
+    private void chooseExecutionStrategy(){
+        if(!signedIn||busy||!api.supportsAdaptiveStrategy())return;
+        final String[] values={"default","personalized","economy","speed","quality"};
+        final String[] labels={"Default strategy","Personalized (saved preference)","Cost efficiency","Speed","Quality first"};
+        alert().setTitle("Execution strategy for next message").setItems(labels,(d,i)->{
+            executionStrategy=values[i];strategyConversation=conversation;
+            setStatus(labels[i]+" selected for the next message. Only reviewed eligible models can be used.");
+        }).setNegativeButton("Cancel",null).show();
     }
     private void showAdd(){
         if(api.isFirstParty()){
@@ -801,7 +812,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(!transcript.isEmpty()||attachment!=null)alert().setTitle("Start a new conversation?").setMessage("Switching modes starts a new conversation. Your draft text is retained, but any attachment and the current local context are cleared.").setNegativeButton("Cancel",null).setPositiveButton("Switch",(d,i)->change.run()).show();else change.run();
     }
     private void newChat(){
-        if(busy)return;restorePending=false;restoredDraft="";restoredConversation="";transcript.clear();pendingPrompt="";attachment=null;attachmentName="";conversation="";meshMessages=new JSONArray();lastAnswer="";
+        if(busy)return;executionStrategy="default";strategyConversation="";restorePending=false;restoredDraft="";restoredConversation="";transcript.clear();pendingPrompt="";attachment=null;attachmentName="";conversation="";meshMessages=new JSONArray();lastAnswer="";
         if(chatUi!=null){chatUi.clearMessages();chatUi.setDraft("");chatUi.setAttachmentLabel("");chatUi.setModeLabel(meshMode?"AI Mesh":"Agent");chatUi.setModelLabel(model);}
         setStatus(meshMode?"AI Mesh · "+model:"Personal agent");
     }
@@ -827,9 +838,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(selectedAttachment!=null&&!api.supportsFiles()){chatUi.setDraft(prompt);pendingPrompt="";setStatus("Agent attachments unavailable.");return;}
         append("user",prompt+(attachmentName.isEmpty()?"":"\n[Attachment: "+attachmentName+"]"));
         final String id=conversation;
+        final String strategy=api.supportsAdaptiveStrategy()&&id.equals(strategyConversation)?executionStrategy:"default";
+        executionStrategy="default";strategyConversation="";
         if(api.supportsRequestLedger()){
             try{
                 final JSONObject body=DragonApi.object("message",prompt);if(!id.isEmpty())body.put("conversation_id",id);if(api.supportsAutomaticTools())body.put("automatic_tools",true);
+                if(!"default".equals(strategy))body.put("execution_strategy",strategy);
                 if(!selectedMcpConnections.isEmpty())body.put("mcp_connection_ids",new JSONArray(selectedMcpConnections));
                 if(selectedAttachment!=null)body.put("attachment_ids",new JSONArray().put(selectedAttachment.getString("id")));
                 activeRequestId=UUID.randomUUID().toString();body.put("request_id",activeRequestId);
@@ -984,7 +998,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(busy||id.isEmpty())return;
         observeClient("conversation_opened",null);
         submit("Loading chat…",()->api.call("/api/personal-agent/conversations/"+DragonApi.segment(id)+"/messages",null),r->{
-            meshMode=false;model="";modelAcceptsImages=false;attachment=null;attachmentName="";conversation=id;transcript.clear();if(chatUi!=null){chatUi.clearMessages();chatUi.setModeLabel("Agent");chatUi.setAttachmentLabel("");chatUi.setDraft("");}JSONArray rows=r instanceof JSONObject?((JSONObject)r).getJSONArray("messages"):(JSONArray)r;
+            meshMode=false;model="";modelAcceptsImages=false;attachment=null;attachmentName="";conversation=id;executionStrategy="default";strategyConversation="";transcript.clear();if(chatUi!=null){chatUi.clearMessages();chatUi.setModeLabel("Agent");chatUi.setAttachmentLabel("");chatUi.setDraft("");}JSONArray rows=r instanceof JSONObject?((JSONObject)r).getJSONArray("messages"):(JSONArray)r;
             for(int i=0;i<rows.length();i++){JSONObject item=rows.optJSONObject(i);if(item!=null&&Arrays.asList("user","assistant").contains(item.optString("role"))&&!item.optString("content").trim().isEmpty())append(item.optString("role"),item.optString("content"));}
             if(r instanceof JSONObject)appendGeneratedFiles((JSONObject)r);
             applyRestoredDraft();
