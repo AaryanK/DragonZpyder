@@ -3633,8 +3633,8 @@ test("Scientific view shares parameters across vector diagrams, function plots a
 
 test("Shared table conflict review retains drafts and ignores stale background receipts",async({page})=>{
  const id="00000000-0000-4000-8000-000000000981";
- const table=value=>({columns:[{label:"Item",kind:"text"}],rows:[[value]]});
- let state={id,title:"Shared fixture",role:"editor",revision:1,data:table("Initial")},hold=false,revoked=false;
+ const table=value=>({columns:[{label:"Item",kind:"text"},{label:"Value",kind:"number"}],rows:[[value,"10"]]});
+ let state={id,title:"Shared fixture",role:"editor",revision:1,data:table("Initial")},hold=false,revoked=false,badReceipt=false;
  let releaseRead,readStarted,readFinished;
  const started=new Promise(resolve=>{readStarted=resolve;});
  const finished=new Promise(resolve=>{readFinished=resolve;});
@@ -3654,7 +3654,7 @@ test("Shared table conflict review retains drafts and ignores stale background r
    if(r.request().method()==="PATCH"){
      const body=r.request().postDataJSON();writes.push(body);
      if(body.expected_revision!==state.revision)return r.fulfill({status:409,json:{detail:"Revision conflict"}});
-     state={...state,revision:state.revision+1,data:body.data};return r.fulfill({json:state});
+     state={...state,revision:state.revision+1,data:body.data};return r.fulfill({json:badReceipt?{...state,revision:state.revision+1}:state});
    }
    const snapshot=structuredClone(state);
    if(hold){hold=false;readStarted();await wait;await r.fulfill({json:snapshot});readFinished();return;}
@@ -3668,6 +3668,16 @@ test("Shared table conflict review retains drafts and ignores stale background r
  await app.getByRole("button",{name:"Shared fixture · editor",exact:true}).click();
  const cell=app.getByRole("textbox",{name:"Row 1 column 1",exact:true});
  await expect(cell).toHaveValue("Initial");
+ const view=app.getByRole("region",{name:"Shared application views"});
+ await view.getByRole("button",{name:"Record view",exact:true}).click();
+ await view.getByRole("spinbutton",{name:"Record field 2"}).fill("25");
+ await expect(app.getByRole("spinbutton",{name:"Row 1 column 2"})).toHaveValue("25");
+ await view.getByRole("button",{name:"Analysis view",exact:true}).click();
+ await expect(view.getByLabel("Shared Sum",{exact:true})).toHaveText("25");
+ await app.getByRole("spinbutton",{name:"Row 1 column 2"}).fill("10");
+ await expect(view.getByLabel("Shared Sum",{exact:true})).toHaveText("10");
+ await view.getByRole("button",{name:"Table view",exact:true}).click();
+ expect(writes).toHaveLength(0);
  hold=true;await page.evaluate(()=>window.dispatchEvent(new Event("focus")));await started;
  try{
   await cell.fill("First save");
@@ -3695,6 +3705,17 @@ test("Shared table conflict review retains drafts and ignores stale background r
  await app.getByRole("button",{name:"Save shared data",exact:true}).click();
  await expect(app.getByText("Revision 4 · editor",{exact:true})).toBeVisible();
  expect(writes[2]).toEqual({expected_revision:3,data:table("My draft")});
+ // A committed write with an invalid receipt must not enable replay.
+ badReceipt=true;
+ await cell.fill("Unconfirmed receipt");
+ await app.getByRole("button",{name:"Save shared data",exact:true}).click();
+ await expect(app.getByRole("status")).toContainText("Save outcome unconfirmed");
+ await expect(app.getByRole("button",{name:"Save shared data",exact:true})).toBeDisabled();
+ expect(writes).toHaveLength(4);
+ await app.getByRole("button",{name:"Review latest shared data",exact:true}).click();
+ await expect(app.getByRole("status")).toContainText("Readback verified");
+ await expect(app.getByText("Revision 5 · editor",{exact:true})).toBeVisible();
+ expect(writes).toHaveLength(4);
  revoked=true;await page.evaluate(()=>window.dispatchEvent(new Event("focus")));
  await expect(cell).toHaveCount(0);
  await expect(app.getByRole("status")).toContainText("Application not found");
