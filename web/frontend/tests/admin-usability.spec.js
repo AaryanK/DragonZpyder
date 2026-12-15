@@ -12,6 +12,8 @@ async function mockAdmin(page){
       tool_failure_details:available([{reason_code:"rate_limited",http_status:429,effect_certainty:"not_dispatched"}]),
       termination_details:available([{reason_code:"context_limit",configured:128000}]),
       context_attribution:available([]),
+      callback_tool_failures:available([{family:"prepare_mcp_action",outcome:"failed",error_code:"http_auth_denied"}]),
+      gateway_context_sizes:available([{model_call_id:"33333333-3333-4333-8333-333333333333",normalized_request_bytes:4321,provider_input_tokens:321,measurement:"gateway_normalized_json",deployed_sha:"c".repeat(40)}]),
       retry_history:available([{attempt:2,kind:"reconciliation",effect_certainty:"unconfirmed"}]),
       deployed_revisions:available([{service:"api",commit_sha:"b".repeat(40)}])}:view==="recent"?{requests:available([record])}:{};
     return route.fulfill({json:{view,request_id,observed_at:"2026-12-13T10:01:00Z",sources,note:"Recorded data only.",inference:view==="request"?{recorded_calls:0,observations:[]}:undefined}});
@@ -130,10 +132,14 @@ test("execution inspector displays exact safe evidence and missing coverage with
  await expect(page.getByRole("heading",{name:"Execution diagnostic inspector"})).toBeVisible();
  await expect(page.getByText("tool_call_limit",{exact:true})).toBeVisible();
  await expect(page.getByText("rate_limited",{exact:true})).toBeVisible();
+ await expect(page.getByText("http_auth_denied",{exact:true})).toBeVisible();
  const category=page.getByLabel("Diagnostic category");
  await category.selectOption("context_attribution");
  await expect(page.getByText(/Receipt coverage: 0 of 1/)).toBeVisible();
  await expect(page.getByText("No detailed evidence was recorded for this category.")).toBeVisible();
+ await expect(page.getByRole("heading",{name:"Gateway context sizes by model invocation"})).toBeVisible();
+ await expect(page.getByText("4321",{exact:true})).toBeVisible();
+ await expect(page.getByText("gateway_normalized_json",{exact:true})).toBeVisible();
  await category.selectOption("retry_history");
  await expect(page.getByText("reconciliation",{exact:true})).toBeVisible();
  await category.selectOption("deployed_revisions");
