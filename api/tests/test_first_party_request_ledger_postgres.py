@@ -34,6 +34,11 @@ def test_real_ledger_reservation_and_uncertain_recovery(monkeypatch):
             first=asyncio.create_task(native._chat_owned(payload,object(),owner))
             await asyncio.wait_for(entered.wait(),5)
             try:
+                admission=await db.fetchrow("SELECT response,objective_admission FROM dz_first_party_chat_requests WHERE owner_id=$1 AND request_id=$2",owner,rid)
+                import json
+                assert admission["response"] is None
+                snapshot=json.loads(admission["objective_admission"])
+                assert snapshot["root_request_id"]==str(rid) and snapshot["message"]=="test"
                 with pytest.raises(HTTPException) as concurrent:
                     await native._chat_owned(payload,object(),owner)
                 assert concurrent.value.status_code==409
@@ -51,6 +56,8 @@ def test_real_ledger_reservation_and_uncertain_recovery(monkeypatch):
             monkeypatch.setattr(native,"_execute_chat",fail)
             with pytest.raises(RuntimeError):await native._chat_owned(unknown,object(),owner)
             assert await db.fetchval("SELECT status FROM dz_first_party_chat_requests WHERE owner_id=$1 AND request_id=$2",owner,unknown.request_id)=="uncertain"
+            lost=await db.fetchrow("SELECT response,objective_admission FROM dz_first_party_chat_requests WHERE owner_id=$1 AND request_id=$2",owner,unknown.request_id)
+            assert lost["response"] is None and json.loads(lost["objective_admission"])["message"]=="unknown"
             with pytest.raises(HTTPException) as replay:await native._chat_owned(unknown,object(),owner)
             assert replay.value.status_code==409
         finally:

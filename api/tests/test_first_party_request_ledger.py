@@ -19,7 +19,7 @@ class LedgerDB:
         if key in self.rows:
             return None
         self.rows[key] = dict(request_id=rid, fingerprint=fingerprint,
-                              conversation_id=conversation, status="accepted", response=response)
+                              conversation_id=conversation, status="accepted", response=None, objective_admission=response)
         return rid
 
     async def fetchrow(self, query, owner, rid, *scope):
@@ -454,7 +454,8 @@ def test_failed_request_preserves_safe_diagnostics_and_replay_fence(ledger,monke
         with pytest.raises(TimeoutError,match="private upstream message"):
             await native.chat(payload,object())
         row=ledger.rows["owner-a",rid]
-        assert row["status"]=="uncertain" and "objective_admission" in row["response"]
+        assert row["status"]=="uncertain" and row["response"] is None
+        assert row["objective_admission"] is not None
         evidence=json.loads(row["failure_evidence"])
         assert evidence["category"]=="timeout" and evidence["stage"]=="execution"
         assert evidence["execution_telemetry"]["tool_started"]==1

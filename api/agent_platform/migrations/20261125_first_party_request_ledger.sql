@@ -70,3 +70,6 @@ CREATE INDEX IF NOT EXISTS dz_execution_journal_request
     ON dz_execution_journal(request_id,owner_id,recorded_at);
 CREATE INDEX IF NOT EXISTS dz_execution_journal_recorded
     ON dz_execution_journal(recorded_at);
+
+-- Private admission snapshot, separate from the terminal response invariant.
+ALTER TABLE dz_first_party_chat_requests ADD COLUMN IF NOT EXISTS objective_admission jsonb;

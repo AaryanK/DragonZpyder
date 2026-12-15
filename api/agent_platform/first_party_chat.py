@@ -1522,6 +1522,7 @@ async def prepare_execution_progress():
     for statement in (
         "ALTER TABLE IF EXISTS dz_first_party_chat_requests ADD COLUMN IF NOT EXISTS client_received_at timestamptz, ADD COLUMN IF NOT EXISTS client_delivery_metrics jsonb",
         "ALTER TABLE IF EXISTS dz_first_party_chat_requests ADD COLUMN IF NOT EXISTS recovery_checked_at timestamptz",
+        "ALTER TABLE IF EXISTS dz_first_party_chat_requests ADD COLUMN IF NOT EXISTS objective_admission jsonb",
         "ALTER TABLE IF EXISTS dz_openrouter_voice_speech ADD COLUMN IF NOT EXISTS playback_ended_at timestamptz",
         "ALTER TABLE IF EXISTS dz_native_workflows ADD COLUMN IF NOT EXISTS scheduled_wake_at timestamptz",
         "ALTER TABLE IF EXISTS dz_native_workflows ADD COLUMN IF NOT EXISTS failure_report jsonb",
@@ -1792,7 +1793,7 @@ async def recover_interrupted_request(db, *, owner, request_id, row, runtime):
     if not await db.fetchval("SELECT pg_try_advisory_lock(hashtextextended($1,0))",lock):
         return None
     try:
-        stale=await db.fetchrow("""SELECT r.response FROM dz_first_party_chat_requests r
+        stale=await db.fetchrow("""SELECT r.objective_admission FROM dz_first_party_chat_requests r
             WHERE r.owner_id=$1 AND r.request_id=$2 AND r.conversation_id=$3 AND NOT r.cancel_requested
             AND (r.status='uncertain' OR (r.status='accepted' AND r.updated_at<now()-interval '15 minutes'))
             AND NOT EXISTS(SELECT 1 FROM dz_first_party_chat_requests newer
@@ -1801,9 +1802,8 @@ async def recover_interrupted_request(db, *, owner, request_id, row, runtime):
             owner,request_id,cid)
         if stale is None:
             return None
-        raw=stale["response"]
-        prior=json.loads(raw) if isinstance(raw,str) else raw
-        admission=prior.get("objective_admission") if isinstance(prior,dict) else None
+        raw=stale["objective_admission"]
+        admission=json.loads(raw) if isinstance(raw,str) else raw
         durable_fields=admission_recovery_fields(admission,request_id)
         from .execution_contract import personal_thread,execution_receipt_report
         from .runtime import summarize_checkpoint_evidence
@@ -1851,6 +1851,8 @@ async def recover_interrupted_request(db, *, owner, request_id, row, runtime):
             from .tool_outcomes import unresolved_external_control,mcp_approval_request,mcp_connection_request
             messages=current["messages"]
             control=unresolved_external_control(messages)
+            if control=="external_outcome_unconfirmed":
+                blocked=True
             if control in ("external_approval_required","external_connection_required"):
                 blocked=True
                 item=mcp_approval_request(messages) if control=="external_approval_required" else mcp_connection_request(messages)
@@ -2405,11 +2407,11 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
             admission["payload"]=payload.model_dump(mode="json",exclude={"resume_request_id","resume_incomplete_request_id"})
         inserted = await db.fetchval(
             """INSERT INTO dz_first_party_chat_requests
-               (owner_id, request_id, fingerprint, conversation_id, status,response)
+               (owner_id, request_id, fingerprint, conversation_id, status,objective_admission)
                VALUES ($1,$2,$3,$4,'accepted',$5::jsonb)
                ON CONFLICT (owner_id, request_id) DO NOTHING RETURNING request_id""",
             user, request_id, fingerprint, conversation_id,
-            json.dumps({"objective_admission":admission}) if admission is not None else None)
+            json.dumps(admission) if admission is not None else None)
         if inserted is None:
             row = await db.fetchrow(
                 """SELECT request_id, fingerprint, conversation_id, status, response, cancel_requested
