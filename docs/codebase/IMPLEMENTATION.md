@@ -1,5 +1,9 @@
 # Implementation and execution flows
 
+## Core harness bounded inference (2026-12-15, review branch)
+
+The existing metered agent route uses `gateway_client.py` and the canonical validator via `gateway_context.py` before SDK dispatch. Scoped and expanded request envelopes and configured token limits remain unchanged. Recognized tool-free upstream summary prompts are partitioned into bounded rolling requests; unrecognized oversized inputs fail locally rather than being silently truncated. Earlier Deep Agents summary middleware continues to use the existing backend and checkpointer. Successful oversized model-facing receipts can be projected while exact content stays in the graph-local bounded paging cache; failed and uncertain receipts are not replaced. Existing output repair carries an observed budget into one subsequent invocation, within the configured ceiling. Specialist handoffs emphasize independent dependencies, scoped evidence and existing authority; no new execution engine or guaranteed parallelism. Synthetic tests are authored; full CI, durable cross-run resume and authenticated multi-objective qualification remain pending.
+
 ## Standalone Node inference API retirement (2026-12-09, review branch)
 
 The Python FastAPI entrypoint and authenticated compatibility aliases remain authoritative. The unused standalone Node API, its package manifest, test suite and CI job are removed; the former Operly JSON-completion success contract and stream rejection are exercised in the retained FastAPI gateway suite with a mocked provider and ledger. Existing web Node tooling, proxy compatibility, public routes, authorization and metering remain unchanged. Railway API and Web use Uvicorn; the agent worker uses the Python module entrypoint. No production cutover, paid provider calls or database changes; CI, downstream-client parity and rollback review remain required before merge.
