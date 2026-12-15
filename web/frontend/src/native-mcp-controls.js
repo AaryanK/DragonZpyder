@@ -60,6 +60,6 @@ export function nativeResultTable(value){
 }
 export function validNativeRead(v,alias,tool,digest){
  const r=v?.receipt;
- if(v?.kind!=="read"||r?.provider_id!==alias||r.capability_id!==tool||r.schema_sha256!==digest||!nativeDigest(r.result_sha256)||!nativeDigest(r.arguments_sha256)||typeof v.result_truncated!=="boolean"||!Object.hasOwn(v,"result"))return false;
+ if(v?.kind!=="read"||r?.status!=="completed"||r?.provider_id!==alias||r.capability_id!==tool||r.schema_sha256!==digest||!nativeDigest(r.result_sha256)||!nativeDigest(r.arguments_sha256)||typeof v.result_truncated!=="boolean"||!Object.hasOwn(v,"result"))return false;
  try{return JSON.stringify(v.result).length<=40000;}catch{return false;}
 }
