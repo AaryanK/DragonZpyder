@@ -7,6 +7,7 @@ import {McpWorkspaceApps,InstalledExtensionFrame} from "./McpAppHost.jsx";
 import {NativeFileLibrary} from "./NativeFileLibrary.jsx";
 import {WorkspaceResultCards,validWorkspaceCards} from "./WorkspaceResultCards.jsx";
 import {hasUnsavedWorkspaceValues} from "./workspace-state.js";
+import {sharedTableAnalysis,confirmedSharedTableWrite} from "./shared-table-views.js";
 import {DEFAULT_DESK,DESK_PRESETS,DESK_COMPONENTS,DESK_IDS,validDeskLayout,deskSnapshot,editDesk,moveDesk,verifyRecordedLinks,focusDeskGrid,dockDesk,exportDeskConfiguration,importDeskConfiguration,responseBoundLayout,layoutBindings,appendRecordedApplication,removeRecordedPanel,sameDeskLayout,deskSplitters,resizeDeskPair,layoutRespectsLocks,toggleDeskPanelLock} from "./workspace-layout.js";
 
 const route="/dz/v2/personal/projects";
@@ -405,6 +406,34 @@ export function WorkspaceDesk({desk,enabled,children,activity,renderFiles}){
 
 // Independent shared data applications use server ACLs and revision checks.
 // They never mount another user's private transcript, tools or artifacts.
+function SharedTableViews({draft,editable,busy,setCell}){
+ const [view,setView]=React.useState("table"),[column,setColumn]=React.useState(0),[row,setRow]=React.useState(0),[page,setPage]=React.useState(0);
+ const numeric=draft.columns.map((c,i)=>c.kind==="number"?i:-1).filter(i=>i>=0);
+ const chosen=numeric.includes(column)?column:numeric[0];
+ const analysis=sharedTableAnalysis(draft,chosen,page);
+ const index=Math.min(row,Math.max(0,draft.rows.length-1));
+ return <section aria-label="Shared application views">
+  <div className="dz-center-row-actions" role="group" aria-label="Shared application view">
+   {["table","record","analysis"].map(v=><button key={v} type="button" aria-pressed={view===v} onClick={()=>setView(v)}>{v==="table"?"Table view":v==="record"?"Record view":"Analysis view"}</button>)}
+  </div>
+  {view==="record"&&<div><h4>Record editor</h4><p>Edits update the same shared table draft. Save shared data to commit them.</p>
+   {!draft.rows.length?<p>No rows. Add one in the table editor.</p>:<>
+   <label>Record<select value={index} onChange={e=>setRow(Number(e.target.value))}>{draft.rows.map((_,i)=><option key={i} value={i}>Row {i+1}</option>)}</select></label>
+   {draft.columns.map((c,j)=><label key={j}>{c.label||"Column "+(j+1)}{editable?<input aria-label={"Record field "+(j+1)} type={c.kind==="number"?"number":"text"} step="any" maxLength={500} disabled={busy} value={draft.rows[index][j]} onChange={e=>setCell(index,j,e.target.value.slice(0,500))}/>:<output aria-label={"Record field "+(j+1)}>{draft.rows[index][j]||"—"}</output>}</label>)}
+   </>}
+  </div>}
+  {view==="analysis"&&<div><h4>Numeric analysis</h4><p>Calculated from the current shared table draft, not an external query.</p>
+   {!numeric.length?<p>Add a numeric column in the table editor to analyze it.</p>:<>
+    <label>Numeric column<select value={chosen} onChange={e=>{setColumn(Number(e.target.value));setPage(0);}}>{numeric.map(i=><option key={i} value={i}>{draft.columns[i].label||"Column "+(i+1)}</option>)}</select></label>
+    {analysis?.invalid.length?<p role="alert">Invalid numeric values in rows {analysis.invalid.join(", ")}. Correct these before analysis.</p>:analysis&&<>
+     <dl aria-label="Shared numeric summary">{[["Count",analysis.count],["Missing",analysis.missing],["Sum",analysis.sum],["Mean",analysis.mean],["Minimum",analysis.min],["Maximum",analysis.max]].map(([label,value])=><React.Fragment key={label}><dt>{label}</dt><dd><output aria-label={"Shared "+label}>{value===null?"—":Number(value.toPrecision(12)).toString()}</output></dd></React.Fragment>)}</dl>
+     {analysis.chart&&<GenerativeUI data={analysis.chart} nested/>}
+     {analysis.pageCount>1&&<div className="dz-center-row-actions"><button type="button" disabled={analysis.page===0} onClick={()=>setPage(analysis.page-1)}>Previous chart page</button><span>Page {analysis.page+1} of {analysis.pageCount}</span><button type="button" disabled={analysis.page+1>=analysis.pageCount} onClick={()=>setPage(analysis.page+1)}>Next chart page</button></div>}
+    </>}
+   </>}
+  </div>}
+ </section>;
+}
 export function SharedApplications({session}){
  const base="/dz/v2/personal/applications";
  const [items,setItems]=React.useState([]),[selected,setSelected]=React.useState(null),[receipt,setReceipt]=React.useState(null),[draft,setDraft]=React.useState(null);
@@ -490,8 +519,9 @@ export function SharedApplications({session}){
  <button type="button" disabled={busy} onClick={()=>void act(loadList)}>Refresh applications</button>
  <ul>{items.map(x=><li key={x.id}><button type="button" disabled={busy} aria-pressed={x.id===selected} onClick={()=>open(x.id)}>{x.title} · {x.role}</button></li>)}</ul>
  {receipt&&draft&&<article><h3>{receipt.title}</h3><p>Revision {receipt.revision} · {receipt.role}{dirty?" · Unsaved changes":""}</p>
+ <SharedTableViews key={receipt.id} draft={draft} editable={editable} busy={busy} setCell={setCell}/>
  <div style={{overflowX:"auto"}}><table aria-label="Shared data table"><thead><tr>{draft.columns.map((c,j)=><th key={j} scope="col">{editable?<><input aria-label={"Column "+(j+1)+" label"} maxLength={80} value={c.label} disabled={busy} onChange={e=>setDraft(old=>({...old,columns:old.columns.map((v,k)=>k===j?{...v,label:e.target.value}:v)}))}/><select aria-label={"Column "+(j+1)+" type"} disabled={busy} value={c.kind} onChange={e=>setDraft(old=>({...old,columns:old.columns.map((v,k)=>k===j?{...v,kind:e.target.value}:v)}))}><option value="text">Text</option><option value="number">Number</option></select></>:c.label}</th>)}{editable&&<th scope="col">Row actions</th>}</tr></thead><tbody>{draft.rows.map((row,i)=><tr key={i}>{row.map((v,j)=><td key={j}>{editable?<input disabled={busy} type={draft.columns[j].kind==="number"?"number":"text"} step="any" maxLength={500} aria-label={"Row "+(i+1)+" column "+(j+1)} value={v} onChange={e=>setCell(i,j,e.target.value.slice(0,500))}/>:v}</td>)}{editable&&<td><button type="button" disabled={busy} aria-label={"Remove row "+(i+1)} onClick={()=>setDraft(old=>({...old,rows:old.rows.filter((_,k)=>k!==i)}))}>Remove</button></td>}</tr>)}</tbody></table></div>
- {editable&&<div className="dz-center-row-actions"><button type="button" disabled={busy||draft.rows.length>=200} onClick={()=>setDraft(old=>({...old,rows:[...old.rows,old.columns.map(()=>"")]}))}>Add row</button><button type="button" disabled={busy||draft.columns.length>=12} onClick={()=>setDraft(old=>({columns:[...old.columns,{label:"Column "+(old.columns.length+1),kind:"text"}],rows:old.rows.map(row=>[...row,""])}))}>Add column</button><button type="button" disabled={busy||draft.columns.length<=1} onClick={()=>{if(window.confirm("Remove the final column from your draft?"))setDraft(old=>({columns:old.columns.slice(0,-1),rows:old.rows.map(row=>row.slice(0,-1))}));}}>Remove last column</button><button type="button" disabled={busy||!dirty||!!conflict} onClick={()=>void act(async()=>{const r=await requestJson(base+"/"+selected,{method:"PATCH",body:{expected_revision:receipt.revision,data:draft},signal:controller.current.signal});if(!valid(r)||r.id!==selected||JSON.stringify(r.data)!==JSON.stringify(draft))throw Error("Save not confirmed");if(r.revision<=receipt.revision)throw Error("Save revision not confirmed");adopt(r);setNotice("Shared application saved.");})}>Save shared data</button></div>}
+ {editable&&<div className="dz-center-row-actions"><button type="button" disabled={busy||draft.rows.length>=200} onClick={()=>setDraft(old=>({...old,rows:[...old.rows,old.columns.map(()=>"")]}))}>Add row</button><button type="button" disabled={busy||draft.columns.length>=12} onClick={()=>setDraft(old=>({columns:[...old.columns,{label:"Column "+(old.columns.length+1),kind:"text"}],rows:old.rows.map(row=>[...row,""])}))}>Add column</button><button type="button" disabled={busy||draft.columns.length<=1} onClick={()=>{if(window.confirm("Remove the final column from your draft?"))setDraft(old=>({columns:old.columns.slice(0,-1),rows:old.rows.map(row=>row.slice(0,-1))}));}}>Remove last column</button><button type="button" disabled={busy||!dirty||!!conflict} onClick={()=>void act(async()=>{const r=await requestJson(base+"/"+selected,{method:"PATCH",body:{expected_revision:receipt.revision,data:draft},signal:controller.current.signal});if(!valid(r)||!confirmedSharedTableWrite(r,draft,selected,receipt.revision))throw Error("Save outcome unconfirmed. Review latest shared data before another save.");adopt(r);setNotice("Shared application saved.");})}>Save shared data</button></div>}
  {editable&&dirty&&<button type="button" disabled={busy} onClick={()=>void act(reviewLatest)}>Review latest shared data</button>}
  {conflict&&dirty&&<section aria-label="Shared data conflict review"><h4>Concurrent edit review</h4><p>Latest reviewed revision {conflict.revision}. Rows are positional, so no automatic merge is attempted. Compare the complete tables.</p><h5>Your unsaved draft</h5>{comparisonTable(draft,"Your unsaved draft")}<h5>Latest shared data</h5>{comparisonTable(conflict.data,"Latest shared data")}<button type="button" disabled={busy} onClick={()=>resolveConflict(true)}>Keep entire draft for explicit save</button><button type="button" disabled={busy} onClick={()=>resolveConflict(false)}>Use latest shared data and discard draft</button><button type="button" disabled={busy} onClick={()=>setConflict(null)}>Close review without saving</button></section>}
  <button type="button" disabled={busy} onClick={()=>{if(!dirty||window.confirm("Discard unsaved draft and reload latest shared data?"))void act(()=>read(selected));}}>Reload shared data</button>
