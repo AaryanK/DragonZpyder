@@ -207,6 +207,8 @@ class UserContext:
             return {"status":"unavailable","matches":[]}
         from .memory import memory_settings
         from .personal_knowledge import tokens,normalized,concepts
+        from .semantic_memory import local_model_path,retrieve
+        from collections import deque
         async def allowed():
             await self.authorize()
             async with self.conversation_db() as db:
@@ -222,6 +224,17 @@ class UserContext:
                 self.owner,current,query.strip())
         query_terms=set(tokens(query));needle=normalized(query);query_concepts=concepts(query)
         candidates=[];scanned=0;unavailable=0;deadline=monotonic()+6
+        local_path=local_model_path()
+        semantic_pools=[]
+        async def still_owned(ids):
+            if not ids:return set()
+            async with self.conversation_db() as db:
+                live=await db.fetch("""SELECT id FROM dz_first_party_conversations
+                    WHERE owner_id=$1 AND id=ANY($2::uuid[])
+                    AND EXISTS(SELECT 1 FROM dz_personal_memory_settings
+                        WHERE owner_id=$1 AND recall_enabled AND history_enabled)""",
+                    self.owner,[UUID(cid) for cid in sorted(ids)])
+            return {str(r["id"]) for r in live}
         # Never read another owner's checkpoint or scan arbitrary thread IDs.
         # No tools, assistant messages, attachments or synthetic resume turns.
         for row in rows[:8]:
@@ -234,6 +247,9 @@ class UserContext:
             except Exception:
                 unavailable+=1;continue
             scanned+=1
+            # Keep a bounded recent sample from each conversation for
+            # non-lexical recall. Do not persist excerpts or embeddings.
+            pool=deque(maxlen=24)
             for message in messages[-60:]:
                 if getattr(message,"type",None)!="human":continue
                 mid=str(getattr(message,"id","") or "")
@@ -254,20 +270,46 @@ class UserContext:
                     body=normalized(excerpt);overlap=query_terms&set(tokens(excerpt))
                     exact=needle in body
                     shared=query_concepts&concepts(excerpt)
+                    match={"conversation_id":str(row["id"]),"title":str(row["title"])[:80],
+                        "excerpt":excerpt,"source":"historical_user_message","message_id":mid[:120]}
+                    if local_path:
+                        pool.append({"id":str(row["id"])+":"+mid+":"+str(start),
+                                     "content":excerpt,"recall_in_chat":True,"match":match})
                     if not exact and not overlap and not shared:continue
                     score=(8 if exact else 0)+len(overlap)*2+len(shared)*1.5
-                    candidates.append((score,{"conversation_id":str(row["id"]),"title":str(row["title"])[:80],
-                        "excerpt":excerpt,"source":"historical_user_message","message_id":mid[:120]}))
+                    candidates.append((score,match))
+            if pool:semantic_pools.append(list(reversed(pool)))
         if not await allowed():return {"status":"disabled","matches":[]}
-        ordered=sorted(candidates,key=lambda pair:pair[0],reverse=True)
+        ordered=[match for _,match in sorted(candidates,key=lambda pair:pair[0],reverse=True)]
+        used_embeddings=False
+        if local_path and semantic_pools:
+            # Interleave sources so one long recent conversation cannot
+            # consume all of the local model's existing candidate budget.
+            sampled=[p[i] for i in range(24) for p in semantic_pools if i<len(p)]
+            live=await still_owned({r["match"]["conversation_id"] for r in sampled})
+            sampled=[r for r in sampled if r["match"]["conversation_id"] in live]
+            if not await allowed():return {"status":"disabled","matches":[]}
+            if sampled:
+                ranked,used_embeddings=await retrieve(sampled,query.strip(),path=local_path)
+                if used_embeddings:
+                    known={r["id"]:r for r in sampled}
+                    semantic=[known[r["id"]]["match"] for r in ranked if r["id"] in known]
+                    ordered=[*ordered[:2],*semantic,*ordered[2:]]
+        if not await allowed():return {"status":"disabled","matches":[]}
+        # A deletion or ownership change during checkpoint read/ranking must
+        # not disclose a stale excerpt. Scope and consent are checked in SQL.
+        live=await still_owned({m["conversation_id"] for m in ordered})
+        await self.authorize()
         matches=[];seen=set()
-        for _,match in ordered:
+        for match in ordered:
             key=(match["conversation_id"],match["message_id"])
-            if key in seen:continue
+            if key in seen or match["conversation_id"] not in live:continue
             seen.add(key);matches.append(match)
             if len(matches)>=limit:break
         return {"status":"available","matches":matches,"conversations_scanned":scanned,
-                "unavailable":unavailable,"truncated":scanned+unavailable<len(rows),"coverage":"Up to eight prior native conversations, last 60 checkpoint messages each, six-second checkpoint-read budget; user text only, excludes augmented and synthetic turns. Not exhaustive. Historical statements may be outdated."}
+                "unavailable":unavailable,"truncated":scanned+unavailable<len(rows),
+                "retrieval":"bounded local embedding and lexical matching" if used_embeddings else "bounded lexical and concept matching",
+                "coverage":"Up to eight prior native conversations, last 60 checkpoint messages each, six-second checkpoint-read budget, optional bounded local inference; user text only, excludes augmented and synthetic turns. Not exhaustive. Historical statements may be outdated."}
 
     async def search_chats(self, query: str, limit: int = 10) -> dict:
         await self.authorize()

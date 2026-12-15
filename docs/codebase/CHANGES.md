@@ -1,5 +1,11 @@
 # Codebase change records
 
+## 2026-12-15 — PI01 episodic semantic recall and PI03/PI08 comparison evidence integrity
+
+- `api/agent_platform/user_context.py`, `api/agent_platform/personal_knowledge.py`, `api/tests/test_personal_knowledge.py`: extend independently opted-in foreground native history recall to the existing optional local embedding worker, with bounded per-conversation sampling, preserved lexical matches, owner and consent rechecks before local inference and disclosure, and no transcript/vector persistence or provider transport. Recheck live ownership even for lexical results. Exact source grouping preserves case-sensitive facts rather than conflating them. Added semantic fixture, deletion race and case-sensitive regression.
+- `api/agent_platform/evaluation.py`, `api/tests/test_native_harness_extensions.py`: refuse reviewed model profile cohorts with incomparable case sets; reject duplicate or oversized independent evidence IDs across paired strategies. Added regression coverage; no new paid inference, model gateway configuration, or claim that an actual generative benchmark ran.
+- `docs/personal-memory-consolidation.md`: describe the extended optional history coverage and unchanged consent/no-persistence boundary. Integrated CI pending.
+
 ## 2026-12-15 — PI02/PI05 upstream prerequisites and PI04 diagnostic isolation
 
 - `project_planning.py`, `test_project_planning.py`, `PersonalTemplate.jsx`, `ProjectPlanningContract.java`: derive owner-scoped transitive prerequisite attention from explicit active/planned project goals; include paused or unplanned blockers, stop at completed prerequisites, avoid fabricating missing projects, and preserve user-set priorities while ranking by downstream urgency. Added regression coverage and Web/Android reason compatibility. No new authorization or scheduled action.

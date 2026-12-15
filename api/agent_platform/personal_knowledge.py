@@ -87,8 +87,9 @@ def concepts(value):
 def rank_memories(records,query,limit=5):
     """Rank up to 200 permitted records, consolidating equivalent recall views.
 
-    Only identical normalized text or complete, explicitly recognized
-    preference statements share a group. Contradictory preferences and
+    Only identical source text or complete, explicitly recognized
+    preference statements share a group. Case-sensitive facts remain distinct.
+    Contradictory preferences and
     arbitrary free-text facts remain distinct. Select the best matching
     source within each group, preserving stable input order for ties.
     Consolidation is derived on read; no source records are changed.
@@ -107,7 +108,7 @@ def rank_memories(records,query,limit=5):
         content=row["content"]
         body=normalized(content)
         preference=preference_statement(content)
-        key=("preference",*preference) if preference else ("text",body)
+        key=("preference",*preference) if preference else ("text",content)
         groups.setdefault(key,[]).append((i,row,body,set(tokens(content)),concepts(content)))
     # Repeated equivalent memories must not inflate document frequency.
     frequency=Counter(t for group in groups.values() for t in set().union(*(x[3] for x in group)))

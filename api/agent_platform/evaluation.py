@@ -83,6 +83,7 @@ def verified_model_profiles(records):
     import math
     from collections import defaultdict
     groups=defaultdict(list)
+    cohorts=defaultdict(set)
     seen=set()
     incomplete=set()
     for record in records:
@@ -102,9 +103,17 @@ def verified_model_profiles(records):
             incomplete.add((tier,model))
             continue
         groups[(tier,model)].append((record["passed"],cost,latency))
+        cohorts[(tier,model)].add(case)
+    # Comparing unrelated case populations can select a model that merely
+    # received easier tasks. Refuse an entire mismatched tier rather than
+    # cherry-pick a favorable intersection or invent missing observations.
+    tier_cohorts=defaultdict(set)
+    for key,case_ids in cohorts.items():
+        if key not in incomplete:
+            tier_cohorts[key[0]].add(frozenset(case_ids))
     profiles=[]
     for (tier,model),items in sorted(groups.items()):
-        if (tier,model) in incomplete:
+        if (tier,model) in incomplete or len(tier_cohorts[tier])!=1:
             continue
         n=len(items)
         wins=sum(x[0] for x in items)
@@ -143,6 +152,7 @@ def compare_personal_execution(records, *, baseline, candidate, suite, revision,
     expected=set(expected_cases)
     groups=defaultdict(dict)
     metrics=("passed","memory_correct","execution_verified","artifact_verified")
+    evidence_ids=set()
     if not isinstance(records,(list,tuple)) or len(records)>20000:
         raise ValueError("Bounded evaluation records required")
     for row in records:
@@ -155,6 +165,10 @@ def compare_personal_execution(records, *, baseline, candidate, suite, revision,
             raise ValueError("Duplicate comparison case")
         if row.get("evaluation_class") not in ("independent-oracle","human-reviewed") or not isinstance(row.get("evidence_id"),str) or not row["evidence_id"].strip():
             raise ValueError("Independent evidence required")
+        evidence=row["evidence_id"].strip()
+        if len(evidence)>200 or evidence in evidence_ids:
+            raise ValueError("Distinct bounded independent evidence required")
+        evidence_ids.add(evidence)
         if any(type(row.get(k)) is not bool for k in metrics):
             raise ValueError("Missing independent verdict")
         for key in ("cost_usd","latency_ms"):

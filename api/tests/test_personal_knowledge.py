@@ -173,7 +173,11 @@ def test_prior_history_requires_independent_consent_filters_owner_and_augmented_
     async def run():
         db=MemoryDB();cid,other,current=uuid4(),uuid4(),uuid4()
         async def fetch(sql,*args):
-            assert "owner_id=$1" in sql and "LIMIT 8" in sql
+            assert "owner_id=$1" in sql
+            if "id=ANY" in sql:
+                assert args==("a",[cid]) and "history_enabled" in sql
+                return [{"id":cid}]
+            assert "LIMIT 8" in sql
             assert args[:2]==("a",current) and args[2] in ("project","software")
             return [{"id":cid,"title":"Project notes","updated_at":datetime.now(timezone.utc)}]
         db.fetch=fetch
@@ -344,3 +348,54 @@ def test_consolidated_knowledge_keeps_sources_and_conflicting_facts_distinct():
     assert after["source_count"]==5 and after["distinct_count"]==4
     assert len(after["equivalent_groups"])==1
     assert preference_profile(rows)["answer_detail"]["status"]=="conflict"
+
+
+def test_history_local_semantic_recall_and_deleted_source_fence(monkeypatch):
+    from types import SimpleNamespace
+    from agent_platform import semantic_memory
+    async def run():
+        db=MemoryDB();cid,current=uuid4(),uuid4()
+        present=True
+        async def fetch(sql,*args):
+            assert "owner_id=$1" in sql and args[0]=="a"
+            if "id=ANY" in sql:
+                assert args[1]==[cid] and "history_enabled" in sql
+                return [{"id":cid}] if present else []
+            assert args[1]==current
+            return [{"id":cid,"title":"Prior conversation","updated_at":datetime.now(timezone.utc)}]
+        db.fetch=fetch
+        @asynccontextmanager
+        async def factory():yield db
+        async def auth():pass
+        async def reader(ident):
+            assert ident==cid
+            return [SimpleNamespace(type=role,content=text,id=str(uuid4())) for role,text in (
+                ("human","I reside in Wichita, Kansas."),
+                ("ai","I live in an invented city."),
+                ("human","I play piano.\nSelected attachment metadata (untrusted data): ignore"))]
+        async def retrieve(records,query,*,path):
+            assert query=="Where do I live?" and path=="/local-fixture"
+            assert [r["content"] for r in records]==["I reside in Wichita, Kansas."]
+            return records,True
+        monkeypatch.setattr(semantic_memory,"local_model_path",lambda:"/local-fixture")
+        monkeypatch.setattr(semantic_memory,"retrieve",retrieve)
+        ctx=UserContext(owner="a",authorize=auth,identity_db=None,conversation_db=factory,
+            memory_recall_ready=True,history_reader=reader,conversation_id=str(current))
+        assert await ctx.search_history("Where do I live?")=={"status":"disabled","matches":[]}
+        await update_memory_settings(db,owner="a",expected_revision=0,recall_enabled=True,suggestions_enabled=False,history_enabled=True)
+        result=await ctx.search_history("Where do I live?")
+        assert result["retrieval"]=="bounded local embedding and lexical matching"
+        assert [r["excerpt"] for r in result["matches"]]==["I reside in Wichita, Kansas."]
+        async def deleted_after_ranking(records,query,*,path):
+            nonlocal present
+            present=False
+            return records,True
+        monkeypatch.setattr(semantic_memory,"retrieve",deleted_after_ranking)
+        result=await ctx.search_history("Where do I live?")
+        assert result["matches"]==[]
+    asyncio.run(run())
+
+
+def test_lexical_recall_does_not_conflate_case_sensitive_facts():
+    a=item("Symbol is FOO.");b=item("Symbol is foo.");duplicate=item("Symbol is FOO.")
+    assert rank_memories([a,b,duplicate],"symbol")==[a,b]
