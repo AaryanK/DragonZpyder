@@ -1,5 +1,14 @@
 # Codebase change records
 
+## 2026-12-15 — Remove redundant live MCP schema discovery session
+
+- `api/agent_platform/mcp_broker.py`: direct modern read catalog invokes the existing one-session SDK path after checking the exact read-only singleton grant. The original caller digest is still compared to the live input schema before dispatch; invalid arguments and true drift still fail. No new permissions, retry policy or isolated transport bypass. Legacy and namespace-isolated routing is unchanged.
+- `api/tests/test_mcp_host_sdk2.py`: regression verifies a describe and invoke require only two live sessions, that real drift never dispatches, and unapproved names never open a session.
+- `api/tests/mcp_egress_authenticated_ci.py`: distinguish incomplete result bounds and independent content-oracle failures from receipt failures without logging provider data.
+
+The 8a9b0ac live run confirmed repeated schema drift before dispatch and a separate engineering assertion failure, with GitHub, Google Workspace discovery, kernel isolation, offline security and PostgreSQL lifecycle successful. This reduces the redundant discovery race; it does not establish that the upstream advertises a stable schema, nor bypass complete-payload verification. Consensus remains authentication-blocked. No Railway changes, merge, deployment or hosted Luna execution.
+
+
 ## 2026-12-15 — Isolated MCP repeatability and failure classification
 
 - `api/tests/mcp_egress_authenticated_ci.py`: distinguish exact local pre-dispatch schema drift from argument/schema-bound and unknown failures, with sanitized stage diagnostics. A fixed, reviewed Microsoft Learn read may rediscover its exact schema once only after the broker or SDK proves the previous read was not dispatched. Require complete payload and matching account, capability, arguments, schema and result receipt hashes. No runtime retry or authorization change.

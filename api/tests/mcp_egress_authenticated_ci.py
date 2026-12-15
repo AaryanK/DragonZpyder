@@ -80,17 +80,23 @@ async def reviewed_engineering_read(catalog):
                 print("RECHECK Microsoft Learn schema; previous read not dispatched",flush=True)
                 continue
             raise
-        assert result["receipt"]["status"]=="completed"
-        assert result["receipt"]["provider_id"]==provider
-        assert result["receipt"]["capability_id"]==tool
-        assert result["receipt"]["schema_sha256"]==schema["schema_sha256"]
-        assert result["result_truncated"] is False
+        print("BEGIN Microsoft Learn receipt verification",flush=True)
+        assert result["receipt"]["status"]=="completed", "engineering_receipt_status"
+        assert result["receipt"]["provider_id"]==provider, "engineering_provider_identity"
+        assert result["receipt"]["capability_id"]==tool, "engineering_tool_identity"
+        assert result["receipt"]["schema_sha256"]==schema["schema_sha256"], "engineering_schema_identity"
+        if result["result_truncated"] is not False:
+            print("BLOCKED Microsoft Learn: complete payload exceeds catalog display bound",flush=True)
+            raise AssertionError("engineering_result_truncated")
         from agent_platform.mcp_broker import _json_bytes
         import hashlib
-        assert result["receipt"]["arguments_sha256"]==hashlib.sha256(_json_bytes(arguments)).hexdigest()
-        assert result["receipt"]["result_sha256"]==hashlib.sha256(_json_bytes(result["result"])).hexdigest()
+        assert result["receipt"]["arguments_sha256"]==hashlib.sha256(_json_bytes(arguments)).hexdigest(), "engineering_arguments_identity"
+        assert result["receipt"]["result_sha256"]==hashlib.sha256(_json_bytes(result["result"])).hexdigest(), "engineering_result_identity"
+        print("PASS Microsoft Learn exact full receipt",flush=True)
         serialized=json.dumps(result["result"],ensure_ascii=False).lower()
-        assert "https://learn.microsoft.com/" in serialized and "azure functions" in serialized
+        if not ("https://learn.microsoft.com/" in serialized and "azure functions" in serialized):
+            print("BLOCKED Microsoft Learn: independent content oracle failed",flush=True)
+            raise AssertionError("engineering_content_oracle")
         print("PASS Microsoft Learn official engineering read and documentation evidence",flush=True)
         return schema,result
     raise AssertionError("Unreachable engineering qualification state")
