@@ -77,8 +77,25 @@ export function useProductAppearance(sessionKey){
  async function feedback(preset,choice){
   const ctx=active.current;
   if(!ctx?.current?.preferences?.adaptiveLearning||ctx.writing)return false;
-  try{const raw=await requestJson(route+"/feedback",{method:preset?"POST":"DELETE",...(preset?{body:{preset,choice}}:{}),signal:ctx.c.signal});if(active.current!==ctx||ctx.c.signal.aborted)return false;ctx.accept(raw);return true;}
-  catch(e){if(active.current===ctx&&!ctx.c.signal.aborted)setError(e.message||"Layout feedback not saved.");return false;}
+  if(preset&&(!["research","documents","development","apps"].includes(preset)||!["accepted","dismissed"].includes(choice)))return false;
+  // Serialize account preference and explicit feedback changes through the
+  // existing owner-scoped controller; never silently retry an uncertain write.
+  ctx.writing=true;setPending(true);setError("");
+  try{
+   const prior=ctx.current;
+   const raw=await requestJson(route+"/feedback",{method:preset?"POST":"DELETE",...(preset?{body:{preset,choice}}:{}),signal:ctx.c.signal});
+   if(active.current!==ctx||ctx.c.signal.aborted)return false;
+   const next=validateSnapshot(raw);
+   if(!next.preferences.adaptiveLearning||next.revision<prior.revision)throw Error("Layout feedback receipt not confirmed.");
+   if(preset){
+    const old=prior.feedback[preset]||{accepted:0,dismissed:0},expected={...old};
+    if(expected.accepted+expected.dismissed>=20){expected.accepted=Math.floor(expected.accepted/2);expected.dismissed=Math.floor(expected.dismissed/2);}
+    expected[choice]++;
+    if(next.revision!==prior.revision+1||next.feedback[preset]?.accepted!==expected.accepted||next.feedback[preset]?.dismissed!==expected.dismissed)throw Error("Layout feedback receipt changed; read latest account preferences.");
+   }else if(Object.keys(next.feedback).length||next.revision!==prior.revision+(Object.keys(prior.feedback).length?1:0))throw Error("Feedback removal not confirmed.");
+   ctx.accept(raw);return true;
+  }catch(e){if(active.current===ctx&&!ctx.c.signal.aborted)setError(e.message||"Layout feedback not confirmed; refresh account preferences.");return false;}
+  finally{if(active.current===ctx&&!ctx.c.signal.aborted){ctx.writing=false;setPending(false);void ctx.refresh();}}
  }
  function reapply(){const ctx=active.current;if(ctx?.current)setEffectiveTheme(apply(ctx.current.preferences));}
  return {receipt:active.current?.sessionKey===sessionKey?receipt:null,error,pending,update,effectiveTheme,reapply,feedback};
