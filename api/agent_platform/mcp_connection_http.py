@@ -388,8 +388,18 @@ async def native_tool_submit(alias:str,payload:NativeToolSubmit,request:Request)
         safe=_redact(outcome.result,secret)
         data=json.dumps(safe,default=str,ensure_ascii=False,allow_nan=False).encode()
         truncated=len(data)>32000
+        # Reuse the reviewed provider-specific result projector; never infer
+        # a file or resource link from arbitrary provider/model metadata.
+        projected=[]
+        if not truncated:
+            from .google_workspace_mcp import endpoint,SERVICES
+            from .workspace_results import cards
+            service=next((n for n in SERVICES if grant.url==endpoint(n)),None)
+            if service:
+                try:projected=cards(service,payload.tool_name,payload.arguments,safe)[:24]
+                except (TypeError,ValueError,AttributeError,KeyError):pass
         return JSONResponse({"kind":"read","receipt":asdict(outcome.receipt),"result_truncated":truncated,
-            "result":data[:32000].decode(errors="replace") if truncated else json.loads(data)},
+            "result":data[:32000].decode(errors="replace") if truncated else json.loads(data),"workspace_cards":projected},
             headers={"Cache-Control":"no-store"})
     except (ConnectionDenied,HTTPException,PermissionError):
         raise HTTPException(403,"Native tool not authorized") from None
@@ -403,10 +413,11 @@ async def native_tool_submit(alias:str,payload:NativeToolSubmit,request:Request)
 async def providers(request: Request):
     _enabled()
     await _session(request, changing=False)
+    from .mcp_actions import action_enabled
     return {"providers": [
         {"provider_id": p.provider_id, "description": p.description,
          "requested_scopes": list(p.requested_scopes),
-         "sdk_mode":p.sdk_mode, **({"interactive_views":True} if app_views_enabled() and p.sdk_mode=="sdk_auto" and any(u.startswith("ui://") for u in p.resource_uris) else {}), **({"native_tools":True} if app_views_enabled() and p.sdk_mode=="sdk_auto" and p.provider_id!="operly" and (p.readonly_tools or p.approval_tools or __import__("agent_platform.mcp_actions",fromlist=["action_enabled"]).action_enabled()) else {})}
+         "sdk_mode":p.sdk_mode, **({"interactive_views":True} if app_views_enabled() and p.sdk_mode=="sdk_auto" and any(u.startswith("ui://") for u in p.resource_uris) else {}), **({"native_tools":True} if app_views_enabled() and p.sdk_mode=="sdk_auto" and p.provider_id!="operly" and (p.readonly_tools or p.approval_tools or action_enabled()) else {})}
         for p in reviewed_providers().values()
     ]}
 
