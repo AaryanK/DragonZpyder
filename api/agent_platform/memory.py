@@ -144,8 +144,10 @@ CREATE TABLE IF NOT EXISTS dz_personal_memory_settings (
     owner_id text PRIMARY KEY,
     revision integer NOT NULL CHECK (revision > 0),
     recall_enabled boolean NOT NULL,
-    suggestions_enabled boolean NOT NULL
+    suggestions_enabled boolean NOT NULL,
+    history_enabled boolean NOT NULL DEFAULT false
 );
+ALTER TABLE dz_personal_memory_settings ADD COLUMN IF NOT EXISTS history_enabled boolean NOT NULL DEFAULT false;
 """
 MAX_RECORDS = 200
 
@@ -166,26 +168,27 @@ def editable_record(row):
 
 
 async def memory_settings(db,*,owner):
-    row=await db.fetchrow("SELECT revision,recall_enabled,suggestions_enabled FROM dz_personal_memory_settings WHERE owner_id=$1",owner)
+    row=await db.fetchrow("SELECT revision,recall_enabled,suggestions_enabled,history_enabled FROM dz_personal_memory_settings WHERE owner_id=$1",owner)
     if row is None:
-        return {"revision":0,"recall_enabled":True,"suggestions_enabled":False}
+        return {"revision":0,"recall_enabled":True,"suggestions_enabled":False,"history_enabled":False}
     return dict(row)
 
 
-async def update_memory_settings(db,*,owner,expected_revision,recall_enabled,suggestions_enabled):
-    if type(expected_revision) is not int or not 0<=expected_revision<2147483647 or type(recall_enabled) is not bool or type(suggestions_enabled) is not bool:
+async def update_memory_settings(db,*,owner,expected_revision,recall_enabled,suggestions_enabled,history_enabled=None):
+    if type(expected_revision) is not int or not 0<=expected_revision<2147483647 or type(recall_enabled) is not bool or type(suggestions_enabled) is not bool or history_enabled is not None and type(history_enabled) is not bool:
         raise ValueError("Invalid memory settings")
     async with db.transaction():
         await db.execute("SELECT pg_advisory_xact_lock(hashtextextended($1,0))","dz-personal-memory:"+owner)
         before=await memory_settings(db,owner=owner)
         if before["revision"]!=expected_revision:
             raise ValueError("Memory settings changed; reload before editing")
-        if before["recall_enabled"]==recall_enabled and before["suggestions_enabled"]==suggestions_enabled:
+        history=before["history_enabled"] if history_enabled is None else history_enabled
+        if before["recall_enabled"]==recall_enabled and before["suggestions_enabled"]==suggestions_enabled and before["history_enabled"]==history:
             return before
-        row=await db.fetchrow("""INSERT INTO dz_personal_memory_settings(owner_id,revision,recall_enabled,suggestions_enabled)
-          VALUES($1,$2,$3,$4) ON CONFLICT(owner_id) DO UPDATE SET revision=EXCLUDED.revision,
-          recall_enabled=EXCLUDED.recall_enabled,suggestions_enabled=EXCLUDED.suggestions_enabled
-          RETURNING revision,recall_enabled,suggestions_enabled""",owner,expected_revision+1,recall_enabled,suggestions_enabled)
+        row=await db.fetchrow("""INSERT INTO dz_personal_memory_settings(owner_id,revision,recall_enabled,suggestions_enabled,history_enabled)
+          VALUES($1,$2,$3,$4,$5) ON CONFLICT(owner_id) DO UPDATE SET revision=EXCLUDED.revision,
+          recall_enabled=EXCLUDED.recall_enabled,suggestions_enabled=EXCLUDED.suggestions_enabled,history_enabled=EXCLUDED.history_enabled
+          RETURNING revision,recall_enabled,suggestions_enabled,history_enabled""",owner,expected_revision+1,recall_enabled,suggestions_enabled,history)
         return dict(row)
 
 
