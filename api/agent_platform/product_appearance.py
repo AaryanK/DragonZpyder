@@ -122,7 +122,7 @@ def snapshot(row):
         result["adaptive_feedback"]=normalize_feedback(feedback)
     return result
 
-PRESETS=("research","documents","development","apps")
+PRESETS=("research","documents","development","apps","authoring","analysis","engineering","business","learning","spatial")
 
 def normalize_feedback(value):
     if not isinstance(value,dict):
@@ -136,7 +136,7 @@ def normalize_feedback(value):
 
 class LayoutFeedback(BaseModel):
     model_config=ConfigDict(extra="forbid",strict=True)
-    preset:Literal["research","documents","development","apps"]
+    preset:Literal["research","documents","development","apps","authoring","analysis","engineering","business","learning","spatial"]
     choice:Literal["accepted","dismissed"]
 
 async def record_layout_feedback(db,*,owner,payload=None):
