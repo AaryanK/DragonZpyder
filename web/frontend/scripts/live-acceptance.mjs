@@ -19,7 +19,7 @@ const expected=env.DZ_ACCEPTANCE_SHA||"";
 const config=async()=>{
   check(env.DZ_ACCEPTANCE_ENVIRONMENT==="staging","Explicit isolated staging required");
   check(/^[a-f0-9]{40}$/.test(expected),"Exact candidate SHA required");
-  check(["auth","computer","voice","frontend","workspace","adaptive","collaboration","personalization"].includes(caseName),"Unsupported acceptance case");
+  check(["auth","computer","voice","frontend","workspace","adaptive","collaboration","personalization","native-mcp"].includes(caseName),"Unsupported acceptance case");
   const u=new URL(env.DZ_ACCEPTANCE_ORIGIN||"");
   check(u.protocol==="https:"&&!u.username&&!u.password&&u.pathname==="/"&&!u.search&&!u.hash&&/(^|[.-])staging([.-]|$)/i.test(u.hostname),"Explicit HTTPS staging origin required");
   const credentials=[["A",env.DZ_ACCEPTANCE_EMAIL_A,env.DZ_ACCEPTANCE_PASSWORD_A],["B",env.DZ_ACCEPTANCE_EMAIL_B,env.DZ_ACCEPTANCE_PASSWORD_B]];
@@ -28,6 +28,11 @@ const config=async()=>{
   if(caseName==="voice")check(env.DZ_ACCEPTANCE_WAV&&typeof env.DZ_ACCEPTANCE_EXPECTED_TRANSCRIPT==="string"&&env.DZ_ACCEPTANCE_EXPECTED_TRANSCRIPT.trim().length>=4,"Voice requires an operator-supplied non-sensitive WAV and expected transcript");
   if(caseName==="workspace"||caseName==="adaptive")check(uuid(env.DZ_ACCEPTANCE_CONVERSATION_ID),"Dedicated unassigned staging fixture conversation required");
   if(caseName==="adaptive")check(uuid(env.DZ_ACCEPTANCE_REQUEST_ID),"Exact completed adaptive fixture response required");
+  if(caseName==="native-mcp"){
+    check(/^c[a-f0-9]{30}$/.test(env.DZ_ACCEPTANCE_MCP_ACCOUNT||""),"Disposable connected account alias required");
+    check(/^[A-Za-z0-9_.:-]{1,160}$/.test(env.DZ_ACCEPTANCE_MCP_READ||""),"Exact reviewed read tool required");
+    check(typeof env.DZ_ACCEPTANCE_MCP_ARGUMENTS==="string"&&env.DZ_ACCEPTANCE_MCP_ARGUMENTS.length<=16000,"Explicit bounded non-sensitive fixture arguments required");
+  }
   return {origin:u.origin,credentials};
 };
 let origin;
@@ -554,6 +559,31 @@ async function personalizationCase(cfg){
     }
   }
 }
+async function nativeMcpCase(){
+  stage="native_mcp_owner_and_schema";
+  const alias=env.DZ_ACCEPTANCE_MCP_ACCOUNT,tool=env.DZ_ACCEPTANCE_MCP_READ;
+  const args=JSON.parse(env.DZ_ACCEPTANCE_MCP_ARGUMENTS);
+  check(args&&typeof args==="object"&&!Array.isArray(args),"Fixture arguments must be an object");
+  const base="/dz/internal/mcp/connections/"+alias+"/native-tools";
+  const inventory=await json(await req(owner.ctx,base),"Native tool inventory");
+  check(inventory.tools.some(t=>t.tool_name===tool&&t.permission==="read"),"Exact reviewed read unavailable");
+  await deny(other,base);
+  const anonymous=await browser.newContext();contexts.push(anonymous);await deny({ctx:anonymous},base);
+  const describe=await json(await req(owner.ctx,base+"/describe",{method:"POST",data:{tool_name:tool}}),"Native live schema");
+  check(describe.account_id===alias&&describe.tool_name===tool&&describe.permission==="read"&&/^[a-f0-9]{64}$/.test(describe.schema_sha256),"Exact live schema receipt unavailable");
+  const payload={tool_name:tool,permission:"read",schema_sha256:describe.schema_sha256,arguments:args};
+  const bad=await req(owner.ctx,base+"/submit",{method:"POST",csrf:false,data:payload});
+  check([401,403].includes(bad.status()),"Invalid CSRF not denied");
+  const cross=await req(other.ctx,base+"/submit",{method:"POST",data:payload});
+  check([401,403,404].includes(cross.status()),"Cross-owner tool not denied");
+  const stale=await req(owner.ctx,base+"/submit",{method:"POST",data:{...payload,schema_sha256:"0".repeat(64)}});
+  check(stale.status()===409,"Stale schema was not rejected");
+  stage="native_mcp_actual_provider_read";
+  const started=performance.now(),result=await json(await req(owner.ctx,base+"/submit",{method:"POST",data:payload}),"Actual provider read");
+  const receipt=result.receipt;
+  check(result.kind==="read"&&receipt?.status==="completed"&&receipt.provider_id===alias&&receipt.capability_id===tool&&receipt.schema_sha256===describe.schema_sha256&&/^[a-f0-9]{64}$/.test(receipt.result_sha256),"Actual provider read receipt mismatch");
+  report("native_mcp",{read_receipt_verified:true,owner_isolation:true,invalid_csrf_denied:true,stale_schema_denied:true,elapsed_ms:Math.round(performance.now()-started),result_truncated:result.result_truncated,mutation_executed:false,rendered_interface_verified:false});
+}
 async function main(){
   const cfg=await config();origin=cfg.origin;
   stage="release_attestation";
@@ -577,6 +607,7 @@ async function main(){
   if(caseName==="adaptive")await adaptiveCase(cfg);
   if(caseName==="collaboration")await collaborationCase(cap);
   if(caseName==="personalization")await personalizationCase(cfg);
+  if(caseName==="native-mcp")await nativeMcpCase();
   check(!owner.legacy.length&&!other.legacy.length&&(!secondDevice||!secondDevice.legacy.length),"Legacy route used during live acceptance");
   report("acceptance",{case:caseName,passed:true});
 }
