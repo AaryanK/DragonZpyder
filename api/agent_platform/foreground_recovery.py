@@ -51,6 +51,32 @@ def prior_action_decision(payload,priors,*,provider_read=False):
     return ("review",None) if writes else ("new",None)
 
 
+async def admission_capability_scope(request,owner,payload):
+    """Record the current server consent ceiling before any paid dispatch."""
+    from . import artifacts
+    from .media_tools import enabled as media_enabled
+    scope={"selected":list(payload.mcp_connection_ids),"automatic":[],"public":[],
+        "computer":artifacts.enabled() and os.getenv("DRAGONZPYDER_FIRST_PARTY_COMPUTER_ENABLED")=="1",
+        "computer_isolated":False,"media":media_enabled()}
+    # An early admission cannot prove a computer was ever allocated; a fresh
+    # isolated successor never inherits personal filesystem authority.
+    if scope["computer"]:
+        scope["computer_isolated"]=(os.getenv("DRAGONZPYDER_COMPUTER_PERSISTENT_FILES_ENABLED")!="1"
+            and os.getenv("DRAGONZPYDER_COMPUTER_WARM_REUSE_ENABLED")!="1")
+    manager=getattr(request.app.state,"mcp_connections",None)
+    if manager is not None and os.getenv("DRAGONZPYDER_MCP_USER_CONNECTIONS_ENABLED")=="1":
+        try:
+            from .mcp_managed_catalog import automatic_chat_accounts
+            from .mcp_connections import reviewed_providers,require_gate
+            from .mcp_adapter import FIRST_PARTY_PUBLIC_FLAG,reviewed_public_catalog_entries
+            require_gate()
+            scope["automatic"]=list(automatic_chat_accounts(await manager.list_connections(owner),scope["selected"],reviewed_providers()))
+            scope["public"]=[entry.grant.provider_id for entry in reviewed_public_catalog_entries(enabled_flag=FIRST_PARTY_PUBLIC_FLAG)]
+        except Exception:
+            pass
+    return scope
+
+
 def frozen_scope(admission,root,origins):
     raw=admission.get("recovery_scope")
     if not isinstance(raw,dict):

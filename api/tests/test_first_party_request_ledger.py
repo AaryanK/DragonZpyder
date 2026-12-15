@@ -783,3 +783,16 @@ def test_recovery_connection_control_only_adds_exact_authorized_account():
     assert scope["automatic"]==["a"]
     assert not asyncio.run(verify_connection_control(manager,"owner",{"provider_id":"github","mode":"enable","connection_id":"wrong"},scope))
     assert scope["automatic"]==["a"]
+
+
+def test_interrupted_native_quality_is_digest_bound():
+    import json
+    from langchain_core.messages import ToolMessage
+    from agent_platform.first_party_chat import checkpoint_video_quality
+    fid=str(uuid4()); sha="a"*64
+    quality={"format":"docx","structural_readback":True,"sha256":sha,"words":300,"tables":2,"semantic_verified":True}
+    result={"id":fid,"sha256":sha,"quality_evidence":quality}
+    message=ToolMessage(content=json.dumps(result),name="create_document_artifact",tool_call_id="one",status="success")
+    recovered=checkpoint_video_quality({"messages":[message]},[{"id":fid,"sha256":sha}])
+    assert recovered[0]["words"]==300 and recovered[0]["tables"]==2 and recovered[0]["semantic_verified"] is False
+    assert checkpoint_video_quality({"messages":[message]},[{"id":fid,"sha256":"b"*64}])==[]

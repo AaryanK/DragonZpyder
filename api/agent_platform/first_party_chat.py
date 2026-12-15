@@ -1757,17 +1757,28 @@ def checkpoint_recovery_objective(current, request_id):
 
 
 def checkpoint_video_quality(current, verified):
-    """Recover only exact stored-output structural receipts from this turn."""
+    """Recover exact native and video structural receipts bound to stored bytes."""
     from .tool_outcomes import tool_outcome
     by_id={f.get("id"):f.get("sha256") for f in verified}
     receipts={}
     for message in current.get("messages",[]):
-        if (getattr(message,"type",None)!="tool" or getattr(message,"name",None)!="computer_publish_file"
+        name=getattr(message,"name",None)
+        if (getattr(message,"type",None)!="tool" or name not in ("computer_publish_file","create_document_artifact","create_spreadsheet_artifact")
                 or tool_outcome(message)!="returned"):
             continue
         try:
             raw=message.content
             value=json.loads(raw) if isinstance(raw,str) and len(raw)<=32000 else raw
+            if name!="computer_publish_file":
+                q=value.get("quality_evidence"); fid=value.get("id")
+                if (fid in by_id and isinstance(q,dict) and q.get("sha256")==by_id[fid]
+                        and q.get("structural_readback") is True and q.get("format") in ("pdf","docx","xlsx","pptx")):
+                    metrics={k:v for k,v in q.items() if k in ("pages","tables","sections","slides","charts","words","rows","columns","formulas","expected_values_checked","sheets","table_sections_requested")
+                        and type(v) is int and 0<=v<=10000000}
+                    flags={k:v for k,v in q.items() if k in ("widescreen","all_formula_values_checked") and type(v) is bool}
+                    receipts[fid]={"id":fid,"sha256":q["sha256"],"format":q["format"],"structural_readback":True,
+                        **metrics,**flags,"semantic_verified":False,"visual_reviewed":False}
+                continue
             q=value.get("media_validation")
             fid=value.get("id")
             if (fid not in by_id or not isinstance(q,dict) or q.get("sha256")!=by_id[fid]
@@ -2442,6 +2453,10 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
                 from .native_workflows import session_reference
                 try:
                     admission["recovery_session_hash"]=session_reference(request)
+                    # Capture an initial ceiling before any execution, then narrow
+                    # it to actual bound capabilities before first graph dispatch.
+                    from .foreground_recovery import admission_capability_scope
+                    admission["recovery_scope"]=await admission_capability_scope(request,user,payload)
                 except (PermissionError,RuntimeError,ValueError,AttributeError):
                     pass
         inserted = await db.fetchval(
@@ -3656,14 +3671,21 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     report["objective_checks"]=objective_checks(delivery,methods)
     if recovery_authority is not None:
         await recovery_authority()
-        # This path does real foreground inference and native authoring, but
-        # cannot establish arbitrary external or semantic obligations. Never
-        # promote a recovered answer into a claim of fully verified objective.
+        # Report executor completion independently from semantic/effect
+        # verification. A normal successful local continuation should not
+        # become perpetually incomplete merely because it was recovered.
         if report["status"]=="completed":
-            report["status"]="incomplete"
-            report["termination_reason"]="recovery_scope_limited"
-            report["answer"]=("Automatic recovery finished its permitted work. "
-                "The result below is not independent proof of every original obligation; inspect exact output and action receipts.\n\n"+report["answer"])
+            from .execution_contract import explicit_scheduling_intent,explicit_library_event_intent
+            if explicit_scheduling_intent(objective_message) or explicit_library_event_intent(objective_message):
+                report["status"]="incomplete"
+                report["termination_reason"]="recovery_schedule_review_required"
+                report["answer"]="Recovery did not activate a new schedule; review the original durable workflow status.\n\n"+report["answer"]
+            elif any(check["status"]=="unconfirmed" for check in report["objective_checks"]):
+                report["status"]="incomplete"
+                report["termination_reason"]="recovery_requirements_unconfirmed"
+            else:
+                report["answer"]=("Automatic recovery execution returned. Verified artifact requirements and provider receipts are listed separately; "
+                    "semantic correctness and arbitrary external effects are not independently verified.\n\n"+report["answer"])
     research["answer_source_hashes"] = run_telemetry.answer_source_evidence(report["answer"][:MAX_AGENT_RESPONSE_TEXT])
     usage_evidence = None
     try:

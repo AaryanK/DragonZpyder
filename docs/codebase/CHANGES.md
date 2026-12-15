@@ -1,5 +1,13 @@
 # Codebase change records
 
+## 2026-12-14 — Recovery admission ceiling and completion projection
+
+- `api/agent_platform/first_party_chat.py`: Record the initial consent ceiling and narrow it to actual bound capabilities; preserve digest-bound native quality; distinguish completed execution from unverified semantics and scheduling.
+- `api/agent_platform/foreground_recovery.py`: Capture current server capability consent before first dispatch.
+- `api/tests/test_first_party_request_ledger.py`: Verify digest-bound native quality and reject fabricated semantic verification.
+- `docs/codebase/UNIVERSAL_ARTIFACT_MEDIA_RECOVERY.md`: Document completion and admission semantics.
+
+
 ## 2026-12-14 — Recovery connection and native document receipts
 
 - `api/agent_platform/foreground_recovery.py`: Recognize exact prior connection controls after the original account is explicitly authorized; reconcile known external completion receipts without re-dispatch.
