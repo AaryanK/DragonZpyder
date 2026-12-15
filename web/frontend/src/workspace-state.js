@@ -114,10 +114,19 @@ export function useSharedWorksheet(data,origin,path,{validateValues}={}){
    entry.baseline=restored.slice();entry.history={past:[],future:[]};
    entry.update({revision:r.revision,values:restored,dirty:false,mergeReview:null,status:r.revision?"Saved values restored":"Not saved"});
   }catch{if(current(origin)&&!background){entry.loaded=true;entry.update({status:"Saved values unavailable; local edits only"});}}
-  finally{entry.busy=false;entry.background=false;entry.update({});}
+  finally{
+   entry.busy=false;entry.background=false;
+   // An initial read abandoned by a navigation may settle after the same
+   // conversation has remounted. Wake that view without reusing the stale
+   // origin or silently accepting a response from the prior selection.
+   if(!entry.loaded&&!current(origin))entry.update({readEpoch:(entry.state.readEpoch||0)+1});
+   else entry.update({});
+  }
  }
  React.useEffect(()=>{
-  void load();
+  if(entry&&!entry.loaded&&!entry.busy)void load();
+ },[entry,origin?.selectionVersion,state.readEpoch]);
+ React.useEffect(()=>{
   if(!entry)return;
   const refresh=()=>{if(document.visibilityState==="visible")void load(true,true);};
   window.addEventListener("focus",refresh);
