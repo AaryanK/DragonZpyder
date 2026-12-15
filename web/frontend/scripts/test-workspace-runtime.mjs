@@ -324,3 +324,41 @@ test("3DXML tessellated assembly composes local instance transforms and rejects 
  assert.throws(()=>parse3DXMLRepresentation(parse(rep.replace('triangles="0 1 2"','triangles="0 1 99"'))),/Invalid 3DXML face index/);
  dom.window.close();
 });
+
+
+test("remembered widget tab storage is bounded, owner scoped, schema free and cleared at sign-out",async()=>{
+ const {readRememberedWidget,saveRememberedWidget,clearPersonalDrafts,savePersonalDraft}=await import("../src/draft-storage.js");
+ const descriptor=Object.getOwnPropertyDescriptor(globalThis,"sessionStorage"),store=new Map();
+ const storage={getItem:k=>store.get(k)??null,setItem:(k,v)=>store.set(k,String(v)),removeItem:k=>store.delete(k)};
+ Object.defineProperty(globalThis,"sessionStorage",{configurable:true,value:storage});
+ const key="dz.personal.widget-values.v1",a="a".repeat(64),b="b".repeat(64);
+ try{
+  assert.equal(saveRememberedWidget("owner-a",a,["5",true]),true);
+  assert.deepEqual(readRememberedWidget("owner-a",a),["5",true]);
+  assert.equal(readRememberedWidget("owner-a",b),undefined);
+  assert.equal(saveRememberedWidget("owner-a","raw schema",true),false);
+  assert.equal(saveRememberedWidget("owner-a",b,{freeText:"blocked"}),false);
+  assert.equal(saveRememberedWidget("owner-a",b,["x".repeat(257)]),false);
+  assert.equal(saveRememberedWidget("owner-a",a,undefined),true);
+  assert.equal(readRememberedWidget("owner-a",a),undefined);
+  assert.equal(saveRememberedWidget("owner-a",a,[1,2]),true);
+  assert.equal(readRememberedWidget("owner-b",a),undefined);
+  assert.equal(store.has(key),false);
+  for(let i=0;i<130;i++)assert.equal(saveRememberedWidget("owner-a",i.toString(16).padStart(64,"0"),i),true);
+  assert.equal(JSON.parse(store.get(key)).entries.length,128);
+  assert.equal(readRememberedWidget("owner-a","0".repeat(64)),undefined);
+  store.set(key,JSON.stringify({owner:"owner-a",entries:[[a,{bad:true}],[b,[false]]]}));
+  assert.equal(readRememberedWidget("owner-a",a),undefined);
+  assert.deepEqual(readRememberedWidget("owner-a",b),[false]);
+  store.set(key,"x".repeat(131073));
+  assert.equal(readRememberedWidget("owner-a",b),undefined);
+  assert.equal(store.has(key),false);
+  assert.equal(savePersonalDraft("owner-a","new","test draft"),true);
+  assert.equal(saveRememberedWidget("owner-a",a,[true]),true);
+  clearPersonalDrafts();assert.equal(store.size,0);
+  storage.setItem=()=>{throw Error("quota");};
+  assert.equal(saveRememberedWidget("owner-a",a,true),false);
+ }finally{
+  if(descriptor)Object.defineProperty(globalThis,"sessionStorage",descriptor);else delete globalThis.sessionStorage;
+ }
+});
