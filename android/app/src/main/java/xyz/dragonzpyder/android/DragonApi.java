@@ -12,13 +12,14 @@ public final class DragonApi {
     private SessionCookies cookies = new SessionCookies();
     private volatile boolean firstParty=true;
     private volatile boolean modeKnown;
-    private volatile boolean requestLedger,agentStream,automaticTools,voiceEnabled,filesEnabled,goalsEnabled;
+    private volatile boolean requestLedger,agentStream,automaticTools,voiceEnabled,filesEnabled,goalsEnabled,adaptiveStrategy;
     boolean supportsFiles(){return firstParty&&filesEnabled&&requestLedger;}
     boolean supportsGoals(){return firstParty&&goalsEnabled;}
     boolean supportsVoice(){return firstParty&&voiceEnabled;}
     boolean supportsRequestLedger(){return firstParty&&requestLedger;}
     boolean supportsAgentStream(){return supportsRequestLedger()&&agentStream;}
     boolean supportsAutomaticTools(){return supportsAgentStream()&&automaticTools;}
+    boolean supportsAdaptiveStrategy(){return supportsRequestLedger()&&adaptiveStrategy;}
     private String googleState="";
     boolean isFirstParty(){return firstParty;}
     boolean isModeKnown(){return modeKnown;}
@@ -28,8 +29,8 @@ public final class DragonApi {
         // The public Web gateway forwards /dz/ to the first-party API.
         boolean nativeMode=true;
         if(!modeKnown||nativeMode!=firstParty){cookies.clear();cookies=new SessionCookies(nativeMode);authenticated=false;requestBinding="";bootstrapCsrf="";googleState="";firstParty=nativeMode;}
-        requestLedger=false;agentStream=false;automaticTools=false;voiceEnabled=false;filesEnabled=false;goalsEnabled=false;
-        if(nativeMode){try{JSONObject capabilities=(JSONObject)request("/dz/v2/personal/status","GET",null,true);requestLedger=capabilities.optBoolean("request_ledger_enabled",false);agentStream=capabilities.optBoolean("agent_stream_enabled",false);automaticTools=capabilities.optBoolean("automatic_tools_enabled",false);voiceEnabled=capabilities.optBoolean("voice_enabled",false);filesEnabled=capabilities.optBoolean("artifacts_enabled",false);goalsEnabled=capabilities.optBoolean("goal_management_enabled",false);}catch(Exception unavailable){/* Keep first-party mode; never downgrade identity. */}}
+        requestLedger=false;agentStream=false;automaticTools=false;voiceEnabled=false;filesEnabled=false;goalsEnabled=false;adaptiveStrategy=false;
+        if(nativeMode){try{JSONObject capabilities=(JSONObject)request("/dz/v2/personal/status","GET",null,true);requestLedger=capabilities.optBoolean("request_ledger_enabled",false);agentStream=capabilities.optBoolean("agent_stream_enabled",false);automaticTools=capabilities.optBoolean("automatic_tools_enabled",false);voiceEnabled=capabilities.optBoolean("voice_enabled",false);filesEnabled=capabilities.optBoolean("artifacts_enabled",false);goalsEnabled=capabilities.optBoolean("goal_management_enabled",false);adaptiveStrategy=capabilities.optBoolean("adaptive_model_selection_enabled",false);}catch(Exception unavailable){/* Keep first-party mode; never downgrade identity. */}}
         modeKnown=true;
     }
     private void ensureMode() throws Exception {if(!modeKnown)discoverMode();}
@@ -157,6 +158,162 @@ public final class DragonApi {
             }
             return payload;
         } finally { connection.disconnect(); }
+    }
+    synchronized JSONObject taskWorkspacePreferences() throws Exception {
+        if(!firstParty||!authenticated)throw unsupported();
+        JSONObject result=(JSONObject)call(TaskWorkspaceProfiles.ROUTE,null);
+        TaskWorkspaceProfiles.profiles(result);
+        return result;
+    }
+    synchronized JSONObject saveTaskWorkspacePreference(JSONObject prior,String task,JSONObject layout) throws Exception {
+        if(!firstParty||!authenticated)throw unsupported();
+        JSONObject request=TaskWorkspaceProfiles.change(prior,task,layout);
+        JSONObject saved=(JSONObject)call(TaskWorkspaceProfiles.ROUTE,"PATCH",request);
+        TaskWorkspaceProfiles.verify(prior,request,saved);
+        JSONObject readback=taskWorkspacePreferences();
+        if(!TaskWorkspaceProfiles.equivalent(saved,readback))throw new IOException("Account preferences changed after save. Reload before another update.");
+        return readback;
+    }
+    synchronized JSONObject personalMemory() throws Exception {
+        if(!firstParty||!authenticated)throw unsupported();
+        JSONObject settings=PersonalMemoryContract.settings((JSONObject)call(PersonalMemoryContract.ROUTE+"/settings",null));
+        JSONObject listing=(JSONObject)call(PersonalMemoryContract.ROUTE,null);
+        JSONArray memories=PersonalMemoryContract.memories(listing);
+        JSONObject result=new JSONObject().put("settings",settings).put("memories",memories);
+        if(settings.getBoolean("recall_enabled")){
+            try{
+                JSONObject projection=(JSONObject)call(PersonalMemoryContract.ROUTE+"/profile",null);
+                JSONObject profile=PersonalMemoryContract.profile(projection,memories);
+                JSONObject consolidation=null;
+                if(projection.has("consolidation"))consolidation=PersonalMemoryContract.consolidation(projection,memories);
+                JSONObject latest=PersonalMemoryContract.settings((JSONObject)call(PersonalMemoryContract.ROUTE+"/settings",null));
+                if(!TaskWorkspaceProfiles.equivalent(settings,latest))throw new IOException("Memory consent changed. Refresh.");
+                result.put("profile",profile);
+                if(consolidation!=null)result.put("consolidation",consolidation);
+            }catch(Exception unavailable){
+                // A missing or changed optional projection must not make existing memory CRUD unavailable.
+                if(!authenticated)throw unavailable;
+                result.put("profile_unavailable",true);
+            }
+        }
+        return result;
+    }
+    synchronized JSONObject memorySuggestion(String content,String binding)throws Exception{
+        requireMcpSession(binding);
+        if(!PersonalMemoryContract.possiblePreference(content))return null;
+        JSONObject settings=PersonalMemoryContract.settings((JSONObject)call(PersonalMemoryContract.ROUTE+"/settings",null));
+        if(!settings.getBoolean("recall_enabled")||!settings.getBoolean("suggestions_enabled"))return null;
+        requireMcpSession(binding);
+        JSONObject response=(JSONObject)call(PersonalMemoryContract.ROUTE+"/suggest",object("content",content));
+        requireMcpSession(binding);
+        return PersonalMemoryContract.suggestion(settings,response,content);
+    }
+    synchronized JSONObject confirmMemorySuggestion(JSONObject candidate,String binding)throws Exception{
+        requireMcpSession(binding);
+        JSONObject request=PersonalMemoryContract.confirmSuggestion(candidate);
+        JSONObject result=(JSONObject)call(PersonalMemoryContract.ROUTE+"/confirm-preference",request);
+        JSONObject saved=PersonalMemoryContract.confirmedSuggestion(request,result);
+        requireMcpSession(binding);
+        JSONArray memories=PersonalMemoryContract.memories((JSONObject)call(PersonalMemoryContract.ROUTE,null));
+        JSONObject readback=PersonalMemoryContract.find(memories,saved.getString("id"));
+        if(readback==null||!TaskWorkspaceProfiles.equivalent(saved,readback))throw new IOException("Preference save unconfirmed. Inspect Personal memory before another save.");
+        return result;
+    }
+    synchronized JSONObject saveMemorySettings(JSONObject before,boolean recall,boolean suggestions,boolean history) throws Exception {
+        if(!firstParty||!authenticated)throw unsupported();
+        JSONObject patch=PersonalMemoryContract.changeSettings(before,recall,suggestions,history);
+        JSONObject saved=(JSONObject)call(PersonalMemoryContract.ROUTE+"/settings","PATCH",patch);
+        PersonalMemoryContract.verifySettings(before,patch,saved);
+        JSONObject next=personalMemory();
+        PersonalMemoryContract.verifySettings(before,patch,next.getJSONObject("settings"));
+        return next;
+    }
+    synchronized JSONObject savePersonalMemory(JSONObject prior,String content,boolean recall) throws Exception {
+        if(!firstParty||!authenticated)throw unsupported();
+        JSONObject request=PersonalMemoryContract.changeMemory(prior,content,recall);
+        String path=PersonalMemoryContract.ROUTE+(prior==null?"":"/"+PersonalMemoryContract.id(prior.getString("id")));
+        JSONObject saved=(JSONObject)call(path,prior==null?"POST":"PATCH",request);
+        PersonalMemoryContract.verifyMemory(prior,request,saved);
+        JSONObject next=personalMemory();
+        JSONObject readback=PersonalMemoryContract.find(next.getJSONArray("memories"),saved.getString("id"));
+        if(readback==null||!saved.getString("sha256").equals(readback.getString("sha256")))
+            throw new IOException("Memory changed after save. Refresh before another update.");
+        PersonalMemoryContract.verifyMemory(prior,request,readback);
+        return next;
+    }
+    synchronized JSONObject removePersonalMemory(JSONObject prior) throws Exception {
+        if(!firstParty||!authenticated)throw unsupported();
+        String id=PersonalMemoryContract.memory(prior).getString("id");
+        JSONObject removed=(JSONObject)call(PersonalMemoryContract.ROUTE+"/"+id,"DELETE",null);
+        if(!removed.optBoolean("deleted")||!id.equals(removed.optString("id")))throw new IOException("Memory deletion not confirmed");
+        JSONObject next=personalMemory();
+        if(PersonalMemoryContract.find(next.getJSONArray("memories"),id)!=null)throw new IOException("Memory still returned after deletion");
+        return next;
+    }
+    synchronized JSONObject projectPlanningInventory()throws Exception{
+        if(!firstParty||!authenticated)throw unsupported();
+        JSONArray projects=ProjectPlanningContract.inventory((JSONObject)call(ProjectPlanningContract.ROUTE,null));
+        JSONObject result=new JSONObject().put("projects",projects);
+        try{result.put("attention",ProjectPlanningContract.attention((JSONObject)call(ProjectPlanningContract.ROUTE+"/attention",null)));}
+        catch(ApiError failure){if(failure.status==401||failure.status==403)throw failure;result.put("attention_unavailable",true);}
+        return result;
+    }
+    synchronized JSONObject projectPlan(String project)throws Exception{
+        if(!firstParty||!authenticated)throw unsupported();
+        return ProjectPlanningContract.receipt((JSONObject)call(ProjectPlanningContract.route(project),null),project);
+    }
+    synchronized JSONObject saveProjectPlan(String project,JSONObject before,JSONObject draft)throws Exception{
+        if(!firstParty||!authenticated)throw unsupported();
+        JSONObject body=ProjectPlanningContract.request(before,project,draft);
+        JSONObject saved=(JSONObject)call(ProjectPlanningContract.route(project),"PUT",body);
+        return ProjectPlanningContract.verify(before,project,draft,saved,projectPlan(project));
+    }
+    synchronized JSONArray nativeMcpReads(String alias)throws Exception{
+        if(!firstParty||!authenticated)throw unsupported();
+        return NativeMcpReadContract.readInventory((JSONObject)call(NativeMcpReadContract.route(alias,""),null));
+    }
+    synchronized JSONObject nativeMcpDescribeRead(String alias,String tool)throws Exception{
+        if(!firstParty||!authenticated||tool==null||!tool.matches("[A-Za-z0-9_.:-]{1,160}"))throw unsupported();
+        return NativeMcpReadContract.description((JSONObject)call(NativeMcpReadContract.route(alias,"/describe"),new JSONObject().put("tool_name",tool)),alias,tool);
+    }
+    synchronized JSONObject nativeMcpRunRead(String alias,String tool,JSONObject description,JSONObject arguments)throws Exception{
+        if(!firstParty||!authenticated)throw unsupported();
+        JSONObject body=NativeMcpReadContract.request(description,alias,tool,arguments);
+        return NativeMcpReadContract.result((JSONObject)call(NativeMcpReadContract.route(alias,"/submit"),body),alias,tool,body.getString("schema_sha256"));
+    }
+    private void requireMcpSession(String binding)throws Exception{
+        if(!firstParty||!authenticated||binding==null||binding.isEmpty()||!binding.equals(requestBinding))throw new IOException("Account session changed. Reopen the tool or approval.");
+    }
+    synchronized JSONArray nativeMcpInventory(String alias,String binding)throws Exception{
+        requireMcpSession(binding);
+        return NativeMcpReadContract.inventory((JSONObject)call(NativeMcpReadContract.route(alias,""),null));
+    }
+    synchronized JSONObject nativeMcpInspect(String alias,String tool,String permission,String binding)throws Exception{
+        requireMcpSession(binding);
+        if(tool==null||!tool.matches("[A-Za-z0-9_.:-]{1,160}"))throw unsupported();
+        return NativeMcpReadContract.inspect((JSONObject)call(NativeMcpReadContract.route(alias,"/describe"),new JSONObject().put("tool_name",tool)),alias,tool,permission);
+    }
+    synchronized JSONObject nativeMcpSubmit(String alias,String tool,String permission,JSONObject inspected,JSONObject arguments,String binding)throws Exception{
+        requireMcpSession(binding);
+        JSONObject body=NativeMcpReadContract.submitRequest(inspected,alias,tool,permission,arguments);
+        JSONObject result=(JSONObject)call(NativeMcpReadContract.route(alias,"/submit"),body);
+        return "read".equals(permission)?NativeMcpReadContract.result(result,alias,tool,body.getString("schema_sha256")):
+            NativeMcpReadContract.prepared(result,alias,tool,body.getString("schema_sha256"));
+    }
+    synchronized JSONArray nativeMcpActions(String binding)throws Exception{
+        requireMcpSession(binding);
+        return NativeMcpReadContract.actions((JSONObject)call(NativeMcpReadContract.ACTIONS,null));
+    }
+    synchronized JSONObject nativeMcpDecide(JSONObject before,boolean approve,JSONObject answers,String binding)throws Exception{
+        requireMcpSession(binding);
+        JSONObject fresh=NativeMcpReadContract.findAction(nativeMcpActions(binding),before.getString("action_id"));
+        NativeMcpReadContract.sameReview(before,fresh);
+        requireMcpSession(binding);
+        String route=NativeMcpReadContract.decisionRoute(fresh,approve,answers);
+        JSONObject body=approve?new JSONObject().put("approval_digest",fresh.getString("approval_digest")):new JSONObject();
+        if(answers!=null)body.put("answers",answers);
+        JSONObject result=(JSONObject)call(route,body);
+        return NativeMcpReadContract.decisionReceipt(before,result,approve);
     }
     public synchronized JSONObject uploadFile(String name,String mime,byte[] bytes) throws Exception {
         if(!supportsFiles()||!authenticated)throw unsupported();

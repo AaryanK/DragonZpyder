@@ -29,15 +29,17 @@ function treeIds(node,depth=0){
 }
 function validateLayout(v,extra=null){
  if(!v||typeof v!=="object"||!Array.isArray(v.panels))return false;
- const bound=Object.hasOwn(v,"application");
- if(bound&&(!applicationRef(v.application)||extra!==null))return false;
+ const single=Object.hasOwn(v,"application"),multi=Object.hasOwn(v,"bindings"),bound=single||multi;
+ if(single&&multi||bound&&extra!==null||single&&!applicationRef(v.application))return false;
+ if(multi&&(!Array.isArray(v.bindings)||v.bindings.length<1||v.bindings.length>8||!v.bindings.every(b=>exact(b,["id","request_id","widget_index","component_id"])&&componentId(b.id)&&componentId(b.component_id)&&applicationRef({request_id:b.request_id,widget_index:b.widget_index}))||new Set(v.bindings.map(b=>b.id)).size!==v.bindings.length||new Set(v.bindings.map(b=>JSON.stringify([b.request_id.toLowerCase(),b.widget_index,b.component_id]))).size!==v.bindings.length))return false;
  const allowed=extra!==null?[...DESK_IDS,...extra]:bound?[...DESK_IDS,...v.panels.map(p=>p?.id).filter(componentId)]:DESK_IDS;
  const limit=bound||extra!==null?10:DESK_IDS.length;
- if(v.panels.length<2||v.panels.length>limit||!v.panels.every(p=>exact(p,["id","size"])&&allowed.includes(p.id)&&Number.isInteger(p.size)&&p.size>=1&&p.size<=4))return false;
+ if(v.panels.length<2||v.panels.length>limit||!v.panels.every(p=>(exact(p,["id","size"])||exact(p,["id","size","locked"])&&typeof p.locked==="boolean")&&allowed.includes(p.id)&&Number.isInteger(p.size)&&p.size>=1&&p.size<=4))return false;
  const ids=v.panels.map(p=>p.id),dynamic=ids.filter(componentId);
  if(new Set(ids).size!==ids.length||!ids.includes("chat"))return false;
  if(bound&&(!dynamic.length||dynamic.length>8)||extra!==null&&(dynamic.length!==extra.length||extra.some(id=>!dynamic.includes(id))))return false;
- const keys=bound?["panels","application"]:["panels"];
+ if(multi&&(dynamic.length!==v.bindings.length||v.bindings.some(b=>!dynamic.includes(b.id))))return false;
+ const keys=single?["panels","application"]:multi?["panels","bindings"]:["panels"];
  if(exact(v,keys))return true;
  let flat;
  if(exact(v,[...keys,"columns"])&&Array.isArray(v.columns)&&v.columns.length>=1&&v.columns.length<=limit&&v.columns.every(c=>Array.isArray(c)&&c.length>=1&&c.length<=limit))flat=v.columns.flat();
@@ -57,7 +59,8 @@ export function normalizeProposalLayout(layout,ids=null){
 }
 export function validDeskLayout(v){return validateLayout(v);}
 export function validApplicationLayout(v,ids){return Array.isArray(ids)&&ids.length>=1&&ids.length<=8&&ids.every(componentId)&&new Set(ids).size===ids.length&&validateLayout(v,ids);}
-const keepApplication=(next,layout)=>layout.application?{...next,application:layout.application}:next;
+export const responseBoundLayout=layout=>!!(layout?.application||layout?.bindings);
+const keepApplication=(next,layout)=>layout.application?{...next,application:layout.application}:layout.bindings?{...next,bindings:layout.bindings}:next;
 export function deskSnapshot(v){
  if(!exact(v,["revision","layout","previous_layout"])||!Number.isSafeInteger(v.revision)||v.revision<0||![v.layout,v.previous_layout].every(l=>l===null||validDeskLayout(l)))throw Error("Invalid project layout receipt.");
  return v;
@@ -97,6 +100,23 @@ function detach(node,id){
  const children=node.children.map(c=>detach(c,id)).filter(Boolean);
  return children.length===0?null:children.length===1?children[0]:{...node,children};
 }
+// Explicit native panel composition uses the same layout and lock contracts.
+// No source, identity or provider capability can be created by this operation.
+export function changeNativeDeskPanel(layout,id,operation){
+ if(!validDeskLayout(layout)||!DESK_IDS.includes(id)||id==="chat"||!["add","remove"].includes(operation))return null;
+ const existing=layout.panels.find(p=>p.id===id);
+ if(operation==="add"&&(existing||layout.panels.length>=10)||operation==="remove"&&(!existing||existing.locked||layout.panels.length<=2))return null;
+ const panels=operation==="add"?[...layout.panels,{id,size:2}]:layout.panels.filter(p=>p.id!==id);
+ let next={panels};
+ if(layout.columns)next.columns=operation==="add"?[...layout.columns,[id]]:layout.columns.map(c=>c.filter(v=>v!==id)).filter(c=>c.length);
+ if(layout.tree){
+  const root=layout.tree;
+  next.tree=operation==="remove"?detach(root,id):root.type==="split"&&root.axis==="horizontal"?{...root,children:[...root.children,panel(id)]}:split("horizontal",[root,panel(id)]);
+ }
+ next=keepApplication(next,layout);
+ return validDeskLayout(next)&&layoutRespectsLocks(layout,next)?next:null;
+}
+
 export function dockDesk(layout,from,to,position){
  if(!validDeskLayout(layout)||from===to||!layout.panels.some(p=>p.id===from)||!layout.panels.some(p=>p.id===to)||!["left","right","above","below","tab"].includes(position))return layout;
  const root=detach(deskTree(layout),from);
@@ -139,6 +159,14 @@ export function deskGrid(layout,tabChoices={}){
   cells[id]={gridColumn:(x1+1)+" / span "+(x2-x1),gridRow:(y1+2)+" / span "+(y2-y1)};
  }
  return {columns:tracks(xs),rows:"auto "+tracks(ys),cells,visible,tabGroups};
+}
+// A view-only projection: keep the authoritative layout and tab choices intact.
+export function focusDeskGrid(layout,tabChoices,focusId){
+ const grid=deskGrid(layout,tabChoices);
+ if(!focusId||!layout.panels.some(p=>p.id===focusId))return grid;
+ return {...grid,columns:"minmax(0,1fr)",rows:"auto minmax(0,1fr)",
+   cells:{...grid.cells,[focusId]:{gridColumn:"1 / span 1",gridRow:"2 / span 1"}},
+   visible:new Set([focusId]),tabGroups:[]};
 }
 export async function verifyRecordedLinks(list,sourceHashes){
  if(!sourceHashes||typeof sourceHashes!=="object"||!globalThis.crypto?.subtle)return [];
@@ -225,4 +253,172 @@ export function buildDatasetArguments(record,argument,dataset,values){
  const args={...record.arguments,[argument]:result};
  try{if(new TextEncoder().encode(JSON.stringify(args)).length>16000)return null;}catch{return null;}
  return args;
+}
+
+
+// A semantic row projection across existing typed columns. Labels identify
+// records within this response; sorting/filtering never changes the source index.
+export function datasetMatrix(datasets,values){
+ if(!Array.isArray(datasets)||datasets.length<2||datasets.length>4||!Array.isArray(values)||values.length!==datasets.length)return null;
+ const first=datasets[0]?.items;
+ if(!Array.isArray(first)||first.length<2||first.length>24)return null;
+ const labels=first.map(x=>x.label);
+ if(new Set(labels).size!==labels.length)return null;
+ const maps=datasets.map((ds,i)=>{
+  if(!Array.isArray(ds.items)||ds.items.length!==labels.length||!Array.isArray(values[i])||values[i].length!==labels.length)return null;
+  const map=new Map(ds.items.map((x,j)=>[x.label,j]));
+  return map.size===labels.length&&labels.every(x=>map.has(x))?map:null;
+ });
+ if(maps.some(x=>!x))return null;
+ return labels.map((label,i)=>({label,index:i,cells:maps.map((m,j)=>({index:m.get(label),value:values[j][m.get(label)]}))}));
+}
+export function aggregateDatasetComparison(left,right,leftValues,rightValues,operation){
+ const rows=datasetMatrix([left,right],[leftValues,rightValues]);
+ if(!rows||left.kind!=="numeric"||right.kind!=="numeric"||!["sum","difference","ratio","profit_margin"].includes(operation))return null;
+ const parse=v=>typeof v==="string"&&v.trim()!==""&&Number.isFinite(Number(v))&&Math.abs(Number(v))<=1e12?Number(v):null;
+ const pairs=rows.map(row=>row.cells.map(c=>parse(c.value)));
+ if(pairs.some(pair=>pair.includes(null)))return null;
+ const a=pairs.reduce((n,p)=>n+p[0],0),b=pairs.reduce((n,p)=>n+p[1],0);
+ const result=operation==="sum"?a+b:operation==="difference"?a-b:operation==="ratio"?(b===0?null:a/b):(a===0?null:100*(a-b)/a);
+ return {left:a,right:b,result:Number.isFinite(result)?result:null};
+}
+
+// Local edit history: bounded, deterministic and not persisted as authority.
+export function datasetHistoryChange(history,current,next){
+ if(JSON.stringify(current)===JSON.stringify(next))return history;
+ return {past:[...history.past,current.slice()].slice(-40),future:[]};
+}
+export function datasetHistoryMove(history,current,direction){
+ if(direction==="undo"&&history.past.length)return {values:history.past.at(-1).slice(),history:{past:history.past.slice(0,-1),future:[current.slice(),...history.future].slice(0,40)}};
+ if(direction==="redo"&&history.future.length)return {values:history.future[0].slice(),history:{past:[...history.past,current.slice()].slice(-40),future:history.future.slice(1)}};
+ return null;
+}
+
+
+// Portable layouts contain presentation only, never data or response bindings.
+export function exportDeskConfiguration(layout){
+ if(!validDeskLayout(layout)||responseBoundLayout(layout))return null;
+ return JSON.stringify({version:1,layout},null,2);
+}
+export function importDeskConfiguration(raw){
+ if(typeof raw!=="string"||raw.length>8192)return null;
+ try{
+  const parsed=JSON.parse(raw);
+  return exact(parsed,["version","layout"])&&parsed.version===1&&validDeskLayout(parsed.layout)&&!responseBoundLayout(parsed.layout)?parsed.layout:null;
+ }catch{return null;}
+}
+
+export function layoutBindings(layout){
+ if(!validDeskLayout(layout))return [];
+ return layout.bindings|| (layout.application?layout.panels.filter(p=>componentId(p.id)).map(p=>({id:p.id,...layout.application,component_id:p.id})):[]);
+}
+// A mixed-source composition retains the recorded source ID and state path.
+export function appendRecordedApplication(layout,source){
+ if(!validDeskLayout(layout)||!validDeskLayout(source)||!source.application)return null;
+ const bindings=layoutBindings(layout).map(b=>({...b})),panels=layout.panels.map(p=>({...p})),ids=new Set(panels.map(p=>p.id)),added=[];
+ for(const p of source.panels){
+  if(!componentId(p.id))continue;
+  const ref={...source.application,component_id:p.id};
+  if(bindings.some(b=>b.request_id.toLowerCase()===ref.request_id.toLowerCase()&&b.widget_index===ref.widget_index&&b.component_id===ref.component_id))continue;
+  let id=p.id,n=1;while(ids.has(id))id="c_view_"+n++;
+  ids.add(id);bindings.push({id,...ref});panels.push({id,size:p.size});added.push(panel(id));
+ }
+ if(!added.length||bindings.length>8||panels.length>10)return null;
+ const old=deskTree(layout);
+ const tree=old.type==="split"&&old.axis==="horizontal"?{...old,children:[...old.children,...added]}:split("horizontal",[old,...added]);
+ let next={panels,tree,bindings};
+ if(!validDeskLayout(next))next={panels,bindings};
+ return validDeskLayout(next)?next:null;
+}
+export function removeRecordedPanel(layout,id){
+ if(!validDeskLayout(layout)||!componentId(id)||!layout.panels.some(p=>p.id===id))return null;
+ const panels=layout.panels.filter(p=>p.id!==id),bindings=layoutBindings(layout).filter(b=>b.id!==id);
+ if(panels.length<2)return null;
+ const next={panels,tree:detach(deskTree(layout),id),...(bindings.length?{bindings}:{})};
+ return validDeskLayout(next)?next:null;
+}
+
+// Compare canonical structure, not JSON property insertion order. PostgreSQL
+// JSONB and Pydantic may order keys differently from the browser.
+export function sameDeskLayout(a,b){
+ if(a===null||b===null)return a===b;
+ if(!validDeskLayout(a)||!validDeskLayout(b))return false;
+ const canonical=v=>Array.isArray(v)?v.map(canonical):v&&typeof v==="object"?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonical(v[k])])):v;
+ return JSON.stringify(canonical(a))===JSON.stringify(canonical(b));
+}
+// A direct splitter acts on adjacent leaves in the same split group. Keep
+// the total weight constant and the original binding identities unchanged.
+export function deskSplitters(layout){
+ if(!validDeskLayout(layout))return [];
+ const result=[];
+ function visit(n,path){
+  if(n.type==="panel")return;
+  if(n.type==="split")for(let i=0;i<n.children.length-1;i++){
+   const a=n.children[i],b=n.children[i+1];
+   if(a.type==="panel"&&b.type==="panel")result.push({id:path+"."+i,axis:n.axis,first:a.id,second:b.id});
+  }
+  n.children.forEach((c,i)=>visit(c,path+"."+i));
+ }
+ visit(deskTree(layout),"0");return result;
+}
+export function resizeDeskPair(layout,splitter,delta){
+ if(!validDeskLayout(layout)||!Number.isInteger(delta)||Math.abs(delta)>3)return layout;
+ const pair=deskSplitters(layout).find(p=>p.id===splitter?.id&&p.first===splitter.first&&p.second===splitter.second&&p.axis===splitter.axis);
+ if(!pair)return layout;
+ const a=layout.panels.find(p=>p.id===pair.first),b=layout.panels.find(p=>p.id===pair.second);
+ const amount=Math.max(1-a.size,b.size-4,Math.min(4-a.size,b.size-1,delta));
+ if(!amount)return layout;
+ return {...layout,panels:layout.panels.map(p=>p.id===a.id?{...p,size:p.size+amount}:p.id===b.id?{...p,size:p.size-amount}:p)};
+}
+
+// Adopt a first read revision for an already edited draft only when no saved
+// data exists or the server values exactly equal the user's original baseline.
+// Never rebase a draft silently onto a different set of saved values.
+export function reconcileInitialDraftRevision(baseline,receipt){
+ if(!Array.isArray(baseline)||!receipt||!Number.isSafeInteger(receipt.revision)||receipt.revision<0)return null;
+ if(receipt.revision===0)return receipt.values===null?0:null;
+ return Array.isArray(receipt.values)&&receipt.values.length===baseline.length&&receipt.values.every((v,i)=>typeof v==="string"&&v===baseline[i])?receipt.revision:null;
+}
+
+
+// Three-way, field-level reconciliation. No last-writer-wins behavior:
+// identical edits converge; independent fields merge; differing concurrent
+// edits require an explicit user choice before another revision-checked save.
+export function mergeDatasetDraft(baseline,local,remote){
+ if(![baseline,local,remote].every(Array.isArray)||baseline.length!==local.length||local.length!==remote.length||!baseline.length||![...baseline,...local,...remote].every(v=>typeof v==="string"))return null;
+ const conflicts=[],values=local.map((value,i)=>{
+  if(value===remote[i]||remote[i]===baseline[i])return value;
+  if(value===baseline[i])return remote[i];
+  conflicts.push({index:i,baseline:baseline[i],local:value,remote:remote[i]});
+  return value;
+ });
+ return {values,conflicts};
+}
+
+
+// A lock protects a panel's explicit order, placement, size and original
+// component binding, not the physical pixel size of its responsive container.
+function lockedPanelSignature(layout,id){
+ if(!layout)return null;
+ const index=layout.panels.findIndex(p=>p.id===id);
+ if(index<0)return null;
+ const p=layout.panels[index];
+ function walk(node,route=[]){
+  if(node.type==="panel")return node.id===id?route:null;
+  for(let i=0;i<node.children.length;i++){
+   const found=walk(node.children[i],[...route,[node.type,node.axis??null,i]]);
+   if(found!==null)return found;
+  }
+  return null;
+ }
+ const placement=layout.tree?walk(layout.tree):layout.columns?layout.columns.flatMap((c,i)=>c.includes(id)?[[i,c.indexOf(id)]]:[])[0]:[index];
+ const b=layoutBindings(layout).find(x=>x.id===id);
+ return JSON.stringify([index,p.size,p.locked===true,placement,b?[b.id,b.request_id,b.widget_index,b.component_id]:null]);
+}
+export function layoutRespectsLocks(prior,next,exceptId=null){
+ return !prior||prior.panels.every(p=>!p.locked||p.id===exceptId||lockedPanelSignature(prior,p.id)===lockedPanelSignature(next,p.id));
+}
+export function toggleDeskPanelLock(layout,id){
+ if(!validDeskLayout(layout)||!layout.panels.some(p=>p.id===id))return layout;
+ return {...layout,panels:layout.panels.map(p=>p.id!==id?p:p.locked?{id:p.id,size:p.size}:{...p,locked:true})};
 }

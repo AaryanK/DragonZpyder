@@ -223,10 +223,11 @@ def test_saved_dataset_workflow_commits_exact_values_and_rejects_stale_and_other
     async def read(db,identity):
         row=rows[identity]
         return {"revision":row["revision"],"values":list(row["values"])}
-    async def write(db,owner,conversation_id,request_id,path,digest,payload,*,require_existing_kind=False):
+    async def write(db,owner,conversation_id,request_id,path,digest,payload,*,require_existing_kind=False,expected_labels=None):
         identity=(owner,conversation_id,request_id,path,digest)
         row=rows[identity]
         assert require_existing_kind
+        assert expected_labels is None, "This legacy literal-value fixture has no labelled projection"
         if row["revision"]!=payload.expected_revision or row["kind"]!=payload.value_kind:
             raise HTTPException(409,"Conflict")
         row.update(revision=row["revision"]+1,values=list(payload.values))
@@ -287,3 +288,85 @@ def test_bound_scalar_dataset_values_and_recurring_revision_policy():
     invalid=steps[:-1]+[{**steps[-1],"bindings":{"expected_revision":ref("read","result","revision"),"values":ref("origin","values")}}]
     with pytest.raises(ChainRejected):
         validate(plan(invalid,ref("write")))
+
+def test_reviewed_workspace_layout_chain_requires_literal_layout_and_local_revision():
+    from uuid import uuid4
+    from agent_platform.native_workflows import WorkflowPlan,trigger_scope,validate_plan,WorkflowPlanRejected
+    layout={"panels":[{"id":"chat","size":1},{"id":"files","size":3}]}
+    steps=[{"id":"read","tool":"workspace_layout_get","arguments":{}},
+           {"id":"write","tool":"workspace_layout_update","arguments":{"layout":layout},
+            "bindings":{"expected_revision":ref("read","result","revision")}}]
+    chain=plan(steps,ref("write","result","revision"))
+    validate(chain)
+    workflow=WorkflowPlan.model_validate({"objective":"Switch layout","request_id":str(uuid4()),"conversation_id":str(uuid4()),
+        "phases":[{"id":"switch","objective":"Switch","required_tool_steps":["write"],"tool_chain":chain.model_dump(mode="json")}]})
+    validate_plan(workflow)
+    assert trigger_scope(workflow)
+    invalid=workflow.model_copy(deep=True)
+    step=invalid.phases[0].tool_chain.steps[-1]
+    step.bindings.clear();step.arguments["expected_revision"]=0
+    with pytest.raises(WorkflowPlanRejected,match="trigger_workspace_revision_binding_required"):
+        trigger_scope(invalid)
+    with pytest.raises(ChainRejected):
+        validate(plan([steps[0],{**steps[1],"arguments":{},"bindings":{"expected_revision":ref("read","result","revision"),"layout":ref("read","result","layout")}}],ref("write")))
+
+def test_cross_provider_chain_requires_complete_exact_read_receipts():
+    from agent_platform.mcp_broker import schema_digest,tool_alias,_json_bytes
+    from agent_platform.mcp_managed_catalog import MCP_READ_WORKFLOW_CONTRACTS
+    from agent_platform.capability_hub import with_workflow_contract
+    from agent_platform.workflow_chains import ChainFailure,verify_mcp_chain_result
+    from langchain_core.tools import tool
+    import hashlib
+    a,b="c"+"a"*30,"c"+"b"*30
+    schema={"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}
+    digest=schema_digest(schema)
+    calls=[]
+    truncate=False
+
+    @tool("describe_tool")
+    def describe(provider_id:str,tool_name:str)->dict:
+        """Synthetic exact account schema."""
+        assert provider_id in (a,b) and tool_name=="lookup"
+        return {"provider_id":provider_id,"tool_name":tool_name,"input_schema":schema,
+                "schema_sha256":digest,"permission":"reviewed_read_only"}
+
+    @tool("invoke_tool")
+    def invoke(provider_id:str,tool_name:str,arguments:dict,schema_sha256:str)->dict:
+        """Synthetic read receipt using the actual broker hashing contract."""
+        calls.append((provider_id,arguments))
+        payload={"query":"controlled next query" if provider_id==a else arguments["query"]}
+        return {"receipt":{"status":"completed","provider_id":provider_id,"capability_id":tool_name,
+                    "alias":tool_alias(provider_id,tool_name),"schema_sha256":schema_sha256,
+                    "arguments_sha256":hashlib.sha256(_json_bytes(arguments)).hexdigest(),
+                    "result_sha256":hashlib.sha256(_json_bytes(payload)).hexdigest()},
+                "result":payload,"result_truncated":truncate and provider_id==a,
+                "objective_verified":False}
+
+    tools=[with_workflow_contract(t,MCP_READ_WORKFLOW_CONTRACTS[t.name]) for t in (describe,invoke)]
+    steps=[
+        {"id":"schema_a","tool":"describe_tool","arguments":{"provider_id":a,"tool_name":"lookup"}},
+        {"id":"read_a","tool":"invoke_tool","arguments":{"provider_id":a,"tool_name":"lookup","arguments":{"query":"start"}},
+         "bindings":{"schema_sha256":ref("schema_a","result","schema_sha256")}},
+        {"id":"schema_b","tool":"describe_tool","arguments":{"provider_id":b,"tool_name":"lookup"}},
+        {"id":"read_b","tool":"invoke_tool","arguments":{"provider_id":b,"tool_name":"lookup"},
+         "bindings":{"schema_sha256":ref("schema_b","result","schema_sha256"),"arguments":ref("read_a","result","result")}},
+    ]
+    chain=plan(steps,ref("read_b","result","result","query"))
+    async def authorize():pass
+    async def run():return await execute_chain(chain,tools=tools,dependencies={},origin={},authorize=authorize,allow_computer=False)
+    assert asyncio.run(run())["answer"]=="controlled next query"
+    assert calls==[(a,{"query":"start"}),(b,{"query":"controlled next query"})]
+    args={"provider_id":a,"tool_name":"lookup","arguments":{"query":"start"},"schema_sha256":digest}
+    result=invoke.invoke(args)
+    verify_mcp_chain_result("invoke_tool",args,result)
+    for bad in ({**result,"result":{"query":"altered"}},
+                {**result,"receipt":{**result["receipt"],"provider_id":b}},
+                {**result,"receipt":{**result["receipt"],"arguments_sha256":"f"*64}},
+                {**result,"result_truncated":True}):
+        with pytest.raises(ChainFailure,match="chain_mcp_read_evidence_invalid"):
+            verify_mcp_chain_result("invoke_tool",args,bad)
+    calls.clear();truncate=True
+    with pytest.raises(ChainFailure,match="chain_mcp_read_evidence_invalid") as failure:
+        asyncio.run(run())
+    assert failure.value.step_id=="read_a"
+    assert calls==[(a,{"query":"start"})]

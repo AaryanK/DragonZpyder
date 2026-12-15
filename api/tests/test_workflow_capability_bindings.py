@@ -378,3 +378,74 @@ def test_workspace_archive_rejects_traversal_and_symlinks():
             z.writestr(entry,b"unsafe")
         with pytest.raises(ValueError):
             validate_archive(buf.getvalue())
+
+
+def test_shared_application_workflow_requires_same_target_revision():
+    from uuid import uuid4
+    from agent_platform.workflow_chains import validate_chain
+    from agent_platform.native_workflows import WorkflowPlan, validate_plan, trigger_scope
+    aid=str(uuid4())
+    data={"columns":[{"label":"Value","kind":"text"}],"rows":[["a"]]}
+    chain=ToolChain.model_validate({"steps":[
+        {"id":"read","tool":"shared_application_get","arguments":{"app_id":aid}},
+        {"id":"write","tool":"shared_application_update","arguments":{"app_id":aid,"data":data},
+         "bindings":{"expected_revision":{"source":"read","path":["result","revision"]}}}],
+        "result":{"source":"write","path":["result"]}})
+    validate_chain(chain,dependencies=[],allow_computer=False)
+    plan=WorkflowPlan.model_validate({"objective":"Update shared table","request_id":str(uuid4()),
+        "conversation_id":str(uuid4()),"phases":[{"id":"update","objective":"Update exact table",
+        "tool_chain":chain.model_dump(mode="json"),"required_tool_steps":["write"]}]})
+    assert trigger_scope(plan)
+    validate_plan(plan)
+    chain.steps[1].arguments["app_id"]=str(uuid4())
+    with pytest.raises(ChainRejected,match="chain_shared_application_invalid"):
+        validate_chain(chain,dependencies=[],allow_computer=False)
+
+
+def test_external_structured_result_can_be_projected_without_inference():
+    from agent_platform.workflow_chains import pure_tools
+    from langchain_core.tools import ToolException
+    tool=next(t for t in pure_tools() if t.name=="workflow_table")
+    columns=[{"field":"title","label":"Item","kind":"text"},{"field":"amount","label":"Amount","kind":"number"}]
+    assert tool.invoke({"columns":columns,"records":[{"title":"record","amount":21}]})=={"data":{"columns":[{"label":"Item","kind":"text"},{"label":"Amount","kind":"number"}],"rows":[["record","21"]]}}
+    with pytest.raises(ToolException):
+        tool.invoke({"columns":columns,"records":[{"title":"missing amount"}]})
+
+
+def test_provider_dataset_projection_requires_exact_labels_and_types():
+    from agent_platform.workflow_chains import pure_tools
+    from langchain_core.tools import ToolException
+    tool=next(t for t in pure_tools() if t.name=="workflow_dataset")
+    args={"labels":["January","February"],"label_field":"month","value_field":"total","records":[{"month":"February","total":42},{"month":"January","total":"10.5"}]}
+    assert tool.invoke(args)=={"values":["10.5","42"]}
+    for records in ([{"month":"January","total":1}], [{"month":"January","total":1},{"month":"January","total":2}],
+                    [{"month":"January","total":"nan"},{"month":"February","total":2}],
+                    [{"month":"January","total":True},{"month":"February","total":2}],
+                    [{"month":"January","total":1},{"month":"March","total":2}]):
+        with pytest.raises(ToolException):
+            tool.invoke({**args,"records":records})
+    assert tool.invoke({**args,"value_kind":"toggle","records":[{"month":"January","total":True},{"month":"February","total":False}]})=={"values":["1","0"]}
+
+
+def test_projected_values_workflow_must_bind_literal_matching_target_labels():
+    from agent_platform.workflow_chains import validate_chain
+    from uuid import uuid4
+    target={"request_id":str(uuid4()),"path":"0.0","digest":"a"*64}
+    labels=["January","February"]
+    chain=ToolChain.model_validate({"steps":[
+        {"id":"source","tool":"workflow_value","arguments":{"value":[{"month":"February","total":42},{"month":"January","total":10}]}},
+        {"id":"project","tool":"workflow_dataset","arguments":{"labels":labels,"label_field":"month","value_field":"total"},
+         "bindings":{"records":{"source":"source","path":["result","value"]}}},
+        {"id":"read","tool":"workspace_values_get","arguments":target},
+        {"id":"write","tool":"workspace_values_update","arguments":{**target,"expected_labels":labels},
+         "bindings":{"expected_revision":{"source":"read","path":["result","revision"]},"values":{"source":"project","path":["result","values"]}}}],
+         "result":{"source":"write","path":["result"]}})
+    validate_chain(chain,dependencies=[],allow_computer=False)
+    for wrong in (["February","January"],["January"],None):
+        altered=chain.model_copy(deep=True)
+        if wrong is None:
+            altered.steps[3].arguments.pop("expected_labels")
+        else:
+            altered.steps[3].arguments["expected_labels"]=wrong
+        with pytest.raises(ChainRejected,match="chain_workspace_values_invalid"):
+            validate_chain(altered,dependencies=[],allow_computer=False)

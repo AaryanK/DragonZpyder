@@ -1,5 +1,6 @@
 import React from "react";
 import {workspaceState,requestJson} from "./runtime.jsx";
+import {datasetHistoryChange,datasetHistoryMove,reconcileInitialDraftRevision,mergeDatasetDraft} from "./workspace-layout.js";
 
 // Bounded shared working data; persistence is an explicit owner-scoped numeric
 // save. Neither a file mutation nor a model/tool dispatch.
@@ -25,7 +26,7 @@ function entryFor(data,origin,path){
    if(!old)return null;
    store.delete(old[0]);
   }
-  const e={state:{values:data.items.map(i=>String(i.value)),revision:null,dirty:false,status:"Checking saved values…"},listeners:new Set(),busy:false,loaded:false};
+  const e={conversationId:origin.conversationId,state:{values:data.items.map(i=>String(i.value)),revision:null,dirty:false,status:"Checking saved values…"},listeners:new Set(),busy:false,loaded:false,history:{past:[],future:[]},baseline:data.items.map(i=>String(i.value))};
   e.subscribe=fn=>{e.listeners.add(fn);return()=>e.listeners.delete(fn);};
   e.snapshot=()=>e.state;
   e.update=patch=>{e.state={...e.state,...patch};for(const notify of e.listeners)notify();};
@@ -33,20 +34,66 @@ function entryFor(data,origin,path){
  }
  return store.get(key);
 }
+export function hasUnsavedWorkspaceValues(session,cid){
+ const store=session&&sessions.get(session);
+ return !!store&&[...store.values()].some(e=>e.conversationId===cid&&(e.state.dirty||e.busy&&!e.background));
+}
 const idle=()=>()=>{};
 async function endpoint(data,origin,path){
  const bytes=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify(data)));
  const hash=Array.from(new Uint8Array(bytes),x=>x.toString(16).padStart(2,"0")).join("");
  return "/dz/v2/personal/conversations/"+origin.conversationId+"/widgets/"+origin.requestId+"/"+path+"/"+hash;
 }
-function validReceipt(r,n,data){
- return r&&Number.isSafeInteger(r.revision)&&r.revision>=0&&(r.revision===0?r.values===null:Array.isArray(r.values)&&r.values.length===n&&r.values.every(v=>validValue(data,v)));
+function validReceipt(r,n,data,validateValues){
+ return r&&Number.isSafeInteger(r.revision)&&r.revision>=0&&(r.revision===0?r.values===null:Array.isArray(r.values)&&r.values.length===n&&r.values.every(v=>validValue(data,v))&&(!validateValues||validateValues(r.values)));
 }
-export function useSharedWorksheet(data,origin,path){
+
+export async function saveWorkspaceBatch(states){
+ const pending=states.filter(x=>x.needsSave);
+ if(!pending.length||pending.some(x=>!x.canSave))return;
+ if(pending.length===1){await pending[0].save();return;}
+ const targets=pending.map(x=>x.batchTarget?.());
+ if(targets.length>4||targets.some(x=>!x)||new Set(targets.map(x=>x.entry)).size!==targets.length)return;
+ const origin=targets[0].origin;
+ if(targets.some(x=>!current(x.origin)||x.origin.session!==origin.session||x.origin.conversationId!==origin.conversationId||x.entry.busy))return;
+ // Lock all entries synchronously before hashing or dispatching.
+ for(const {entry} of targets){entry.busy=true;entry.background=false;entry.update({status:"Saving together…"});}
+ try{
+  const datasets=await Promise.all(targets.map(async ({entry,data,origin,path})=>{
+   const url=await endpoint(data,origin,path);
+   return {request_id:origin.requestId,path,digest:url.split("/").at(-1),expected_revision:entry.state.revision,values:entry.state.values.slice(),value_kind:kindOf(data),schema_json:JSON.stringify(data)};
+  }));
+  if(!targets.every(x=>current(x.origin)))return;
+  const response=await requestJson("/dz/v2/personal/conversations/"+origin.conversationId+"/workspace-values/batch",{method:"PATCH",body:{datasets}});
+  const receipts=response?.datasets;
+  if(!Array.isArray(receipts)||receipts.length!==targets.length||receipts.some((r,i)=>r.request_id!==datasets[i].request_id||r.path!==datasets[i].path||r.digest!==datasets[i].digest||!validReceipt(r,targets[i].data.items.length,targets[i].data)||r.revision<1||JSON.stringify(r.values)!==JSON.stringify(datasets[i].values)))throw Error("Batch save not confirmed");
+  for(let i=0;i<targets.length;i++){
+   const {entry}=targets[i],r=receipts[i];
+   entry.baseline=r.values.slice();entry.loaded=true;
+   entry.update({revision:r.revision,dirty:false,status:"Saved to this conversation"});
+  }
+ }catch(e){
+  // A conflict rolls back the whole transaction; a transport failure may be
+  // ambiguous. Keep drafts and require a readback before any retry.
+  for(const {entry} of targets)entry.update({revision:null,status:e.status===409?"Batch conflict: nothing committed by this batch; reload to review.":"Batch outcome unconfirmed; reload saved values before retrying."});
+ }finally{
+  for(const {entry} of targets){entry.busy=false;if(entry.state.status==="Saving together…")entry.update({status:"Save stopped before dispatch"});else entry.update({});}
+ }
+}
+
+export function useSharedWorksheet(data,origin,path,{validateValues}={}){
  const entry=entryFor(data,origin,path);
  const [local,setLocal]=React.useState(()=>({values:data.items.map(i=>String(i.value)),revision:null,dirty:false,status:"Local preview"}));
  const localSnapshot=()=>local;
  const state=React.useSyncExternalStore(entry?.subscribe||idle,entry?.snapshot||localSnapshot,entry?.snapshot||localSnapshot);
+ // One transient animation clock per shared object, even with multiple mounted views.
+ // Clock ownership is never part of a persisted dataset or an external action.
+ const clockId=React.useId();
+ const setClock=next=>{if(entry){if(current(origin)&&entryFor(data,origin,path)===entry)entry.update({clockOwner:next(entry.state.clockOwner)});}else if(!origin)setLocal(old=>({...old,clockOwner:next(old.clockOwner)}));};
+ const toggleClock=()=>setClock(owner=>owner?null:clockId);
+ const stopClock=()=>setClock(()=>null);
+ React.useEffect(()=>()=>{if(entry?.state.clockOwner===clockId)entry.update({clockOwner:null});},[entry,clockId]);
+ const clockActive=Boolean(state.clockOwner),clockOwned=state.clockOwner===clockId;
  async function load(force=false,background=false){
   if(!entry||!current(origin)||entry.busy||entry.loaded&&!force||background&&(entry.state.dirty||Date.now()-(entry.lastRefresh||0)<10000))return;
   entry.busy=true;entry.background=background;entry.lastRefresh=Date.now();
@@ -56,13 +103,15 @@ export function useSharedWorksheet(data,origin,path){
    if(!current(origin))return;
    const r=await requestJson(url);
    if(!current(origin))return;
-   if(!validReceipt(r,data.items.length,data))throw Error("Invalid workspace receipt");
+   if(!validReceipt(r,data.items.length,data,validateValues))throw Error("Invalid workspace receipt");
    entry.loaded=true;
    if(background&&entry.state.dirty)return;
    if(background&&entry.state.revision!==null&&r.revision<entry.state.revision)return;
    if(background&&r.revision===entry.state.revision&&JSON.stringify(r.values)===JSON.stringify(entry.state.revision?entry.state.values:null))return;
-   if(entry.state.dirty&&!force){entry.update({revision:r.revision===0?0:null,status:r.revision===0?"Unsaved changes":"Saved values already exist; reload to review before saving your draft"});return;}
-   entry.update({revision:r.revision,values:r.values||data.items.map(i=>String(i.value)),dirty:false,status:r.revision?"Saved values restored":"Not saved"});
+   if(entry.state.dirty&&!force){const revision=reconcileInitialDraftRevision(entry.baseline,r);entry.update({revision,status:revision!==null?"Unsaved changes":"Saved values differ from your draft baseline; reload to review before saving"});return;}
+   const restored=r.values||data.items.map(i=>String(i.value));
+   entry.baseline=restored.slice();entry.history={past:[],future:[]};
+   entry.update({revision:r.revision,values:restored,dirty:false,mergeReview:null,status:r.revision?"Saved values restored":"Not saved"});
   }catch{if(current(origin)&&!background){entry.loaded=true;entry.update({status:"Saved values unavailable; local edits only"});}}
   finally{entry.busy=false;entry.background=false;entry.update({});}
  }
@@ -76,24 +125,64 @@ export function useSharedWorksheet(data,origin,path){
   return()=>{window.removeEventListener("focus",refresh);document.removeEventListener("visibilitychange",refresh);window.clearInterval(timer);};
  },[entry,origin?.selectionVersion]);
  const setValues=next=>{
-  if(!entry){if(!origin)setLocal(old=>({...old,values:typeof next==="function"?next(old.values):next}));return;}
+  if(!entry){if(!origin)setLocal(old=>{const values=typeof next==="function"?next(old.values):next;return !validateValues||validateValues(values)?{...old,values}:old;});return;}
   if(!current(origin)||entryFor(data,origin,path)!==entry||entry.busy&&!entry.background&&entry.state.revision!==null)return;
   const result=typeof next==="function"?next(entry.state.values):next;
-  if(!Array.isArray(result)||result.length!==data.items.length||result.some(v=>typeof v!=="string"||v.length>(kindOf(data)==="text"?500:32)))return;
-  entry.update({values:result.slice(),dirty:true,status:"Unsaved changes"});
+  if(!Array.isArray(result)||result.length!==data.items.length||result.some(v=>typeof v!=="string"||v.length>(kindOf(data)==="text"?500:32))||validateValues&&!validateValues(result))return;
+  if(JSON.stringify(result)===JSON.stringify(entry.state.values))return;
+  entry.history=datasetHistoryChange(entry.history,entry.state.values,result);
+  const dirty=JSON.stringify(result)!==JSON.stringify(entry.baseline);
+  entry.update({values:result.slice(),dirty,mergeReview:null,status:dirty?"Unsaved changes":entry.state.revision?"Saved values restored":"Not saved"});
  };
  async function save(){
-  if(!entry||!current(origin)||entry.busy||entry.state.revision===null||!entry.state.dirty||!entry.state.values.every(v=>validValue(data,v)))return;
+  if(!entry||!current(origin)||entry.busy||entry.state.revision===null||(!entry.state.dirty&&entry.state.revision!==0)||!entry.state.values.every(v=>validValue(data,v))||validateValues&&!validateValues(entry.state.values)||entry.state.clockOwner)return;
   entry.busy=true;entry.update({status:"Saving…"});
   try{
    const url=await endpoint(data,origin,path);
    if(!current(origin))return;
-   const r=await requestJson(url,{method:"PATCH",body:{expected_revision:entry.state.revision,values:entry.state.values,...(kindOf(data)!=="numeric"?{value_kind:kindOf(data)}:{})}});
+   const r=await requestJson(url,{method:"PATCH",body:{expected_revision:entry.state.revision,values:entry.state.values,...(data.type==="workspace_sheet"?{schema_json:JSON.stringify(data)}:{}),...(kindOf(data)!=="numeric"?{value_kind:kindOf(data)}:{})}});
    if(!current(origin))return;
-   if(!validReceipt(r,data.items.length,data)||JSON.stringify(r.values)!==JSON.stringify(entry.state.values))throw Error("Save not confirmed");
+   if(!validReceipt(r,data.items.length,data,validateValues)||JSON.stringify(r.values)!==JSON.stringify(entry.state.values))throw Error("Save not confirmed");
+   entry.baseline=r.values.slice();
    entry.update({revision:r.revision,dirty:false,status:"Saved to this conversation"});
-  }catch(e){if(current(origin))entry.update({status:e.status===409?"Conflict: saved values changed on another device. Reload saved values or keep your unsaved draft.":"Save not confirmed; draft retained",revision:e.status===409?null:entry.state.revision});}
+  }catch(e){if(current(origin))entry.update({status:e.status===409?"Conflict: saved values changed on another device. Review and merge your draft or reload.":"Save not confirmed; review saved values before retrying.",revision:null,mergeReview:null});}
   finally{entry.busy=false;entry.update({});}
  }
- return {values:state.values,setValues,status:state.status,canSave:!!entry&&state.revision!==null&&state.dirty&&state.values.every(v=>validValue(data,v))&&!entry.busy,save,canReload:!!entry&&!entry.busy,reload:()=>{if(!entry?.state.dirty||window.confirm("Discard unsaved values and reload the saved worksheet?"))void load(true);}};
+ function applyMerge(review,choice){
+  if(!entry||!current(origin)||entry.state.clockOwner||!review||entry.state.revision!==null)return;
+  const values=review.values.slice();
+  if(choice==="remote")for(const field of review.conflicts)values[field.index]=field.remote;
+  if(!values.every(v=>validValue(data,v))||validateValues&&!validateValues(values))return;
+  entry.baseline=review.remote.slice();entry.history={past:[],future:[]};
+  const dirty=JSON.stringify(values)!==JSON.stringify(review.remote);
+  entry.update({values,revision:review.revision,dirty,mergeReview:null,status:dirty?"Merged draft; review and save explicitly":"Saved values restored"});
+ }
+ async function reconcile(){
+  if(!entry||!current(origin)||entry.busy||!entry.state.dirty||entry.state.revision!==null||entry.state.clockOwner)return;
+  entry.busy=true;entry.update({status:"Reading latest saved values…",mergeReview:null});
+  const local=entry.state.values.slice(),baseline=entry.baseline.slice();
+  try{
+   const url=await endpoint(data,origin,path);
+   if(!current(origin))return;
+   const receipt=await requestJson(url);
+   if(!current(origin))return;
+   if(!validReceipt(receipt,data.items.length,data,validateValues))throw Error("Invalid workspace receipt");
+   const remote=receipt.values||data.items.map(i=>String(i.value));
+   const merged=mergeDatasetDraft(baseline,local,remote);
+   if(!merged)throw Error("Draft cannot be reconciled");
+   if(JSON.stringify(local)!==JSON.stringify(entry.state.values)){entry.update({status:"Draft changed during readback; review again."});return;}
+   const review={...merged,remote:remote.slice(),revision:receipt.revision};
+   if(merged.conflicts.length)entry.update({mergeReview:review,status:"Conflicting fields require your choice. No values have been saved."});
+   else applyMerge(review,"local");
+  }catch(e){if(current(origin))entry.update({status:"Saved values unavailable; draft retained."});}
+  finally{entry.busy=false;entry.update({});}
+ }
+ function historyMove(direction){
+  if(!entry||!current(origin)||entry.busy||entry.state.revision===null)return;
+  const next=datasetHistoryMove(entry.history,entry.state.values,direction);if(!next)return;
+  entry.history=next.history;
+  const dirty=JSON.stringify(next.values)!==JSON.stringify(entry.baseline);
+  entry.update({values:next.values,dirty,status:dirty?"Unsaved changes":entry.state.revision?"Saved values restored":"Not saved"});
+ }
+ return {values:state.values,setValues,status:state.status,clockActive,clockOwned,toggleClock,stopClock,canReconcile:!!entry&&state.dirty&&state.revision===null&&!entry.busy&&!clockActive,reconcile,mergeReview:state.mergeReview,resolveMerge:choice=>{if(!entry?.busy&&["local","remote"].includes(choice))applyMerge(state.mergeReview,choice);},needsSave:!!entry&&(state.dirty||state.revision===0),batchTarget:()=>entry&&current(origin)&&!entry.busy&&entry.state.revision!==null&&(entry.state.dirty||entry.state.revision===0)&&entry.state.values.every(v=>validValue(data,v))&&(!validateValues||validateValues(entry.state.values))&&!entry.state.clockOwner&&data.type==="workspace_sheet"?{entry,data,origin,path}:null,canUndo:!!entry&&!entry.busy&&state.revision!==null&&entry.history.past.length>0,canRedo:!!entry&&!entry.busy&&state.revision!==null&&entry.history.future.length>0,undo:()=>historyMove("undo"),redo:()=>historyMove("redo"),canSave:!!entry&&state.revision!==null&&(state.dirty||state.revision===0)&&state.values.every(v=>validValue(data,v))&&(!validateValues||validateValues(state.values))&&!entry.busy&&!clockActive,save,canReload:!!entry&&!entry.busy,reload:()=>{if(!entry?.state.dirty||window.confirm("Discard unsaved values and reload the saved worksheet?"))void load(true);}};
 }

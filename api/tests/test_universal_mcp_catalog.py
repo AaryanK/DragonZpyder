@@ -303,3 +303,59 @@ def test_public_root_endpoint_does_not_relax_credential_bearing_root():
                      {"Authorization": "Bearer synthetic"}, frozenset({"search-flight"}))
     with pytest.raises(ValueError, match="approved"):
         _connection(grant)
+
+@pytest.mark.parametrize("drift_at",["broker","sdk"])
+def test_ci_engineering_read_refreshes_only_proven_pre_dispatch_schema_drift(drift_at):
+    from mcp_egress_authenticated_ci import reviewed_engineering_read
+    from agent_platform.mcp_broker import _json_bytes, schema_digest
+    from agent_platform.mcp_host import McpHostUnavailable
+    import hashlib
+    class Catalog:
+        descriptions=0
+        attempts=0
+        dispatched=0
+        async def describe(self,provider,tool):
+            assert (provider,tool)==("microsoftlearn","microsoft_docs_search")
+            self.descriptions+=1
+            schema={"type":"object","properties":{"query":{"type":"string"}},"description":str(self.descriptions)}
+            self.digest=schema_digest(schema)
+            return {"provider_id":provider,"tool_name":tool,"permission":"reviewed_read_only",
+                    "input_schema":schema,"schema_sha256":self.digest}
+        async def invoke(self,provider,tool,arguments,digest):
+            assert digest==self.digest
+            self.attempts+=1
+            if self.attempts==1:
+                if drift_at=="broker":
+                    raise ValueError("MCP tool schema changed; describe again before invocation")
+                raise McpHostUnavailable("MCP schema changed before invocation")
+            self.dispatched+=1
+            data={"url":"https://learn.microsoft.com/example","title":"Azure Functions"}
+            return {"receipt":{"status":"completed","provider_id":provider,"capability_id":tool,
+                        "schema_sha256":digest,"arguments_sha256":hashlib.sha256(_json_bytes(arguments)).hexdigest(),
+                        "result_sha256":hashlib.sha256(_json_bytes(data)).hexdigest()},
+                    "result":data,"result_truncated":False}
+    catalog=Catalog()
+    schema,result=asyncio.run(reviewed_engineering_read(catalog))
+    assert catalog.descriptions==catalog.attempts==2
+    assert catalog.dispatched==1
+    assert result["receipt"]["schema_sha256"]==schema["schema_sha256"]
+
+
+@pytest.mark.parametrize("failure",[ValueError("MCP arguments do not satisfy the advertised schema"),
+                                    ValueError("untrusted provider content"),
+                                    TimeoutError("unknown dispatched outcome")])
+def test_ci_engineering_read_never_retries_unclassified_or_dispatched_failure(failure,capsys):
+    from mcp_egress_authenticated_ci import reviewed_engineering_read
+    class Catalog:
+        attempts=0
+        async def describe(self,provider,tool):
+            return {"provider_id":provider,"tool_name":tool,"permission":"reviewed_read_only",
+                    "input_schema":{"properties":{"query":{}}},"schema_sha256":"a"*64}
+        async def invoke(self,*args):
+            self.attempts+=1
+            raise failure
+    catalog=Catalog()
+    with pytest.raises(type(failure)):
+        asyncio.run(reviewed_engineering_read(catalog))
+    assert catalog.attempts==1
+    assert "untrusted provider content" not in capsys.readouterr().out

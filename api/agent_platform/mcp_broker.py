@@ -417,14 +417,27 @@ class McpRunCatalog:
         if not isinstance(schema_sha256, str) or not re.fullmatch(
                 r"[a-f0-9]{64}", schema_sha256):
             raise ValueError("Exact schema hash from describe_tool is required")
-        grant, tool = await self._resolve(provider_id, tool_name)
-        outcome = await invoke_granted_mcp_tool(
-            tools=[tool], provider_id=provider_id, capability_id=tool_name,
-            approved_ids=grant.capability_ids,
-            unattended_read_ids=grant.capability_ids,
-            arguments=arguments, expected_schema_sha256=schema_sha256,
-            timeout_seconds=30,
-        )
+        grant = self._one(provider_id, tool_name)
+        from .mcp_host import MODERN, modern_invoke
+        if grant.sdk_mode == MODERN and not grant.isolated:
+            # _one has already enforced the read-only allowlist and constructed
+            # a singleton grant. Discover the exact current schema and dispatch
+            # in the same SDK session, using the caller's original digest.
+            # Avoid a redundant independent tools/list session between the
+            # describe receipt and invocation. Real schema drift still fails
+            # before dispatch; never silently adopt a new schema or retry.
+            outcome = await modern_invoke(grant, name=tool_name,
+                arguments=arguments, expected_schema_sha256=schema_sha256)
+        else:
+            # Isolated and legacy paths retain their existing boundary.
+            grant, tool = await self._resolve(provider_id, tool_name)
+            outcome = await invoke_granted_mcp_tool(
+                tools=[tool], provider_id=provider_id, capability_id=tool_name,
+                approved_ids=grant.capability_ids,
+                unattended_read_ids=grant.capability_ids,
+                arguments=arguments, expected_schema_sha256=schema_sha256,
+                timeout_seconds=30,
+            )
         from dataclasses import asdict
         data = _json_bytes(outcome.result)
         truncated = len(data) > 32000

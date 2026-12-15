@@ -50,6 +50,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private String attachmentName="";
     private java.io.File cameraCapture;
     private String conversation="", lastAnswer="", pendingPrompt="";
+    private long memorySuggestionEpoch=0;
+    private String executionStrategy="default",strategyConversation="";
     // Non-sensitive Activity recreation state; never persist auth tokens or replay a request.
     private String restoredConversation="", restoredDraft="";
     private boolean restorePending=false;
@@ -131,9 +133,11 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private boolean strong(String p){if(p.length()<12){setStatus("Use at least 12 characters for your password.");return false;}return true;}
     private boolean six(String code){if(!code.matches("[0-9]{6}")){setStatus("Enter the six-digit code.");return false;}return true;}
     private void clearAccountView(){
+        memorySuggestionEpoch++;
+        if(chatUi!=null)chatUi.clearMemorySuggestion();
         closeVoice();
         activeRequestId="";if(agentRequests!=null)agentRequests.reset();
-        conversation="";pendingPrompt="";attachment=null;pendingFileDownload=null;attachmentName="";transcript.clear();
+        conversation="";executionStrategy="default";strategyConversation="";pendingPrompt="";attachment=null;pendingFileDownload=null;attachmentName="";transcript.clear();
         meshMode=false;model="";modelAcceptsImages=false;restoredMesh=false;restoredModel="";restoredModelAcceptsImages=false;lastAnswer="";meshMessages=new JSONArray();history=new JSONArray();
         profileInitial="?";profileName="";profileLoadedFor="";profilePhoto=null;authEmail="";challengeId="";restoredDraft="";restoredConversation="";selectedMcpConnections.clear();
         restorePending=false;interruptedRequest=false;transcriptionModel="";queuedOAuthIntent=null;googleSignInPending=false;googleAttempt++;
@@ -429,7 +433,215 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(api.isFirstParty())sessions.addView(text("This device has a verified Personal session. Full session inventory is not yet exposed.",13,MUTED));JSONArray list=p.optJSONArray("native_sessions");if(list!=null)for(int i=0;i<list.length();i++){JSONObject item=list.optJSONObject(i);if(item==null)continue;sessions.addView(text(item.optString("device","Session")+(item.optBoolean("current")?" · This device":""),14,TEXT));sessions.addView(text(item.optString("scope",""),12,MUTED));gap(sessions,12);}
         gap(accountPage,14);LinearLayout spaces=accountCard();sectionLabel(spaces,"04 / SCOPE");spaces.addView(heading("Your workspaces",21));gap(spaces,8);
         JSONArray work=p.optJSONArray("native_workspaces");if(p.optBoolean("workspaces_unavailable"))spaces.addView(text("Workspace information is unavailable.",13,MUTED));else if(work==null||work.length()==0)spaces.addView(text("No business workspaces attached to this account.",13,MUTED));else for(int i=0;i<work.length();i++){JSONObject w=work.optJSONObject(i);if(w!=null){spaces.addView(text(w.optString("name")+" · "+w.optString("role"),14,TEXT));gap(spaces,8);}}
+        if(api.isFirstParty()){gap(accountPage,14);accountPage.addView(button("Personal task workspaces",this::showTaskWorkspaces));gap(accountPage,8);accountPage.addView(button("Personal intelligence and memory",this::showPersonalMemory));gap(accountPage,8);accountPage.addView(button("Project objectives and priorities",this::showProjectPlanning));}
         gap(accountPage,14);accountPage.addView(button("Manage connections & tools",this::showConnections));gap(accountPage,14);Button out=button("Sign out",this::confirmSignOut);out.setTextColor(dark?0xffffa59a:0xffb6382b);accountPage.addView(out);gap(accountPage,10);accountPage.addView(text("Signs out this device and clears its local conversation view. Your server conversations are retained.",12,MUTED));
+    }
+    private void showProjectPlanning(){
+        if(!signedIn||busy||!api.isFirstParty())return;
+        final String binding=api.pendingRequestBinding();
+        submit("Loading project priorities…",api::projectPlanningInventory,r->{
+            if(!signedIn||!binding.equals(api.pendingRequestBinding()))return;
+            JSONObject result=(JSONObject)r;JSONArray projects=result.getJSONArray("projects"),attention=result.optJSONArray("attention");
+            accountOpen=true;accountLayout();
+            accountPage.addView(button("‹ Back to account",this::showAccount));gap(accountPage,16);
+            accountPage.addView(heading("Project objectives",27));accountPage.addView(text("Plans are synchronized with Web. No work starts automatically.",14,MUTED));
+            status=text("",13,MUTED);accountPage.addView(status);accountPage.addView(button("Refresh",this::showProjectPlanning));
+            LinearLayout due=accountCard();due.addView(heading("Projects needing attention",19));
+            if(attention==null)due.addView(text("Project recommendations unavailable.",13,MUTED));
+            else if(attention.length()==0)due.addView(text("No recorded project reminders.",13,MUTED));
+            else for(int i=0;i<attention.length();i++){
+                JSONObject item=attention.getJSONObject(i);JSONArray reasons=item.getJSONArray("reasons");
+                ArrayList<String> why=new ArrayList<>();for(int j=0;j<reasons.length();j++)why.add(ProjectPlanningContract.reason(reasons.getString(j)));
+                due.addView(text(item.getString("name")+" · "+String.join(", ",why),14,TEXT));
+            }
+            gap(accountPage,12);
+            if(projects.length()==0)accountPage.addView(text("No personal project folders. Create a folder in the Web project manager first.",14,MUTED));
+            for(int i=0;i<projects.length();i++){
+                JSONObject p=projects.getJSONObject(i);String project=ProjectPlanningContract.id(p.get("id")),label=p.getString("name");
+                accountPage.addView(button(label,()->openProjectPlanning(project,label,projects)));
+            }
+        },true);
+    }
+    private void openProjectPlanning(String project,String label,JSONArray projects){
+        if(!signedIn||busy||!api.isFirstParty())return;
+        final String binding=api.pendingRequestBinding();
+        submit("Loading project plan…",()->api.projectPlan(project),r->{
+            if(!signedIn||!binding.equals(api.pendingRequestBinding()))return;
+            renderProjectPlanning(project,label,projects,(JSONObject)r);
+        },true);
+    }
+    private void renderProjectPlanning(String project,String label,JSONArray projects,JSONObject before)throws Exception{
+        if(!signedIn||!api.isFirstParty())return;
+        JSONObject p=ProjectPlanningContract.receipt(before,project).getJSONObject("plan");
+        accountOpen=true;accountLayout();accountPage.addView(button("‹ Back to projects",this::showProjectPlanning));gap(accountPage,12);
+        accountPage.addView(heading(label,25));accountPage.addView(text("User-maintained plan. Status does not verify execution or grant permission.",13,MUTED));
+        status=text("",13,MUTED);accountPage.addView(status);
+        LinearLayout card=accountCard();
+        EditText objective=accountField(card,"Long-term objective",p.getString("objective"),android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE,"");
+        objective.setSingleLine(false);objective.setMinLines(3);objective.setMaxLines(6);objective.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(2000)});
+        Spinner priority=projectSpinner(card,"Priority",ProjectPlanningContract.PRIORITIES,p.getString("priority"));
+        Spinner state=projectSpinner(card,"Planning status",ProjectPlanningContract.STATES,p.getString("state"));
+        EditText date=accountField(card,"Target date (YYYY-MM-DD, optional)",p.isNull("target_date")?"":p.getString("target_date"),android.text.InputType.TYPE_CLASS_DATETIME|android.text.InputType.TYPE_DATETIME_VARIATION_DATE,"");
+        date.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(10)});
+        card.addView(heading("Dependencies",18));
+        LinkedHashMap<String,CheckBox> dependencyBoxes=new LinkedHashMap<>();JSONArray old=p.getJSONArray("dependencies");
+        LinkedHashSet<String> selected=new LinkedHashSet<>();for(int i=0;i<old.length();i++)selected.add(old.getString(i));
+        for(int i=0;i<projects.length();i++){
+            JSONObject other=projects.getJSONObject(i);String pid=other.getString("id");if(project.equals(pid))continue;
+            dependencyBoxes.put(pid,memoryCheck(card,other.getString("name"),selected.contains(pid)));
+        }
+        for(String pid:selected)if(!dependencyBoxes.containsKey(pid))dependencyBoxes.put(pid,memoryCheck(card,"Unavailable dependency (uncheck to remove)",true));
+        final String binding=api.pendingRequestBinding();
+        Button save=button("Save project plan",()->{});
+        save.setOnClickListener(v->{
+            if(!signedIn||busy||!binding.equals(api.pendingRequestBinding()))return;
+            final JSONObject draft;
+            try{
+                JSONArray deps=new JSONArray();for(String id:dependencyBoxes.keySet())if(dependencyBoxes.get(id).isChecked())deps.put(id);
+                String target=value(date);
+                draft=new JSONObject().put("objective",objective.getText().toString()).put("priority",priority.getSelectedItem().toString()).put("state",state.getSelectedItem().toString()).put("target_date",target.isEmpty()?JSONObject.NULL:target).put("dependencies",deps);
+                ProjectPlanningContract.request(before,project,draft);
+            }catch(Exception invalid){setStatus(invalid.getMessage());return;}
+            save.setEnabled(false); // An ambiguous response requires explicit readback, never automatic resubmission.
+            submit("Saving project plan…",()->api.saveProjectPlan(project,before,draft),r->{
+                if(!signedIn||!binding.equals(api.pendingRequestBinding()))return;
+                renderProjectPlanning(project,label,projects,(JSONObject)r);setStatus("Project plan saved and read back.");
+            },true);
+        });
+        card.addView(save);card.addView(button("Reload plan before editing again",()->openProjectPlanning(project,label,projects)));
+    }
+    private Spinner projectSpinner(LinearLayout parent,String title,String[] options,String current){
+        TextView label=text(title,13,TEXT);parent.addView(label);Spinner field=new Spinner(this);
+        field.setId(View.generateViewId());label.setLabelFor(field.getId());field.setContentDescription(title);
+        ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,options);adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);field.setAdapter(adapter);field.setSelection(Math.max(0,Arrays.asList(options).indexOf(current)));parent.addView(field);gap(parent,12);return field;
+    }
+    private void showPersonalMemory(){
+        if(!signedIn||busy||!api.isFirstParty())return;
+        submit("Loading personal memory…",api::personalMemory,r->renderPersonalMemory((JSONObject)r),true);
+    }
+    private CheckBox memoryCheck(LinearLayout card,String label,boolean checked){
+        CheckBox box=new CheckBox(this);box.setText(label);box.setTextColor(TEXT);box.setChecked(checked);card.addView(box);return box;
+    }
+    private void renderPersonalMemory(JSONObject receipt) throws Exception {
+        if(!signedIn||!api.isFirstParty())return;
+        JSONObject settings=PersonalMemoryContract.settings(receipt.getJSONObject("settings"));
+        JSONArray memories=PersonalMemoryContract.memories(receipt);
+        accountOpen=true;accountLayout();
+        accountPage.addView(button("‹ Back to account",this::showAccount));gap(accountPage,16);
+        accountPage.addView(heading("Personal intelligence",28));
+        accountPage.addView(text("Saved memories and consent are shared with your Web account. No conversation is automatically saved as a memory.",14,MUTED));
+        status=text("",13,MUTED);accountPage.addView(status);accountPage.addView(button("Refresh memory",this::showPersonalMemory));
+        gap(accountPage,12);LinearLayout preferences=accountCard();preferences.addView(heading("Memory and learning",20));
+        CheckBox recall=memoryCheck(preferences,"Allow saved memories in future chats",settings.getBoolean("recall_enabled"));
+        CheckBox suggestions=memoryCheck(preferences,"Suggest remembering explicit preferences",settings.getBoolean("suggestions_enabled"));
+        CheckBox history=memoryCheck(preferences,"Allow relevant earlier conversation excerpts",settings.getBoolean("history_enabled"));
+        preferences.addView(text("History recall is separate and off by default. Pausing account recall also pauses history search. Learning suggestions require explicit confirmation on Web and Android.",12,MUTED));
+        preferences.addView(primary("Save memory settings",()->{
+            if(!signedIn||busy)return;
+            boolean r=recall.isChecked(),s=suggestions.isChecked(),h=history.isChecked();
+            submit("Saving memory settings…",()->api.saveMemorySettings(settings,r,s,h),v->{renderPersonalMemory((JSONObject)v);setStatus("Memory settings saved and read back.");},true);
+        }));
+        JSONObject profile=receipt.optJSONObject("profile");
+        if(settings.getBoolean("recall_enabled")&&profile!=null){
+            gap(accountPage,12);LinearLayout confirmed=accountCard();confirmed.addView(heading("Confirmed preferences",20));
+            if(profile.length()==0)confirmed.addView(text("No recognized saved preferences yet.",13,MUTED));
+            for(String category:PersonalMemoryContract.CATEGORIES){
+                JSONObject entry=profile.optJSONObject(category);if(entry==null)continue;
+                String value="conflict".equals(entry.getString("status"))?"Conflicting saved preferences — edit or disable the outdated record below.":PersonalMemoryContract.valueLabel(category,entry.getString("value"));
+                confirmed.addView(text(PersonalMemoryContract.categoryLabel(category)+": "+value,14,TEXT));
+            }
+            confirmed.addView(text("These are explicit saved preferences, not new execution permissions. Current task instructions take precedence.",12,MUTED));
+        }else if(settings.getBoolean("recall_enabled")&&receipt.optBoolean("profile_unavailable")){
+            accountPage.addView(text("Confirmed preference profile unavailable. Saved memories remain editable.",13,MUTED));
+        }
+        JSONObject consolidation=receipt.optJSONObject("consolidation");
+        if(settings.getBoolean("recall_enabled")&&consolidation!=null){
+            gap(accountPage,12);LinearLayout groupCard=accountCard();groupCard.addView(heading("Consolidated knowledge",20));
+            groupCard.addView(text(consolidation.getInt("source_count")+" recalled records · "+consolidation.getInt("distinct_count")+" distinct groups",14,TEXT));
+            groupCard.addView(text("Equivalent memories count once for recall. Original records remain editable.",12,MUTED));
+            JSONArray groups=consolidation.getJSONArray("equivalent_groups");
+            for(int i=0;i<groups.length();i++){
+                JSONObject group=groups.getJSONObject(i);
+                groupCard.addView(text(group.getJSONArray("source_ids").length()+" equivalent records: "+group.getString("representative"),13,TEXT));
+            }
+        }
+        gap(accountPage,12);accountPage.addView(button("Add memory",()->editPersonalMemory(null)));
+        gap(accountPage,12);accountPage.addView(heading("Saved memories ("+memories.length()+")",22));
+        if(memories.length()==0)accountPage.addView(text("No saved memories.",14,MUTED));
+        for(int i=0;i<memories.length();i++){
+            JSONObject item=memories.getJSONObject(i);
+            gap(accountPage,8);LinearLayout card=accountCard();
+            card.addView(text(item.getString("content"),14,TEXT));
+            card.addView(text(item.getBoolean("recall_in_chat")?"Future recall allowed":"Stored only",12,MUTED));
+            card.addView(button("Edit memory",()->editPersonalMemory(item)));
+            card.addView(button("Remove memory",()->{
+                if(!signedIn||busy)return;
+                alert().setTitle("Remove this saved memory?").setMessage("This removes the saved record across devices, not the original chat history.")
+                    .setNegativeButton("Cancel",null).setPositiveButton("Remove",(d,n)->submit("Removing memory…",()->api.removePersonalMemory(item),v->{renderPersonalMemory((JSONObject)v);setStatus("Memory deletion read back.");},true)).show();
+            }));
+        }
+    }
+    private void editPersonalMemory(JSONObject prior){
+        if(!signedIn||busy||!api.isFirstParty())return;
+        LinearLayout fields=new LinearLayout(this);fields.setOrientation(LinearLayout.VERTICAL);fields.setPadding(dp(20),dp(8),dp(20),dp(8));
+        EditText content=accountField(fields,"Memory content",prior==null?"":prior.optString("content"),4,"");
+        content.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(2000)});
+        CheckBox recall=memoryCheck(fields,"Allow future recall",prior!=null&&prior.optBoolean("recall_in_chat"));
+        fields.addView(text("Only save information you want to keep. Do not include passwords or access tokens.",12,MUTED));
+        AlertDialog dialog=alert().setTitle(prior==null?"Add a memory":"Correct saved memory").setView(fields)
+            .setNegativeButton("Cancel",null).setPositiveButton("Save",null).create();
+        dialog.setOnShowListener(d->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            String value=content.getText().toString();if(value.trim().isEmpty()){content.setError("Enter a memory");return;}
+            boolean allowed=recall.isChecked();dialog.dismiss();
+            submit("Saving memory…",()->api.savePersonalMemory(prior,value,allowed),r->{renderPersonalMemory((JSONObject)r);setStatus("Memory saved and read back.");},true);
+        }));dialog.show();
+    }
+    private void showTaskWorkspaces(){
+        if(!signedIn||busy||!api.isFirstParty())return;
+        submit("Loading task preferences…",api::taskWorkspacePreferences,r->renderTaskWorkspaces((JSONObject)r),true);
+    }
+    private void renderTaskWorkspaces(JSONObject receipt) throws Exception {
+        if(!signedIn)return;
+        JSONObject profiles=TaskWorkspaceProfiles.profiles(receipt);
+        accountOpen=true;accountLayout();
+        accountPage.addView(button("‹ Back to account",this::showAccount));gap(accountPage,16);
+        accountPage.addView(heading("Personal task workspaces",28));
+        accountPage.addView(text("Your account templates are shared with Web. Android uses its native screens; desktop panel arrangements are retained, not rendered as desktop windows.",14,MUTED));
+        gap(accountPage,8);status=text("",13,MUTED);accountPage.addView(status);
+        accountPage.addView(button("Refresh task preferences",this::showTaskWorkspaces));
+        for(int i=0;i<TaskWorkspaceProfiles.TASKS.length;i++){
+            final String task=TaskWorkspaceProfiles.TASKS[i],title=TaskWorkspaceProfiles.TITLES[i];
+            JSONObject stored=profiles.optJSONObject(task);
+            JSONObject layout=stored==null?TaskWorkspaceProfiles.builtin(task):stored;
+            gap(accountPage,12);LinearLayout card=accountCard();card.addView(heading(title,19));
+            card.addView(text(stored==null?"Built-in layout · not saved":"Saved account layout",13,MUTED));gap(card,8);
+            JSONArray panels=layout.getJSONArray("panels");
+            for(int j=0;j<panels.length();j++){
+                JSONObject panel=panels.getJSONObject(j);String id=panel.getString("id");
+                String label;
+                switch(id){case "chat":label="Chat";break;case "work":label="Interactive work area";break;case "sources":label="Recorded sources";break;case "files":label="Files";break;case "activity":label="Tasks and activity";break;default:label="Connected applications";}
+                card.addView(text(label+" · size "+panel.getInt("size")+(panel.optBoolean("locked")?" · locked":""),13,TEXT));
+            }
+            gap(card,8);
+            if(stored==null)card.addView(button("Remember built-in layout",()->confirmTaskPreference(receipt,task,title,false)));
+            else card.addView(button("Remove saved layout",()->confirmTaskPreference(receipt,task,title,true)));
+            // Launch real existing native tools only. No automatic execution.
+            for(int j=0;j<panels.length();j++){
+                String id=panels.getJSONObject(j).getString("id");
+                if("chat".equals(id))card.addView(button("Open chat",()->{accountOpen=false;chatScreen();}));
+                else if("files".equals(id)&&api.supportsFiles())card.addView(button("Open files",this::showFiles));
+                else if("activity".equals(id)&&api.supportsGoals())card.addView(button("Open tasks",this::showTasks));
+                else if("apps".equals(id))card.addView(button("Manage connected apps",this::showConnections));
+            }
+        }
+    }
+    private void confirmTaskPreference(JSONObject receipt,String task,String title,boolean remove){
+        if(!signedIn||busy||!accountOpen)return;
+        alert().setTitle(remove?"Remove saved task layout?":"Remember task layout?")
+            .setMessage(title+(remove?": remove this account template from all devices.":": save the built-in template to your account."))
+            .setNegativeButton("Cancel",null).setPositiveButton(remove?"Remove":"Remember",(d,i)->{
+                submit("Saving task preference…",()->api.saveTaskWorkspacePreference(receipt,task,remove?null:TaskWorkspaceProfiles.builtin(task)),r->{renderTaskWorkspaces((JSONObject)r);setStatus("Task preference saved and read back.");},true);
+            }).show();
     }
     private void confirmSignOut(){alert().setTitle("Sign out of DragonZpyder?").setMessage("You’ll need to sign in again to access your Personal workspace on this device.").setNegativeButton("Cancel",null).setPositiveButton("Sign out",(d,i)->signOut()).show();}
     private void showCommands(){
@@ -438,10 +650,20 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         // Primary navigation lives in the drawer, not in a duplicate command list.
         if(!api.isFirstParty()){availableNames.add("Switch mode");availableIcons.add("more");availableActions.add(this::showModes);}
         availableNames.add("Dictate a message");availableIcons.add("mic");availableActions.add(this::dictate);
+        if(api.supportsAdaptiveStrategy()){availableNames.add("Execution strategy for next message");availableIcons.add("more");availableActions.add(this::chooseExecutionStrategy);}
         if(api.supportsVoice()){availableNames.add("Live voice");availableIcons.add("voice");availableActions.add(this::showVoice);}
         if(!api.isFirstParty()){availableNames.add("AI Mesh media");availableIcons.add("attach");availableActions.add(this::showMedia);}
         if(!api.isFirstParty()){availableNames.add("Your tools");availableIcons.add("connections");availableActions.add(this::showTools);}
         chatUi.showCommands(availableNames.toArray(new String[0]),availableIcons.toArray(new String[0]),availableActions.toArray(new Runnable[0]));
+    }
+    private void chooseExecutionStrategy(){
+        if(!signedIn||busy||!api.supportsAdaptiveStrategy())return;
+        final String[] values={"default","personalized","adaptive","economy","speed","quality"};
+        final String[] labels={"Default strategy","Personalized (saved preference)","Adaptive to task","Cost efficiency","Speed","Quality first"};
+        alert().setTitle("Execution strategy for next message").setItems(labels,(d,i)->{
+            executionStrategy=values[i];strategyConversation=conversation;
+            setStatus(labels[i]+" selected for the next message. Only reviewed eligible models can be used.");
+        }).setNegativeButton("Cancel",null).show();
     }
     private void showAdd(){
         if(api.isFirstParty()){
@@ -683,7 +905,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(!transcript.isEmpty()||attachment!=null)alert().setTitle("Start a new conversation?").setMessage("Switching modes starts a new conversation. Your draft text is retained, but any attachment and the current local context are cleared.").setNegativeButton("Cancel",null).setPositiveButton("Switch",(d,i)->change.run()).show();else change.run();
     }
     private void newChat(){
-        if(busy)return;restorePending=false;restoredDraft="";restoredConversation="";transcript.clear();pendingPrompt="";attachment=null;attachmentName="";conversation="";meshMessages=new JSONArray();lastAnswer="";
+        if(busy)return;memorySuggestionEpoch++;executionStrategy="default";strategyConversation="";restorePending=false;restoredDraft="";restoredConversation="";transcript.clear();pendingPrompt="";attachment=null;attachmentName="";conversation="";meshMessages=new JSONArray();lastAnswer="";
         if(chatUi!=null){chatUi.clearMessages();chatUi.setDraft("");chatUi.setAttachmentLabel("");chatUi.setModeLabel(meshMode?"AI Mesh":"Agent");chatUi.setModelLabel(model);}
         setStatus(meshMode?"AI Mesh · "+model:"Personal agent");
     }
@@ -692,6 +914,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(!activeRequestId.isEmpty()){showUnresolvedAgentRequest();return;}
         String prompt=chatUi.getDraft().trim();if(prompt.isEmpty()&&attachment==null)return;
         if(prompt.length()>(meshMode?5000:12000)){setStatus("Message is too long for this mode.");return;}
+        memorySuggestionEpoch++;chatUi.clearMemorySuggestion();
         View focused=getCurrentFocus();if(focused!=null)hideKeyboard(focused);chatUi.setDraft("");pendingPrompt=prompt.isEmpty()?"[Attachment]":prompt;
         if(meshMode){
             final JSONArray next=new JSONArray();
@@ -709,9 +932,12 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(selectedAttachment!=null&&!api.supportsFiles()){chatUi.setDraft(prompt);pendingPrompt="";setStatus("Agent attachments unavailable.");return;}
         append("user",prompt+(attachmentName.isEmpty()?"":"\n[Attachment: "+attachmentName+"]"));
         final String id=conversation;
+        final String strategy=api.supportsAdaptiveStrategy()&&id.equals(strategyConversation)?executionStrategy:"default";
+        executionStrategy="default";strategyConversation="";
         if(api.supportsRequestLedger()){
             try{
                 final JSONObject body=DragonApi.object("message",prompt);if(!id.isEmpty())body.put("conversation_id",id);if(api.supportsAutomaticTools())body.put("automatic_tools",true);
+                if(!"default".equals(strategy))body.put("execution_strategy",strategy);
                 if(!selectedMcpConnections.isEmpty())body.put("mcp_connection_ids",new JSONArray(selectedMcpConnections));
                 if(selectedAttachment!=null)body.put("attachment_ids",new JSONArray().put(selectedAttachment.getString("id")));
                 activeRequestId=UUID.randomUUID().toString();body.put("request_id",activeRequestId);
@@ -732,6 +958,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             if(value.isEmpty())throw new Exception("Agent did not return a message.");
             pendingPrompt="";lastAnswer=value;append("assistant",value);appendGeneratedFiles(answer);
             if(answer.has("error_code")&&!answer.optString("error_code").isEmpty())setStatus(answer.optString("error_code"));
+            else if(selectedAttachment==null)maybeOfferMemorySuggestion(prompt);
         },true);
     }
     private void observeClient(String event,String requestId){
@@ -756,11 +983,41 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(answer==null||!activeRequestId.equals(answer.optString("request_id"))||answer.optString("conversation_id").isEmpty()||answer.optString("message").isEmpty()){
             pendingPrompt="";if(restorePending)applyRestoredDraft();setStatus("Response incomplete. Check request status.");return;
         }
+        final String preferencePrompt=attachment==null?pendingPrompt:"";
         clearTrackedRequest();pendingPrompt="";attachment=null;attachmentName="";if(chatUi!=null)chatUi.setAttachmentLabel("");
         String completedConversation=answer.optString("conversation_id");
         if(restorePending){interruptedRequest=false;open(completedConversation);return;}
         conversation=completedConversation;lastAnswer=answer.optString("message");append("assistant",lastAnswer);appendGeneratedFiles(answer);appendExecutionReceipt(answer);setStatus("Personal agent");
         observeClient("response_applied",outcome.id);
+        if(answer.optString("error_code").isEmpty())maybeOfferMemorySuggestion(preferencePrompt);
+    }
+    private boolean currentMemorySuggestion(String binding,String id,long epoch,NativeChatView target){
+        return signedIn&&!busy&&!accountOpen&&api.isFirstParty()&&!binding.isEmpty()&&binding.equals(api.pendingRequestBinding())&&
+            id.equals(conversation)&&epoch==memorySuggestionEpoch&&target==chatUi&&activeRequestId.isEmpty()&&!isDestroyed();
+    }
+    private void maybeOfferMemorySuggestion(String content){
+        if(!PersonalMemoryContract.possiblePreference(content)||!api.isFirstParty()||chatUi==null||conversation.isEmpty())return;
+        final String binding=api.pendingRequestBinding(),id=conversation;final long epoch=memorySuggestionEpoch;final NativeChatView target=chatUi;
+        if(!currentMemorySuggestion(binding,id,epoch,target))return;
+        try{worker.execute(()->{
+            JSONObject candidate;
+            try{candidate=api.memorySuggestion(content,binding);}catch(Exception unavailable){return;}
+            if(candidate==null)return;
+            runOnUiThread(()->{
+                if(!currentMemorySuggestion(binding,id,epoch,target))return;
+                target.showMemorySuggestion(candidate.optString("content"),()->{
+                    if(!currentMemorySuggestion(binding,id,epoch,target))return;
+                    target.clearMemorySuggestion();
+                    alert().setTitle("Remember this preference?").setMessage(candidate.optString("content")+"\n\nSave this explicit preference for future conversations? It does not override future requests.")
+                        .setNegativeButton("Do not save",null).setPositiveButton("Confirm and remember",(d,i)->{
+                            if(!currentMemorySuggestion(binding,id,epoch,target))return;
+                            submit("Saving reviewed preference…",()->api.confirmMemorySuggestion(candidate,binding),r->{
+                                if(currentMemorySuggestion(binding,id,epoch,target))setStatus(((JSONObject)r).getBoolean("already_saved")?"Preference was already saved.":"Preference saved and read back.");
+                            },true);
+                        }).show();
+                });
+            });
+        });}catch(RejectedExecutionException ignored){}
     }
     private void appendExecutionReceipt(JSONObject answer){
         JSONObject receipt=answer.optJSONObject("execution_receipts");
@@ -863,10 +1120,10 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         },true);
     }
     private void open(String id){
-        if(busy||id.isEmpty())return;
+        if(busy||id.isEmpty())return;memorySuggestionEpoch++;if(chatUi!=null)chatUi.clearMemorySuggestion();
         observeClient("conversation_opened",null);
         submit("Loading chat…",()->api.call("/api/personal-agent/conversations/"+DragonApi.segment(id)+"/messages",null),r->{
-            meshMode=false;model="";modelAcceptsImages=false;attachment=null;attachmentName="";conversation=id;transcript.clear();if(chatUi!=null){chatUi.clearMessages();chatUi.setModeLabel("Agent");chatUi.setAttachmentLabel("");chatUi.setDraft("");}JSONArray rows=r instanceof JSONObject?((JSONObject)r).getJSONArray("messages"):(JSONArray)r;
+            meshMode=false;model="";modelAcceptsImages=false;attachment=null;attachmentName="";conversation=id;executionStrategy="default";strategyConversation="";transcript.clear();if(chatUi!=null){chatUi.clearMessages();chatUi.setModeLabel("Agent");chatUi.setAttachmentLabel("");chatUi.setDraft("");}JSONArray rows=r instanceof JSONObject?((JSONObject)r).getJSONArray("messages"):(JSONArray)r;
             for(int i=0;i<rows.length();i++){JSONObject item=rows.optJSONObject(i);if(item!=null&&Arrays.asList("user","assistant").contains(item.optString("role"))&&!item.optString("content").trim().isEmpty())append(item.optString("role"),item.optString("content"));}
             if(r instanceof JSONObject)appendGeneratedFiles((JSONObject)r);
             applyRestoredDraft();
@@ -880,7 +1137,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         },true);
     }
     private void approvals(){
-        if(api.isFirstParty()){setStatus("Approval center is not yet exposed by the first-party API.");return;}
+        if(api.isFirstParty()){showNativeActionReviews();return;}
         submit("Loading approvals…",()->{
             LinkedHashMap<String,JSONObject> all=new LinkedHashMap<>();JSONArray unavailable=new JSONArray();
             for(String source:new String[]{"legacy","kernel"}){
@@ -986,8 +1243,157 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             if(i==aliases.size()){chooseMcpProvider();return;}
             if(i==aliases.size()+1){completeMcpConnection();return;}
             if(i==aliases.size()+2){try{startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse("https://dragonzpyder.xyz/app")));}catch(Exception unavailable){setStatus("Browser unavailable.");}return;}
-            String alias=aliases.get(i);alert().setTitle("Disconnect "+labels.get(i)+"?").setMessage("This revokes the selected account's local agent authority.").setNegativeButton("Cancel",null).setPositiveButton("Disconnect",(dd,j)->submit("Disconnecting MCP account…",()->api.call("/dz/internal/mcp/connections/"+alias,"DELETE",null),r->{if(!((JSONObject)r).optBoolean("disconnected"))throw new Exception("Disconnection not confirmed");selectedMcpConnections.remove(alias);showFirstPartyConnections();},true)).show();
+            String alias=aliases.get(i),label=labels.get(i);
+            alert().setTitle(label).setItems(new String[]{"Browse native tools","Disconnect account"},(dd,j)->{
+                if(j==0){showNativeMcpReads(alias,label);return;}
+                alert().setTitle("Disconnect "+label+"?").setMessage("This revokes the selected account's local agent authority.").setNegativeButton("Cancel",null).setPositiveButton("Disconnect",(confirm,k)->submit("Disconnecting MCP account…",()->api.call("/dz/internal/mcp/connections/"+alias,"DELETE",null),r->{if(!((JSONObject)r).optBoolean("disconnected"))throw new Exception("Disconnection not confirmed");selectedMcpConnections.remove(alias);showFirstPartyConnections();},true)).show();
+            }).setNegativeButton("Close",null).show();
         }).setNegativeButton("Close",null).show();
+    }
+    private boolean nativeReviewCurrent(String binding){
+        return signedIn&&!busy&&api.isFirstParty()&&!binding.isEmpty()&&binding.equals(api.pendingRequestBinding());
+    }
+    private void showNativeMcpReads(String alias,String label){
+        final String binding=api.pendingRequestBinding();
+        if(!nativeReviewCurrent(binding))return;
+        submit("Loading native tools…",()->api.nativeMcpInventory(alias,binding),r->{
+            if(!nativeReviewCurrent(binding))return;
+            JSONArray tools=(JSONArray)r;String[] names=new String[tools.length()];
+            for(int i=0;i<names.length;i++){JSONObject t=tools.getJSONObject(i);names[i]=t.getString("tool_name")+("read".equals(t.getString("permission"))?" · read":" · approval required");}
+            if(names.length==0){alert().setTitle(label).setMessage("No authorized native tools are available.").setPositiveButton("Close",null).show();return;}
+            alert().setTitle(label+" · native tools").setItems(names,(d,i)->{
+                if(!nativeReviewCurrent(binding))return;
+                JSONObject t=tools.optJSONObject(i);if(t!=null)inspectNativeMcpTool(alias,label,t.optString("tool_name"),t.optString("permission"),binding);
+            }).setNegativeButton("Close",null).show();
+        },true);
+    }
+    private void inspectNativeMcpTool(String alias,String label,String tool,String permission,String binding){
+        if(!nativeReviewCurrent(binding))return;
+        final boolean read="read".equals(permission);
+        submit("Inspecting exact tool schema…",()->api.nativeMcpInspect(alias,tool,permission,binding),r->{
+            if(!nativeReviewCurrent(binding))return;
+            JSONObject inspected=(JSONObject)r;
+            LinearLayout fields=column();fields.setPadding(dp(18),dp(8),dp(18),dp(8));
+            fields.addView(text(inspected.getString("description"),14,TEXT));
+            fields.addView(text("Input schema (provider data):",13,MUTED));
+            TextView schema=text(inspected.getJSONObject("input_schema").toString(2),12,TEXT);
+            schema.setTextIsSelectable(true);fields.addView(schema);
+            EditText args=accountField(fields,"JSON arguments","{}",4,"");
+            args.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(16000)});
+            fields.addView(text((read?"Read-only operation on ":"Prepare an exact action for separate approval on ")+label+". Do not enter credentials. The broker rechecks schema and authority.",12,MUTED));
+            ScrollView scroll=new ScrollView(this);scroll.addView(fields);
+            AlertDialog dialog=alert().setTitle(tool).setView(scroll).setNegativeButton("Cancel",null).setPositiveButton(read?"Run read":"Prepare for approval",null).create();
+            dialog.setOnShowListener(d->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+                if(!nativeReviewCurrent(binding))return;
+                final JSONObject values;
+                try{values=new JSONObject(args.getText().toString());NativeMcpReadContract.submitRequest(inspected,alias,tool,permission,values);}
+                catch(Exception invalid){args.setError("Enter a valid bounded JSON object.");return;}
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);dialog.dismiss();
+                submit(read?"Running reviewed read…":"Preparing exact action…",()->api.nativeMcpSubmit(alias,tool,permission,inspected,values,binding),response->{
+                    if(!nativeReviewCurrent(binding))return;
+                    JSONObject result=(JSONObject)response;
+                    if(!read){showNativeAction(result,binding);return;}
+                    Object value=result.get("result");
+                    String output=value instanceof JSONObject?((JSONObject)value).toString(2):value instanceof JSONArray?((JSONArray)value).toString(2):String.valueOf(value);
+                    TextView body=text(output,13,TEXT);body.setTextIsSelectable(true);body.setPadding(dp(16),dp(8),dp(16),dp(8));
+                    ScrollView resultScroll=new ScrollView(this);resultScroll.addView(body);
+                    alert().setTitle(result.getBoolean("result_truncated")?"Read completed · truncated result":"Read completed").setView(resultScroll).setPositiveButton("Close",null).show();
+                },true);
+            }));dialog.show();
+        },true);
+    }
+    private void showNativeActionReviews(){
+        final String binding=api.pendingRequestBinding();
+        if(!nativeReviewCurrent(binding))return;
+        submit("Reading account action reviews…",()->api.nativeMcpActions(binding),r->{
+            if(!nativeReviewCurrent(binding))return;
+            JSONArray actions=(JSONArray)r;String[] labels=new String[actions.length()];
+            for(int i=0;i<labels.length;i++){JSONObject a=actions.getJSONObject(i);labels[i]=a.getString("tool_name")+" · "+a.getString("state");}
+            if(labels.length==0){alert().setTitle("External action reviews").setMessage("No recent action records returned.").setPositiveButton("Close",null).show();return;}
+            alert().setTitle("External action reviews").setItems(labels,(d,i)->{JSONObject a=actions.optJSONObject(i);if(a!=null&&nativeReviewCurrent(binding))showNativeAction(a,binding);}).setNegativeButton("Close",null).show();
+        },true);
+    }
+    private void showNativeAction(JSONObject value,String binding){
+        if(!nativeReviewCurrent(binding))return;
+        try{
+            JSONObject a=NativeMcpReadContract.action(value);
+            String state=a.getString("state");
+            String details=a.getString("provider_id")+" · "+a.getString("account_label")+"\nAccount: "+a.getString("connection_id")+"\nState: "+state+"\nExpires: "+a.getString("expires_at")+"\nRequired scopes: "+a.getJSONArray("required_scopes")+"\n\nExact arguments:\n"+a.getJSONObject("arguments").toString(2);
+            if("completed".equals(state))details+="\n\nProvider response received. External effect not independently verified.";
+            if("uncertain".equals(state)||"executing".equals(state))details+="\n\nInspect provider state before another action. No automatic retry.";
+            if(!a.isNull("question"))details+="\n\nProvider requires a continuation question. Review the options separately before continuing.";
+            TextView body=text(details,13,TEXT);body.setTextIsSelectable(true);body.setPadding(dp(16),dp(8),dp(16),dp(8));
+            ScrollView scroll=new ScrollView(this);scroll.addView(body);
+            AlertDialog.Builder review=alert().setTitle(a.getString("tool_name")).setView(scroll).setNegativeButton("Close",null);
+            if("pending".equals(state)){
+                review.setNeutralButton("Reject",(d,i)->confirmNativeAction(a,false,binding));
+                if(java.time.Instant.parse(a.getString("expires_at")).isAfter(java.time.Instant.now())){
+                    if(a.isNull("question"))review.setPositiveButton("Approve once",(d,i)->confirmNativeAction(a,true,binding));
+                    else review.setPositiveButton("Review question",(d,i)->showNativeQuestion(a,binding));
+                }
+            }
+            review.show();
+        }catch(Exception invalid){setStatus("Action review unavailable. Refresh before making another request.");}
+    }
+    private void showNativeQuestion(JSONObject a,String binding){
+        if(!nativeReviewCurrent(binding))return;
+        try{
+            JSONObject q=a.getJSONObject("question"),props=NativeMcpReadContract.questionProperties(q);
+            LinearLayout form=new LinearLayout(this);form.setOrientation(LinearLayout.VERTICAL);form.setPadding(dp(16),dp(8),dp(16),dp(8));
+            form.addView(text(q.getString("message"),14,TEXT));
+            form.addView(text("Choose only the listed answers. Never enter credentials or verification codes. Some approval choices may change future permissions.",13,TEXT));
+            java.util.Map<String,Spinner> selects=new java.util.LinkedHashMap<>();
+            java.util.Map<String,EditText> numbers=new java.util.LinkedHashMap<>();
+            for(java.util.Iterator<String> it=props.keys();it.hasNext();){
+                String name=it.next();JSONObject spec=props.getJSONObject(name);String label=spec.optString("title",name);
+                form.addView(text(label+" ("+name+")",14,TEXT));
+                if(spec.has("description"))form.addView(text(spec.getString("description"),13,TEXT));
+                if("integer".equals(spec.getString("type"))){
+                    EditText field=new EditText(this);field.setTextColor(TEXT);field.setContentDescription(label);
+                    field.setInputType(android.text.InputType.TYPE_CLASS_NUMBER|android.text.InputType.TYPE_NUMBER_FLAG_SIGNED);
+                    field.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(8)});
+                    field.setHint(spec.getInt("minimum")+" to "+spec.getInt("maximum"));form.addView(field);numbers.put(name,field);
+                }else{
+                    ArrayList<String> labels=new ArrayList<>();labels.add("Choose…");
+                    if("boolean".equals(spec.getString("type"))){labels.add("Yes");labels.add("No");}
+                    else{JSONArray values=spec.getJSONArray("enum"),names=spec.optJSONArray("enumNames");
+                        for(int i=0;i<values.length();i++)labels.add(names==null?values.getString(i):names.getString(i)+" ("+values.getString(i)+")");}
+                    Spinner field=new Spinner(this);field.setContentDescription(label);
+                    android.widget.ArrayAdapter<String> adapter=new android.widget.ArrayAdapter<>(this,android.R.layout.simple_spinner_item,labels);
+                    adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);field.setAdapter(adapter);form.addView(field);selects.put(name,field);
+                }
+            }
+            ScrollView scroll=new ScrollView(this);scroll.addView(form);
+            AlertDialog dialog=alert().setTitle("Provider question · Round "+q.getInt("round")).setView(scroll)
+                .setNegativeButton("Back",(d,i)->showNativeAction(a,binding)).setPositiveButton("Review answers",null).create();
+            dialog.setOnShowListener(d->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+                if(!nativeReviewCurrent(binding)){dialog.dismiss();return;}
+                try{
+                    JSONObject answers=new JSONObject();
+                    for(java.util.Map.Entry<String,EditText> e:numbers.entrySet()){
+                        String value=e.getValue().getText().toString().trim();if(!value.isEmpty())answers.put(e.getKey(),Long.parseLong(value));
+                    }
+                    for(java.util.Map.Entry<String,Spinner> e:selects.entrySet()){
+                        int index=e.getValue().getSelectedItemPosition();if(index<=0)continue;
+                        JSONObject spec=props.getJSONObject(e.getKey());answers.put(e.getKey(),"boolean".equals(spec.getString("type"))?Boolean.valueOf(index==1):spec.getJSONArray("enum").getString(index-1));
+                    }
+                    NativeMcpReadContract.decisionRoute(a,true,answers);dialog.dismiss();confirmNativeAction(a,true,answers,binding);
+                }catch(Exception invalid){setStatus("Complete required choices and check number bounds.");android.widget.Toast.makeText(this,"Complete required choices and check number bounds.",android.widget.Toast.LENGTH_LONG).show();}
+            }));
+            dialog.show();
+        }catch(Exception invalid){alert().setTitle("Unsupported provider question").setMessage("This question cannot be safely answered. You can reject the action.").setNegativeButton("Back",null).setPositiveButton("Reject",(d,i)->confirmNativeAction(a,false,binding)).show();}
+    }
+    private void confirmNativeAction(JSONObject a,boolean approve,String binding){confirmNativeAction(a,approve,null,binding);}
+    private void confirmNativeAction(JSONObject a,boolean approve,JSONObject answers,String binding){
+        if(!nativeReviewCurrent(binding))return;
+        alert().setTitle(approve?"Execute this exact reviewed action once?":"Reject this action?")
+            .setMessage(a.optString("tool_name")+" · "+a.optString("account_label")+(answers==null?"":"\nExact provider answers:\n"+answers.toString())+"\nThe server will recheck the current approval and authority. Do not repeat an uncertain action.")
+            .setNegativeButton("Back",null).setPositiveButton(approve?"Approve and execute":"Reject",(d,i)->{
+                if(!nativeReviewCurrent(binding))return;
+                submit(approve?"Executing exact approved action…":"Rejecting action…",()->api.nativeMcpDecide(a,approve,answers,binding),r->{
+                    if(nativeReviewCurrent(binding))showNativeAction((JSONObject)r,binding);
+                },true);
+            }).show();
     }
     private void chooseMcpProvider(){
         if(mcpOAuth.peek()!=null){

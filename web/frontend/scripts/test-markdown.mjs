@@ -68,3 +68,16 @@ test("handles partial streaming code without breaking sanitization", () => {
   assert.equal(root.querySelectorAll(".md-code-block").length, 1);
   assert.equal(root.querySelector("code")?.textContent, "console.log('streaming')\n");
 });
+
+
+test("renders inline and display LaTeX without interpreting code or currency",()=>{
+  render("Newton's law: \\(\\vec F_{\\text{net}}=m\\vec a\\).\n\n\\[\\frac{F}{m}=a\\]\n\nPrice $20 and $30. Code: \x60\\(x\\)\x60");
+  assert.equal(root.querySelectorAll("math").length,2);
+  assert.ok(root.querySelector("math mfrac"));
+  assert.match(root.textContent,/\$20 and \$30/);
+  assert.equal(root.querySelector("code")?.textContent,"\\(x\\)");
+});
+test("math never grants model markup or remote resource access",()=>{
+  render("\\(\\href{javascript:alert(1)}{click}\\)\n\n\\[\\includegraphics{https://example.org/a.png}\\]");
+  assert.equal(root.querySelector("a,img,script,iframe,[href],[src]"),null);
+});

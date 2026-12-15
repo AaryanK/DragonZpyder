@@ -14,6 +14,7 @@ import logging
 import math
 import re
 import os
+import secrets
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from time import monotonic_ns
@@ -32,8 +33,9 @@ from auth.dependencies import resolve_browser_principal
 from .execution_contract import graph_superstep_limit
 from .surfaces import SURFACES
 from .gateway_protocol import MAX_AGENT_RESPONSE_TEXT
-from .product_appearance import AppearanceInput, get_appearance, update_appearance, appearance_tools
+from .product_appearance import AppearanceInput, get_appearance, update_appearance, appearance_tools, LayoutFeedback, record_layout_feedback
 from .user_context import UserContext, user_context_tools, ConversationTitleInput, rename_conversation
+from .project_planning import ProjectPlanUpdate, read_project_plan, update_project_plan, read_project_attention
 
 router = APIRouter(prefix="/v2/personal", tags=["first-party-personal"])
 
@@ -42,6 +44,7 @@ class ChatInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     message: str = Field(min_length=1, max_length=12000)
     interaction_modality: Literal["text", "voice"] = "text"
+    execution_strategy: Literal["default","economy","speed","quality","personalized","adaptive"] = "default"
     attachment_ids: list[UUID] = Field(default_factory=list, max_length=5)
     automatic_tools: bool = Field(default=False, strict=True)
     allow_computer: bool = Field(default=False, strict=True)
@@ -134,6 +137,115 @@ async def save_memory(payload:MemoryInput,request:Request):
         raise HTTPException(409,str(exc)) from None
 
 
+class MemoryRevisionInput(BaseModel):
+    model_config=ConfigDict(extra="forbid",strict=True)
+    expected_sha256:str=Field(pattern=r"^[a-f0-9]{64}$")
+    content:str=Field(min_length=1,max_length=2000)
+    consent:Literal[True]
+    recall_in_chat:bool
+
+
+class MemorySettingsInput(BaseModel):
+    model_config=ConfigDict(extra="forbid",strict=True)
+    expected_revision:int=Field(ge=0,lt=2147483647)
+    recall_enabled:bool
+    suggestions_enabled:bool
+    history_enabled:bool|None=None
+
+
+@router.get("/memory/settings")
+async def get_memory_settings(request:Request):
+    owner=await _owner(request,changing=False)
+    _memory_ready(request)
+    from .memory import memory_settings
+    async with _conversation_db() as db:
+        return await memory_settings(db,owner=owner)
+
+
+@router.patch("/memory/settings")
+async def change_memory_settings(payload:MemorySettingsInput,request:Request):
+    owner=await _owner(request,changing=True)
+    _memory_ready(request)
+    from .memory import update_memory_settings
+    try:
+        async with _conversation_db() as db:
+            return await update_memory_settings(db,owner=owner,**payload.model_dump())
+    except ValueError as exc:
+        raise HTTPException(409,str(exc)) from None
+
+
+class MemoryPreferenceProposal(BaseModel):
+    model_config=ConfigDict(extra="forbid",strict=True)
+    content:str=Field(min_length=1,max_length=240)
+
+
+class MemoryPreferenceConfirmation(MemoryPreferenceProposal):
+    id:UUID=Field(strict=False)
+    expected_revision:int=Field(ge=0,lt=2147483647)
+    consent:Literal[True]
+    recall_in_chat:bool
+
+
+@router.post("/memory/suggest")
+async def suggest_memory(payload:MemoryPreferenceProposal,request:Request):
+    owner=await _owner(request,changing=True)
+    _memory_ready(request)
+    from .memory import memory_settings,recall_records
+    from .personal_knowledge import proposed_preference,preference_identity
+    candidate=proposed_preference(payload.content)
+    async with _conversation_db() as db:
+        settings=await memory_settings(db,owner=owner)
+        if not candidate or not settings["suggestions_enabled"] or not settings["recall_enabled"]:
+            return {"candidate":None}
+        equivalent=(candidate.get("scope"),candidate["category"],candidate["value"])
+        if any(preference_identity(row["content"])==equivalent for row in await recall_records(db,owner=owner)):
+            # No duplicate prompt for an equivalent explicit preference.
+            return {"candidate":None}
+    return {"candidate":candidate,
+            "settings_revision":settings["revision"],"recall_enabled":settings["recall_enabled"]}
+
+
+@router.post("/memory/confirm-preference")
+async def confirm_memory_preference(payload:MemoryPreferenceConfirmation,request:Request):
+    owner=await _owner(request,changing=True)
+    _memory_ready(request)
+    from .memory import confirm_preference
+    try:
+        async with _conversation_db() as db:
+            return await confirm_preference(db,owner=owner,memory_id=payload.id,
+                content=payload.content,expected_revision=payload.expected_revision,
+                consent=payload.consent,recall_in_chat=payload.recall_in_chat)
+    except ValueError as exc:
+        raise HTTPException(409,str(exc)) from None
+
+
+@router.get("/memory/profile")
+async def memory_profile(request:Request):
+    owner=await _owner(request,changing=False)
+    _memory_ready(request)
+    from .memory import read_personal_knowledge_view
+    async with _conversation_db() as db:
+        result=await read_personal_knowledge_view(db,owner=owner)
+    if await _owner(request,changing=False)!=owner:
+        raise HTTPException(403,"Memory authority revoked")
+    return result
+
+
+@router.patch("/memory/{memory_id}")
+async def revise_memory(memory_id:UUID,payload:MemoryRevisionInput,request:Request):
+    owner=await _owner(request,changing=True)
+    _memory_ready(request)
+    from .memory import revise_native_memory
+    try:
+        async with _conversation_db() as db:
+            item=await revise_native_memory(db,owner=owner,memory_id=memory_id,**payload.model_dump())
+        if item is None:
+            raise HTTPException(404,"Memory not found")
+        return item
+    except ValueError as exc:
+        raise HTTPException(409,str(exc)) from None
+
+
 @router.delete("/memory/{memory_id}")
 async def forget_memory(memory_id:UUID,request:Request):
     owner=await _owner(request,changing=True)
@@ -161,6 +273,23 @@ async def change_appearance(payload: AppearanceInput, request: Request):
         raise HTTPException(503, "Appearance storage unavailable")
     async with _conversation_db() as db:
         return await update_appearance(db, owner=owner, payload=payload)
+
+@router.post("/appearance/feedback")
+async def learn_layout_choice(payload:LayoutFeedback,request:Request):
+    owner=await _owner(request,changing=True)
+    if not getattr(request.app.state,"personal_appearance_ready",False):
+        raise HTTPException(503,"Appearance unavailable")
+    async with _conversation_db() as db:
+        return await record_layout_feedback(db,owner=owner,payload=payload)
+
+@router.delete("/appearance/feedback")
+async def reset_layout_learning(request:Request):
+    owner=await _owner(request,changing=True)
+    if not getattr(request.app.state,"personal_appearance_ready",False):
+        raise HTTPException(503,"Appearance unavailable")
+    async with _conversation_db() as db:
+        return await record_layout_feedback(db,owner=owner)
+
 
 
 def _native_library_events_ready():
@@ -225,6 +354,63 @@ async def prepare_conversation_layouts(db):
             raise RuntimeError("Conversation layout storage permissions missing")
 
 
+async def prepare_personal_extensions(db):
+    if not await db.fetchval("SELECT to_regclass('dz_personal_extensions') IS NOT NULL"):
+        async with db.transaction():
+            await db.execute("SELECT pg_advisory_xact_lock(hashtextextended('dz-personal-extension-schema-v1',0))")
+            await db.execute("""CREATE TABLE IF NOT EXISTS dz_personal_extensions (
+                owner_id text NOT NULL, identifier text NOT NULL,
+                revision bigint NOT NULL CHECK (revision>0), manifest jsonb NOT NULL,
+                sha256 char(64) NOT NULL, enabled boolean NOT NULL DEFAULT false,
+                updated_at timestamptz NOT NULL DEFAULT now(),
+                PRIMARY KEY(owner_id,identifier))""")
+    for privilege in ("SELECT","INSERT","UPDATE","DELETE"):
+        if not await db.fetchval("SELECT has_table_privilege(current_user,$1,$2)","dz_personal_extensions",privilege):
+            raise RuntimeError("Extension storage permissions missing")
+
+
+async def prepare_shared_applications(db):
+    # Independent application objects contain only explicitly authored data.
+    # A grant never conveys the creator's chat, account, artifact or MCP access.
+    async with db.transaction():
+        await db.execute("SELECT pg_advisory_xact_lock(hashtextextended('dz-shared-app-schema-v1',0))")
+        if not await db.fetchval("SELECT to_regclass('dz_shared_applications') IS NOT NULL AND to_regclass('dz_shared_application_members') IS NOT NULL AND to_regclass('dz_shared_application_invites') IS NOT NULL"):
+            await db.execute("""CREATE TABLE IF NOT EXISTS dz_shared_applications (
+                id uuid PRIMARY KEY, owner_id text NOT NULL, title text NOT NULL,
+                revision bigint NOT NULL CHECK (revision>0), data jsonb NOT NULL,
+                updated_at timestamptz NOT NULL DEFAULT now());
+                CREATE TABLE IF NOT EXISTS dz_shared_application_members (
+                app_id uuid NOT NULL REFERENCES dz_shared_applications(id) ON DELETE CASCADE,
+                principal_id text NOT NULL, role text NOT NULL CHECK (role IN ('viewer','editor')),
+                label text NOT NULL, PRIMARY KEY(app_id,principal_id));
+                CREATE TABLE IF NOT EXISTS dz_shared_application_invites (
+                token_hash char(64) PRIMARY KEY, app_id uuid NOT NULL REFERENCES dz_shared_applications(id) ON DELETE CASCADE,
+                role text NOT NULL CHECK (role IN ('viewer','editor')),
+                expires_at timestamptz NOT NULL);""")
+    for table in ("dz_shared_applications","dz_shared_application_members","dz_shared_application_invites"):
+        for privilege in ("SELECT","INSERT","UPDATE","DELETE"):
+            if not await db.fetchval("SELECT has_table_privilege(current_user,$1,$2)",table,privilege):
+                raise RuntimeError("Shared application storage permissions missing")
+
+
+async def prepare_named_workspaces(db):
+    # Named configurations reference the canonical conversation and its
+    # datasets, rather than copying them into a second application store.
+    if not await db.fetchval("SELECT to_regclass('dz_personal_named_workspaces') IS NOT NULL"):
+        async with db.transaction():
+            await db.execute("SELECT pg_advisory_xact_lock(hashtextextended('dz-personal-named-workspaces-schema',0))")
+            await db.execute("""CREATE TABLE IF NOT EXISTS dz_personal_named_workspaces (
+                owner_id text NOT NULL, id uuid NOT NULL, conversation_id uuid NOT NULL,
+                name text NOT NULL CHECK (length(btrim(name)) BETWEEN 1 AND 80),
+                revision bigint NOT NULL CHECK (revision > 0),
+                layout jsonb NOT NULL, updated_at timestamptz NOT NULL DEFAULT now(),
+                PRIMARY KEY(owner_id,id),
+                FOREIGN KEY(conversation_id) REFERENCES dz_first_party_conversations(id) ON DELETE CASCADE)""")
+    for privilege in ("SELECT","INSERT","UPDATE","DELETE"):
+        if not await db.fetchval("SELECT has_table_privilege(current_user,$1,$2)","dz_personal_named_workspaces",privilege):
+            raise RuntimeError("Named workspace storage permissions missing")
+
+
 async def prepare_workspace_values(db):
     if not await db.fetchval("SELECT to_regclass('dz_personal_workspace_values') IS NOT NULL"):
         async with db.transaction():
@@ -242,6 +428,11 @@ async def prepare_workspace_values(db):
             await db.execute("SELECT pg_advisory_xact_lock(hashtextextended('dz-personal-workspace-values-schema',0))")
             await db.execute("""ALTER TABLE dz_personal_workspace_values ADD COLUMN IF NOT EXISTS
                 value_kind text CHECK (value_kind IN ('numeric','text','toggle','tasks'))""")
+    if not await db.fetchval("""SELECT EXISTS (SELECT 1 FROM pg_attribute
+        WHERE attrelid='dz_personal_workspace_values'::regclass AND attname='schema_json' AND NOT attisdropped)"""):
+        async with db.transaction():
+            await db.execute("SELECT pg_advisory_xact_lock(hashtextextended('dz-personal-workspace-values-schema',0))")
+            await db.execute("ALTER TABLE dz_personal_workspace_values ADD COLUMN IF NOT EXISTS schema_json text")
     for privilege in ("SELECT","INSERT","UPDATE","DELETE"):
         if not await db.fetchval("SELECT has_table_privilege(current_user,$1,$2)","dz_personal_workspace_values",privilege):
             raise RuntimeError("Workspace value storage permissions missing")
@@ -276,7 +467,44 @@ async def list_projects(request: Request):
     groups={}
     for row in chats:
         groups.setdefault(row["project_id"],[]).append({"id":str(row["id"]),"title":row["title"]})
-    return {"projects":[{"id":str(row["id"]),"name":row["name"],"conversations":groups.get(row["id"],[])} for row in rows], "conversation_layouts_enabled":bool(getattr(request.app.state,"personal_conversation_layouts_ready",False))}
+    return {"projects":[{"id":str(row["id"]),"name":row["name"],"conversations":groups.get(row["id"],[])} for row in rows], "conversation_layouts_enabled":bool(getattr(request.app.state,"personal_conversation_layouts_ready",False)), "project_plans_enabled":bool(getattr(request.app.state,"personal_project_plans_ready",False))}
+
+def _project_plans_ready(request):
+    _projects_ready(request)
+    if not getattr(request.app.state,"personal_project_plans_ready",False):
+        raise HTTPException(503,"Project planning unavailable")
+
+
+@router.get("/projects/attention")
+async def get_project_attention(request:Request):
+    owner=await _owner(request,changing=False)
+    _project_plans_ready(request)
+    async with _conversation_db() as db:
+        result=await read_project_attention(db,owner=owner,today=datetime.now(timezone.utc).date(),
+            workflows_ready=os.getenv("DRAGONZPYDER_NATIVE_DURABLE_WORKFLOWS_ENABLED")=="1")
+    if await _owner(request,changing=False)!=owner:
+        raise HTTPException(403,"Project authority revoked")
+    return result
+
+
+@router.get("/projects/{project_id}/planning")
+async def get_project_planning(project_id:UUID,request:Request):
+    owner=await _owner(request,changing=False)
+    _project_plans_ready(request)
+    async with _conversation_db() as db:
+        return await read_project_plan(db,owner=owner,project_id=project_id)
+
+
+@router.put("/projects/{project_id}/planning")
+async def put_project_planning(project_id:UUID,payload:ProjectPlanUpdate,request:Request):
+    owner=await _owner(request,changing=True)
+    _project_plans_ready(request)
+    try:
+        async with _conversation_db() as db:
+            return await update_project_plan(db,owner=owner,project_id=project_id,payload=payload)
+    except ValueError as exc:
+        raise HTTPException(422,str(exc)) from None
+
 
 @router.post("/projects")
 async def create_project(payload:ProjectCreate,request:Request):
@@ -352,11 +580,16 @@ class DeskPanel(BaseModel):
     model_config = ConfigDict(extra="forbid")
     id: str = Field(min_length=1,max_length=26)
     size: int = Field(ge=1, le=4, strict=True)
+    locked: bool|None=Field(default=None,strict=True)
 
 class DeskApplicationRef(BaseModel):
     model_config=ConfigDict(extra="forbid")
     request_id: UUID
     widget_index: int=Field(ge=0,le=63,strict=True)
+
+class DeskComponentBinding(DeskApplicationRef):
+    id:str=Field(pattern=r"^c_[a-z][a-z0-9_]{0,23}$")
+    component_id:str=Field(pattern=r"^c_[a-z][a-z0-9_]{0,23}$")
 
 class DeskLayout(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -364,14 +597,21 @@ class DeskLayout(BaseModel):
     columns: list[list[str]] | None = Field(default=None,min_length=1,max_length=10)
     tree: dict | None = None
     application: DeskApplicationRef | None = None
+    bindings:list[DeskComponentBinding]|None=Field(default=None,min_length=1,max_length=8)
 
     @model_validator(mode="after")
     def unique_panels(self):
         ids = {p.id for p in self.panels}
         native={"chat","work","sources","files","activity","apps"}
         dynamic=ids-native
-        if dynamic and (self.application is None or len(dynamic)>8 or any(not re.fullmatch(r"c_[a-z][a-z0-9_]{0,23}",p) for p in dynamic)) or self.application is not None and not dynamic or self.application is None and len(ids)>6:
+        bound=self.application is not None or self.bindings is not None
+        if self.application is not None and self.bindings is not None:
+            raise ValueError("Choose one application binding format")
+        if dynamic and (not bound or len(dynamic)>8 or any(not re.fullmatch(r"c_[a-z][a-z0-9_]{0,23}",p) for p in dynamic)) or bound and not dynamic or not bound and len(ids)>6:
             raise ValueError("Invalid application component binding")
+        if self.bindings is not None:
+            if {b.id for b in self.bindings}!=dynamic or len(self.bindings)!=len(dynamic) or len({(b.request_id,b.widget_index,b.component_id) for b in self.bindings})!=len(dynamic):
+                raise ValueError("Every dynamic panel must bind a distinct recorded component")
         if len(ids) != len(self.panels) or "chat" not in ids:
             raise ValueError("Include chat exactly once and do not repeat any panel")
         if self.tree is not None:
@@ -408,7 +648,7 @@ class DeskLayoutPatch(BaseModel):
 
     @model_validator(mode="after")
     def reusable_project_only(self):
-        if self.layout is not None and self.layout.application is not None:
+        if self.layout is not None and (self.layout.application is not None or self.layout.bindings is not None):
             raise ValueError("Response-bound applications are saved to a conversation, not a project")
         return self
 
@@ -460,16 +700,50 @@ async def _read_conversation_desk(db, owner, cid):
         owner,cid))
 
 
-async def _write_conversation_desk(db, owner, cid, payload):
+def _locked_layout_signature(layout,panel_id):
+    if layout is None:
+        return None
+    panels=layout["panels"]
+    index=next((i for i,p in enumerate(panels) if p["id"]==panel_id),None)
+    if index is None:
+        return None
+    panel=panels[index]
+    def path(node,route=()):
+        if node["type"]=="panel":
+            return route if node["id"]==panel_id else None
+        for i,child in enumerate(node["children"]):
+            found=path(child,route+((node["type"],node.get("axis"),i),))
+            if found is not None:
+                return found
+        return None
+    placement=path(layout["tree"]) if "tree" in layout else (
+        next(((i,col.index(panel_id)) for i,col in enumerate(layout["columns"]) if panel_id in col),None)
+        if "columns" in layout else (index,))
+    binding=next((b for b in layout.get("bindings",[]) if b["id"]==panel_id),None)
+    if binding is None and panel_id.startswith("c_") and layout.get("application"):
+        binding={"id":panel_id,**layout["application"],"component_id":panel_id}
+    return (index,panel["size"],panel.get("locked") is True,placement,binding)
+
+def _layout_respects_locks(prior,next_layout):
+    return prior is None or all(
+        not panel.get("locked") or _locked_layout_signature(prior,panel["id"])==_locked_layout_signature(next_layout,panel["id"])
+        for panel in prior["panels"])
+
+async def _write_conversation_desk(db, owner, cid, payload, *,respect_locks=False):
     async with db.transaction():
         await _project_lock(db,owner)
         prior=await _read_conversation_desk(db,owner,cid)
-        if payload.layout is not None and payload.layout.application is not None:
-            if not await db.fetchval("SELECT 1 FROM dz_first_party_chat_requests WHERE owner_id=$1 AND conversation_id=$2 AND request_id=$3 AND status='completed'",owner,cid,payload.layout.application.request_id):
-                raise HTTPException(404,"Application response not found in this conversation")
+        if payload.layout is not None:
+            refs=({payload.layout.application.request_id} if payload.layout.application is not None else
+                  {b.request_id for b in payload.layout.bindings or []})
+            for rid in refs:
+                if not await db.fetchval("SELECT 1 FROM dz_first_party_chat_requests WHERE owner_id=$1 AND conversation_id=$2 AND request_id=$3 AND status='completed'",owner,cid,rid):
+                    raise HTTPException(404,"Application response not found in this conversation")
         if prior["revision"]!=payload.expected_revision:
             raise HTTPException(409,"Conversation layout changed; refresh before saving")
         layout=payload.layout.model_dump(mode="json",exclude_none=True) if payload.layout is not None else None
+        if respect_locks and not _layout_respects_locks(prior["layout"],layout):
+            raise HTTPException(409,"A locked workspace panel would change; unlock it explicitly before scheduling this change")
         if layout==prior["layout"]:
             return prior
         revision=prior["revision"]+1
@@ -502,11 +776,557 @@ async def write_conversation_layout(conversation_id:UUID,payload:ConversationLay
         return await _write_conversation_desk(db,owner,conversation_id,payload)
 
 
+class SharedColumn(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    label:str=Field(min_length=1,max_length=80)
+    kind:Literal["text","number"]
+
+class SharedTable(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    columns:list[SharedColumn]=Field(min_length=1,max_length=12)
+    rows:list[list[str]]=Field(max_length=200)
+
+    @model_validator(mode="after")
+    def typed_cells(self):
+        for row in self.rows:
+            if len(row)!=len(self.columns):
+                raise ValueError("Row width differs from the column schema")
+            for value,column in zip(row,self.columns):
+                if len(value)>500 or re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f]",value):
+                    raise ValueError("Invalid cell text")
+                if column.kind=="number" and value!="":
+                    if len(value)>32 or not re.fullmatch(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?",value) or not math.isfinite(float(value)) or abs(float(value))>1e12:
+                        raise ValueError("Invalid numeric cell")
+        if len(self.model_dump_json().encode("utf-8"))>131072:
+            raise ValueError("Application data exceeds size limit")
+        return self
+
+class SharedApplicationCreate(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    id:UUID
+    title:str=Field(min_length=1,max_length=80)
+    data:SharedTable
+
+class SharedApplicationPatch(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    expected_revision:int=Field(ge=1,le=9007199254740990,strict=True)
+    data:SharedTable
+
+class SharedInvite(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    role:Literal["viewer","editor"]
+
+class SharedJoin(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    token:str=Field(pattern=r"^[A-Za-z0-9_-]{43}$")
+    label:str=Field(min_length=1,max_length=80)
+
+def _shared_ready(request):
+    if not getattr(request.app.state,"personal_shared_applications_ready",False):
+        raise HTTPException(503,"Shared application storage unavailable")
+
+async def _shared_app_lock(db,app_id):
+    await db.execute("SELECT pg_advisory_xact_lock(hashtextextended($1,0))","dz-shared-app:"+str(app_id))
+
+async def _shared_app_read(db,principal,app_id):
+    row=await db.fetchrow("""SELECT a.id,a.owner_id,a.title,a.revision,a.data,
+        CASE WHEN a.owner_id=$1 THEN 'owner' ELSE m.role END AS role
+        FROM dz_shared_applications a LEFT JOIN dz_shared_application_members m
+        ON m.app_id=a.id AND m.principal_id=$1
+        WHERE a.id=$2 AND (a.owner_id=$1 OR m.principal_id IS NOT NULL)""",principal,app_id)
+    if row is None:
+        raise HTTPException(404,"Application not found")
+    raw=row["data"]
+    data=SharedTable.model_validate(json.loads(raw) if isinstance(raw,str) else raw)
+    return {"id":str(row["id"]),"title":row["title"],"revision":int(row["revision"]),
+            "role":row["role"],"data":data.model_dump(mode="json")}
+
+async def _shared_app_list(db,principal):
+    rows=await db.fetch("""SELECT a.id,a.title,a.revision,
+        CASE WHEN a.owner_id=$1 THEN 'owner' ELSE m.role END AS role
+        FROM dz_shared_applications a LEFT JOIN dz_shared_application_members m
+        ON m.app_id=a.id AND m.principal_id=$1
+        WHERE a.owner_id=$1 OR m.principal_id IS NOT NULL
+        ORDER BY a.updated_at DESC,a.id LIMIT 100""",principal)
+    return {"applications":[{"id":str(r["id"]),"title":r["title"],"revision":int(r["revision"]),"role":r["role"]} for r in rows]}
+
+async def _shared_app_create(db,principal,payload):
+    title=_project_name(payload.title)
+    data=payload.data.model_dump(mode="json")
+    async with db.transaction():
+        await _project_lock(db,principal)
+        await _shared_app_lock(db,payload.id)
+        if await db.fetchval("SELECT 1 FROM dz_shared_applications WHERE id=$1",payload.id):
+            old=await _shared_app_read(db,principal,payload.id)
+            if old["role"]!="owner" or old["title"]!=title or old["data"]!=data:
+                raise HTTPException(409,"Application identifier already used")
+            return old
+        if await db.fetchval("SELECT count(*) FROM dz_shared_applications WHERE owner_id=$1",principal)>=100:
+            raise HTTPException(409,"Application limit reached")
+        await db.execute("INSERT INTO dz_shared_applications(id,owner_id,title,revision,data) VALUES($1,$2,$3,1,$4::jsonb)",payload.id,principal,title,json.dumps(data))
+        return await _shared_app_read(db,principal,payload.id)
+
+async def _shared_app_update(db,principal,app_id,payload):
+    async with db.transaction():
+        await _shared_app_lock(db,app_id)
+        old=await _shared_app_read(db,principal,app_id)
+        if old["role"] not in ("owner","editor"):
+            raise HTTPException(403,"Application is read-only")
+        if old["revision"]!=payload.expected_revision:
+            raise HTTPException(409,"Application changed; review latest values")
+        data=payload.data.model_dump(mode="json")
+        if data!=old["data"]:
+            await db.execute("UPDATE dz_shared_applications SET data=$2::jsonb,revision=revision+1,updated_at=now() WHERE id=$1",app_id,json.dumps(data))
+        return await _shared_app_read(db,principal,app_id)
+
+async def _shared_app_invite(db,principal,app_id,role):
+    async with db.transaction():
+        await _shared_app_lock(db,app_id)
+        if (await _shared_app_read(db,principal,app_id))["role"]!="owner":
+            raise HTTPException(403,"Only the application owner can invite")
+        await db.execute("DELETE FROM dz_shared_application_invites WHERE app_id=$1 AND expires_at<=now()",app_id)
+        if await db.fetchval("SELECT count(*) FROM dz_shared_application_invites WHERE app_id=$1",app_id)>=20:
+            raise HTTPException(409,"Pending invitation limit reached")
+        token=secrets.token_urlsafe(32)
+        digest=hashlib.sha256(token.encode()).hexdigest()
+        await db.execute("INSERT INTO dz_shared_application_invites(token_hash,app_id,role,expires_at) VALUES($1,$2,$3,now()+interval '1 day')",digest,app_id,role)
+        return {"token":token,"role":role,"expires_in_seconds":86400}
+
+async def _shared_app_join(db,principal,payload):
+    digest=hashlib.sha256(payload.token.encode()).hexdigest()
+    label=_project_name(payload.label)
+    async with db.transaction():
+        app_id=await db.fetchval("SELECT app_id FROM dz_shared_application_invites WHERE token_hash=$1 AND expires_at>now()",digest)
+        if app_id is None:
+            raise HTTPException(404,"Invitation unavailable or expired")
+        await _shared_app_lock(db,app_id)
+        invite=await db.fetchrow("SELECT role FROM dz_shared_application_invites WHERE token_hash=$1 AND app_id=$2 AND expires_at>now() FOR UPDATE",digest,app_id)
+        if invite is None:
+            raise HTTPException(404,"Invitation unavailable or expired")
+        if await db.fetchval("SELECT 1 FROM dz_shared_applications WHERE id=$1 AND owner_id=$2",app_id,principal):
+            raise HTTPException(409,"Already the application owner")
+        if await db.fetchval("SELECT count(*) FROM dz_shared_application_members WHERE app_id=$1",app_id)>=50:
+            raise HTTPException(409,"Application member limit reached")
+        # Joining never silently upgrades an existing role; the owner must revoke
+        # and issue a new invitation if the participant's authority should change.
+        await db.execute("""INSERT INTO dz_shared_application_members(app_id,principal_id,role,label)
+            VALUES($1,$2,$3,$4) ON CONFLICT(app_id,principal_id) DO NOTHING""",app_id,principal,invite["role"],label)
+        await db.execute("DELETE FROM dz_shared_application_invites WHERE token_hash=$1",digest)
+        return await _shared_app_read(db,principal,app_id)
+
+@router.get("/applications")
+async def list_shared_applications(request:Request):
+    principal=await _owner(request,changing=False)
+    _shared_ready(request)
+    async with _conversation_db() as db:
+        return await _shared_app_list(db,principal)
+
+@router.post("/applications")
+async def create_shared_application(payload:SharedApplicationCreate,request:Request):
+    principal=await _owner(request,changing=True)
+    _shared_ready(request)
+    async with _conversation_db() as db:
+        return await _shared_app_create(db,principal,payload)
+
+@router.post("/applications/join")
+async def join_shared_application(payload:SharedJoin,request:Request):
+    principal=await _owner(request,changing=True)
+    _shared_ready(request)
+    async with _conversation_db() as db:
+        return await _shared_app_join(db,principal,payload)
+
+@router.get("/applications/{app_id}")
+async def read_shared_application(app_id:UUID,request:Request):
+    principal=await _owner(request,changing=False)
+    _shared_ready(request)
+    async with _conversation_db() as db:
+        return await _shared_app_read(db,principal,app_id)
+
+@router.patch("/applications/{app_id}")
+async def update_shared_application(app_id:UUID,payload:SharedApplicationPatch,request:Request):
+    principal=await _owner(request,changing=True)
+    _shared_ready(request)
+    async with _conversation_db() as db:
+        return await _shared_app_update(db,principal,app_id,payload)
+
+@router.post("/applications/{app_id}/invites")
+async def invite_shared_application(app_id:UUID,payload:SharedInvite,request:Request):
+    principal=await _owner(request,changing=True)
+    _shared_ready(request)
+    async with _conversation_db() as db:
+        return await _shared_app_invite(db,principal,app_id,payload.role)
+
+@router.get("/applications/{app_id}/members")
+async def shared_application_members(app_id:UUID,request:Request):
+    principal=await _owner(request,changing=False)
+    _shared_ready(request)
+    async with _conversation_db() as db:
+        async with db.transaction():
+            await _shared_app_lock(db,app_id)
+            if (await _shared_app_read(db,principal,app_id))["role"]!="owner":
+                raise HTTPException(403,"Only the application owner can view membership")
+            rows=await db.fetch("SELECT principal_id,label,role FROM dz_shared_application_members WHERE app_id=$1 ORDER BY label,principal_id LIMIT 50",app_id)
+            return {"members":[dict(row) for row in rows]}
+
+@router.delete("/applications/{app_id}/members/{member_id}")
+async def revoke_shared_member(app_id:UUID,member_id:str,request:Request):
+    principal=await _owner(request,changing=True)
+    _shared_ready(request)
+    async with _conversation_db() as db:
+        async with db.transaction():
+            await _shared_app_lock(db,app_id)
+            if (await _shared_app_read(db,principal,app_id))["role"]!="owner":
+                raise HTTPException(403,"Only the application owner can revoke membership")
+            await db.execute("DELETE FROM dz_shared_application_members WHERE app_id=$1 AND principal_id=$2",app_id,member_id)
+    return {"removed":True}
+
+@router.delete("/applications/{app_id}/invites")
+async def revoke_shared_invites(app_id:UUID,request:Request):
+    principal=await _owner(request,changing=True)
+    _shared_ready(request)
+    async with _conversation_db() as db:
+        async with db.transaction():
+            await _shared_app_lock(db,app_id)
+            if (await _shared_app_read(db,principal,app_id))["role"]!="owner":
+                raise HTTPException(403,"Only the application owner can revoke invitations")
+            await db.execute("DELETE FROM dz_shared_application_invites WHERE app_id=$1",app_id)
+    return {"removed":True}
+
+@router.delete("/applications/{app_id}")
+async def delete_shared_application(app_id:UUID,expected_revision:int,request:Request):
+    principal=await _owner(request,changing=True)
+    _shared_ready(request)
+    async with _conversation_db() as db:
+        async with db.transaction():
+            await _shared_app_lock(db,app_id)
+            old=await _shared_app_read(db,principal,app_id)
+            if old["role"]!="owner":
+                raise HTTPException(403,"Only the application owner can delete")
+            if old["revision"]!=expected_revision:
+                raise HTTPException(409,"Application changed; refresh before deleting")
+            await db.execute("DELETE FROM dz_shared_applications WHERE id=$1",app_id)
+    return {"removed":True,"id":str(app_id)}
+
+def shared_application_tools(*,owner,db_factory,authorize,durable=False):
+    from langchain_core.tools import tool, ToolException
+    @tool
+    async def shared_applications_list()->dict:
+        """List independent shared data applications that the current principal may access."""
+        await authorize()
+        async with db_factory() as db:
+            return await _shared_app_list(db,owner)
+    @tool
+    async def shared_application_get(app_id:UUID)->dict:
+        """Read a shared application and its current revision. Discover ids through the list tool."""
+        await authorize()
+        async with db_factory() as db:
+            return await _shared_app_read(db,owner,app_id)
+    @tool
+    async def shared_application_update(app_id:UUID,expected_revision:int,data:SharedTable)->dict:
+        """Update the independent shared table only when requested by the user and their role permits editing. Use the exact current revision; never retry a conflict without review."""
+        await authorize()
+        async with db_factory() as db:
+            receipt=await _shared_app_update(db,owner,app_id,SharedApplicationPatch(expected_revision=expected_revision,data=data))
+            checked=await _shared_app_read(db,owner,app_id)
+            if checked!=receipt or checked['data']!=data.model_dump(mode='json'):
+                raise ToolException('Application write outcome unconfirmed; do not replay')
+        from .effect_reconciliation import record_observation
+        return await record_observation(checked,source='shared_application_readback',verified=True)
+    bound=[with_workflow_contract(t,SHARED_APPLICATION_CONTRACTS[t.name]) for t in (shared_application_get,shared_application_update)]
+    return bound if durable else [shared_applications_list,*bound]
+
+
+class ExtensionManifest(BaseModel):
+    model_config=ConfigDict(extra="forbid",strict=True)
+    sdk_version:Literal[1]
+    identifier:str=Field(pattern=r"^[a-z][a-z0-9_-]{0,39}\.[a-z][a-z0-9_-]{0,39}$")
+    version:str=Field(pattern=r"^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$")
+    title:str=Field(min_length=1,max_length=80)
+    description:str=Field(max_length=500)
+    capabilities:list[Literal["shared_table_read","shared_table_stage"]]=Field(max_length=2)
+    html:str=Field(min_length=1,max_length=262144)
+
+    @model_validator(mode="after")
+    def bounded(self):
+        if len(self.html.encode("utf-8"))>262144 or not self.html.strip() or len(set(self.capabilities))!=len(self.capabilities):
+            raise ValueError("Invalid extension resource or capability list")
+        return self
+
+class ExtensionInstall(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    manifest:ExtensionManifest
+    expected_revision:int=Field(ge=0,le=9007199254740990,strict=True)
+    expected_sha256:str=Field(pattern=r"^[a-f0-9]{64}$")
+
+class ExtensionToggle(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    expected_revision:int=Field(ge=1,le=9007199254740990,strict=True)
+    enabled:bool=Field(strict=True)
+
+class ExtensionRead(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    extension_revision:int=Field(ge=1,le=9007199254740990,strict=True)
+    app_id:UUID
+
+class ExtensionApply(ExtensionRead):
+    expected_revision:int=Field(ge=1,le=9007199254740990,strict=True)
+    data:SharedTable
+
+def _extensions_ready(request):
+    if not getattr(request.app.state,"personal_extensions_ready",False):
+        raise HTTPException(503,"Extension storage unavailable")
+
+async def _extension_lock(db,owner,identifier):
+    await db.execute("SELECT pg_advisory_xact_lock(hashtextextended($1,0))","dz-extension:"+owner+":"+identifier)
+
+def _extension_receipt(row,*,include_html=False):
+    raw=row["manifest"]
+    manifest=ExtensionManifest.model_validate(json.loads(raw) if isinstance(raw,str) else raw)
+    digest=hashlib.sha256(manifest.html.encode()).hexdigest()
+    if not secrets.compare_digest(digest,str(row["sha256"])):
+        raise HTTPException(503,"Extension resource integrity mismatch")
+    return {"manifest":manifest.model_dump(mode="json",exclude=set() if include_html else {"html"}),
+            "sha256":digest,"revision":int(row["revision"]),"enabled":bool(row["enabled"])}
+
+async def _extension_get(db,owner,identifier,*,include_html=False):
+    row=await db.fetchrow("SELECT manifest,sha256,revision,enabled FROM dz_personal_extensions WHERE owner_id=$1 AND identifier=$2",owner,identifier)
+    if row is None:
+        raise HTTPException(404,"Extension not found")
+    return _extension_receipt(row,include_html=include_html)
+
+async def _extension_install(db,owner,payload):
+    manifest=payload.manifest
+    digest=hashlib.sha256(manifest.html.encode()).hexdigest()
+    if not secrets.compare_digest(digest,payload.expected_sha256):
+        raise HTTPException(422,"Reviewed extension digest differs")
+    async with db.transaction():
+        await _project_lock(db,owner)
+        await _extension_lock(db,owner,manifest.identifier)
+        row=await db.fetchrow("SELECT manifest,sha256,revision,enabled FROM dz_personal_extensions WHERE owner_id=$1 AND identifier=$2",owner,manifest.identifier)
+        if row is None:
+            if payload.expected_revision!=0:
+                raise HTTPException(409,"Extension changed or removed")
+            if await db.fetchval("SELECT count(*) FROM dz_personal_extensions WHERE owner_id=$1",owner)>=30:
+                raise HTTPException(409,"Installed extension limit reached")
+            await db.execute("""INSERT INTO dz_personal_extensions(owner_id,identifier,revision,manifest,sha256,enabled)
+                VALUES($1,$2,1,$3::jsonb,$4,false)""",owner,manifest.identifier,manifest.model_dump_json(),digest)
+        else:
+            old=_extension_receipt(row,include_html=True)
+            if old["revision"]!=payload.expected_revision:
+                raise HTTPException(409,"Extension changed; review latest version")
+            if old["manifest"]==manifest.model_dump(mode="json"):
+                return _extension_receipt(row)
+            if tuple(map(int,manifest.version.split(".")))<=tuple(map(int,old["manifest"]["version"].split("."))):
+                raise HTTPException(409,"Changed extension requires a newer version")
+            # A code or permission update always disables execution until the
+            # user explicitly enables that exact reviewed version again.
+            await db.execute("""UPDATE dz_personal_extensions SET revision=revision+1,manifest=$3::jsonb,
+                sha256=$4,enabled=false,updated_at=now() WHERE owner_id=$1 AND identifier=$2""",
+                owner,manifest.identifier,manifest.model_dump_json(),digest)
+        return await _extension_get(db,owner,manifest.identifier)
+
+async def _require_extension_capability(db,owner,identifier,revision,capability):
+    extension=await _extension_get(db,owner,identifier)
+    if not extension["enabled"] or extension["revision"]!=revision:
+        raise HTTPException(409,"Extension disabled or changed; reopen the reviewed version")
+    if capability not in extension["manifest"]["capabilities"]:
+        raise HTTPException(403,"Extension capability not declared")
+    return extension
+
+@router.get("/extensions")
+async def list_extensions(request:Request):
+    owner=await _owner(request,changing=False)
+    _extensions_ready(request)
+    async with _conversation_db() as db:
+        rows=await db.fetch("SELECT manifest,sha256,revision,enabled FROM dz_personal_extensions WHERE owner_id=$1 ORDER BY identifier LIMIT 30",owner)
+    return {"extensions":[_extension_receipt(r) for r in rows]}
+
+@router.post("/extensions")
+async def install_extension(payload:ExtensionInstall,request:Request):
+    owner=await _owner(request,changing=True)
+    _extensions_ready(request)
+    async with _conversation_db() as db:
+        return await _extension_install(db,owner,payload)
+
+@router.get("/extensions/{identifier}")
+async def open_extension(identifier:str,request:Request):
+    owner=await _owner(request,changing=False)
+    _extensions_ready(request)
+    async with _conversation_db() as db:
+        result=await _extension_get(db,owner,identifier,include_html=True)
+    if not result["enabled"]:
+        raise HTTPException(409,"Extension is disabled")
+    return result
+
+@router.patch("/extensions/{identifier}")
+async def toggle_extension(identifier:str,payload:ExtensionToggle,request:Request):
+    owner=await _owner(request,changing=True)
+    _extensions_ready(request)
+    async with _conversation_db() as db:
+        async with db.transaction():
+            await _extension_lock(db,owner,identifier)
+            old=await _extension_get(db,owner,identifier)
+            if old["revision"]!=payload.expected_revision:
+                raise HTTPException(409,"Extension changed")
+            if old["enabled"]!=payload.enabled:
+                await db.execute("""UPDATE dz_personal_extensions SET enabled=$3,revision=revision+1,updated_at=now()
+                    WHERE owner_id=$1 AND identifier=$2""",owner,identifier,payload.enabled)
+            return await _extension_get(db,owner,identifier)
+
+@router.delete("/extensions/{identifier}")
+async def delete_extension(identifier:str,expected_revision:int,request:Request):
+    owner=await _owner(request,changing=True)
+    _extensions_ready(request)
+    async with _conversation_db() as db:
+        async with db.transaction():
+            await _extension_lock(db,owner,identifier)
+            old=await _extension_get(db,owner,identifier)
+            if old["revision"]!=expected_revision:
+                raise HTTPException(409,"Extension changed")
+            await db.execute("DELETE FROM dz_personal_extensions WHERE owner_id=$1 AND identifier=$2",owner,identifier)
+    return {"removed":True,"identifier":identifier}
+
+@router.post("/extensions/{identifier}/read")
+async def extension_read(identifier:str,payload:ExtensionRead,request:Request):
+    owner=await _owner(request,changing=True)
+    _extensions_ready(request)
+    _shared_ready(request)
+    async with _conversation_db() as db:
+        async with db.transaction():
+            await _extension_lock(db,owner,identifier)
+            await _require_extension_capability(db,owner,identifier,payload.extension_revision,"shared_table_read")
+            return await _shared_app_read(db,owner,payload.app_id)
+
+@router.post("/extensions/{identifier}/apply")
+async def extension_apply(identifier:str,payload:ExtensionApply,request:Request):
+    # Trusted host confirmation invokes this route, never the sandbox.
+    owner=await _owner(request,changing=True)
+    _extensions_ready(request)
+    _shared_ready(request)
+    async with _conversation_db() as db:
+        async with db.transaction():
+            await _extension_lock(db,owner,identifier)
+            await _require_extension_capability(db,owner,identifier,payload.extension_revision,"shared_table_stage")
+            return await _shared_app_update(db,owner,payload.app_id,SharedApplicationPatch(expected_revision=payload.expected_revision,data=payload.data))
+
+
+class NamedWorkspaceCreate(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    id:UUID
+    conversation_id:UUID
+    name:str=Field(min_length=1,max_length=80)
+    layout:DeskLayout
+
+class NamedWorkspacePatch(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    expected_revision:int=Field(ge=1,le=9007199254740990,strict=True)
+    name:str=Field(min_length=1,max_length=80)
+    layout:DeskLayout|None=None
+
+def _named_workspace_ready(request):
+    if not getattr(request.app.state,"personal_named_workspaces_ready",False):
+        raise HTTPException(503,"Named workspace storage unavailable")
+
+def _named_workspace_receipt(row):
+    layout=row["layout"]
+    return {"id":str(row["id"]),"conversation_id":str(row["conversation_id"]),
+            "name":row["name"],"revision":int(row["revision"]),
+            "layout":DeskLayout.model_validate(json.loads(layout) if isinstance(layout,str) else layout).model_dump(mode="json",exclude_none=True)}
+
+async def _named_workspace_source(db,owner,cid,layout):
+    await _require_conversation(db,user=owner,conversation_id=cid)
+    refs={layout.application.request_id} if layout.application else {b.request_id for b in layout.bindings or []}
+    for rid in refs:
+        if not await db.fetchval("SELECT 1 FROM dz_first_party_chat_requests WHERE owner_id=$1 AND conversation_id=$2 AND request_id=$3 AND status='completed'",owner,cid,rid):
+            raise HTTPException(404,"Application response not found in this conversation")
+
+async def _named_workspace_get(db,owner,workspace_id):
+    row=await db.fetchrow("""SELECT w.id,w.conversation_id,w.name,w.revision,w.layout
+        FROM dz_personal_named_workspaces w JOIN dz_first_party_conversations c
+        ON c.id=w.conversation_id AND c.owner_id=w.owner_id
+        WHERE w.owner_id=$1 AND w.id=$2""",owner,workspace_id)
+    if row is None:
+        raise HTTPException(404,"Named workspace not found")
+    return _named_workspace_receipt(row)
+
+async def _named_workspace_create(db,owner,payload):
+    name=_project_name(payload.name)
+    layout=payload.layout.model_dump(mode="json",exclude_none=True)
+    async with db.transaction():
+        await _project_lock(db,owner)
+        await _named_workspace_source(db,owner,payload.conversation_id,payload.layout)
+        existing=await db.fetchval("SELECT 1 FROM dz_personal_named_workspaces WHERE owner_id=$1 AND id=$2",owner,payload.id)
+        if existing:
+            prior=await _named_workspace_get(db,owner,payload.id)
+            if prior["conversation_id"]!=str(payload.conversation_id) or prior["name"]!=name or prior["layout"]!=layout:
+                raise HTTPException(409,"Named workspace identifier already used")
+            return prior
+        if await db.fetchval("SELECT count(*) FROM dz_personal_named_workspaces WHERE owner_id=$1",owner)>=100:
+            raise HTTPException(409,"Named workspace limit reached")
+        await db.execute("""INSERT INTO dz_personal_named_workspaces(owner_id,id,conversation_id,name,revision,layout)
+            VALUES($1,$2,$3,$4,1,$5::jsonb)""",owner,payload.id,payload.conversation_id,name,json.dumps(layout))
+        return await _named_workspace_get(db,owner,payload.id)
+
+async def _named_workspace_patch(db,owner,workspace_id,payload):
+    name=_project_name(payload.name)
+    async with db.transaction():
+        await _project_lock(db,owner)
+        prior=await _named_workspace_get(db,owner,workspace_id)
+        if prior["revision"]!=payload.expected_revision:
+            raise HTTPException(409,"Named workspace changed; refresh before saving")
+        layout=payload.layout.model_dump(mode="json",exclude_none=True) if payload.layout else prior["layout"]
+        await _named_workspace_source(db,owner,UUID(prior["conversation_id"]),DeskLayout.model_validate(layout))
+        if prior["name"]==name and prior["layout"]==layout:
+            return prior
+        await db.execute("""UPDATE dz_personal_named_workspaces SET name=$3,layout=$4::jsonb,
+            revision=revision+1,updated_at=now() WHERE owner_id=$1 AND id=$2""",owner,workspace_id,name,json.dumps(layout))
+        return await _named_workspace_get(db,owner,workspace_id)
+
+@router.get("/workspaces")
+async def list_named_workspaces(request:Request):
+    owner=await _owner(request,changing=False)
+    _named_workspace_ready(request)
+    async with _conversation_db() as db:
+        rows=await db.fetch("""SELECT w.id,w.conversation_id,w.name,w.revision,w.layout
+            FROM dz_personal_named_workspaces w JOIN dz_first_party_conversations c
+            ON c.id=w.conversation_id AND c.owner_id=w.owner_id
+            WHERE w.owner_id=$1 ORDER BY w.updated_at DESC,w.id LIMIT 100""",owner)
+    return {"workspaces":[_named_workspace_receipt(row) for row in rows]}
+
+@router.post("/workspaces")
+async def create_named_workspace(payload:NamedWorkspaceCreate,request:Request):
+    owner=await _owner(request,changing=True)
+    _named_workspace_ready(request)
+    async with _conversation_db() as db:
+        return await _named_workspace_create(db,owner,payload)
+
+@router.patch("/workspaces/{workspace_id}")
+async def patch_named_workspace(workspace_id:UUID,payload:NamedWorkspacePatch,request:Request):
+    owner=await _owner(request,changing=True)
+    _named_workspace_ready(request)
+    async with _conversation_db() as db:
+        return await _named_workspace_patch(db,owner,workspace_id,payload)
+
+@router.delete("/workspaces/{workspace_id}")
+async def remove_named_workspace(workspace_id:UUID,expected_revision:int,request:Request):
+    owner=await _owner(request,changing=True)
+    _named_workspace_ready(request)
+    async with _conversation_db() as db:
+        async with db.transaction():
+            await _project_lock(db,owner)
+            prior=await _named_workspace_get(db,owner,workspace_id)
+            if prior["revision"]!=expected_revision:
+                raise HTTPException(409,"Named workspace changed; refresh before removing")
+            await db.execute("DELETE FROM dz_personal_named_workspaces WHERE owner_id=$1 AND id=$2",owner,workspace_id)
+    return {"removed":True,"id":str(workspace_id)}
+
+
 class WorkspaceValuesPatch(BaseModel):
     model_config=ConfigDict(extra="forbid")
     expected_revision:int=Field(ge=0,le=9007199254740990,strict=True)
-    values:list[str]=Field(min_length=2,max_length=24)
+    values:list[str]=Field(min_length=1,max_length=24)
     value_kind:Literal["numeric","text","toggle","tasks"]="numeric"
+    schema_json:str|None=Field(default=None,max_length=8192)
 
     @model_validator(mode="after")
     def numeric_values(self):
@@ -546,7 +1366,78 @@ async def _read_workspace_values(db,key):
     return {"revision":int(row["revision"]),"values":values}
 
 
-async def _write_workspace_values(db,owner,cid,rid,path,digest,payload,*,require_existing_kind=False):
+
+def _workspace_object_id(key):
+    # An alias for the existing owner/conversation/response-backed record,
+    # never a bearer grant or a separate state store.
+    return uuid5(NAMESPACE_URL,"dragonzpyder:workspace-object:"+json.dumps([str(x) for x in key],separators=(",",":")))
+
+
+def _workspace_object_schema(raw,digest,kind,length):
+    try:
+        if not isinstance(raw,str) or len(raw)>8192 or hashlib.sha256(raw.encode("utf-8")).hexdigest()!=digest:
+            raise ValueError("Schema digest mismatch")
+        def unique(pairs):
+            out={}
+            for k,v in pairs:
+                if k in out:
+                    raise ValueError("Duplicate schema key")
+                out[k]=v
+            return out
+        data=json.loads(raw,object_pairs_hook=unique)
+        if (not isinstance(data,dict) or set(data)!=({"version","type","title","items"} | ({"value_kind"} if kind!="numeric" else set()))
+                or type(data["version"]) is not int or data["version"]!=7 or data["type"]!="workspace_sheet"
+                or data.get("value_kind","numeric")!=kind or not isinstance(data["title"],str)
+                or not data["title"].strip() or len(data["title"])>120
+                or not isinstance(data["items"],list) or len(data["items"])!=length):
+            raise ValueError("Invalid dataset schema")
+        labels=set()
+        values=[]
+        for item in data["items"]:
+            if (not isinstance(item,dict) or set(item)!={"label","value"} or not isinstance(item["label"],str)
+                    or not item["label"].strip() or len(item["label"])>120 or item["label"] in labels):
+                raise ValueError("Invalid dataset item")
+            labels.add(item["label"])
+            value=item["value"]
+            if kind=="text":
+                if not isinstance(value,str):
+                    raise ValueError("Invalid text item")
+                values.append(value)
+            elif type(value) not in (int,float) or abs(value)>1e12 or not math.isfinite(value):
+                raise ValueError("Invalid numeric item")
+            elif kind in ("tasks","toggle"):
+                if value not in ((0,1,2) if kind=="tasks" else (0,1)):
+                    raise ValueError("Invalid state item")
+                values.append(str(int(value)))
+            else:
+                values.append(str(value))
+        WorkspaceValuesPatch(expected_revision=0,values=values,value_kind=kind)
+        return data
+    except (ValueError,TypeError,KeyError,OverflowError,RecursionError):
+        raise HTTPException(422,"Invalid workspace object schema") from None
+
+
+async def _read_workspace_object(db,owner,cid,object_id):
+    await _require_conversation(db,user=owner,conversation_id=cid)
+    # Existing per-conversation quota bounds this scan; no global ID lookup.
+    rows=await db.fetch("""SELECT request_id,widget_path,schema_hash,revision,values_json,value_kind,schema_json
+        FROM dz_personal_workspace_values WHERE owner_id=$1 AND conversation_id=$2 AND schema_json IS NOT NULL LIMIT 129""",owner,cid)
+    if len(rows)>128:
+        raise HTTPException(409,"Workspace object inventory exceeds limit")
+    for row in rows:
+        key=(owner,cid,row["request_id"],row["widget_path"],str(row["schema_hash"]))
+        if _workspace_object_id(key)!=object_id:
+            continue
+        await _workspace_value_key(db,*key)
+        values=row["values_json"]
+        values=json.loads(values) if isinstance(values,str) else values
+        _workspace_object_schema(row["schema_json"],key[-1],row["value_kind"],len(values))
+        return {"object_id":str(object_id),"request_id":str(key[2]),"path":key[3],"digest":key[4],
+                "schema_json":row["schema_json"],"revision":int(row["revision"]),"values":values}
+    raise HTTPException(404,"Saved workspace object not found")
+
+
+async def _write_workspace_values(db,owner,cid,rid,path,digest,payload,*,require_existing_kind=False,expected_labels=None):
     async with db.transaction():
         await _project_lock(db,owner)
         key=await _workspace_value_key(db,owner,cid,rid,path,digest)
@@ -557,7 +1448,22 @@ async def _write_workspace_values(db,owner,cid,rid,path,digest,payload,*,require
             WHERE owner_id=$1 AND conversation_id=$2 AND request_id=$3 AND widget_path=$4 AND schema_hash=$5""",*key)
         if (kind is not None and kind!=payload.value_kind) or (require_existing_kind and kind!=payload.value_kind):
             raise HTTPException(409,"Dataset type does not match; review and save from the original editor")
+        if prior["revision"] and len(prior["values"])!=len(payload.values):
+            raise HTTPException(409,"Saved dataset length does not match")
+        if expected_labels is not None:
+            schema=await db.fetchval("""SELECT schema_json FROM dz_personal_workspace_values
+                WHERE owner_id=$1 AND conversation_id=$2 AND request_id=$3 AND widget_path=$4 AND schema_hash=$5""",*key)
+            if not schema:
+                raise HTTPException(409,"A verified saved worksheet schema is required for labelled projection")
+            verified=_workspace_object_schema(schema,digest,payload.value_kind,len(payload.values))
+            if [item["label"] for item in verified["items"]]!=expected_labels:
+                raise HTTPException(409,"Projected labels do not match the saved worksheet")
+        if payload.schema_json is not None:
+            _workspace_object_schema(payload.schema_json,digest,payload.value_kind,len(payload.values))
         if prior["values"]==payload.values and kind is not None:
+            if payload.schema_json is not None:
+                await db.execute("""UPDATE dz_personal_workspace_values SET schema_json=$6
+                    WHERE owner_id=$1 AND conversation_id=$2 AND request_id=$3 AND widget_path=$4 AND schema_hash=$5""",*key,payload.schema_json)
             return prior
         if prior["revision"]==0:
             count=await db.fetchval("SELECT count(*) FROM dz_personal_workspace_values WHERE owner_id=$1 AND conversation_id=$2",owner,cid)
@@ -566,9 +1472,10 @@ async def _write_workspace_values(db,owner,cid,rid,path,digest,payload,*,require
                 raise HTTPException(429,"Saved workspace value quota reached")
         revision=prior["revision"]+1
         await db.execute("""INSERT INTO dz_personal_workspace_values
-            (owner_id,conversation_id,request_id,widget_path,schema_hash,revision,values_json,value_kind)
-            VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8) ON CONFLICT(owner_id,conversation_id,request_id,widget_path,schema_hash)
-            DO UPDATE SET revision=excluded.revision,values_json=excluded.values_json,value_kind=excluded.value_kind""",*key,revision,json.dumps(payload.values),payload.value_kind)
+            (owner_id,conversation_id,request_id,widget_path,schema_hash,revision,values_json,value_kind,schema_json)
+            VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9) ON CONFLICT(owner_id,conversation_id,request_id,widget_path,schema_hash)
+            DO UPDATE SET revision=excluded.revision,values_json=excluded.values_json,value_kind=excluded.value_kind,
+                schema_json=COALESCE(excluded.schema_json,dz_personal_workspace_values.schema_json)""",*key,revision,json.dumps(payload.values),payload.value_kind,payload.schema_json)
         return {"revision":revision,"values":payload.values}
 
 
@@ -576,15 +1483,55 @@ async def _write_workspace_values(db,owner,cid,rid,path,digest,payload,*,require
 # conversation. Neither the model nor an external provider selects the owner.
 from .capability_hub import WorkflowContract, with_workflow_contract
 
+SHARED_APPLICATION_CONTRACTS={
+    'shared_application_get':WorkflowContract('Authorized shared application identity, table and revision','read'),
+    'shared_application_update':WorkflowContract('Committed shared table and revision','write',('expected_revision','data')),
+}
+
 WORKSPACE_VALUE_CONTRACTS={
     "workspace_values_get":WorkflowContract("Saved dataset identity, revision and scalar values","read"),
     "workspace_values_update":WorkflowContract("Committed saved dataset revision and exact scalar values","write",("expected_revision","values")),
 }
 
 
+
+WORKSPACE_LAYOUT_CONTRACTS={
+    "workspace_layout_get":WorkflowContract("Saved conversation layout and revision","read"),
+    "workspace_layout_update":WorkflowContract("Committed saved conversation layout and revision","write",("expected_revision",)),
+}
+
+
+def workspace_layout_tools(*,owner,conversation_id,db_factory,authorize,durable=False):
+    from langchain_core.tools import tool,ToolException
+
+    @tool
+    async def workspace_layout_get()->dict:
+        """Read the saved layout and revision of this conversation. Not the current unsaved client preview."""
+        await authorize()
+        async with db_factory() as db:
+            return await _read_conversation_desk(db,owner,conversation_id)
+
+    @tool
+    async def workspace_layout_update(expected_revision:int,layout:dict|None)->dict:
+        """Confirmed durable plan only: save the literal layout for this conversation, or null to reset. No account, project, permission or provider mutation."""
+        if not durable:
+            raise ToolException("Use the native layout preview for immediate edits, or confirm a durable plan for scheduled changes")
+        await authorize()
+        payload=ConversationLayoutPatch(expected_revision=expected_revision,layout=layout)
+        async with db_factory() as db:
+            receipt=await _write_conversation_desk(db,owner,conversation_id,payload,respect_locks=True)
+            checked=await _read_conversation_desk(db,owner,conversation_id)
+            if checked!=receipt:
+                raise ToolException("Layout write outcome unconfirmed; do not replay")
+        from .effect_reconciliation import record_observation
+        return await record_observation(checked,source="workspace_layout_readback",verified=True)
+
+    return [with_workflow_contract(t,WORKSPACE_LAYOUT_CONTRACTS[t.name]) for t in (workspace_layout_get,workspace_layout_update)]
+
+
 def _workspace_scalar_values(values,kind):
     """Convert JSON scalars only, preserving the declared dataset type."""
-    if not isinstance(values,list) or not 2<=len(values)<=24:
+    if not isinstance(values,list) or not 1<=len(values)<=24:
         raise ValueError("Invalid dataset values")
     result=[]
     for value in values:
@@ -612,11 +1559,12 @@ def workspace_value_tools(*,owner,conversation_id,db_factory,authorize,durable=F
         await authorize()
         async with db_factory() as db:
             await _require_conversation(db,user=owner,conversation_id=conversation_id)
-            rows=await db.fetch("""SELECT request_id,widget_path,schema_hash,revision,value_kind
+            rows=await db.fetch("""SELECT request_id,widget_path,schema_hash,revision,value_kind,schema_json
                 FROM dz_personal_workspace_values WHERE owner_id=$1 AND conversation_id=$2
                 ORDER BY request_id,widget_path,schema_hash LIMIT 128""",owner,conversation_id)
         return {"datasets":[{"request_id":str(row["request_id"]),"path":row["widget_path"],
-            "digest":str(row["schema_hash"]),"revision":int(row["revision"]),"value_kind":row["value_kind"]} for row in rows]}
+            "digest":str(row["schema_hash"]),"revision":int(row["revision"]),"value_kind":row["value_kind"],
+            **({"object_id":str(_workspace_object_id((owner,conversation_id,row["request_id"],row["widget_path"],str(row["schema_hash"])))),"title":json.loads(row["schema_json"])["title"]} if row.get("schema_json") else {})} for row in rows]}
 
     @tool
     async def workspace_values_get(request_id:UUID,path:str,digest:str)->dict:
@@ -630,8 +1578,8 @@ def workspace_value_tools(*,owner,conversation_id,db_factory,authorize,durable=F
         return {"request_id":str(request_id),"path":path,"digest":digest,**receipt}
 
     @tool
-    async def workspace_values_update(request_id:UUID,path:str,digest:str,expected_revision:int,values:list[str|int|float|bool],value_kind:Literal["numeric","text","toggle","tasks"]="numeric")->dict:
-        """For a confirmed workflow only: replace the exact saved dataset values with literal or earlier bound typed scalar values. Preserve its length and revision. Never create a dataset or mutate an external app."""
+    async def workspace_values_update(request_id:UUID,path:str,digest:str,expected_revision:int,values:list[str|int|float|bool],value_kind:Literal["numeric","text","toggle","tasks"]="numeric",expected_labels:list[str]|None=None)->dict:
+        """For a confirmed workflow only: replace the exact saved dataset values with literal or earlier bound typed scalar values. Preserve its length and revision. For workflow_dataset results, supply identical literal expected_labels; the saved schema is rechecked under the write lock. Never create a dataset or mutate an external app."""
         if not durable:
             raise ToolException("Use an explicitly confirmed workflow for unattended dataset updates; the foreground editor is unchanged")
         await authorize()
@@ -643,7 +1591,7 @@ def workspace_value_tools(*,owner,conversation_id,db_factory,authorize,durable=F
                 raise ToolException("Saved dataset missing, changed or incompatible; no update")
             # Existing values must also satisfy the same bounded scalar contract.
             WorkspaceValuesPatch(expected_revision=expected_revision,values=prior["values"],value_kind=value_kind)
-            receipt=await _write_workspace_values(db,owner,conversation_id,request_id,path,digest,payload,require_existing_kind=True)
+            receipt=await _write_workspace_values(db,owner,conversation_id,request_id,path,digest,payload,require_existing_kind=True,expected_labels=expected_labels)
             checked=await _read_workspace_values(db,key)
             if checked!=receipt or checked["values"]!=payload.values:
                 raise ToolException("Dataset write outcome unconfirmed; do not replay")
@@ -674,6 +1622,60 @@ async def write_workspace_values(conversation_id:UUID,request_id:UUID,path:str,d
         return await _write_workspace_values(db,owner,conversation_id,request_id,path,digest,payload)
 
 
+
+class WorkspaceBatchItem(WorkspaceValuesPatch):
+    request_id:UUID
+    path:str=Field(pattern=r"^(?:[0-9]|[1-5][0-9]|6[0-3])(?:\.[0-7]){0,3}$")
+    digest:str=Field(pattern=r"^[a-f0-9]{64}$")
+
+
+class WorkspaceBatchPatch(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    datasets:list[WorkspaceBatchItem]=Field(min_length=2,max_length=4)
+
+    @model_validator(mode="after")
+    def distinct_targets(self):
+        if len({(x.request_id,x.path,x.digest) for x in self.datasets})!=len(self.datasets):
+            raise ValueError("Duplicate workspace dataset target")
+        return self
+
+
+async def _write_workspace_batch(db,owner,cid,payload):
+    # Reuse the existing owner transaction, revision and type checks. Nested
+    # transactions are savepoints on the same connection, not separate commits.
+    async with db.transaction():
+        await _project_lock(db,owner)
+        await _require_conversation(db,user=owner,conversation_id=cid)
+        receipts=[]
+        for item in payload.datasets:
+            key=await _workspace_value_key(db,owner,cid,item.request_id,item.path,item.digest)
+            patch=WorkspaceValuesPatch.model_validate(item.model_dump(exclude={"request_id","path","digest"}))
+            receipt=await _write_workspace_values(db,owner,cid,item.request_id,item.path,item.digest,patch)
+            checked=await _read_workspace_values(db,key)
+            if receipt!=checked or checked["values"]!=patch.values:
+                raise HTTPException(409,"Workspace batch readback not confirmed")
+            receipts.append({"request_id":str(item.request_id),"path":item.path,"digest":item.digest,**checked})
+        return {"datasets":receipts}
+
+
+@router.patch("/conversations/{conversation_id}/workspace-values/batch")
+async def write_workspace_batch(conversation_id:UUID,payload:WorkspaceBatchPatch,request:Request):
+    owner=await _owner(request,changing=True)
+    if not getattr(request.app.state,"personal_workspace_values_ready",False):
+        raise HTTPException(503,"Workspace value storage unavailable")
+    async with _conversation_db() as db:
+        return await _write_workspace_batch(db,owner,conversation_id,payload)
+
+
+@router.get("/conversations/{conversation_id}/objects/{object_id}")
+async def read_workspace_object(conversation_id:UUID,object_id:UUID,request:Request):
+    owner=await _owner(request,changing=False)
+    if not getattr(request.app.state,"personal_workspace_values_ready",False):
+        raise HTTPException(503,"Workspace value storage unavailable")
+    async with _conversation_db() as db:
+        return await _read_workspace_object(db,owner,conversation_id,object_id)
+
+
 @router.get("/projects/{project_id}/layout")
 async def read_project_layout(project_id: UUID, request: Request):
     owner = await _owner(request, changing=False)
@@ -689,19 +1691,20 @@ async def write_project_layout(project_id: UUID, payload: DeskLayoutPatch, reque
         return await _write_desk(db, owner, project_id, payload)
 
 
-@router.get("/status")
 async def status():
     """Non-authority-bearing rollout signal for the web/Android shells."""
     enabled = (os.getenv("DRAGONZPYDER_FIRST_PARTY_CHAT_ENABLED") == "1"
                and os.getenv("DRAGONZPYDER_IDENTITY_HTTP_ENABLED") == "1"
                and os.getenv("DRAGONZPYDER_AGENTS_ENABLED") == "1")
     from .openrouter_voice import enabled as openrouter_voice_enabled
+    from .personal_execution_strategy import enabled as adaptive_model_enabled
     from .media_tools import enabled as media_ready
     from .media_policy import configured_operations
     sha = os.getenv("RAILWAY_GIT_COMMIT_SHA", "")
     staging = ({"staging_release": {"environment": "staging", "commit_sha": sha if len(sha)==40 and all(c in "0123456789abcdef" for c in sha) else None}}
                if os.getenv("RAILWAY_ENVIRONMENT_NAME")=="staging" else {})
     return {**staging, "native_chat_enabled": enabled,
+            "adaptive_model_selection_enabled": enabled and adaptive_model_enabled(),
             "web_search_enabled": enabled and os.getenv("DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED") == "1",
             "modular_voice_enabled": False,  # Retired transport; compatibility field.
             "openrouter_voice_enabled": enabled and openrouter_voice_enabled(),
@@ -728,6 +1731,16 @@ async def status():
             "goal_management_enabled": enabled and os.getenv("DRAGONZPYDER_FIRST_PARTY_GOAL_MANAGEMENT_ENABLED") == "1",
             "web_cutover_enabled": (enabled and
                 os.getenv("DRAGONZPYDER_FIRST_PARTY_WEB_CUTOVER_ENABLED") == "1")}
+
+
+@router.get("/status")
+async def native_status(request:Request):
+    # Keep the existing internal capability helper callable without an HTTP
+    # request; attach isolated storage readiness only at the surface boundary.
+    capabilities=await status()
+    return {**capabilities,"named_workspaces_enabled":bool(capabilities["native_chat_enabled"] and getattr(request.app.state,"personal_named_workspaces_ready",False)),
+            "shared_applications_enabled":bool(capabilities["native_chat_enabled"] and getattr(request.app.state,"personal_shared_applications_ready",False)),
+            "extensions_enabled":bool(capabilities["native_chat_enabled"] and getattr(request.app.state,"personal_extensions_ready",False))}
 
 
 @router.get("/computer/allocations")
@@ -1415,6 +2428,8 @@ def _fingerprint(payload: ChatInput) -> str:
         exclude.add("resume_incomplete_request_id")
     if payload.interaction_modality == "text":
         exclude.add("interaction_modality")  # preserve existing text request fingerprints
+    if payload.execution_strategy=="default":
+        exclude.add("execution_strategy")  # preserve existing request fingerprints
     if not payload.attachment_ids:
         exclude.add("attachment_ids")  # preserve existing ledger fingerprints
     if not payload.automatic_tools:
@@ -2337,6 +3352,8 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
         await authority()
         if payload.request_id is None or payload.resume_request_id is not None or payload.resume_incomplete_request_id is not None or payload.automatic_tools or payload.allow_computer or payload.allow_media or payload.allow_durable:
             raise HTTPException(403, "Voice turn outside granted scope")
+    if payload.execution_strategy!="default" and (authority is not None or payload.interaction_modality!="text" or payload.resume_request_id is not None or payload.resume_incomplete_request_id is not None):
+        raise HTTPException(422,"Execution strategy is available only for new foreground text requests")
     if not payload.message.strip():
         raise HTTPException(422, "Message cannot be blank")
     # Older first-party clients need not send capability flags or a request ID.
@@ -3383,21 +4400,64 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                         appearance_ready=bool(getattr(request.app.state,"personal_appearance_ready",False)),
                         media_allowed=media_run is not None,computer_allowed=computer_run is not None)
                     workflow_tools=bound_events if event_confirmation_id else [*workflow_tools,*bound_events]
-            selected_model=model_client()
+            from .runtime import configured_model
+            from .personal_execution_strategy import decide as decide_execution_strategy, enabled as adaptive_model_enabled, task_tier, resolve_execution_preference
+            preference=None
+            strategy_eligible=(authority is None and payload.interaction_modality=="text" and payload.request_id is not None
+                and payload.resume_request_id is None and payload.resume_incomplete_request_id is None
+                and confirmation_id is None and event_confirmation_id is None
+                and not payload.attachment_ids and not payload.allow_media)
+            if (payload.execution_strategy in ("personalized","adaptive") and strategy_eligible and adaptive_model_enabled()
+                    and getattr(request.app.state,"personal_memory_ready",False)
+                    and os.getenv("DRAGONZPYDER_PERSONAL_MEMORY_RECALL_ENABLED","1")=="1"):
+                from .memory import read_personal_knowledge_view
+                if await _owner(request,changing=True)!=user:
+                    raise PermissionError("Personal strategy authority revoked")
+                knowledge=await read_personal_knowledge_view(db,owner=user)
+                preference=resolve_execution_preference(payload.message,knowledge["preferences"],knowledge["task_preferences"])
+                if await _owner(request,changing=True)!=user:
+                    raise PermissionError("Personal strategy authority revoked")
+            model_route="default"
+            if payload.execution_strategy!="default" and strategy_eligible and adaptive_model_enabled():
+                default_model=configured_model()
+                strategy=decide_execution_strategy(default_model,payload.execution_strategy,preference=preference,
+                    tier=task_tier(payload.message) if payload.execution_strategy in ("adaptive","personalized") else "default")
+                if strategy["model"]!=default_model:
+                    model_route="reviewed_personal"
+                selected_model=model_client(model_override=strategy["model"]) if model_route!="default" else model_client()
+            else:
+                # Keep the default request path identical, including tests and legacy clients.
+                selected_model=model_client()
+                strategy={"requested":payload.execution_strategy,"applied":"default",
+                    "model":getattr(selected_model,"model_name",None),
+                    "reason":"default" if payload.execution_strategy=="default" else "selection_unavailable_for_request"}
             memory_tools=[]
+            history_opted_in=False
             if (authority is None and recovery_authority is None and getattr(request.app.state,"personal_memory_ready",False)
                     and os.getenv("DRAGONZPYDER_PERSONAL_MEMORY_RECALL_ENABLED", "1") == "1"):
-                from .memory import has_recall_memory,native_memory_tools
+                from .memory import has_recall_memory,native_memory_tools,memory_settings
+                settings=await memory_settings(db,owner=user)
+                history_opted_in=settings["recall_enabled"] and settings["history_enabled"]
                 if await has_recall_memory(db,owner=user):
                     async def authorize_memory():
                         if await _owner(request,changing=True)!=user:
                             raise PermissionError("Memory authority revoked")
-                    memory_tools=native_memory_tools(owner=user,db_factory=_conversation_db,authorize=authorize_memory,telemetry=run_telemetry)
+                    memory_tools=native_memory_tools(owner=user,db_factory=_conversation_db,authorize=authorize_memory,telemetry=run_telemetry,
+                        semantic_recall=os.getenv("DRAGONZPYDER_LOCAL_SEMANTIC_MEMORY_ENABLED")=="1")
             product_tools=[]
             if authority is None and recovery_authority is None:
                 async def authorize_product_context():
                     if await _owner(request,changing=True)!=user:
                         raise PermissionError("Personal context authority revoked")
+                async def read_personal_history_checkpoint(cid):
+                    # The context facade has already owner-filtered this ID and
+                    # rechecks history consent before and after reading it.
+                    from .execution_contract import personal_thread
+                    async with _conversation_db() as history_db:
+                        await _require_conversation(history_db,user=user,conversation_id=cid)
+                    config={"configurable":{"thread_id":personal_thread(user,str(cid))}}
+                    saved=await runtime._checkpointer.aget_tuple(config)
+                    return (saved.checkpoint.get("channel_values") or {}).get("messages",[]) if saved else []
                 user_context=UserContext(
                     owner=user,authorize=authorize_product_context,identity_db=_identity_db,
                     conversation_db=_conversation_db,connections=getattr(request.app.state,"mcp_connections",None),
@@ -3405,12 +4465,20 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                     interaction_modality=payload.interaction_modality,conversation_id=str(conversation_id),
                     appearance_ready=bool(getattr(request.app.state,"personal_appearance_ready",False)),
                     memory_recall_ready=bool(getattr(request.app.state,"personal_memory_ready",False)
-                        and os.getenv("DRAGONZPYDER_PERSONAL_MEMORY_RECALL_ENABLED","1")=="1"))
+                        and os.getenv("DRAGONZPYDER_PERSONAL_MEMORY_RECALL_ENABLED","1")=="1"),
+                    projects_ready=bool(getattr(request.app.state,"personal_projects_ready",False)),
+                    project_plans_ready=bool(getattr(request.app.state,"personal_project_plans_ready",False)),
+                    workflows_ready=os.getenv("DRAGONZPYDER_NATIVE_DURABLE_WORKFLOWS_ENABLED")=="1",
+                    history_reader=read_personal_history_checkpoint if history_opted_in and runtime._checkpointer is not None else None)
                 product_tools=user_context_tools(user_context)
                 if user_context.appearance_ready:
                     product_tools.extend(appearance_tools(owner=user,db_factory=_conversation_db,authorize=authorize_product_context,foreground_message=payload.message))
+                if getattr(request.app.state,"personal_shared_applications_ready",False):
+                    product_tools.extend(shared_application_tools(owner=user,db_factory=_conversation_db,authorize=authorize_product_context))
                 if getattr(request.app.state,"personal_workspace_values_ready",False):
                     product_tools.extend(workspace_value_tools(owner=user,conversation_id=conversation_id,db_factory=_conversation_db,authorize=authorize_product_context))
+                if getattr(request.app.state,"personal_conversation_layouts_ready",False):
+                    product_tools.extend(workspace_layout_tools(owner=user,conversation_id=conversation_id,db_factory=_conversation_db,authorize=authorize_product_context))
             if computer_run is not None and (memory_tools or product_tools) and getattr(computer_run, 'warm_reuse_enabled', False):
                 computer_run.disable_warm_reuse()
             if recovery_authority is None and authority is None and payload.request_id is not None:
@@ -3449,7 +4517,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 "recursion_limit": graph_superstep_limit(default=NATIVE_RECURSION_LIMIT),
                 "callbacks":[run_telemetry],
                 "metadata": {"native_computer":computer_run is not None,
-                             "model_route": "default",
+                             "model_route": model_route,
                              "selected_model": selected_model.model_name if hasattr(selected_model, "model_name") else None},
             }
             if authority is None and payload.request_id is not None:
@@ -3793,7 +4861,8 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         "message": report["answer"][:MAX_AGENT_RESPONSE_TEXT],
         "dispatch": "dragonzpyder_first_party",
         **({"automatic_recovery":True} if recovery_authority is not None else {}),
-        "model_route": "default",
+        "model_route": model_route,
+        **({"execution_strategy":strategy} if payload.execution_strategy!="default" else {}),
         "decision_shadow": None,  # Retired advisory field; preserve older client shape.
         "execution_telemetry":run_telemetry.snapshot(status=report["status"],termination_reason=report.get("termination_reason")),
         "status": report["status"],

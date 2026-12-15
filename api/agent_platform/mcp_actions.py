@@ -44,6 +44,8 @@ def digest(value):
 
 
 def policy_identity(provider,capability,*,dynamic=False,provider_read=False):
+    if provider.provider_id=="consensus":
+        raise ConnectionDenied("Consensus is reviewed for foreground search only")
     scopes=dict(provider.approval_tools).get(capability)
     app_permissions=dict(provider.app_permissions).get(capability)
     from .google_workspace_mcp import provider_is_google
@@ -149,7 +151,7 @@ def _approval_arguments(payload):
     return preview_arguments(payload["arguments"],payload["artifact_binding"])
 
 
-async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=None,automatic_chat=False,routine_request=None,dynamic=False,app_view=None,provider_read=False,origin_request_id=None,operation_key=None,workspace_plan_digest=None,workspace_read_context=None,workspace_preview_run_id=None,artifact_ids=None,artifact_context=None,artifact_bindings=None,recovery_scope=None):
+async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=None,automatic_chat=False,routine_request=None,dynamic=False,app_view=None,provider_read=False,origin_request_id=None,operation_key=None,workspace_plan_digest=None,workspace_read_context=None,workspace_preview_run_id=None,artifact_ids=None,artifact_context=None,artifact_bindings=None,recovery_scope=None,expected_schema_sha256=None):
     require_action_gate()
     if type(arguments) is not dict or len(canonical(arguments))>16000:
         raise ConnectionDenied("Action arguments exceed bound")
@@ -176,6 +178,8 @@ async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=Non
     schema=input_schema(tool)
     if len(canonical(schema))>32000:
         raise ConnectionDenied("Action schema exceeds bound")
+    if expected_schema_sha256 is not None and (not grant.isolated or schema_digest(schema)!=expected_schema_sha256):
+        raise ConnectionDenied("Action transport or schema changed; inspect the current native form")
     binding=None
     if artifact_ids is not None and artifact_bindings is not None:
         raise ConnectionDenied("Choose one artifact binding form")

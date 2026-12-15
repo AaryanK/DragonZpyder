@@ -254,6 +254,7 @@ def test_stacked_workspace_layout_contract():
 def test_saved_workspace_numeric_values_are_bounded():
     from agent_platform.first_party_chat import WorkspaceValuesPatch
     assert WorkspaceValuesPatch(expected_revision=0,values=["1.5","-2e3"]).values==["1.5","-2e3"]
+    assert WorkspaceValuesPatch(expected_revision=0,values=["2"]).values==["2"]
     for bad in ["NaN","Infinity","=SUM(A1:A2)","1e999","1000000000001","abc"," "]:
         with pytest.raises(ValidationError):
             WorkspaceValuesPatch(expected_revision=0,values=["1",bad])
@@ -301,3 +302,349 @@ def test_nested_tab_group_layout_roundtrip():
     duplicate={"type":"tabs","children":[tree,{"type":"panel","id":"sources"}]}
     with pytest.raises(ValidationError):
         DeskLayout(panels=panels,tree=duplicate)
+
+def test_saved_workspace_object_schema_and_identity():
+    import hashlib
+    import json
+    from uuid import uuid4
+    from fastapi import HTTPException
+    from agent_platform.first_party_chat import _workspace_object_schema,_workspace_object_id
+    data={"version":7,"type":"workspace_sheet","title":"Values","items":[{"label":"A","value":1},{"label":"B","value":2}]}
+    raw=json.dumps(data,separators=(",",":"))
+    digest=hashlib.sha256(raw.encode()).hexdigest()
+    assert _workspace_object_schema(raw,digest,"numeric",2)==data
+    key=("owner",uuid4(),uuid4(),"0.1",digest)
+    assert _workspace_object_id(key)==_workspace_object_id(key)
+    assert _workspace_object_id(("other",*key[1:]))!=_workspace_object_id(key)
+    with pytest.raises(HTTPException):
+        _workspace_object_schema(raw,"0"*64,"numeric",2)
+    with pytest.raises(HTTPException):
+        _workspace_object_schema(raw,digest,"numeric",3)
+    bad=json.dumps({**data,"items":[{"label":"A","value":1},{"label":"A","value":2}]})
+    with pytest.raises(HTTPException):
+        _workspace_object_schema(bad,hashlib.sha256(bad.encode()).hexdigest(),"numeric",2)
+
+def test_mixed_source_workspace_binding_contract():
+    from agent_platform.first_party_chat import DeskLayout,DeskLayoutPatch
+    from uuid import uuid4
+    first,second=uuid4(),uuid4()
+    panels=[{"id":"chat","size":2},{"id":"c_a","size":3},{"id":"c_b","size":2}]
+    bindings=[{"id":"c_a","request_id":str(first),"widget_index":0,"component_id":"c_widget"},
+              {"id":"c_b","request_id":str(second),"widget_index":1,"component_id":"c_grid"}]
+    value={"panels":panels,"bindings":bindings}
+    assert DeskLayout.model_validate(value).model_dump(mode="json",exclude_none=True)==value
+    for invalid in ([bindings[0]],[bindings[0],{**bindings[0],"id":"c_b"}],[bindings[0],{**bindings[1],"id":"c_missing"}]):
+        with pytest.raises(ValidationError):
+            DeskLayout(panels=panels,bindings=invalid)
+    with pytest.raises(ValidationError):
+        DeskLayout(panels=panels,bindings=bindings,application={"request_id":first,"widget_index":0})
+    with pytest.raises(ValidationError):
+        DeskLayoutPatch(conversation_id=uuid4(),expected_revision=0,layout=value)
+
+
+def test_named_workspace_identity_revision_and_owner_boundary():
+    from agent_platform.first_party_chat import (NamedWorkspaceCreate,NamedWorkspacePatch,
+        _named_workspace_create,_named_workspace_patch,_named_workspace_get)
+    from uuid import uuid4
+    class DB:
+        def __init__(self):
+            self.owners={}
+            self.requests=set()
+            self.rows={}
+        @asynccontextmanager
+        async def transaction(self):
+            yield
+        async def fetchrow(self,sql,*args):
+            if "FROM dz_personal_named_workspaces" in sql:
+                return self.rows.get(args)
+            cid,owner=args
+            return {"id":cid} if self.owners.get(cid)==owner else None
+        async def fetchval(self,sql,*args):
+            if "dz_first_party_chat_requests" in sql:
+                return 1 if args in self.requests else None
+            if "count(*)" in sql:
+                return sum(k[0]==args[0] for k in self.rows)
+            return 1 if args in self.rows else None
+        async def execute(self,sql,*args):
+            if "pg_advisory_xact_lock" in sql:
+                return
+            if "INSERT INTO dz_personal_named_workspaces" in sql:
+                owner,wid,cid,name,layout=args
+                self.rows[(owner,wid)]={"id":wid,"conversation_id":cid,"name":name,"revision":1,"layout":layout}
+            elif "UPDATE dz_personal_named_workspaces" in sql:
+                owner,wid,name,layout=args
+                row=self.rows[(owner,wid)]
+                row.update(name=name,layout=layout,revision=row["revision"]+1)
+            else:
+                raise AssertionError(sql)
+    async def run():
+        db=DB()
+        cid,rid,wid=uuid4(),uuid4(),uuid4()
+        db.owners[cid]="owner"
+        layout={"panels":[{"id":"chat","size":2},{"id":"c_grid","size":3}],
+                "application":{"request_id":str(rid),"widget_index":0}}
+        payload=NamedWorkspaceCreate(id=wid,conversation_id=cid,name="Research",layout=layout)
+        with pytest.raises(HTTPException) as missing:
+            await _named_workspace_create(db,"owner",payload)
+        assert missing.value.status_code==404
+        db.requests.add(("owner",cid,rid))
+        first=await _named_workspace_create(db,"owner",payload)
+        assert first["revision"]==1 and first["layout"]==layout
+        assert await _named_workspace_create(db,"owner",payload)==first
+        with pytest.raises(HTTPException) as denied:
+            await _named_workspace_get(db,"other",wid)
+        assert denied.value.status_code==404
+        with pytest.raises(HTTPException) as denied:
+            await _named_workspace_create(db,"other",payload)
+        assert denied.value.status_code==404
+        updated=await _named_workspace_patch(db,"owner",wid,NamedWorkspacePatch(expected_revision=1,name="Renamed"))
+        assert updated["revision"]==2 and updated["name"]=="Renamed"
+        assert updated["layout"]==layout
+        with pytest.raises(HTTPException) as stale:
+            await _named_workspace_patch(db,"owner",wid,NamedWorkspacePatch(expected_revision=1,name="Stale"))
+        assert stale.value.status_code==409
+        with pytest.raises(HTTPException) as bad_ref:
+            await _named_workspace_patch(db,"owner",wid,NamedWorkspacePatch(expected_revision=2,name="Renamed",layout={**layout,"application":{"request_id":str(uuid4()),"widget_index":0}}))
+        assert bad_ref.value.status_code==404
+        assert await _named_workspace_get(db,"owner",wid)==updated
+    asyncio.run(run())
+
+
+def test_durable_layout_respects_persistent_panel_locks():
+    from agent_platform.first_party_chat import DeskLayout,_layout_respects_locks
+    layout={"panels":[{"id":"chat","size":2},{"id":"work","size":3,"locked":True},{"id":"sources","size":1}]}
+    assert DeskLayout.model_validate(layout).model_dump(mode="json",exclude_none=True)==layout
+    assert _layout_respects_locks(layout,layout)
+    assert not _layout_respects_locks(layout,None)
+    assert not _layout_respects_locks(layout,{**layout,"panels":[layout["panels"][0],{"id":"work","size":4,"locked":True},layout["panels"][2]]})
+    assert not _layout_respects_locks(layout,{**layout,"panels":[layout["panels"][0],{"id":"work","size":3},layout["panels"][2]]})
+    assert _layout_respects_locks(layout,{**layout,"panels":[layout["panels"][0],layout["panels"][1],{"id":"sources","size":2}]})
+
+
+def test_independent_shared_application_data_roles_and_revision():
+    from uuid import uuid4
+    from agent_platform.first_party_chat import (
+        SharedTable,SharedApplicationCreate,SharedApplicationPatch,SharedJoin,
+        _shared_app_create,_shared_app_read,_shared_app_update,_shared_app_invite,_shared_app_join)
+    from pydantic import ValidationError
+    data={"columns":[{"label":"Item","kind":"text"},{"label":"Amount","kind":"number"}],"rows":[["A","12"]]}
+    with pytest.raises(ValidationError):
+        SharedTable.model_validate({**data,"rows":[["A","NaN"]]})
+    with pytest.raises(ValidationError):
+        SharedTable.model_validate({**data,"rows":[["A"]]})
+    with pytest.raises(ValidationError):
+        SharedTable.model_validate({**data,"owner_id":"someone"})
+    class SharedDB:
+        def __init__(self):
+            self.apps={}
+            self.members={}
+            self.invites={}
+        @asynccontextmanager
+        async def transaction(self):
+            yield
+        async def fetchrow(self,sql,*args):
+            if "FROM dz_shared_applications a" in sql:
+                actor,aid=args
+                a=self.apps.get(aid)
+                if not a:
+                    return None
+                role="owner" if a["owner_id"]==actor else self.members.get((aid,actor),{}).get("role")
+                return {**a,"role":role} if role else None
+            if "SELECT role FROM dz_shared_application_invites" in sql:
+                i=self.invites.get(args[0])
+                return i if i and i["app_id"]==args[1] else None
+            raise AssertionError(sql)
+        async def fetchval(self,sql,*args):
+            if "SELECT count(*) FROM dz_shared_applications" in sql:
+                return sum(a["owner_id"]==args[0] for a in self.apps.values())
+            if "SELECT count(*) FROM dz_shared_application_members" in sql:
+                return sum(aid==args[0] for aid,_ in self.members)
+            if "SELECT count(*) FROM dz_shared_application_invites" in sql:
+                return sum(i["app_id"]==args[0] for i in self.invites.values())
+            if "SELECT app_id FROM dz_shared_application_invites" in sql:
+                return self.invites.get(args[0],{}).get("app_id")
+            if "SELECT 1 FROM dz_shared_applications" in sql:
+                a=self.apps.get(args[0])
+                return 1 if a and (len(args)==1 or a["owner_id"]==args[1]) else None
+            raise AssertionError(sql)
+        async def execute(self,sql,*args):
+            if "pg_advisory_xact_lock" in sql or "expires_at<=now()" in sql:
+                return
+            if "INSERT INTO dz_shared_applications" in sql:
+                aid,owner,title,raw=args
+                self.apps[aid]={"id":aid,"owner_id":owner,"title":title,"revision":1,"data":raw}
+            elif "UPDATE dz_shared_applications" in sql:
+                aid,raw=args
+                self.apps[aid].update(data=raw,revision=self.apps[aid]["revision"]+1)
+            elif "INSERT INTO dz_shared_application_invites" in sql:
+                digest,aid,role=args
+                self.invites[digest]={"app_id":aid,"role":role}
+            elif "INSERT INTO dz_shared_application_members" in sql:
+                aid,actor,role,label=args
+                self.members.setdefault((aid,actor),{"role":role,"label":label})
+            elif "DELETE FROM dz_shared_application_invites WHERE token_hash" in sql:
+                del self.invites[args[0]]
+            else:
+                raise AssertionError(sql)
+    async def run():
+        db=SharedDB()
+        aid=uuid4()
+        first=await _shared_app_create(db,"alice",SharedApplicationCreate(id=aid,title="Research",data=data))
+        assert first["role"]=="owner" and first["revision"]==1
+        with pytest.raises(HTTPException) as hidden:
+            await _shared_app_read(db,"bob",aid)
+        assert hidden.value.status_code==404
+        invite=await _shared_app_invite(db,"alice",aid,"viewer")
+        assert invite["token"] not in db.invites
+        joined=await _shared_app_join(db,"bob",SharedJoin(token=invite["token"],label="Bob"))
+        assert joined["role"]=="viewer" and joined["data"]==data
+        with pytest.raises(HTTPException) as replay:
+            await _shared_app_join(db,"eve",SharedJoin(token=invite["token"],label="Eve"))
+        assert replay.value.status_code==404
+        updated={**data,"rows":[["A","20"]]}
+        patch=SharedApplicationPatch(expected_revision=1,data=updated)
+        with pytest.raises(HTTPException) as read_only:
+            await _shared_app_update(db,"bob",aid,patch)
+        assert read_only.value.status_code==403
+        with pytest.raises(HTTPException) as no_invite:
+            await _shared_app_invite(db,"bob",aid,"editor")
+        assert no_invite.value.status_code==403
+        editor=await _shared_app_invite(db,"alice",aid,"editor")
+        await _shared_app_join(db,"carol",SharedJoin(token=editor["token"],label="Carol"))
+        assert (await _shared_app_update(db,"carol",aid,patch))["revision"]==2
+        assert (await _shared_app_read(db,"alice",aid))["data"]==updated
+        with pytest.raises(HTTPException) as stale:
+            await _shared_app_update(db,"alice",aid,patch)
+        assert stale.value.status_code==409
+        del db.members[(aid,"carol")]
+        with pytest.raises(HTTPException) as revoked:
+            await _shared_app_update(db,"carol",aid,SharedApplicationPatch(expected_revision=2,data=data))
+        assert revoked.value.status_code==404
+    asyncio.run(run())
+
+
+def test_extension_manifest_integrity_and_revocation():
+    import hashlib
+    from pydantic import ValidationError
+    from agent_platform.first_party_chat import (
+        ExtensionManifest, ExtensionInstall, _extension_install,
+        _extension_get, _require_extension_capability)
+    html="<p>Hello</p>"
+    manifest={"sdk_version":1,"identifier":"example.table","version":"1.0.0",
+              "title":"Example","description":"Test","capabilities":["shared_table_read"],"html":html}
+    with pytest.raises(ValidationError):
+        ExtensionManifest.model_validate({**manifest,"capabilities":["gmail_send"]})
+    with pytest.raises(ValidationError):
+        ExtensionManifest.model_validate({**manifest,"identifier":"../escape"})
+    with pytest.raises(ValidationError):
+        ExtensionManifest.model_validate({**manifest,"capabilities":["shared_table_read"]*2})
+    class DB:
+        def __init__(self):
+            self.rows={}
+        @asynccontextmanager
+        async def transaction(self):
+            yield
+        async def fetchrow(self,sql,*args):
+            return self.rows.get(args)
+        async def fetchval(self,sql,*args):
+            return sum(k[0]==args[0] for k in self.rows)
+        async def execute(self,sql,*args):
+            if "pg_advisory_xact_lock" in sql:
+                return
+            owner,identifier,raw,digest=args
+            old=self.rows.get((owner,identifier))
+            self.rows[(owner,identifier)]={"manifest":raw,"sha256":digest,
+                "revision":old["revision"]+1 if old else 1,"enabled":False}
+    async def run():
+        db=DB()
+        digest=hashlib.sha256(html.encode()).hexdigest()
+        payload=ExtensionInstall(manifest=manifest,expected_revision=0,expected_sha256=digest)
+        installed=await _extension_install(db,"alice",payload)
+        assert not installed["enabled"] and "html" not in installed["manifest"]
+        with pytest.raises(HTTPException) as hidden:
+            await _extension_get(db,"bob","example.table")
+        assert hidden.value.status_code==404
+        with pytest.raises(HTTPException) as disabled:
+            await _require_extension_capability(db,"alice","example.table",1,"shared_table_read")
+        assert disabled.value.status_code==409
+        row=db.rows[("alice","example.table")]
+        row.update(enabled=True,revision=2)
+        await _require_extension_capability(db,"alice","example.table",2,"shared_table_read")
+        with pytest.raises(HTTPException) as denied:
+            await _require_extension_capability(db,"alice","example.table",2,"shared_table_stage")
+        assert denied.value.status_code==403
+        update=ExtensionInstall(manifest={**manifest,"version":"1.1.0"},
+                                expected_revision=2,expected_sha256=digest)
+        result=await _extension_install(db,"alice",update)
+        assert not result["enabled"] and result["revision"]==3
+        with pytest.raises(HTTPException) as stale:
+            await _require_extension_capability(db,"alice","example.table",2,"shared_table_read")
+        assert stale.value.status_code==409
+        with pytest.raises(HTTPException) as mismatch:
+            await _extension_install(db,"alice",ExtensionInstall(
+                manifest=manifest,expected_revision=3,expected_sha256="0"*64))
+        assert mismatch.value.status_code==422
+    asyncio.run(run())
+
+
+def test_locale_and_adaptive_preferences():
+    from agent_platform.product_appearance import AppearancePatch, snapshot
+    from pydantic import ValidationError
+    assert snapshot(None)["preferences"]["locale"]=="en"
+    assert AppearancePatch(locale="ar",adaptiveSuggestions=False).changes()=={"locale":"ar","adaptiveSuggestions":False}
+    with pytest.raises(ValidationError):
+        AppearancePatch(locale="javascript:")
+    with pytest.raises(ValidationError):
+        AppearancePatch(adaptiveSuggestions="false")
+
+
+def test_opt_in_layout_learning_is_bounded_and_erased_on_disable():
+    from agent_platform.product_appearance import LayoutFeedback,record_layout_feedback
+    async def run():
+        db=DB()
+        event=LayoutFeedback(preset="research",choice="dismissed")
+        with pytest.raises(HTTPException):
+            await record_layout_feedback(db,owner="a",payload=event)
+        await update_appearance(db,owner="a",payload=AppearanceInput(expected_revision=0,patch=AppearancePatch(adaptiveLearning=True)))
+        for _ in range(32):
+            latest=await record_layout_feedback(db,owner="a",payload=event)
+        assert 1<=latest["adaptive_feedback"]["research"]["dismissed"]<=20
+        assert "adaptive_feedback" not in await get_appearance(db,owner="b")
+        latest=await update_appearance(db,owner="a",payload=AppearanceInput(expected_revision=latest["revision"],patch=AppearancePatch(theme="dark")))
+        assert latest["adaptive_feedback"]["research"]["dismissed"]>0
+        latest=await record_layout_feedback(db,owner="a")
+        assert latest["adaptive_feedback"]=={}
+        latest=await record_layout_feedback(db,owner="a",payload=event)
+        latest=await update_appearance(db,owner="a",payload=AppearanceInput(expected_revision=latest["revision"],patch=AppearancePatch(adaptiveLearning=False)))
+        assert "adaptive_feedback" not in latest and "_adaptiveFeedback" not in db.rows["a"]["preferences"]
+    asyncio.run(run())
+
+
+def test_explicit_per_task_templates_preserve_owner_scope_and_reject_response_bindings():
+    from uuid import uuid4
+    profile={"panels":[{"id":"chat","size":1},{"id":"work","size":4}]}
+    spatial={"panels":[{"id":"chat","size":1},{"id":"files","size":4}]}
+    for bad in [
+        {"unknown":profile},
+        {"analysis":{"panels":[{"id":"chat","size":1},{"id":"c_view","size":3}],"application":{"request_id":str(uuid4()),"widget_index":0}}},
+        {"analysis":{**profile,"owner_id":"other"}},
+        {"analysis":{"panels":[{"id":"chat","size":1},{"id":"chat","size":2}]}},
+        {"analysis":{"panels":[{"id":"chat","size":1},{"id":"work","size":2,"locked":None}]}},
+    ]:
+        with pytest.raises(ValidationError):
+            AppearancePatch(taskWorkspaceProfiles=bad)
+    async def run():
+        db=DB()
+        first=await update_appearance(db,owner="a",payload=AppearanceInput(expected_revision=0,patch=AppearancePatch(taskWorkspaceProfiles={"analysis":profile,"spatial":spatial},adaptiveTaskDiscovery=True)))
+        assert first["revision"]==1
+        assert first["preferences"]["taskWorkspaceProfiles"]=={"analysis":profile,"spatial":spatial}
+        assert (await get_appearance(db,owner="b"))["preferences"]["taskWorkspaceProfiles"]=={}
+        with pytest.raises(HTTPException) as error:
+            await update_appearance(db,owner="a",payload=AppearanceInput(expected_revision=0,patch=AppearancePatch(taskWorkspaceProfiles={})))
+        assert error.value.status_code==409
+        same=await update_appearance(db,owner="a",payload=AppearanceInput(expected_revision=1,patch=AppearancePatch(taskWorkspaceProfiles={"spatial":spatial,"analysis":profile})))
+        assert same["revision"]==1
+        next_state=await update_appearance(db,owner="a",payload=AppearanceInput(expected_revision=1,patch=AppearancePatch(taskWorkspaceProfiles={"analysis":profile})))
+        assert next_state["revision"]==2
+        assert next_state["preferences"]["taskWorkspaceProfiles"]=={"analysis":profile}
+    asyncio.run(run())

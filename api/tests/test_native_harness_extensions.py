@@ -1157,3 +1157,67 @@ def test_video_review_reports_actual_decode_and_signal_diagnostics(tmp_path, mon
     result=subprocess.run(["python","-c",video_review_program("input.mp4","preview.jpg")],
                           capture_output=True,text=True,timeout=55)
     assert result.returncode!=0  # never overwrite existing previews
+
+
+def test_scientific_surface_schema_and_recovery():
+    import json
+    from agent_platform.surfaces.web import WEB_SURFACE, SCIENTIFIC_UI_GUIDE, WEB_UI_GUIDE
+    from agent_platform.runtime import preserve_independent_presentation
+    assert "scientific_view" in WEB_SURFACE.guidance
+    assert "scientific_view" in WEB_UI_GUIDE
+    assert "scene" in SCIENTIFIC_UI_GUIDE and "plot" in SCIENTIFIC_UI_GUIDE
+    assert "No executable code" in SCIENTIFIC_UI_GUIDE
+    panel={"version":7,"type":"scientific_view","title":"Force","columns":1,"controls":[],
+           "panels":[{"kind":"value","title":"Acceleration","expr":["div",20,5],"unit":"m/s²"}]}
+    content="\n".join(["```dz-ui",json.dumps(panel),"```"])
+    assert "scientific_view" in preserve_independent_presentation(content,"Optional operation failed.")
+
+
+def test_paired_personal_execution_requires_complete_independent_evidence():
+    from agent_platform.evaluation import compare_personal_execution
+    import pytest
+    revision="a"*40
+    args=dict(baseline="default",candidate="personalized",suite="personalization-v1",revision=revision,expected_cases=["a","b"])
+    def row(strategy,case,passed,cost,latency):
+        return dict(strategy=strategy,case_id=case,suite=args["suite"],revision=revision,
+            evaluation_class="independent-oracle",evidence_id=strategy+case,passed=passed,
+            memory_correct=passed,execution_verified=passed,artifact_verified=passed,cost_usd=cost,latency_ms=latency)
+    rows=[row("default","a",True,.2,100),row("default","b",False,.4,500),
+          row("personalized","a",True,.1,90),row("personalized","b",True,.3,200)]
+    result=compare_personal_execution(rows,**args)
+    assert result["complete"] is True
+    assert result["paired_task_outcomes"]==dict(candidate_only=1,baseline_only=0,both_pass=1,both_fail=0)
+    assert result["candidate_minus_baseline"]["passed"]==.5
+    assert result["strategies"]["personalized"]["p95_latency_ms"]==200
+    assert result["strategies"]["personalized"]["cost_per_success"]==pytest.approx(.2)
+    incomplete=compare_personal_execution(rows[:-1],**args)
+    assert incomplete["complete"] is False and "strategies" not in incomplete
+    assert incomplete["missing_cases"]["personalized"]==["b"]
+    for invalid in ([*rows,rows[0]], [{**rows[0],"cost_usd":None},*rows[1:]],
+                    [{**rows[0],"evaluation_class":"heuristic-smoke-only"},*rows[1:]],
+                    [{**rows[0],"revision":"b"*40},*rows[1:]],
+                    [{**rows[0],"artifact_verified":None},*rows[1:]]):
+        with pytest.raises(ValueError):compare_personal_execution(invalid,**args)
+
+
+def test_benchmark_profiles_reject_mismatched_case_cohorts():
+    from agent_platform.evaluation import verified_model_profiles
+    def row(model,case,tier="reasoning"):
+        return dict(evaluation_class="independent-oracle",model=model,tier=tier,
+            case_id=case,passed=True,cost_usd=.01,latency_ms=10)
+    rows=[row("baseline","a"),row("baseline","b"),row("candidate","a"),row("candidate","c")]
+    assert verified_model_profiles(rows)==[]
+    rows[-1]=row("candidate","b")
+    assert {p["model"] for p in verified_model_profiles(rows)}=={"baseline","candidate"}
+
+
+def test_paired_personal_execution_rejects_reused_evidence():
+    import pytest
+    from agent_platform.evaluation import compare_personal_execution
+    revision="a"*40
+    base=dict(case_id="a",suite="fixture",revision=revision,evaluation_class="independent-oracle",
+        evidence_id="same-receipt",passed=True,memory_correct=True,execution_verified=True,
+        artifact_verified=True,cost_usd=.01,latency_ms=10)
+    with pytest.raises(ValueError,match="Distinct bounded"):
+        compare_personal_execution([{**base,"strategy":"default"},{**base,"strategy":"adaptive"}],
+            baseline="default",candidate="adaptive",suite="fixture",revision=revision,expected_cases=["a"])

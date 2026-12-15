@@ -6,7 +6,7 @@ on:
       - "web/**"
       - ".github/workflows/web.yml"
   push:
-    branches: [develop, master, main, codex/consolidate-dragonzpyder-web, codex/react-vite-web-frontend]
+    branches: [develop, master, main, codex/consolidate-dragonzpyder-web, codex/react-vite-web-frontend, feat/aui00-reconciliation-focus-contracts]
     paths:
       - "web/**"
       - ".github/workflows/web.yml"
@@ -153,13 +153,15 @@ jobs:
       - name: Verify desktop/mobile interactions, readable UI, and mode-switch safety
         working-directory: web/frontend
         run: npm run test:e2e
-      # The initial reference is the exact previously passing FE15 run.
-      # The inspected FE15 reference below gates all sixteen screenshots. A replacement must be explicitly reviewed before changing the pin.
+      # Reviewed PI06 personalization reference: run 49481435232 (615b98b).
+      # All 122 functional tests passed; the reviewed settings screenshots add
+      # device text size and high contrast. All sixteen comparisons and the
+      # original thresholds remain mandatory. Replace only after visual review.
       - name: Download fixed visual reference
         uses: actions/download-artifact@v4
         with:
           name: dragonzpyder-fe15-visual-review
-          run-id: ${{ vars.DZ_VISUAL_BASELINE_RUN_ID || '49096087046' }}
+          run-id: ${{ vars.DZ_VISUAL_BASELINE_RUN_ID || '49481435232' }}
           github-token: ${{ github.token }}
           path: web/frontend/visual-reference
       - name: Compare all sixteen desktop and mobile screenshots
@@ -225,6 +227,27 @@ jobs:
           path: |
             web/frontend/test-results/
           retention-days: 7
+
+  adaptive-api-contracts:
+    name: Adaptive workspace backend contracts
+    if: github.head_ref == 'feat/aui00-reconciliation-focus-contracts' || github.ref == 'refs/heads/feat/aui00-reconciliation-focus-contracts'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install the production API dependencies
+        run: python -m pip install -r api/requirements.txt pytest pytest-asyncio
+      - name: Compile API and exercise adaptive persistence contracts
+        working-directory: api
+        env:
+          PYTHONPATH: .
+        run: |
+          python -m compileall -q agent_platform tests
+          python -m pytest -q tests/test_product_appearance.py tests/test_workflow_capability_bindings.py tests/test_workflow_reference_contract.py tests/test_mcp_connections.py tests/test_mcp_actions.py tests/test_memory_database_reuse.py tests/test_user_context.py tests/test_personal_knowledge.py -k "not postgres"
 
   production-web-image:
     name: Production Web Docker context build

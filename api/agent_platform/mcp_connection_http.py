@@ -13,6 +13,7 @@ import hmac
 import json
 import time
 from uuid import UUID
+from typing import Literal
 from urllib.parse import parse_qs, urlsplit
 from fastapi import APIRouter, Header, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
@@ -254,14 +255,169 @@ async def app_view_action(alias:str,payload:AppViewAction,request:Request):
         raise HTTPException(503,"App action preparation outcome unavailable; inspect approvals") from None
 
 
+# Native workspaces can control reviewed tools even when the provider has no
+# advertised ui:// resource. Keep the same account, network and approval gates.
+async def _native_tool_policy(manager,owner,alias,*,include_live=False,strict_live=False):
+    if not re.fullmatch(r"c[a-f0-9]{30}",alias):
+        raise ConnectionDenied("Invalid account")
+    rows=await manager.list_connections(owner)
+    record=next((x for x in rows if x["connection_id"]==alias and x["status"]=="active"),None)
+    provider=reviewed_providers().get(record["provider_id"]) if record else None
+    if not provider or provider.sdk_mode!="sdk_auto" or provider.provider_id=="operly":
+        raise ConnectionDenied("Active reviewed modern provider required")
+    from .mcp_actions import action_enabled
+    reads=set(provider.readonly_tools)
+    actions=set(dict(provider.approval_tools))-reads-set(provider.interactive_action_tools) if action_enabled() else set()
+    policy={name:"read" for name in reads}|{name:"review" for name in actions}
+    if include_live and action_enabled() and provider.provider_id!="consensus":
+        # Same owner-bound, isolated metadata discovery as foreground chat.
+        # Unknown names are never inferred to be reads. They can only be
+        # prepared for exact review after live rediscovery and schema checks.
+        from .mcp_managed_catalog import _advertised_metadata
+        try:
+            metadata=await _advertised_metadata(manager,owner,alias,False)
+            names={r["name"] for r in metadata}
+        except Exception:
+            if strict_live:raise ConnectionDenied("Live tool inventory unavailable") from None
+            names=set()
+        for name in names-reads-set(dict(provider.approval_tools))-set(provider.interactive_action_tools):
+            policy[name]="dynamic_review"
+    return policy
+
+
+class NativeToolDescribe(OpenAppView):
+    pass
+
+
+class NativeToolSubmit(NativeToolDescribe):
+    permission:Literal["read","review","dynamic_review"]
+    schema_sha256:str=Field(pattern=r"^[a-f0-9]{64}$")
+    arguments:dict=Field(default_factory=dict)
+    conversation_id:UUID|None=None
+
+
+async def _native_tool_resolve(manager,owner,alias,name,permission):
+    import asyncio
+    from .mcp_broker import discover_granted_mcp_tools
+    if permission in ("review","dynamic_review"):
+        from .mcp_actions import resolve
+        _,_,grant,tool=await resolve(manager,owner,alias,name,**({"dynamic":True} if permission=="dynamic_review" else {}))
+    else:
+        grant=await manager.grant(owner=owner,alias=alias,capability=name,authorized=True)
+        if not grant.isolated:
+            raise ConnectionDenied("Isolated native tool transport required")
+        tools=await asyncio.wait_for(discover_granted_mcp_tools([grant],max_tools=1),timeout=25)
+        if len(tools)!=1:raise ConnectionDenied("Exact tool unavailable")
+        tool=tools[0]
+    if not grant.isolated:raise ConnectionDenied("Isolated native tool transport required")
+    return grant,tool
+
+
+@router.get("/connections/{alias}/native-tools")
+async def native_tool_inventory(alias:str,request:Request):
+    _app_gate()
+    owner,_=await _session(request,changing=False)
+    try:
+        policy=await _native_tool_policy(_manager(request),owner,alias,include_live=True)
+        return JSONResponse({"tools":[{"tool_name":n,"permission":policy[n]} for n in sorted(policy)[:200]]},headers={"Cache-Control":"no-store"})
+    except ConnectionDenied:
+        raise HTTPException(403,"Native tools unavailable for this account") from None
+    except Exception:
+        raise HTTPException(503,"Native tool inventory unavailable") from None
+
+
+@router.post("/connections/{alias}/native-tools/describe")
+async def native_tool_describe(alias:str,payload:NativeToolDescribe,request:Request):
+    _app_gate()
+    owner,_=await _session(request,changing=True)
+    manager=_manager(request)
+    from .mcp_broker import input_schema,schema_digest
+    from .mcp_managed_catalog import _redact
+    try:
+        permission=(await _native_tool_policy(manager,owner,alias)).get(payload.tool_name)
+        if not permission:
+            permission=(await _native_tool_policy(manager,owner,alias,include_live=True,strict_live=True)).get(payload.tool_name)
+        if not permission:raise ConnectionDenied("Unreviewed tool")
+        grant,tool=await _native_tool_resolve(manager,owner,alias,payload.tool_name,permission)
+        schema=input_schema(tool)
+        raw=json.dumps(schema,ensure_ascii=False,allow_nan=False)
+        secret=grant.headers.get("Authorization","")[7:]
+        if len(raw.encode())>32000 or secret and secret in raw:
+            raise ConnectionDenied("Unsafe or oversized schema")
+        return JSONResponse({"account_id":alias,"tool_name":payload.tool_name,"permission":permission,
+            "schema_sha256":schema_digest(schema),"input_schema":schema,
+            "description":_redact(str(getattr(tool,"description",""))[:2000],secret)},headers={"Cache-Control":"no-store"})
+    except ConnectionDenied:
+        raise HTTPException(403,"Native tool not authorized") from None
+    except Exception:
+        raise HTTPException(503,"Native tool schema unavailable") from None
+
+
+@router.post("/connections/{alias}/native-tools/submit")
+async def native_tool_submit(alias:str,payload:NativeToolSubmit,request:Request):
+    _app_gate()
+    owner,_=await _session(request,changing=True)
+    manager=_manager(request)
+    from .mcp_broker import invoke_granted_mcp_tool
+    from .mcp_managed_catalog import _redact
+    from dataclasses import asdict
+    try:
+        permission=(await _native_tool_policy(manager,owner,alias,include_live=payload.permission=="dynamic_review",strict_live=payload.permission=="dynamic_review")).get(payload.tool_name)
+        if not permission or permission!=payload.permission:raise ConnectionDenied("Unreviewed or changed tool policy")
+        if len(json.dumps(payload.arguments,allow_nan=False).encode())>16000:
+            raise ValueError("Arguments exceed bound")
+        if payload.conversation_id is not None:
+            from .first_party_chat import _conversation_db,_require_conversation
+            async with _conversation_db() as db:
+                await _require_conversation(db,user=owner,conversation_id=payload.conversation_id)
+        if permission in ("review","dynamic_review"):
+            # Never dispatch routinely or grant background authority. For a
+            # live-discovered action, exact review remains mandatory.
+            from .mcp_actions import prepare
+            result=await prepare(manager,owner=owner,alias=alias,capability=payload.tool_name,
+                arguments=payload.arguments,conversation_id=payload.conversation_id,
+                expected_schema_sha256=payload.schema_sha256,**({"dynamic":True} if permission=="dynamic_review" else {}))
+            return JSONResponse({"kind":"review","approval":result},headers={"Cache-Control":"no-store"})
+        grant,tool=await _native_tool_resolve(manager,owner,alias,payload.tool_name,permission)
+        secret=grant.headers.get("Authorization","")[7:]
+        if secret and secret in json.dumps(payload.arguments):
+            raise ConnectionDenied("Credential echo in arguments")
+        outcome=await invoke_granted_mcp_tool(tools=[tool],provider_id=alias,capability_id=payload.tool_name,
+            approved_ids=grant.capability_ids,unattended_read_ids=grant.capability_ids,
+            arguments=payload.arguments,expected_schema_sha256=payload.schema_sha256,timeout_seconds=30)
+        safe=_redact(outcome.result,secret)
+        data=json.dumps(safe,default=str,ensure_ascii=False,allow_nan=False).encode()
+        truncated=len(data)>32000
+        # Reuse the reviewed provider-specific result projector; never infer
+        # a file or resource link from arbitrary provider/model metadata.
+        projected=[]
+        if not truncated:
+            from .google_workspace_mcp import endpoint,SERVICES
+            from .workspace_results import cards
+            service=next((n for n in SERVICES if grant.url==endpoint(n)),None)
+            if service:
+                try:projected=cards(service,payload.tool_name,payload.arguments,safe)[:24]
+                except (TypeError,ValueError,AttributeError,KeyError):pass
+        return JSONResponse({"kind":"read","receipt":asdict(outcome.receipt),"result_truncated":truncated,
+            "result":data[:32000].decode(errors="replace") if truncated else json.loads(data),"workspace_cards":projected},
+            headers={"Cache-Control":"no-store"})
+    except (ConnectionDenied,HTTPException,PermissionError):
+        raise HTTPException(403,"Native tool not authorized") from None
+    except ValueError:
+        raise HTTPException(409,"Schema or arguments changed; inspect the exact tool again") from None
+    except Exception:
+        raise HTTPException(503,"Tool outcome unavailable; inspect approvals or provider state before another submission") from None
+
+
 @router.get("/providers")
 async def providers(request: Request):
     _enabled()
     await _session(request, changing=False)
+    from .mcp_actions import action_enabled
     return {"providers": [
         {"provider_id": p.provider_id, "description": p.description,
          "requested_scopes": list(p.requested_scopes),
-         "sdk_mode":p.sdk_mode, **({"interactive_views":True} if app_views_enabled() and p.sdk_mode=="sdk_auto" and any(u.startswith("ui://") for u in p.resource_uris) else {})}
+         "sdk_mode":p.sdk_mode, **({"interactive_views":True} if app_views_enabled() and p.sdk_mode=="sdk_auto" and any(u.startswith("ui://") for u in p.resource_uris) else {}), **({"native_tools":True} if app_views_enabled() and p.sdk_mode=="sdk_auto" and p.provider_id!="operly" and (p.readonly_tools or p.approval_tools or action_enabled()) else {})}
         for p in reviewed_providers().values()
     ]}
 

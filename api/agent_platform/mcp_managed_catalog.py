@@ -1114,12 +1114,12 @@ async def _managed_catalog_tools(
         # All reviewed foreground categories are discoverable. Actual
         # mutations still require the separate immutable action approval.
         if not scheduled:
-            if live_actions is not None and authorize is not None and provider.sdk_mode=="sdk_auto" and provider.provider_id!="operly":
+            if live_actions is not None and authorize is not None and provider.sdk_mode=="sdk_auto" and provider.provider_id not in {"operly","consensus"}:
                 live_aliases.append(alias)
             actions.extend((alias,name) for name,_ in provider.approval_tools)
             primitives.extend((alias,"resource",uri) for uri in sorted(provider.resource_uris))
             primitives.extend((alias,"prompt",name) for name in sorted(provider.prompt_names))
-        if app_results is not None and not scheduled and provider.sdk_mode=="sdk_auto" and provider.provider_id!="operly":
+        if app_results is not None and not scheduled and provider.sdk_mode=="sdk_auto" and provider.provider_id not in {"operly","consensus"}:
             app_policies[alias]=frozenset(uri for uri in provider.resource_uris if uri.startswith("ui://"))
         names = provider.scheduled_tools if scheduled else provider.readonly_tools
         if durable_grant is not None:
@@ -1270,7 +1270,7 @@ def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_
                 eligible_by_provider={}
                 for p in reviewed.values():
                     eligible=[r for r in active if r["provider_id"]==p.provider_id and r["connection_id"] in selected|automatic]
-                    if len(eligible)==1 and p.provider_id!="operly":
+                    if len(eligible)==1 and p.provider_id not in {"operly","consensus"}:
                         eligible_by_provider[p.provider_id]=eligible[0]["connection_id"]
                 matching=[pid for pid in eligible_by_provider if terms(pid)&terms(query)]
                 if not matching and len(eligible_by_provider)==1:
@@ -1340,7 +1340,7 @@ def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_
                         (kind in ("resource", "prompt") and not sdk_auto_ready())):
                     status = "runtime_unavailable"
                 item = {"service": p.provider_id, "tool_name": identifier,
-                        "access": status, "mode": ("routine_if_explicit_else_approval" if identifier in p.routine_action_tools or (identifier not in dict(p.approval_tools) and p.sdk_mode=="sdk_auto" and p.provider_id!="operly") else "exact_approval_required") if kind == "action" else kind,
+                        "access": status, "mode": ("routine_if_explicit_else_approval" if identifier in p.routine_action_tools or (identifier not in dict(p.approval_tools) and p.sdk_mode=="sdk_auto" and p.provider_id not in {"operly","consensus"}) else "exact_approval_required") if kind == "action" else kind,
                         "manage_url": "https://dragonzpyder.xyz/app?panel=connections&provider=" + p.provider_id}
                 if p.provider_id in live_by_provider:
                     item["catalog_source"]="live" if live_by_provider[p.provider_id] is not None and identifier in live_by_provider[p.provider_id] else "configured_only"
@@ -1418,17 +1418,17 @@ def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_
             names={x["name"] for x in live}
             if live_actions is not None:
                 live_actions.difference_update({pair for pair in live_actions if pair[0]==alias})
-                if p.sdk_mode=="sdk_auto" and pid!="operly":
+                if p.sdk_mode=="sdk_auto" and pid not in {"operly","consensus"}:
                     live_actions.update((alias,name) for name in names-p.readonly_tools-set(dict(p.approval_tools)))
             from .mcp_actions import action_enabled
             reads=names&p.readonly_tools
             routine_candidates=names&p.routine_action_tools if action_enabled() else set()
-            if action_enabled() and p.sdk_mode=="sdk_auto" and pid!="operly":
+            if action_enabled() and p.sdk_mode=="sdk_auto" and pid not in {"operly","consensus"}:
                 routine_candidates.update(names-reads-set(dict(p.approval_tools)))
             write_consent=eligible[0].get("automatic_actions") is True
             routine=routine_candidates if write_consent else set()
             missing_consent=set() if write_consent else routine_candidates
-            confirmation=names-reads-routine_candidates if action_enabled() and p.sdk_mode=="sdk_auto" and pid!="operly" else set()
+            confirmation=names-reads-routine_candidates if action_enabled() and p.sdk_mode=="sdk_auto" and pid not in {"operly","consensus"} else set()
             from .mcp_connection_http import app_views_enabled
             return {"service":pid,"status":"live","complete":True,"total":len(names),
                     "provider_id":alias,"reviewed_reads":sorted(reads),

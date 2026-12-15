@@ -66,6 +66,17 @@ def test_modern_sdk_real_http_negotiation_and_broker(monkeypatch):
             assert outcome.result["structuredContent"]=={"value":42}
             assert outcome.receipt.capability_id=="lookup"
             assert effects==[42]
+            # The real SDK context must preserve pre-dispatch rejection, not
+            # turn the local digest mismatch into a generic connection error.
+            catalog=broker.McpRunCatalog([broker.CatalogGrant(grant,grant.capability_ids)])
+            described=await catalog.describe("example","lookup")
+            assert described["schema_sha256"]==broker.schema_digest(schema)
+            with pytest.raises(host.McpHostUnavailable,match="schema changed before invocation"):
+                await catalog.invoke("example","lookup",{"x":43},"0"*64)
+            assert effects==[42]
+            accepted=await catalog.invoke("example","lookup",{"x":44},described["schema_sha256"])
+            assert accepted["result"]["structuredContent"]=={"value":44}
+            assert effects==[42,44]
             resource=broker.McpGrant("example","https://localhost/mcp",frozenset({"localhost"}),
                 {},frozenset(),host.MODERN,"resource","catalog://manual")
             assert (await host.read_granted_primitive(resource))["result"]=={"texts":["Reviewed manual"]}
@@ -122,3 +133,48 @@ def test_sdk_form_continuation_uses_separate_client_sessions(monkeypatch):
             assert second["continuation"] is None
             assert effects==[("test","eu")]
     asyncio.run(exercise())
+
+
+
+def test_modern_catalog_uses_one_live_session_after_description_and_rejects_real_drift(monkeypatch):
+    from contextlib import asynccontextmanager
+    from agent_platform import mcp_broker as broker,mcp_host as host
+    schema={"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}
+    state={"schema":schema,"sessions":0,"reads":0}
+    calls=[]
+    class Client:
+        protocol_version="2025-11-25"
+        server_capabilities={"tools":{}}
+    @asynccontextmanager
+    async def open_client(grant,**kwargs):
+        assert grant.capability_ids==frozenset({"lookup"})
+        state["sessions"]+=1
+        yield Client()
+    async def list_tools(client,allowed,**kwargs):
+        assert allowed==frozenset({"lookup"})
+        state["reads"]+=1
+        return {"lookup":(state["schema"],"Read")}
+    async def call_once(client,name,args):
+        calls.append((name,args))
+        return {"content":[{"type":"text","text":"verified read"}]}
+    monkeypatch.setattr(host,"open_sdk_client",open_client)
+    monkeypatch.setattr(host,"list_approved",list_tools)
+    monkeypatch.setattr(host,"_call_tool_once",call_once)
+    grant=broker.McpGrant("example","https://example.com/mcp",frozenset({"example.com"}),
+        {},frozenset({"lookup"}),host.MODERN)
+    catalog=broker.McpRunCatalog([broker.CatalogGrant(grant,grant.capability_ids)])
+    async def run():
+        described=await catalog.describe("example","lookup")
+        result=await catalog.invoke("example","lookup",{"query":"hello"},described["schema_sha256"])
+        assert result["receipt"]["schema_sha256"]==described["schema_sha256"]
+        assert state["sessions"]==state["reads"]==2
+        assert calls==[("lookup",{"query":"hello"})]
+        state["schema"]={**schema,"properties":{"query":{"type":"integer"}}}
+        with pytest.raises(host.McpHostUnavailable,match="schema changed before invocation"):
+            await catalog.invoke("example","lookup",{"query":"hello"},described["schema_sha256"])
+        assert state["sessions"]==state["reads"]==3
+        assert len(calls)==1
+        with pytest.raises(PermissionError):
+            await catalog.invoke("example","unapproved",{},described["schema_sha256"])
+        assert state["sessions"]==3
+    asyncio.run(run())

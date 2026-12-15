@@ -19,6 +19,7 @@ PROFILES = {
     "jpg": ("visualization", "image", "Inspect image pixels via authorized vision and use metadata only for dimensions. OCR is not guaranteed."),
     "jpeg": ("visualization", "image", "Inspect image pixels via authorized vision and use metadata only for dimensions. OCR is not guaranteed."),
     "webp": ("visualization", "image", "Inspect image pixels via authorized vision and use metadata only for dimensions. OCR is not guaranteed."),
+    "stl": ("spatial", "manual", "Inspect supported binary STL as a bounded visualization mesh. Preserve original bytes; units and authoritative CAD geometry are not encoded. Browser preview availability is surface-specific, and engineering measurements require an appropriate verified geometry engine."),
     "zip": ("software", "member", "Inventory without extraction. Reject path traversal, symlinks and excessive expanded size before any requested extraction; never execute archive contents."),
     "parquet": ("spreadsheet", "schema", "Inspect schema and bounded row groups. Preserve types and null values; use actual Python for transformations."),
     "csv": ("spreadsheet", "text", "Read bounded source text, then use CSV parsing with dialect, encoding, header and row validation. Preserve source row numbers."),

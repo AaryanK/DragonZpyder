@@ -6,9 +6,10 @@ import {workspaceState} from "./runtime.jsx";
 const MAX_ENTRIES=128;
 let ownerSession=null;
 const saved=new Map();
+const mounted=new Map();
 const uuid=v=>typeof v==="string"&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(v);
 export function clearRememberedWidgets(){
-  saved.clear();ownerSession=null;
+  saved.clear();mounted.clear();ownerSession=null;
 }
 function current(origin){
   const s=workspaceState;
@@ -24,32 +25,59 @@ function get(key,session,valid,fallback){
   if(!item||!valid(item.value))return fallback;
   return item.value;
 }
-export function useRememberedWidget({origin,path,data,initial,valid,enabled=true}){
-  const schema=JSON.stringify(data);
-  const key=enabled?keyFor(origin,path,schema):null;
-  const session=origin?.session;
-  const [value,setValue]=React.useState(()=>get(key,session,valid,initial));
-  const [remembered,setRemembered]=React.useState(()=>Boolean(key&&ownerSession===session&&saved.has(key)));
-  const [notice,setNotice]=React.useState("");
-  React.useEffect(()=>{
-    setValue(get(key,session,valid,initial));
-    setRemembered(Boolean(key&&ownerSession===session&&saved.has(key)));
-    setNotice("");
-    // The serialized schema includes defaults and the validator's shape.
-  },[key,session]);
-  const remember=()=>{
-    if(!enabled||!key||keyFor(origin,path,schema)!==key||!valid(value))return;
-    if(ownerSession!==session){clearRememberedWidgets();ownerSession=session;}
-    saved.delete(key);
-    saved.set(key,{value:Array.isArray(value)?[...value]:value});
-    while(saved.size>MAX_ENTRIES)saved.delete(saved.keys().next().value);
-    setRemembered(true);setNotice("Values remembered for this signed-in tab session.");
+// Same exact response and schema may be displayed in chat and in the native
+// workspace concurrently. Share the live value without saving it implicitly.
+function liveEntry(key,session,valid,initial){
+ if(!key)return null;
+ if(ownerSession!==session){clearRememberedWidgets();ownerSession=session;}
+ let entry=mounted.get(key);
+ if(!entry){
+  if(mounted.size>=MAX_ENTRIES){
+   const old=[...mounted].find(([,x])=>x.listeners.size===0);
+   if(!old)return null;
+   mounted.delete(old[0]);
+  }
+  entry={value:get(key,session,valid,initial),listeners:new Set()};
+  entry.snapshot=()=>entry.value;
+  entry.subscribe=fn=>{
+   if(ownerSession===session&&!mounted.has(key))mounted.set(key,entry);
+   entry.listeners.add(fn);
+   return()=>{entry.listeners.delete(fn);if(!entry.listeners.size&&mounted.get(key)===entry)mounted.delete(key);};
   };
-  const forget=()=>{
-    if(!key||keyFor(origin,path,schema)!==key||ownerSession!==session)return;
-    saved.delete(key);setRemembered(false);setNotice("Remembered values removed.");
-  };
-  return {value,setValue,available:Boolean(key),remembered,notice,remember,forget,canRemember:valid(value)};
+  entry.update=next=>{entry.value=typeof next==="function"?next(entry.value):next;for(const fn of entry.listeners)fn();};
+  mounted.set(key,entry);
+ }
+ return entry;
+}
+const noSubscribe=()=>()=>{};
+export function useRememberedWidget({origin,path,data,initial,valid,enabled=true,shareLive=enabled}){
+ // Text and view-only controls may share ephemeral mounted values without
+ // being eligible for the explicit browser-session memory store.
+ const schema=JSON.stringify(data),key=shareLive?keyFor(origin,path,schema):null,session=origin?.session;
+ const entry=liveEntry(key,session,enabled?valid:()=>false,initial);
+ const [local,setLocal]=React.useState(initial);
+ const localSnapshot=()=>local;
+ const value=React.useSyncExternalStore(entry?.subscribe||noSubscribe,entry?.snapshot||localSnapshot,entry?.snapshot||localSnapshot);
+ const [remembered,setRemembered]=React.useState(()=>Boolean(enabled&&key&&ownerSession===session&&saved.has(key)));
+ const [notice,setNotice]=React.useState("");
+ React.useEffect(()=>{
+   setLocal(initial);setRemembered(Boolean(enabled&&key&&ownerSession===session&&saved.has(key)));setNotice("");
+ },[key,session,enabled]);
+ const setValue=next=>{
+   if(entry){if(keyFor(origin,path,schema)===key&&ownerSession===session&&mounted.get(key)===entry)entry.update(next);}
+   else setLocal(next);
+ };
+ const remember=()=>{
+   if(!enabled||!key||keyFor(origin,path,schema)!==key||ownerSession!==session||!valid(value))return;
+   saved.delete(key);saved.set(key,{value:Array.isArray(value)?[...value]:value});
+   while(saved.size>MAX_ENTRIES)saved.delete(saved.keys().next().value);
+   setRemembered(true);setNotice("Values remembered for this signed-in tab session.");
+ };
+ const forget=()=>{
+   if(!enabled||!key||keyFor(origin,path,schema)!==key||ownerSession!==session)return;
+   saved.delete(key);setRemembered(false);setNotice("Remembered values removed.");
+ };
+ return {value,setValue,available:Boolean(enabled&&key&&entry),remembered,notice,remember,forget,canRemember:enabled&&valid(value)};
 }
 export function RememberWidget({state}){
   if(!state.available)return null;

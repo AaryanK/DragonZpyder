@@ -13,7 +13,9 @@ DEFAULTS = {"theme": "light", "accent": None, "ambient": None, "glow": 100,
             "font": "system", "fontScale": 100, "density": "comfortable",
             "navPosition": "auto", "sidebarWidth": 265, "cornerRadius": 20,
             "glassBlur": 18, "messageWidth": 800, "navLabels": True,
-            "workspacePreset": "auto"}
+            "workspacePreset": "auto", "locale": "en", "adaptiveSuggestions": True, "adaptiveLearning": False, "adaptiveTaskDiscovery": False,
+            "taskWorkspaceProfiles": {}}
+WorkspaceTask = Literal["research", "authoring", "analysis", "engineering", "business", "learning", "spatial", "apps"]
 Color = Annotated[str, Field(pattern=r"^#[0-9a-fA-F]{6}$")]
 Revision = Annotated[int, Field(strict=True, ge=0, le=2147483647)]
 SCHEMA = """
@@ -28,6 +30,7 @@ GUIDANCE = ("Use appearance_get to inspect the signed-in user's current design. 
             "Only when the user explicitly asks to personalize their own interface, use "
             "appearance_update with the current expected revision and the minimum requested fields. "
             "workspacePreset is an account-wide default, never a task layout. For a current conversation or project use the Web workspace layout proposal instead; never change theme or other account preferences to arrange a task. Only set a default workspace when the user expressly requests an account default across conversations. "
+            "taskWorkspaceProfiles are explicitly saved, native per-task layout templates for the account; never save response IDs, datasets, permissions or model-inferred preferences here. "
             "Use six-digit hexadecimal colors or null to restore the default color. "
              "Named local fonts depend on device availability. google_* identifiers select licensed, bundled Web font families; other clients can use a fallback until they support the same family. Do not assert device rendering. "
             "A successful persisted receipt means preferences were saved; do not claim device rendering was verified. "
@@ -52,6 +55,12 @@ class AppearancePatch(BaseModel):
     navLabels: bool | None = None
     workspacePreset: Literal["auto", "chat", "research", "documents", "development", "apps"] | None = None
 
+    locale: Literal["en", "es", "ar", "ne", "hi"] | None = None
+    adaptiveSuggestions: bool | None = None
+    adaptiveLearning: bool | None = None
+    adaptiveTaskDiscovery: bool | None = None
+    taskWorkspaceProfiles: dict[WorkspaceTask, dict] | None = Field(default=None, max_length=8)
+
     @model_validator(mode="after")
     def check_patch(self):
         if not self.model_fields_set:
@@ -59,6 +68,22 @@ class AppearancePatch(BaseModel):
         for key in self.model_fields_set:
             if getattr(self, key) is None and key not in {"accent", "ambient"}:
                 raise ValueError("Only colors support null")
+        if self.taskWorkspaceProfiles is not None:
+            # Reuse the existing native presentation contract; never store a
+            # response binding, saved object identifier or capability grant in
+            # an account-wide template. No additional data store is needed.
+            from .first_party_chat import DeskLayout
+            normalized={}
+            for task,raw in self.taskWorkspaceProfiles.items():
+                if not isinstance(raw,dict) or set(raw)-{"panels","columns","tree"} or len(json.dumps(raw,ensure_ascii=False))>8192:
+                    raise ValueError("Task profile must be a bounded native layout")
+                if any(value is None for value in raw.values()):
+                    raise ValueError("Task profile contains null layout fields")
+                if not isinstance(raw.get("panels"),list) or any(not isinstance(panel,dict) or set(panel)-{"id","size","locked"} or any(v is None for v in panel.values()) for panel in raw["panels"]):
+                    raise ValueError("Invalid task profile panels")
+                layout=DeskLayout.model_validate(raw)
+                normalized[task]=layout.model_dump(mode="json",exclude_none=True)
+            self.taskWorkspaceProfiles=normalized
         return self
 
     def changes(self):
@@ -90,7 +115,58 @@ def snapshot(row):
     value = row["preferences"]
     if isinstance(value, str):
         value = json.loads(value)
-    return {"revision": row["revision"], "preferences": {**DEFAULTS, **AppearancePatch.model_validate(value).changes()}}
+    values=dict(value)
+    feedback=values.pop("_adaptiveFeedback",{})
+    preferences={**DEFAULTS,**AppearancePatch.model_validate(values).changes()}
+    result={"revision":row["revision"],"preferences":preferences}
+    if preferences["adaptiveLearning"]:
+        result["adaptive_feedback"]=normalize_feedback(feedback)
+    return result
+
+PRESETS=("research","documents","development","apps","authoring","analysis","engineering","business","learning","spatial")
+
+def normalize_feedback(value):
+    if not isinstance(value,dict):
+        return {}
+    out={}
+    for name in PRESETS:
+        row=value.get(name)
+        if isinstance(row,dict) and set(row)=={"accepted","dismissed"} and all(type(n) is int and 0<=n<=20 for n in row.values()):
+            out[name]=dict(row)
+    return out
+
+class LayoutFeedback(BaseModel):
+    model_config=ConfigDict(extra="forbid",strict=True)
+    preset:Literal["research","documents","development","apps","authoring","analysis","engineering","business","learning","spatial"]
+    choice:Literal["accepted","dismissed"]
+
+async def record_layout_feedback(db,*,owner,payload=None):
+    """Only explicit user feedback is learned; no prompt, activity history or identifiers."""
+    async with db.transaction():
+        await db.execute("SELECT pg_advisory_xact_lock(hashtextextended($1,0))","dz-personal-appearance:"+owner)
+        current=await get_appearance(db,owner=owner)
+        if not current["preferences"]["adaptiveLearning"]:
+            if payload is not None:
+                raise HTTPException(409,"Adaptive learning is disabled")
+            return current
+        history=normalize_feedback(current.get("adaptive_feedback"))
+        if payload is None:
+            history={}
+        else:
+            counts=history.get(payload.preset,{"accepted":0,"dismissed":0})
+            if sum(counts.values())>=20:
+                counts={k:v//2 for k,v in counts.items()}
+            counts[payload.choice]+=1
+            history[payload.preset]=counts
+        if history==current.get("adaptive_feedback",{}):
+            return current
+        row=await db.fetchrow("""INSERT INTO dz_personal_appearance(owner_id,revision,preferences)
+            VALUES($1,$2,$3::jsonb) ON CONFLICT(owner_id) DO UPDATE SET
+            revision=EXCLUDED.revision,preferences=EXCLUDED.preferences,updated_at=now()
+            RETURNING revision,preferences""",owner,current["revision"]+1,
+            json.dumps({**current["preferences"],"_adaptiveFeedback":history}))
+        # Feedback does not dispatch an appearance-change workflow.
+        return snapshot(row)
 
 async def get_appearance(db, *, owner):
     row = await db.fetchrow("SELECT revision,preferences FROM dz_personal_appearance WHERE owner_id=$1", owner)
@@ -108,7 +184,7 @@ async def update_appearance(db, *, owner, payload: AppearanceInput):
         row = await db.fetchrow("""INSERT INTO dz_personal_appearance(owner_id,revision,preferences)
             VALUES($1,$2,$3::jsonb) ON CONFLICT(owner_id) DO UPDATE SET
             revision=EXCLUDED.revision,preferences=EXCLUDED.preferences,updated_at=now()
-            RETURNING revision,preferences""", owner, current["revision"]+1, json.dumps(updated))
+            RETURNING revision,preferences""", owner, current["revision"]+1, json.dumps({**updated,**({"_adaptiveFeedback":current.get("adaptive_feedback",{})} if updated["adaptiveLearning"] else {})}))
         result=snapshot(row)
         # The event outbox is part of this same committed mutation. Disabled
         # event infrastructure leaves the existing appearance path unchanged.
@@ -134,7 +210,7 @@ def explicit_account_workspace_request(message):
         return False
     if re.search(r"\b(?:this|current) (?:chat|conversation|project|task) only\b|\bfor this (?:chat|conversation|project|task)\b", text):
         return False
-    return bool(re.search(r"\b(?:set|change|reset|restore|switch|make|use)\b.{0,80}\b(?:default workspace|account[- ]wide (?:workspace|layout)|global (?:workspace|layout)|(?:workspace|layout) (?:for|across|in) all (?:chats|conversations))\b", text))
+    return bool(re.search(r"\b(?:set|change|reset|restore|switch|make|use)\b.{0,80}\b(?:default workspace|account[- ]wide (?:workspace|layout)|global (?:workspace|layout)|account[- ]wide task (?:workspace|layout|profile)|(?:workspace|layout) (?:for|across|in) all (?:chats|conversations))\b", text))
 
 
 def appearance_tools(*, owner, db_factory, authorize, foreground_message=None):
@@ -152,7 +228,7 @@ def appearance_tools(*, owner, db_factory, authorize, foreground_message=None):
     async def change(expected_revision: Revision, patch: AppearancePatch) -> dict:
         """Persist explicitly requested ACCOUNT preferences. For task layouts use workspace_layout, not workspacePreset."""
         await authorize()
-        if foreground_message is not None and "workspacePreset" in patch.model_fields_set and not explicit_account_workspace_request(foreground_message):
+        if foreground_message is not None and {"workspacePreset","taskWorkspaceProfiles"} & patch.model_fields_set and not explicit_account_workspace_request(foreground_message):
             return {"error": "workspace_scope_mismatch", "message": "Use a conversation workspace proposal for task layout. To change the account default explicitly request the default workspace or use Customize."}
         async with db_factory() as db:
             try:

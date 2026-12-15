@@ -19,14 +19,20 @@ const expected=env.DZ_ACCEPTANCE_SHA||"";
 const config=async()=>{
   check(env.DZ_ACCEPTANCE_ENVIRONMENT==="staging","Explicit isolated staging required");
   check(/^[a-f0-9]{40}$/.test(expected),"Exact candidate SHA required");
-  check(["auth","computer","voice","frontend","workspace"].includes(caseName),"Unsupported acceptance case");
+  check(["auth","computer","voice","frontend","workspace","adaptive","collaboration","personalization","native-mcp","personal-memory"].includes(caseName),"Unsupported acceptance case");
   const u=new URL(env.DZ_ACCEPTANCE_ORIGIN||"");
   check(u.protocol==="https:"&&!u.username&&!u.password&&u.pathname==="/"&&!u.search&&!u.hash&&/(^|[.-])staging([.-]|$)/i.test(u.hostname),"Explicit HTTPS staging origin required");
   const credentials=[["A",env.DZ_ACCEPTANCE_EMAIL_A,env.DZ_ACCEPTANCE_PASSWORD_A],["B",env.DZ_ACCEPTANCE_EMAIL_B,env.DZ_ACCEPTANCE_PASSWORD_B]];
   check(credentials.every(([,email,password])=>identity.test(email||"")&&typeof password==="string"&&password.length>=32),"Two expiring operator-test principals required");
   check(credentials[0][1]!==credentials[1][1],"Distinct principals required");
   if(caseName==="voice")check(env.DZ_ACCEPTANCE_WAV&&typeof env.DZ_ACCEPTANCE_EXPECTED_TRANSCRIPT==="string"&&env.DZ_ACCEPTANCE_EXPECTED_TRANSCRIPT.trim().length>=4,"Voice requires an operator-supplied non-sensitive WAV and expected transcript");
-  if(caseName==="workspace")check(uuid(env.DZ_ACCEPTANCE_CONVERSATION_ID),"Dedicated unassigned staging fixture conversation required");
+  if(caseName==="workspace"||caseName==="adaptive")check(uuid(env.DZ_ACCEPTANCE_CONVERSATION_ID),"Dedicated unassigned staging fixture conversation required");
+  if(caseName==="adaptive")check(uuid(env.DZ_ACCEPTANCE_REQUEST_ID),"Exact completed adaptive fixture response required");
+  if(caseName==="native-mcp"){
+    check(/^c[a-f0-9]{30}$/.test(env.DZ_ACCEPTANCE_MCP_ACCOUNT||""),"Disposable connected account alias required");
+    check(/^[A-Za-z0-9_.:-]{1,160}$/.test(env.DZ_ACCEPTANCE_MCP_READ||""),"Exact reviewed read tool required");
+    check(typeof env.DZ_ACCEPTANCE_MCP_ARGUMENTS==="string"&&env.DZ_ACCEPTANCE_MCP_ARGUMENTS.length<=16000,"Explicit bounded non-sensitive fixture arguments required");
+  }
   return {origin:u.origin,credentials};
 };
 let origin;
@@ -272,6 +278,384 @@ async function workspaceCase(cfg){
   }
 }
 
+
+async function adaptiveCase(cfg){
+  // Only a dedicated operator-test conversation with a known completed
+  // application response. No mocking, generated replacement, provider action
+  // or mutation of an ordinary user's conversation.
+  stage="adaptive_fixture";
+  const root="/dz/v2/personal",cid=env.DZ_ACCEPTANCE_CONVERSATION_ID,rid=env.DZ_ACCEPTANCE_REQUEST_ID;
+  const inventory=await json(await req(owner.ctx,root+"/conversations"),"Fixture inventory");
+  const fixture=inventory.conversations?.find(c=>c.id===cid);
+  check(fixture?.title?.startsWith("Acceptance "), "Dedicated fixture title required");
+  const route=root+"/conversations/"+cid,layoutRoute=route+"/layout";
+  const prior=await json(await req(owner.ctx,layoutRoute),"Initial conversation layout");
+  check(prior.layout===null,"Adaptive fixture must start without a saved layout");
+  const messages=await json(await req(owner.ctx,route+"/messages"),"Recorded fixture response");
+  const records=messages.messages?.filter(r=>r.role==="assistant"&&r.widget_request_id===rid)||[];
+  check(records.length===1,"Exact completed application response not available");
+  const block=String(records[0].content).match(/(?:^|\n)\x60{3}dz-ui[ \t]*\n([\s\S]*?)\n\x60{3}(?:\n|$)/g);
+  check(block?.length===1,"Exactly one native application block required");
+  const spec=JSON.parse(block[0].replace(/^\n?\x60{3}dz-ui[ \t]*\n/,"").replace(/\n\x60{3}\n?$/,""));
+  check(spec.version===7&&["workspace_application","workspace_application_auto"].includes(spec.type)&&spec.title==="Acceptance analysis","Unexpected fixture application");
+  const a=spec.datasets?.[0],b=spec.datasets?.[1];
+  check(spec.datasets.length===2&&a?.title==="Revenue"&&b?.title==="Expenses"&&a.kind==="numeric"&&b.kind==="numeric","Fixture datasets mismatch");
+  check(JSON.stringify(a.items)===JSON.stringify([{label:"January",value:100},{label:"February",value:300}])&&JSON.stringify(b.items)===JSON.stringify([{label:"January",value:80},{label:"February",value:150}]),"Fixture sample data mismatch");
+  const analysis=spec.components?.find(c=>c.view==="analysis"&&c.operation==="profit_margin"&&c.title==="Acceptance margin");
+  check(analysis&&analysis.datasets?.[0]===a.id&&analysis.datasets?.[1]===b.id,"Fixture analysis binding mismatch");
+  const schemas=[a,b].map(d=>JSON.stringify({version:7,type:"workspace_sheet",title:d.title,items:d.items}));
+  const targets=schemas.map((raw,i)=>({request_id:rid,path:"0."+i,digest:hash(Buffer.from(raw)),schema_json:raw}));
+  const endpoint=t=>route+"/widgets/"+t.request_id+"/"+t.path+"/"+t.digest;
+  const original=await Promise.all(targets.map(t=>req(owner.ctx,endpoint(t)).then(r=>json(r,"Initial dataset"))));
+  check(original.every(r=>r.revision===0&&r.values===null),"Use a fresh disposable adaptive fixture");
+  let savedLayout=false,goal=null,goalRequest=null;
+  try{
+    stage="adaptive_browser";
+    await owner.page.locator("#sidebar").getByRole("button",{name:fixture.title,exact:true}).click({timeout:30000});
+    await owner.page.getByRole("region",{name:"Acceptance analysis",exact:true}).getByRole("button",{name:"Preview workspace layout",exact:true}).click({timeout:30000});
+    const pane=owner.page.getByRole("region",{name:"Acceptance margin",exact:true});
+    const revenue=pane.getByRole("spinbutton",{name:"January Revenue"});
+    await revenue.waitFor({state:"visible",timeout:30000});
+    check(await pane.getByLabel("Margin aggregate").textContent()==="42.5%","Initial margin mismatch");
+    await revenue.fill("200");
+    await owner.page.waitForFunction(()=>Array.from(document.querySelectorAll('output[aria-label="Margin aggregate"]')).some(n=>n.textContent==="54%"),null,{timeout:30000});
+    const saved=owner.page.waitForResponse(r=>new URL(r.url()).pathname===route+"/workspace-values/batch"&&r.request().method()==="PATCH",{timeout:30000});
+    await pane.getByRole("button",{name:"Save all changes",exact:true}).click();
+    check((await saved).ok(),"Atomic dataset save failed");
+    const receipts=await Promise.all(targets.map(t=>req(owner.ctx,endpoint(t)).then(r=>json(r,"Saved dataset"))));
+    check(receipts[0].revision===1&&JSON.stringify(receipts[0].values)===JSON.stringify(["200","300"])&&receipts[1].revision===1,"Atomic readback mismatch");
+    const layoutSaved=owner.page.waitForResponse(r=>new URL(r.url()).pathname===layoutRoute&&r.request().method()==="PATCH",{timeout:30000});
+    await owner.page.getByRole("button",{name:"Keep for this chat",exact:true}).click();
+    check((await layoutSaved).ok(),"Conversation layout save failed");savedLayout=true;
+    const canonical=await json(await req(owner.ctx,layoutRoute),"Saved conversation layout");
+    check(canonical.layout?.application?.request_id===rid,"Saved layout source mismatch");
+    stage="adaptive_conflict_and_isolation";
+    await deny(other,endpoint(targets[0]));await deny(other,layoutRoute);
+    const rejected=await req(other.ctx,endpoint(targets[0]),{method:"PATCH",data:{expected_revision:1,values:["999","999"]}});
+    check([401,403,404].includes(rejected.status()),"Cross-owner dataset mutation not denied");
+    const stale=await req(owner.ctx,route+"/workspace-values/batch",{method:"PATCH",data:{datasets:[
+       {...targets[0],expected_revision:1,values:["201","300"]},
+       {...targets[1],expected_revision:0,values:["80","150"]}]}});
+    check(stale.status()===409,"Stale batch not rejected");
+    const unchanged=await json(await req(owner.ctx,endpoint(targets[0])),"Rollback readback");
+    check(unchanged.revision===1&&unchanged.values[0]==="200","Stale batch partially committed");
+    stage="adaptive_second_session";
+    secondDevice=await login(["A-mobile",...cfg.credentials[0].slice(1)],{viewport:{width:390,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:2});
+    check(secondDevice.me.id===owner.me.id,"Second session owner mismatch");
+    await secondDevice.page.locator("#sidebar").getByRole("button",{name:fixture.title,exact:true}).click({timeout:30000});
+    const mobile=secondDevice.page.getByRole("region",{name:"Acceptance margin",exact:true});
+    await mobile.waitFor({state:"visible",timeout:30000});
+    await secondDevice.page.waitForFunction(()=>Array.from(document.querySelectorAll('output[aria-label="Margin aggregate"]')).some(n=>n.textContent==="54%"),null,{timeout:30000});
+    check(await secondDevice.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),"Mobile workspace overflow");
+    report("adaptive_workspace",{native_model_response:true,atomic_save:true,stale_rollback:true,other_owner_denied:true,second_session:true,mobile_emulated:true});
+    if(env.DZ_ACCEPTANCE_DURABLE==="1"){
+      stage="adaptive_durable";
+      // An explicitly enabled operator test submits a finite reviewed-equivalent
+      // deterministic chain using the authenticated schedule API. No model/provider.
+      goalRequest=randomUUID();
+      const target={request_id:rid,path:targets[0].path,digest:targets[0].digest};
+      const chain={steps:[{id:"read",tool:"workspace_values_get",arguments:target},
+        {id:"write",tool:"workspace_values_update",arguments:{...target,values:["250","300"]},bindings:{expected_revision:{source:"read",path:["result","revision"]}}}],
+        result:{source:"write",path:["result","values"]}};
+      const plan={objective:"Acceptance adaptive saved dataset update",conversation_id:cid,request_id:goalRequest,start_after_minutes:1,
+        phases:[{id:"update",objective:"Update acceptance dataset",tool_chain:chain,required_tool_steps:["write"]}]};
+      const scheduled=await json(await req(owner.ctx,root+"/workflows",{method:"POST",data:plan}),"Schedule acceptance workflow");
+      check(uuid(scheduled.goal_id),"Workflow goal identity missing");goal=scheduled.goal_id;
+      await owner.page.close();await secondDevice.page.close();
+      const deadline=Date.now()+240000;let status;
+      while(Date.now()<deadline){
+        status=await json(await req(owner.ctx,root+"/workflows/"+goal),"Workflow receipt");
+        if(["completed","blocked","failed","cancelled","uncertain"].includes(status.state))break;
+        await delay(5000);
+      }
+      check(status?.state==="completed"&&status.completed_phases===1,"Actual durable workflow not completed");
+      const after=await json(await req(owner.ctx,endpoint(targets[0])),"Durable dataset readback");
+      check(after.revision>1&&after.values[0]==="250","Durable update not observed");
+      report("adaptive_durable",{actual_workflow_wake:true,closed_browser_pages:true,revision_readback:true});
+    }else report("adaptive_durable",{executed:false,reason:"explicit_operator_opt_in_required"});
+  }finally{
+    stage="adaptive_cleanup";
+    if(goalRequest&&!goal){
+      const q=await req(owner.ctx,root+"/workflows/by-request/"+goalRequest);
+      if(q.ok()){const state=await q.json();if(uuid(state.goal_id))goal=state.goal_id;}
+    }
+    if(goal){const q=await req(owner.ctx,root+"/workflows/"+goal+"/cancel",{method:"POST"});check(q.ok(),"Workflow cancellation request not confirmed");}
+    // Restore sample values if written. Revisions cannot be reset; this is
+    // a disposable fixture, not a reusable clean account.
+    for(let i=0;i<targets.length;i++){
+      const t=targets[i],r=await json(await req(owner.ctx,endpoint(t)),"Dataset cleanup state");
+      if(r.revision>0)await json(await req(owner.ctx,endpoint(t),{method:"PATCH",data:{expected_revision:r.revision,values:(i===0?a:b).items.map(x=>String(x.value)),schema_json:t.schema_json}}),"Restore sample values");
+    }
+    if(savedLayout){const latest=await json(await req(owner.ctx,layoutRoute),"Layout cleanup state");await json(await req(owner.ctx,layoutRoute,{method:"PATCH",data:{expected_revision:latest.revision,layout:null}}),"Restore conversation layout");}
+    report("adaptive_cleanup",{sample_values_restored:true,disposable_fixture:true});
+  }
+}
+
+async function collaborationCase(cap){
+  check(cap.shared_applications_enabled&&cap.extensions_enabled,"Shared data or extensions unavailable");
+  const root="/dz/v2/personal",appId=randomUUID(),app=root+"/applications/"+appId;
+  const extId="acceptance."+randomUUID().replaceAll("-",""),ext=root+"/extensions/"+extId;
+  const data={columns:[{label:"Item",kind:"text"},{label:"Value",kind:"number"}],rows:[["Fixture","1"]]};
+  const changed={...data,rows:[["Fixture","2"]]};
+  const html="<p>Disposable acceptance extension</p>";
+  const manifest={sdk_version:1,identifier:extId,version:"1.0.0",title:"Acceptance extension",description:"Temporary local fixture",capabilities:["shared_table_read","shared_table_stage"],html};
+  let created=false,installed=false,goal=null,requestId=null;
+  try{
+    stage="collaboration_create";
+    const start=Date.now();
+    const first=await json(await req(owner.ctx,root+"/applications",{method:"POST",data:{id:appId,title:"Acceptance "+appId,data}}),"Create independent app");
+    created=true;check(first.id===appId&&first.role==="owner"&&first.revision===1,"Invalid app receipt");
+    await deny(other,app);
+    const denied=await req(other.ctx,app,{method:"PATCH",data:{expected_revision:1,data:changed}});
+    check([401,403,404].includes(denied.status()),"Cross-owner write accepted");
+    stage="collaboration_grant";
+    const invite=await json(await req(owner.ctx,app+"/invites",{method:"POST",data:{role:"editor"}}),"Create editor invitation");
+    const joined=await json(await req(other.ctx,root+"/applications/join",{method:"POST",data:{token:invite.token,label:"Acceptance editor"}}),"Redeem invitation");
+    check(joined.id===appId&&joined.role==="editor","Editor grant mismatch");
+    check((await req(other.ctx,root+"/applications/join",{method:"POST",data:{token:invite.token,label:"Replay"}})).status()===404,"Invitation replay accepted");
+    const edit=await json(await req(other.ctx,app,{method:"PATCH",data:{expected_revision:1,data:changed}}),"Editor write");
+    check(edit.revision===2,"Editor revision mismatch");
+    check((await req(owner.ctx,app,{method:"PATCH",data:{expected_revision:1,data}})).status()===409,"Stale update accepted");
+    const observed=await json(await req(owner.ctx,app),"Owner readback");
+    check(JSON.stringify(observed.data)===JSON.stringify(changed),"Owner did not see shared change");
+    const members=await json(await req(owner.ctx,app+"/members"),"Member inventory");
+    const member=members.members.find(m=>m.label==="Acceptance editor");
+    check(member?.principal_id,"Member identity missing");
+    await json(await req(owner.ctx,app+"/members/"+encodeURIComponent(member.principal_id),{method:"DELETE"}),"Revoke editor");
+    await deny(other,app);
+    check([401,403,404].includes((await req(other.ctx,app,{method:"PATCH",data:{expected_revision:2,data}})).status()),"Revoked writer retained access");
+    report("collaboration",{owner_isolation:true,editor_write:true,stale_rejected:true,invitation_replay_rejected:true,revocation:true,elapsed_ms:Date.now()-start});
+    stage="extension_lifecycle";
+    const saved=await json(await req(owner.ctx,root+"/extensions",{method:"POST",data:{manifest,expected_revision:0,expected_sha256:hash(Buffer.from(html))}}),"Install extension");
+    installed=true;check(saved.enabled===false,"Extension installed enabled");
+    check((await req(owner.ctx,ext)).status()===409,"Disabled code was served");
+    const enabled=await json(await req(owner.ctx,ext,{method:"PATCH",data:{expected_revision:saved.revision,enabled:true}}),"Enable extension");
+    await deny(other,ext);
+    const read=await json(await req(owner.ctx,ext+"/read",{method:"POST",data:{extension_revision:enabled.revision,app_id:appId}}),"Bound app read");
+    check(read.revision===2,"Extension readback mismatch");
+    const applied=await json(await req(owner.ctx,ext+"/apply",{method:"POST",data:{extension_revision:enabled.revision,app_id:appId,expected_revision:2,data}}),"Reviewed host write");
+    check(applied.revision===3&&JSON.stringify(applied.data)===JSON.stringify(data),"Extension write mismatch");
+    const disabled=await json(await req(owner.ctx,ext,{method:"PATCH",data:{expected_revision:enabled.revision,enabled:false}}),"Disable extension");
+    check((await req(owner.ctx,ext+"/read",{method:"POST",data:{extension_revision:enabled.revision,app_id:appId}})).status()===409,"Disabled capability still accessible");
+    check(disabled.enabled===false,"Disable not confirmed");
+    report("extension_lifecycle",{disabled_by_default:true,owner_isolation:true,verified_readback:true,revoked_revision:true});
+    stage="collaboration_performance";
+    const samples=[];
+    for(let i=0;i<10;i++){const t=Date.now();await json(await req(owner.ctx,app),"Application latency read");samples.push(Date.now()-t);}
+    samples.sort((a,b)=>a-b);
+    const p95=samples[Math.ceil(samples.length*.95)-1],budget=Number(env.DZ_ACCEPTANCE_READ_P95_MS||3000);
+    check(Number.isFinite(budget)&&budget>0&&p95<=budget,"Staging app read latency budget exceeded");
+    report("collaboration_performance",{samples:samples.length,p95_ms:p95,budget_ms:budget});
+    if(env.DZ_ACCEPTANCE_DURABLE==="1"){
+      stage="collaboration_durable";
+      const cid=env.DZ_ACCEPTANCE_CONVERSATION_ID;
+      check(uuid(cid),"Dedicated fixture conversation required for durable test");
+      requestId=randomUUID();
+      const chain={steps:[{id:"read",tool:"shared_application_get",arguments:{app_id:appId}},
+        {id:"write",tool:"shared_application_update",arguments:{app_id:appId,data:changed},bindings:{expected_revision:{source:"read",path:["result","revision"]}}}],
+        result:{source:"write",path:["result","data"]}};
+      // An optional operator-provided disposable read-only provider fixture
+      // verifies the actual connector → deterministic projection → shared app path.
+      let expectedData=changed,connectionIds=[],required=["write"];
+      if(env.DZ_ACCEPTANCE_MCP_FIXTURE){
+        const fixture=JSON.parse(env.DZ_ACCEPTANCE_MCP_FIXTURE);
+        check(/^c[a-f0-9]{30}$/.test(fixture.provider_id||"")&&typeof fixture.tool_name==="string"&&fixture.tool_name.length<=100,"Exact staging MCP alias and tool required");
+        check(fixture.arguments&&typeof fixture.arguments==="object"&&!Array.isArray(fixture.arguments)&&Array.isArray(fixture.records_path)&&fixture.records_path.length<=8&&fixture.records_path.every(x=>typeof x==="string"||Number.isInteger(x))&&Array.isArray(fixture.columns)&&fixture.expected_table,"Invalid staged read fixture");
+        const target={provider_id:fixture.provider_id,tool_name:fixture.tool_name};
+        connectionIds=[fixture.provider_id];expectedData=fixture.expected_table;
+        check(JSON.stringify(expectedData)!==JSON.stringify(data),"MCP fixture must change the disposable table");
+        chain.steps.splice(1,0,
+          {id:"describe",tool:"describe_tool",arguments:target},
+          {id:"mcp_read",tool:"invoke_tool",arguments:{...target,arguments:fixture.arguments},bindings:{schema_sha256:{source:"describe",path:["result","schema_sha256"]}}},
+          {id:"project",tool:"workflow_table",arguments:{columns:fixture.columns},bindings:{records:{source:"mcp_read",path:["result","result",...fixture.records_path]}}});
+        const write=chain.steps.at(-1);delete write.arguments.data;
+        write.bindings.data={source:"project",path:["result","data"]};
+        required=["mcp_read","write"];
+      }
+      const plan={objective:"Disposable shared application acceptance",conversation_id:cid,request_id:requestId,start_after_minutes:1,mcp_connection_ids:connectionIds,phases:[{id:"update",objective:"Update disposable shared table",tool_chain:chain,required_tool_steps:required}]};
+      const scheduled=await json(await req(owner.ctx,root+"/workflows",{method:"POST",data:plan}),"Schedule shared application workflow");
+      check(uuid(scheduled.goal_id),"Missing goal");goal=scheduled.goal_id;
+      await owner.page.close();await other.page.close();
+      const deadline=Date.now()+240000;let status;
+      while(Date.now()<deadline){status=await json(await req(owner.ctx,root+"/workflows/"+goal),"Workflow state");if(["completed","blocked","failed","cancelled","uncertain"].includes(status.state))break;await delay(5000);}
+      check(status?.state==="completed"&&status.completed_phases===1,"Actual shared app workflow did not complete");
+      const latest=await json(await req(owner.ctx,app),"Durable app readback");
+      check(latest.revision===4&&JSON.stringify(latest.data)===JSON.stringify(expectedData),"Durable app mutation mismatch");
+      report("collaboration_durable",{actual_workflow_wake:true,browser_pages_closed:true,revision_readback:true,live_mcp_read:connectionIds.length===1});
+    }else report("collaboration_durable",{executed:false,reason:"explicit_operator_opt_in_required"});
+  }finally{
+    if(requestId&&!goal){const q=await req(owner.ctx,root+"/workflows/by-request/"+requestId);if(q.ok()){const row=await q.json();if(uuid(row.goal_id))goal=row.goal_id;}}
+    if(goal)await req(owner.ctx,root+"/workflows/"+goal+"/cancel",{method:"POST"});
+    if(installed){const list=await json(await req(owner.ctx,root+"/extensions"),"Extension cleanup inventory");const item=list.extensions.find(x=>x.manifest.identifier===extId);if(item)await json(await req(owner.ctx,ext+"?expected_revision="+item.revision,{method:"DELETE"}),"Delete acceptance extension");}
+    if(created){const latest=await json(await req(owner.ctx,app),"App cleanup revision");await json(await req(owner.ctx,app+"?expected_revision="+latest.revision,{method:"DELETE"}),"Delete acceptance app");}
+    report("collaboration_cleanup",{temporary_objects_removed:true});
+  }
+}
+
+// Real owner-scoped preference persistence in two isolated browser contexts.
+// Only disposable operator identities may reach this case; never overwrite an
+// existing personal profile or retry an ambiguous mutation.
+async function personalizationCase(cfg){
+  stage="personalization_baseline";
+  const route="/dz/v2/personal/appearance";
+  const read=async person=>json(await req(person.ctx,route),"Account preference readback");
+  const canonical=value=>Array.isArray(value)?value.map(canonical):value&&typeof value==="object"?Object.fromEntries(Object.keys(value).sort().map(k=>[k,canonical(value[k])])):value;
+  const equal=(a,b)=>JSON.stringify(canonical(a))===JSON.stringify(canonical(b));
+  const prior=await read(owner),otherPrior=await read(other);
+  check(Number.isSafeInteger(prior.revision)&&equal(prior.preferences.taskWorkspaceProfiles,{}),"Clean disposable profile required");
+  check(equal(otherPrior.preferences.taskWorkspaceProfiles,{}),"Clean second disposable profile required");
+  check(prior.preferences.locale==="en","English acceptance fixture required");
+  const analysis={panels:[{id:"chat",size:1},{id:"work",size:4},{id:"files",size:1}]};
+  const spatial={panels:[{id:"chat",size:1},{id:"files",size:4}]};
+  const profiles={analysis,spatial},patch={taskWorkspaceProfiles:profiles};
+  let mutationAttempted=false,committed=null;
+  const assertOther=async()=>check(equal(await read(other),otherPrior),"Other owner preferences changed");
+  try{
+    stage="personalization_security";
+    const anonymous=await browser.newContext();contexts.push(anonymous);
+    await deny({ctx:anonymous},route);
+    const badCsrf=await req(owner.ctx,route,{method:"PATCH",csrf:false,data:{expected_revision:prior.revision,patch}});
+    check([401,403].includes(badCsrf.status()),"Invalid CSRF accepted");
+    const forbidden=await req(owner.ctx,route,{method:"PATCH",data:{expected_revision:prior.revision,patch:{taskWorkspaceProfiles:{analysis:{...analysis,application:{request_id:randomUUID(),widget_index:0}}}}}});
+    check(forbidden.status()===422,"Response-bound account template not rejected");
+    check(equal(await read(owner),prior),"Rejected write modified preferences");
+    await assertOther();
+    stage="personalization_commit";
+    mutationAttempted=true;
+    committed=await json(await req(owner.ctx,route,{method:"PATCH",data:{expected_revision:prior.revision,patch}}),"Save task profiles");
+    check(committed.revision===prior.revision+1&&equal(committed.preferences.taskWorkspaceProfiles,profiles),"Exact profile successor not confirmed");
+    check(equal(await read(owner),committed),"Owner readback differs");
+    await assertOther();
+    stage="personalization_second_session";
+    secondDevice=await login(cfg.credentials[0],{viewport:{width:390,height:844},isMobile:true,hasTouch:true});
+    check(secondDevice.me.id===owner.me.id&&equal(await read(secondDevice),committed),"Mobile independent session did not restore preferences");
+    const nextProfiles={analysis:{...analysis,panels:[...analysis.panels,{id:"activity",size:1}]},spatial};
+    const stale=await req(secondDevice.ctx,route,{method:"PATCH",data:{expected_revision:prior.revision,patch:{taskWorkspaceProfiles:nextProfiles}}});
+    check(stale.status()===409&&equal(await read(owner),committed),"Stale mobile write changed saved preferences");
+    const current=await json(await req(secondDevice.ctx,route,{method:"PATCH",data:{expected_revision:committed.revision,patch:{taskWorkspaceProfiles:nextProfiles}}}),"Mobile task preference save");
+    check(current.revision===committed.revision+1&&equal(current.preferences.taskWorkspaceProfiles,nextProfiles),"Mobile profile successor not confirmed");
+    committed=current;
+    await owner.page.reload({waitUntil:"domcontentloaded"});
+    check(equal(await read(owner),committed),"Desktop reload did not see mobile preferences");
+    await assertOther();
+    const removal=await json(await req(secondDevice.ctx,route,{method:"PATCH",data:{expected_revision:committed.revision,patch:{taskWorkspaceProfiles:{analysis:nextProfiles.analysis}}}}),"Remove one task profile");
+    check(removal.revision===committed.revision+1&&equal(removal.preferences.taskWorkspaceProfiles,{analysis:nextProfiles.analysis}),"Selective removal failed");
+    committed=removal;
+    check(equal(await read(owner),committed),"Selective removal readback failed");
+    await assertOther();
+    report("personalization",{owner_isolation:true,anonymous_denied:true,invalid_csrf_denied:true,response_binding_denied:true,stale_write_denied:true,independent_mobile_session:true,desktop_reload_readback:true,selective_removal:true,physical_device_verified:false,rendered_task_layout_verified:false});
+  }finally{
+    if(mutationAttempted){
+      stage="personalization_cleanup";
+      const latest=await read(owner);
+      if(equal(latest.preferences.taskWorkspaceProfiles,prior.preferences.taskWorkspaceProfiles))report("personalization_cleanup",{verified:true});
+      else{
+        check(committed&&equal(latest,committed),"Unconfirmed or concurrent profile mutation; manual fixture cleanup required");
+        const restored=await json(await req(owner.ctx,route,{method:"PATCH",data:{expected_revision:latest.revision,patch:{taskWorkspaceProfiles:prior.preferences.taskWorkspaceProfiles}}}),"Restore task profiles");
+        check(restored.revision===latest.revision+1&&equal(restored.preferences,prior.preferences),"Profile cleanup mismatch");
+        check(equal(await read(owner),restored),"Profile cleanup readback mismatch");
+        report("personalization_cleanup",{verified:true});
+      }
+    }
+  }
+}
+async function nativeMcpCase(){
+  stage="native_mcp_owner_and_schema";
+  const alias=env.DZ_ACCEPTANCE_MCP_ACCOUNT,tool=env.DZ_ACCEPTANCE_MCP_READ;
+  const args=JSON.parse(env.DZ_ACCEPTANCE_MCP_ARGUMENTS);
+  check(args&&typeof args==="object"&&!Array.isArray(args),"Fixture arguments must be an object");
+  const base="/dz/internal/mcp/connections/"+alias+"/native-tools";
+  const inventory=await json(await req(owner.ctx,base),"Native tool inventory");
+  check(inventory.tools.some(t=>t.tool_name===tool&&t.permission==="read"),"Exact reviewed read unavailable");
+  await deny(other,base);
+  const anonymous=await browser.newContext();contexts.push(anonymous);await deny({ctx:anonymous},base);
+  const describe=await json(await req(owner.ctx,base+"/describe",{method:"POST",data:{tool_name:tool}}),"Native live schema");
+  check(describe.account_id===alias&&describe.tool_name===tool&&describe.permission==="read"&&/^[a-f0-9]{64}$/.test(describe.schema_sha256),"Exact live schema receipt unavailable");
+  const payload={tool_name:tool,permission:"read",schema_sha256:describe.schema_sha256,arguments:args};
+  const bad=await req(owner.ctx,base+"/submit",{method:"POST",csrf:false,data:payload});
+  check([401,403].includes(bad.status()),"Invalid CSRF not denied");
+  const cross=await req(other.ctx,base+"/submit",{method:"POST",data:payload});
+  check([401,403,404].includes(cross.status()),"Cross-owner tool not denied");
+  const stale=await req(owner.ctx,base+"/submit",{method:"POST",data:{...payload,schema_sha256:"0".repeat(64)}});
+  check(stale.status()===409,"Stale schema was not rejected");
+  stage="native_mcp_actual_provider_read";
+  const started=performance.now(),result=await json(await req(owner.ctx,base+"/submit",{method:"POST",data:payload}),"Actual provider read");
+  const receipt=result.receipt;
+  check(result.kind==="read"&&receipt?.status==="completed"&&receipt.provider_id===alias&&receipt.capability_id===tool&&receipt.schema_sha256===describe.schema_sha256&&/^[a-f0-9]{64}$/.test(receipt.result_sha256),"Actual provider read receipt mismatch");
+  report("native_mcp",{read_receipt_verified:true,owner_isolation:true,invalid_csrf_denied:true,stale_schema_denied:true,elapsed_ms:Math.round(performance.now()-started),result_truncated:result.result_truncated,mutation_executed:false,rendered_interface_verified:false});
+}
+async function personalMemoryCase(cfg){
+  stage="personal_memory_clean_fixtures";
+  const base="/dz/v2/personal/memory";
+  const settings=async person=>json(await req(person.ctx,base+"/settings"),"Memory settings");
+  const list=async person=>(await json(await req(person.ctx,base),"Memory list")).memories;
+  const profile=async person=>(await json(await req(person.ctx,base+"/profile"),"Memory profile")).preferences;
+  const prior=await settings(owner),priorOther=await settings(other);
+  check((await list(owner)).length===0&&(await list(other)).length===0,"Clean disposable memory fixtures required");
+  check(prior.recall_enabled===true&&prior.suggestions_enabled===false&&prior.history_enabled===false,"Default owner memory settings required");
+  check(priorOther.recall_enabled===true&&priorOther.suggestions_enabled===false&&priorOther.history_enabled===false,"Default second-owner memory settings required");
+  const ownerId=randomUUID(),otherId=randomUUID(),a="I prefer concise answers.",b="I prefer detailed answers.";
+  let current=prior,attempted=false;
+  const saveSettings=async(before,values)=>{
+    const r=await json(await req(owner.ctx,base+"/settings",{method:"PATCH",data:{expected_revision:before.revision,...values}}),"Memory settings save");
+    check(r.revision===before.revision+1&&r.recall_enabled===values.recall_enabled&&r.suggestions_enabled===values.suggestions_enabled&&r.history_enabled===values.history_enabled,"Memory settings successor mismatch");
+    return r;
+  };
+  try{
+    stage="personal_memory_consent";
+    const noConsent=await json(await req(owner.ctx,base+"/suggest",{method:"POST",data:{content:a}}),"Opt-out suggestion");
+    check(noConsent.candidate===null&&(await list(owner)).length===0,"Opted-out suggestion created data");
+    const invalid=await req(owner.ctx,base+"/settings",{method:"PATCH",csrf:false,data:{expected_revision:prior.revision,recall_enabled:true,suggestions_enabled:true,history_enabled:true}});
+    check([401,403].includes(invalid.status()),"Invalid memory CSRF accepted");
+    attempted=true;
+    current=await saveSettings(prior,{recall_enabled:true,suggestions_enabled:true,history_enabled:true});
+    const proposal=await json(await req(owner.ctx,base+"/suggest",{method:"POST",data:{content:a}}),"Memory proposal");
+    check(proposal.candidate?.content===a&&proposal.settings_revision===current.revision&&proposal.candidate.requires_confirmation===true,"Reviewed proposal unavailable");
+    check((await list(owner)).length===0,"Proposal unexpectedly saved a memory");
+    const confirmation={id:ownerId,expected_revision:current.revision,content:a,recall_in_chat:true,consent:true};
+    const saved=(await json(await req(owner.ctx,base+"/confirm-preference",{method:"POST",data:confirmation}),"Confirmed preference")).memory;
+    check(saved.id===ownerId&&saved.content===a&&/^[a-f0-9]{64}$/.test(saved.sha256),"Confirmed owner memory mismatch");
+    const repeat=await json(await req(owner.ctx,base+"/confirm-preference",{method:"POST",data:confirmation}),"Memory deduplication");
+    check(repeat.already_saved===true&&(await list(owner)).length===1,"Duplicate confirmation added memory");
+    await json(await req(other.ctx,base,{method:"POST",data:{id:otherId,content:b,recall_in_chat:true,consent:true}}),"Second owner preference");
+    check((await profile(owner)).answer_detail?.value==="concise"&&(await profile(other)).answer_detail?.value==="detailed","Two-user preference separation failed");
+    stage="personal_memory_second_device";
+    secondDevice=await login(cfg.credentials[0],{viewport:{width:390,height:844},isMobile:true,hasTouch:true});
+    check(secondDevice.me.id===owner.me.id&&(await list(secondDevice)).some(m=>m.id===ownerId&&m.sha256===saved.sha256),"Independent mobile session did not restore memory");
+    const edit={expected_sha256:saved.sha256,content:b,recall_in_chat:true,consent:true};
+    const denied=await req(other.ctx,base+"/"+ownerId,{method:"PATCH",data:edit});
+    check([401,403,404].includes(denied.status()),"Cross-owner memory correction accepted");
+    const changed=await json(await req(secondDevice.ctx,base+"/"+ownerId,{method:"PATCH",data:edit}),"Mobile memory correction");
+    check(changed.id===ownerId&&changed.content===b&&changed.sha256!==saved.sha256,"Memory correction receipt mismatch");
+    check((await list(owner)).some(m=>m.id===ownerId&&m.sha256===changed.sha256)&&(await profile(owner)).answer_detail?.value==="detailed","Correction not reflected in desktop profile");
+    const stale=await req(owner.ctx,base+"/"+ownerId,{method:"PATCH",data:edit});check(stale.status()===409,"Stale correction accepted");
+    stage="personal_memory_pause";
+    current=await saveSettings(current,{recall_enabled:false,suggestions_enabled:false,history_enabled:false});
+    check(Object.keys(await profile(owner)).length===0&&(await list(owner)).length===1,"Recall pause did not suppress profile or removed memory");
+    check((await profile(other)).answer_detail?.value==="detailed","Other owner affected");
+    report("personal_memory",{two_distinct_profiles:true,explicit_confirmation:true,duplicate_suppressed:true,mobile_session_readback:true,stale_write_denied:true,owner_isolation:true,recall_pause:true,physical_device_verified:false,model_response_tailoring_verified:false,history_tool_live_verified:false});
+  }finally{
+    stage="personal_memory_cleanup";
+    for(const [person,id] of [[owner,ownerId],[other,otherId]]){
+      const items=await list(person);
+      if(items.some(m=>m.id===id)){
+        await json(await req(person.ctx,base+"/"+id,{method:"DELETE"}),"Memory fixture removal");
+        check(!(await list(person)).some(m=>m.id===id),"Memory fixture removal unconfirmed");
+      }
+    }
+    if(attempted){
+      const actual=await settings(owner);
+      const same=(x,y)=>x.revision===y.revision&&x.recall_enabled===y.recall_enabled&&x.suggestions_enabled===y.suggestions_enabled&&x.history_enabled===y.history_enabled;
+      if(!same(actual,prior)){
+        check(same(actual,current),"Unconfirmed concurrent settings mutation; manual fixture cleanup required");
+        if(actual.recall_enabled!==prior.recall_enabled||actual.suggestions_enabled!==prior.suggestions_enabled||actual.history_enabled!==prior.history_enabled)
+          await saveSettings(actual,{recall_enabled:prior.recall_enabled,suggestions_enabled:prior.suggestions_enabled,history_enabled:prior.history_enabled});
+      }
+    }
+    check((await list(owner)).length===0&&(await list(other)).length===0,"Unexpected residual fixture memory");
+    report("personal_memory_cleanup",{verified:true});
+  }
+}
 async function main(){
   const cfg=await config();origin=cfg.origin;
   stage="release_attestation";
@@ -292,7 +676,12 @@ async function main(){
   if(caseName==="voice")await voiceCase(cap);
   if(caseName==="frontend")await frontendCase();
   if(caseName==="workspace")await workspaceCase(cfg);
-  check(!owner.legacy.length&&!other.legacy.length,"Legacy route used during live acceptance");
+  if(caseName==="adaptive")await adaptiveCase(cfg);
+  if(caseName==="collaboration")await collaborationCase(cap);
+  if(caseName==="personalization")await personalizationCase(cfg);
+  if(caseName==="native-mcp")await nativeMcpCase();
+  if(caseName==="personal-memory")await personalMemoryCase(cfg);
+  check(!owner.legacy.length&&!other.legacy.length&&(!secondDevice||!secondDevice.legacy.length),"Legacy route used during live acceptance");
   report("acceptance",{case:caseName,passed:true});
 }
 try{await main();}

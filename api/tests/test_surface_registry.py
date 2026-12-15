@@ -136,3 +136,46 @@ def test_admin_surface_binds_only_scoped_read_tools(monkeypatch):
         result=await reader.ainvoke({"view":"live"})
         assert result["state"]=="unavailable"
     asyncio.run(run())
+
+
+def test_component_contracts_extend_existing_surface_discovery_without_authority(monkeypatch):
+    from agent_platform import mcp_connection_http
+    from agent_platform.surfaces.web import build_web_surface_tools
+    for enabled in (False, True):
+        monkeypatch.setattr(mcp_connection_http, "app_views_enabled", lambda: enabled)
+        tool = build_web_surface_tools()[0]
+        result = asyncio.run(tool.ainvoke({}))
+        contracts = result["component_contracts"]
+        by_id = {entry["id"]: entry for entry in contracts}
+        assert len(by_id) == len(contracts)
+        assert result["component_contract_version"] == 1
+        assert ("apps" in by_id) == enabled
+        assert set(x["id"] for x in result["workspace"]["components"]) <= set(by_id)
+        assert by_id["workspace_application"]["source"] == "typed_datasets_and_reviewed_widgets"
+        assert "focus" in by_id["workspace_application"]["interactions"]
+        assert all(x["authority"] == "existing_host_and_provider_checks" and x["durable_execution"] == "discover_separately" for x in contracts)
+        assert "cad" not in by_id and "terminal" not in by_id
+
+def test_widget_catalog_covers_all_generations_and_preserves_action_semantics():
+    from agent_platform.surfaces.web import WIDGET_CONTRACTS
+    by_id={x["id"]:x for x in WIDGET_CONTRACTS}
+    assert len(by_id)==len(WIDGET_CONTRACTS)
+    assert by_id["calculator"]["placement"]=="inline_panel"
+    assert by_id["metrics"]["versions"]==list(range(1,8))
+    assert by_id["workspace_application"]["state"]=="conversation_revision"
+    assert by_id["reply_form"]["placement"]=="inline_only"
+    assert by_id["action_review"]["source"]=="backend_action"
+    assert by_id["app_result"]["source"]=="recorded_mcp_result"
+    assert all(set(x)=={"id","versions","placement","state","source","interactions"} for x in WIDGET_CONTRACTS)
+
+
+def test_task_adaptive_composition_guidance_reuses_existing_contracts():
+    web = SURFACES.bind(product="dragonzpyder", name="web", modality="text")
+    assert "Task-adaptive composition:" in web.guidance
+    assert "no-code" in web.guidance
+    assert "memory_search tool is available" in web.guidance
+    assert "saved layouts, locks and active edits take precedence" in web.guidance
+    assert "Missing memory or failed recall must not block the task" in web.guidance
+    assert "Do not save inferred preferences" in web.guidance
+    assert "Preserve canonical source bindings" in web.guidance
+    assert [tool.name for tool in web.tools] == ["surface_web_describe"]

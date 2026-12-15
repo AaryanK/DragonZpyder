@@ -1180,3 +1180,105 @@ def test_app_views_route_binds_session_account_and_current_resource(monkeypatch)
     assert invoke.await_count==1
     monkeypatch.setattr(routes,"app_views_enabled",lambda:False)
     assert client.get(base).status_code==404
+
+
+def test_native_workspace_tools_use_live_schema_exact_owner_and_approval_boundary(monkeypatch):
+    from unittest.mock import AsyncMock
+    from fastapi import FastAPI, HTTPException
+    from fastapi.testclient import TestClient
+    from agent_platform import mcp_connection_http as routes, mcp_broker, mcp_actions
+    alias="c"+"a"*30
+    account={"connection_id":alias,"provider_id":"archive","status":"active"}
+    provider=SimpleNamespace(provider_id="archive",sdk_mode="sdk_auto",
+        readonly_tools=frozenset({"lookup"}),approval_tools=(("update",("write",)),),
+        interactive_action_tools=frozenset(),resource_uris=frozenset(),requested_scopes=(),description="Fixture")
+    async def accounts(owner):
+        return [account] if owner=="owner" else []
+    grant=mcp_broker.McpGrant(alias,"https://fixture.invalid/mcp",frozenset({"fixture.invalid"}),
+        {"Authorization":"Bearer fixture-secret"},frozenset({"lookup"}),"sdk_auto",isolated=True)
+    manager=SimpleNamespace(list_connections=accounts,grant=AsyncMock(return_value=grant))
+    schema={"type":"object","properties":{"name":{"type":"string"}},"required":["name"],"additionalProperties":False}
+    lookup=SimpleNamespace(name=mcp_broker.tool_alias(alias,"lookup"),args_schema=schema,
+        description="Read fixture-secret",ainvoke=AsyncMock(return_value={"structuredContent":{"rows":[{"name":"fixture-secret","count":7}]}}))
+    discover=AsyncMock(return_value=[lookup])
+    monkeypatch.setattr(routes,"_enabled",lambda:None)
+    monkeypatch.setattr(routes,"app_views_enabled",lambda:True)
+    monkeypatch.setattr(routes,"reviewed_providers",lambda:{"archive":provider})
+    monkeypatch.setattr(mcp_actions,"action_enabled",lambda:True)
+    from agent_platform import mcp_managed_catalog
+    metadata=AsyncMock(return_value=[{"name":"lookup"},{"name":"update"},{"name":"live_change"}])
+    monkeypatch.setattr(mcp_managed_catalog,"_advertised_metadata",metadata)
+    monkeypatch.setattr(mcp_broker,"discover_granted_mcp_tools",discover)
+    async def session(request,*,changing):
+        if request.headers.get("x-fixture-owner")=="anonymous":
+            raise HTTPException(401,"Auth")
+        if changing and request.headers.get("x-fixture-csrf")!="yes":
+            raise HTTPException(403,"CSRF")
+        return request.headers.get("x-fixture-owner","owner"),"fixture-session"
+    monkeypatch.setattr(routes,"_session",session)
+    app=FastAPI();app.state.mcp_connections=manager;app.include_router(routes.router)
+    client=TestClient(app);base="/internal/mcp/connections/"+alias+"/native-tools";headers={"x-fixture-csrf":"yes"}
+    assert client.get(base).json()=={"tools":[{"tool_name":"live_change","permission":"dynamic_review"},{"tool_name":"lookup","permission":"read"},{"tool_name":"update","permission":"review"}]}
+    assert client.get(base,headers={"x-fixture-owner":"anonymous"}).status_code==401
+    assert client.get(base,headers={"x-fixture-owner":"other"}).status_code==403
+    assert client.post(base+"/describe",json={"tool_name":"lookup"}).status_code==403
+    desc=client.post(base+"/describe",headers=headers,json={"tool_name":"lookup"}).json()
+    assert desc["schema_sha256"]==mcp_broker.schema_digest(schema)
+    assert desc["account_id"]==alias and "fixture-secret" not in str(desc)
+    assert lookup.ainvoke.await_count==0
+    payload={"tool_name":"lookup","permission":"read","schema_sha256":desc["schema_sha256"],"arguments":{"name":"a"}}
+    assert client.post(base+"/submit",json=payload).status_code==403
+    assert client.post(base+"/submit",headers={**headers,"x-fixture-owner":"other"},json=payload).status_code==403
+    assert client.post(base+"/submit",headers=headers,json={**payload,"permission":"review"}).status_code==403
+    assert client.post(base+"/submit",headers=headers,json={**payload,"schema_sha256":"0"*64}).status_code==409
+    assert client.post(base+"/submit",headers=headers,json={**payload,"arguments":{"name":3}}).status_code==409
+    assert client.post(base+"/submit",headers=headers,json={**payload,"owner_id":"other"}).status_code==422
+    assert lookup.ainvoke.await_count==0
+    returned=client.post(base+"/submit",headers=headers,json=payload).json()
+    assert returned["kind"]=="read" and returned["receipt"]["provider_id"]==alias
+    assert returned["receipt"]["capability_id"]=="lookup" and returned["receipt"]["status"]=="completed"
+    assert returned["result"]["structuredContent"]["rows"][0]["name"]=="[redacted credential]"
+    assert "fixture-secret" not in str(returned) and lookup.ainvoke.await_count==1
+    prepare=AsyncMock(return_value={"state":"pending"})
+    monkeypatch.setattr(mcp_actions,"prepare",prepare)
+    action={**payload,"tool_name":"update","permission":"review"}
+    assert client.post(base+"/submit",headers=headers,json=action).json()=={"kind":"review","approval":{"state":"pending"}}
+    assert prepare.await_count==1 and prepare.await_args.kwargs["expected_schema_sha256"]==desc["schema_sha256"]
+    assert "routine_request" not in prepare.await_args.kwargs
+    dynamic={**payload,"tool_name":"live_change","permission":"dynamic_review"}
+    assert client.post(base+"/submit",headers=headers,json=dynamic).json()=={"kind":"review","approval":{"state":"pending"}}
+    assert prepare.await_count==2 and prepare.await_args.kwargs["dynamic"] is True
+    assert "routine_request" not in prepare.await_args.kwargs
+    metadata.return_value=[{"name":"lookup"},{"name":"update"}]
+    assert client.post(base+"/submit",headers=headers,json=dynamic).status_code==403
+    assert prepare.await_count==2
+    account["status"]="revoked"
+    assert client.post(base+"/submit",headers=headers,json=action).status_code==403
+    assert client.post(base+"/submit",headers=headers,json=payload).status_code==403
+    assert prepare.await_count==2 and lookup.ainvoke.await_count==1
+
+
+def test_consensus_oauth_preset_pins_resource_and_rejects_all_action_paths(monkeypatch):
+    import json
+    from agent_platform.mcp_actions import policy_identity
+    monkeypatch.setenv("DRAGONZPYDER_MCP_OAUTH_PROVIDERS_JSON","[]")
+    monkeypatch.delenv("DRAGONZPYDER_MCP_CONSENSUS_PUBLIC_SEARCH_ENABLED",raising=False)
+    monkeypatch.setenv("DRAGONZPYDER_CONSENSUS_OAUTH_JSON",json.dumps({
+        "issuer":"https://login.example.com","registration":"dynamic","requested_scopes":["research.read"]}))
+    # Issuer is an offline fixture, not a claim about the live provider.
+    p=m.reviewed_providers()["consensus"]
+    assert p.mcp_url=="https://mcp.consensus.app/mcp" and p.sdk_mode=="sdk_auto"
+    assert p.readonly_tools==frozenset({"search"}) and not p.scheduled_tools and not p.approval_tools
+    for tool in ("search","create_thread","delete_library"):
+        with pytest.raises(m.ConnectionDenied):
+            policy_identity(p,tool,dynamic=True)
+    raw={"provider_id":"consensus","mcp_url":p.mcp_url,"issuer":p.issuer,
+         "readonly_tools":["search"],"registration":"dynamic","requested_scopes":["research.read"],"sdk_mode":"sdk_auto"}
+    for changed in ({"mcp_url":"https://attacker.example/mcp"},{"readonly_tools":["search","create_thread"]},
+                    {"scheduled_tools":["search"]},{"approval_tools":{"create_thread":["research.read"]}},
+                    {"sdk_mode":"legacy_adapter"}):
+        with pytest.raises(m.ConnectionDenied,match="Consensus"):
+            m.ReviewedProvider.parse({**raw,**changed})
+    monkeypatch.setenv("DRAGONZPYDER_MCP_CONSENSUS_PUBLIC_SEARCH_ENABLED","1")
+    with pytest.raises(m.ConnectionDenied,match="not both"):
+        m.reviewed_providers()

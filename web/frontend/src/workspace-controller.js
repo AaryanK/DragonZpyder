@@ -638,12 +638,13 @@ async function streamNativeRequest(body,requestId,onEvent,session){
   return await recoverNativeRequest(requestId,onEvent,session);
 }
 
-async function submitViaClientAdapter(message,requestId,{files=[],allowComputer=false,allowMedia=false,allowDurable=false,workflowConfirmation=false,resumeRequestId, resumeIncompleteRequestId,onEvent,session,conversationId}={}){
+async function submitViaClientAdapter(message,requestId,{files=[],allowComputer=false,allowMedia=false,allowDurable=false,workflowConfirmation=false,resumeRequestId, resumeIncompleteRequestId,onEvent,session,conversationId,executionStrategy}={}){
   const body={message},capabilities=state.nativeCapabilities;
   if(state.session!==session)throw Error("Session changed before execution.");
   if(conversationId)body.conversation_id=conversationId;
   if(state.firstParty){
     if(resumeRequestId)body.resume_request_id=resumeRequestId;
+    if(!resumeRequestId&&!resumeIncompleteRequestId&&!workflowConfirmation&&capabilities.adaptive_model_selection_enabled===true&&["economy","speed","quality","personalized","adaptive"].includes(executionStrategy))body.execution_strategy=executionStrategy;
     if(!resumeRequestId&&!workflowConfirmation&&state.selectedMcpConnections.length)body.mcp_connection_ids=[...state.selectedMcpConnections];
     if(capabilities.request_ledger_enabled)body.request_id=requestId;
     if(resumeIncompleteRequestId){
@@ -695,6 +696,7 @@ async function sendMessage(message, { companion = false, fromComposer = false, w
   const requestSession=state.session;
   const requestConversation=state.conversationId;
   const requestConsent={...state.consent};
+  const executionStrategy=fromComposer&&!companion?requestConsent.strategy:undefined;
   const requestScope=draftScope;
   if(allowNavigation)patchWorkspace({selectionVersion:state.selectionVersion+1});
   else legacyBusy=true;
@@ -727,7 +729,7 @@ async function sendMessage(message, { companion = false, fromComposer = false, w
     const deliveryStart=performance.now();
     let firstDeltaMs=null;
     let preview="";
-    const result = await submitViaClientAdapter(clean, requestId,{files:selectedFiles,allowComputer,allowMedia,allowDurable,workflowConfirmation,resumeRequestId,resumeIncompleteRequestId,session:requestSession,conversationId:requestConversation,onEvent:event=>{
+    const result = await submitViaClientAdapter(clean, requestId,{files:selectedFiles,allowComputer,allowMedia,allowDurable,workflowConfirmation,resumeRequestId,resumeIncompleteRequestId,session:requestSession,conversationId:requestConversation,executionStrategy,onEvent:event=>{
       if(state.session!==requestSession)return;
       if(event.type==="request_identity"&&event.request_id===requestId){bindRunConversation(run,event.conversation_id);return;}
       progress.event(event);
@@ -750,6 +752,11 @@ async function sendMessage(message, { companion = false, fromComposer = false, w
       const raw=result.capability_calls;
       const tools=Array.isArray(raw)?raw.filter(name=>typeof name==="string"&&/^[A-Za-z_][A-Za-z0-9_-]{0,79}$/.test(name)).slice(0,20):[];
       meta="DragonZpyder harness · "+(tools.length?"Reported tools: "+tools.join(", "):"No reported tool calls")+(result.run_id?" · Run: "+String(result.run_id).slice(0,90):"");
+    }
+    if(result.dispatch==="dragonzpyder_first_party"&&result.request_id===requestId&&executionStrategy&&result.execution_strategy?.requested===executionStrategy){
+      const labels={economy:"Cost efficiency",speed:"Speed",quality:"Quality first",default:"Default"};
+      const applied=result.execution_strategy.applied;
+      if(Object.hasOwn(labels,applied))meta+=(meta?" · ":"")+"Execution strategy: "+labels[applied]+(result.model_route==="reviewed_personal"?" (reviewed alternative)":" (default model retained)");
     }
     if(blocker)meta+=(meta?" · ":"")+"Blocked: "+blocker;
     pending.update({content:text,pending:false,error:Boolean(blocker),widgetRequestId:result.dispatch==="dragonzpyder_first_party"&&state.nativeCapabilities.request_ledger_enabled===true&&!blocker?requestId:undefined,meta,receipts:trusted?result.execution_receipts:null,mcpConnectionRequest:result.dispatch==="dragonzpyder_first_party"?result.mcp_connection_request:undefined,workflowDraft:result.dispatch==="dragonzpyder_first_party"&&result.request_id===requestId?result.workflow_draft:undefined,sourceHashes:result.dispatch==="dragonzpyder_first_party"?result.research_evidence?.answer_source_hashes:undefined,mcpAppResults:result.dispatch==="dragonzpyder_first_party"&&result.request_id===requestId&&!blocker?validMcpAppResults(result.mcp_app_results):[],workspaceCards:result.dispatch==="dragonzpyder_first_party"&&result.request_id===requestId&&!blocker?result.workspace_cards:[],artifacts:trusted&&Array.isArray(result.artifacts)?result.artifacts:[],continuationAvailable:result.dispatch==="dragonzpyder_first_party"&&result.request_id===requestId&&result.status==="incomplete"&&result.continuation_available===true,recoveryRequiresReconciliation:result.recovery_requires_reconciliation===true,approval:result.approval_id?openApprovals:null});

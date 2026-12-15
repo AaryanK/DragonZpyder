@@ -783,10 +783,16 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
         workspace_names={"workspace_values_list","workspace_values_get","workspace_values_update"}
         # The workspace binding is optional and must arrive as a complete trusted
         # family. Preserve the previous product scope and duplicate-name guard.
-        base_names=names-workspace_names
+        layout_names={"workspace_layout_get","workspace_layout_update"}
+        shared_names={"shared_applications_list","shared_application_get","shared_application_update"}
+        history_names={"user_history_search"}
+        base_names=names-workspace_names-layout_names-shared_names-history_names
         allowed_base=(context_names,context_with_rename,appearance_names,context_names|appearance_names,context_with_rename|appearance_names)
         if (product_surface!="dragonzpyder" or base_names not in allowed_base
                 or (names & workspace_names and not workspace_names <= names)
+                or (names & layout_names and not layout_names <= names)
+                or (names & shared_names and (not shared_names <= names or not context_names <= names))
+                or (names & history_names and not context_names <= names)
                 or len(names)!=len(product_tools)):
             raise ValueError("Trusted Personal product binding required")
         if context_names <= names:
@@ -795,6 +801,8 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
         if appearance_names <= names:
             from .product_appearance import GUIDANCE as appearance_guidance
             prompt += "\n"+appearance_guidance
+        if layout_names <= names:
+            prompt += "\nUse workspace_layout_get to inspect the saved layout for this conversation. For immediate changes propose a native layout preview. For explicitly scheduled or event-triggered changes, review a deterministic workspace_layout_get/update chain with a literal layout and same-conversation revision binding; never apply it immediately or claim client rendering."
     workflow_docs_tools = []
     first_party_selection = product_surface == "dragonzpyder" and interaction_modality == "text" and any(
         getattr(t, "name", "") == "user_context_get" for t in product_tools
@@ -978,6 +986,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
             ),
             bounded_finalization(16 if product_surface=="admin" else PRODUCTION_MODEL_TURNS if os.getenv("RAILWAY_ENVIRONMENT_NAME") == "production" else (24 if stress_mode else 16)),
             *([ToolCallLimitMiddleware(tool_name="memory_search",run_limit=3,exit_behavior="continue")] if memory_tools else []),
+            *([ToolCallLimitMiddleware(tool_name="user_history_search",run_limit=3,exit_behavior="continue")] if any(t.name=="user_history_search" for t in product_tools) else []),
             *([ToolCallLimitMiddleware(tool_name="appearance_update",run_limit=3,exit_behavior="continue")] if any(t.name=="appearance_update" for t in product_tools) else []),
             *([ToolCallLimitMiddleware(tool_name="user_context_get",run_limit=5,exit_behavior="continue"),ToolCallLimitMiddleware(tool_name="user_chats_search",run_limit=3,exit_behavior="continue")] if any(t.name=="user_context_get" for t in product_tools) else []),
             ToolCallLimitMiddleware(tool_name="task", run_limit=24 if os.getenv("RAILWAY_ENVIRONMENT_NAME") == "production" else (4 if stress_mode else 3), exit_behavior="error"),

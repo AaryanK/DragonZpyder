@@ -209,6 +209,17 @@ async def lifespan(app: FastAPI):
                 app.state.personal_projects_ready=True
             except Exception:
                 log.warning("Personal project storage unavailable; ordinary chat unaffected")
+        app.state.personal_project_plans_ready=False
+        if app.state.personal_projects_ready:
+            try:
+                from agent_platform.first_party_chat import _conversation_db
+                from agent_platform.project_planning import prepare_project_plans
+                async with asyncio.timeout(10):
+                    async with _conversation_db() as db:
+                        await prepare_project_plans(db)
+                app.state.personal_project_plans_ready=True
+            except Exception:
+                log.warning("Project planning storage unavailable; existing projects unaffected")
         app.state.personal_conversation_layouts_ready=False
         if app.state.personal_projects_ready:
             try:
@@ -219,6 +230,36 @@ async def lifespan(app: FastAPI):
                 app.state.personal_conversation_layouts_ready=True
             except Exception:
                 log.warning("Conversation layout storage unavailable; project layouts unaffected")
+        app.state.personal_shared_applications_ready=False
+        if app.state.personal_projects_ready:
+            try:
+                from agent_platform.first_party_chat import _conversation_db, prepare_shared_applications
+                async with asyncio.timeout(10):
+                    async with _conversation_db() as db:
+                        await prepare_shared_applications(db)
+                app.state.personal_shared_applications_ready=True
+            except Exception:
+                log.warning("Independent shared application storage unavailable; other personal capabilities unaffected")
+        app.state.personal_extensions_ready=False
+        if app.state.personal_shared_applications_ready:
+            try:
+                from agent_platform.first_party_chat import _conversation_db, prepare_personal_extensions
+                async with asyncio.timeout(10):
+                    async with _conversation_db() as db:
+                        await prepare_personal_extensions(db)
+                app.state.personal_extensions_ready=True
+            except Exception:
+                log.warning("Personal extension registry unavailable; other capabilities unaffected")
+        app.state.personal_named_workspaces_ready=False
+        if app.state.personal_conversation_layouts_ready and os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED")=="1":
+            try:
+                from agent_platform.first_party_chat import _conversation_db, prepare_named_workspaces
+                async with asyncio.timeout(10):
+                    async with _conversation_db() as db:
+                        await prepare_named_workspaces(db)
+                app.state.personal_named_workspaces_ready=True
+            except Exception:
+                log.warning("Named workspace storage unavailable; chat and existing layouts unaffected")
         app.state.personal_workspace_values_ready=False
         if app.state.personal_projects_ready and os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED")=="1":
             try:

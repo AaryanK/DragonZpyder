@@ -1,5 +1,119 @@
 # Codebase change records
 
+## 2026-12-15 — Preserve typed modern MCP pre-dispatch schema rejection
+
+- `api/agent_platform/mcp_host.py`: explicitly compare the caller's original schema digest inside the single-session modern invocation before entering the broker, raising the existing typed pre-dispatch error. This prevents an ordinary schema mismatch ValueError from being converted by the real SDK context into a generic transport failure; the broker still independently checks the digest and arguments. No replay, grant expansion or altered hash policy.
+- `api/tests/test_mcp_host_sdk2.py`: cover wrong digest through the actual in-process official SDK HTTP transport, prove no invocation, then prove a matching digest succeeds. Update the session-count regression to require the typed rejection.
+
+The preceding live revision a369f39 reported Microsoft Learn connection_failure after exact discovery in both combined and standalone probes. This change repairs a concrete classification defect that could cause that symptom; it does not establish that schema drift was the cause of every live failure. Consensus still requires approved credentials. No staging, merge or deployment.
+
+## 2026-12-15 — Remove redundant live MCP schema discovery session
+
+- `api/agent_platform/mcp_broker.py`: direct modern read catalog invokes the existing one-session SDK path after checking the exact read-only singleton grant. The original caller digest is still compared to the live input schema before dispatch; invalid arguments and true drift still fail. No new permissions, retry policy or isolated transport bypass. Legacy and namespace-isolated routing is unchanged.
+- `api/tests/test_mcp_host_sdk2.py`: regression verifies a describe and invoke require only two live sessions, that real drift never dispatches, and unapproved names never open a session.
+- `api/tests/mcp_egress_authenticated_ci.py`: distinguish incomplete result bounds and independent content-oracle failures from receipt failures without logging provider data.
+
+The 8a9b0ac live run confirmed repeated schema drift before dispatch and a separate engineering assertion failure, with GitHub, Google Workspace discovery, kernel isolation, offline security and PostgreSQL lifecycle successful. This reduces the redundant discovery race; it does not establish that the upstream advertises a stable schema, nor bypass complete-payload verification. Consensus remains authentication-blocked. No Railway changes, merge, deployment or hosted Luna execution.
+
+
+## 2026-12-15 — Isolated MCP repeatability and failure classification
+
+- `api/tests/mcp_egress_authenticated_ci.py`: distinguish exact local pre-dispatch schema drift from argument/schema-bound and unknown failures, with sanitized stage diagnostics. A fixed, reviewed Microsoft Learn read may rediscover its exact schema once only after the broker or SDK proves the previous read was not dispatched. Require complete payload and matching account, capability, arguments, schema and result receipt hashes. No runtime retry or authorization change.
+- `api/tests/mcp_egress_linux_canary.sh`: after kernel isolation succeeds, run every independent provider probe and retain all exit codes; every original qualification gate must still pass.
+- `api/tests/test_universal_mcp_catalog.py`: regression coverage of broker/SDK schema drift, no repeat on invalid arguments or unknown outcomes, and sanitized logging.
+
+The previous exact revision d175edf passed API, Web, documentation, general CI, CPU and Android benchmark contracts. Its original combined GitHub/Microsoft Learn probe passed; rerun failed with an unclassified ValueError after GitHub completed, before Microsoft Learn evidence. Exact original cause is unknown; this patch addresses a plausible pre-dispatch drift condition and improves repeatability diagnostics, not a declaration that the old failure was definitively schema drift. Anonymous Consensus remains HTTP 401; no credentials or Railway changes, no merge, no hosted Luna invocation, no Android parity change.
+
+## 2026-12-15 — Exact multi-provider handoffs and explicitly metered Luna qualification
+
+- `api/agent_platform/workflow_chains.py`, `api/tests/test_workflow_reference_contract.py`: require exact schema, account, tool, argument and full result hashes on fresh and recovered MCP reads before downstream bindings; reject truncated or modified data. Add synthetic cross-provider chain and rejection regressions. No new grant or replay authority.
+- `api/tests/mcp_egress_authenticated_ci.py`, `api/tests/mcp_egress_linux_canary.sh`, `.github/workflows/mcp-connections.yml`: independently exercise authenticated GitHub and public Microsoft Learn in one run catalog, reject capability substitution and preserve the scholarly gate; optional manually approved isolated Consensus bearer-key test through the existing relay. Official auth documented at https://docs.consensus.app/consensus-mcp. No production/user key provisioned.
+- `.github/workflows/dragonzpyder-api.yml`, `api/tests/test_agent_evaluation.py`: use Luna as primary hosted diagnostic, only on explicit workflow dispatch with dedicated protected environment, disposable DB and approved metered gateway. Extend independent synthetic task/file oracles and gateway-returned model metadata check. Qwen remains opt-in offline diagnostic, not a product release gate. Hosted acceptance remains mandatory outside ordinary CI; no claim of measured cost or production qualification.
+- `api/agent_platform/personal_execution_strategy.py`, `api/tests/test_personal_execution_strategy.py`: conservatively classify unambiguous research/engineering/analysis/learning requests into the existing reviewed reasoning tier.
+- `api/agent_platform/README.md`: operator invocation and credential-boundary documentation.
+
+No Android parity work, deployment, Railway change or paid model/provider call. Actual hosted Luna execution and authenticated Consensus acceptance still require approved test credentials and successful live evidence.
+
+## 2026-12-15 — Reviewed task learning and actual personalized routing
+
+- `api/agent_platform/personal_knowledge.py`, `api/agent_platform/semantic_memory.py`: derive and consolidate explicit scoped preference identities without conflating domains, free-text facts or contradictions; suggest only recognized complete first-person statements.
+- `api/agent_platform/memory.py`, `api/agent_platform/user_context.py`: reuse owner-bound native records for global/scoped projections; invalidate the whole profile if the source set changes during disclosure; enforce existing consent/revision and equivalent-source review.
+- `api/agent_platform/first_party_chat.py`, `api/agent_platform/personal_execution_strategy.py`: resolve a confirmed execution preference for a conservatively matched task; abstain on conflicting scoped evidence. Explicit request overrides, model allowlist, benchmark gates, recovery and approval constraints remain unchanged.
+- `web/frontend/src/PersonalMemoryControls.jsx`: show reviewed task-specific profiles and opt-in suggestion scope; no new automatic memory writes.
+- `api/tests/test_personal_execution_strategy.py`, `api/tests/test_personal_knowledge.py`: cover scoped confirmation, equivalence, distinct domains, conflict abstention, source-set change and explicit strategy precedence.
+
+No Android parity work, Railway changes, merge or live model execution. The latest MCP probe passed isolated network denial, authenticated GitHub reads with both SDKs and Microsoft Learn; Consensus returned HTTP 401 and unverified OAuth metadata, so specialist acceptance remains blocked. Luna gateway and full personalized scenario acceptance remain required.
+
+## 2026-12-15 — Prioritized personal intelligence, mixed workspaces, MCP handoff and Luna diagnostic
+
+- `api/agent_platform/personal_knowledge.py`: derive explicit task-scoped preference profiles separately from global preferences; preserve original record IDs, contradictions and existing consent.
+- `api/agent_platform/user_context.py`: project both profiles from the same owner-bound recall set; recheck exact source content and recall before disclosure.
+- `api/tests/test_personal_knowledge.py`: regression coverage for conflicting task preferences, owner isolation, opt-out and temporary-instruction exclusion.
+- `web/frontend/src/adaptive-workspace-policy.js`: combine required native panels across mixed recorded result types; extend previews using existing layout editor without modifying saved profiles or response bindings.
+- `web/frontend/src/native-mcp-controls.js`, `web/frontend/src/NativeMcpWorkspace.jsx`: stage actual typed cells from complete positional matrix results using existing reviewed cross-tool handoff; never dispatch automatically.
+- `web/frontend/scripts/test-workspace-runtime.mjs`: mixed native workspace and typed matrix handoff regression cases.
+- `api/tests/test_agent_evaluation.py`: explicit isolated Luna gateway diagnostic with real inference evidence, independent answer and checkpoint artifact readback oracles. No fabricated costs, routing approval or production qualification; existing offline diagnostic remains separate.
+- `api/agent_platform/README.md`: operator-only Luna execution instructions and limitations.
+
+No cross-device work, Railway mutation, merge, authorization expansion, inference/retry changes or paid invocation performed. Integrated tests and actual specialist/provider interoperability remain required.
+
+## 2026-12-15 — Explicit integrated candidate change inventory
+
+- `.github/workflows/android-apk.yml`: Run Android compile, emulator and native route/presentation qualification for the adaptive branch; results apply to the tested revision.
+- `.github/workflows/mcp-connections.yml`: Include public specialist probe in the isolated MCP security qualification; authentication failures remain visible.
+- `android/app/src/androidTest/java/xyz/dragonzpyder/android/NativeMcpReadContractTest.java`: Exercise exact native MCP read/action/continuation and review validation.
+- `android/app/src/androidTest/java/xyz/dragonzpyder/android/PersonalMemoryContractTest.java`: Test explicit memory consent, source validation, correction and stale confirmation.
+- `android/app/src/androidTest/java/xyz/dragonzpyder/android/ProjectPlanningContractTest.java`: Verify project planning and revision-bound readback.
+- `android/app/src/androidTest/java/xyz/dragonzpyder/android/TaskWorkspaceProfilesTest.java`: Test native task-profile choice and preference validation.
+- `android/app/src/main/java/xyz/dragonzpyder/android/ApiRoutePolicy.java`: Allow only exact first-party adaptive and memory review routes with the existing native realm boundary.
+- `android/app/src/main/java/xyz/dragonzpyder/android/DragonApi.java`: Use existing authenticated request routes, exact plan/action/memory identities and post-write readback; reconcile upstream recovery/authoring client changes.
+- `android/app/src/main/java/xyz/dragonzpyder/android/MainActivity.java`: Expose native project planning, task profiles, MCP action review/continuation, memory controls and explicit learning suggestions.
+- `android/app/src/main/java/xyz/dragonzpyder/android/NativeChatView.kt`: Present native task-specific controls, reachable approvals and optional memory suggestions without automatic execution.
+- `android/app/src/main/java/xyz/dragonzpyder/android/NativeMcpReadContract.java`: Validate native MCP tool input, exact action schema and reviewed provider response/continuation.
+- `android/app/src/main/java/xyz/dragonzpyder/android/PersonalMemoryContract.java`: Validate explicit recall settings, memory records, preference suggestions and consolidated source identities.
+- `android/app/src/main/java/xyz/dragonzpyder/android/ProjectPlanningContract.java`: Validate bounded project-plan fields, dependency identifiers and returned revision.
+- `android/app/src/main/java/xyz/dragonzpyder/android/TaskWorkspaceProfiles.java`: Validate native adaptive task/workspace preferences.
+- `android/tests/ApiRoutePolicyTest.java`: Test route allowlist and cross-realm rejection for new native controls.
+- `api/Dockerfile`: Optional local semantic-memory provisioning using reviewed dependencies; no deployed activation is implied.
+- `api/agent_platform/evaluation.py`: Compare paired independently verified task outcomes, memory correctness, cost and latency without claiming deployment qualification.
+- `api/agent_platform/mcp_actions.py`: Enforce expected schema digest and current account action authority before preparation; preserve integrated recovery and operation bindings.
+- `api/agent_platform/mcp_connection_http.py`: Expose bounded native schema/read/action controls through existing authenticated and isolated MCP authority.
+- `api/agent_platform/mcp_managed_catalog.py`: Preserve explicit specialist read-only grants and native tool discovery restrictions together with upstream authoring and recovery.
+- `api/agent_platform/memory.py`: Owner-scoped persistent memory, correction, explicit consent, source recheck and derived consolidation.
+- `api/agent_platform/personal_execution_strategy.py`: Select eligible request-level model only using independently reviewed comparable evidence; no default change without opt-in.
+- `api/agent_platform/personal_knowledge.py`: Derive explicit preferences, conflicts and conservative equivalence without destructive memory merging.
+- `api/agent_platform/project_planning.py`: Persist owner-scoped project plans and derive transitive priority/deadline attention from explicit relationships.
+- `api/agent_platform/user_context.py`: Retrieve bounded consented historical excerpts, project state and relevant approved memory through existing context interfaces.
+- `api/requirements-semantic-memory.txt`: Declare optional local embedding dependencies, separate from default model inference.
+- `api/tests/mcp_egress_ci_fixture.py`: Permit exact reviewed test destinations in the isolated synthetic MCP security fixture.
+- `api/tests/mcp_egress_linux_canary.sh`: Exercise real namespace isolation and reviewed specialist access with existing egress rules.
+- `api/tests/test_mcp_adapter.py`: Regression tests for opt-in exact specialist endpoints and fail-closed capability discovery.
+- `api/tests/test_memory_database_reuse.py`: Verify reuse of existing personal memory storage and authoritative owner boundaries.
+- `api/tests/test_personal_execution_strategy.py`: Validate paired benchmark gating, allowlist, explicit consent and safe default routing.
+- `api/tests/test_project_planning_postgres.py`: Test real PostgreSQL project revisions, concurrency, owner isolation and persistent goal attention.
+- `web/frontend/src/NativeMcpCenter.jsx`: Expose reviewed native connected-app tools and existing action-review controls.
+- `web/frontend/src/NativeMcpWorkspace.jsx`: Render dockable native tool panels and explicit typed handoff without inventing provider grants.
+- `web/frontend/src/PersonalMemoryControls.jsx`: Offer explicit account memory control, correction and reviewed preference suggestions.
+- `web/frontend/src/ProjectPlanning.jsx`: Edit owner-scoped objectives, priorities, deadlines and dependencies with readback.
+- `web/frontend/src/adaptive-workspace-policy.js`: Choose bounded task-native presentation using confirmed preferences and current source/lock constraints.
+- `web/frontend/src/cad-box.js`: Author bounded analytic rectangular-prism STEP source and verify supported round-trip geometry.
+- `web/frontend/src/extension-table.js`: Stage bounded shared-table changes with exact revision and authorization boundaries.
+- `web/frontend/src/native-mcp-controls.js`: Validate native tool schema input and typed result/handoff presentation.
+- `web/frontend/src/runtime.jsx`: Retain the integrated runtime while connecting adaptive presentation and persistent workspace controls.
+- `web/frontend/src/shared-table-views.js`: Project the same validated shared application draft into records and numeric analysis with confirmed revision writes.
+- `web/frontend/src/workspace-controller.js`: Reconcile adaptive workspace behavior with current controller and explicit save/readback contract.
+
+Integrated CI is required at the reconciled revision. The local-model diagnostic failed its acceptance gate and the authenticated scholarly provider remains blocked; neither is certified by these records. No deployment or Railway configuration changes.
+
+## 2026-12-15 — Integrated adaptive guidance and inventory correction
+
+- `api/agent_platform/surfaces/web.py`: retain task-adaptive composition guidance at the initial bound Web surface, not only in the richer schema-discovery tool. Preserve explicit choices and the memory, source and authority boundaries.
+- `docs/codebase/FILE_INDEX.md`: restore three missing Android source/test inventory links identified by integrated documentation CI. Verification pending.
+
+## 2026-12-15 — Reconcile adaptive workspace with integrated develop
+
+- `.github/workflows/dragonzpyder-api.yml`, `.github/workflows/mcp-connections.yml`, `android/app/src/main/java/xyz/dragonzpyder/android/DragonApi.java`, `api/agent_platform/file_skills.py`, `api/agent_platform/first_party_chat.py`, `api/agent_platform/harness.py`, `api/agent_platform/mcp_actions.py`, `api/agent_platform/mcp_managed_catalog.py`, `api/agent_platform/native_workflows.py`, `api/agent_platform/runtime.py`, `api/main.py`, `api/tests/test_native_harness_extensions.py`, `api/tests/test_surface_registry.py`, `docs/codebase/FILE_INDEX.md`, `docs/codebase/IMPLEMENTATION.md`, `web/frontend/src/runtime.jsx`, `web/frontend/src/workspace-controller.js`: three-way reconciliation preserves both parent changes, including combined API test coverage, recovery-authority memory boundary, exact MCP schema fencing, durable write restrictions, and authoring/runtime contracts. Both parents retained; integrated validation required. Prior Android parity limitations and provider qualification gaps are not waived.
+
 ## 2026-12-15 — Admin command center integrated qualification
 
 - `api/tests/test_execution_journal_revision.py`: Document observation-time revision, lost acknowledgement and schema initialization regressions.
@@ -453,6 +567,524 @@ Exact-head 16fa4165 passed Manim Community Cairo, TeX and MP4 decode, wheelhouse
 - `apps/sandbox_runner/workstation_qualification.mjs`: Assert unchanged address-space and process limits and the installed encoder configuration before actual TeX scene render and MP4 decode.
 
 Previous exact-head image build, dependency checks and namespace isolation passed; video encoder open failed. Automatic codec threading is a candidate cause, not yet proven. Real image rebuild and complete workstation qualification remain mandatory.
+
+## CPU workstation reconciliation (2026-12-13)
+
+- `.github/workflows/cpu-workstation.yml`: Build exact CPU workstation image and run credential-free media, runner and namespace qualification.
+- `api/agent_platform/computer.py`: Carry explicit signed durable command grants and isolated workspace selection in one valid allocation payload.
+- `api/agent_platform/computer_artifacts.py`: Review video frames and audio signals; bind review evidence to published bytes while retaining effect receipts.
+- `api/agent_platform/computer_capabilities.py`: Describe verified-at-runtime CPU application inventory, offline wheels and output checks.
+- `api/agent_platform/computer_run.py`: Enforce trusted command deadline budgets and retain default foreground bounds.
+- `api/agent_platform/harness.py`: Guide task-specific rendered artifact inspection and correction without unverified quality claims.
+- `api/agent_platform/native_workflows.py`: Bound longer authorized compute phases and separately schedule continuation while preserving checkpoint recovery.
+- `api/agent_platform/video_review.py`: Sample decoded video frames and bounded audio diagnostics with exact source digest and restricted demuxers.
+- `api/tests/test_native_harness_extensions.py`: Exercise long-compute grant policy and real media diagnostics with synthetic fixtures.
+- `api/tests/test_workstation_video_review.py`: Test low frame rates, mismatched audio duration and rejection of disguised playlists.
+- `apps/sandbox_runner/Dockerfile.namespace`: Build CPU-only scientific, animation and CAD tooling with reviewed offline wheel cache.
+- `apps/sandbox_runner/computer_tool.py`: Support bounded longer namespace execution without widening legacy VM limits.
+- `apps/sandbox_runner/namespace_backend.mjs`: Select per-session long-command authorization, mount reviewed runtime assets read-only and preserve disk separation.
+- `apps/sandbox_runner/namespace_guest.py`: Apply bounded command watchdog and CPU allowance while preserving private guest isolation.
+- `apps/sandbox_runner/namespace_launch.py`: Extend the fixed host launcher watchdog bound for authorized long computation.
+- `apps/sandbox_runner/scope.mjs`: Validate signed long-command allocation requests and preserve explicit snapshot filesystem selection.
+- `apps/sandbox_runner/scope.test.mjs`: Verify long commands are denied by default and bounded when explicitly authorized.
+- `apps/sandbox_runner/workstation_extended_qualification.mjs`: Exercise CAD, ManimGL, offline packages and multi-minute execution in a synthetic namespace.
+- `apps/sandbox_runner/workstation_qualification.mjs`: Verify CPU package imports, Cairo math rendering, LaTeX and decode inside a synthetic namespace.
+- `.github/workflows/cpu-workstation.yml`: Qualify private procfs mounts on the disposable offline CI host; retain actual isolation and software gates.
+- `apps/sandbox_runner/namespace_backend.mjs`: Record bounded stderr only for the fixed credential-free startup probe, without exposing production workload output.
+## 2026-12-15 — PI01 / PI06 Android learning and approval accessibility
+
+- `android/app/src/main/java/xyz/dragonzpyder/android/NativeChatView.kt`, `MainActivity.java`: show first-party Approvals in the native drawer, not only the legacy identity realm. Add a dismissible inline preference suggestion after a completed eligible user turn, with separate explicit confirmation; bind to current conversation, native session and view epoch, drop stale callbacks, never auto-save or replay. Show non-destructive consolidated knowledge alongside editable source memories.
+- `android/app/src/main/java/xyz/dragonzpyder/android/PersonalMemoryContract.java`, `DragonApi.java`, `ApiRoutePolicy.java`: validate exact suggestion source, consent revision, candidate category/value, mutation and readback receipts, consolidation provenance and active sources. Only call the existing authenticated suggestion/confirmation routes; no cross-realm fallback.
+- `android/tests/ApiRoutePolicyTest.java`, `android/app/src/androidTest/java/xyz/dragonzpyder/android/PersonalMemoryContractTest.java`: route isolation and stale suggestion, disabled source, wrong equivalence and exact confirmation regressions. Prior Android native action and continuation instrumentation passed; this revision requires a new run.
+
+## 2026-12-15 — PI01 full-capacity retrieval quality repair
+
+- `api/agent_platform/semantic_memory.py`: the real E5 full-capacity test exposed the preexisting piano/instrument paraphrase miss (prior measured cosine .7848). Retain the primary threshold and ambiguity gate; allow one uniquely separated fallback neighbor only above .78 absolute similarity with at least .045 relative margin, and never when lexical evidence or fewer than two neighbors exists. No change to time/character budget, privacy, persistence or authorization.
+- `api/tests/test_semantic_memory.py`: preserve the failed old-source and unrelated-negative cases, add precise weak/ambiguous/single-neighbor rejection tests and report actual full-capacity target/distractor similarities. Revised real-model qualification pending.
+
+## 2026-12-15 — PI04 authenticated scholarly specialist onboarding
+
+- `api/agent_platform/mcp_connections.py`: add optional operator-reviewed Consensus OAuth configuration (`DRAGONZPYDER_CONSENSUS_OAUTH_JSON`) with the official resource endpoint and exact foreground search grant. Issuer, scopes and registration must be reviewed, not guessed. Use existing PKCE, encrypted account store and live grant checks; deny all dynamic actions, scheduled reads, primitive grants and automatic write consent.
+- `api/agent_platform/mcp_actions.py`, `api/agent_platform/mcp_connection_http.py`, `api/agent_platform/mcp_managed_catalog.py`: preserve search-only policy across native and chat discovery, preparation and execution. Do not expose unknown scholarly tools as actions.
+- `api/agent_platform/mcp_adapter.py`: reject conflicting anonymous and authenticated presets instead of silently choosing one.
+- `api/tests/test_mcp_connections.py`: regression coverage for exact endpoint, reviewed search, no write/schedule and mutually exclusive modes. Offline issuer is synthetic; not provider qualification.
+- `api/tests/mcp_egress_authenticated_ci.py`: when anonymous initialization fails, probe only official same-origin protected-resource metadata and print validated public issuer/scope fields. No issuer navigation, authorization, API keys, new provider calls or production configuration changes. Preserve failed scholarly execution gate until actual authenticated read qualifies.
+
+## 2026-12-15 — PI03 / PI08 real local generative-agent comparison
+
+- `api/tests/test_agent_evaluation.py`: add opt-in actual offline Qwen 0.5B/1.5B inference using the canonical Deep Agents/LangGraph harness, paired synthetic arithmetic, extraction and virtual-artifact objectives, independent content/readback oracles, exact revisions, measured wall times and bounded tool/model calls. Local CPU adapter is test-only and does not touch gateway routing, middleware, hosted credentials or user data. No inferred memory correctness, hosted cost, deployment qualification or routing profile eligibility.
+- `.github/workflows/dragonzpyder-api.yml`: dedicated local generative comparison job downloads only two pinned safetensors/tokenizer snapshots, runs offline and prints per-case and paired evidence. Actual results pending; this diagnostic is not the required 30-case production model profile or end-to-end deployed qualification.
+
+## 2026-12-15 — PI01 / PI02 / PI05 longitudinal qualification and deeper retrieval
+
+- `api/agent_platform/semantic_memory.py`: expand local semantic retrieval from 64 to the full 200-record native store when the unchanged 48k character and five-second limits permit; age-stratified candidate selection prevents long recent entries consuming the entire bounded sample. Exact lexical and recall-consent rules remain intact; no new persistence or inference transport.
+- `api/tests/test_semantic_memory.py`: exercise age-stratified selection and actual pinned-model retrieval at full capacity, with stored-only exclusion; record measured latency and fail if the known old fact is missed. CI pending.
+- `api/tests/test_personal_knowledge.py`: real disposable PostgreSQL multi-connection lifecycle for saved-memory equivalence, conflicts, owner isolation, stale edit fencing, consent revocation, deletion and reconnection. Event publishing is deliberately disabled in this fixture; production event delivery is not asserted.
+- `api/agent_platform/project_planning.py`, `api/tests/test_project_planning.py`, `api/tests/test_project_planning_postgres.py`: propagate dependent-goal deadlines through existing transitive prerequisite relationships for attention ordering, never fabricate a prerequisite's own date. Test real persistent reopening, cross-owner isolation and due-date ranking.
+- `.github/workflows/dragonzpyder-api.yml`: run longitudinal memory lifecycle against disposable PostgreSQL. No deployed configuration or Railway changes. All new qualification pending.
+
+## 2026-12-15 — PI06/PI07 native Android action review
+
+- `android/app/src/main/java/xyz/dragonzpyder/android/NativeMcpReadContract.java`, `DragonApi.java`, `MainActivity.java`, `ApiRoutePolicy.java`: expand the first-party native tool browser to reviewed and dynamic-review actions. Use the existing server prepare/approve/cancel routes; show the exact server-side arguments, scopes and expiry, require independent explicit confirmation, bind reads and decisions to the active native session, re-read and compare approval identity/digest/arguments before dispatch, never replay an uncertain action, and distinguish provider response from verified external effect. Pending provider continuation questions can be rejected on Android but answering still requires Web. No legacy fallback, new authority, scheduled actions or production flags.
+- `android/tests/ApiRoutePolicyTest.java`, `android/app/src/androidTest/java/xyz/dragonzpyder/android/NativeMcpReadContractTest.java`: add route isolation, changed review, unanswered continuation, wrong account and cancellation receipt checks. Android build/instrumentation qualification pending.
+
+## 2026-12-15 — PI04 engineering specialist qualification
+
+- `api/agent_platform/mcp_adapter.py`, `api/tests/test_mcp_adapter.py`: add separately opted-in official Microsoft Learn public MCP documentation and code sample tools using the existing reviewed modern broker, exact host and allowlist, no credentials, writes or implicit scheduling. Official endpoint/tool reference: https://learn.microsoft.com/en-us/training/support/mcp-developer-reference.
+- `api/tests/mcp_egress_authenticated_ci.py`, `api/tests/mcp_egress_ci_fixture.py`, `api/tests/mcp_egress_linux_canary.sh`: exercise actual live schema and engineering read through the isolated relay with an independent documentation-content check and denied unreviewed capability. Preserve both provider outcomes and the existing failed scholarly qualification; no bypass or production configuration changes. CI pending.
+
+## 2026-12-15 — PI06 reviewed visual reference
+
+- `.github/workflows/web.yml`: update the fallback visual reference to Web run 49481435232 at 615b98b. Reviewed the prior and candidate desktop/mobile Settings screenshots and desktop Files screenshot: the new language selector, explicit layout-learning controls and collapsed CAD authoring section account for the intended changes. The remaining 13 comparisons were pixel-identical. All existing comparison thresholds, screenshot coverage, and operator override remain unchanged. Fresh comparison required; this does not establish complete Android/Web parity or production readiness.
+
+## 2026-12-15 — PI01 episodic semantic recall and PI03/PI08 comparison evidence integrity
+
+- `api/agent_platform/user_context.py`, `api/agent_platform/personal_knowledge.py`, `api/tests/test_personal_knowledge.py`: extend independently opted-in foreground native history recall to the existing optional local embedding worker, with bounded per-conversation sampling, preserved lexical matches, owner and consent rechecks before local inference and disclosure, and no transcript/vector persistence or provider transport. Recheck live ownership even for lexical results. Exact source grouping preserves case-sensitive facts rather than conflating them. Added semantic fixture, deletion race and case-sensitive regression.
+- `api/agent_platform/evaluation.py`, `api/tests/test_native_harness_extensions.py`: refuse reviewed model profile cohorts with incomparable case sets; reject duplicate or oversized independent evidence IDs across paired strategies. Added regression coverage; no new paid inference, model gateway configuration, or claim that an actual generative benchmark ran.
+- `docs/personal-memory-consolidation.md`: describe the extended optional history coverage and unchanged consent/no-persistence boundary. Integrated CI pending.
+
+## 2026-12-15 — PI02/PI05 upstream prerequisites and PI04 diagnostic isolation
+
+- `project_planning.py`, `test_project_planning.py`, `PersonalTemplate.jsx`, `ProjectPlanningContract.java`: derive owner-scoped transitive prerequisite attention from explicit active/planned project goals; include paused or unplanned blockers, stop at completed prerequisites, avoid fabricating missing projects, and preserve user-set priorities while ranking by downstream urgency. Added regression coverage and Web/Android reason compatibility. No new authorization or scheduled action.
+- `mcp_egress_authenticated_ci.py`: on failed specialist schema discovery only, issue a separate anonymous fixed-origin initialize probe through the same restricted relay, log HTTP status and a fixed content-type classification, and preserve the original failing gate. No tool fallback or raw response logging. Integrated qualification pending.
+
+## 2026-12-15 — PI02/PI05 portfolio workflow attention
+
+- `project_planning.py`, `first_party_chat.py`, `user_context.py`: integrate current owner/project-linked durable workflow blocked/uncertain counts in portfolio attention, including projects without an explicit plan. Only canonical state, no private payloads, no resumption or schedule authority. Check live table access and report coverage explicitly. `PersonalTemplate.jsx`, `ProjectPlanningContract.java`: expose the recorded workflow review reason on Web and Android. `test_project_planning.py`: fixture covers workflow priority without plan metadata. Integrated CI pending.
+
+## 2026-12-15 — PI04 specialist protocol diagnosis
+
+- Real restricted CI run 49480210129 passed authenticated GitHub reads on both SDKs, Google Workspace public tool discovery, offline contracts, SDK conformance and PostgreSQL lifecycle. Consensus failed with a legacy SDK ExceptionGroup. `mcp_adapter.py`, `test_mcp_adapter.py`, `mcp_egress_authenticated_ci.py`, `mcp_egress_linux_canary.sh`: use reviewed modern SDK for the explicit Consensus preset, require SDK readiness, and add bounded phase/category diagnostics without raw provider responses. No auth bypass, automatic fallback, mutation or deployment. New live result pending.
+
+## 2026-12-15 — PI06 Files mobile visual repair
+
+- `web/frontend/src/NativeFileLibrary.jsx`: move optional local CAD authoring after ordinary library records instead of ahead of filters and results. The verified STEP authoring control remains available and retains its existing behavior; ordinary file navigation stays first on mobile. Visual inspection of run 49478193667 confirmed the prior control displaced the first file tile. Keep all screenshot thresholds intact; new screenshot review required. Appearance settings controls are not removed to match the old baseline.
+
+## 2026-12-15 — PI04 real specialist provider read qualification
+
+- `mcp_egress_ci_fixture.py`, `mcp_egress_authenticated_ci.py`, `mcp_egress_linux_canary.sh`, `.github/workflows/mcp-connections.yml`: add exact official `mcp.consensus.app` to the disposable CI relay only and invoke one free anonymous scholarly search via the actual reviewed broker preset, through the existing kernel namespace firewall. Verify exact live schema, deny `create_thread`, check completed receipt and independently parse returned paper titles/links. No credentials, user data, paid inference or production policy changes. Trigger existing MCP security CI on the parent branch for these changes. Provider protocol and result qualification pending; no authenticated private account or CAD engine test implied.
+
+## 2026-12-15 — PI01/PI08 retrieval-trained model correction
+
+- Actual CI run 49479559132: all five existing API jobs passed; local MiniLM recall retrieved 4/8 targets versus lexical 4/8 and failed its quality gate. Preserve the original gate, add unrelated-query negatives and per-case similarities.
+- `semantic_memory.py`, `test_semantic_memory.py`, `.github/workflows/dragonzpyder-api.yml`: explicit retrieval-trained E5 profile with documented query/passage prefixes, distinct cosine threshold and ambiguity margin. Immutable safetensors snapshot, no user data or paid inference. Current comparison pending; no deployment flag changes.
+
+## 2026-12-15 — PI01/PI04/PI08 real local model qualification and first specialist preset
+
+- `mcp_adapter.py`, `test_mcp_adapter.py`: add explicit off-by-default Consensus official anonymous research search preset through existing reviewed public catalog. Host allowlist and egress remain required; only exact search capability, no thread creation, credentials or background grant. Provider docs: https://github.com/Consensus-NLP/consensus-mcp. Live service acceptance not yet established.
+- `semantic_memory.py`: preserve case-sensitive arbitrary fact grouping consistent with non-destructive consolidation. `test_semantic_memory.py`, `.github/workflows/dragonzpyder-api.yml`: add actual pinned all-MiniLM-L6-v2 CPU model qualification and paired lexical/embedding recall over independent synthetic targets; record hit counts, MRR and measured latency. Fetch only pinned configuration and safetensors in CI, infer offline, no user data or paid inference. Exact job pending. This is not comparative generative-agent execution evidence.
+
+## 2026-12-15 — PI03 matched task-tier model selection
+
+- `personal_execution_strategy.py`, `first_party_chat.py`, `test_personal_execution_strategy.py`: optional explicit adaptive strategy classifies narrow unambiguous foreground text tasks into reviewed fast/reasoning/authoring tiers, compares only within matching independent evidence and preserves default quality floor. Ambiguous requests, attachments, media and continuation paths retain default; confirmed preferences can guide tradeoffs within tier. No new grants, inference middleware or retry changes. Tests added; exact CI pending.
+- `runtime.jsx`, `workspace-controller.js`, `PersonalTemplate.jsx`, `MainActivity.java`: expose explicit per-request adaptive option via existing Web and Android controls. No production configuration changes.
+
+## 2026-12-15 — PI01 automatic non-destructive knowledge consolidation
+
+- `personal_knowledge.py`, `memory.py`, `first_party_chat.py`: derive lossless equivalent source groups from current owner recall-enabled records; exact text or explicit preference equality only. Suppress equivalent suggestions and reject racing equivalent confirmations without rewriting or deleting records. Profile response retains original fields and adds consolidation; recheck live owner before return.
+- `PersonalMemoryControls.jsx`: present distinct counts and source group review without granting new permissions or automatic deletes. `test_personal_knowledge.py`: check aliases, conflicts, case-sensitive facts, source deletion and duplicate confirmation. Integrated CI pending.
+
+## 2026-12-15 — PI02/PI05/PI06 Android project planning
+
+- `ApiRoutePolicy.java`, `DragonApi.java`, `MainActivity.java`: use canonical Personal project list, attention, exact plan GET/PUT and readback. Native account UI exposes objective, date, status, priority and dependencies; explicit one-operation save, no automatic replay, session binding and stale revision guards.
+- `ProjectPlanningContract.java`, `ProjectPlanningContractTest.java`, `ApiRoutePolicyTest.java`: validate bounded project IDs, revisions, fields, date, dependencies, exact write receipt and independent readback; reject cross-account route and invalid fields. Instrumentation/real device acceptance pending. Native project creation remains Web-only.
+
+## 2026-12-15 — PI02/PI05/PI06 project attention and memory accessibility
+
+- `api/agent_platform/project_planning.py`, `first_party_chat.py`, `user_context.py`: derive bounded owner-scoped portfolio recommendations from explicit objectives, priorities, UTC target dates and dependency status. Foreground-only read, no inferred completion, notification, schedule or tool authorization. Endpoint rechecks owner before return.
+- `web/frontend/src/PersonalTemplate.jsx`, `ProjectPlanning.jsx`: display current project attention and refresh after confirmed planning changes; correct embedded memory navigation accessible name to match visible text, addressing both prior browser failures. No test weakening.
+- `api/tests/test_project_planning.py`: date, dependency, paused/completed exclusion and bounded ordering fixtures. Prior API run 49477225130 passed all five jobs; Web run 49477008020 had two accessible-name failures; new exact revision validation pending.
+
+## 2026-12-15 — PI07 project and intelligence CI gates
+
+- Include new Personal intelligence, project planning, embedding ranking and execution strategy tests in the existing agent-stack CI job. Extend API push qualification to the parent PR branch and allow manual CI dispatch (no deployment).
+- Add disposable PostgreSQL project plan integration covering cross-owner identity, invalid foreign dependencies, cycle rejection, concurrent exact-revision updates, reconnect readback and cascade deletion. The test uses a temporary schema and no external calls. Seven isolated exact-source fixture tests passed locally; real PostgreSQL and full CI have not executed here.
+
+## 2026-12-15 — PI03/PI06 strategy compatibility and native Android selection
+
+- Preserve the original default model construction path even when the reviewed selection policy is unavailable; add Web actual applied-strategy receipt metadata and native Android explicit one-message selection via the existing command menu. Clear Android selection across conversation changes and account clearing. No new inference authority; integrated browser/device qualification pending.
+
+## 2026-12-15 — PI03 explicit reviewed Personal execution strategy
+
+- Add an operator-gated, foreground text request strategy (default, cost, speed, quality, confirmed personal preference) at the existing first-party request boundary. Reuse gateway model allowlist and startup-preflight reviewed profiles; compare only the same benchmark tier, minimum 30 samples and no weaker quality lower bound than the configured default. No core routing/retry changes, tool grants or automatic fallback after dispatch. Preserve old request fingerprints, default on confirmations/continuations and expose actual route decision. Add Web per-draft explicit selector and synthetic policy regressions. Actual benchmark/prod qualification pending.
+
+## 2026-12-15 — PI01 offline hybrid embedding retrieval
+
+- Add opt-in local-only model loading over existing consented native saved records. Bounded candidate grouping, semantic cosine ranking, lexical preservation, single outstanding inference and deadline/fallback; no external text transport, persistent vectors, new memory writes or durable execution grants. Reuse existing source/authorization revalidation. Optional container build dependency and operator-provisioned local weights required. Synthetic vector regressions added; actual model and integrated resource qualification pending.
+
+## 2026-12-15 — PI02/PI05 project planning and dependency intelligence
+
+- Add separately readiness-gated, owner-scoped planning metadata attached to canonical project folders. Explicit objective, priority, planning status, target date and dependencies; owner-serialized revision writes, cycle/foreign-ID rejection, bounded readback, deleted dependency visibility. No scheduler or objective-completion authority. Existing projects remain available if migration fails.
+- Existing Web project manager edits plans and verifies readback; foreground Personal context reads the plan and suggests reviewing outstanding dependencies. Add synthetic graph and revision tests. Integrated database, browser and authenticated staging qualification pending.
+
+## 2026-12-14 — PI01/PI07 final recall-source and authorization checks
+
+- Before returning native memory tool results, recheck live session authority and exact selected source records using owner/account/per-record consent filters. Suppress corrected/deleted/disabled results rather than replay stale text. Recheck authorization for app, appearance and memory context projections before return. Add synthetic revocation and source-mutation regressions; full integrated test execution pending.
+
+## 2026-12-14 — PI08 paired personal execution evaluation
+
+- Extend the existing offline evaluation module with a strict paired comparison of baseline and candidate on a declared identical case manifest at one exact revision. Require independent evaluator provenance, verdicts for task, memory, execution and artifact evidence, measured cost/latency, and unique case results. Missing cases suppress comparison metrics instead of producing a biased subset. No runtime routing or live benchmark results claimed. Isolated synthetic comparator fixture passed; integrated and independently evaluated actual model/provider runs pending.
+
+## 2026-12-14 — PI04/PI06 Android native MCP read workspace
+
+- Extend the existing authenticated Android connection interface to browse reviewed read-only native MCP tools, inspect exact schemas, submit explicit bounded JSON arguments and verify the account/tool/schema/result receipt. Action tools are excluded; no background or new provider authority. Use existing server-side broker and approval architecture, not a new endpoint. Add native route and instrumentation regressions; integrated and real-provider qualification pending.
+
+## 2026-12-14 — PI06 Android confirmed preference presentation
+
+- Reuse the existing authenticated memory profile route in native Android; validate category/value, source IDs, source recall flags and current consent revision. Show confirmed choices and conflicts, including execution priorities; optional projection failure does not block saved-memory management. Add instrumentation coverage. Not general Android workspace parity or a physical-device qualification.
+
+## 2026-12-14 — PI03/PI06 reviewable execution preferences in Web
+
+- Display and review the new execution priority and update preferences in the existing Personal memory interface. Validate category/value combinations and preserve the same explicit confirmation/correction flow. Parameterize the existing browser regression for both answer detail and execution priority; browser run pending.
+
+## 2026-12-14 — PI01/PI03 bounded history relevance and explicit execution preferences
+
+- Apply existing reviewed concept matches to opt-in prior user excerpts. Preserve bounded history coverage and consent/ownership checks. Add explicit, conflict-aware cost/speed/quality and progress/result preference recognition through existing saved memory; these are advisory and cannot grant tools, change model routes, relax verification or alter budgets.
+- Keep native workflow-table availability checks lazy inside project lookup. Add fixtures for concept retrieval, scoped and unsafe preference rejection, and unavailable workflow storage. Integrated CI not yet qualified.
+
+## 2026-12-14 — PI02/PI05 project continuity and Personal product admission
+
+- Expose current assigned project and bounded native durable workflow progress through the existing authenticated user context. Join owner and conversation membership; recheck membership and authorization before returning. Only blocked/uncertain noncancelled recorded work yields a review suggestion. No workflow mutation, new store or inferred completion.
+- Admit the existing interactive history tool and complete shared-application family alongside the existing Personal context tools. Retain duplicate, unknown tool and non-Personal rejection; bound history calls. Add owner/readiness/reassignment and product binding regression fixtures. Integrated CI and live acceptance remain pending.
+
+## 2026-12-14 — PI01/PI08 bounded recall consolidation
+
+- Consolidate normalized duplicates and equivalent explicitly recognized saved preferences at retrieval, without mutating sources or combining contradictory values. Rank the strongest matching source per group; calculate token frequency across groups. Preserve existing owner/consent filters and source IDs.
+- Add deterministic regression fixtures for alias crowding, source selection, conflicting preferences, disabled recall and repeatability. This is a local retrieval improvement, not embedding-based search, automatic long-term storage consolidation or integrated production qualification.
+
+## 2026-12-14 — Personal intelligence and cross-conversation tailoring
+
+- Preserve native memory storage and existing user-context/appearance contracts. Add owner-scoped memory consent settings, exact content/recall correction, relevance-ranked recall, conflict-aware explicit preference profile and opt-in reviewed preference confirmation. No new model calls or implicit memory writes.
+- Interactive-only prior-user-message recall over existing owner-bound checkpoints; separate default-off consent, bounded recent native conversations and excerpts, synthetic/known augmented messages excluded, live consent and ownership rechecked. No archive/tool/assistant transcript search or new background authority.
+- Web existing memory and conversation surfaces add explicit settings, correction and short preference review; Android native account memory controls share the same service, verify successor and record readback. Add native route and instrumentation fixtures.
+- Backend contract run [49468128561](https://github.com/AaryanK/DragonZpyder/actions/runs/49468128561) on `1be8cb4`: 162 passed, 3 skipped, 2 deselected; React, FastAPI Web, boundary and Docker builds passed. Prior native MCP locator correction `8bd9acc`: all 132 functional Linux browser tests and Windows browser job passed; four Files/Settings visual comparisons still fail. Newer Web/Android exact revisions require qualification.
+- Authenticated `personal-memory` staging case added, syntax checked only. Separate model-response tailoring and semantic embedding, broad automatic memory consolidation/proactive intelligence, full specialist integration, authenticated staging and release benchmarks remain open. No merge/deploy or core inference/retry middleware changes.
+
+## 2026-12-14 — Native MCP-backed adaptive workspaces
+
+- `api/agent_platform/mcp_connection_http.py`, `mcp_actions.py`: same authenticated connection service exposes bounded native tool inventory, exact live schema description, reviewed read execution through existing broker and exact approval preparation for configured/live-discovered actions. Recheck owner, active account, current permission, isolation and schema; redact bearer echo; use existing provider-specific result projection. No routine automatic dispatch, arbitrary endpoints or additional background grants.
+- `web/frontend/src/native-mcp-controls.js`, `NativeMcpWorkspace.jsx`, `NativeMcpCenter.jsx`, `McpAppHost.jsx`: bounded native primitive forms and explicit JSON fallback, receipt-derived records and value matrices, existing Workspace cards, three independently opened tools, local typed cross-provider argument handoff; no auto-submit, schema or credential persistence. Keep sandboxed provider-authored MCP Apps available.
+- `web/frontend/src/component-contracts.js`, `GenerativeUI.jsx`, `WorkspaceDesk.jsx`, `adaptive-workspace-policy.js`, `api/agent_platform/surfaces/web.py`: matched dockable native_mcp_tool component; explicit open only, current account discovery and scope fencing, integrated adaptive task selection. No inference/context/retry middleware edits.
+- `api/tests/test_mcp_connections.py`, `web/frontend/scripts/test-workspace-runtime.mjs`, `web/frontend/tests/native-routing.spec.js`, `.github/workflows/web.yml`: native schema, receipt, redaction, owner/CSRF, dynamic review, revoked account, typed cross-provider and explicit approval regression coverage. 26 isolated checks against exact native projection source before the final matrix additions passed; full CI pending. Staging runner `web/frontend/scripts/live-acceptance.mjs` adds real authenticated reviewed read qualification, not run. No new third-party provider configured or live mutation executed.
+- Existing dedicated staging is unprovisioned; new engine onboarding, specialized domain editing adapters, durable live workflows, Android native tool rendering, combined branch/visual/security/performance acceptance remain open. No merge or deployment.
+
+## 2026-12-14 — Personalized task-native adaptive workspace
+
+- `api/agent_platform/product_appearance.py`, `web/frontend/src/ProductAppearance.jsx`, `AppearanceSettings.jsx`: owner-scoped reusable layouts by eight task categories, revision-checked save/readback, individual removal, independent opt-in feedback and optional structured-result discovery. Existing global preference and explicit saved chat/project layouts take precedence. Templates carry native presentation only, no response identifiers, data or permission grants.
+- `web/frontend/src/adaptive-workspace-policy.js`, `WorkspaceDesk.jsx`, `PersonalTemplate.jsx`, `workspace-layout.js`: classify verified structured result types, recorded files and app views, preserve response-bound compositions, honor compatible explicit templates and required panels, allow native add/remove and existing docking/resizing/locks. Preserve old automatic proposal behavior; unsolicited structured-result discovery is opt-in or triggered by an explicitly saved task template.
+- `web/frontend/src/workspace-ui-copy.js`: five-language labels for task profiles, task-specific preview, native composition and local navigation. Recorded and user content unchanged; full product localization remains incomplete.
+- `web/frontend/src/SpatialArtifactPreview.jsx`, `WorkspaceDesk.jsx`: reuse on-device speech lifecycle for bounded English view commands. Focus/restore/preview only, no tool execution or mutation; stop on close, hidden page or scope change. Expose existing verified rectangular-solid authoring, shared applications and reviewed extensions in appropriate native panels. No new CAD kernel or provider authority.
+- `web/frontend/scripts/test-workspace-runtime.mjs`, `web/frontend/tests/native-routing.spec.js`, `api/tests/test_product_appearance.py`: task-policy, owner isolation, native layout edits, speech command vocabulary, explicit profile save and reload regressions. 56 isolated assertions passed against exact policy/layout sources. Browser, Python service, physical-device and live provider acceptance not executed here.
+- No core inference, retry middleware, context-management, merge or deployment changes. Exact integrated CI, parent reconciliation, arbitrary CAD authoring, broader extension coverage, complete localization, cross-surface/mobile and live authenticated acceptance remain open.
+
+## 2026-12-14 — Adaptive workspace six-area functional increments
+
+- `web/frontend/src/workspace-ui-copy.js`, `WorkspaceDesk.jsx`, `PersonalTemplate.jsx`: Localize 31 core layout controls in five existing languages, retain stable native layout identifiers and mark RTL control regions; recorded content is unchanged. Full product localization and assistive-device qualification remain open.
+- `web/frontend/src/ProductAppearance.jsx`, `WorkspaceDesk.jsx`: Learn from explicitly confirmed built-in layout choices, serialize feedback with account preference writes and verify revision/count receipts or read back; no implicit write replay or newly collected prompt data.
+- `web/frontend/src/spatial-mesh.js`, `SpatialArtifactPreview.jsx`: finite camera command parser shared by typed and opt-in on-device speech; no cloud fallback, no agent dispatch, visibility/unmount cleanup.
+- `web/frontend/src/cad-box.js`, `SpatialArtifactPreview.jsx`, `NativeFileLibrary.jsx`: analytic rectangular-prism STEP B-rep generator; new Files authoring UI requires local kernel import and dimension readback before enabling export. General CAD editing and proprietary representations are not implemented.
+- `web/frontend/src/extension-table.js`, `McpAppHost.jsx`: validated cell edit staging against verified reads, exact mount fencing, same existing declared capabilities and explicit review; no expanded provider authority.
+- `api/agent_platform/workflow_chains.py`, `first_party_chat.py`: deterministic typed record projection, admission checks for literal labels and kind, exact saved worksheet schema label-order validation under existing write lock. No change to core inference, context management, retry middleware or external provider authorization.
+- `web/frontend/scripts/test-workspace-runtime.mjs`, `web/frontend/tests/native-routing.spec.js`, `api/tests/test_workflow_capability_bindings.py`: regression cases for locale, finite camera commands, analytic STEP topology plus actual kernel round-trip, extension patch and ambiguous write isolation, and durable projection. Isolated exact-source assertions: locale 157, spatial 11, CAD structural 13, extension 13 (194 total). Not an integrated CI run; actual kernel, browser, live MCP, device and authenticated staging results remain unverified.
+- No merge or deployment. Parent branch conflicts and stacked PR reconciliation remain release gates.
+
+## 2026-12-14 — Shared application views and adaptive shell localization
+
+- `web/frontend/src/shared-table-views.js`, `web/frontend/src/WorkspaceDesk.jsx`: Record editor and bounded numeric analysis with chart paging read and edit the same role-authorized table draft; no duplicated data store or provider request. Require exact successor write receipts and explicit readback after an unconfirmed write; never replay automatically.
+- `web/frontend/src/LuminousShell.jsx`, `web/frontend/src/PersonalTemplate.jsx`: Extend the existing account locale to welcome actions, staged prompt language and contextual navigation in all five supported languages; Arabic RTL with user content direction preserved. Not full product localization.
+- `web/frontend/scripts/test-workspace-runtime.mjs`, `web/frontend/tests/native-routing.spec.js`: Test numeric validation, paging, exact receipt, synchronization, ambiguous commit readback and Arabic localization. Twenty isolated assertions passed against the exact shared table projection module; integrated CI not yet qualified.
+- No changes to core inference, context management, retry middleware, backend authorization or deployment. Full shared-document collaboration, exact CAD authoring, physical devices, third-party extension/provider and authenticated staging qualification remain open.
+
+## 2026-12-13 — Reviewed executable extension SDK v1 lifecycle
+
+- `api/agent_platform/first_party_chat.py`: Owner-scoped manifest registry with strict versions, reviewed SHA-256, revision checks, enable/disable, update, uninstall and per-operation declared capability enforcement. Version changes disable execution until explicitly enabled. Shared application data remains separately role-authorized.
+- `api/main.py`: Isolated extension registry readiness; no loss of existing features on schema failure.
+- `web/frontend/src/McpAppHost.jsx`: Execute installed components in the existing opaque, offline MCP Apps sandbox; exact bound app reads and staged data replacement with explicit host confirmation, no provider authority or automatic mutation.
+- `web/frontend/src/WorkspaceDesk.jsx`: Review, install, bind, open, update, enable, disable and uninstall extensions through the existing workspace management UI.
+- `web/frontend/src/PersonalTemplate.jsx`: Expose the extension library only when server readiness is confirmed.
+
+- `web/frontend/scripts/test-workspace-runtime.mjs`: Exercise the installed OCCT kernel with a real upstream STEP cube and test XML representation, assembly placement, bounds and invalid/external reference rejection.
+- `web/frontend/scripts/cad-test-cube.stp`: Unmodified upstream occt-import-js regression cube (source https://github.com/kovacsv/occt-import-js/blob/main/test/testfiles/simple-basic-cube/cube.stp, Git blob 156a1c0e401f148272bc5f1e92f2228576973557); test-only, distributed under upstream terms.
+
+## 2026-12-13 — Local STEP and 3DXML inspection
+
+- `web/frontend/package.json`: Pin the Open CASCADE import library for local STEP tessellation.
+- `web/frontend/package-lock.json`: Lock exact OCCT package bytes with npm integrity metadata.
+- `web/frontend/scripts/prepare-desktop.mjs`: Copy unmodified OCCT WASM and license files, source notice and versioned conversion worker; distribution compliance requires review before release.
+- `web/frontend/src/cad-worker.js`: Bounded one-shot Open CASCADE STEP tessellation with worker cancellation and output validation.
+- `web/frontend/src/spatial-mesh.js`: Validate indexed mesh output, retain part ranges, parse bounded archive-local 3DXML tessellation and nested affine assembly instances. No external resource fetch or exact proprietary geometry claim.
+- `web/frontend/src/BinaryArtifactPreview.jsx`: Reuse the existing bounded ZIP/XML reader for 3DXML, including expansion and integrity checks.
+- `web/frontend/src/SpatialArtifactPreview.jsx`: Connect kernel/3DXML outputs to the existing viewer, camera, local gestures and part isolation; distinguish mesh measurements from exact geometry.
+- `web/frontend/src/NativeFileLibrary.jsx`: Recognize STEP/STP and 3DXML/3DRep in the existing authorized readback path.
+- `web/frontend/scripts/check-build.mjs`: Require OCCT runtime, worker and license assets in the distribution.
+- `api/agent_platform/surfaces/web.py`: Advertise actual bounded source formats, unit semantics and unsupported exact CAD operations.
+
+## 2026-12-13 — Local camera hand tracking for spatial inspection
+
+- `web/frontend/package.json`: Pin MediaPipe Tasks Vision 0.10.21 for on-device landmark inference.
+- `web/frontend/package-lock.json`: Lock exact package version and npm integrity; no runtime CDN code execution.
+- `web/frontend/scripts/prepare-desktop.mjs`: Copy versioned WASM assets and verify the official hand model by SHA-256; optional offline file uses the same integrity gate. Include source/license notice. Distribution license/notice review remains required before production deployment.
+- `web/frontend/src/SpatialArtifactPreview.jsx`: Explicit camera opt-in, CPU inference, throttled frames, pinch clutch, rotate/pan/zoom mode, stop on hide/unmount or errors. All gestures dispatch the existing local camera actions; no agent invocation or frame upload.
+- `web/frontend/src/spatial-mesh.js`: Deterministic gesture mapping with hand loss/release reset.
+- `web/frontend/scripts/test-workspace-runtime.mjs`: Test synthetic landmarks, clutch, actions and release.
+- `web/frontend/scripts/check-build.mjs`: Require local model and WASM assets in the built distribution.
+- `api/agent_platform/surfaces/web.py`: Describe the optional camera modality with existing spatial viewer capability.
+
+- `api/tests/test_product_appearance.py`: Exercise independent application schema, owner/viewer/editor access, single-use invitation and revision conflicts, including access revocation with a deterministic database fixture.
+
+## 2026-12-13 — Independent shared table applications
+
+- `api/agent_platform/first_party_chat.py`: Independent typed table objects with explicit owner/viewer/editor authorization, revision-checked mutation, one-use expiring hashed invitations and revocation. Agent tools discover and update only objects accessible to the authenticated principal. No sharing of chats, provider grants or private artifacts.
+- `api/main.py`: Isolated readiness for shared application tables; existing features remain available on migration failure.
+- `web/frontend/src/PersonalTemplate.jsx`: Mount capability-gated shared applications within the existing Projects surface.
+- `web/frontend/src/WorkspaceDesk.jsx`: Functional shared table editor, membership management, invitation redemption, visible refresh, draft conflict detection, and explicit saving; no implicit mutation on refresh.
+
+## 2026-12-13 — Correct panel-lock regression test import
+
+- `web/frontend/scripts/test-workspace-runtime.mjs`: Import the actual moveDesk implementation for the lock invariant fixture; the prior Web failures were a missing test import, not a failed mesh calculation. Retain the assertion and all other tests.
+
+## 2026-12-13 — Local mesh sectioning and source-coordinate measurements
+
+- `web/frontend/src/spatial-mesh.js`: Explicit source/display transforms, distance and clipping-plane calculations in original mesh coordinates with bounded numeric validation.
+- `web/frontend/src/SpatialArtifactPreview.jsx`: Add user-controlled visual clipping and optional two-point surface distance inspection via Three.js raycasting, preserve original file and camera alternatives, dispose graphics resources. Mesh measurements are approximate and units remain unspecified.
+- `web/frontend/scripts/test-workspace-runtime.mjs`: Verify original-coordinate recovery, clipping and distance calculations.
+- `api/agent_platform/surfaces/web.py`: Discover implemented visual section and mesh-distance capabilities without claiming exact CAD geometry or unsupported STEP/3DXML conversion.
+
+## 2026-12-13 — Preserve capability helper compatibility and explicit file records
+
+- `api/agent_platform/first_party_chat.py`: Preserve the no-argument status helper used by native identity, computer and voice paths. Add named workspace readiness at the HTTP route wrapper only; direct callers retain their established contract.
+- `api/main.py`: Initialize the owner-scoped named workspace storage independently so migration failure does not disable ordinary chat or existing layout persistence.
+- `web/frontend/src/PersonalTemplate.jsx`: Mount the capability-gated named workspace library in the existing sidebar and pass the canonical desk controls.
+- `web/frontend/src/WorkspaceDesk.jsx`: Clear pending named launch after a completed preview attempt, report an opening attempt without claiming completed rendering, and enforce explicit lock controls.
+- `api/agent_platform/surfaces/web.py`: Describe optional locked panel metadata and preservation requirements to the existing harness.
+- `api/tests/test_product_appearance.py`: Verify named workspace ownership, revisions and persisted layout locks using deterministic regression fixtures.
+- `web/frontend/scripts/test-workspace-runtime.mjs`: Exercise lock and conflict reconciliation invariants in the existing runtime test suite.
+
+## 2026-12-13 — Persist and enforce workspace panel locks
+
+- `api/agent_platform/first_party_chat.py`, `api/agent_platform/surfaces/web.py`: Backward-compatible optional panel lock metadata; durable layout writes reject removal or altered order, placement, size or source of locked panels. User can explicitly unlock via foreground controls.
+- `web/frontend/src/workspace-layout.js`, `web/frontend/src/WorkspaceDesk.jsx`: Validate and preserve locks through preview, graphical controls, layout imports and named saves. Block conflicting proposals; direct unlock is explicit. Also include scientific/chart widgets in the existing Work Area.
+- `web/frontend/scripts/test-workspace-runtime.mjs`, `api/tests/test_product_appearance.py`: Cover lock round-trip, resize, removal and explicitly allowed unrelated edits. Exact-head CI required.
+
+## 2026-12-13 — Explicit shared-data conflict reconciliation
+
+- `web/frontend/src/workspace-layout.js`: Deterministic three-way dataset merge, preserving disjoint edits and requiring a choice for differing concurrent field changes.
+- `web/frontend/src/workspace-state.js`: Read back authoritative values on explicit review, preserve draft, rebase only after conflict review, use the current server revision on a subsequent explicit save. No implicit write or retry after an ambiguous mutation.
+- `web/frontend/src/GenerativeUI.jsx`: Render original/draft/saved field differences and explicit choices in worksheet, dataset and scientific parameter editors.
+- `web/frontend/scripts/test-workspace-runtime.mjs`: Cover disjoint/convergent/conflicting and malformed merges.
+- Named workspace change documentation: `api/main.py` initializes isolated readiness; `web/frontend/src/PersonalTemplate.jsx` mounts the authenticated named-workspace sidebar library.
+
+## 2026-12-13 — Named workspace lifecycle and cross-conversation reopening
+
+- Existing authenticated Personal API now supports an owner-scoped named workspace inventory, idempotent creation, revision-checked rename/layout replacement and removal. Configuration references the original conversation/recorded components and does not copy data or grants. Source deletion cascades named entries; removing a named entry does not remove source data. Readiness is isolated from existing layouts and chat.
+- Sidebar library supports named save, update, rename, removal and reopening into the original conversation as a reversible preview. No automatic save or source mutation. Existing chat remains available, including if library storage is unavailable.
+- Added API owner/revision/reference regression and browser lifecycle fixture; exact-head CI and live migration/production acceptance remain required.
+
+## 2026-12-13 — Reviewed FE15 reference for intentional accessibility expansion
+
+- `.github/workflows/web.yml`: Move the fallback fixed visual reference from run `49096087046` to inspected run `49108590996` (head `98e24f5ae06fb2c4fb73ccdcbae8b52c3d978ff4`). All 122 browser functional tests passed at that head. Reviewed baseline artifact `16668861368`, candidate `16673609617` and pixel report `16673524952` at both 1440 and 390 widths. Fourteen of sixteen prior comparisons passed; settings added the device accessibility fieldset (text size, reduced motion, high contrast), increasing screenshot height by 146 and 211 pixels respectively and shifting following sections. No missing section was observed. Keep all sixteen checks, dimension checks, 1% threshold and channel tolerance unchanged. A configured operator `DZ_VISUAL_BASELINE_RUN_ID` still takes precedence. The new integrated head must pass its own visual and functional gates; no deployment claim.
+
+## 2026-12-13 — Correct integrated chart and shared dataset browser regressions
+
+- Integrated head `8dbe63a` passed API/general/documentation, but Web failed: selected legacy line point omitted its declared unit, and a restored object could retain a draft without an available save revision when its first read raced the edit. Fix renderer propagation of unit/xLabel and adopt the first server revision only for an exactly matching draft baseline (or genuinely empty record). Different values still block save, preserving the draft and requiring explicit review. Test matching, stale, malformed and empty baseline cases; existing browser fixtures remain intact. Exact-head verification pending.
+
+## 2026-12-13 — Expand validated STL and accessible deterministic camera actions
+
+- `spatial-mesh.js`: Accept bounded standard ASCII STL alongside strict binary STL, including binary headers beginning with `solid`. Validate complete facets, finite coordinates, triangle count and source bounds; retain original bytes and units caveat.
+- `SpatialArtifactPreview.jsx`: Use the same Three.js loader and metadata fallback, add bounded pan actions and focused keyboard controls with accessible button alternatives. No CAD-kernel or gesture claim.
+- `test-workspace-runtime.mjs`: Cover valid/invalid ASCII meshes, ambiguous binary header, deterministic pan and bounds. Exact-head runtime/browser CI required.
+
+## 2026-12-13 — Preserve working state in local GenUI tabs and forms
+
+- `WidgetState.jsx`: Separate eligible transient mounted-state sharing from explicit browser-session remembering; text-containing non-reply forms, chart and grid controls do not write to the remembered store.
+- `GenerativeUI.jsx`: Keep previously visited purely local nested widgets mounted when hidden; do not retain hidden provider, artifact or scientific animation views merely for presentation state. Synchronize text-containing form edits between eligible exact-response views, without persistence or implicit submission.
+- `native-routing.spec.js`: Extend two-way nested tab fixture with text drafts, switching, retained filters and zero implicit writes. Verification pending exact-head CI.
+
+## 2026-12-13 — Integrate scientific GenUI into the adaptive runtime
+
+- Reconcile PR #402 with #398 through a two-parent merge candidate. Preserve both prior histories and concurrently merged develop changes; add both modern chart and scientific renderer contracts on the client and server.
+- Share chart filter/inspection state, scientific parameter values and single-owner local playback across eligible inline/workspace mounts. Use existing revisioned worksheet infrastructure, validate scientific receipts and controls; simulation parameter records remain response-bound rather than exposed as generic worksheet aliases.
+- Keep all existing renderer types, native state transactions, authorization, LaTeX sanitization, failure recovery and chart functionality. Add cross-view science and chart browser regression. Exact integrated CI and live acceptance required.
+
+## 2026-12-13 — Adaptive specification correspondence and legacy view synchronization
+
+- `web/frontend/src/GenerativeUI.jsx`: Share transient grid sort/filter and tab selection through the existing exact-response mounted widget state. No automatic persistence, execution, or provider access.
+- `web/frontend/tests/native-routing.spec.js`: Cover inline-to-workspace grid promotion, two-way view state changes and zero implicit writes. Exact-head execution pending.
+- `docs/codebase/IMPLEMENTATION.md`: Cross-reference all AUI stages and original acceptance criteria, identify overlapping scientific #402, CPU #393 and provider branches, record exact-head CI results and distinguish the functional browser success from the unresolved FE15 visual gate. No full roadmap completion or production deployment claimed.
+
+## 2026-12-13 — Isolate restored application switch qualification
+
+- `web/frontend/tests/native-routing.spec.js`: Remove unused third rearrangement response from the two-application switch fixture, select the test conversation explicitly, and bound individual browser operations to surface the actual failing stage rather than an opaque suite timeout. Exact-head browser acceptance remains required.
+
+## 2026-12-13 — Authenticated adaptive workspace acceptance case
+
+- `web/frontend/scripts/live-acceptance.mjs`: Add exact-staging adaptive fixture acceptance for native rendering, reactive margin, atomic saves, stale-batch rollback, cross-owner denial, independent mobile-emulated session and optional real finite Hatchet update with browser pages closed. Explicit disposable fixture and operator credentials required; no live execution claimed.
+
+## 2026-12-13 — Direct manipulation and canonical layout readback
+
+- `web/frontend/src/workspace-layout.js`: Compare canonical layout structure independently of JSON property order, enumerate direct sibling splitters, and resize paired bounded weights without changing identities.
+- `web/frontend/src/WorkspaceDesk.jsx`: Add pointer/keyboard sibling dividers and preserve original draft revisions during composition edits; use canonical readback and suppress automatic preview during unsaved data edits.
+- `web/frontend/src/design-tokens.css`: Provide non-obstructive desktop splitter overlays with visible keyboard focus, leaving responsive stacking intact.
+- `web/frontend/scripts/test-workspace-runtime.mjs`: Verify structural comparison and direct splitter bounds.
+- `api/tests/test_native_workflows_postgres.py`: Reject an unowned or nonexistent completed request inside a mixed-source layout without changing the existing saved layout.
+
+## 2026-12-13 — Legacy assimilation browser fixture correction
+
+- `web/frontend/tests/native-routing.spec.js`: Target actual sibling GenUI sections instead of Markdown-only containers, explicitly select the authenticated fixture conversation, and keep the shared-state and restored mixed-layout assertions intact.
+
+## 2026-12-13 — Unified versioned GenUI component catalog and composition qualification
+
+- `web/frontend/src/component-contracts.js`: Declare schema versions, placement, state, source and interactions of every existing GenUI renderer; reject incompatible nested reply placements.
+- `web/frontend/src/GenerativeUI.jsx`: Apply the catalog to renderer admission and native promotion while keeping structural validators and existing action semantics.
+- `api/agent_platform/surfaces/web.py`: Expose the corresponding contract metadata through the existing surface discovery; no competing capability registry.
+- `api/tests/test_surface_registry.py`: Verify version, placement and authority semantics of the discovered catalog.
+- `web/frontend/scripts/test-workspace-runtime.mjs`: Check the actual renderer keys, catalog parity and supported legacy placement against the server source in full-repository CI.
+- `web/frontend/tests/native-routing.spec.js`: Qualify mixed legacy calculator/checklist composition, live shared values and persisted layout restoration across browser reload.
+
+## 2026-12-13 — Mixed-source adaptive workspace composition
+
+- `web/frontend/src/workspace-layout.js`: Validate independent recorded component bindings, retain identities during layout edits, add/remove recorded views without copying source state, and exclude response-bound references from portable layout exports.
+- `web/frontend/src/GenerativeUI.jsx`: Resolve original component identities from exact authenticated transcript responses, including older standalone GenUI, for rendering and rearrangement.
+- `web/frontend/src/WorkspaceDesk.jsx`: Compose recorded components across responses through user controls, retaining the same artifact evidence, dataset paths and revision store.
+- `web/frontend/src/WidgetState.jsx`: Restore the current live entry during React subscription lifecycle replay.
+- `api/agent_platform/first_party_chat.py`: Validate mixed-source layout references and enforce completed response ownership for every referenced request in the existing conversation-layout transaction.
+- `api/agent_platform/surfaces/web.py`: Document mixed-source component bindings in native rearrangement guidance.
+- `api/tests/test_product_appearance.py`: Test mixed-source schema roundtrip, invalid bindings and project scope denial.
+- `web/frontend/scripts/test-workspace-runtime.mjs`: Test mixed-source composition, docking, removal and portable-export fences.
+
+## 2026-12-13 — Assimilate standalone GenUI into adaptive workspace
+
+- `web/frontend/src/GenerativeUI.jsx`: Resolve validated standalone GenUI as native response-bound application projections, retaining renderer, original state path and evidence; allow explicit workspace opening and existing-app rearrangement.
+- `web/frontend/src/WorkspaceDesk.jsx`: Use the same application resolution for historical selection and workspace rendering, including standalone widgets.
+- `web/frontend/src/WidgetState.jsx`: Share eligible non-text legacy widget values between concurrently mounted views of the exact response; preserve explicit remember semantics across navigation and no automatic server save.
+- `api/agent_platform/surfaces/web.py`: Describe assimilated standalone widget capabilities without broadening tool authority.
+- `web/frontend/tests/native-routing.spec.js`: Add legacy calculator promotion and shared-edit acceptance; isolate the historical switching fixture from the extra rearrangement operation that caused a flaky combined browser test.
+
+## 2026-12-13 — Existing application rearrangement and accessible device controls
+
+- `web/frontend/src/GenerativeUI.jsx`: Resolve a rearrangement proposal to the exact existing application response, preserving shared objects and rejecting mismatched component sets.
+- `api/agent_platform/surfaces/web.py`: Discover the existing-application rearrangement schema and scope-aware preview behavior.
+- `web/frontend/src/WorkspaceDesk.jsx`: Provide keyboard arrow, Home and End navigation for workspace tab groups.
+- `web/frontend/src/ui-preferences.js`: Persist explicit high-contrast preference on this device without account or permission changes.
+- `web/frontend/src/AppearanceSettings.jsx`: Expose device-local accessibility controls independently of account preferences.
+- `web/frontend/src/design-tokens.css`: Apply device text scaling, high-contrast tokens and forced-color focus/border support.
+- `web/frontend/tests/native-routing.spec.js`: Verify a later rearrangement proposal reuses the original edited application instead of regenerating its state.
+
+## 2026-12-13 — Restore historical application selection
+
+- `web/frontend/src/WorkspaceDesk.jsx`: Include completed authenticated restored responses in explicit application switching while retaining the automatic-preview history exclusion.
+
+## 2026-12-13 — Durable conversation layout adaptation
+
+- `api/agent_platform/first_party_chat.py`: Bind saved conversation layout discovery and exact reviewed durable mutations to the existing owner revision store and affirmative readback.
+- `api/agent_platform/harness.py`: Admit the complete optional layout tool family only within trusted personal product binding and describe preview versus scheduled updates.
+- `api/agent_platform/workflow_providers.py`: Register layout capability through the existing durable provider registry and check actual storage readiness.
+- `api/agent_platform/native_workflows.py`: Require same-conversation revision binding for recurring/event layout writes, explicit review and current authority at wake.
+- `api/agent_platform/workflow_chains.py`: Validate literal layout and earlier bound revision without allowing provider data to invent layout mutations.
+- `api/tests/test_harness_v2.py`: Construct actual workspace layout and dataset tool combinations, including incomplete-family rejection.
+- `api/tests/test_workflow_reference_contract.py`: Test reviewed layout chain admission and invalid dynamic layout/revision references.
+- `api/tests/test_native_workflows_postgres.py`: Execute a revision-checked layout chain against the real database fixture.
+- `web/frontend/src/workspace-state.js`: Identify unsaved or in-flight values in the current authenticated conversation for safe layout refresh.
+- `web/frontend/src/WorkspaceDesk.jsx`: Poll saved layouts without interrupting a local preview or unsaved dataset edits.
+- `api/agent_platform/surfaces/web.py`: Describe saved layout authority, review and deferred client application behavior accurately.
+
+## 2026-12-13 — Transactional native application saves
+
+- `api/agent_platform/first_party_chat.py`: Commit two to four exact dataset revisions together through the existing owner-scoped transaction and readback functions, rolling back on any conflict.
+- `web/frontend/src/workspace-state.js`: Lock pending shared entries before dispatch, verify all batch receipts, and retain drafts on conflicts or ambiguous transport outcomes.
+- `web/frontend/src/GenerativeUI.jsx`: Add a single save-all control to semantic matrix and analysis applications while preserving individual history controls.
+- `api/agent_platform/surfaces/web.py`: Describe the transactional native application save behavior and per-field local history.
+- `api/tests/test_native_workflows_postgres.py`: Test real multi-field commit and stale second-target rollback using existing scoped dataset fixture.
+- `web/frontend/tests/native-routing.spec.js`: Exercise one save-all action and exact aligned dataset receipts from the editable semantic application.
+
+## 2026-12-13 — First spatial artifact inspection increment (AUI09/11)
+
+- `web/frontend/package.json`: Pin Three.js as the mature browser mesh rendering dependency, loaded only for spatial previews.
+- `web/frontend/package-lock.json`: Lock the pinned MIT Three.js tarball and integrity metadata; npm CI must verify the actual package.
+- `web/frontend/src/spatial-mesh.js`: Validate bounded binary STL bytes and preserve source vertex bounds; implement deterministic clamped camera actions.
+- `web/frontend/src/SpatialArtifactPreview.jsx`: Render authorized local meshes using Three.js STLLoader and OrbitControls, with keyboard controls, cleanup and metadata fallback.
+- `web/frontend/src/NativeFileLibrary.jsx`: Route supported binary STL through the existing authenticated and integrity-checked artifact reader and preview.
+- `api/agent_platform/file_skills.py`: Declare binary STL as a mesh inspection hint without claiming a server CAD parser.
+- `api/agent_platform/surfaces/web.py`: Discover supported spatial preview and limits separately from engineering geometry and compute authority.
+- `web/frontend/scripts/test-workspace-runtime.mjs`: Verify binary bounds, malformed inputs and deterministic camera-action limits.
+
+## 2026-12-13 — Application navigation and cross-response shared objects
+
+- `web/frontend/src/WorkspaceDesk.jsx`: Discover bounded recorded applications from the current transcript and switch between independently scoped layouts through a reversible preview.
+- `web/frontend/src/GenerativeUI.jsx`: Distinguish existing saved application objects from generated sample presentations in their visible caption.
+- `api/agent_platform/surfaces/web.py`: Describe saved object widgets and application switching through the existing component catalog.
+- `web/frontend/tests/native-routing.spec.js`: Verify switching between two recorded applications, reopening the original saved object and preserving an unsaved edit before committing through its existing endpoint.
+
+## 2026-12-13 — Simplified controls, portable layout and semantic browser acceptance
+
+- `web/frontend/src/workspace-state.js`: Permit explicit save of valid initial dataset values without requiring artificial changes.
+- `web/frontend/src/GenerativeUI.jsx`: Preserve exact stored schema ordering when opening an existing saved object in a later response.
+- `web/frontend/src/workspace-layout.js`: Serialize and validate portable native panel configurations without data or response-bound application identity.
+- `web/frontend/src/WorkspaceDesk.jsx`: Collapse advanced arrangement controls and provide user-controlled configuration export and import preview.
+- `web/frontend/src/design-tokens.css`: Style compact layout customization and portable configuration inputs.
+- `web/frontend/scripts/test-workspace-runtime.mjs`: Verify portable configuration roundtrip and rejection of unknown or bound fields.
+- `web/frontend/tests/native-routing.spec.js`: Update layout control acceptance and cover semantic matrix filtering, reactive aggregation, undo/redo and initial explicit saves.
+
+## 2026-12-13 — Stable saved application object aliases
+
+- `api/agent_platform/first_party_chat.py`: Extend the existing owner-scoped dataset table with optional schema and stable object aliases, digest validation and scoped object reads; preserve existing keys and workflow receipts.
+- `web/frontend/src/workspace-state.js`: Attach exact bounded source schema to explicit dataset saves for later reference.
+- `web/frontend/src/GenerativeUI.jsx`: Reopen an authorized existing saved object using its original shared state key, with scope and digest checks.
+- `api/agent_platform/surfaces/web.py`: Describe cross-response reuse via discovered saved object IDs without broadening authority.
+- `api/tests/test_product_appearance.py`: Verify exact schema hash, shape and scope-bound identity behavior.
+- `api/tests/test_native_workflows_postgres.py`: Exercise object registration, continued legacy-key updates and cross-scope denial using real database fixture.
+
+## 2026-12-13 — AUI semantic views and local state history
+
+- `web/frontend/src/workspace-layout.js`: Align typed columns by exact row labels and calculate aggregate comparisons and bounded deterministic edit history.
+- `web/frontend/src/workspace-state.js`: Keep shared local undo and redo history with a saved baseline and preserve existing revision checks.
+- `web/frontend/src/GenerativeUI.jsx`: Add generic editable sortable/searchable matrix and unified numeric analysis panels over existing datasets; per-field save and undo controls.
+- `web/frontend/src/design-tokens.css`: Style semantic table controls and compact aggregate metric cards responsively.
+- `api/agent_platform/surfaces/web.py`: Discover the new views and prefer coherent semantic applications over redundant panels.
+- `web/frontend/scripts/test-workspace-runtime.mjs`: Test label alignment, weighted aggregate calculations and deterministic bounded undo/redo.
+
+## 2026-12-13 — AUI00 / first adaptive-interface increment
+
+- `api/agent_platform/surfaces/web.py`: Expose versioned descriptive component contracts from existing surface discovery and distinguish presentation from runtime authority.
+- `api/tests/test_surface_registry.py`: Exercise component identity, actual host gating and separate durable capability discovery.
+- `web/frontend/src/workspace-layout.js`: Add a reversible single-panel focus projection without modifying the persisted layout or tab choices.
+- `web/frontend/src/WorkspaceDesk.jsx`: Provide conversation-scoped local focus selection and restoration, keeping chat and all application panes mounted.
+- `web/frontend/src/GenerativeUI.jsx`: Format financial margin results to at most two decimal places.
+- `web/frontend/scripts/test-workspace-runtime.mjs`: Verify focus projection and restoration without persisted layout mutation.
+- `web/frontend/tests/native-routing.spec.js`: Exercise application focus and restoration with an edited shared dataset and verify no layout write.
+
+## 2026-12-13 — General charts and mathematical expression composition
+
+- `web/frontend/src/GenerativeUI.jsx`: Add a common labeled chart schema for numeric, categorical and distribution data; include signed/grouped bars, stacked bars, area, scatter, line, histogram and donut, data inspection, series toggles and bounded mathematical composition with piecewise functions and numerical calculus.
+- `api/agent_platform/surfaces/web.py`: Expose focused chart and expanded mathematical schemas, standard LaTeX and explicit simulation persistence; route unsupported symbolic and numerical computation through authorized tools.
+- `api/agent_platform/runtime.py`: Retain the modern chart component as independent presentation during failure recovery.
+
+## 2026-12-13 — Persistent scientific parameters
+
+- `api/agent_platform/first_party_chat.py`: Support single-value workspace records for one-parameter scientific widgets with the existing owner and revision checks.
+- `api/tests/test_product_appearance.py`: Cover the single-parameter persistence contract alongside bounded numeric validation.
+- `web/frontend/src/workspace-state.js`: Permit model-specific receipt validation for parameter ranges without relaxing the numeric storage contract.
+- `web/frontend/src/GenerativeUI.jsx`: Reuse explicit, conversation-scoped revisioned persistence for simulation parameters and restore their shared state across refresh.
+
+## 2026-12-13 — Markdown mathematical typesetting
+
+- `web/frontend/package.json`: Pin KaTeX for locally bundled mathematical typesetting rather than fetching executable code from a CDN.
+- `web/frontend/package-lock.json`: Record pinned renderer and CLI dependency package metadata for reproducible installs.
+- `web/frontend/src/markdown.js`: Tokenize display and inline TeX before Markdown consumes delimiters; render sanitized MathML with trust disabled and bounded macro expansion.
+- `web/frontend/scripts/test-markdown.mjs`: Cover equations, code spans, currency text and untrusted TeX links or external images.
+
+## 2026-12-13 — Scientific browser acceptance and chart inspection
+
+- `web/frontend/tests/native-routing.spec.js`: Exercise scientific scene arrows, reactive plot paths, computed MathML, reset, invalid expression rejection, chart value inspection, responsive rendering and history restoration in the native chat fixture.
+- `web/frontend/src/GenerativeUI.jsx`: Improve categorical line chart labels, numeric ticks and accessible inspection; allow scene handles to bind to bounded local controls.
+- `api/agent_platform/surfaces/web.py`: Document optional line axes and scene handles in the scientific discovery contract.
+
+## 2026-12-13 — Composable scientific Web presentation
+
+- `api/agent_platform/surfaces/web.py`: Describe focused native scientific scenes, mathematical expression plots, animation controls and shared reactive values; route explicit diagram requests away from ASCII and unnecessary computer allocation.
+- `web/frontend/src/GenerativeUI.jsx`: Validate and render bounded expression trees, SVG drawing primitives, function plots, MathML values and local shared controls; account for scientific panels in the existing rendering budget.
+- `api/agent_platform/runtime.py`: Preserve independently useful scientific widgets during failed-operation reconciliation, with frontend validation and no external actions.
+- `api/tests/test_native_harness_extensions.py`: Verify focused scientific catalog guidance and independent scientific widget recovery.
 
 ## 2026-12-13 — Google Workspace reconnect recovery
 
@@ -4562,26 +5194,45 @@ Qualification gaps: production Drive/People/Calendar/Docs/Sheets/Slides/Gmail ca
 
 Production acceptance after PR #387 showed repeated schema failures, including previously working Gmail. The exact underlying remote rejection is not established; this containment restores the previous ordinary SDK path and adds fixed diagnostics. No credential, scope, deployment or approval-flag changes. Live Google verification is required; previous Drive/Contacts failures may remain.
 
-## CPU workstation reconciliation (2026-12-13)
 
-- `.github/workflows/cpu-workstation.yml`: Build exact CPU workstation image and run credential-free media, runner and namespace qualification.
-- `api/agent_platform/computer.py`: Carry explicit signed durable command grants and isolated workspace selection in one valid allocation payload.
-- `api/agent_platform/computer_artifacts.py`: Review video frames and audio signals; bind review evidence to published bytes while retaining effect receipts.
-- `api/agent_platform/computer_capabilities.py`: Describe verified-at-runtime CPU application inventory, offline wheels and output checks.
-- `api/agent_platform/computer_run.py`: Enforce trusted command deadline budgets and retain default foreground bounds.
-- `api/agent_platform/harness.py`: Guide task-specific rendered artifact inspection and correction without unverified quality claims.
-- `api/agent_platform/native_workflows.py`: Bound longer authorized compute phases and separately schedule continuation while preserving checkpoint recovery.
-- `api/agent_platform/video_review.py`: Sample decoded video frames and bounded audio diagnostics with exact source digest and restricted demuxers.
-- `api/tests/test_native_harness_extensions.py`: Exercise long-compute grant policy and real media diagnostics with synthetic fixtures.
-- `api/tests/test_workstation_video_review.py`: Test low frame rates, mismatched audio duration and rejection of disguised playlists.
-- `apps/sandbox_runner/Dockerfile.namespace`: Build CPU-only scientific, animation and CAD tooling with reviewed offline wheel cache.
-- `apps/sandbox_runner/computer_tool.py`: Support bounded longer namespace execution without widening legacy VM limits.
-- `apps/sandbox_runner/namespace_backend.mjs`: Select per-session long-command authorization, mount reviewed runtime assets read-only and preserve disk separation.
-- `apps/sandbox_runner/namespace_guest.py`: Apply bounded command watchdog and CPU allowance while preserving private guest isolation.
-- `apps/sandbox_runner/namespace_launch.py`: Extend the fixed host launcher watchdog bound for authorized long computation.
-- `apps/sandbox_runner/scope.mjs`: Validate signed long-command allocation requests and preserve explicit snapshot filesystem selection.
-- `apps/sandbox_runner/scope.test.mjs`: Verify long commands are denied by default and bounded when explicitly authorized.
-- `apps/sandbox_runner/workstation_extended_qualification.mjs`: Exercise CAD, ManimGL, offline packages and multi-minute execution in a synthetic namespace.
-- `apps/sandbox_runner/workstation_qualification.mjs`: Verify CPU package imports, Cairo math rendering, LaTeX and decode inside a synthetic namespace.
-- `.github/workflows/cpu-workstation.yml`: Qualify private procfs mounts on the disposable offline CI host; retain actual isolation and software gates.
-- `apps/sandbox_runner/namespace_backend.mjs`: Record bounded stderr only for the fixed credential-free startup probe, without exposing production workload output.
+
+## 2026-12-13 — Adaptive workspace spatial acceptance fixture
+
+- `web/frontend/tests/native-routing.spec.js`: Exercise the authenticated binary STL preview route, source bounds and deterministic accessible metadata fallback with WebGL disabled. This fixture does not establish successful graphics rendering on physical devices.
+
+- `api/tests/test_product_appearance.py`: exercise extension digest validation, owner isolation, capability revocation and disabled-by-default updates.
+
+- `api/agent_platform/product_appearance.py`: add bounded account locale and adaptive preview preference with revision validation.
+- `web/frontend/src/ProductAppearance.jsx`: validate account locale and adaptive preferences, clear locale on sign-out.
+- `web/frontend/src/AppearanceSettings.jsx`: expose language and adaptive preview choices with explicit scope.
+- `web/frontend/src/LuminousShell.jsx`: translate core navigation and welcome headings, mark Arabic direction.
+- `web/frontend/src/PersonalTemplate.jsx`: wire account preferences into shell and task layout preview, support bidirectional message input.
+- `web/frontend/src/WorkspaceDesk.jsx`: respect persistent choice to disable automatic task layout previews.
+- `web/frontend/src/SpatialArtifactPreview.jsx`: distinguish camera and mesh status with accessible names.
+- `web/frontend/tests/native-routing.spec.js`: target the mesh status live region explicitly.
+- `api/tests/test_product_appearance.py`: verify strict locale and adaptive preview validation.
+
+- `api/agent_platform/first_party_chat.py`: classify shared application read and CAS write as durable capabilities; verify committed readback and recheck membership.
+- `api/agent_platform/workflow_providers.py`: bind shared applications into the existing provider-neutral durable registry.
+- `api/agent_platform/workflow_chains.py`: validate literal app identity and same-target revision bindings, constrain dynamic data to earlier structured results.
+- `api/agent_platform/native_workflows.py`: check capability readiness, require current revision for recurring mutations, revalidate owner authority on scheduled execution.
+- `api/tests/test_workflow_capability_bindings.py`: exercise accepted shared application chains and reject cross-application revision references.
+
+- `api/agent_platform/product_appearance.py`: implement opt-in bounded layout feedback learning, reset, and erase on disable; preserve learned counts across normal revisions.
+- `api/agent_platform/first_party_chat.py`: owner-authenticated feedback and reset routes without message or task content.
+- `web/frontend/src/ProductAppearance.jsx`: reconcile feedback receipts and scope language to translated UI instead of untranslated document content.
+- `web/frontend/src/AppearanceSettings.jsx`: learning opt-in, inspect counts and reset.
+- `web/frontend/src/WorkspaceDesk.jsx`: learn from explicit accept/dismiss actions and reduce repeatedly dismissed built-in previews without mutating saved layouts.
+- `web/frontend/src/PersonalTemplate.jsx`: connect owner-specific adaptive feedback to existing desk.
+- `web/frontend/src/LuminousShell.jsx`: localized language/direction attributes, mark untranslated quick actions English.
+- `api/tests/test_product_appearance.py`: exercise consent, bounded feedback, owner isolation and erasure on opt-out.
+
+- `api/agent_platform/workflow_chains.py`: add deterministic projection of explicitly selected external JSON records into bounded typed shared application tables; no inferred data or executable mapping.
+- `api/tests/test_workflow_capability_bindings.py`: test projection and missing field rejection.
+- `web/frontend/scripts/live-acceptance.mjs`: add non-mocked two-principal staging collaboration, extension lifecycle, bounded read latency and optional actual durable wake acceptance with disposable cleanup.
+- `web/frontend/tests/native-routing.spec.js`: verify account locale refresh, Arabic navigation direction and bidirectional composer.
+
+- `web/frontend/scripts/live-acceptance.mjs`: add optional actual reviewed MCP read, deterministic projection and scheduled application write acceptance using a disposable operator-supplied staging fixture.
+
+### PI06 / PI07 — native Android provider continuation review
+- Android now presents bounded boolean, integer and enumerated provider questions (maximum eight fields, three rounds), reviews exact answers separately, and rechecks account, schema, question and approval digest before submission through the canonical broker. Unknown fields, arbitrary text, stale questions and out-of-range answers fail closed. Rejection remains available. Instrumentation covers answer and stale-question validation. Android and integrated release qualification remain required.

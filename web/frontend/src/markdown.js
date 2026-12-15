@@ -2,6 +2,7 @@
    The same renderer is used by the permissioned Agent and direct AI Mesh.
    Nothing in a model response may execute code or mount browser controls. */
 import { marked } from "marked";
+import katex from "katex";
 import DOMPurify from "dompurify";
 import hljs from "highlight.js/lib/core";
 import javascript from "highlight.js/lib/languages/javascript";
@@ -36,6 +37,37 @@ const escapeHTML = input => String(input).replace(/[&<>"']/g, chr => ({
 // Render literal HTML as text, never as model-supplied DOM.
 renderer.html = token => escapeHTML(typeof token === "string" ? token : token.text);
 marked.setOptions({ gfm: true, breaks: true, renderer });
+
+// Tokenize math before Markdown consumes backslash delimiters. Code spans,
+// fenced code and link destinations remain ordinary Markdown tokens.
+const mathToken=(name,level,pattern,start,display)=>({
+  name,level,
+  start(src){const i=src.search(start);return i<0?undefined:i;},
+  tokenizer(src){const m=pattern.exec(src);if(!m||!m[1].trim()||m[1].length>8000)return;return {type:name,raw:m[0],text:m[1],display};},
+  renderer(t){return t.display?'<div class="dz-math-display">'+escapeHTML(t.text)+'</div>\n':'<span class="dz-math-inline">'+escapeHTML(t.text)+'</span>';}
+});
+marked.use({extensions:[
+  mathToken("dzDisplayBracketMath","block",/^ {0,3}\\\[([\s\S]{1,8000}?)\\\][ \t]*(?:\n|$)/,/\\\[/,true),
+  mathToken("dzDisplayDollarMath","block",/^ {0,3}\$\$([\s\S]{1,8000}?)\$\$[ \t]*(?:\n|$)/,/\$\$/,true),
+  mathToken("dzInlineBracketMath","inline",/^\\\(([\s\S]{1,8000}?)\\\)/,/\\\(/,false),
+  mathToken("dzInlineDollarMath","inline",/^\$(?![\s$\d])((?:\\.|[^$\n\\])+?)\$(?![\d$])/ ,/\$/,false)
+]});
+function renderMath(root){
+  const purifier=DOMPurify.sanitize?DOMPurify:DOMPurify(window);
+  for(const node of [...root.querySelectorAll(".dz-math-display,.dz-math-inline")].slice(0,150)){
+    const source=node.textContent||"";
+    try{
+      const result=katex.renderToString(source,{output:"mathml",displayMode:node.classList.contains("dz-math-display"),throwOnError:true,trust:false,maxExpand:250,maxSize:20,strict:"warn"});
+      const clean=purifier.sanitize(result,{USE_PROFILES:{mathMl:true},FORBID_TAGS:["annotation-xml","mglyph","maction","a","img","svg","script","style"],FORBID_ATTR:["href","xlink:href","src","style"],ALLOW_DATA_ATTR:false});
+      if(!clean.includes("<math"))throw Error("No math result");
+      node.innerHTML=clean;
+      node.style.overflowX=node.classList.contains("dz-math-display")?"auto":"";
+    }catch{
+      node.textContent=(node.classList.contains("dz-math-display")?"\\[":"\\(")+source+(node.classList.contains("dz-math-display")?"\\]":"\\)");
+    }
+  }
+}
+
 
 const sanitise = markup => {
   const purifier = DOMPurify.sanitize ? DOMPurify : DOMPurify(window);
@@ -129,6 +161,7 @@ export function renderMarkdown(element, content, { streaming = false } = {}) {
     try {
       element.innerHTML = sanitise(marked.parse(source));
       element.classList.add("markdown-body");
+      renderMath(element);
       enhance(element);
     } catch (error) {
       element.textContent = source;

@@ -167,6 +167,13 @@ class ReviewedProvider:
             raise ConnectionDenied("Discovery-only onboarding requires the modern third-party SDK")
         if not isinstance(sdk_mode,str) or sdk_mode not in SDK_MODES:
             raise ConnectionDenied("Unsupported MCP SDK mode")
+        if provider_id=="consensus":
+            # Official scholarly search is metered by the provider's account.
+            # No thread creation, arbitrary live actions, or unattended grants.
+            if (url!="https://mcp.consensus.app/mcp" or sdk_mode!=MODERN or tools!=["search"] or scheduled
+                    or any(row.get(k) for k in ("approval_tools","interactive_action_tools","routine_action_tools","app_permissions","resource_uris","prompt_names"))
+                    or secret_env not in ("","DZ_MCP_PROVIDER_CONSENSUS_CLIENT_SECRET")):
+                raise ConnectionDenied("Consensus requires exact foreground search policy")
         primitives=[]
         for kind,field in (("resource","resource_uris"),("prompt","prompt_names")):
             values=row.get(field,[])
@@ -366,6 +373,21 @@ def reviewed_providers() -> dict[str, ReviewedProvider]:
             "routine_action_tools": ["create_or_update_file","push_files","create_branch","create_pull_request","issue_write"] if modern else [],
             "description": "Use authorized GitHub repositories and issues; routine requested changes can execute; other modifications require approval",
         })
+    # The issuer and client registration must be reviewed against actual
+    # protected-resource metadata. No guessed issuer or user-entered URL.
+    consensus=os.getenv("DRAGONZPYDER_CONSENSUS_OAUTH_JSON","")
+    if consensus:
+        if len(consensus.encode())>8192:
+            raise ConnectionDenied("Consensus configuration exceeds bound")
+        config=json.loads(consensus)
+        allowed={"issuer","registration","client_id","client_secret_env","token_endpoint_auth_method","client_id_metadata_url","requested_scopes"}
+        if not isinstance(config,dict) or set(config)-allowed or not config.get("issuer"):
+            raise ConnectionDenied("Consensus OAuth requires reviewed issuer and client configuration")
+        if os.getenv("DRAGONZPYDER_MCP_CONSENSUS_PUBLIC_SEARCH_ENABLED")=="1":
+            raise ConnectionDenied("Choose authenticated or public Consensus configuration, not both")
+        rows.append({**config,"provider_id":"consensus","mcp_url":"https://mcp.consensus.app/mcp",
+            "readonly_tools":["search"],"scheduled_tools":[],"sdk_mode":"sdk_auto",
+            "description":"Authorized scholarly literature search, subject to the connected account's usage allowance."})
     from .google_workspace_mcp import provider_rows
     rows.extend(provider_rows())
     if len(rows) > 100:
@@ -580,6 +602,8 @@ class OAuthConnectionManager:
         provider = reviewed_providers().get(provider_id)
         if not provider or not owner or len(session_secret) < 20 or len(label) > 80:
             raise ConnectionDenied("Invalid connection request")
+        if provider.provider_id=="consensus" and automatic_actions:
+            raise ConnectionDenied("Consensus is reviewed for foreground search only")
         from .google_workspace_mcp import provider_is_google
         scopes=provider.requested_scopes
         if requested_scopes is not None:
@@ -789,7 +813,7 @@ class OAuthConnectionManager:
 
 
     def _automatic_chat(self, owner, row, *, actions=False):
-        if row["status"] != "active" or not row["encrypted_tokens"]:
+        if row["status"] != "active" or not row["encrypted_tokens"] or (actions and row["provider_id"]=="consensus"):
             return False
         try:
             tokens=self.cipher.open(owner, row["public_alias"], row["encrypted_tokens"])
@@ -810,6 +834,8 @@ class OAuthConnectionManager:
                     owner, alias)
                 if not row or not row["encrypted_tokens"] or row["provider_id"] not in reviewed_providers():
                     raise ConnectionDenied("Active reviewed account required")
+                if row["provider_id"]=="consensus" and actions:
+                    raise ConnectionDenied("Consensus is reviewed for foreground search only")
                 tokens = self.cipher.open(owner, alias, row["encrypted_tokens"])
                 tokens["automatic_chat"] = enabled
                 if actions is not None or not enabled:
@@ -1076,6 +1102,8 @@ class OAuthConnectionManager:
                 provider = reviewed_providers().get(row["provider_id"])
                 if (not provider or provider.mcp_url != row["resource"] or provider.issuer != row["issuer"]):
                     raise ConnectionDenied("MCP connection no longer approved")
+                if provider.provider_id=="consensus" and (dynamic_action or action or primitive_kind or foreground_action):
+                    raise ConnectionDenied("Consensus is reviewed for foreground search only")
                 if catalog or dynamic_action:
                     from .mcp_network_boundary import enabled as namespace_enabled
                     if not namespace_enabled() or provider.provider_id=="operly":
