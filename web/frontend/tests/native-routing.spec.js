@@ -2834,7 +2834,7 @@ test("nested worksheet shares working state between chat and work area without a
  const proposal={version:7,type:"workspace_layout",title:"Worksheet layout",layout:{panels:[{id:"work",size:3},{id:"chat",size:2}]}};
  const fence=d=>["\x60\x60\x60dz-ui",JSON.stringify(d),"\x60\x60\x60"].join("\n");
  await page.context().addCookies([{name:"__Host-dz_csrf",value:"test",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
- let writes=0,chatWrites=0;
+ let writes=0,chatWrites=0,reads=0,holdRead=null,readStarted=null;
  let snapshot={revision:0,layout:null,previous_layout:null},widget={revision:0,values:null};
  await page.setViewportSize({width:1560,height:900});
  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
@@ -2853,7 +2853,11 @@ test("nested worksheet shares working state between chat and work area without a
    return r.fulfill({json:snapshot});
  });
  await page.route("**/dz/v2/personal/conversations/"+other+"/layout",r=>r.fulfill({json:{revision:0,layout:null,previous_layout:null}}));
- await page.route("**/dz/v2/personal/conversations/"+cid+"/widgets/"+rid+"/**",r=>{if(r.request().method()==="PATCH"){const body=r.request().postDataJSON();expect(body.expected_revision).toBe(widget.revision);widget={revision:widget.revision+1,values:body.values};}return r.fulfill({json:widget});});
+ await page.route("**/dz/v2/personal/conversations/"+cid+"/widgets/"+rid+"/**",async r=>{
+   if(r.request().method()==="PATCH"){const body=r.request().postDataJSON();expect(body.expected_revision).toBe(widget.revision);widget={revision:widget.revision+1,values:body.values};}
+   else {reads++;if(holdRead){const wait=holdRead;holdRead=null;readStarted?.();await wait;}}
+   return r.fulfill({json:widget});
+ });
  await page.route("**/dz/v2/personal/conversations/"+cid+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",widget_request_id:rid,content:fence(proposal)+"\n\n"+fence(nested)}]}}));
  await page.route("**/dz/v2/personal/conversations/"+other+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",content:"Unrelated chat."}]}}));
  await page.route("**/dz/v2/personal/workflows",r=>r.fulfill({json:{workflows:[]}}));
@@ -2884,6 +2888,24 @@ test("nested worksheet shares working state between chat and work area without a
  await page.reload();
  await expect(work.getByRole("spinbutton",{name:"January value"})).toHaveValue("30");
  await expect(page.getByRole("region",{name:"Workspace layout controls"})).toContainText("This chat layout");
+ // A fresh page has no in-memory entry. Hold the initial read, navigate away
+ // and return before it settles, then require a fresh read for the new origin.
+ let release;
+ holdRead=new Promise(resolve=>{release=resolve;});
+ const started=new Promise(resolve=>{readStarted=resolve;});
+ try{
+   await page.reload();
+   await started;
+   const before=reads;
+   await page.locator("#sidebar").getByRole("button",{name:"Unrelated conversation",exact:true}).click();
+   await expect(page.getByText("Unrelated chat.",{exact:true})).toBeVisible();
+   await page.locator("#sidebar").getByRole("button",{name:"Worksheet conversation",exact:true}).click();
+   await expect(work.getByRole("spinbutton",{name:"January value"})).toBeVisible();
+   release();
+   await expect.poll(()=>reads,{timeout:5000}).toBeGreaterThan(before);
+   await expect(work.getByRole("spinbutton",{name:"January value"})).toHaveValue("30");
+   expect(widget.revision).toBe(1);
+ }finally{release();}
  expect(writes).toBe(0);expect(chatWrites).toBe(1);
 });
 
