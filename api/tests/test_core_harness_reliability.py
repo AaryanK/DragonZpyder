@@ -218,3 +218,48 @@ def test_existing_deepagents_graph_builds_with_one_named_summary_middleware(monk
     finally:
         sync.close()
         asyncio.run(async_client.aclose())
+
+
+def test_oversized_recent_success_is_offloaded_without_changing_original():
+    from langchain_core.messages import HumanMessage, ToolMessage
+    from agent_platform.progress_guard import compact_active_receipts
+    raw = "z" * 270000
+    recent = ToolMessage(content=raw, name="computer_read_file", tool_call_id="latest")
+    cache = {}
+    projected = compact_active_receipts([HumanMessage(content="work"), recent], cache)
+    assert len(projected[-1].content) < 4000
+    assert cache["latest"] == raw and recent.content == raw
+
+
+def test_adaptive_repair_budget_carries_once_and_never_exceeds_cap(monkeypatch):
+    from types import SimpleNamespace
+    from agent_platform import execution_contract
+    from agent_platform.harness import bounded_inference_recovery
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_GATEWAY_INITIAL_OUTPUT_TOKENS", "4096")
+    monkeypatch.setattr(execution_contract, "inference_failure_code",
+                        lambda exc: "INFERENCE_OUTPUT_LIMIT_REACHED")
+
+    class Request:
+        def __init__(self, model_settings=None, messages=None):
+            self.model = SimpleNamespace(max_tokens=16384)
+            self.model_settings = model_settings or {}
+            self.messages = messages or []
+
+        def override(self, **kwargs):
+            return Request(kwargs.get("model_settings", self.model_settings),
+                           kwargs.get("messages", self.messages))
+
+    budgets = []
+    async def handler(req):
+        budgets.append(req.model_settings["max_tokens"])
+        if len(budgets) == 1:
+            raise ValueError("simulated truncated output")
+        return "ok"
+
+    async def scenario():
+        middleware = bounded_inference_recovery()
+        for _ in range(3):
+            assert await middleware.awrap_model_call(Request(), handler) == "ok"
+
+    asyncio.run(scenario())
+    assert budgets == [4096, 8192, 8192, 4096]
