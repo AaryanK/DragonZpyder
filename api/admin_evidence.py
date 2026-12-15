@@ -122,6 +122,8 @@ SELECT CASE WHEN e.event->>'sequence' ~ '^[0-9]{1,10}$'
             THEN (e.event->>'sequence')::bigint END AS sequence,
        md5(e.event->>'id') AS call_id, """ + TOOL_FAMILY + """ AS tool,
        e.event->>'status' AS status,
+       CASE WHEN e.event->>'outcome' IN ('returned','failed','uncertain','approval_required',
+            'authorization_required','provider_response') THEN e.event->>'outcome' END AS reported_outcome,
        CASE WHEN e.event->>'elapsed_ms' ~ '^[0-9]{1,10}$'
             THEN (e.event->>'elapsed_ms')::bigint END AS elapsed_ms,
        CASE WHEN e.event->>'server_observed_at' ~ '^[0-9T:+.Z-]{1,40}$'
@@ -521,6 +523,94 @@ FAILED_WORKFLOW_CALLBACK_RECEIPTS = WORKFLOW_FAILURE_RECEIPTS + CALLBACK_RECEIPT
 FAILED_WORKFLOW_CALLBACK_EVENTS = WORKFLOW_FAILURE_RECEIPTS + CALLBACK_EVENTS.removeprefix(RECEIPTS)
 FAILED_WORKFLOW_SELECTION_EVENTS = WORKFLOW_FAILURE_RECEIPTS + SELECTION_EVENTS.removeprefix(RECEIPTS)
 FAILED_WORKFLOW_BOUNDARY_EVENTS = WORKFLOW_FAILURE_RECEIPTS + BOUNDARY_EVENTS.removeprefix(RECEIPTS)
+# Additive producer contract: optional typed diagnostics on the existing
+# execution_telemetry receipt. Do not read arbitrary JSON or raw provider text.
+# Missing producer fields mean no recorded evidence, not an absence of failure.
+_DIAGNOSTIC_RECEIPTS = "WITH combined AS (" + " UNION ALL ".join(
+    "(" + prefix + " SELECT * FROM receipts)" for prefix in
+    (RECEIPTS, FAILURE_RECEIPTS, WORKFLOW_FAILURE_RECEIPTS)
+) + ") "
+
+def _diagnostic_query(field, columns, limit=257):
+    """Only fixed internal field names, SQL expressions and limits are used."""
+    return _DIAGNOSTIC_RECEIPTS + """
+SELECT r.source,r.goal_id,r.phase,r.recorded_at,
+""" + columns + """
+FROM combined r CROSS JOIN LATERAL jsonb_array_elements(
+    CASE WHEN jsonb_typeof(r.telemetry->'""" + field + """')='array'
+         THEN r.telemetry->'""" + field + """' ELSE '[]'::jsonb END
+) WITH ORDINALITY AS e(event,ordinal)
+WHERE jsonb_typeof(e.event)='object' AND e.ordinal<=257
+ORDER BY r.recorded_at,r.source,r.goal_id,r.phase,e.ordinal LIMIT """ + str(limit)
+
+# All strings below are reviewed enums or fixed-format opaque identifiers.
+# Unknown codes never leave the evidence API verbatim.
+_DIAGNOSTIC_CODES = (
+    "'timeout','deadline_exceeded','rate_limited','invalid_arguments','permission_denied',"
+    "'authorization_required','approval_required','provider_rejected','provider_unavailable',"
+    "'connection_required','not_found','transport_error','effect_unconfirmed','context_limit',"
+    "'output_limit','cancelled','retry_exhausted','resource_exhausted','policy_denied',"
+    "'computer_operation_unconfirmed','missing_receipt','internal_error','other'"
+)
+def _enum(key, allowed, alias):
+    return ("CASE WHEN e.event->>'"+key+"' IN ("+allowed+") THEN e.event->>'"+key+
+            "' WHEN e.event->>'"+key+"' IS NOT NULL THEN 'other' END AS "+alias)
+
+def _number(key, alias=None):
+    return ("CASE WHEN jsonb_typeof(e.event->'"+key+"')='number' AND e.event->>'"+key+
+            "' ~ '^[0-9]{1,12}$' THEN (e.event->>'"+key+"')::bigint END AS "+(alias or key))
+
+def _identifier(key, pattern, alias=None):
+    return ("CASE WHEN e.event->>'"+key+"' ~ '"+pattern+"' THEN e.event->>'"+key+
+            "' END AS "+(alias or key))
+
+_SEQUENCE = _number("sequence")
+_EFFECT = _enum("effect_certainty","'not_dispatched','confirmed','unconfirmed','not_applicable','unknown'","effect_certainty")
+_REASON = _enum("reason_code",_DIAGNOSTIC_CODES,"reason_code")
+TOOL_FAILURE_DETAILS = _diagnostic_query("tool_failure_details", ",\n".join((
+    _SEQUENCE, _number("call_sequence"),
+    _enum("stage","'admission','dispatch','provider','execution','verification','persistence','cleanup'","stage"),
+    _REASON, _EFFECT,
+    "CASE WHEN e.event->>'http_status' ~ '^[1-5][0-9]{2}$' THEN (e.event->>'http_status')::integer END AS http_status",
+    _enum("tool_family","'native','mcp','computer','surface','workflow','inference','other'","tool_family"),
+)))
+CONTEXT_ATTRIBUTION = _diagnostic_query("context_attribution", ",\n".join((
+    _SEQUENCE, _number("model_call_sequence"),
+    _enum("component","'system','developer','current_request','history','summary','memory','tool_definitions','tool_results','attachments','multimodal','overhead','other'","component"),
+    _number("bytes"), _number("tokens"), _number("context_limit"), _number("reserved_output_tokens"),
+    _enum("measurement","'exact','estimated','unavailable'","measurement"),
+)))
+RETRY_HISTORY = _diagnostic_query("retry_history", ",\n".join((
+    _SEQUENCE, _identifier("operation_id","^[0-9a-f]{32}$"), _number("attempt"),
+    _number("parent_attempt"), _number("backoff_ms"), _number("offset_ms"),
+    _enum("kind","'retry','fallback','continuation','reconciliation'","kind"),
+    _enum("outcome","'attempted','returned','failed','cancelled','denied','unconfirmed','exhausted'","outcome"),
+    _REASON, _EFFECT,
+)))
+DEPLOYED_REVISIONS = _diagnostic_query("deployed_revisions", ",\n".join((
+    _SEQUENCE, _enum("service","'api','web','worker','runner','android','other'","service"),
+    _identifier("commit_sha","^[0-9a-f]{40}$"),
+    _identifier("image_digest","^sha256:[0-9a-f]{64}$"),
+    _identifier("deployment_id","^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"),
+    _enum("environment","'production','staging','development'","environment"),
+)))
+TERMINATION_DETAILS = _diagnostic_query("termination_details", ",\n".join((
+    _SEQUENCE, _REASON,
+    _enum("source","'harness','provider','policy','user','worker','scheduler','recovery'","stop_source"),
+    _enum("phase","'admission','inference','tool_execution','verification','persistence','cleanup'","stop_phase"),
+    _enum("limit","'model_calls','tool_calls','recursion','deadline_ms','context_tokens','output_tokens'","limit_kind"),
+    _number("consumed"), _number("configured"), _number("outstanding_calls"), _EFFECT,
+)))
+# Expose receipt coverage explicitly even when producers are not yet emitting.
+DIAGNOSTIC_COVERAGE = _DIAGNOSTIC_RECEIPTS + """
+SELECT count(*) AS retained_receipts,
+""" + ",\n".join(
+    "count(*) FILTER (WHERE jsonb_typeof(telemetry->'"+field+"')='array') AS with_"+field+
+    ",count(*) FILTER (WHERE CASE WHEN jsonb_typeof(telemetry->'"+field+"')='array' "
+    "THEN jsonb_array_length(telemetry->'"+field+"')>256 ELSE false END) AS capped_"+field
+    for field in ("tool_failure_details","context_attribution","retry_history","deployed_revisions","termination_details")
+) + " FROM combined"
+
 WORKFLOW_FAILURE_COVERAGE = """
 SELECT state,count(*) AS terminal_workflows,
        count(*) FILTER (WHERE jsonb_typeof(failure_evidence)='object') AS with_diagnostics,
@@ -1230,6 +1320,13 @@ async def evidence(ledger, view, request_id=None, *, filters=None, request=None)
                 _read(_conversation_db, CLIENT_TIMINGS,request_id,limit=20),
                 _read(_conversation_db, JOURNAL_EVENTS,request_id,limit=1024))
             result["sources"].update(zip(names, reports))
+            diagnostic_names = ("tool_failure_details","context_attribution","retry_history",
+                                "deployed_revisions","termination_details","diagnostic_coverage")
+            diagnostic_reports = await asyncio.gather(*(
+                _read(_conversation_db,sql,request_id,limit=limit) for sql,limit in (
+                    (TOOL_FAILURE_DETAILS,256),(CONTEXT_ATTRIBUTION,256),(RETRY_HISTORY,256),
+                    (DEPLOYED_REVISIONS,256),(TERMINATION_DETAILS,256),(DIAGNOSTIC_COVERAGE,1))))
+            result["sources"].update(zip(diagnostic_names,diagnostic_reports))
             try:
                 key = await _origin_key(_conversation_db, request_id)
                 async with asyncio.timeout(5):
@@ -1245,7 +1342,7 @@ async def evidence(ledger, view, request_id=None, *, filters=None, request=None)
                               "Root stream tool events overlap callback observations; do not sum them. "
                               "Selection counts describe the harness boundary, not verified provider acceptance. "
                               "Callback ancestry links only within each collector, not a complete distributed trace. "
-                              "Termination codes are allowlisted observations, not inferred root causes; callback token totals are not per-source attribution or billing. "
+                              "Termination codes are allowlisted observations, not inferred root causes; callback token totals are not per-source attribution or billing. Detailed diagnostics depend on producer receipt coverage; missing fields are unknown. "
                               "Journal records are best-effort writer commits, not dispatch or external-effect receipts; "
                               "the most recent batch can be lost on a crash.")
         else:
