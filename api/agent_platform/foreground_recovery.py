@@ -108,6 +108,13 @@ async def reconcile_operations(db,*,owner,parent,root,cid,current,authorize,mana
                 proof=await registry.prove(attempt,authorize)
                 if proof is not None and proof.disposition=="verified_applied":
                     item.update(disposition=proof.disposition,source=proof.source)
+                    metadata=proof.result.get("artifact",proof.result) if isinstance(proof.result,dict) else {}
+                    if isinstance(metadata,dict) and isinstance(metadata.get("id"),str) and isinstance(metadata.get("sha256"),str):
+                        item.update(artifact_id=metadata["id"],sha256=metadata["sha256"])
+            if receipt is None or outcome!="returned":
+                # Even independently recovered output bytes do not settle a
+                # pending graph tool node. Never allow its re-execution.
+                safe=False
         else:
             # Exact external approval receipts may be inspected, never used
             # as authority to repeat or change an action. Provider return is
@@ -144,10 +151,13 @@ async def resume_one(request, *, db_factory=None):
         # Only interrupted requests, not arbitrary failure/approval responses.
         # A settled blocked proof is never retried by this unattended path.
         row=await db.fetchrow("""SELECT r.owner_id,r.request_id,r.conversation_id,r.objective_admission
+            ,r.response->>'termination_reason' AS termination_reason,
+            r.response->>'recovery_blocked' AS recovery_blocked
             FROM dz_first_party_chat_requests r
             WHERE r.status='completed' AND NOT r.cancel_requested
-            AND r.response->>'termination_reason'='interrupted_execution_recovered'
-            AND r.response->>'recovery_blocked'='false'
+            AND r.response->>'status'='incomplete'
+            AND r.response->>'termination_reason' IN ('interrupted_execution_recovered','execution_deadline',
+                'external_outcome_unconfirmed','external_approval_required','external_connection_required')
             AND r.objective_admission->>'recovery_session_hash' ~ '^[0-9a-f]{64}$'
             AND (r.recovery_operations IS NULL OR r.recovery_operations->>'state'='safe')
             AND (r.recovery_claimed_at IS NULL OR r.recovery_claimed_at<now()-interval '15 minutes')
@@ -187,6 +197,8 @@ async def resume_one(request, *, db_factory=None):
             else:
                 proof=await reconcile_operations(db,owner=owner,parent=parent,root=root,cid=cid,current=current,
                     authorize=verify,manager=getattr(request.app.state,"mcp_connections",None))
+            if row["termination_reason"] not in ("interrupted_execution_recovered","execution_deadline") or row["recovery_blocked"]=="true":
+                proof={**proof,"state":"blocked","reason":"original_control_unsettled"}
             # Exact durable root/child reservation, with a lease for crashes
             # BEFORE child admission. Once admitted the child is never replayed.
             async with db.transaction():
@@ -208,6 +220,8 @@ async def resume_one(request, *, db_factory=None):
                         WHERE c.owner_id=$1 AND c.request_id=$4)
                     RETURNING request_id""",owner,root,cid,successor)
                 if claimed!=root:
+                    await db.execute("""UPDATE dz_first_party_chat_requests SET recovery_operations=$3::jsonb
+                        WHERE owner_id=$1 AND request_id=$2""",owner,parent,json.dumps({**proof,"state":"already_claimed"}))
                     return {"state":"already_claimed"}
         finally:
             await db.execute("SELECT pg_advisory_unlock(hashtextextended($1,0))",lock)

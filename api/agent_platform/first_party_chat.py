@@ -1124,7 +1124,10 @@ async def messages(conversation_id: UUID, request: Request):
                         response->>'history_turn_id' AS history_turn_id,
                         response->>'status' AS response_status,
                         response->>'recovery_requires_reconciliation' AS recovery_requires_reconciliation,
+                        response->>'continuation_available' AS continuation_available,
+                        response->>'recovery_successor_request_id' AS recovery_successor_request_id,
                         response->'mcp_connection_request' AS mcp_connection_request,
+                        response->'mcp_approval_request' AS mcp_approval_request,
                         response->'workflow_draft' AS workflow_draft,
                         CASE WHEN row_number() OVER (ORDER BY (response ? 'workspace_cards') DESC,updated_at DESC,request_id)<=10 THEN response->'workspace_cards' END AS workspace_cards,
                         CASE WHEN row_number() OVER (ORDER BY (response ? 'mcp_app_results') DESC,updated_at DESC,request_id)<=10
@@ -1168,7 +1171,9 @@ def _restore_ledger_answers(rows, evidence_rows):
             row["_history_turn_id"]=tid
         if recovered:
             row["recovered_response"]=True
-        if receipt.get("response_status")=="incomplete" and not receipt.get("mcp_connection_request") and not receipt.get("mcp_approval_request"):
+        if (receipt.get("response_status")=="incomplete" and not receipt.get("mcp_connection_request")
+                and not receipt.get("mcp_approval_request") and receipt.get("continuation_available") not in ("false",False)
+                and not receipt.get("recovery_successor_request_id")):
             row["continuation_available"]=True
             row["recovery_requires_reconciliation"]=receipt.get("recovery_requires_reconciliation")=="true"
         # This control was projected by the trusted server and persisted
@@ -2044,7 +2049,8 @@ async def cancel_request(request_id: UUID, request: Request):
     async with _conversation_db() as db:
         row = await db.fetchrow(
             """UPDATE dz_first_party_chat_requests SET cancel_requested=true, updated_at=now()
-               WHERE owner_id=$1 AND request_id=$2 AND (status='accepted' OR (status='completed' AND response->>'termination_reason'='interrupted_execution_recovered'))
+               WHERE owner_id=$1 AND request_id=$2 AND (status='accepted' OR (status='completed' AND response->>'status'='incomplete'
+                    AND response->>'termination_reason' IN ('interrupted_execution_recovered','execution_deadline')))
                RETURNING request_id, fingerprint, conversation_id, status, response, cancel_requested""",
             user, request_id)
         if row is None:
@@ -2412,6 +2418,10 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
                 previous_objective=json.loads(prior["response"]) if isinstance(prior["response"],str) else prior["response"]
         admission=(admitted_objective(request_id,payload.message,parent=parent_request,previous=previous_objective)
                    if authority is None and payload.interaction_modality=="text" else None)
+        if recovery_authority is not None:
+            if admission is None:
+                raise HTTPException(409,"Original objective unavailable for recovery")
+            resume_root=UUID(admission["root_request_id"])
         if admission is not None:
             admission["payload"]=payload.model_dump(mode="json",exclude={"resume_request_id","resume_incomplete_request_id"})
             from .foreground_recovery import enabled as foreground_recovery_enabled
@@ -2440,6 +2450,10 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
                 return saved["response"]
             raise HTTPException(409, detail={"message": "Request already accepted; check request status before sending again",
                                             "code": "REQUEST_ALREADY_ACCEPTED", **saved})
+        if recovery_authority is not None:
+            await db.execute("""UPDATE dz_first_party_chat_requests SET response=response || $4::jsonb
+                WHERE owner_id=$1 AND conversation_id=$2 AND request_id=$3 AND status='completed'""",
+                user,conversation_id,parent_request,json.dumps({"recovery_successor_request_id":str(request_id),"continuation_available":False}))
     progress = getattr(emit, "progress", None)
     if isinstance(progress, ExecutionProgress):
         progress.begin()
@@ -3567,11 +3581,11 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         # This path does real foreground inference and native authoring, but
         # cannot establish arbitrary external or semantic obligations. Never
         # promote a recovered answer into a claim of fully verified objective.
-        from .runtime import reconcile_failure_response
         if report["status"]=="completed":
-            reconcile_failure_response(report,"recovery_scope_limited",
-                "Automatic recovery completed its permitted local work. No external action was dispatched. "
-                "Review the recovered result and any outstanding requirements.")
+            report["status"]="incomplete"
+            report["termination_reason"]="recovery_scope_limited"
+            report["answer"]=("Automatic recovery finished its permitted local work. No external action was dispatched. "
+                "The result below is not independent proof of every original obligation.\n\n"+report["answer"])
     research["answer_source_hashes"] = run_telemetry.answer_source_evidence(report["answer"][:MAX_AGENT_RESPONSE_TEXT])
     usage_evidence = None
     try:
