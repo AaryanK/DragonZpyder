@@ -1529,6 +1529,7 @@ async def prepare_execution_progress():
         "ALTER TABLE IF EXISTS dz_first_party_chat_requests ADD COLUMN IF NOT EXISTS recovery_checked_at timestamptz",
         "ALTER TABLE IF EXISTS dz_first_party_chat_requests ADD COLUMN IF NOT EXISTS objective_admission jsonb",
         "ALTER TABLE IF EXISTS dz_first_party_chat_requests ADD COLUMN IF NOT EXISTS recovery_child_id uuid, ADD COLUMN IF NOT EXISTS recovery_claimed_at timestamptz, ADD COLUMN IF NOT EXISTS recovery_operations jsonb, ADD COLUMN IF NOT EXISTS recovery_attempts integer NOT NULL DEFAULT 0, ADD COLUMN IF NOT EXISTS foreground_dispatch_started boolean",
+        "ALTER TABLE IF EXISTS dz_first_party_chat_requests ADD COLUMN IF NOT EXISTS workflow_recovery_claim jsonb, ADD COLUMN IF NOT EXISTS workflow_recovery_draft jsonb",
         "ALTER TABLE IF EXISTS dz_computer_allocations ADD COLUMN IF NOT EXISTS foreground_request_id uuid, ADD COLUMN IF NOT EXISTS foreground_operation_sha256 text, ADD COLUMN IF NOT EXISTS foreground_return_sha256 text",
         "ALTER TABLE IF EXISTS dz_openrouter_voice_speech ADD COLUMN IF NOT EXISTS playback_ended_at timestamptz",
         "ALTER TABLE IF EXISTS dz_native_workflows ADD COLUMN IF NOT EXISTS scheduled_wake_at timestamptz",
@@ -3007,7 +3008,10 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             **conversation_artifact_scope,
             **({"authorize":recovery_authority or authority} if recovery_authority or authority else {}))
     automatic = _server_automatic_tools(payload, authority) and recovery_authority is None
-    workflow_eligible=automatic and payload.interaction_modality=="text"
+    workflow_eligible=(automatic or bool(recovery_scope and recovery_scope.get("durable"))) and payload.interaction_modality=="text"
+    workflow_origin=UUID(recovery_scope["root"]) if recovery_scope and recovery_scope.get("durable") else payload.request_id
+    prior_workflow=recovery_scope.get("workflow_state") if recovery_scope else None
+    prior_workflow_settled=bool(prior_workflow and prior_workflow["state"]=="settled")
     workflow_choice={"kind":None,"draft":None,"confirmed_id":None}
     confirmation_id=_workflow_command(payload.message,"confirm") if workflow_eligible else None
     from .hatchet_library_events import confirmation_id as parse_event_confirmation
@@ -3233,7 +3237,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             session_hash=None
             if workflow_eligible and native.enabled():
                 try:
-                    session_hash=native.session_reference(request)
+                    session_hash=recovery_scope["session_hash"] if recovery_scope else native.session_reference(request)
                 except (PermissionError,ValueError,AttributeError):
                     # Do not bind unattended capabilities without a verified
                     # session reference. Ordinary foreground chat can continue.
@@ -3252,23 +3256,60 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                         raise ToolException("This turn is an exact approval, not a new proposal")
                     workflow_choice["kind"]=kind
 
+                async def authorize_workflow_activation(kind,target,mode):
+                    if recovery_authority is not None:
+                        await recovery_authority()
+                    else:
+                        if await _owner(request,changing=True)!=user:
+                            raise PermissionError("Workflow authority revoked")
+                    await native.verify_authority(user,session_hash)
+                    if kind=="event" and mode=="confirm":
+                        async with _conversation_db() as check_db:
+                            row=await check_db.fetchrow("""SELECT plan FROM dz_event_subscriptions
+                                WHERE owner_id=$1 AND id=$2""",user,target)
+                            if not row or native.as_json(row["plan"]).get("conversation_id")!=str(conversation_id):
+                                raise PermissionError("Event approval belongs to another conversation")
+                    if os.getenv("DRAGONZPYDER_FOREGROUND_RECOVERY_ENABLED")=="1":
+                        from .foreground_recovery import claim_workflow_activation
+                        async with _conversation_db() as claim_db:
+                            await claim_workflow_activation(claim_db,owner=user,cid=conversation_id,
+                                root=workflow_origin,kind=kind,target=target,mode=mode)
+
                 async def prepare_workflow_draft(kind,plan,cron=None):
                     if kind=="finite" and recurring_consent:
                         raise ToolException("Recurring intent cannot be substituted with a finite workflow")
                     record=_make_workflow_draft(kind,plan,cron)
                     if workflow_choice["draft"] is not None:
                         raise ToolException("A workflow proposal already exists; review it")
+                    await authorize_workflow_activation(kind,plan.request_id,"draft")
+                    if os.getenv("DRAGONZPYDER_FOREGROUND_RECOVERY_ENABLED")=="1":
+                        async with _conversation_db() as draft_db:
+                            saved=await draft_db.fetchval("""UPDATE dz_first_party_chat_requests SET workflow_recovery_draft=$4::jsonb
+                                WHERE owner_id=$1 AND request_id=$2 AND conversation_id=$3 AND NOT cancel_requested
+                                AND (workflow_recovery_draft IS NULL OR workflow_recovery_draft=$4::jsonb)
+                                RETURNING request_id""",user,workflow_origin,conversation_id,json.dumps(record))
+                            if saved!=workflow_origin:
+                                raise ToolException("Original exact workflow proposal already exists")
                     workflow_choice["draft"]=record
-                    return {"status":"waiting_for_approval","draft_id":str(payload.request_id),
+                    return {"status":"waiting_for_approval","draft_id":str(plan.request_id),
                             "kind":kind,"digest":record["digest"],
                             "message":"Nothing scheduled. Review the exact plan and confirm in the next user turn."}
 
-                if event_confirmation_id is not None or event_requested:
+                if prior_workflow_settled:
+                    workflow_choice["kind"]=prior_workflow["kind"]
+                    workflow_choice["draft"]=prior_workflow.get("draft")
+                    if prior_workflow["mode"]=="confirm":
+                        workflow_choice["confirmed_id"]=UUID(prior_workflow["target"])
+                    workflow_tools=[]
+                elif event_confirmation_id is not None or event_requested:
                     # Do not expose time-based scheduling for a recognized event request.
                     workflow_tools=[]
                 elif confirmation_id is None:
                     workflow_tools=native.native_workflow_tools(owner=user,session_hash=session_hash,
-                        conversation_id=conversation_id,request_id=payload.request_id,
+                        conversation_id=conversation_id,request_id=workflow_origin,
+                        origin_run_id=payload.request_id,
+                        authorize_activation=authorize_workflow_activation,
+                        recovery_started_at=recovery_scope.get("admitted_at") if recovery_scope else None,
                         attachment_ids=payload.attachment_ids,mcp_connection_ids=payload.mcp_connection_ids,
                         allow_computer=payload.allow_computer,http=request.app.state.http,
                         dispatch_allowed=direct_consent and not recurring_consent,
@@ -3282,7 +3323,8 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                     from .hatchet_cron import ready as cron_ready, tools as cron_tools
                     if cron_ready() and not payload.attachment_ids:
                         workflow_tools.extend(cron_tools(owner=user,session_hash=session_hash,
-                            conversation_id=conversation_id,request_id=payload.request_id,
+                            conversation_id=conversation_id,request_id=workflow_origin,
+                            authorize_activation=authorize_workflow_activation,
                             grant=explicit_cron_grant(payload.message) if recurring_consent else None,
                             prepare_draft=prepare_workflow_draft,claim=claim_workflow,
                             mcp_connection_ids=payload.mcp_connection_ids,
@@ -3302,13 +3344,14 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                         try:
                             await native.verify_authority(user,session_hash)
                             async with _conversation_db() as draft_db:
-                                row=await draft_db.fetchrow("""SELECT response,conversation_id FROM dz_first_party_chat_requests
+                                row=await draft_db.fetchrow("""SELECT response,conversation_id,workflow_recovery_draft FROM dz_first_party_chat_requests
                                     WHERE owner_id=$1 AND request_id=$2 AND status='completed'""",user,confirmation_id)
                             if row is None or row["conversation_id"]!=conversation_id:
                                 raise ValueError("Proposal not found in this conversation")
                             response=native.as_json(row["response"])
-                            record=response.get("workflow_draft")
+                            record=response.get("workflow_draft") or native.as_json(row["workflow_recovery_draft"])
                             plan=_validate_workflow_draft(record,confirmation_id,conversation_id)
+                            await authorize_workflow_activation(record["kind"],confirmation_id,"confirm")
                             workflow_choice["kind"]=record["kind"]
                             if record["kind"]=="cron":
                                 from .hatchet_cron import create
@@ -3316,15 +3359,17 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                                 return await create(owner=user,session_hash=session_hash,plan=plan,
                                     expression=params["expression_utc"],max_runs=params["max_runs"],days=params["days"])
                             return await native.schedule(owner=user,session_hash=session_hash,plan=plan,
-                                http=request.app.state.http)
+                                http=request.app.state.http,
+                                recovery_started_at=recovery_scope.get("admitted_at") if recovery_scope else None)
                         except Exception:
                             raise ToolException("Workflow confirmation rejected or outcome unconfirmed; inspect before retrying") from None
                     confirm_workflow.handle_tool_error=True
                     workflow_tools=[confirm_workflow]
                 from .hatchet_library_events import ready as event_ready, tools as event_tools
-                if confirmation_id is None and event_ready() and not payload.attachment_ids:
+                if not prior_workflow_settled and confirmation_id is None and event_ready() and not payload.attachment_ids:
                     bound_events=event_tools(owner=user,session_hash=session_hash,
-                        conversation_id=conversation_id,request_id=payload.request_id,message=payload.message,
+                        conversation_id=conversation_id,request_id=workflow_origin,message=payload.message,
+                        authorize_activation=authorize_workflow_activation,
                         claim=claim_workflow,mcp_connection_ids=payload.mcp_connection_ids,
                         client_surface=(request.headers.get("x-dz-client-surface")
                             if SURFACES.recognizes("dragonzpyder",request.headers.get("x-dz-client-surface")) else None),
@@ -3469,7 +3514,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     event_subscription=None
     workflow_draft=workflow_choice["draft"]
     workflow_tool_names=report.get("successful_tools",[])+report.get("failed_tool_names",[])
-    outcome_request_id=workflow_choice["confirmed_id"] or payload.request_id
+    outcome_request_id=workflow_choice["confirmed_id"] or workflow_origin
     if (workflow_choice["kind"]=="event" or (workflow_choice["kind"] is None and (
             "prepare_event_workflow" in workflow_tool_names or "confirm_event_workflow" in workflow_tool_names or
             (event_confirmation_id is not None and _native_library_events_ready()
@@ -3477,7 +3522,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         from .native_workflows import objective_id
         from .hatchet_library_events import status as event_status
         try:
-            event_subscription=await event_status(user,event_confirmation_id or objective_id(user,payload.request_id))
+            event_subscription=await event_status(user,event_confirmation_id or objective_id(user,workflow_origin))
         except Exception:
             event_subscription={"state":"unconfirmed"}
         workflow=None
@@ -3487,8 +3532,8 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             report["status"]="incomplete"
             report["termination_reason"]="event_confirmation_required"
             report["answer"]="Event workflow draft (not active): "+sid+"\n\n"+json.dumps(summary,ensure_ascii=False,indent=2)+"\n\nTo activate this exact one-shot draft, send: confirm event workflow "+sid
-        elif event_confirmation_id and event_subscription["state"] in ("active","claimed","scheduled"):
-            report["answer"]="Event subscription confirmed. ID: "+str(event_confirmation_id)+". State: "+event_subscription["state"]+". Expires: "+event_subscription["expires_at"]+" or when the original session expires. Execution is not yet confirmed."
+        elif (event_confirmation_id or prior_workflow_settled) and event_subscription["state"] in ("active","claimed","scheduled"):
+            report["answer"]="Event subscription confirmed. ID: "+event_subscription["subscription_id"]+". State: "+event_subscription["state"]+". Expires: "+event_subscription["expires_at"]+" or when the original session expires. Execution is not yet confirmed."
         else:
             report["status"]="incomplete"
             report["termination_reason"]="event_subscription_unconfirmed"
@@ -3686,10 +3731,10 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         # become perpetually incomplete merely because it was recovered.
         if report["status"]=="completed":
             from .execution_contract import explicit_scheduling_intent,explicit_library_event_intent
-            if explicit_scheduling_intent(objective_message) or explicit_library_event_intent(objective_message):
+            if (explicit_scheduling_intent(objective_message) or explicit_library_event_intent(objective_message)) and not (workflow and workflow.get("state") in ("active","inflight","completed") or cron and cron.get("state") in ("active","exhausted") or event_subscription and event_subscription.get("state") in ("active","claimed","scheduled")):
                 report["status"]="incomplete"
                 report["termination_reason"]="recovery_schedule_review_required"
-                report["answer"]="Recovery did not activate a new schedule; review the original durable workflow status.\n\n"+report["answer"]
+                report["answer"]="No schedule activation was verified during recovery; review the original durable workflow status.\n\n"+report["answer"]
             elif any(check["status"]=="unconfirmed" for check in report["objective_checks"]):
                 report["status"]="incomplete"
                 report["termination_reason"]="recovery_requirements_unconfirmed"

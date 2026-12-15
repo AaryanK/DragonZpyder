@@ -576,7 +576,7 @@ async def create_budget(goal_id,ceiling,http):
         raise RuntimeError("Parent budget evidence missing")
 
 
-async def schedule(*,owner,session_hash,plan,http,origin_budget=None,trigger_fired=False):
+async def schedule(*,owner,session_hash,plan,http,origin_budget=None,trigger_fired=False,recovery_started_at=None):
     """Admit a durable goal, then dispatch its first wake.
 
     Only trusted cron/event dispatchers pass trigger_fired after claiming a
@@ -590,6 +590,12 @@ async def schedule(*,owner,session_hash,plan,http,origin_budget=None,trigger_fir
     require_acceptance(plan)
     now=datetime.now(timezone.utc)
     requested_start=absolute_start(plan,now)
+    if recovery_started_at is not None and requested_start is None and not trigger_fired:
+        # Preserve the original relative time instead of silently shifting the
+        # schedule by the time spent recovering an interrupted foreground turn.
+        if recovery_started_at.tzinfo is None:
+            raise ValueError("Recovery scheduling origin must be timezone aware")
+        requested_start=recovery_started_at+timedelta(minutes=plan.start_after_minutes)
     immediate=trigger_fired and requested_start is None and plan.start_after_minutes==1
     await verify_authority(owner,session_hash)
     from . import artifacts
@@ -881,7 +887,8 @@ async def resume(goal_id:UUID,request:Request):
 def native_workflow_tools(*,owner,session_hash,conversation_id,request_id,
                           attachment_ids,mcp_connection_ids,allow_computer,http,origin_budget=None,
                           dispatch_allowed=True,prepare_draft=None,claim=None,
-                          cancel_allowed=None,draft_computer=False,client_surface=None,appearance_ready=False,media_allowed=False):
+                          cancel_allowed=None,draft_computer=False,client_surface=None,appearance_ready=False,media_allowed=False,
+                          origin_run_id=None,authorize_activation=None,recovery_started_at=None):
     """Bind candidate tools; discovery is not permission to dispatch.
 
     First-party model-led turns supply a trusted consent decision and an inert
@@ -953,6 +960,9 @@ def native_workflow_tools(*,owner,session_hash,conversation_id,request_id,
                 direct = (dispatch_allowed and (not use_computer or allow_computer)
                           and not workflow_action_keys(phases)
                           and not any(p.tool_chain and any(t.tool in {"appearance_update","workspace_values_update"} for t in p.tool_chain.steps) for p in phases))
+                if direct and recovery_started_at is not None and start_at is None:
+                    if recovery_started_at+timedelta(minutes=start_after_minutes)<=datetime.now(timezone.utc)+timedelta(seconds=10):
+                        direct=False
                 if not direct:
                     if prepare_draft is None:
                         raise WorkflowAdmissionRejected(403,"workflow_confirmation_required","Explicit workflow authority required")
@@ -987,11 +997,11 @@ def native_workflow_tools(*,owner,session_hash,conversation_id,request_id,
                     # never all account files or model-supplied IDs.
                     generated=await db.fetch("""SELECT id FROM dz_agent_artifacts
                         WHERE owner_id=$1 AND run_id=$2 AND direction='generated' AND storage_state='ready'
-                        ORDER BY created_at,id LIMIT 6""",owner,request_id)
+                        ORDER BY created_at,id LIMIT 6""",owner,origin_run_id or request_id)
                     selected=list(dict.fromkeys([*attachment_ids,*[item["id"] for item in generated]]))
                     if len(selected)>5:
                         raise ValueError("Origin artifact handoff exceeds bound")
-                    snapshot=await save_workspace(db,owner,request_id,runtime.state.get("files",{}))
+                    snapshot=await save_workspace(db,owner,origin_run_id or request_id,runtime.state.get("files",{}))
                 stage="plan_validation"
                 plan=WorkflowPlan(objective=objective,phases=[WorkflowPhase.model_validate(p.model_dump()) for p in phases],start_after_minutes=start_after_minutes,start_at=start_at,
                     conversation_id=conversation_id,request_id=request_id,attachment_ids=selected,
@@ -1001,7 +1011,9 @@ def native_workflow_tools(*,owner,session_hash,conversation_id,request_id,
                 require_acceptance(plan)
                 validate_plan(plan)
                 stage="schedule"
-                result=await schedule(owner=owner,session_hash=session_hash,plan=plan,http=http,origin_budget=origin_budget)
+                if authorize_activation is not None:
+                    await authorize_activation("finite",request_id,"create")
+                result=await schedule(owner=owner,session_hash=session_hash,plan=plan,http=http,origin_budget=origin_budget,recovery_started_at=recovery_started_at)
                 dispatch_closed=True
                 return result
             except WorkflowAdmissionRejected as exc:
