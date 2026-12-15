@@ -67,6 +67,108 @@ def repair_spec(kind,spec,issues):
     return {**spec,"layout_repair":"compact"}
 
 
+MAX_DOCUMENT_PAGES=100
+
+
+def review_identity(source,renderer,model,prompt):
+    """Scope page coverage to immutable bytes, renderer and review criteria."""
+    import hashlib
+    if any(not isinstance(x,str) or not re.fullmatch(r"[0-9a-f]{64}",x) for x in (source,renderer)):
+        raise ValueError("Invalid document review identity")
+    return hashlib.sha256(json.dumps(["document-visual-v2",source,renderer,model,prompt],
+        ensure_ascii=True,separators=(",",":")).encode()).hexdigest()
+
+
+def coverage_summary(total,records):
+    if type(total) is not int or not 1<=total<=MAX_DOCUMENT_PAGES:
+        raise ValueError("Document review page bound")
+    pages={}
+    for row in records:
+        page=row.get("page")
+        if (type(page) is not int or not 1<=page<=total or page in pages or
+                row.get("total_pages")!=total or row.get("status") not in ("pass","needs_repair")):
+            raise ValueError("Conflicting document page evidence")
+        parsed=parse_observation(json.dumps({"status":row["status"],"issues":row.get("issues")}))
+        if parsed["status"]=="incomplete" or (row.get("near_uniform") and parsed["status"]=="pass"):
+            raise ValueError("Invalid durable page evidence")
+        pages[page]=row
+    missing=[page for page in range(1,total+1) if page not in pages]
+    defects=[{"page":p,"issues":row["issues"]} for p,row in sorted(pages.items()) if row["status"]=="needs_repair"]
+    complete=not missing
+    return {"status":"incomplete" if missing else "needs_repair" if defects else "visual_pass",
+            "total_pages":total,"reviewed_pages":len(pages),"coverage_complete":complete,
+            "visual_verified":complete and not defects,"semantic_verified":False,
+            "missing_pages":missing,"defective_pages":defects}
+
+
+async def durable_review_window(source,renderer,total,prior,render,review,save,*,page_limit=MAX_REVIEW_PAGES):
+    """Review only missing pages; existing grants still bound each invocation.
+
+    save persists a receipt only after checking the actual media ledger. Failed
+    or uncertain pages remain missing; they never count towards full coverage.
+    """
+    if type(page_limit) is not int or not 1<=page_limit<=MAX_REVIEW_PAGES:
+        raise ValueError("Invalid document review bound")
+    records=list(prior)
+    summary=coverage_summary(total,records)
+    reviewed=[]
+    reason=None
+    for page in summary["missing_pages"][:page_limit]:
+        try:
+            preview=await render(page)
+            if (preview.get("page")!=page or preview.get("total_pages")!=total or
+                    preview.get("source_sha256")!=source or preview.get("renderer_profile")!=renderer or
+                    not isinstance(preview.get("image_sha256"),str) or
+                    not re.fullmatch(r"[0-9a-f]{64}",preview["image_sha256"])):
+                raise ValueError("Document review identity mismatch")
+            observation,receipt=await review(preview)
+            parsed=parse_observation(observation)
+            uniform="near_uniform_page" in preview.get("raster_diagnostics",{}).get("findings",[])
+            if parsed["status"]=="incomplete" or (uniform and parsed["status"]=="pass"):
+                reason="page_observation_incomplete"
+                break
+            row={"page":page,"total_pages":total,"image_sha256":preview["image_sha256"],
+                 **parsed,"near_uniform":uniform}
+            await save(row,receipt)
+            records.append(row)
+            reviewed.append(page)
+        except Exception:
+            reason="render_review_or_receipt_unconfirmed"
+            break
+    result=coverage_summary(total,records)
+    return {**result,"newly_reviewed_pages":reviewed,
+            "reason":reason or ("page_review_bound" if result["missing_pages"] else None)}
+
+
+async def load_durable_pages(db,*,owner,artifact_id,source,review_key):
+    rows=await db.fetch("""SELECT page,total_pages,status,issues,near_uniform
+        FROM dz_agent_document_visual_pages WHERE owner_id=$1 AND artifact_id=$2
+        AND source_sha256=$3 AND review_key=$4 ORDER BY page""",owner,artifact_id,source,review_key)
+    return [{**dict(row),"issues":json.loads(row["issues"]) if isinstance(row["issues"],str) else row["issues"]} for row in rows]
+
+
+async def save_durable_page(db,*,owner,artifact_id,source,review_key,run_id,row,receipt):
+    """Accept evidence only from the already-persisted exact vision invocation."""
+    from uuid import UUID
+    if not isinstance(receipt,dict) or any(not isinstance(receipt.get(k),str) or not 1<=len(receipt[k])<=128
+            for k in ("gateway_request_id","trace_id","model","operation_id")):
+        raise ValueError("Visual review receipt unavailable")
+    operation_id=UUID(receipt["operation_id"])
+    inserted=await db.fetchval("""INSERT INTO dz_agent_document_visual_pages
+        (owner_id,artifact_id,source_sha256,review_key,page,total_pages,image_sha256,status,issues,
+         near_uniform,run_id,media_operation_id,gateway_request_id,trace_id,model)
+        SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,$11,$12,$13,$14,$15
+        WHERE EXISTS (SELECT 1 FROM dz_agent_artifacts WHERE owner_id=$1 AND id=$2
+                      AND sha256=$3 AND storage_state='ready')
+          AND EXISTS (SELECT 1 FROM dz_agent_media_attempts WHERE owner_id=$1 AND run_id=$11
+                      AND operation_id=$12 AND kind='vision' AND state='returned'
+                      AND gateway_request_id=$13 AND trace_id=$14)
+        ON CONFLICT DO NOTHING RETURNING page""",owner,artifact_id,source,review_key,
+        row["page"],row["total_pages"],row["image_sha256"],row["status"],json.dumps(row["issues"]),
+        row["near_uniform"],run_id,operation_id,receipt["gateway_request_id"],receipt["trace_id"],receipt["model"])
+    if inserted!=row["page"]:raise ValueError("Document page evidence not persisted")
+
+
 async def assess(source_sha256,render,review,*,page_limit):
     """Inspect exact page bytes, returning explicit partial evidence on failure."""
     if not isinstance(source_sha256,str) or not re.fullmatch(r"[0-9a-f]{64}",source_sha256):
