@@ -291,3 +291,43 @@ def test_sheet_navigation_readback_detects_missing_provider_effects():
     result=compare_authoring("sheets",data,spec)
     assert result["status"]=="needs_repair"
     assert {x["code"] for x in result["issues"]}=={"planned_frozen_columns_mismatch","planned_filter_mismatch","planned_column_width_mismatch"}
+
+
+def test_formula_preflight_quoted_reference_and_nesting():
+    from agent_platform.workspace_formula_security import validate_formula
+    for formula in (
+        "='[external.xlsx]Sheet1'!A1",
+        "='https://host/workbook'!A1",
+        "=SUM(A1:A3",
+        "=SUM({1,2)",
+        "=#REF!+1",
+    ):
+        with pytest.raises(ValueError):
+            validate_formula(formula)
+    for formula in (
+        "='Owner''s Budget'!$A$1",
+        '=IF(A1=0,"[not a reference] #REF!",SUM(A1:A3))',
+        '=XIRR(A1:A3,B1:B3)',
+        '=SEQUENCE(3,2)',
+        '=SUM({1,2;3,4})',
+    ):
+        assert validate_formula(formula)==formula
+
+
+def test_slide_text_fitting_preserves_content_and_readable_floor():
+    from agent_platform.workspace_authoring import fit_slide_text
+    assert fit_slide_text("Short",300,80,24)==24
+    text="Evidence and conclusions\\n" * 4
+    text=text.replace("\\n","\n").rstrip()
+    actual=fit_slide_text(text,300,100,24)
+    assert 12<=actual<24
+    with pytest.raises(ValueError,match="readable layout capacity"):
+        fit_slide_text("W"*350,40,30,18)
+    spec={"slides":[{"title":"Overview","elements":[
+        {"text":text,"x":35,"y":110,"width":300,"height":100,"font_size":24}
+    ]}]}
+    requests=compile_authoring("slides",spec)["requests"]
+    assert any(r.get("insertText",{}).get("text")==text for r in requests)
+    style=next(r["updateTextStyle"]["style"] for r in requests
+               if r.get("updateTextStyle",{}).get("objectId")=="dz_slide_000_element_0")
+    assert style["fontSize"]["magnitude"]==actual
