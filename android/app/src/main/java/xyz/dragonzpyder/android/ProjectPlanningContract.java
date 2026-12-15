@@ -93,6 +93,7 @@ final class ProjectPlanningContract {
             case "pending_dependencies":return "Pending dependencies";
             case "high_priority":return "High priority";
             case "workflow_requires_review":return "Recorded workflow requires review";
+            case "blocking_other_projects":return "Blocking other project goals";
             default:throw new JSONException("Unknown attention reason");
         }
     }

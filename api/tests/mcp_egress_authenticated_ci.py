@@ -157,7 +157,28 @@ async def specialist_public():
         HTTPS_PROXY=PROXY,HTTP_PROXY=PROXY,NO_PROXY="")
     catalog=McpRunCatalog(reviewed_public_catalog_entries())
     print("BEGIN specialist exact schema discovery",flush=True)
-    schema=await catalog.describe("consensus","search")
+    try:
+        schema=await catalog.describe("consensus","search")
+    except Exception:
+        # A separate anonymous initialize probe is diagnostic only. It
+        # cannot make a failed SDK/broker qualification pass or invoke tools.
+        # Fixed origin, same restricted relay, no redirects, no credentials,
+        # no body/headers emitted. Distinguish HTTP from SDK negotiation.
+        try:
+            async with httpx.AsyncClient(proxy=PROXY,timeout=10,
+                                         follow_redirects=False,trust_env=False) as http:
+                async with http.stream("POST","https://mcp.consensus.app/mcp",
+                    headers={"Accept":"application/json, text/event-stream"},
+                    json={"jsonrpc":"2.0","id":1,"method":"initialize",
+                          "params":{"protocolVersion":"2025-11-25","capabilities":{},
+                                    "clientInfo":{"name":"DragonZpyder CI","version":"1"}}}) as response:
+                    mime=response.headers.get("content-type","").split(";",1)[0].strip().lower()
+                    kind={"application/json":"json","text/event-stream":"sse"}.get(mime,"other")
+                    print("SPECIALIST initialize HTTP status:",response.status_code,"content:",kind,flush=True)
+        except httpx.HTTPError as exc:
+            from agent_platform.mcp_network_boundary import child_failure
+            print("SPECIALIST initialize transport:",child_failure(exc),flush=True)
+        raise
     print("PASS specialist exact schema discovery",flush=True)
     assert "query" in schema["input_schema"].get("properties",{})
     try:

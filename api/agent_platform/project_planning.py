@@ -114,10 +114,31 @@ def project_attention(graph, *, today, limit=20, workflow_issues=None):
     priorities={"critical":0,"high":1,"normal":2,"low":3}
     rows=[]
     workflow_issues=workflow_issues or {}
+    # A pending prerequisite may itself have no explicit plan or due date.
+    # Derive reverse reachability from existing owner-scoped records only.
+    # Completed prerequisites are terminal; never infer their execution status.
+    blockers={}
+    for root,entry in graph.items():
+        p=entry["plan"]
+        if not entry["revision"] or p.state not in ("planned","active") or not (p.objective.strip() or p.dependencies):
+            continue
+        pending=list(p.dependencies)
+        visited={root}
+        while pending:
+            dependency=pending.pop()
+            if dependency in visited:
+                continue
+            visited.add(dependency)
+            linked=graph.get(dependency)
+            if linked is None or (linked["revision"] and linked["plan"].state=="completed"):
+                continue
+            blockers.setdefault(dependency,set()).add(root)
+            pending.extend(linked["plan"].dependencies)
     for pid,entry in graph.items():
         p=entry["plan"]
         issue_count=workflow_issues.get(pid,0)
-        if not issue_count and (not entry["revision"] or p.state not in ("planned","active") or not (p.objective.strip() or p.dependencies)):
+        blocked_roots=blockers.get(pid,set())
+        if not issue_count and not blocked_roots and (not entry["revision"] or p.state not in ("planned","active") or not (p.objective.strip() or p.dependencies)):
             continue
         view=project_plan_view(graph,pid)
         target=date.fromisoformat(p.target_date) if p.target_date else None
@@ -130,13 +151,19 @@ def project_attention(graph, *, today, limit=20, workflow_issues=None):
             elif due_soon:reasons.append("target_date_approaching")
             if view["pending_dependencies"]:reasons.append("pending_dependencies")
             if not reasons and p.priority in ("critical","high"):reasons.append("high_priority")
+        if blocked_roots and len(reasons)<3:
+            reasons.append("blocking_other_projects")
         if not reasons:continue
-        key=(0 if issue_count else 1 if overdue else 2 if due_soon else 3,priorities[p.priority],target or date.max,
+        # Rank a prerequisite using the most important dependent goal while
+        # preserving its own user-maintained priority in the response.
+        effective_priority=min([priorities[p.priority],*(priorities[graph[root]["plan"].priority] for root in blocked_roots)])
+        key=(0 if issue_count else 1 if overdue else 2 if due_soon else 3,effective_priority,target or date.max,
              0 if view["pending_dependencies"] else 1,str(pid))
         rows.append((key,{"project_id":str(pid),"name":entry["name"],"revision":entry["revision"],
             "priority":p.priority,"state":p.state,"target_date":p.target_date,
             "objective":p.objective[:400],"reasons":reasons,
-            "pending_dependencies":view["pending_dependencies"],"workflows_requiring_review":issue_count,"requires_user_action":True}))
+            "pending_dependencies":view["pending_dependencies"],"workflows_requiring_review":issue_count,
+            "dependent_projects_blocked":len(blocked_roots),"requires_user_action":True}))
     rows.sort(key=lambda r:r[0])
     return {"as_of_utc_date":today.isoformat(),"items":[r[1] for r in rows[:limit]],
         "truncated":len(rows)>limit,

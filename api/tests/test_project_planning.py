@@ -73,7 +73,7 @@ def test_project_attention_orders_explicit_deadlines_dependencies_and_priority()
     result=project_attention(graph,today=date(2026,12,15))
     assert [r["project_id"] for r in result["items"]]==[str(a),str(b)]
     assert result["items"][0]["reasons"]==["target_date_passed","pending_dependencies"]
-    assert result["items"][1]["reasons"]==["target_date_approaching"]
+    assert result["items"][1]["reasons"]==["target_date_approaching","blocking_other_projects"]
     assert all(r["requires_user_action"] for r in result["items"])
     assert project_attention(graph,today=date(2026,12,15),limit=1)["truncated"]
     graph[b]["plan"]=ProjectPlan(state="completed")
@@ -91,3 +91,26 @@ def test_project_attention_includes_recorded_workflow_issues_even_without_saved_
     assert result["items"][0]["workflows_requiring_review"]==2
     assert result["items"][0]["requires_user_action"] is True
     assert result["items"][1]["project_id"]==str(a)
+
+
+def test_attention_surfaces_transitive_unplanned_and_paused_prerequisites():
+    from datetime import date
+    from agent_platform.project_planning import project_attention
+    (a,b,c),graph=fixture_graph()
+    graph[a]["plan"]=ProjectPlan(objective="Ship critical research",priority="critical",state="active",dependencies=[b])
+    graph[b]["plan"]=ProjectPlan(state="paused",priority="low",dependencies=[c])
+    rows={r["project_id"]:r for r in project_attention(graph,today=date(2026,12,15))["items"]}
+    assert rows[str(b)]["reasons"]==["blocking_other_projects"]
+    assert rows[str(c)]["reasons"]==["blocking_other_projects"]
+    assert rows[str(b)]["dependent_projects_blocked"]==1
+    assert rows[str(c)]["dependent_projects_blocked"]==1
+    assert rows[str(b)]["priority"]=="low" and rows[str(c)]["revision"]==0
+    # Completed branches do not propagate reminders to their prerequisites.
+    graph[b]["plan"]=ProjectPlan(state="completed",dependencies=[c])
+    rows={r["project_id"]:r for r in project_attention(graph,today=date(2026,12,15))["items"]}
+    assert str(b) not in rows and str(c) not in rows
+    # Removed prerequisite stays unavailable on the dependent project, not
+    # fabricated as a project recommendation.
+    graph[a]["plan"]=ProjectPlan(objective="Review missing prerequisite",dependencies=[uuid4()])
+    rows=project_attention(graph,today=date(2026,12,15))["items"]
+    assert len(rows)==1 and rows[0]["pending_dependencies"][0]["state"]=="unavailable"

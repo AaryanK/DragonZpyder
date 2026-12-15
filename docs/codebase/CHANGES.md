@@ -1,5 +1,10 @@
 # Codebase change records
 
+## 2026-12-15 — PI02/PI05 upstream prerequisites and PI04 diagnostic isolation
+
+- `project_planning.py`, `test_project_planning.py`, `PersonalTemplate.jsx`, `ProjectPlanningContract.java`: derive owner-scoped transitive prerequisite attention from explicit active/planned project goals; include paused or unplanned blockers, stop at completed prerequisites, avoid fabricating missing projects, and preserve user-set priorities while ranking by downstream urgency. Added regression coverage and Web/Android reason compatibility. No new authorization or scheduled action.
+- `mcp_egress_authenticated_ci.py`: on failed specialist schema discovery only, issue a separate anonymous fixed-origin initialize probe through the same restricted relay, log HTTP status and a fixed content-type classification, and preserve the original failing gate. No tool fallback or raw response logging. Integrated qualification pending.
+
 ## 2026-12-15 — PI02/PI05 portfolio workflow attention
 
 - `project_planning.py`, `first_party_chat.py`, `user_context.py`: integrate current owner/project-linked durable workflow blocked/uncertain counts in portfolio attention, including projects without an explicit plan. Only canonical state, no private payloads, no resumption or schedule authority. Check live table access and report coverage explicitly. `PersonalTemplate.jsx`, `ProjectPlanningContract.java`: expose the recorded workflow review reason on Web and Android. `test_project_planning.py`: fixture covers workflow priority without plan metadata. Integrated CI pending.
