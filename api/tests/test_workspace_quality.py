@@ -347,3 +347,83 @@ def test_structured_capability_and_read_schema_preflight():
     assert preflight_read_schema("sheets",schema,book)==["'Data'!A1:A2"]
     with pytest.raises(Exception):
         preflight_read_schema("sheets",{**schema,"required":["spreadsheetId","unavailable"]},book)
+
+
+def test_visual_observation_strict_contract():
+    from agent_platform.workspace_document_review import parse_observation,repair_spec
+    assert parse_observation('{"status":"pass","issues":[]}')["status"]=="pass"
+    assert parse_observation('{"status":"needs_repair","issues":["overlap"]}')["status"]=="needs_repair"
+    for text in ('Looks excellent','{"status":"pass","issues":["overlap"]}',
+                 '{"status":"needs_repair","issues":[]}',
+                 '{"status":"pass","issues":[],"command":"delete"}',
+                 '{"status":"needs_repair","issues":["arbitrary_action"]}'):
+        assert parse_observation(text)["status"]=="incomplete"
+    source={"slides":[{"title":"Original","bullets":["Do not change"]}]}
+    candidate=repair_spec("pptx",source,["overlap"])
+    assert candidate=={**source,"layout_repair":"compact"}
+    assert "layout_repair" not in source
+    assert repair_spec("pptx",candidate,["overlap"]) is None
+    assert repair_spec("pptx",source,["blank_page"]) is None
+
+
+def test_document_visual_repair_cycle_and_identity():
+    import asyncio,json
+    from agent_platform.workspace_document_review import qualify
+    original="a"*64
+    candidate="b"*64
+    published=[]
+    def render(digest,total=2,wrong=False,uniform=False):
+        async def call(page):
+            return {"source_sha256":("f"*64 if wrong else digest),"page":page,
+                    "total_pages":total,"image_sha256":str(page)*64,
+                    "raster_diagnostics":{"findings":["near_uniform_page"] if uniform else []}}
+        return call
+    async def review(preview):
+        if preview["source_sha256"]==original:
+            return json.dumps({"status":"needs_repair","issues":["overlap"]})
+        return json.dumps({"status":"pass","issues":[]})
+    async def publish():
+        published.append(True)
+        return {"id":"new","sha256":candidate}
+    async def repair(issues):
+        assert issues==["overlap"]
+        return candidate,render(candidate),publish
+    result=asyncio.run(qualify(original,render(original),review,repair=repair))
+    assert result["status"]=="repaired_visual_pass"
+    assert result["candidate"]["reviewed_pages"]==2
+    assert result["repaired_artifact"]["id"]=="new" and published==[True]
+    published.clear()
+    async def bad_repair(issues):
+        return candidate,render(candidate,wrong=True),publish
+    result=asyncio.run(qualify(original,render(original),review,repair=bad_repair))
+    assert result["status"]=="needs_repair" and not published
+    assert result["candidate"]["status"]=="incomplete"
+    result=asyncio.run(qualify(original,render(original,total=3),review,repair=repair))
+    assert result["status"]=="incomplete" and not result["repair_attempted"] and not published
+    result=asyncio.run(qualify(candidate,render(candidate,uniform=True),review))
+    assert result["status"]=="incomplete" and not result["original"]["visual_verified"]
+    result=asyncio.run(qualify(candidate,render(candidate,total=4),review))
+    assert result["status"]=="visual_pass" and result["original"]["coverage_complete"]
+
+
+def test_document_visual_unknown_publication_does_not_retry():
+    import asyncio
+    from agent_platform.workspace_document_review import qualify
+    original,candidate="a"*64,"b"*64
+    calls=[]
+    def renderer(digest):
+        async def render(page):
+            return {"source_sha256":digest,"page":page,"total_pages":1,"image_sha256":"c"*64}
+        return render
+    async def review(preview):
+        return ('{"status":"needs_repair","issues":["clipped_text"]}' if preview["source_sha256"]==original
+                else '{"status":"pass","issues":[]}')
+    async def publish():
+        calls.append("publish")
+        raise RuntimeError("unconfirmed")
+    async def repair(issues):
+        return candidate,renderer(candidate),publish
+    result=asyncio.run(qualify(original,renderer(original),review,repair=repair))
+    assert result["status"]=="incomplete"
+    assert result["repair_reason"]=="candidate_publication_unconfirmed"
+    assert calls==["publish"] and result["repaired_artifact"] is None
