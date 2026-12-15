@@ -55,14 +55,23 @@ async def admission_capability_scope(request,owner,payload):
     """Record the current server consent ceiling before any paid dispatch."""
     from . import artifacts
     from .media_tools import enabled as media_enabled
+    from .native_workflows import enabled as durable_enabled
     scope={"selected":list(payload.mcp_connection_ids),"automatic":[],"public":[],
         "computer":artifacts.enabled() and os.getenv("DRAGONZPYDER_FIRST_PARTY_COMPUTER_ENABLED")=="1",
-        "computer_isolated":False,"media":media_enabled()}
+        "computer_isolated":False,"computer_persistent":False,"computer_backend":None,"media":media_enabled(),"durable":durable_enabled()}
     # An early admission cannot prove a computer was ever allocated; a fresh
     # isolated successor never inherits personal filesystem authority.
     if scope["computer"]:
         scope["computer_isolated"]=(os.getenv("DRAGONZPYDER_COMPUTER_PERSISTENT_FILES_ENABLED")!="1"
             and os.getenv("DRAGONZPYDER_COMPUTER_WARM_REUSE_ENABLED")!="1")
+    if scope["computer"]:
+        try:
+            from .computer import ScopedComputerTransport
+            transport=ScopedComputerTransport.from_environment()
+            scope["computer_persistent"]=bool(transport.personal_files)
+            scope["computer_backend"]=transport.backend
+        except (KeyError,ValueError,RuntimeError):
+            scope["computer"]=False
     manager=getattr(request.app.state,"mcp_connections",None)
     if manager is not None and os.getenv("DRAGONZPYDER_MCP_USER_CONNECTIONS_ENABLED")=="1":
         try:
@@ -91,7 +100,10 @@ def frozen_scope(admission,root,origins):
     return {"root":str(root),"origins":[str(x) for x in origins],"selected":selected,
             "automatic":automatic,"public":ids("public",100),
             "computer":raw.get("computer") is True,"media":raw.get("media") is True,
-            "computer_isolated":raw.get("computer_isolated") is True,"pending_messages":[]}
+            "computer_isolated":raw.get("computer_isolated") is True,
+            "computer_persistent":raw.get("computer_persistent") is True,
+            "computer_backend":raw.get("computer_backend") if isinstance(raw.get("computer_backend"),str) else None,
+            "durable":raw.get("durable") is True,"pending_messages":[]}
 
 
 async def lineage(db,owner,cid,parent,root):
@@ -218,6 +230,108 @@ async def verify_connection_control(manager,owner,control,scope):
     return True
 
 
+WORKFLOW_OPERATIONS={"schedule_workflow":"finite","schedule_cron_workflow":"cron",
+    "prepare_event_workflow":"event","confirm_event_workflow":"event","confirm_workflow":"confirmation"}
+WORKFLOW_READS=frozenset({"discover_events","discover_workflow_tools","inspect_workflow","inspect_cron_workflow"})
+
+def personal_process_identity(name,args):
+    """Match only directly mapped computer operations, not composite tool guesses."""
+    from .computer_run import _path
+    try:
+        if name=="computer_shell":
+            tool="terminal.exec"; value={"command":args["command"],"cwd":_path(args.get("cwd",".")),
+                "timeout_seconds":args.get("timeout_seconds",30)}
+        elif name=="computer_python":
+            tool="python.exec"; value={"code":args["code"],"cwd":_path(args.get("cwd",".")),
+                "timeout_seconds":args.get("timeout_seconds",30)}
+        elif name=="computer_read_file":
+            tool="files.read"; value={"path":_path(args["path"]),"max_bytes":24000}
+        elif name=="computer_write_file":
+            tool="files.write"; value={"path":_path(args["path"]),"content":args["content"]}
+        elif name=="computer_list_files":
+            tool="files.list"; value={"path":_path(args.get("path",".")),"max_entries":200}
+        elif name=="computer_search_files":
+            tool="files.search"; value={"path":_path(args.get("path",".")),"query":args["query"],"max_matches":100}
+        else:
+            return None
+        return digest({"tool":tool,"arguments":value})
+    except (KeyError,TypeError,ValueError):
+        return None
+
+def personal_process_state(rows,backend):
+    if not backend or any(r["runtime_backend"]!=backend for r in rows):
+        return "blocked"
+    if any(r["state"]!="destroyed" for r in rows):
+        return "waiting"
+    if any(r["dispatch_started"] and not r["foreground_return_sha256"] for r in rows):
+        return "blocked"
+    return "safe"
+
+async def claim_workflow_activation(db,*,owner,cid,root,kind,target,mode):
+    if kind not in ("finite","cron","event") or mode not in ("create","confirm","draft"):
+        raise ValueError("Invalid workflow recovery claim")
+    claim={"kind":kind,"target":str(target),"mode":mode}
+    # The root identity is stable across recovery successors. This CAS
+    # prevents a lost finite/cron/event receipt from creating another kind.
+    updated=await db.fetchval("""UPDATE dz_first_party_chat_requests SET workflow_recovery_claim=$4::jsonb
+        WHERE owner_id=$1 AND request_id=$2 AND conversation_id=$3 AND NOT cancel_requested
+        AND (workflow_recovery_claim IS NULL OR workflow_recovery_claim=$4::jsonb)
+        RETURNING request_id""",owner,root,cid,json.dumps(claim))
+    if updated!=root:
+        raise PermissionError("Original workflow activation identity changed")
+
+async def workflow_recovery_state(db,*,owner,cid,root,origins):
+    """Read the existing scheduler ledgers, never infer activation from model output."""
+    rows=await db.fetch("""SELECT workflow_recovery_claim,workflow_recovery_draft
+        FROM dz_first_party_chat_requests WHERE owner_id=$1 AND conversation_id=$2
+        AND request_id=ANY($3::uuid[]) AND NOT cancel_requested""",owner,cid,origins)
+    claims=[decoded(r["workflow_recovery_claim"]) for r in rows if r["workflow_recovery_claim"] is not None]
+    drafts=[decoded(r["workflow_recovery_draft"]) for r in rows if r["workflow_recovery_draft"] is not None]
+    if not claims:
+        return None
+    if any(x!=claims[0] for x in claims) or any(x!=drafts[0] for x in drafts):
+        return {"state":"blocked","reason":"conflicting_workflow_identity"}
+    claim=claims[0]
+    try:
+        kind=claim["kind"]; target=UUID(claim["target"]); mode=claim["mode"]
+        if kind not in ("finite","cron","event") or mode not in ("create","confirm","draft"):
+            raise ValueError
+        if mode!="confirm" and target!=root:
+            raise ValueError
+    except (KeyError,TypeError,ValueError):
+        return {"state":"blocked","reason":"invalid_workflow_identity"}
+    from .native_workflows import objective_id
+    ident=target if kind=="event" and mode=="confirm" else objective_id(owner,target)
+    # Optional scheduler tables can be absent on a deployment that has not
+    # enabled the corresponding feature. Absence is not proof of dispatch.
+    table,column={"finite":("dz_native_workflows","goal_id"),
+        "cron":("dz_native_crons","id"),"event":("dz_event_subscriptions","id")}[kind]
+    if not await db.fetchval("SELECT to_regclass($1) IS NOT NULL",table):
+        return {"state":"blocked","reason":"original_workflow_ledger_unavailable"}
+    row=await db.fetchrow(f"SELECT state,plan FROM {table} WHERE owner_id=$1 AND {column}=$2",owner,ident)
+    draft=drafts[0] if drafts else None
+    if row is None:
+        if draft is not None and mode=="draft" and kind in ("finite","cron"):
+            from .first_party_chat import _validate_workflow_draft
+            try:
+                _validate_workflow_draft(draft,target,cid)
+            except (ValueError,TypeError):
+                return {"state":"blocked","reason":"workflow_draft_expired_or_invalid"}
+            return {**claim,"state":"settled","observed":"draft","draft":draft}
+        # All scheduler adapters reserve their authoritative row BEFORE dispatch.
+        if mode=="confirm" and kind=="event":
+            return {"state":"blocked","reason":"approved_event_draft_missing"}
+        return {**claim,"state":"not_dispatched"}
+    plan=decoded(row["plan"])
+    if not plan or plan.get("conversation_id")!=str(cid):
+        return {"state":"blocked","reason":"workflow_conversation_mismatch"}
+    observed=row["state"]
+    if kind=="event" and mode=="confirm" and observed=="draft":
+        return {**claim,"state":"not_dispatched","observed":observed}
+    accepted={"finite":{"active","inflight","completed"},"cron":{"active","exhausted"},
+        "event":{"draft","active","claimed","scheduled"}}[kind]
+    return {**claim,"state":"settled" if observed in accepted else "blocked","observed":observed}
+
 async def reconcile_operations(db,*,owner,parent,root,cid,current,authorize,manager=None,scope=None):
     """Persist only proof identities/status; no raw arguments or provider data."""
     from . import artifacts
@@ -231,6 +345,29 @@ async def reconcile_operations(db,*,owner,parent,root,cid,current,authorize,mana
     pending=[]
     waiting=False
     computer_safe=False
+    personal_rows=[]
+    personal_state=None
+    if scope and scope["computer"] and scope.get("computer_persistent"):
+        personal_rows=await db.fetch("""SELECT foreground_request_id,foreground_operation_sha256,
+            foreground_return_sha256,dispatch_started,state,runtime_backend
+            FROM dz_computer_allocations WHERE owner_id=$1 AND foreground_request_id=ANY($2::uuid[])""",
+            owner,[UUID(x) for x in scope["origins"]])
+        personal_state=personal_process_state(personal_rows,scope.get("computer_backend"))
+        # The disk itself persists; only reopen its original signed backend.
+        # Unknown processes, including any still executing, are never replayed.
+        try:
+            from .computer import ScopedComputerTransport
+            transport=ScopedComputerTransport.from_environment()
+            if not transport.personal_files or transport.backend!=scope.get("computer_backend"):
+                personal_state="blocked"
+        except (KeyError,ValueError,RuntimeError):
+            personal_state="blocked"
+        if personal_state!="safe":
+            safe=False
+            waiting=personal_state=="waiting"
+    workflow_state=scope.get("workflow_state") if scope else None
+    if workflow_state and workflow_state["state"]=="blocked":
+        safe=False
     if scope and scope["computer"] and scope["computer_isolated"] and any(name in COMPUTER_LOCAL for _,name,_,_ in operations):
         rows=await db.fetch("""SELECT state FROM dz_computer_allocations WHERE owner_id=$1 AND run_id=ANY($2::uuid[])""",owner,[UUID(x) for x in scope["origins"]])
         computer_safe=bool(rows) and all(row["state"]=="destroyed" for row in rows)
@@ -262,6 +399,35 @@ async def reconcile_operations(db,*,owner,parent,root,cid,current,authorize,mana
                         item.update(disposition="external_returned",action_id=action["action_id"],provider_state="completed")
                 except Exception:
                     pass
+        elif name in WORKFLOW_READS:
+            item["disposition"]="returned" if outcome=="returned" else "safe_local_or_read_retry"
+        elif name in WORKFLOW_OPERATIONS and workflow_state:
+            expected=WORKFLOW_OPERATIONS[name]
+            if expected in (workflow_state.get("kind"),"confirmation"):
+                if workflow_state["state"]=="settled":
+                    item["disposition"]="external_returned"
+                    if receipt is None:
+                        pending.append({"call_id":call_id,"name":name,"status":"success",
+                            "content":{"state":workflow_state["observed"],"target":workflow_state["target"],
+                                       "objective_verified":False}})
+                elif workflow_state["state"]=="not_dispatched":
+                    item["disposition"]="verified_not_dispatched"
+                    if receipt is None:
+                        pending.append({"call_id":call_id,"name":name,"status":"error",
+                            "content":{"status":"interrupted","message":"No scheduler dispatch was recorded; resume within original grant."}})
+        elif name in COMPUTER_LOCAL and personal_state=="safe":
+            ident=personal_process_identity(name,args)
+            exact=[r for r in personal_rows if r["foreground_request_id"]==parent
+                and r["foreground_operation_sha256"]==ident and r["foreground_return_sha256"]]
+            # Composite tool receipts must already exist in the graph. A
+            # missing direct result can be settled by a unique signed process
+            # receipt, but never invent its stdout or replay its side effect.
+            if (receipt is not None and personal_rows and any(r["foreground_request_id"]==parent and r["foreground_return_sha256"] for r in personal_rows)) or (ident and len(exact)==1):
+                item["disposition"]="returned"
+                if receipt is None:
+                    pending.append({"call_id":call_id,"name":name,"status":"success",
+                        "content":{"status":"process_returned","receipt_sha256":exact[0]["foreground_return_sha256"],
+                                   "message":"Original personal process returned; inspect live files, do not replay."}})
         elif name in COMPUTER_LOCAL and computer_safe:
             item["disposition"]="safe_local_or_read_retry"
         elif name in ("inspect_image","transcribe_audio","computer_review_render","computer_inspect_pdf_visual") and outcome=="returned":
@@ -347,7 +513,8 @@ async def resume_one(request, *, db_factory=None):
             WHERE r.status='completed' AND NOT r.cancel_requested
             AND r.response->>'status'='incomplete'
             AND r.response->>'termination_reason' IN ('interrupted_execution_recovered','execution_deadline',
-                'external_outcome_unconfirmed','external_approval_required','external_connection_required')
+                'external_outcome_unconfirmed','external_approval_required','external_connection_required',
+                'workflow_outcome_unconfirmed','workflow_not_scheduled','cron_outcome_unconfirmed','event_subscription_unconfirmed','computer_execution_unconfirmed')
             AND r.objective_admission->>'recovery_session_hash' ~ '^[0-9a-f]{64}$'
             AND r.created_at>=now()-interval '7 days'
             AND (r.recovery_operations IS NULL OR r.recovery_operations->>'state' IN ('safe','waiting'))
@@ -368,6 +535,9 @@ async def resume_one(request, *, db_factory=None):
         try:
             origins=await lineage(db,owner,cid,parent,root)
             scope=frozen_scope(admission,root,origins)
+            original_row=await db.fetchrow("""SELECT created_at FROM dz_first_party_chat_requests
+                WHERE owner_id=$1 AND conversation_id=$2 AND request_id=$3""",owner,cid,root)
+            scope["admitted_at"]=original_row["created_at"]
         except ValueError:
             await db.execute("""UPDATE dz_first_party_chat_requests SET recovery_operations=$3::jsonb
                 WHERE owner_id=$1 AND request_id=$2""",owner,parent,json.dumps({"state":"blocked","reason":"lineage_or_scope_invalid"}))
@@ -391,6 +561,8 @@ async def resume_one(request, *, db_factory=None):
                 "thread_id":personal_thread(owner,str(cid))}}),timeout=5)
             current=chat.recoverable_checkpoint_turn(saved.checkpoint.get("channel_values"),parent) if saved is not None else None
             response=decoded(row["response"]) or {}
+            if scope.get("durable"):
+                scope["workflow_state"]=await workflow_recovery_state(db,owner=owner,cid=cid,root=root,origins=origins)
             manager=getattr(request.app.state,"mcp_connections",None)
             connected=False
             if row["termination_reason"]=="external_connection_required":
@@ -415,9 +587,15 @@ async def resume_one(request, *, db_factory=None):
                     and any(item["disposition"]=="external_returned" for item in proof.get("operations",[]))))
             if row["termination_reason"]=="external_connection_required" and not connected:
                 proof={**proof,"state":"waiting","reason":"connection_authorization_pending"}
+            workflow_reason=row["termination_reason"] in ("workflow_outcome_unconfirmed","workflow_not_scheduled","cron_outcome_unconfirmed","event_subscription_unconfirmed")
+            if workflow_reason and scope.get("workflow_state") and scope["workflow_state"]["state"] in ("settled","not_dispatched") and proof["state"]=="safe":
+                scope["control_reconciled"]=True
+            computer_reason=row["termination_reason"]=="computer_execution_unconfirmed"
+            if computer_reason and scope.get("computer_persistent") and proof["state"]=="safe":
+                scope["control_reconciled"]=True
             if (row["termination_reason"] not in ("interrupted_execution_recovered","execution_deadline") or row["recovery_blocked"]=="true") and not scope["control_reconciled"]:
                 proof={**proof,"state":"waiting" if proof["state"]=="waiting" else "blocked","reason":"original_control_unsettled"}
-            if scope["computer"] and not scope["computer_isolated"]:
+            if scope["computer"] and not scope["computer_isolated"] and not scope.get("computer_persistent"):
                 if any(item["tool"] in COMPUTER_LOCAL for item in proof.get("operations",[])):
                     proof={**proof,"state":"blocked","reason":"persistent_computer_effect_unconfirmed"}
             from langchain_core.messages import ToolMessage

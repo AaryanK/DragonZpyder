@@ -88,3 +88,7 @@ ALTER TABLE dz_first_party_chat_requests ADD COLUMN IF NOT EXISTS foreground_dis
 ALTER TABLE IF EXISTS dz_computer_allocations ADD COLUMN IF NOT EXISTS foreground_request_id uuid;
 ALTER TABLE IF EXISTS dz_computer_allocations ADD COLUMN IF NOT EXISTS foreground_operation_sha256 text;
 ALTER TABLE IF EXISTS dz_computer_allocations ADD COLUMN IF NOT EXISTS foreground_return_sha256 text;
+
+-- Root-pinned scheduler claim and inert proposal, separate from terminal response.
+ALTER TABLE dz_first_party_chat_requests ADD COLUMN IF NOT EXISTS workflow_recovery_claim jsonb;
+ALTER TABLE dz_first_party_chat_requests ADD COLUMN IF NOT EXISTS workflow_recovery_draft jsonb;
