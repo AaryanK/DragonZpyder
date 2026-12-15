@@ -44,6 +44,7 @@ class ChatInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     message: str = Field(min_length=1, max_length=12000)
     interaction_modality: Literal["text", "voice"] = "text"
+    execution_strategy: Literal["default","economy","speed","quality","personalized"] = "default"
     attachment_ids: list[UUID] = Field(default_factory=list, max_length=5)
     automatic_tools: bool = Field(default=False, strict=True)
     allow_computer: bool = Field(default=False, strict=True)
@@ -1680,12 +1681,14 @@ async def status():
                and os.getenv("DRAGONZPYDER_IDENTITY_HTTP_ENABLED") == "1"
                and os.getenv("DRAGONZPYDER_AGENTS_ENABLED") == "1")
     from .openrouter_voice import enabled as openrouter_voice_enabled
+    from .personal_execution_strategy import enabled as adaptive_model_enabled
     from .media_tools import enabled as media_ready
     from .media_policy import configured_operations
     sha = os.getenv("RAILWAY_GIT_COMMIT_SHA", "")
     staging = ({"staging_release": {"environment": "staging", "commit_sha": sha if len(sha)==40 and all(c in "0123456789abcdef" for c in sha) else None}}
                if os.getenv("RAILWAY_ENVIRONMENT_NAME")=="staging" else {})
     return {**staging, "native_chat_enabled": enabled,
+            "adaptive_model_selection_enabled": enabled and adaptive_model_enabled(),
             "web_search_enabled": enabled and os.getenv("DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED") == "1",
             "modular_voice_enabled": False,  # Retired transport; compatibility field.
             "openrouter_voice_enabled": enabled and openrouter_voice_enabled(),
@@ -2404,6 +2407,8 @@ def _fingerprint(payload: ChatInput) -> str:
         exclude.add("resume_incomplete_request_id")
     if payload.interaction_modality == "text":
         exclude.add("interaction_modality")  # preserve existing text request fingerprints
+    if payload.execution_strategy=="default":
+        exclude.add("execution_strategy")  # preserve existing request fingerprints
     if not payload.attachment_ids:
         exclude.add("attachment_ids")  # preserve existing ledger fingerprints
     if not payload.automatic_tools:
@@ -3152,6 +3157,8 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
         await authority()
         if payload.request_id is None or payload.resume_request_id is not None or payload.resume_incomplete_request_id is not None or payload.automatic_tools or payload.allow_computer or payload.allow_media or payload.allow_durable:
             raise HTTPException(403, "Voice turn outside granted scope")
+    if payload.execution_strategy!="default" and (authority is not None or payload.interaction_modality!="text" or payload.resume_request_id is not None or payload.resume_incomplete_request_id is not None):
+        raise HTTPException(422,"Execution strategy is available only for new foreground text requests")
     if not payload.message.strip():
         raise HTTPException(422, "Message cannot be blank")
     # Older first-party clients need not send capability flags or a request ID.
@@ -3919,7 +3926,24 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                         appearance_ready=bool(getattr(request.app.state,"personal_appearance_ready",False)),
                         media_allowed=media_run is not None,computer_allowed=computer_run is not None)
                     workflow_tools=bound_events if event_confirmation_id else [*workflow_tools,*bound_events]
-            selected_model=model_client()
+            from .runtime import configured_model
+            from .personal_execution_strategy import decide as decide_execution_strategy, enabled as adaptive_model_enabled
+            preference=None
+            strategy_eligible=(authority is None and payload.interaction_modality=="text" and payload.request_id is not None
+                and payload.resume_request_id is None and payload.resume_incomplete_request_id is None
+                and confirmation_id is None and event_confirmation_id is None)
+            if (payload.execution_strategy=="personalized" and strategy_eligible and adaptive_model_enabled()
+                    and getattr(request.app.state,"personal_memory_ready",False)
+                    and os.getenv("DRAGONZPYDER_PERSONAL_MEMORY_RECALL_ENABLED","1")=="1"):
+                from .memory import read_personal_profile
+                if await _owner(request,changing=True)!=user:
+                    raise PermissionError("Personal strategy authority revoked")
+                preference=(await read_personal_profile(db,owner=user)).get("execution_tradeoff")
+                if await _owner(request,changing=True)!=user:
+                    raise PermissionError("Personal strategy authority revoked")
+            strategy=decide_execution_strategy(configured_model(),payload.execution_strategy,preference=preference,eligible=strategy_eligible)
+            model_route="reviewed_personal" if strategy["model"]!=configured_model() else "default"
+            selected_model=model_client(model_override=strategy["model"]) if model_route!="default" else model_client()
             memory_tools=[]
             history_opted_in=False
             if (authority is None and getattr(request.app.state,"personal_memory_ready",False)
@@ -3990,7 +4014,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 "recursion_limit": graph_superstep_limit(default=NATIVE_RECURSION_LIMIT),
                 "callbacks":[run_telemetry],
                 "metadata": {"native_computer":computer_run is not None,
-                             "model_route": "default",
+                             "model_route": model_route,
                              "selected_model": selected_model.model_name if hasattr(selected_model, "model_name") else None},
             }
             if authority is None:
@@ -4265,7 +4289,8 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         "conversation_id": str(conversation_id),
         "message": report["answer"][:MAX_AGENT_RESPONSE_TEXT],
         "dispatch": "dragonzpyder_first_party",
-        "model_route": "default",
+        "model_route": model_route,
+        **({"execution_strategy":strategy} if payload.execution_strategy!="default" else {}),
         "decision_shadow": None,  # Retired advisory field; preserve older client shape.
         "execution_telemetry":run_telemetry.snapshot(status=report["status"],termination_reason=report.get("termination_reason")),
         "status": report["status"],

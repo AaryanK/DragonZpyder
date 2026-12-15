@@ -1,5 +1,9 @@
 # Codebase change records
 
+## 2026-12-15 — PI03 explicit reviewed Personal execution strategy
+
+- Add an operator-gated, foreground text request strategy (default, cost, speed, quality, confirmed personal preference) at the existing first-party request boundary. Reuse gateway model allowlist and startup-preflight reviewed profiles; compare only the same benchmark tier, minimum 30 samples and no weaker quality lower bound than the configured default. No core routing/retry changes, tool grants or automatic fallback after dispatch. Preserve old request fingerprints, default on confirmations/continuations and expose actual route decision. Add Web per-draft explicit selector and synthetic policy regressions. Actual benchmark/prod qualification pending.
+
 ## 2026-12-15 — PI01 offline hybrid embedding retrieval
 
 - Add opt-in local-only model loading over existing consented native saved records. Bounded candidate grouping, semantic cosine ranking, lexical preservation, single outstanding inference and deadline/fallback; no external text transport, persistent vectors, new memory writes or durable execution grants. Reuse existing source/authorization revalidation. Optional container build dependency and operator-provisioned local weights required. Synthetic vector regressions added; actual model and integrated resource qualification pending.

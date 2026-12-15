@@ -638,12 +638,13 @@ async function streamNativeRequest(body,requestId,onEvent,session){
   return await recoverNativeRequest(requestId,onEvent,session);
 }
 
-async function submitViaClientAdapter(message,requestId,{files=[],allowComputer=false,allowMedia=false,allowDurable=false,workflowConfirmation=false,resumeRequestId, resumeIncompleteRequestId,onEvent,session,conversationId}={}){
+async function submitViaClientAdapter(message,requestId,{files=[],allowComputer=false,allowMedia=false,allowDurable=false,workflowConfirmation=false,resumeRequestId, resumeIncompleteRequestId,onEvent,session,conversationId,executionStrategy}={}){
   const body={message},capabilities=state.nativeCapabilities;
   if(state.session!==session)throw Error("Session changed before execution.");
   if(conversationId)body.conversation_id=conversationId;
   if(state.firstParty){
     if(resumeRequestId)body.resume_request_id=resumeRequestId;
+    if(!resumeRequestId&&!resumeIncompleteRequestId&&!workflowConfirmation&&capabilities.adaptive_model_selection_enabled===true&&["economy","speed","quality","personalized"].includes(executionStrategy))body.execution_strategy=executionStrategy;
     if(!resumeRequestId&&!workflowConfirmation&&state.selectedMcpConnections.length)body.mcp_connection_ids=[...state.selectedMcpConnections];
     if(capabilities.request_ledger_enabled)body.request_id=requestId;
     if(resumeIncompleteRequestId){
@@ -695,6 +696,7 @@ async function sendMessage(message, { companion = false, fromComposer = false, w
   const requestSession=state.session;
   const requestConversation=state.conversationId;
   const requestConsent={...state.consent};
+  const executionStrategy=fromComposer&&!companion?requestConsent.strategy:undefined;
   const requestScope=draftScope;
   if(allowNavigation)patchWorkspace({selectionVersion:state.selectionVersion+1});
   else legacyBusy=true;
@@ -727,7 +729,7 @@ async function sendMessage(message, { companion = false, fromComposer = false, w
     const deliveryStart=performance.now();
     let firstDeltaMs=null;
     let preview="";
-    const result = await submitViaClientAdapter(clean, requestId,{files:selectedFiles,allowComputer,allowMedia,allowDurable,workflowConfirmation,resumeRequestId,resumeIncompleteRequestId,session:requestSession,conversationId:requestConversation,onEvent:event=>{
+    const result = await submitViaClientAdapter(clean, requestId,{files:selectedFiles,allowComputer,allowMedia,allowDurable,workflowConfirmation,resumeRequestId,resumeIncompleteRequestId,session:requestSession,conversationId:requestConversation,executionStrategy,onEvent:event=>{
       if(state.session!==requestSession)return;
       if(event.type==="request_identity"&&event.request_id===requestId){bindRunConversation(run,event.conversation_id);return;}
       progress.event(event);
