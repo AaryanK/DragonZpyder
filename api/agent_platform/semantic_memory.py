@@ -19,6 +19,10 @@ MAX_CANDIDATES=64
 MAX_CHARS=48000
 MAX_DIMS=4096
 MIN_SIMILARITY=0.60
+# Retrieval-trained E5 uses query/passage prefixes and a different cosine scale.
+# Its profile is explicit; unknown profiles never silently change scoring.
+E5_MIN_SIMILARITY=0.80
+E5_MIN_MARGIN=0.025
 _SLOT=Lock()
 _EXECUTOR=ThreadPoolExecutor(max_workers=1,thread_name_prefix="personal-semantic")
 
@@ -55,7 +59,7 @@ def unit(vector,dimension):
     return [x/norm for x in vector]
 
 
-def hybrid_rank(lexical,selected,vectors,minimum=MIN_SIMILARITY):
+def hybrid_rank(lexical,selected,vectors,minimum=MIN_SIMILARITY,margin=0):
     """Keep strongest lexical sources, fill from semantic neighbors, never merge facts."""
     if len(selected)>MAX_CANDIDATES or len(vectors)!=len(selected)+1:
         raise ValueError("Embedding result count mismatch")
@@ -67,9 +71,12 @@ def hybrid_rank(lexical,selected,vectors,minimum=MIN_SIMILARITY):
         if row.get("recall_in_chat") is not True:
             continue
         value=sum(a*b for a,b in zip(q,unit(vector,dimension)))
-        if value>=minimum:
-            scored.append((-value,i,row))
-    semantic=[r for _,_,r in sorted(scored,key=lambda item:item[:2])]
+        scored.append((-value,i,row))
+    ranked=sorted(scored,key=lambda item:item[:2])
+    semantic=[r for v,_,r in ranked if -v>=minimum]
+    if margin and not lexical and len(ranked)>1 and ranked[1][0]-ranked[0][0]<margin:
+        # A weakly distinguished best neighbor is not reliable personal context.
+        semantic=[]
     result=[];seen=set()
     for row in [*lexical[:2],*semantic,*lexical[2:]]:
         if row.get("recall_in_chat") is not True:
@@ -101,7 +108,16 @@ def _model(path):
     return model
 
 
+def embedding_profile():
+    profile=os.getenv("DRAGONZPYDER_LOCAL_SEMANTIC_MEMORY_PROFILE","sentence-similarity")
+    if profile not in ("sentence-similarity","e5-retrieval"):
+        raise ValueError("Unreviewed local embedding profile")
+    return profile
+
+
 def _encode(path,texts):
+    if embedding_profile()=="e5-retrieval":
+        texts=["query: "+texts[0],*["passage: "+text for text in texts[1:]]]
     return _model(path).encode(texts,batch_size=8,show_progress_bar=False,
         convert_to_numpy=True,normalize_embeddings=True).tolist()
 
@@ -124,7 +140,9 @@ async def retrieve(records,query,*,encode=None,path=None):
     job.add_done_callback(lambda _: _SLOT.release())
     try:
         vectors=await asyncio.wait_for(asyncio.wrap_future(job),timeout=5)
-        return hybrid_rank(lexical,selected,vectors),True
+        profile=embedding_profile() if encode is None else "sentence-similarity"
+        return hybrid_rank(lexical,selected,vectors,minimum=E5_MIN_SIMILARITY if profile=="e5-retrieval" else MIN_SIMILARITY,
+            margin=E5_MIN_MARGIN if profile=="e5-retrieval" else 0),True
     except asyncio.CancelledError:
         raise
     except Exception:

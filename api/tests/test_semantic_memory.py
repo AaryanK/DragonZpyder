@@ -55,7 +55,7 @@ def test_real_local_embedding_comparison():
     claim about production memory. No user content or inference API involved.
     """
     import os,json,time
-    from agent_platform.semantic_memory import _model
+    from agent_platform.semantic_memory import _model,_encode,candidates,unit
     from agent_platform.personal_knowledge import rank_memories
     path=os.getenv("DZ_CI_PINNED_EMBEDDING_MODEL")
     if not path:
@@ -75,7 +75,7 @@ def test_real_local_embedding_comparison():
     ]
     baseline=hybrid=0
     baseline_rr=hybrid_rr=0
-    latencies=[]
+    latencies=[];details=[]
     for fact,query in cases:
         target=row(fact)
         private=row(query,False)
@@ -93,10 +93,21 @@ def test_real_local_embedding_comparison():
         hybrid_rr+=1/(result.index(target)+1) if target in result else 0
         if target in initial[:2]:
             assert target in result[:2]
-    report={"evaluation_class":"actual-local-embedding-retrieval","model_revision":"c9745ed1d9f207416be6d2e6f8de32d1f16199bf",
+        _,selected=candidates(records,query)
+        vectors=_encode(path,[query,*[r["content"] for r in selected]])
+        q=unit(vectors[0],len(vectors[0]))
+        similarities=[sum(a*b for a,b in zip(q,unit(v,len(q)))) for v in vectors[1:]]
+        details.append({"case":len(details)+1,"lexical_hit":target in initial,"hybrid_hit":target in result,
+            "target_similarity":round(similarities[selected.index(target)],4),"max_other_similarity":round(max(v for r,v in zip(selected,similarities) if r!=target),4)})
+    # Explicit no-match negatives, not tuned to a permissive threshold.
+    unrelated=[row("I grow orchids in a greenhouse."),row("My bicycle is blue."),row("I keep my tax papers in a folder.")]
+    for query in ("How do I repair a broken dishwasher?","Which programming language should I learn?"):
+        found,used=asyncio.run(retrieve(unrelated,query,path=path))
+        assert used and not found, "Unrelated records must not be recalled"
+    report={"evaluation_class":"actual-local-embedding-retrieval","model_revision":"93da57dece4e396a19773b2658fe3ffdd358e5eb",
         "product_revision":os.getenv("GITHUB_SHA"),"cases":len(cases),
         "lexical_hits":baseline,"hybrid_hits":hybrid,"lexical_mrr":baseline_rr/len(cases),
         "hybrid_mrr":hybrid_rr/len(cases),"cold_load_ms":cold_ms,"warm_max_ms":max(latencies),
-        "user_data_used":False,"paid_inference_calls":0}
+        "user_data_used":False,"paid_inference_calls":0,"case_results":details}
     print("DZ_EMBEDDING_COMPARISON "+json.dumps(report,sort_keys=True))
     assert hybrid>=baseline and hybrid>=5

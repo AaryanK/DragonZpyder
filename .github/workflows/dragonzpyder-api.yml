@@ -40,12 +40,13 @@ jobs:
           python -m pip install sentence-transformers==3.4.1 transformers==4.49.0 pytest
       - name: Fetch only pinned safetensors and model configuration
         run: |
-          python -c "from huggingface_hub import snapshot_download; snapshot_download('sentence-transformers/all-MiniLM-L6-v2', revision='c9745ed1d9f207416be6d2e6f8de32d1f16199bf', local_dir='/tmp/dz-ci-embedding', allow_patterns=['*.json','vocab.txt','model.safetensors','1_Pooling/config.json'])"
+          python -c "from huggingface_hub import snapshot_download; snapshot_download('intfloat/e5-small-v2', revision='93da57dece4e396a19773b2658fe3ffdd358e5eb', local_dir='/tmp/dz-ci-embedding', allow_patterns=['*.json','vocab.txt','model.safetensors','1_Pooling/config.json'])"
           test -f /tmp/dz-ci-embedding/model.safetensors
       - name: Measure real local embedding recall against lexical baseline
         working-directory: api
         env:
           DZ_CI_PINNED_EMBEDDING_MODEL: /tmp/dz-ci-embedding
+          DRAGONZPYDER_LOCAL_SEMANTIC_MEMORY_PROFILE: e5-retrieval
           HF_HUB_OFFLINE: "1"
           TRANSFORMERS_OFFLINE: "1"
           OMP_NUM_THREADS: "2"

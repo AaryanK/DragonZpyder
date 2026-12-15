@@ -1,5 +1,10 @@
 # Codebase change records
 
+## 2026-12-15 — PI01/PI08 retrieval-trained model correction
+
+- Actual CI run 49479559132: all five existing API jobs passed; local MiniLM recall retrieved 4/8 targets versus lexical 4/8 and failed its quality gate. Preserve the original gate, add unrelated-query negatives and per-case similarities.
+- `semantic_memory.py`, `test_semantic_memory.py`, `.github/workflows/dragonzpyder-api.yml`: explicit retrieval-trained E5 profile with documented query/passage prefixes, distinct cosine threshold and ambiguity margin. Immutable safetensors snapshot, no user data or paid inference. Current comparison pending; no deployment flag changes.
+
 ## 2026-12-15 — PI01/PI04/PI08 real local model qualification and first specialist preset
 
 - `mcp_adapter.py`, `test_mcp_adapter.py`: add explicit off-by-default Consensus official anonymous research search preset through existing reviewed public catalog. Host allowlist and egress remain required; only exact search capability, no thread creation, credentials or background grant. Provider docs: https://github.com/Consensus-NLP/consensus-mcp. Live service acceptance not yet established.
