@@ -342,7 +342,8 @@ def compact_active_receipts(messages, cache, *, trigger_chars=80000, receipt_cha
     active=current_turn_messages(messages)
     # Do not invalidate receipts already handed to the model when the next
     # context projection shrinks or upstream compaction changes its window.
-    if sum(len(str(getattr(msg,"content",""))) for msg in active)<=trigger_chars:
+    if sum(len(str(getattr(msg,"content",""))) + len(str(getattr(msg,"tool_calls",[])))
+           for msg in active)<=trigger_chars:
         return messages
     offset=len(messages)-len(active)
     eligible=[i for i,msg in enumerate(active) if getattr(msg,"type",None)=="tool"
@@ -355,10 +356,13 @@ def compact_active_receipts(messages, cache, *, trigger_chars=80000, receipt_cha
     result=list(messages)
     used=sum(len(value) for value in cache.values())
     for i in eligible:
-        if i in recent:
-            continue
         msg=active[i]
         raw=msg.content
+        # Protect ordinary recent evidence, but a very large returned receipt
+        # would itself threaten the gateway boundary. Keep its exact pageable
+        # copy even when it is the newest result.
+        if i in recent and len(raw)<=120000:
+            continue
         ident=msg.tool_call_id
         if ident in cache:
             if cache[ident] != raw:
