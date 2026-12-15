@@ -205,3 +205,70 @@ def test_native_pdf_preview_identity_type_and_transport_bounds():
         with pytest.raises(ValueError):decode({"structuredContent":bad},"file123")
     with pytest.raises(ValueError):decode({"isError":True,"structuredContent":data},"file123")
     with pytest.raises(ValueError):request("https://private.invalid")
+
+
+def test_general_document_lists_and_pagination():
+    from agent_platform.workspace_quality import compare_authoring
+    spec={"title":"Project plan 🚀","sections":[
+        {"heading":"Overview","paragraphs":["Context"]},
+        {"heading":"Actions","page_break_before":True,"list_style":"numbered",
+         "list_items":["Prepare","Review 🚀"]},
+        {"heading":"Conclusion","paragraphs":["Done"]}]}
+    req=compile_authoring("docs",spec)["requests"]
+    bullets=[r["createParagraphBullets"] for r in req if "createParagraphBullets" in r]
+    assert len(bullets)==1 and bullets[0]["bulletPreset"]=="NUMBERED_DECIMAL_ALPHA_ROMAN"
+    assert req[-1]["createParagraphBullets"]==bullets[0]
+    text="Project plan 🚀\nOverview\nContext\nActions\n"
+    start=1+len(text.encode("utf-16-le"))//2
+    assert bullets[0]["range"]=={"startIndex":start,"endIndex":start+len("Prepare\nReview 🚀\n".encode("utf-16-le"))//2}
+    assert any(r.get("updateParagraphStyle",{}).get("paragraphStyle")=={"pageBreakBefore":True} for r in req)
+    def p(style,text,bullet=False,page=False):
+        result={"paragraphStyle":{"namedStyleType":style,"pageBreakBefore":page},"elements":[{"textRun":{"content":text+"\n"}}]}
+        if bullet:result["bullet"]={"listId":"list01"}
+        return {"paragraph":result}
+    data={"body":{"content":[p("TITLE","Project plan 🚀"),p("HEADING_1","Overview"),
+        p("NORMAL_TEXT","Context"),p("HEADING_1","Actions",page=True),
+        p("NORMAL_TEXT","Prepare",bullet=True),p("NORMAL_TEXT","Review 🚀",bullet=True),
+        p("HEADING_1","Conclusion"),p("NORMAL_TEXT","Done")]}}
+    assert compare_authoring("docs",data,spec)["status"]=="pass"
+    del data["body"]["content"][4]["paragraph"]["bullet"]
+    assert compare_authoring("docs",data,spec)["status"]=="needs_repair"
+    with pytest.raises(ValueError):
+        compile_authoring("docs",{"title":"Bad","sections":[{"heading":"List","list_items":["\tshift"]}]})
+
+
+def test_editable_freeform_slide_and_bounds():
+    from agent_platform.workspace_quality import compare_authoring
+    spec={"slides":[{"title":"Overview","elements":[
+        {"text":"Evidence","x":35,"y":110,"width":300,"height":100,"kind":"card","bold":True},
+        {"text":"Conclusion","x":350,"y":110,"width":300,"height":100}]}]}
+    req=compile_authoring("slides",spec)["requests"]
+    assert any(r.get("createShape",{}).get("objectId")=="dz_slide_000_element_1" for r in req)
+    def el(suffix,text):
+        return {"objectId":"dz_slide_000_"+suffix,"shape":{"text":{"textElements":[{"textRun":{"content":text+"\n"}}]}}}
+    data={"slides":[{"objectId":"dz_slide_000","pageElements":[el("title","Overview"),
+        el("element_0","Evidence"),el("element_1","Conclusion")]}]}
+    assert compare_authoring("slides",data,spec)["status"]=="pass"
+    data["slides"][0]["pageElements"].pop()
+    assert compare_authoring("slides",data,spec)["status"]=="needs_repair"
+    spec["slides"][0]["elements"][1]["x"]=100
+    with pytest.raises(ValueError,match="Overlapping"):
+        compile_authoring("slides",spec)
+    spec["slides"][0]["elements"][1]["x"]=690
+    with pytest.raises(ValueError,match="safe slide area"):
+        compile_authoring("slides",spec)
+
+
+def test_sheet_navigation_and_column_widths():
+    spec={"sheets":[{"name":"Inventory","rows":[["Product","Quantity"],["A",3]],
+        "filter":True,"freeze_columns":1,"column_widths":{"0":220,"1":95}}]}
+    req=compile_authoring("sheets",spec)["requests"]
+    props=req[0]["updateSheetProperties"]["properties"]["gridProperties"]
+    assert props["frozenColumnCount"]==1 and props["frozenRowCount"]==1
+    filters=[r["setBasicFilter"]["filter"]["range"] for r in req if "setBasicFilter" in r]
+    assert filters==[{"sheetId":0,"startRowIndex":0,"endRowIndex":2,"startColumnIndex":0,"endColumnIndex":2}]
+    widths=[r["updateDimensionProperties"]["properties"]["pixelSize"] for r in req if "updateDimensionProperties" in r]
+    assert widths==[145,220,95]
+    spec["sheets"][0]["column_widths"]["0"]=999
+    with pytest.raises(ValueError):
+        compile_authoring("sheets",spec)
