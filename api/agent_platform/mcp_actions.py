@@ -166,8 +166,8 @@ async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=Non
     schema=input_schema(tool)
     if len(canonical(schema))>32000:
         raise ConnectionDenied("Action schema exceeds bound")
-    if expected_schema_sha256 is not None and schema_digest(schema)!=expected_schema_sha256:
-        raise ConnectionDenied("Action schema changed; inspect the current native form")
+    if expected_schema_sha256 is not None and (not grant.isolated or schema_digest(schema)!=expected_schema_sha256):
+        raise ConnectionDenied("Action transport or schema changed; inspect the current native form")
     binding=None
     if artifact_ids is not None and artifact_bindings is not None:
         raise ConnectionDenied("Choose one artifact binding form")
