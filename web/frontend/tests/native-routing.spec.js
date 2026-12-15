@@ -3864,3 +3864,63 @@ test("explicit task template customizes fresh structured results and persists wi
  await expect(page.getByRole("region",{name:"Activity",exact:true})).toBeVisible();
  expect(dispatches).toBe(2);expect(mutations).toHaveLength(1);
 });
+
+
+test("native MCP workbench composes two reviewed accounts, copies typed read data and never dispatches a write without approval",async({page})=>{
+ const source="c"+"a".repeat(30),target="c"+"b".repeat(30),hash="a".repeat(64),aid="00000000-0000-4000-8000-000000000921";
+ const lookup={tool_name:"lookup",permission:"read"},update={tool_name:"update",permission:"review"};
+ const accounts=[{connection_id:source,provider_id:"archive",status:"active",label:"Source account"},{connection_id:target,provider_id:"library",status:"active",label:"Destination account"}];
+ let reads=0,prepares=0,writes=0,action=null;
+ await page.context().addCookies([{name:"__Host-dz_csrf",value:"native-test",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
+ await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+ await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+ await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{id:"native-owner",display_name:"Native fixture"}}));
+ await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
+ await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+ await page.route("**/dz/internal/mcp/providers",r=>r.fulfill({json:{providers:[{provider_id:"archive",description:"Source",requested_scopes:[],native_tools:true},{provider_id:"library",description:"Destination",requested_scopes:[],native_tools:true}]}}));
+ await page.route("**/dz/internal/mcp/connections",r=>r.fulfill({json:{connections:accounts}}));
+ for(const [account,tool,properties,required] of [[source,lookup,{},[]],[target,update,{value:{type:"integer",minimum:0,maximum:10}},["value"]]]){
+  const base="**/dz/internal/mcp/connections/"+account+"/native-tools";
+  await page.route(base,r=>r.fulfill({json:{tools:[tool]}}));
+  await page.route(base+"/describe",r=>{expect(r.request().postDataJSON()).toEqual({tool_name:tool.tool_name});return r.fulfill({json:{account_id:account,...tool,schema_sha256:hash,input_schema:{type:"object",properties,required,additionalProperties:false},description:"Reviewed fixture"}});});
+ }
+ await page.route("**/dz/internal/mcp/connections/"+source+"/native-tools/submit",r=>{
+  reads++;expect(r.request().postDataJSON()).toEqual({tool_name:"lookup",permission:"read",schema_sha256:hash,arguments:{}});
+  return r.fulfill({json:{kind:"read",receipt:{status:"completed",provider_id:source,capability_id:"lookup",schema_sha256:hash,result_sha256:hash,arguments_sha256:hash},result_truncated:false,result:{structuredContent:{rows:[{name:"Example",value:7}]}}}});
+ });
+ await page.route("**/dz/internal/mcp/connections/"+target+"/native-tools/submit",r=>{
+  prepares++;expect(r.request().postDataJSON()).toEqual({tool_name:"update",permission:"review",schema_sha256:hash,arguments:{value:7}});
+  action={action_id:aid,approval_digest:hash,provider_id:"library",tool_name:"update",account_label:"Destination account",connection_id:target,state:"pending",expires_at:new Date(Date.now()+600000).toISOString(),arguments:{value:7},required_scopes:["write"],schema_sha256:hash};
+  return r.fulfill({json:{kind:"review",approval:action}});
+ });
+ await page.route("**/dz/internal/mcp/actions",r=>r.fulfill({json:{enabled:true,actions:action?[action]:[]}}));
+ await page.route("**/dz/internal/mcp/actions/"+aid+"/approve",r=>{writes++;expect(r.request().postDataJSON()).toEqual({approval_digest:hash});action={...action,state:"completed"};return r.fulfill({json:action});});
+ await page.goto("/app");
+ await page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Apps",exact:true}).click();
+ const workspace=page.getByRole("region",{name:"Native connected tools",exact:true});
+ const open=async(account,name)=>{
+  await workspace.getByLabel("Native tool account").selectOption(account);
+  await workspace.getByRole("button",{name:"Discover reviewed native tools"}).click();
+  await workspace.getByLabel("Reviewed tool",{exact:true}).selectOption(name);
+  await workspace.getByRole("button",{name:"Open native tool",exact:true}).click();
+ };
+ await open(source,"lookup");
+ await open(target,"update");
+ const a=workspace.getByRole("region",{name:"Native tool lookup",exact:true}),b=workspace.getByRole("region",{name:"Native tool update",exact:true});
+ await expect(a).toBeVisible();await expect(b).toBeVisible();
+ expect(reads+prepares+writes).toBe(0);
+ await a.getByRole("button",{name:"Run reviewed read"}).click();
+ await expect(a.getByRole("table",{name:"Native tool result table"})).toContainText("Example");
+ await a.getByLabel("Result field",{exact:true}).selectOption("value");
+ await a.getByRole("button",{name:"Stage selected value"}).click();
+ await b.getByLabel("Destination field").selectOption("value");
+ await b.getByRole("button",{name:"Copy staged value to arguments"}).click();
+ await expect(b.getByRole("spinbutton")).toHaveValue("7");
+ expect(reads).toBe(1);expect(prepares+writes).toBe(0);
+ await b.getByRole("button",{name:"Prepare action for approval"}).click();
+ await expect(b.getByRole("button",{name:"Approve once"})).toBeVisible();
+ expect(prepares).toBe(1);expect(writes).toBe(0);
+ await b.getByRole("button",{name:"Approve once"}).click();
+ await expect.poll(()=>writes).toBe(1);
+ await expect(b.getByRole("button",{name:"Prepare action for approval"})).toBeDisabled();
+});
