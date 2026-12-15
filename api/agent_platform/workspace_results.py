@@ -10,6 +10,8 @@ HINTS={
     "http_not_found":"Check the requested resource and account access.",
     "approval_required":"The provider requires an interactive approval.",
     "invalid_arguments":"Inspect the advertised schema and correct the arguments.",
+    "action_policy_denied":"The action was denied by the local connection or action policy; inspect current account authorization and action identity.",
+    "local_permission_denied":"A local permission or artifact authorization check denied the operation.",
     "schema_changed":"Describe the current tool before calling it.",
     "output_schema":"The provider result did not match its advertised schema.",
     "transport_connect":"The provider connection failed.",
@@ -21,6 +23,14 @@ HINTS={
 def failure(exc,*,read=False):
     from .mcp_network_boundary import child_failure
     code=child_failure(exc)
+    if code=="child_rejected":
+        from .mcp_connections import ConnectionDenied
+        if isinstance(exc,ConnectionDenied):
+            code="action_policy_denied"
+        elif isinstance(exc,PermissionError):
+            code="local_permission_denied"
+        elif isinstance(exc,ValueError):
+            code="invalid_arguments"
     return {"status":"failed" if read else "unknown","error_code":code,
             "message":HINTS.get(code,"Provider operation did not return a confirmed result."),
             "retryable":bool(read and code in TRANSIENT),"do_not_retry":not read}
@@ -67,6 +77,45 @@ def validate_calendar_result(name,raw):
                 val=event[key]
                 if not isinstance(val,dict) or not isinstance(val.get("dateTime",val.get("date")),str):
                     raise ValueError("Invalid MCP structured content")
+
+def gmail_sent_metadata(sent_result,readback,arguments):
+    """Compare only exact provider-observed sent-message metadata.
+
+    Does not establish attachment byte equality, recipient mailbox delivery,
+    or semantic correctness. Never return addresses, subject or file names.
+    """
+    from collections import Counter
+    sent=result_object(sent_result)
+    received=result_object(readback)
+    if not isinstance(sent,dict) or not isinstance(received,dict):
+        return False
+    ident=sent.get("id")
+    if not isinstance(ident,str) or not ident or received.get("id")!=ident:
+        return False
+    labels=received.get("labelIds")
+    if not isinstance(labels,list) or "SENT" not in labels or "DRAFT" in labels:
+        return False
+    if "subject" in arguments and received.get("subject")!=arguments["subject"]:
+        return False
+    for source,target in (("to","toRecipients"),("cc","ccRecipients"),("bcc","bccRecipients")):
+        expected=arguments.get(source,[])
+        actual=received.get(target,[])
+        if (not isinstance(expected,list) or not isinstance(actual,list)
+                or not all(isinstance(x,str) for x in expected+actual)
+                or Counter(x.casefold() for x in expected)!=Counter(x.casefold() for x in actual)):
+            return False
+    expected=arguments.get("attachments",[])
+    actual=received.get("attachments",[])
+    if not isinstance(expected,list) or not isinstance(actual,list):
+        return False
+    def files(rows):
+        if not all(isinstance(r,dict) and isinstance(r.get("filename"),str)
+                   and isinstance(r.get("mimeType"),str) for r in rows):
+            return None
+        return Counter((r["filename"],r["mimeType"].lower()) for r in rows)
+    left,right=files(expected),files(actual)
+    return left is not None and right is not None and left==right
+
 
 def bounded_text(value,limit=300):
     return value[:limit] if isinstance(value,str) else ""

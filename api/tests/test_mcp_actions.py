@@ -95,8 +95,13 @@ def test_postgres_exact_approval_and_no_duplicate_dispatch(monkeypatch):
                       "approval_digest":draft["approval_digest"],"authorize":AsyncMock()}
                 args.update(overrides)
                 return await actions.approve(manager,**args)
-            draft=await prepare()
+            origin=uuid4()
+            draft=await actions.prepare(manager,owner=owner,alias=alias,capability="update",arguments={"value":42},conversation_id=conversation_id,origin_request_id=origin)
             assert draft["state"]=="pending"
+            exact={"owner":owner,"conversation_id":conversation_id,"aid":draft["action_id"]}
+            assert (await actions._bound_receipt(manager,**exact,expected_origin_request_id=origin))["state"]=="pending"
+            with pytest.raises(connections.ConnectionDenied):
+                await actions._bound_receipt(manager,**exact,expected_origin_request_id=uuid4())
             assert tool.ainvoke.await_count==0
             receipt_args={"owner":owner,"conversation_id":conversation_id,"aid":draft["action_id"],"allowed_actions":frozenset({(alias,"update")})}
             wait_args={k:v for k,v in receipt_args.items() if k!="allowed_actions"}
@@ -124,11 +129,26 @@ def test_postgres_exact_approval_and_no_duplicate_dispatch(monkeypatch):
             assert await actions.workflow_wait(manager,**wait_args)=={"state":"ready","action_id":draft["action_id"]}
             assert receipt["state"]=="completed" and receipt["provider_response_observed"]
             assert not receipt["effect_verified"] and not receipt["requires_user_approval"]
+            # Previous turns need not have populated the current discovery cache.
+            rediscover=AsyncMock(return_value=True)
+            historical={**receipt_args,"allowed_actions":frozenset(),"resolve_allowed":rediscover}
+            assert (await actions.conversation_receipt(manager,**historical))["state"]=="completed"
+            rediscover.assert_awaited_once_with(alias,"update")
+            assert tool.ainvoke.await_count==1
+            rediscover.reset_mock()
+            for bad in ({"owner":"other"},{"conversation_id":uuid4()}):
+                with pytest.raises(connections.ConnectionDenied):
+                    await actions.conversation_receipt(manager,**{**historical,**bad})
+            rediscover.assert_not_awaited()
+            rediscover.return_value=False
+            with pytest.raises(connections.ConnectionDenied):
+                await actions.conversation_receipt(manager,**historical)
             assert tool.ainvoke.await_count==1
             updates=await actions.conversation_updates(manager,owner=owner,conversation_id=conversation_id)
             assert len(updates)==1 and updates[0]["action_id"]==draft["action_id"]
             assert updates[0]["state"]=="completed" and updates[0]["provider_response_observed"]
-            assert set(updates[0])=={"action_id","conversation_id","state","expires_at","provider_response_observed","effect_verified"}
+            assert set(updates[0])=={"action_id","conversation_id","state","expires_at","provider_response_observed","effect_verified","request_id","resume_id"}
+            assert updates[0]["request_id"]==str(origin)
             assert await actions.conversation_updates(manager,owner=owner,conversation_id=uuid4())==[]
             assert await actions.conversation_updates(manager,owner="other",conversation_id=conversation_id)==[]
             changed=await prepare()
@@ -424,4 +444,168 @@ def test_app_action_uses_exact_review_and_returns_result_once(monkeypatch):
             assert tool.ainvoke.await_count==1
         finally:
             await pool.close()
+    asyncio.run(exercise())
+
+
+@pytest.mark.skipif(not os.getenv("MCP_TEST_DATABASE_URL"),reason="requires isolated MCP PostgreSQL CI")
+def test_workspace_plan_fence_and_ordered_stage_ids(monkeypatch):
+    import asyncpg
+    monkeypatch.setattr(actions,"require_action_gate",lambda:None)
+    alias="c"+"b"*30
+    schema={"type":"object","properties":{"value":{"type":"integer"}},"required":["value"]}
+    policy={"provider":"github","tool":"create_or_update_file","routine_eligible":True,
+            "required_scopes":[],"required_app_permissions":["contents:write"]}
+    tool=SimpleNamespace(name=broker.tool_alias(alias,policy["tool"]),args_schema=schema,description="Create file")
+    grant=broker.McpGrant(alias,"https://example.com/mcp",frozenset({"example.com"}),
+        {"Authorization":"Bearer synthetic-test-secret"},frozenset({policy["tool"]}),"sdk_auto")
+    account={"label":"Example account","automatic_actions":True}
+    monkeypatch.setattr(actions,"resolve",AsyncMock(return_value=(account,policy,grant,tool)))
+    async def exercise():
+        pool=await asyncpg.create_pool(os.environ["MCP_TEST_DATABASE_URL"],min_size=1,max_size=4)
+        try:
+            async with pool.acquire() as db:
+                await db.execute((Path(__file__).resolve().parents[1]/"agent_platform/migrations/20261205_mcp_action_approvals.sql").read_text())
+            manager=SimpleNamespace(pool=pool,cipher=connections.CredentialCipher(Fernet.generate_key().decode()))
+            owner=str(uuid4()); conversation=uuid4(); routine=(uuid4(),"Create the requested file")
+            async def prepare(stage,fingerprint,value=1):
+                return await actions.prepare(manager,owner=owner,alias=alias,capability=policy["tool"],
+                    arguments={"value":value},conversation_id=conversation,routine_request=routine,
+                    operation_key=stage,workspace_plan_digest=fingerprint)
+            first=await prepare("workspace-create","a"*64)
+            assert first["action_id"]==(await prepare("workspace-create","a"*64))["action_id"]
+            with pytest.raises(connections.ConnectionDenied):
+                await prepare("workspace-create","b"*64)
+            second=await prepare("workspace-populate","a"*64)
+            third=await prepare("workspace-populate-1","a"*64)
+            assert len({first["action_id"],second["action_id"],third["action_id"]})==3
+            with pytest.raises(connections.ConnectionDenied):
+                await prepare("workspace-populate-1","a"*64,value=2)
+        finally:
+            await pool.close()
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("bad_skeleton",[False,True])
+def test_native_document_phased_catalog_guard(monkeypatch,bad_skeleton):
+    """Exercise actual foreground authoring routing with synthetic provider receipts."""
+    from agent_platform import mcp_managed_catalog as catalog_module
+    from agent_platform import mcp_interactive
+    from agent_platform.google_workspace_mcp import endpoint
+    from agent_platform.workspace_authoring import document
+    spec={"title":"Report","sections":[{"heading":"Results","table":[["Metric","Value"],["Revenue","250"]]}]}
+    phases,tables=document(spec,phased=True)
+    ident="document_123"
+    calls=[]
+    def paragraph(style,text):
+        return {"paragraph":{"paragraphStyle":{"namedStyleType":style},
+            "elements":[{"textRun":{"content":text+"\n"}}]}}
+    def provider_doc(filled=False,broken=False):
+        content=[paragraph("TITLE","Report"),paragraph("HEADING_1","Results")]
+        for table in tables:
+            content.append({"startIndex":table["start"]+(1 if broken else 0),"table":{"tableRows":[
+                {"tableCells":[{"content":[{"startIndex":index,"paragraph":{"elements":[{"textRun":{"content":(value if filled else "")+"\n"}}]}}]}
+                  for index,value in zip(indices,values)]} for indices,values in zip(table["indices"],table["values"])]}})
+        return {"documentId":ident,"body":{"content":content}}
+    create_schema={"type":"object","properties":{"title":{"type":"string"},"contentMimeType":{"type":"string"}},
+                   "required":["title","contentMimeType"],"additionalProperties":False}
+    write_schema={"type":"object","properties":{"documentId":{"type":"string"},"requests":{"type":"array"}},
+                  "required":["documentId","requests"],"additionalProperties":False}
+    read_schema={"type":"object","properties":{"documentId":{"type":"string"},"fields":{"type":"string"}},
+                 "required":["documentId"],"additionalProperties":False}
+    async def resolve(manager,owner,account,name,**kwargs):
+        drive=account=="drive-account"
+        return {"automatic_actions":True},{"provider_driven_form":True},SimpleNamespace(url=endpoint("drive" if drive else "docs")),SimpleNamespace(args_schema=create_schema if drive else write_schema)
+    async def prepare(manager,**kwargs):
+        return kwargs
+    async def dispatch(catalog,draft,routine):
+        name=draft["capability"]; args=draft["arguments"]
+        calls.append((name,args))
+        if name=="create_file":
+            data={"id":ident,"mimeType":"application/vnd.google-apps.document"}
+        else:
+            data={"documentId":ident}
+        return {"status":"completed","action_id":str(uuid4()),"result":{"structuredContent":data}}
+    async def invoke(account,name,args,schema_sha256,**kwargs):
+        calls.append((name,args))
+        filled=sum(n=="update_doc" for n,_ in calls)==3
+        return {"status":"completed","result":{"structuredContent":provider_doc(filled,broken=bad_skeleton and not filled)}}
+    @asynccontextmanager
+    async def operation(*args):
+        yield
+    monkeypatch.setattr(actions,"action_enabled",lambda:True)
+    monkeypatch.setattr(mcp_interactive,"enabled",lambda:True)
+    monkeypatch.setattr(actions,"resolve",resolve)
+    monkeypatch.setattr(actions,"prepare",prepare)
+    monkeypatch.setattr(catalog_module,"_dispatch_foreground_draft",dispatch)
+    cat=SimpleNamespace(scheduled=False,manager=None,owner="test-owner",
+        _routine_request=(uuid4(),"Create report"),conversation_id=uuid4(),_origin_request_id=uuid4(),
+        _automatic_accounts={"drive-account","docs-account"},_operation=operation,_authorize=AsyncMock(),
+        describe=AsyncMock(return_value={"input_schema":read_schema,"schema_sha256":"schema"}),invoke=invoke)
+    live={("drive-account","create_file"),("docs-account","update_doc")}
+    tools=catalog_module.action_catalog_tools(cat,[],live_actions=live,live_aliases={"drive-account","docs-account"})
+    create=next(t for t in tools if t.name=="create_workspace_document")
+    result=asyncio.run(create.coroutine(drive_account="drive-account",editor_account="docs-account",kind="docs",
+        creation={"title":"Report","contentMimeType":"application/vnd.google-apps.document"},
+        updates={},authoring=spec,allow_multiple_batches=True))
+    names=[name for name,_ in calls]
+    assert result["file_id"]==ident
+    if bad_skeleton:
+        assert names==["create_file","update_doc","update_doc","read_doc"]
+        assert result["stage"]=="table_skeleton_readback" and result["status"]=="failed"
+        assert result["do_not_retry"] is True
+    else:
+        assert names==["create_file","update_doc","update_doc","read_doc","update_doc","read_doc"]
+        assert result["status"]=="completed" and result["quality"]["planned_content"]["status"]=="pass"
+        assert [args["requests"] for name,args in calls if name=="update_doc"]==[phase["requests"] for phase in phases]
+        assert result["objective_verified"] is False
+
+
+@pytest.mark.skipif(not os.getenv("MCP_TEST_DATABASE_URL"),reason="requires isolated PostgreSQL CI")
+def test_durable_document_review_receipts_and_owner_isolation():
+    """Real PostgreSQL: evidence requires the exact returned vision attempt and artifact."""
+    import asyncpg
+    import hashlib
+    from agent_platform.workspace_document_review import save_durable_page,load_durable_pages,coverage_summary
+    async def exercise():
+        db=await asyncpg.connect(os.environ["MCP_TEST_DATABASE_URL"])
+        owner,other=str(uuid4()),str(uuid4())
+        artifact,run,op=uuid4(),uuid4(),uuid4()
+        source=hashlib.sha256(b"native fixture").hexdigest()
+        review_key="b"*64
+        migrations=Path(__file__).resolve().parents[1]/"agent_platform/migrations"
+        try:
+            for name in ("20261125_shared_artifacts.sql","20261126_agent_media_attempts.sql","20261214_document_visual_pages.sql"):
+                await db.execute((migrations/name).read_text())
+            await db.execute("""INSERT INTO dz_agent_artifacts
+                (owner_id,id,filename,content_type,byte_count,sha256,nonce,ciphertext,direction,run_id)
+                VALUES($1,$2,'fixture.pdf','application/pdf',14,$3,$4,$5,'generated',$6)""",
+                owner,artifact,source,b"0"*12,b"fixture",run)
+            receipt={"operation_id":str(op),"gateway_request_id":"req","trace_id":"trace","model":"vision"}
+            row={"page":1,"total_pages":2,"image_sha256":"c"*64,"status":"pass","issues":[],"near_uniform":False}
+            async def save(**overrides):
+                await save_durable_page(db,**{**dict(owner=owner,artifact_id=artifact,source=source,
+                    review_key=review_key,run_id=run,row=row,receipt=receipt),**overrides})
+            with pytest.raises(ValueError,match="not persisted"):
+                await save()
+            await db.execute("""INSERT INTO dz_agent_media_attempts
+                (owner_id,run_id,operation_id,kind,request_sha256,state,gateway_request_id,trace_id)
+                VALUES($1,$2,$3,'vision',$4,'returned','req','trace')""",owner,run,op,"d"*64)
+            with pytest.raises(ValueError,match="not persisted"):
+                await save(owner=other)
+            with pytest.raises(ValueError,match="not persisted"):
+                await save(receipt={**receipt,"trace_id":"wrong"})
+            await save()
+            with pytest.raises(ValueError,match="not persisted"):
+                await save()
+            async def load(who=owner,digest=source):
+                return await load_durable_pages(db,owner=who,artifact_id=artifact,source=digest,review_key=review_key)
+            records=await load()
+            assert len(records)==1 and coverage_summary(2,records)["missing_pages"]==[2]
+            assert await load(other)==[] and await load(digest="f"*64)==[]
+            await db.execute("UPDATE dz_agent_media_attempts SET state='reserved' WHERE operation_id=$1",op)
+            assert await load()==[]
+        finally:
+            await db.execute("DELETE FROM dz_agent_artifacts WHERE owner_id=$1",owner)
+            await db.execute("DELETE FROM dz_agent_media_attempts WHERE owner_id=$1",owner)
+            await db.close()
     asyncio.run(exercise())

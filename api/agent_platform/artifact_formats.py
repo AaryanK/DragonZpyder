@@ -3,7 +3,6 @@ from io import BytesIO
 import json
 import zipfile
 import re
-import ast
 import math
 from pathlib import Path
 from threading import Lock
@@ -46,73 +45,6 @@ def _check_pdf_glyphs(font, values):
             raise PdfGlyphUnsupported("Installed PDF font does not cover the requested text")
 
 
-_CELL = re.compile(r"[A-Z]{1,2}[1-9][0-9]{0,2}\Z")
-
-
-def _formula_dependencies(address, formula):
-    """Validate local Excel expressions without executing or evaluating them."""
-    from openpyxl.utils.cell import coordinate_to_tuple
-
-    def coordinate(ref):
-        if not isinstance(ref, str) or not _CELL.fullmatch(ref):
-            raise ValueError("Invalid local spreadsheet reference")
-        row, col = coordinate_to_tuple(ref)
-        if row > 500 or col > 40:
-            raise ValueError("Formula outside spreadsheet bounds")
-        return row, col
-
-    target = coordinate(address)
-    if not isinstance(formula, str) or len(formula) > 256 or not formula.startswith("="):
-        raise ValueError("Invalid formula")
-    summed = re.fullmatch(r"=(SUM|AVERAGE|MIN|MAX|COUNT)\(([A-Z]{1,2}[1-9][0-9]{0,2}):([A-Z]{1,2}[1-9][0-9]{0,2})\)", formula)
-    if summed:
-        (r1, c1), (r2, c2) = [coordinate(ref) for ref in summed.groups()[1:]]
-        if r1 > r2 or c1 > c2:
-            raise ValueError("Invalid SUM range")
-        deps = {(r, c) for r in range(r1, r2+1) for c in range(c1, c2+1)}
-    else:
-        expr = formula[1:]
-        if not re.fullmatch(r"[A-Z0-9 .()+*/-]+", expr):
-            raise ValueError("Only local SUM or arithmetic formulas supported")
-        try:
-            tree = ast.parse(expr.strip(), mode="eval")
-        except (SyntaxError, ValueError, RecursionError):
-            raise ValueError("Invalid arithmetic formula") from None
-        deps = set()
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Name):
-                deps.add(coordinate(node.id))
-            elif isinstance(node, ast.Constant):
-                if type(node.value) not in (int, float) or not math.isfinite(node.value):
-                    raise ValueError("Invalid numeric formula literal")
-            elif not isinstance(node, (ast.Expression, ast.BinOp, ast.UnaryOp, ast.Load,
-                                       ast.Add, ast.Sub, ast.Mult, ast.Div, ast.UAdd, ast.USub)):
-                raise ValueError("Unsupported arithmetic formula")
-    if target in deps:
-        raise ValueError("Circular spreadsheet formula")
-    return target, deps
-
-
-def _validate_formulas(formulas):
-    graph = dict(_formula_dependencies(address, formula) for address, formula in formulas.items())
-    active, done = set(), set()
-
-    def visit(cell):
-        if cell in active:
-            raise ValueError("Circular spreadsheet formula")
-        if cell in done:
-            return
-        active.add(cell)
-        for dep in graph[cell]:
-            if dep in graph:
-                visit(dep)
-        active.remove(cell)
-        done.add(cell)
-
-    for cell in graph:
-        visit(cell)
-
-
 def _cell_readback_matches(actual, expected):
     # Excel serializes numeric values to finite decimal precision. Treat
     # equivalent rounded finite floats and blank cells as such; preserve exact
@@ -136,12 +68,21 @@ def _report_sections(spec):
     if not isinstance(sections,list) or len(sections)>30:
         raise ValueError("Invalid document sections")
     for section in sections:
-        if not isinstance(section,dict) or set(section)-{"heading","paragraphs","table"}:
+        if not isinstance(section,dict) or set(section)-{"heading","paragraphs","table","level","list_items","list_style","page_break_before"}:
             raise ValueError("Invalid document sections")
         heading=section.get("heading","")
         if not isinstance(heading,str) or len(heading)>160:
             raise ValueError("Invalid document sections")
         _text_blocks(section.get("paragraphs",[]),30)
+        if type(section.get("level",1)) is not int or section.get("level",1) not in (1,2,3):
+            raise ValueError("Invalid document heading level")
+        if type(section.get("page_break_before",False)) is not bool:
+            raise ValueError("Invalid document page break")
+        items=_text_blocks(section.get("list_items",[]),30,600)
+        if any(not item.strip() or "\n" in item or "\t" in item for item in items):
+            raise ValueError("List items must be nonempty single-line text")
+        if section.get("list_style","bullet") not in ("bullet","numbered") or ("list_style" in section and not items):
+            raise ValueError("Invalid document list style")
         if "table" in section:
             rows=section["table"]
             if not isinstance(rows,list) or not 2<=len(rows)<=100 or not isinstance(rows[0],list) or not 1<=len(rows[0])<=8:
@@ -149,74 +90,6 @@ def _report_sections(spec):
             if any(not isinstance(r,list) or len(r)!=len(rows[0]) or any(not isinstance(v,str) or len(v)>200 for v in r) for r in rows):
                 raise ValueError("Invalid document table")
     return sections
-
-
-def _verify_expected_values(sheet, expected):
-    """Evaluate only the previously validated local arithmetic and range-function subset.
-    
-    This is an independent numeric check against declared expected values,
-    not a complete spreadsheet engine or an assurance of source correctness.
-    """
-    from openpyxl.utils.cell import range_boundaries
-    import operator
-    if not isinstance(expected,dict) or len(expected)>100:
-        raise ValueError("Invalid expected formula values")
-    cache={}
-    binary={ast.Add:operator.add,ast.Sub:operator.sub,ast.Mult:operator.mul,ast.Div:operator.truediv}
-    def finite(value):
-        if type(value) not in (int,float) or not math.isfinite(value):
-            raise ValueError("Expected numeric formula operand")
-        return value
-    def read(address):
-        if address in cache:
-            return cache[address]
-        cell=sheet[address]
-        if cell.data_type!="f":
-            return cell.value
-        formula=cell.value
-        _formula_dependencies(address,formula)
-        match=re.fullmatch(r"=(SUM|AVERAGE|MIN|MAX|COUNT)\(([A-Z]{1,2}[1-9][0-9]{0,2}):([A-Z]{1,2}[1-9][0-9]{0,2})\)",formula)
-        if match:
-            function,start,end=match.groups()
-            left,top,right,bottom=range_boundaries(start+":"+end)
-            values=(read(c.coordinate) for row in sheet.iter_rows(min_row=top,max_row=bottom,min_col=left,max_col=right) for c in row)
-            numbers=[finite(v) for v in values if type(v) in (int,float)]
-            if function=="SUM":
-                result=sum(numbers)
-            elif function=="COUNT":
-                result=len(numbers)
-            elif function=="AVERAGE":
-                if not numbers:
-                    raise ValueError("Formula calculation failed")
-                result=sum(numbers)/len(numbers)
-            elif function=="MIN":
-                result=min(numbers,default=0)
-            else:
-                result=max(numbers,default=0)
-        else:
-            def expr(node):
-                if isinstance(node,ast.Constant):return finite(node.value)
-                if isinstance(node,ast.Name):
-                    value=read(node.id)
-                    return 0 if value is None else finite(value)
-                if isinstance(node,ast.UnaryOp):
-                    value=expr(node.operand)
-                    return -value if isinstance(node.op,ast.USub) else value
-                if isinstance(node,ast.BinOp):
-                    return finite(binary[type(node.op)](expr(node.left),expr(node.right)))
-                raise ValueError("Unsupported arithmetic formula")
-            result=expr(ast.parse(formula[1:].strip(),mode="eval").body)
-        cache[address]=finite(result)
-        return cache[address]
-    for address,value in expected.items():
-        if not isinstance(address,str) or not _CELL.fullmatch(address) or sheet[address].row>500 or sheet[address].column>40 or sheet[address].data_type!="f":
-            raise ValueError("Invalid expected formula values")
-        try:
-            actual=read(address)
-            if not math.isclose(finite(value),actual,rel_tol=1e-10,abs_tol=1e-10):
-                raise ValueError("Expected formula value mismatch")
-        except (ZeroDivisionError,OverflowError):
-            raise ValueError("Formula calculation failed") from None
 
 
 def _chart_data(spec):
@@ -239,8 +112,12 @@ def _workbook_sheets(spec):
     extra=spec.get("sheets",[])
     if not isinstance(extra,list) or len(extra)>7:
         raise ValueError("Invalid workbook sheet list")
-    result=[("Data",spec)]
-    seen={"data"}
+    primary=spec.get("sheet_name","Data")
+    if (not isinstance(primary,str) or not 1<=len(primary)<=31 or primary!=primary.strip()
+            or re.search(r"[\[\]:*?/\\\x00-\x1f]",primary) or primary.startswith("'") or primary.endswith("'")):
+        raise ValueError("Invalid primary worksheet name")
+    result=[(primary,spec)]
+    seen={primary.casefold()}
     for item in extra:
         if not isinstance(item,dict) or set(item)-{"name","rows","formulas","number_formats","expected_values","charts"}:
             raise ValueError("Invalid workbook sheet")
@@ -362,7 +239,7 @@ def _verify_word_rich_content(doc,data,expected,images):
             raise ValueError("Word image readback failed")
 
 
-def _slide_elements(slide, elements, slide_width, slide_height):
+def _slide_elements(slide, elements, slide_width, slide_height, *, compact=False, region=None):
     from pptx.util import Inches,Pt
     from pptx.dml.color import RGBColor
     from pptx.enum.shapes import MSO_SHAPE
@@ -382,6 +259,26 @@ def _slide_elements(slide, elements, slide_width, slide_height):
             raise ValueError("Invalid slide element")
         if any(type(entry[k]) not in (int,float) or abs(entry[k])>14 or not math.isfinite(entry[k]) for k in ("x","y","w","h")):
             raise ValueError("Invalid slide element position")
+        if region is not None:
+            if i==0:
+                from .workspace_authoring import readable_grid
+                # All entries are validated again before they are rendered.
+                if any(not isinstance(e,dict) or not isinstance(e.get("text"),str) or type(e.get("size")) is not int for e in elements):
+                    raise ValueError("Invalid slide element")
+                rx,ry,rw,rh=region
+                grid=readable_grid([e["text"] for e in elements],[max(12,e["size"]) for e in elements],
+                    x=rx*72,y=ry*72,width=rw*72,height=rh*72)
+            gx,gy,gw,gh,gs=grid[i]
+            entry={**entry,"x":gx/72,"y":gy/72,"w":gw/72,"h":gh/72,"size":int(gs)}
+            bg=entry["fill"] or "#FFFFFF"
+            def lum(hex_color):
+                channels=[int(hex_color[j:j+2],16)/255 for j in (1,3,5)]
+                linear=[v/12.92 if v<=.04045 else ((v+.055)/1.055)**2.4 for v in channels]
+                return sum(v*w for v,w in zip(linear,(.2126,.7152,.0722)))
+            l=lum(bg)
+            fg=lum(entry["color"])
+            if (max(l,fg)+.05)/(min(l,fg)+.05)<4.5:
+                entry["color"]="#000000" if (l+.05)/.05>=1.05/(l+.05) else "#FFFFFF"
         x,y,w,h=[Inches(entry[k]) for k in ("x","y","w","h")]
         if min(x,y)<0 or min(w,h)<Inches(.25) or x+w>slide_width or y+h>slide_height:
             raise ValueError("Invalid slide element position")
@@ -398,8 +295,12 @@ def _slide_elements(slide, elements, slide_width, slide_height):
         tf=shape.text_frame
         tf.word_wrap=True
         tf.text=entry["text"]
+        from .workspace_authoring import fit_slide_text
+        requested=max(min(12,entry["size"]),entry["size"]-2) if compact else entry["size"]
+        size=fit_slide_text(entry["text"],entry["w"]*72,entry["h"]*72,
+                            requested,minimum=min(12,requested)) if entry["text"] else requested
         for paragraph in tf.paragraphs:
-            paragraph.font.size=Pt(entry["size"])
+            paragraph.font.size=Pt(size)
             paragraph.font.bold=entry["bold"]
             paragraph.font.color.rgb=RGBColor.from_string(entry["color"][1:].upper())
         expected.append((name,(x,y,w,h),entry["text"]))
@@ -421,6 +322,17 @@ def render_document(kind: str, spec: dict) -> bytes:
         raise ValueError("Unsupported document type or invalid specification")
     if len(json.dumps(spec,ensure_ascii=False).encode())>100_000:
         raise ValueError("Document specification exceeds 100 KB")
+    from .document_templates import profile
+    design=profile(kind,spec.get("template_id"))
+    repair=spec.get("layout_repair")
+    if repair not in (None,"compact") and not (repair=="wide" and kind in ("pdf","docx","xlsx")) and not (repair=="reflow" and kind=="pptx"):
+        raise ValueError("Invalid renderer layout repair")
+    compact=repair=="compact"
+    wide=repair=="wide"
+    reflow=repair=="reflow"
+    ink_hex=design["ink"] if design else "17354A"
+    accent_hex=design["accent"] if design else "166B72"
+    paper_hex=design["paper"] if design else "EFF4F6"
     out=BytesIO()
     title=spec.get("title","Untitled")
     if not isinstance(title,str) or len(title)>200:
@@ -433,56 +345,78 @@ def render_document(kind: str, spec: dict) -> bytes:
 
     if kind=="pdf":
         from reportlab.lib.styles import getSampleStyleSheet
-        from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
+        from reportlab.lib.pagesizes import letter, landscape
+        from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, PageBreak, ListFlowable, ListItem
         from reportlab.lib import colors
         from reportlab.lib.styles import ParagraphStyle
         from reportlab.lib.enums import TA_LEFT
         from xml.sax.saxutils import escape
         from pypdf import PdfReader
+        page_size=landscape(letter) if wide else letter
         style=getSampleStyleSheet()
         paragraphs=strings(spec.get("paragraphs",[]),100,30_000)
         sections=_report_sections(spec)
         font = _pdf_font()
         values=[title,*paragraphs]
         for section in sections:
-            values.extend([section.get("heading",""),*section.get("paragraphs",[])])
+            values.extend([section.get("heading",""),*section.get("paragraphs",[]),*section.get("list_items",[])])
             values.extend(v for row in section.get("table",[]) for v in row)
         _check_pdf_glyphs(font, values)
-        navy=colors.HexColor("#17354A")
-        teal=colors.HexColor("#166B72")
-        for name in ("Title","BodyText","Heading2"):
+        navy=colors.HexColor("#"+ink_hex)
+        teal=colors.HexColor("#"+accent_hex)
+        for name in ("Title","BodyText","Heading1","Heading2","Heading3"):
             style[name].fontName=_PDF_FONT
             style[name].textColor=navy
-        style["Title"].fontSize=26
-        style["Title"].leading=32
+        style["Title"].fontSize=design["title"] if design else 26
+        style["Title"].leading=style["Title"].fontSize+6
         style["Title"].alignment=TA_LEFT
         style["Title"].spaceAfter=18
-        style["BodyText"].fontSize=10
-        style["BodyText"].leading=15
-        style["Heading2"].fontSize=15
-        style["Heading2"].leading=20
+        style["BodyText"].fontSize=design["body"] if design else 10
+        style["BodyText"].leading=style["BodyText"].fontSize+(3 if compact else 5)
+        style["Heading2"].fontSize=design["heading"] if design else 15
+        style["Heading2"].leading=style["Heading2"].fontSize+5
         style["Heading2"].spaceBefore=12
-        cell_style=ParagraphStyle("Cell",fontName=_PDF_FONT,fontSize=9,leading=12,textColor=navy)
+        base_heading_size=style["Heading2"].fontSize
+        for level,delta in ((1,0),(2,-2),(3,-4)):
+            heading_style=style["Heading"+str(level)]
+            heading_style.fontSize=max(10,base_heading_size+delta)
+            heading_style.leading=heading_style.fontSize+5
+            heading_style.spaceBefore=12
+        cell_style=ParagraphStyle("Cell",fontName=_PDF_FONT,fontSize=9,leading=11 if compact else 12,textColor=navy)
         header_style=ParagraphStyle("Header",parent=cell_style,textColor=colors.white)
         def para(value,style_):
             return Paragraph(escape(value).replace("\n","<br/>"),style_)
+        margin=72*design["margin"] if design else 64
+        if compact:margin=max(40,margin-12)
         story=[para(title,style["Title"])]
+        if design and design["cover"]:
+            story=[Spacer(1,100),para(title,style["Title"]),Spacer(1,12),
+                   para(design["label"],style["Heading2"]),PageBreak()]
         def body(items):
             for paragraph in items:
                 story.extend([para(paragraph,style["BodyText"]),Spacer(1,5)])
         body(paragraphs)
         for section in sections:
+            if section.get("page_break_before"):
+                story.append(PageBreak())
             if section.get("heading"):
-                story.append(para(section["heading"],style["Heading2"]))
+                # Preserve the original default visual size for level one.
+                heading_style=style["Heading"+str(section.get("level",1))]
+                story.append(para(section["heading"],heading_style))
             body(section.get("paragraphs",[]))
+            if section.get("list_items"):
+                numbered=section.get("list_style")=="numbered"
+                story.append(ListFlowable([ListItem(para(item,style["BodyText"])) for item in section["list_items"]],
+                    bulletType="1" if numbered else "bullet",start="1" if numbered else "bullet",
+                    bulletFontName=_PDF_FONT,bulletFontSize=style["BodyText"].fontSize,leftIndent=22))
             if "table" in section:
                 rows=section["table"]
                 table=Table([[para(v,header_style if i==0 else cell_style) for v in row] for i,row in enumerate(rows)],
-                    colWidths=[468/len(rows[0])]*len(rows[0]),repeatRows=1,hAlign="LEFT")
+                    colWidths=[(page_size[0]-2*margin-12 if design or compact or wide else 468)/len(rows[0])]*len(rows[0]),repeatRows=1,hAlign="LEFT")
                 table.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,0),navy),
-                    ("ROWBACKGROUNDS",(0,1),(-1,-1),[colors.HexColor("#EFF4F6"),colors.white]),
-                    ("VALIGN",(0,0),(-1,-1),"TOP"),("TOPPADDING",(0,0),(-1,-1),6),
-                    ("BOTTOMPADDING",(0,0),(-1,-1),6),("LINEBELOW",(0,-1),(-1,-1),.5,teal)]))
+                    ("ROWBACKGROUNDS",(0,1),(-1,-1),[colors.HexColor("#"+paper_hex),colors.white]),
+                    ("VALIGN",(0,0),(-1,-1),"TOP"),("TOPPADDING",(0,0),(-1,-1),4 if compact else 6),
+                    ("BOTTOMPADDING",(0,0),(-1,-1),4 if compact else 6),("LINEBELOW",(0,-1),(-1,-1),.5,teal)]))
                 story.extend([table,Spacer(1,10)])
         def footer(canvas,doc):
             w,h=doc.pagesize
@@ -491,7 +425,7 @@ def render_document(kind: str, spec: dict) -> bytes:
             canvas.setFont(_PDF_FONT,8)
             canvas.setFillColor(navy)
             canvas.drawRightString(w-doc.rightMargin,30,str(doc.page))
-        SimpleDocTemplate(out,title=title,leftMargin=64,rightMargin=64,topMargin=58,bottomMargin=52).build(story,onFirstPage=footer,onLaterPages=footer)
+        SimpleDocTemplate(out,title=title,pagesize=page_size,leftMargin=margin,rightMargin=margin,topMargin=58,bottomMargin=52).build(story,onFirstPage=footer,onLaterPages=footer)
         if not len(PdfReader(BytesIO(out.getvalue())).pages):
             raise ValueError("PDF readback failed")
     elif kind=="docx":
@@ -502,22 +436,66 @@ def render_document(kind: str, spec: dict) -> bytes:
         doc=Document()
         sections=_report_sections(spec)
         for page in doc.sections:
+            if wide:
+                from docx.enum.section import WD_ORIENT
+                page.orientation=WD_ORIENT.LANDSCAPE
+                page.page_width,page.page_height=Inches(11),Inches(8.5)
             page.top_margin=page.bottom_margin=Inches(.75)
-            page.left_margin=page.right_margin=Inches(.85)
-        for name,size in (("Normal",11),("Title",28),("Heading 1",16)):
+            margin=design["margin"] if design else .85
+            page.left_margin=page.right_margin=Inches(max(.55,margin-.15) if compact else margin)
+        heading_size=design["heading"] if design else 16
+        for name,size in (("Normal",design["body"] if design else 11),("Title",design["title"] if design else 28),
+                          ("Heading 1",heading_size),("Heading 2",max(12,heading_size-2)),
+                          ("Heading 3",max(10,heading_size-4))):
             font=doc.styles[name].font
-            font.name="Calibri"
+            font.name=design["font"] if design else "Calibri"
             font.size=Pt(size)
-            font.color.rgb=RGBColor.from_string("17354A")
-        doc.styles["Normal"].paragraph_format.space_after=Pt(6)
-        doc.add_heading(title,0)
+            font.color.rgb=RGBColor.from_string(accent_hex if design and name.startswith("Heading ") else ink_hex)
+        normal=doc.styles["Normal"].paragraph_format
+        normal.space_after=Pt(4 if compact else 8 if design else 6)
+        if design:
+            normal.line_spacing=1.08 if compact else 1.16
+            doc.styles["Heading 1"].paragraph_format.keep_with_next=True
+            doc.core_properties.title=title
+            doc.core_properties.subject=design["label"]
+            from docx.enum.text import WD_ALIGN_PARAGRAPH
+            page=doc.sections[0]
+            page.different_first_page_header_footer=design["cover"]
+            h=page.header.paragraphs[0]
+            h.text=design["label"].upper()
+            h.runs[0].font.size=Pt(9)
+            h.runs[0].font.color.rgb=RGBColor.from_string(accent_hex)
+            footer=page.footer.paragraphs[0]
+            footer.alignment=WD_ALIGN_PARAGRAPH.RIGHT
+            footer.add_run("Page ").font.size=Pt(9)
+            field=OxmlElement("w:fldSimple")
+            field.set(qn("w:instr"),"PAGE")
+            footer._p.append(field)
+        heading=doc.add_heading(title,0)
+        if design and design["cover"]:
+            heading.paragraph_format.space_before=Pt(110)
+            p=doc.add_paragraph(design["label"])
+            p.runs[0].font.color.rgb=RGBColor.from_string(accent_hex)
+            p.runs[0].font.size=Pt(16)
+            doc.add_page_break()
         for paragraph in strings(spec.get("paragraphs",[]),100,30_000):
             doc.add_paragraph(paragraph)
+        expected_structure=[]
         for section in sections:
             if section.get("heading"):
-                doc.add_heading(section["heading"],1)
+                level=section.get("level",1)
+                heading=doc.add_heading(section["heading"],level)
+                if section.get("page_break_before"):
+                    heading.paragraph_format.page_break_before=True
+                expected_structure.append((len(doc.paragraphs)-1,section["heading"],"Heading "+str(level),section.get("page_break_before",False)))
+            elif section.get("page_break_before"):
+                doc.add_page_break()
             for paragraph in section.get("paragraphs",[]):
                 doc.add_paragraph(paragraph)
+            for item in section.get("list_items",[]):
+                style_name="List Number" if section.get("list_style")=="numbered" else "List Bullet"
+                doc.add_paragraph(item,style=style_name)
+                expected_structure.append((len(doc.paragraphs)-1,item,style_name,False))
             if "table" in section:
                 rows=section["table"]
                 table=doc.add_table(rows=len(rows),cols=len(rows[0]))
@@ -531,7 +509,11 @@ def render_document(kind: str, spec: dict) -> bytes:
                             run.bold=True
                             run.font.color.rgb=RGBColor.from_string("FFFFFF")
                             shade=OxmlElement("w:shd")
-                            shade.set(qn("w:fill"),"17354A")
+                            shade.set(qn("w:fill"),ink_hex)
+                            cell._tc.get_or_add_tcPr().append(shade)
+                        elif design and i%2:
+                            shade=OxmlElement("w:shd")
+                            shade.set(qn("w:fill"),paper_hex)
                             cell._tc.get_or_add_tcPr().append(shade)
                 repeat=OxmlElement("w:tblHeader")
                 table.rows[0]._tr.get_or_add_trPr().append(repeat)
@@ -539,6 +521,10 @@ def render_document(kind: str, spec: dict) -> bytes:
         doc.save(out)
         verified=Document(BytesIO(out.getvalue()))
         _verify_word_rich_content(verified,out.getvalue(),expected_rich,expected_images)
+        for index,text,style_name,page_break in expected_structure:
+            p=verified.paragraphs[index]
+            if p.text!=text or p.style.name!=style_name or (page_break and p.paragraph_format.page_break_before is not True):
+                raise ValueError("DOCX section or list readback failed")
         if not verified.paragraphs or len(verified.tables)!=sum("table" in s for s in sections):
             raise ValueError("DOCX readback failed")
     elif kind=="xlsx":
@@ -546,6 +532,8 @@ def render_document(kind: str, spec: dict) -> bytes:
         from openpyxl.styles import Font, PatternFill, Alignment
         from openpyxl.utils import get_column_letter
         sheets=_workbook_sheets(spec)
+        from .workspace_local_formula import compile_workbook,evaluate_workbook
+        compile_workbook({name:sheet_spec.get("formulas",{}) for name,sheet_spec in sheets})
         book=Workbook()
         for index,(name,sheet_spec) in enumerate(sheets):
             ws=book.active if index==0 else book.create_sheet()
@@ -572,10 +560,9 @@ def render_document(kind: str, spec: dict) -> bytes:
                         cell.data_type="s"
                     if i==1:
                         cell.font=Font(bold=True,color="FFFFFF")
-                        cell.fill=PatternFill("solid",fgColor="263746")
-            # Only bounded local range functions and arithmetic; strings remain literal.
-            # Validate all dependencies before inserting any formula.
-            _validate_formulas(formulas)
+                        cell.fill=PatternFill("solid",fgColor=ink_hex if design else "263746")
+            # The workbook-wide compiler checked syntax and dependency cycles.
+            # Original formula text is preserved; ordinary strings stay literal.
             for address,formula in formulas.items():
                 ws[address]=formula
             formats=sheet_spec.get("number_formats",{})
@@ -594,9 +581,25 @@ def render_document(kind: str, spec: dict) -> bytes:
                 for cell in row:
                     cell.alignment=Alignment(vertical="center",wrap_text=True)
                     if i>1 and i%2==0:
-                        cell.fill=PatternFill("solid",fgColor="EFF4F6")
+                        cell.fill=PatternFill("solid",fgColor=paper_hex)
+            if compact or wide:
+                # Preserve values/formulas. Improve wrapping and page fit for
+                # ordinary-width tables; do not squeeze wide workbooks.
+                for i,row in enumerate(ws.iter_rows(),1):
+                    lines=1
+                    for cell in row:
+                        if isinstance(cell.value,str) and cell.data_type!="f":
+                            width=ws.column_dimensions[get_column_letter(cell.column)].width
+                            lines=max(lines,sum(max(1,math.ceil(len(line)/max(1,width-3))) for line in cell.value.split("\n")))
+                    ws.row_dimensions[i].height=min(360,max(24 if i==1 else 15,15*lines+5))
+                if ws.max_column<=8 or wide:
+                    ws.sheet_properties.pageSetUpPr.fitToPage=True
+                    ws.page_setup.orientation="landscape"
+                    ws.page_setup.fitToWidth=max(1,math.ceil(ws.max_column/8)) if wide else 1
+                    ws.page_setup.fitToHeight=0
+                    ws.print_title_rows="1:1"
             ws.freeze_panes="A2"
-            ws.row_dimensions[1].height=24
+            if not (compact or wide):ws.row_dimensions[1].height=24
             ws.sheet_view.showGridLines=False
             _add_workbook_charts(ws,sheet_spec.get("charts",[]))
         book.save(out)
@@ -619,9 +622,9 @@ def render_document(kind: str, spec: dict) -> bytes:
                     cell=actual.get(address)
                     if cell is None or cell.value != formula or cell.data_type!="f":
                         raise ValueError("XLSX formula readback mismatch")
-                _verify_expected_values(readback[name],sheet_spec.get("expected_values",{}))
                 if len(readback[name]._charts)!=len(sheet_spec.get("charts",[])):
                     raise ValueError("XLSX chart readback failed")
+            evaluate_workbook(readback,{name:sheet_spec.get("expected_values",{}) for name,sheet_spec in sheets})
         finally:
             readback.close()
     else:
@@ -650,33 +653,46 @@ def render_document(kind: str, spec: dict) -> bytes:
                 raise ValueError("Invalid slide layout")
             if layout=="blank":
                 slide=deck.slides.add_slide(deck.slide_layouts[6])
-                expected_elements.append(_slide_elements(slide,entry.get("elements",[]),deck.slide_width,deck.slide_height))
+                expected_elements.append(_slide_elements(slide,entry.get("elements",[]),deck.slide_width,deck.slide_height,compact=compact,region=(.65,.65,12,6.1) if reflow else None))
                 continue
             slide=deck.slides.add_slide(deck.slide_layouts[1])
             heading=slide.shapes.title
             heading.left,heading.top,heading.width,heading.height=Inches(.65),Inches(.55),Inches(12),Inches(1.0)
             heading.text=entry["title"]
+            from .workspace_authoring import fit_slide_text
+            title_size=design["title"] if design else 30
+            if compact:title_size=max(20,title_size-3)
+            title_size=fit_slide_text(entry["title"],12*72,72,title_size,minimum=20)
             for p in heading.text_frame.paragraphs:
-                p.font.size=Pt(30)
+                p.font.size=Pt(title_size)
                 p.font.bold=True
-                p.font.color.rgb=RGBColor.from_string("17354A")
+                p.font.color.rgb=RGBColor.from_string(ink_hex)
+                if design:p.font.name=design["font"]
             accent=slide.shapes.add_shape(MSO_SHAPE.RECTANGLE,0,0,deck.slide_width,Inches(.12))
             accent.fill.solid()
-            accent.fill.fore_color.rgb=RGBColor.from_string("166B72")
+            accent.fill.fore_color.rgb=RGBColor.from_string(accent_hex)
             accent.line.fill.background()
             body=slide.placeholders[1]
-            body.left,body.top,body.width,body.height=Inches(.72),Inches(1.8),Inches(11.7 if "chart" not in entry else 5.1),Inches(4.85)
+            body_height=2.0 if reflow and entry.get("elements") else 4.85
+            body.left,body.top,body.width,body.height=Inches(.72),Inches(1.8),Inches(11.7 if "chart" not in entry else 5.1),Inches(body_height)
             tf=body.text_frame
             tf.clear()
             tf.word_wrap=True
             if "chart" in entry and (len(bullets)>4 or any(len(b)>110 for b in bullets)):
                 raise ValueError("Slide chart layout requires concise bullets")
+            bullet_size=20 if len(bullets)>4 or "chart" in entry else 23
+            bullet_spacing=6 if compact else 12
+            if compact:bullet_size=max(14,bullet_size-2)
+            if bullets:
+                bullet_size=fit_slide_text("\n".join(bullets),(5.1 if "chart" in entry else 11.7)*72-24,
+                    body_height*72-len(bullets)*bullet_spacing,bullet_size,minimum=14)
             for i,bullet in enumerate(bullets):
                 p=tf.paragraphs[0] if i==0 else tf.add_paragraph()
                 p.text=bullet
-                p.font.size=Pt(20 if len(bullets)>4 or "chart" in entry else 23)
-                p.font.color.rgb=RGBColor.from_string("253B4A")
-                p.space_after=Pt(12)
+                p.font.size=Pt(bullet_size)
+                p.font.color.rgb=RGBColor.from_string(ink_hex if design else "253B4A")
+                if design:p.font.name=design["font"]
+                p.space_after=Pt(bullet_spacing)
             if "chart" in entry:
                 categories,series,chart_title=_chart_data(entry["chart"])
                 data=CategoryChartData()
@@ -699,7 +715,7 @@ def render_document(kind: str, spec: dict) -> bytes:
             p.text=str(len(deck.slides))
             p.font.size=Pt(10)
             p.font.color.rgb=RGBColor.from_string("64748B")
-            expected_elements.append(_slide_elements(slide,entry.get("elements",[]),deck.slide_width,deck.slide_height))
+            expected_elements.append(_slide_elements(slide,entry.get("elements",[]),deck.slide_width,deck.slide_height,compact=compact,region=(.72,4.0 if bullets else 1.8,5.1 if "chart" in entry else 11.7,2.65 if bullets else 4.85) if reflow else None))
         deck.save(out)
         checked=Presentation(BytesIO(out.getvalue()))
         if len(checked.slides)!=len(slides) or sum(s.has_chart for sl in checked.slides for s in sl.shapes)!=sum("chart" in s for s in slides):
@@ -807,15 +823,20 @@ def native_quality_evidence(kind, data, spec):
         from openpyxl import load_workbook
         book=load_workbook(BytesIO(data),read_only=False,keep_links=False)
         try:
+            from .workspace_local_formula import evaluate_workbook
+            sheets=_workbook_sheets(spec)
+            calculated=sum(evaluate_workbook(book,{name:sheet_spec.get("expected_values",{}) for name,sheet_spec in sheets}).values())
             count=confirmed=0
-            for name,sheet_spec in _workbook_sheets(spec):
+            for name,sheet_spec in sheets:
                 ws=book[name]
                 formulas={cell.coordinate for row in ws.iter_rows() for cell in row if cell.data_type=="f"}
                 checked=set(sheet_spec.get("expected_values",{}))
                 count+=len(formulas)
                 confirmed+=len(checked & formulas)
-            evidence.update(rows=book["Data"].max_row,columns=book["Data"].max_column,formulas=count,
+            primary=book[_workbook_sheets(spec)[0][0]]
+            evidence.update(rows=primary.max_row,columns=primary.max_column,formulas=count,
                 expected_values_checked=confirmed,all_formula_values_checked=bool(count) and count==confirmed,
+                formula_results_calculated=calculated,all_formula_results_calculated=bool(count) and count==calculated,
                 sheets=len(book.sheetnames),charts=sum(len(ws._charts) for ws in book.worksheets))
             if count!=confirmed:
                 warnings.append("formula_values_not_all_checked")

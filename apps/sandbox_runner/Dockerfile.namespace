@@ -12,7 +12,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libseccomp2 jq nodejs npm poppler-utils procps python3 python3-pip libsqlite3-0 libbz2-1.0 liblzma5 libffi8 libreadline8 libncursesw6 libssl3 zlib1g libexpat1 libuuid1 \
     python3-venv ripgrep tesseract-ocr tesseract-ocr-eng unzip wget zip util-linux coreutils \
     pkg-config python3-dev libcairo2-dev libpango1.0-dev libgl1 libegl1 \
-    fonts-dejavu fonts-liberation texlive-latex-base texlive-latex-extra \
+    fonts-dejavu fonts-liberation libreoffice-writer libreoffice-calc libreoffice-impress texlive-latex-base texlive-latex-extra \
     texlive-fonts-recommended texlive-science dvisvgm imagemagick pandoc \
     libegl-mesa0 libgl1-mesa-dri libgles2 openscad freecad \
     && rm -rf /var/lib/apt/lists/* \

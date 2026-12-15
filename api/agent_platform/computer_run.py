@@ -260,12 +260,17 @@ class ComputerRun:
         operation_id=uuid4()
         scope=ComputerScope('personal',self.scope.principal_id,str(operation_id))
         admission=self._operation_admission_factory(scope,operation_id)
+        if hasattr(admission,"bind_foreground_operation"):
+            admission.bind_foreground_operation(tool_id,args)
         child=ComputerRun(self._transport,ComputerRunGrant(scope,max_calls=1,
             deadline_seconds=max(60,min(600,int(self._time_left())))),
             admission=admission,authorize=self._authorize,direct_process=True)
         child.telemetry=self.telemetry
         try:
-            return await asyncio.wait_for(child._execute(tool_id,args),timeout=self._time_left())
+            output=await asyncio.wait_for(child._execute(tool_id,args),timeout=self._time_left())
+            if hasattr(admission,"record_foreground_return"):
+                await admission.record_foreground_return(output)
+            return output
         except BaseException:
             self.failure_code=child.failure_code or 'computer_operation_unconfirmed'
             self._blocked=True

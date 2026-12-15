@@ -201,12 +201,19 @@ with fitz.open(path) as doc:
     if pix.width*pix.height>5_000_000:
         raise ValueError("Rendered page exceeds pixel bound")
     output="preview-"+digest[:24]+"-"+str(page)+".jpg"
+    from collections import Counter
+    samples=pix.samples
+    stride=max(1,(pix.width*pix.height)//50000)
+    colors=Counter((samples[i]>>4,samples[i+1]>>4,samples[i+2]>>4) for i in range(0,len(samples),3*stride))
+    dominant=max(colors.values())/sum(colors.values())
     raw=pix.tobytes("jpeg",jpg_quality=85)
     if not 16<=len(raw)<=3*1024*1024:
         raise ValueError("Rendered page exceeds image bound")
     with open(output,"wb") as f:f.write(raw)
     out={"page":page,"total_pages":len(doc),"source_sha256":digest,"path":output,
          "image_sha256":hashlib.sha256(raw).hexdigest(),"width":pix.width,"height":pix.height,
+         "renderer_profile":hashlib.sha256(("pdf-page-v2:"+fitz.VersionBind).encode()).hexdigest(),
+         "raster_diagnostics":{"dominant_color_fraction":round(dominant,6),"findings":["near_uniform_page"] if dominant>=.999 else []},
          "ocr_status":"not_requested","limitations":["Raster rendering does not by itself verify text, equations or table values."]}
 if ocr:
     executable=shutil.which("tesseract")
@@ -276,11 +283,11 @@ def file_skill_tool():
 
 # Reviewed procedural knowledge; selection never adds execution authority.
 _AUTHORING_SKILLS = {
-    "document": "Plan audience, purpose, sections and evidence. Use native headings and real tables via sections with heading, paragraphs, and rectangular table rows, not Markdown pipes embedded in paragraphs. Avoid duplicated titles, invented sources or dates. For complex layout, use installed python-docx/ReportLab or another available authoring library inside the authorized VM; inspect generated pages and revise if needed. Match requested depth and preserve uncertainty.",
-    "spreadsheet": "Use one canonical dataset, actual numeric cells, local formulas, explicit number formats, readable columns and a clear header. Pass expected_values for each important formula against independently computed numeric targets and number_formats for column units. Check totals and formula dependencies. Recalculate in an available isolated spreadsheet engine when possible. Do not confuse stored formula syntax with correct results.",
-    "presentation": "Use widescreen unless requested otherwise. Give each slide a distinct purpose, concise evidence, visual hierarchy and charts where useful. Use native slide objects and optional chart with categories and named numeric series; maintain typography, margins and consistency. Render every slide in the authorized isolated computer if a renderer is available; inspect for overflow, clipping and unreadable type.",
+    "document": "Plan audience, purpose, sections and evidence. Use native headings and real tables via sections with heading, paragraphs, and rectangular table rows, not Markdown pipes embedded in paragraphs. For structured native Google Docs, each section can use paragraphs, list_items (flat single-line items), list_style (bullet or numbered), and page_break_before. Use the exact raw authorized editor request path or local authoring for richer tables/diagrams; do not misrepresent plain text as a native table. Avoid duplicated titles, invented sources or dates. For complex layout, use installed python-docx/ReportLab or another available authoring library inside the authorized VM; inspect generated pages and revise if needed. Match requested depth and preserve uncertainty.",
+    "spreadsheet": "Use one canonical dataset, actual numeric cells, local formulas, explicit number formats, readable columns and a clear header. Pass expected_values for each important formula against independently computed numeric targets and number_formats for column units. In structured native Google Sheets, optional per-sheet filter=true, freeze_columns (integer), and column_widths (zero-based string column keys to pixel widths, 50–600) improve real-world usability. Check totals and formula dependencies. Recalculate in an available isolated spreadsheet engine when possible. Do not confuse stored formula syntax with correct results.",
+    "presentation": "Use widescreen unless requested otherwise. Give each slide a distinct purpose, concise evidence, visual hierarchy and charts where useful. Use native slide objects and optional chart with categories and named numeric series; maintain typography, margins and consistency. For structured native Google Slides, use elements instead of cards for editable custom body arrangements; each has text, x, y, width, height in points and optional font_size, bold, kind (text or card). Use the 720×405 page safe bounds, avoid overlap, and leave room for the title and subtitle. Use more capable authorized local/remote tooling for images, charts and complex diagrams. Render every slide in the authorized isolated computer if a renderer is available; inspect for overflow, clipping and unreadable type. For generated or selected PDF/DOCX/XLSX/PPTX, use computer_review_render with file_id and expected source SHA256; repair=true permits one bounded content-preserving repair of native same-run output. It reviews actual pages, re-renders candidates and publishes only a qualified new version. Existing grant limits bound coverage to four pages, or two per version for automatic repair; do not claim full review for partial coverage. For long documents, continue_review=true accumulates up to 100 pages across authorized runs; combine with repair=true to stage and review a content-preserving candidate before final publication. Select the original and keep the exact criteria on continuation. For individual pages use computer_render_office_page or computer_read_pdf_page followed by image-hash-bound computer_review_render. Review the final version after any repair. Office compatibility rendering is not Google provider rendering.",
     "visualization": "Select the chart based on the question and actual data. Use the authorized computer for real Python plotting when requested. Verify axis units, scales, legend, labels and the actual output image; publish it separately. Never substitute QuickJS or a textual description for required Python execution.",
-    "verification": "Check required files, integrity, native structure, numerical claims, cross-file consistency and rendered appearance separately. Use deterministic assertions for numerical correctness. Report unverified quality dimensions and missing outputs. Repair bounded defects without replaying uncertain external actions.",
+    "verification": "Check required files, integrity, native structure, numerical claims, cross-file consistency and rendered appearance separately. Use deterministic assertions for numerical correctness. Report unverified quality dimensions and missing outputs. Use the source-bound document mode of computer_review_render when available; separate structural, calculation, semantic and visual evidence. Use the repaired file ID only when its publication is verified. Preserve the original and report incomplete review or unsupported repair. Repair bounded defects without replaying uncertain external actions.",
     "software": "Implement runnable, maintainable code, clear usage instructions, inputs and validation. Use actual authorized execution and tests where requested. Report exact execution evidence rather than inferring success from generated source.",
 }
 
@@ -293,7 +300,8 @@ def authoring_skill_tool():
         """Load concise reviewed instructions for one authoring or verification skill."""
         if skill not in _AUTHORING_SKILLS:
             raise ToolException("Unknown authoring skill")
-        return _AUTHORING_SKILLS[skill]
+        from .document_templates import describe
+        return _AUTHORING_SKILLS[skill]+describe(skill)
     load_authoring_skill.handle_tool_error=True
     return load_authoring_skill
 

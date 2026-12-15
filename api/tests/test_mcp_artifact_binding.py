@@ -115,3 +115,86 @@ def test_provider_neutral_exact_path_and_content_scope(monkeypatch):
         operation_input_limit({**op,"arguments":{**result,"target":"x"*17000}})
     with pytest.raises(PermissionError):
         operation_input_limit({**op,"audience":"app"})
+
+
+def test_google_provider_form_binding_keeps_exact_artifact_scope():
+    from agent_platform.mcp_artifact_binding import adapter_for_policy, schema_binding_allowed
+    from agent_platform.google_workspace_mcp import ISSUER
+    policy={**POLICY,"issuer":ISSUER,"interactive_form":True,"provider_driven_form":True}
+    assert adapter_for_policy(policy)=="gmail_attachment_v1"
+    assert schema_binding_allowed(policy)
+    alias="c"+"a"*30
+    args={**ARGS,"attachments":[{"filename":"lesson.mp4","mimeType":"video/mp4",
+                                  "content":base64.b64encode(b"x"*3900000).decode()}]}
+    op={"op":"interactive","name":"send_message","artifact_bound":True,"answers":None,
+        "grant":{"url":GMAIL_ENDPOINT,"provider_id":alias,"sdk_mode":"sdk_auto","capabilities":["send_message"]},
+        "payload":{"policy":policy,"connection_id":alias,"arguments":args}}
+    assert operation_input_limit(op)==MAX_ARTIFACT_WIRE_BYTES
+    for changed in (
+        {"policy":{**policy,"provider_driven_form":False}},
+        {"policy":{**policy,"provider_read":True}},
+        {"policy":{**policy,"issuer":"https://unreviewed.example"}},
+        {"policy":{**policy,"app_view":{ "tool":"send_message" }}},
+        {"connection_id":"c"+"b"*30},
+        {"artifact_binding":{"files":[]}},
+    ):
+        with pytest.raises(PermissionError):
+            operation_input_limit({**op,"payload":{**op["payload"],**changed}})
+    for bad in ({"audience":"app"},{"name":"other"},
+                {"grant":{**op["grant"],"capabilities":["send_message","other"]}}):
+        with pytest.raises(PermissionError):
+            operation_input_limit({**op,**bad})
+    generic={**op,"artifact_bound":[{"path":["attachments",0,"content"],"encoding":"base64"}]}
+    assert operation_input_limit(generic)==MAX_ARTIFACT_WIRE_BYTES
+
+
+def test_sent_readback_checks_identity_recipients_and_attachment_metadata():
+    from agent_platform.workspace_results import gmail_sent_metadata
+    args={**ARGS,"attachments":[{"filename":"lesson.mp4","mimeType":"video/mp4","content":"AA=="}]}
+    sent={"structuredContent":{"id":"message-123"}}
+    message={"id":"message-123","labelIds":["SENT"],"subject":ARGS["subject"],
+             "toRecipients":ARGS["to"],"attachments":[{"filename":"lesson.mp4","mimeType":"video/mp4"}]}
+    assert gmail_sent_metadata(sent,{"structuredContent":message},args)
+    for patch in ({"id":"other"},{"labelIds":["DRAFT"]},{"toRecipients":["other@example.com"]},
+                  {"attachments":[]},{"subject":"wrong"}):
+        assert not gmail_sent_metadata(sent,{"structuredContent":{**message,**patch}},args)
+    assert not gmail_sent_metadata(sent,{},args)
+
+
+def test_sent_readback_is_read_only_and_never_replays_send(monkeypatch):
+    from types import SimpleNamespace
+    from agent_platform import mcp_actions
+    from agent_platform.google_workspace_mcp import ISSUER
+    alias="c"+"a"*30
+    payload={"policy":{**POLICY,"issuer":ISSUER},"connection_id":alias,"artifact_binding":{"files":[{}]}}
+    args={**ARGS,"attachments":[{"filename":"lesson.mp4","mimeType":"video/mp4","content":"AA=="}]}
+    sent={"structuredContent":{"id":"message-123"}}
+    calls=[]
+    async def grant(**kw):
+        assert kw["capability"]=="get_message" and kw["alias"]==alias
+        return SimpleNamespace(url=GMAIL_ENDPOINT,capability_ids=frozenset({"get_message"}))
+    async def discover(*a,**kw):
+        return [object()]
+    async def invoke(**kw):
+        calls.append(kw["capability_id"])
+        assert kw["arguments"]=={"messageId":"message-123","messageFormat":"PLAIN_TEXT"}
+        return SimpleNamespace(result={"structuredContent":{"id":"message-123","labelIds":["SENT"],
+            "subject":ARGS["subject"],"toRecipients":ARGS["to"],"attachments":[{"filename":"lesson.mp4","mimeType":"video/mp4"}]}})
+    async def authorize():
+        return None
+    monkeypatch.setattr(mcp_actions,"discover_granted_mcp_tools",discover)
+    monkeypatch.setattr(mcp_actions,"invoke_granted_mcp_tool",invoke)
+    monkeypatch.setattr(mcp_actions,"input_schema",lambda _: {})
+    manager=SimpleNamespace(grant=grant)
+    async def verify():
+        return await mcp_actions._verify_sent_attachment_metadata(manager,owner="owner",payload=payload,
+            sent=sent,arguments=args,authorize=authorize)
+    result=asyncio.run(verify())
+    assert result["status"]=="sent_metadata_verified" and result["attachment_count"]==1
+    assert not result["attachment_bytes_verified"] and not result["recipient_delivery_verified"]
+    assert calls==["get_message"]
+    async def denied(**kw):
+        raise PermissionError()
+    manager.grant=denied
+    result=asyncio.run(verify())
+    assert result["status"]=="unconfirmed" and calls==["get_message"]

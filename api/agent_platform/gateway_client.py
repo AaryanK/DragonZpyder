@@ -1,0 +1,231 @@
+"""Shared, metered ChatOpenAI boundary for Deep Agents model invocations.
+
+Supervisor, named specialists, finalization and upstream summary calls reuse
+the same authenticated gateway client. No extra provider, tool binding,
+permission, parallel reservation or output ceiling is introduced.
+"""
+from __future__ import annotations
+
+import importlib
+import inspect
+import logging
+import os
+from contextvars import ContextVar
+
+from langchain_core.messages import HumanMessage
+from langchain_core.prompt_values import StringPromptValue
+from langchain_openai import ChatOpenAI
+
+from .gateway_context import (
+    LocalAgentRequestRejected, SUMMARY_CHUNK_BYTES, SUMMARY_OUTPUT_TOKENS,
+    encoded_size, preflight_gateway_payload, summary_plan, summary_step_prompt,
+)
+from .gateway_protocol import REQUEST_SHAPE_CODE
+
+log = logging.getLogger(__name__)
+_summary_active = ContextVar("dz_summary_active", default=False)
+
+
+def _summary_origin(config=None):
+    # Internal runnable metadata is server-generated; never derive this from
+    # user text or from a tool result that happens to imitate the template.
+    metadata = (config or {}).get("metadata") or {}
+    return _summary_active.get() or metadata.get("lc_source") == "summarization"
+
+
+def _payload_sizes(payload):
+    # Structural counters only, not raw input or provider data.
+    categories = {"instructions": 0, "user": 0, "assistant": 0, "tool_results": 0}
+    roles = {"system": "instructions", "developer": "instructions", "user": "user",
+             "assistant": "assistant", "tool": "tool_results"}
+    for message in payload.get("messages") or []:
+        if isinstance(message, dict) and message.get("role") in roles:
+            categories[roles[message["role"]]] += encoded_size(message)
+    return categories, encoded_size(payload.get("tools") or []), encoded_size(payload)
+
+
+def upstream_summary_templates():
+    """Resolve the templates in the installed dependencies, not a copied prompt."""
+    for module_name in (
+        "deepagents.middleware.summarization",
+        "langchain.agents.middleware.summarization",
+    ):
+        try:
+            module = importlib.import_module(module_name)
+        except ImportError:
+            continue
+        for name in ("DEEPAGENTS_DEFAULT_SUMMARY_PROMPT", "DEFAULT_SUMMARY_PROMPT"):
+            value = getattr(module, name, None)
+            if isinstance(value, str):
+                yield value
+
+
+def _single_human_text(value):
+    if isinstance(value, str):
+        return value
+    if isinstance(value, StringPromptValue):
+        return value.text
+    if (isinstance(value, (list, tuple)) and len(value) == 1
+            and isinstance(value[0], HumanMessage)
+            and isinstance(value[0].content, str)):
+        return value[0].content
+    return None
+
+
+def _summary_text(response):
+    if getattr(response, "tool_calls", None) or getattr(response, "invalid_tool_calls", None):
+        raise LocalAgentRequestRejected(400, "Unexpected tool call in context compaction",
+                                        code=REQUEST_SHAPE_CODE)
+    text = getattr(response, "content", None)
+    if not isinstance(text, str):
+        text = getattr(response, "text", None)
+        if callable(text):
+            text = text()
+    if not isinstance(text, str) or not text.strip():
+        raise LocalAgentRequestRejected(400, "Empty context compaction result",
+                                        code=REQUEST_SHAPE_CODE)
+    return text
+
+
+def bounded_summary_runnable(model):
+    """Adapt the upstream summarizer hook without an independent retry layer.
+
+    The upstream middleware continues to decide what history to offload and
+    which messages to keep. This adapter only produces its bounded summary.
+    """
+    from langchain_core.messages import get_buffer_string
+    from langchain_core.runnables import RunnableLambda
+
+    def prompt(messages):
+        template = next(upstream_summary_templates(), None)
+        if template is None:
+            raise LocalAgentRequestRejected(400, "Installed summary template unavailable",
+                                            code=REQUEST_SHAPE_CODE)
+        kwargs = {"format": "xml"} if "format" in inspect.signature(get_buffer_string).parameters else {}
+        history = get_buffer_string(messages, **kwargs)
+        return template.format(messages=history).rstrip()
+
+    def run(messages, config):
+        token = _summary_active.set(True)
+        try:
+            return _summary_text(model.invoke(prompt(messages), config,
+                                              **model._summary_options({})))
+        finally:
+            _summary_active.reset(token)
+
+    async def arun(messages, config):
+        token = _summary_active.set(True)
+        try:
+            return _summary_text(await model.ainvoke(prompt(messages), config,
+                                                     **model._summary_options({})))
+        finally:
+            _summary_active.reset(token)
+
+    return RunnableLambda(run, afunc=arun, name="dz_bounded_summary")
+
+
+class BoundedGatewayChatOpenAI(ChatOpenAI):
+    """SDK-compatible client with canonical gateway preflight and summary repair."""
+
+    def _get_request_payload(self, input_, *, stop=None, **kwargs):
+        payload = super()._get_request_payload(input_, stop=stop, **kwargs)
+        headers = self.default_headers or {}
+        parent = bool(headers.get("X-DragonZpyder-Parent-Job-Id"))
+        expanded = os.getenv("RAILWAY_ENVIRONMENT_NAME") == "production" and not parent
+        voice = headers.get("X-DZ-Interaction-Modality") == "voice" and not parent
+        ceiling = self.max_tokens
+        scoped = None if expanded else (4_096 if parent else 16_384)
+        if scoped is not None:
+            ceiling = min(ceiling, scoped) if type(ceiling) is int else scoped
+        sizes, schema_bytes, wire_bytes = _payload_sizes(payload)
+        source = "summarization" if _summary_active.get() else "agent_model"
+        # Role and origin IDs come only from the already authenticated client
+        # binding. Emit numeric size attribution, never payloads or credentials.
+        role = headers.get("X-DZ-Agent-Role", "supervisor")
+        if role not in {"supervisor", "analyst", "researcher", "builder", "verifier", "media"}:
+            role = "unknown"
+        log.info("DZ_AGENT_CONTEXT source=%s role=%s bytes=%d instruction_bytes=%d user_bytes=%d assistant_bytes=%d tool_result_bytes=%d schema_bytes=%d",
+                 source, role, wire_bytes, sizes["instructions"], sizes["user"],
+                 sizes["assistant"], sizes["tool_results"], schema_bytes)
+        try:
+            preflight_gateway_payload(payload, model=self.model_name, expanded=expanded,
+                                      output_ceiling=ceiling, voice_stream=voice)
+        except LocalAgentRequestRejected as exc:
+            # All exception text is a fixed protocol validation label.
+            # Never log prompts, schemas, arguments, identities or credentials.
+            log.warning("DZ_AGENT_PREFLIGHT_REJECTED code=%s status=%s reason=%s",
+                        exc.code, exc.status, exc.message)
+            raise
+        return payload
+
+    def _bounded_summary_plan(self, input_, kwargs, config=None):
+        # Only the recognizable tool-free upstream summary envelope may be
+        # transformed here. Ordinary user/agent requests remain unchanged.
+        if not _summary_origin(config):
+            return None
+        if any(kwargs.get(k) is not None for k in (
+            "tools", "functions", "tool_choice", "response_format",
+        )):
+            return None
+        text = _single_human_text(input_)
+        if text is None or encoded_size(text) - 2 <= SUMMARY_CHUNK_BYTES:
+            return None
+        return summary_plan(text, upstream_summary_templates())
+
+    def _summary_options(self, kwargs):
+        cap = self.max_tokens
+        if type(cap) is not int or cap < 1:
+            raise LocalAgentRequestRejected(400, "Missing configured output budget",
+                                            code=REQUEST_SHAPE_CODE)
+        for key in ("max_tokens", "max_completion_tokens"):
+            value = kwargs.get(key)
+            if value is not None:
+                if type(value) is not int or value < 1:
+                    raise LocalAgentRequestRejected(400, "Invalid output token limit",
+                                                    code=REQUEST_SHAPE_CODE)
+                cap = min(cap, value)
+        options = dict(kwargs)
+        options.pop("max_completion_tokens", None)
+        options["max_tokens"] = min(cap, SUMMARY_OUTPUT_TOKENS)
+        options["stream"] = False
+        return options
+
+    def invoke(self, input, config=None, *, stop=None, **kwargs):
+        plan = self._bounded_summary_plan(input, kwargs, config)
+        if plan is None:
+            return super().invoke(input, config, stop=stop, **kwargs)
+        prefix, parts, suffix = plan
+        options = self._summary_options(kwargs)
+        log.info("DZ_AGENT_SUMMARY_COMPACTION source=upstream_summary_template parts=%d history_chars=%d",
+                 len(parts), sum(len(part) for part in parts))
+        token = _summary_active.set(True)
+        try:
+            previous = ""
+            for index, part in enumerate(parts, 1):
+                prompt = summary_step_prompt(prefix, part, suffix, previous,
+                                             index=index, count=len(parts))
+                response = super().invoke(prompt, config, stop=stop, **options)
+                previous = _summary_text(response)
+            return response
+        finally:
+            _summary_active.reset(token)
+
+    async def ainvoke(self, input, config=None, *, stop=None, **kwargs):
+        plan = self._bounded_summary_plan(input, kwargs, config)
+        if plan is None:
+            return await super().ainvoke(input, config, stop=stop, **kwargs)
+        prefix, parts, suffix = plan
+        options = self._summary_options(kwargs)
+        log.info("DZ_AGENT_SUMMARY_COMPACTION source=upstream_summary_template parts=%d history_chars=%d",
+                 len(parts), sum(len(part) for part in parts))
+        token = _summary_active.set(True)
+        try:
+            previous = ""
+            for index, part in enumerate(parts, 1):
+                prompt = summary_step_prompt(prefix, part, suffix, previous,
+                                             index=index, count=len(parts))
+                response = await super().ainvoke(prompt, config, stop=stop, **options)
+                previous = _summary_text(response)
+            return response
+        finally:
+            _summary_active.reset(token)

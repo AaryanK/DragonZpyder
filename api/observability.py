@@ -85,7 +85,8 @@ def setup_telemetry(service_name="dragonzpyder-inference"):
     provider.add_span_processor(BatchSpanProcessor(
         CountingExporter(
             endpoint=host + "/api/public/otel/v1/traces",
-            headers={"Authorization": "Basic " + credentials},
+            headers={"Authorization": "Basic " + credentials,
+                     "x-langfuse-ingestion-version": "4"},
             timeout=8,
         ),
         max_queue_size=2048,

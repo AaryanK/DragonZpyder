@@ -146,6 +146,34 @@ def native_reconcilers(db,*,workspace=None):
         if info is not None and info["filename"]==name and info["content_type"]==artifacts.media_type(mime):
             return EffectProof(attempt.identity,"verified_applied","native_artifact_readback",info)
 
+    async def native_document(attempt):
+        from . import artifacts
+        args=attempt.args
+        name=artifacts.filename(args["name"])
+        if attempt.tool=="create_spreadsheet_artifact":
+            kind="xlsx"
+            specification={"rows":args["rows"],"formulas":args.get("formulas") or {},
+                "number_formats":args.get("number_formats") or {},"expected_values":args.get("expected_values") or {},
+                "sheets":args.get("sheets") or [],"charts":args.get("charts") or []}
+        else:
+            kind=args["kind"]
+            specification=args["specification"]
+        rows=await db.fetch("""SELECT id,sha256,editor_source FROM dz_agent_artifacts
+            WHERE owner_id=$1 AND run_id=$2 AND filename=$3 AND direction='generated'
+            AND storage_state='ready' AND editor_source IS NOT NULL LIMIT 3""",attempt.owner,attempt.run_id,name)
+        matches=[]
+        for row in rows:
+            source=artifacts.open_editor_source(attempt.owner,row["id"],row["sha256"],row["editor_source"])
+            if source=={"kind":kind,"specification":specification}:
+                matches.append(row)
+        if len(matches)!=1:
+            return None
+        row=matches[0]
+        info=await _ready_artifact(db,attempt,row["id"],row["sha256"])
+        if info is None:
+            return None
+        return EffectProof(attempt.identity,"verified_applied","native_document_source_readback",info)
+
     async def computer_publish(attempt):
         if workspace is None:
             return None
@@ -194,6 +222,8 @@ def native_reconcilers(db,*,workspace=None):
         return EffectProof(attempt.identity,"verified_applied","metered_media_artifact_readback",result)
 
     registry.register("create_text_artifact",text)
+    registry.register("create_document_artifact",native_document)
+    registry.register("create_spreadsheet_artifact",native_document)
     registry.register("computer_publish_file",computer_publish)
     registry.register("generate_image",media)
     registry.register("generate_speech",media)

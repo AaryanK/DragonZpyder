@@ -5,6 +5,9 @@ on:
       - 'apps/sandbox_runner/**'
       - 'api/agent_platform/computer.py'
       - 'api/agent_platform/computer_run.py'
+      - 'api/agent_platform/computer_artifacts.py'
+      - 'api/agent_platform/office_visual_render.py'
+      - 'api/tests/test_office_visual_render.py'
       - '.github/workflows/scoped-sandbox-runner.yml'
   push:
     branches: [develop]
@@ -67,3 +70,17 @@ jobs:
           printf '%s\n' '{"command":"printf DZ_SHELL_OK"}' | sudo tee /opt/dz-computer-requests/shell.json >/dev/null
           sudo chmod 0444 /opt/dz-computer-requests/shell.json
           run_guest terminal.exec /opt/dz-computer-requests/shell.json | /usr/bin/python3 -c 'import json,sys; p=json.load(sys.stdin); assert p["ok"] and p["result"]["exit_code"]==0 and p["result"]["stdout"]=="DZ_SHELL_OK",p'
+
+  office-render-fixtures:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends libreoffice-writer libreoffice-calc libreoffice-impress fonts-liberation
+      - run: python -m pip install pytest PyMuPDF python-docx python-pptx openpyxl
+      - run: python -m pytest -q api/tests/test_office_visual_render.py
