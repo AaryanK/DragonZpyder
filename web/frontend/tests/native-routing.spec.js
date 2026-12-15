@@ -861,7 +861,17 @@ test("V4 account appearance reads remote revision and updates through same-origi
   const nav=page.getByRole("navigation",{name:"التنقل الرئيسي"});
   await expect(nav).toHaveAttribute("dir","rtl",{timeout:12000});
   await expect(nav.getByRole("button",{name:"المشاريع"})).toBeVisible();
+  const quick=page.getByRole("button",{name:/ابحث في أي موضوع/});
+  await expect(quick).toBeVisible();
+  await quick.click();
+  await expect(page.locator("#message-input")).toHaveValue("ابحث معي في موضوع.");
   await expect(page.locator("#message-input")).toHaveAttribute("dir","auto");
+  await page.getByRole("button",{name:"Toggle assistant panel",exact:true}).click();
+  const context=page.getByRole("complementary",{name:"لوحة المساعد"});
+  await expect(context).toHaveAttribute("dir","rtl");
+  await expect(context.getByRole("button",{name:"السياق",exact:true})).toBeVisible();
+  await context.getByRole("button",{name:"إغلاق لوحة المساعد",exact:true}).click();
+  await expect(context).toHaveCount(0);
 });
 
 test("V4 project folders use persisted owner-scoped API and keep chat available",async({page})=>{
