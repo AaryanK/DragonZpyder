@@ -538,3 +538,54 @@ def test_native_document_phased_catalog_guard(monkeypatch,bad_skeleton):
         assert result["status"]=="completed" and result["quality"]["planned_content"]["status"]=="pass"
         assert [args["requests"] for name,args in calls if name=="update_doc"]==[phase["requests"] for phase in phases]
         assert result["objective_verified"] is False
+
+
+@pytest.mark.skipif(not os.getenv("MCP_TEST_DATABASE_URL"),reason="requires isolated PostgreSQL CI")
+def test_durable_document_review_receipts_and_owner_isolation():
+    """Real PostgreSQL: evidence requires the exact returned vision attempt and artifact."""
+    import asyncpg
+    import hashlib
+    from agent_platform.workspace_document_review import save_durable_page,load_durable_pages,coverage_summary
+    async def exercise():
+        db=await asyncpg.connect(os.environ["MCP_TEST_DATABASE_URL"])
+        owner,other=str(uuid4()),str(uuid4())
+        artifact,run,op=uuid4(),uuid4(),uuid4()
+        source=hashlib.sha256(b"native fixture").hexdigest()
+        review_key="b"*64
+        migrations=Path(__file__).resolve().parents[1]/"agent_platform/migrations"
+        try:
+            for name in ("20261125_shared_artifacts.sql","20261126_agent_media_attempts.sql","20261214_document_visual_pages.sql"):
+                await db.execute((migrations/name).read_text())
+            await db.execute("""INSERT INTO dz_agent_artifacts
+                (owner_id,id,filename,content_type,byte_count,sha256,nonce,ciphertext,direction,run_id)
+                VALUES($1,$2,'fixture.pdf','application/pdf',14,$3,$4,$5,'generated',$6)""",
+                owner,artifact,source,b"0"*12,b"fixture",run)
+            receipt={"operation_id":str(op),"gateway_request_id":"req","trace_id":"trace","model":"vision"}
+            row={"page":1,"total_pages":2,"image_sha256":"c"*64,"status":"pass","issues":[],"near_uniform":False}
+            async def save(**overrides):
+                await save_durable_page(db,**{**dict(owner=owner,artifact_id=artifact,source=source,
+                    review_key=review_key,run_id=run,row=row,receipt=receipt),**overrides})
+            with pytest.raises(ValueError,match="not persisted"):
+                await save()
+            await db.execute("""INSERT INTO dz_agent_media_attempts
+                (owner_id,run_id,operation_id,kind,request_sha256,state,gateway_request_id,trace_id)
+                VALUES($1,$2,$3,'vision',$4,'returned','req','trace')""",owner,run,op,"d"*64)
+            with pytest.raises(ValueError,match="not persisted"):
+                await save(owner=other)
+            with pytest.raises(ValueError,match="not persisted"):
+                await save(receipt={**receipt,"trace_id":"wrong"})
+            await save()
+            with pytest.raises(ValueError,match="not persisted"):
+                await save()
+            async def load(who=owner,digest=source):
+                return await load_durable_pages(db,owner=who,artifact_id=artifact,source=digest,review_key=review_key)
+            records=await load()
+            assert len(records)==1 and coverage_summary(2,records)["missing_pages"]==[2]
+            assert await load(other)==[] and await load(digest="f"*64)==[]
+            await db.execute("UPDATE dz_agent_media_attempts SET state='reserved' WHERE operation_id=$1",op)
+            assert await load()==[]
+        finally:
+            await db.execute("DELETE FROM dz_agent_artifacts WHERE owner_id=$1",owner)
+            await db.execute("DELETE FROM dz_agent_media_attempts WHERE owner_id=$1",owner)
+            await db.close()
+    asyncio.run(exercise())
