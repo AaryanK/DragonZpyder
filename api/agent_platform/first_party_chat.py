@@ -190,11 +190,14 @@ async def suggest_memory(payload:MemoryPreferenceProposal,request:Request):
     _memory_ready(request)
     from .memory import memory_settings
     from .personal_knowledge import proposed_preference
+    candidate=proposed_preference(payload.content)
     async with _conversation_db() as db:
         settings=await memory_settings(db,owner=owner)
-    if not settings["suggestions_enabled"]:
-        return {"candidate":None}
-    return {"candidate":proposed_preference(payload.content),
+        if not candidate or not settings["suggestions_enabled"] or not settings["recall_enabled"]:
+            return {"candidate":None}
+        if await db.fetchval("SELECT EXISTS(SELECT 1 FROM dz_personal_memory WHERE owner_id=$1 AND content=$2 AND recall_in_chat)",owner,candidate["content"]):
+            return {"candidate":None}
+    return {"candidate":candidate,
             "settings_revision":settings["revision"],"recall_enabled":settings["recall_enabled"]}
 
 
@@ -3892,9 +3895,12 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                     workflow_tools=bound_events if event_confirmation_id else [*workflow_tools,*bound_events]
             selected_model=model_client()
             memory_tools=[]
+            history_opted_in=False
             if (authority is None and getattr(request.app.state,"personal_memory_ready",False)
                     and os.getenv("DRAGONZPYDER_PERSONAL_MEMORY_RECALL_ENABLED", "1") == "1"):
-                from .memory import has_recall_memory,native_memory_tools
+                from .memory import has_recall_memory,native_memory_tools,memory_settings
+                settings=await memory_settings(db,owner=user)
+                history_opted_in=settings["recall_enabled"] and settings["history_enabled"]
                 if await has_recall_memory(db,owner=user):
                     async def authorize_memory():
                         if await _owner(request,changing=True)!=user:
@@ -3909,6 +3915,8 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                     # The context facade has already owner-filtered this ID and
                     # rechecks history consent before and after reading it.
                     from .execution_contract import personal_thread
+                    async with _conversation_db() as history_db:
+                        await _require_conversation(history_db,user=user,conversation_id=cid)
                     config={"configurable":{"thread_id":personal_thread(user,str(cid))}}
                     saved=await runtime._checkpointer.aget_tuple(config)
                     return (saved.checkpoint.get("channel_values") or {}).get("messages",[]) if saved else []
@@ -3920,7 +3928,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                     appearance_ready=bool(getattr(request.app.state,"personal_appearance_ready",False)),
                     memory_recall_ready=bool(getattr(request.app.state,"personal_memory_ready",False)
                         and os.getenv("DRAGONZPYDER_PERSONAL_MEMORY_RECALL_ENABLED","1")=="1"),
-                    history_reader=read_personal_history_checkpoint if runtime._checkpointer is not None else None)
+                    history_reader=read_personal_history_checkpoint if history_opted_in and runtime._checkpointer is not None else None)
                 product_tools=user_context_tools(user_context)
                 if user_context.appearance_ready:
                     product_tools.extend(appearance_tools(owner=user,db_factory=_conversation_db,authorize=authorize_product_context,foreground_message=payload.message))
