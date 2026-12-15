@@ -1,5 +1,12 @@
 # Codebase change records
 
+## 2026-12-14 — Expose existing sanitized termination and callback token evidence
+
+- `api/admin_evidence.py`: Project reviewed termination codes and bounded callback token totals/completeness for regular and failed chat/workflow receipts; unknown codes become `other`, missing fields remain null.
+- `api/tests/test_admin_evidence.py`: Exercise known and malicious reason values, missing numeric evidence, and terminal workflow projection.
+
+Qualification pending. These are existing callback observations, not full termination root-cause capture, context-source attribution, retry lineage or deployed-revision tracking.
+
 ## 2026-12-14 — Preserve sanitized error visibility when the admin journal is unavailable
 
 - `api/admin_records.py`: Separate validation and structured log emission from database persistence.
