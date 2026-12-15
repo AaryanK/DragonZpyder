@@ -1017,6 +1017,9 @@ Existing paths: `web/main.py`, `web/frontend/src/runtime.jsx`, `web/frontend/src
 
 - [`web/frontend/src/workspace-layout.js`](../../web/frontend/src/workspace-layout.js) — Bounded layout and source verification helpers.
 - [`web/frontend/src/shared-table-views.js`](../../web/frontend/src/shared-table-views.js) — Bounded ACL-authorized shared table draft projections, numeric analysis, chart pagination and exact successor write receipts.
+- [`web/frontend/src/workspace-ui-copy.js`](../../web/frontend/src/workspace-ui-copy.js) — Five-language bounded workspace layout control copy and direction.
+- [`web/frontend/src/cad-box.js`](../../web/frontend/src/cad-box.js) — Analytic rectangular prism STEP generation and local kernel dimension acceptance predicate.
+- [`web/frontend/src/extension-table.js`](../../web/frontend/src/extension-table.js) — Pure bounded extension table validation and exact-read cell edit staging.
 - [`web/frontend/src/component-contracts.js`](../../web/frontend/src/component-contracts.js) — Versioned catalog for existing GenUI types and safe placement policy; checked against server surface and renderers.
 - [`web/frontend/src/spatial-mesh.js`](../../web/frontend/src/spatial-mesh.js) — Validated STL and 3DXML tessellations, assembly transforms and deterministic camera/gesture actions.
 - [`web/frontend/src/cad-worker.js`](../../web/frontend/src/cad-worker.js) — Single-job, local Open CASCADE STEP tessellation worker with bounded output.
