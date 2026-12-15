@@ -75,6 +75,32 @@ function NativeToolForm({description,session,scope,onClose}){
   {result&&<NativeResult result={result} session={session} scope={scope} selectionVersion={selectionVersion} tool={description.tool_name}/>}
  </section>;
 }
+// A generated component may name a candidate tool, never its schema, arguments,
+// credentials or authority. Only an explicit Open resolves the live owner grant.
+export function NativeMcpToolWidget({account,tool,origin}){
+ const state=useWorkspaceState(),[description,setDescription]=React.useState(null),[status,setStatus]=React.useState(""),[busy,setBusy]=React.useState(false);
+ const active=React.useRef(null);
+ const current=()=>Boolean(origin&&state.firstParty&&workspaceState.session===origin.session&&workspaceState.conversationId===origin.conversationId&&workspaceState.selectionVersion===origin.selectionVersion&&!workspaceState.archiveSelected);
+ React.useEffect(()=>{setDescription(null);setStatus("");setBusy(false);return()=>{active.current?.abort();active.current=null;};},[account,tool,origin?.session,origin?.conversationId,origin?.selectionVersion]);
+ async function open(){
+  if(!current()||active.current||description)return;
+  const c=new AbortController();active.current=c;setBusy(true);setStatus("");
+  try{
+   const inventory=nativeToolInventory(await requestJson(route(account),{signal:c.signal})),entry=inventory?.find(x=>x.tool_name===tool);
+   if(!entry)throw Error("Tool unavailable");
+   if(c.signal.aborted||active.current!==c||!current())return;
+   const d=nativeToolDescription(await requestJson(route(account)+"/describe",{method:"POST",body:{tool_name:tool},signal:c.signal}),account,entry);
+   if(!d)throw Error("Schema unavailable");
+   if(!c.signal.aborted&&active.current===c&&current())setDescription({value:d,origin});
+  }catch{if(!c.signal.aborted&&active.current===c&&current())setStatus("This tool is not currently available for the connected account.");}
+  finally{if(active.current===c){active.current=null;if(current())setBusy(false);}}
+ }
+ const selected=current()&&description&&description.origin.session===origin.session&&description.origin.conversationId===origin.conversationId&&description.origin.selectionVersion===origin.selectionVersion&&description.value.account_id===account&&description.value.tool_name===tool?description.value:null;
+ if(!current())return <p>Open this component in its authenticated originating conversation.</p>;
+ return <section aria-label="Proposed native MCP tool"><p>{tool} · candidate connected capability. Opening inspects the live schema; no tool is executed.</p>
+ {selected?<NativeToolForm key={selected.schema_sha256+":"+origin.selectionVersion} description={selected} session={origin.session} scope={origin.conversationId} onClose={()=>setDescription(null)}/>:<button type="button" disabled={busy} onClick={()=>void open()}>Open reviewed native tool</button>}
+ {status&&<p role="status">{status}</p>}</section>;
+}
 export function NativeMcpWorkspace({accounts,session,scope}){
  const state=useWorkspaceState(),selectionVersion=state.selectionVersion;
  if(state.session!==session||state.conversationId!==scope||state.archiveSelected)return null;
