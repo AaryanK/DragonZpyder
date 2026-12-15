@@ -247,7 +247,7 @@ jobs:
           PYTHONPATH: .
         run: |
           python -m compileall -q agent_platform tests
-          python -m pytest -q tests/test_product_appearance.py tests/test_workflow_capability_bindings.py tests/test_workflow_reference_contract.py
+          python -m pytest -q tests/test_product_appearance.py tests/test_workflow_capability_bindings.py tests/test_workflow_reference_contract.py tests/test_mcp_connections.py tests/test_mcp_actions.py -k "not postgres"
 
   production-web-image:
     name: Production Web Docker context build
