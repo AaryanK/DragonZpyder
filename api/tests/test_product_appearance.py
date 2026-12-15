@@ -618,3 +618,33 @@ def test_opt_in_layout_learning_is_bounded_and_erased_on_disable():
         latest=await update_appearance(db,owner="a",payload=AppearanceInput(expected_revision=latest["revision"],patch=AppearancePatch(adaptiveLearning=False)))
         assert "adaptive_feedback" not in latest and "_adaptiveFeedback" not in db.rows["a"]["preferences"]
     asyncio.run(run())
+
+
+def test_explicit_per_task_templates_preserve_owner_scope_and_reject_response_bindings():
+    from uuid import uuid4
+    profile={"panels":[{"id":"chat","size":1},{"id":"work","size":4}]}
+    spatial={"panels":[{"id":"chat","size":1},{"id":"files","size":4}]}
+    for bad in [
+        {"unknown":profile},
+        {"analysis":{"panels":[{"id":"chat","size":1},{"id":"c_view","size":3}],"application":{"request_id":str(uuid4()),"widget_index":0}}},
+        {"analysis":{**profile,"owner_id":"other"}},
+        {"analysis":{"panels":[{"id":"chat","size":1},{"id":"chat","size":2}]}},
+        {"analysis":{"panels":[{"id":"chat","size":1},{"id":"work","size":2,"locked":None}]}},
+    ]:
+        with pytest.raises(ValidationError):
+            AppearancePatch(taskWorkspaceProfiles=bad)
+    async def run():
+        db=DB()
+        first=await update_appearance(db,owner="a",payload=AppearanceInput(expected_revision=0,patch=AppearancePatch(taskWorkspaceProfiles={"analysis":profile,"spatial":spatial},adaptiveTaskDiscovery=True)))
+        assert first["revision"]==1
+        assert first["preferences"]["taskWorkspaceProfiles"]=={"analysis":profile,"spatial":spatial}
+        assert (await get_appearance(db,owner="b"))["preferences"]["taskWorkspaceProfiles"]=={}
+        with pytest.raises(HTTPException) as error:
+            await update_appearance(db,owner="a",payload=AppearanceInput(expected_revision=0,patch=AppearancePatch(taskWorkspaceProfiles={})))
+        assert error.value.status_code==409
+        same=await update_appearance(db,owner="a",payload=AppearanceInput(expected_revision=1,patch=AppearancePatch(taskWorkspaceProfiles={"spatial":spatial,"analysis":profile})))
+        assert same["revision"]==1
+        next_state=await update_appearance(db,owner="a",payload=AppearanceInput(expected_revision=1,patch=AppearancePatch(taskWorkspaceProfiles={"analysis":profile})))
+        assert next_state["revision"]==2
+        assert next_state["preferences"]["taskWorkspaceProfiles"]=={"analysis":profile}
+    asyncio.run(run())
