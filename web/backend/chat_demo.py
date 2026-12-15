@@ -227,13 +227,15 @@ def _attachment_parts(items: list[Attachment]) -> tuple[list[dict], bool]:
 
 
 def _payload(body: ChatBody) -> dict:
+    from .agent_identity import AGENT_IDENTITY
     allowed = models()
     if body.model not in allowed:
         raise HTTPException(403, "Model is not enabled for this demo")
     if body.messages[-1].role != "user" or any(t.role not in ("user", "assistant") for t in body.messages):
         raise HTTPException(422, "Messages must contain user and assistant turns, ending with a user turn")
     parts, has_pdf = _attachment_parts(body.attachments)
-    messages = [{"role":t.role, "content":t.content} for t in body.messages[:-1]]
+    messages = [{"role":"system", "content":AGENT_IDENTITY}]
+    messages.extend({"role":t.role, "content":t.content} for t in body.messages[:-1])
     final = body.messages[-1].content
     if parts:
         messages.append({"role":"user", "content":[{"type":"text","text":final}, *parts]})

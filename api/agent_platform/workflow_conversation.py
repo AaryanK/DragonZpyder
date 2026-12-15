@@ -38,10 +38,11 @@ async def store_failure_reply(db, *, goal_id, owner, state, reason, sequence,
         return
     try:
         from .runtime import model_client
+        from .agent_identity import AGENT_IDENTITY
         from langchain_core.messages import SystemMessage, HumanMessage
         model = model_client(parent_job_id=str(goal_id))
         response = await asyncio.wait_for(model.ainvoke([
-            SystemMessage(content="Explain the recorded workflow failure in one or two concise sentences. "
+            SystemMessage(content=AGENT_IDENTITY + "\n\n" + "Explain the recorded workflow failure in one or two concise sentences. "
                 "Use only the provided failure facts; do not invent a cause, claim success, perform actions, "
                 "or recommend replaying uncertain operations. Do not expose secrets or request credentials."),
             HumanMessage(content=fallback),

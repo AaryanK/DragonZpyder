@@ -17,6 +17,7 @@ from .progress_guard import stop_repeating_agent, stop_repeating_specialist, bou
 from .execution_contract import PRODUCTION_MODEL_TURNS, PRODUCTION_SPECIALIST_TURNS
 from .scientific_oracles import check_quadratic_gradient_step, check_trilinear_interpolation
 from .surfaces import SURFACES
+from .agent_identity import AGENT_IDENTITY
 
 VIRTUAL_TOOLS = ("ls", "read_file", "write_file", "edit_file", "glob", "grep")
 
@@ -268,6 +269,7 @@ def specialist_specs(models: dict | None = None, search_tools=None, *, backend=N
             ],
         })
     for spec in specs:
+        spec["system_prompt"] = AGENT_IDENTITY + "\n\n" + spec["system_prompt"]
         if spec["name"] in models:
             spec["model"] = models[spec["name"]]
         if backend is not None:
@@ -476,7 +478,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
     search_tools = []
     if product_surface not in ("dragonzpyder", "external", "operly"):
         raise ValueError("Unknown agent product surface")
-    prompt = SUPERVISOR_PROMPT + current_research_context()
+    prompt = AGENT_IDENTITY + "\n\n" + SUPERVISOR_PROMPT + current_research_context()
     if interaction_modality not in ("text", "voice"):
         raise ValueError("Unknown interaction modality")
     surface_binding = SURFACES.bind(product=product_surface, name=client_surface, modality=interaction_modality)

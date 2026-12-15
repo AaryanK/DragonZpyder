@@ -98,6 +98,9 @@ def test_full_model_catalogue_and_any_price_chat(monkeypatch):
                 assert response.json()["text"] == "Mock completion"
                 assert response.json()["model"] == model_id
             assert [body["model"] for body in requests] == [EXPENSIVE["id"], UNPRICED["id"]]
+            assert all(body["messages"][0]["role"] == "system" for body in requests)
+            assert all("You are DragonZpyder" in body["messages"][0]["content"]
+                       and "not ChatGPT" in body["messages"][0]["content"] for body in requests)
 
             denied = client.post("http://localhost/mesh/chat",
                 headers=headers, json={"model": "nonexistent/model",
