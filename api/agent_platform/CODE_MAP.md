@@ -1,5 +1,7 @@
 # api/agent_platform — navigation
 
+Core harness reliability (2026-12-15, review branch): `runtime.py` binds `gateway_client.py` on the existing metered gateway path. `gateway_context.py` applies the same protocol validator locally and bounds recognized standalone summary history into rolling requests. `harness.py` configures earlier upstream compaction for gateway supervisors/specialists and bounded output repair; `progress_guard.py` retains exact graph-local receipt pages. No new tool authority, provider, scheduler or canonical checkpoint rewrite. CI and authenticated long-objective replay pending; exact historical summary producer not yet conclusively attributed.
+
 GitHub App read pilot (2026-12-09): `mcp_connections.py` registers a pinned GitHub provider only under `DRAGONZPYDER_GITHUB_APP_MCP_ENABLED=1`, with environment-held client credentials and the existing owner-bound OAuth manager. Only `get_file_contents` and `issue_read` are reviewed; no write or scheduled grants. Real browser OAuth and egress qualification pending.
 
 
@@ -86,6 +88,8 @@ Source reading (opt-in): `web_research.py` creates a fresh search/fetch grant fo
 | [`frontier_batch.py`](frontier_batch.py) | Navigation hint: frontier batch; source behavior not independently reviewed. | Indexed |
 | [`frontier_stress.py`](frontier_stress.py) | Navigation hint: frontier stress; source behavior not independently reviewed. | Indexed |
 | [`gateway_parent_budget.py`](gateway_parent_budget.py) | ParentBudgetGateway reserves a conservative ceiling before dispatch; ambiguous costs retain their hold. | Reviewed |
+| [`gateway_context.py`](gateway_context.py) | Local protocol preflight, bounded summary partitioning and rolling request assembly. | CI pending |
+| [`gateway_client.py`](gateway_client.py) | Shared gateway SDK client with local rejection and upstream summary adapter. | CI pending |
 | [`gateway_protocol.py`](gateway_protocol.py) | Validates bounded internal OpenAI-compatible tool-call request and response schemas; never executes tools. | Reviewed |
 | [`voice_presentation.py`](voice_presentation.py) | Speech projection, phrase buffer and conservative conversational preview eligibility. | Implemented; verification pending |
 | [`gateway_stream.py`](gateway_stream.py) | Assemble bounded upstream SSE, deliver provisional SDK text and withhold terminal tool calls/receipt until validated accounting. | Implemented; verification pending |
