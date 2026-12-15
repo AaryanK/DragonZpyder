@@ -13,3 +13,51 @@ IDs, scope consent, provenance, deletion and digest verification is still
 required. The Operly computer runner remains workspace-scoped: a Personal
 computer capability requires its own reviewed authorization policy.
 No production database setting is changed by this commit.
+
+
+## Native personal intelligence
+
+The existing native owner-scoped memory table remains authoritative. One
+additive settings table stores account recall, preference suggestion and
+prior-history switches with an exact revision. Existing per-record recall
+is preserved; suggestions and earlier-conversation retrieval default off.
+Disabling account recall suppresses both native search and history search,
+without deleting user-owned records. The optional Mem0 database and
+embedding transport are unchanged; no native records are exported there.
+
+Native retrieval ranks at most 200 permitted memories using exact phrase,
+token and reviewed concept matches; up to five records are returned.
+This is not embedding-based semantic search. The lazy user-context memory
+section exposes a bounded explicit preference profile and contradictory
+statements instead of inferring a single preference. Current task
+instructions override the profile, and it never grants execution authority.
+Corrections use the exact current content/recall SHA-256 fence and readback;
+they do not create another memory. The digest is a content comparison,
+not a chronological revision or immutable history. Existing deletion
+removes only the saved record, not the original conversation.
+
+Web preference suggestions use short explicit user statements (four
+allowlisted interaction preference categories). The user opts in, reviews
+and explicitly confirms each candidate. Already-saved exact statements are
+suppressed; conflicting memories remain user-editable. No general automatic
+extraction, inferred traits or unattended proactive execution is implied.
+Web and Android use the same authenticated memory settings and CRUD service.
+Android currently supports account settings and saved-memory management,
+not the inline chat suggestion UI.
+
+When separately opted in, the existing interactive user context facade
+may search bounded prior native user messages through the existing
+owner-bound checkpointer. It checks live consent and ownership before
+reading and before returning, excludes current conversation, synthetic
+and known server-augmented turns, and returns only relevant excerpts.
+No new index of transcripts or background authority; search is partial
+(eight prior conversations, 60 messages each, six-second checkpoint-read
+budget). Archived histories and assistant/tool turns are excluded.
+
+Authenticated staging: run the existing live acceptance runner with
+`DZ_ACCEPTANCE_CASE=personal-memory` and its exact release, isolated HTTPS
+staging and two clean disposable principals requirements. It verifies two
+different explicit profiles, explicit confirmation, deduplication, mobile
+browser-session readback, owner/CSRF/stale correction fences, recall pause
+and cleanup. It is not a model response-tailoring benchmark, physical
+Android test or live semantic/history-recall qualification.
