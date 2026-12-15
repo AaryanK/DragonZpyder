@@ -1,5 +1,16 @@
 # Codebase change records
 
+## 2026-12-14 — Adaptive workspace six-area functional increments
+
+- `web/frontend/src/workspace-ui-copy.js`, `WorkspaceDesk.jsx`, `PersonalTemplate.jsx`: Localize 31 core layout controls in five existing languages, retain stable native layout identifiers and mark RTL control regions; recorded content is unchanged. Full product localization and assistive-device qualification remain open.
+- `web/frontend/src/ProductAppearance.jsx`, `WorkspaceDesk.jsx`: Learn from explicitly confirmed built-in layout choices, serialize feedback with account preference writes and verify revision/count receipts or read back; no implicit write replay or newly collected prompt data.
+- `web/frontend/src/spatial-mesh.js`, `SpatialArtifactPreview.jsx`: finite camera command parser shared by typed and opt-in on-device speech; no cloud fallback, no agent dispatch, visibility/unmount cleanup.
+- `web/frontend/src/cad-box.js`, `SpatialArtifactPreview.jsx`, `NativeFileLibrary.jsx`: analytic rectangular-prism STEP B-rep generator; new Files authoring UI requires local kernel import and dimension readback before enabling export. General CAD editing and proprietary representations are not implemented.
+- `web/frontend/src/extension-table.js`, `McpAppHost.jsx`: validated cell edit staging against verified reads, exact mount fencing, same existing declared capabilities and explicit review; no expanded provider authority.
+- `api/agent_platform/workflow_chains.py`, `first_party_chat.py`: deterministic typed record projection, admission checks for literal labels and kind, exact saved worksheet schema label-order validation under existing write lock. No change to core inference, context management, retry middleware or external provider authorization.
+- `web/frontend/scripts/test-workspace-runtime.mjs`, `web/frontend/tests/native-routing.spec.js`, `api/tests/test_workflow_capability_bindings.py`: regression cases for locale, finite camera commands, analytic STEP topology plus actual kernel round-trip, extension patch and ambiguous write isolation, and durable projection. Isolated exact-source assertions: locale 157, spatial 11, CAD structural 13, extension 13 (194 total). Not an integrated CI run; actual kernel, browser, live MCP, device and authenticated staging results remain unverified.
+- No merge or deployment. Parent branch conflicts and stacked PR reconciliation remain release gates.
+
 ## 2026-12-14 — Shared application views and adaptive shell localization
 
 - `web/frontend/src/shared-table-views.js`, `web/frontend/src/WorkspaceDesk.jsx`: Record editor and bounded numeric analysis with chart paging read and edit the same role-authorized table draft; no duplicated data store or provider request. Require exact successor write receipts and explicit readback after an unconfirmed write; never replay automatically.
