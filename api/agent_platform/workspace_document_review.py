@@ -13,7 +13,7 @@ ISSUES=frozenset({"clipped_text","overlap","blank_page","unreadable_text",
 REPAIRABLE={
     "pdf":{"clipped_text","overlap","table_clipping"},
     "docx":{"clipped_text","overlap","table_clipping"},
-    "pptx":{"clipped_text","overlap"},
+    "pptx":{"clipped_text","overlap","contrast","layout"},
     "xlsx":{"clipped_text","table_clipping"},
 }
 MAX_REVIEW_PAGES=4
@@ -64,7 +64,15 @@ def repair_spec(kind,spec,issues):
             not issues or not set(issues)<=REPAIRABLE[kind] or
             spec.get("layout_repair") is not None):
         return None
-    return {**spec,"layout_repair":"compact"}
+    profile="compact"
+    if kind in ("pdf","docx","xlsx") and "table_clipping" in issues:
+        profile="wide"
+    elif kind=="pptx":
+        if any(isinstance(s,dict) and s.get("elements") for s in spec.get("slides",[])):
+            profile="reflow"
+        elif set(issues)&{"contrast","layout"}:
+            return None
+    return {**spec,"layout_repair":profile}
 
 
 MAX_DOCUMENT_PAGES=100
