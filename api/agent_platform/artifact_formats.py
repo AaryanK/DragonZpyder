@@ -481,9 +481,10 @@ def render_document(kind: str, spec: dict) -> bytes:
         style["Heading2"].fontSize=design["heading"] if design else 15
         style["Heading2"].leading=style["Heading2"].fontSize+5
         style["Heading2"].spaceBefore=12
-        for level,delta in ((1,2),(3,-2)):
+        base_heading_size=style["Heading2"].fontSize
+        for level,delta in ((1,0),(2,-2),(3,-4)):
             heading_style=style["Heading"+str(level)]
-            heading_style.fontSize=style["Heading2"].fontSize+delta
+            heading_style.fontSize=max(10,base_heading_size+delta)
             heading_style.leading=heading_style.fontSize+5
             heading_style.spaceBefore=12
         cell_style=ParagraphStyle("Cell",fontName=_PDF_FONT,fontSize=9,leading=12,textColor=navy)
