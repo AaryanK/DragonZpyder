@@ -1,5 +1,15 @@
 # Codebase change records
 
+## 2026-12-14 — Everyday authoring primitives and readback
+
+- `api/agent_platform/workspace_authoring.py`: Compile native flat lists, section page breaks, bounded freeform slides, and sheet navigation controls without changing authorization or batch limits.
+- `api/agent_platform/workspace_quality.py`: Verify authored lists, explicit page breaks, freeform content and sheet navigation metadata; extend readback masks.
+- `api/agent_platform/mcp_managed_catalog.py`: Expose expanded authoring schemas and retain spreadsheet navigation inventory during bounded reads.
+- `api/agent_platform/artifact_formats.py`: Generate heading hierarchy, list and section pagination in downloadable PDF/DOCX; permit a named primary XLSX worksheet and read back its actual dimensions.
+- `api/agent_platform/artifacts.py`, `api/agent_platform/file_skills.py`: Expose authoring controls in existing tools and reviewed instructions.
+- `api/tests/test_workspace_quality.py`, `api/tests/test_shared_artifacts.py`: Add native request/readback fixtures and real downloadable format regression cases.
+- `docs/workspace-authoring-qualification.md`: Record feature scope and remaining qualification gates.
+
 ## 2026-12-14 — Native Google PDF review export
 
 - `api/agent_platform/workspace_pdf_preview.py`: Verify exact Drive identity, PDF MIME, base64 bounds and readback; store a same-run intermediate artifact without forwarding binary content to inference.
