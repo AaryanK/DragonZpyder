@@ -46,3 +46,57 @@ def test_candidate_bounds_and_conflicts():
     _,selected=candidates(rows,"brief answers")
     assert rows[0] in selected and rows[1] not in selected and rows[2] in selected
     assert len(selected)<=64 and sum(len(r["content"]) for r in selected)+len("brief answers")<=48000
+
+
+def test_real_local_embedding_comparison():
+    """Actual pinned model, independent hand-labeled synthetic recall cases.
+
+    This is a retrieval comparison, not a generative-agent benchmark or a
+    claim about production memory. No user content or inference API involved.
+    """
+    import os,json,time
+    from agent_platform.semantic_memory import _model
+    from agent_platform.personal_knowledge import rank_memories
+    path=os.getenv("DZ_CI_PINNED_EMBEDDING_MODEL")
+    if not path:
+        pytest.skip("Pinned model qualification is a dedicated CI job")
+    t=time.perf_counter()
+    _model(path)
+    cold_ms=(time.perf_counter()-t)*1000
+    cases=[
+        ("I own a golden retriever.","What breed is my dog?"),
+        ("I am a physician.","What is my occupation as a doctor?"),
+        ("I reside in Wichita, Kansas.","Where do I live?"),
+        ("I play the piano every evening.","Which musical instrument do I practice?"),
+        ("I study particle physics.","What scientific field do I study?"),
+        ("I prefer concise answers.","brief responses"),
+        ("My favorite dessert is apple pie.","favorite dessert"),
+        ("I maintain a research repository.","research repository"),
+    ]
+    baseline=hybrid=0
+    baseline_rr=hybrid_rr=0
+    latencies=[]
+    for fact,query in cases:
+        target=row(fact)
+        private=row(query,False)
+        records=[target,private,row("The bicycle has a flat tire."),row("The server is backed up on Friday."),row("My office has a window.")]
+        initial=rank_memories(records,query)
+        t=time.perf_counter()
+        result,used=asyncio.run(retrieve(records,query,path=path))
+        latencies.append((time.perf_counter()-t)*1000)
+        assert used, "Actual local embedding inference did not complete"
+        assert private not in result
+        for answer in (initial,result):
+            assert len(answer)<=5 and all(x in records for x in answer)
+        baseline+=target in initial;hybrid+=target in result
+        baseline_rr+=1/(initial.index(target)+1) if target in initial else 0
+        hybrid_rr+=1/(result.index(target)+1) if target in result else 0
+        if target in initial[:2]:
+            assert target in result[:2]
+    report={"evaluation_class":"actual-local-embedding-retrieval","model_revision":"c9745ed1d9f207416be6d2e6f8de32d1f16199bf",
+        "product_revision":os.getenv("GITHUB_SHA"),"cases":len(cases),
+        "lexical_hits":baseline,"hybrid_hits":hybrid,"lexical_mrr":baseline_rr/len(cases),
+        "hybrid_mrr":hybrid_rr/len(cases),"cold_load_ms":cold_ms,"warm_max_ms":max(latencies),
+        "user_data_used":False,"paid_inference_calls":0}
+    print("DZ_EMBEDDING_COMPARISON "+json.dumps(report,sort_keys=True))
+    assert hybrid>=baseline and hybrid>=5

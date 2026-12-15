@@ -125,7 +125,15 @@ def reviewed_public_catalog_entries(*, enabled_flag="DRAGONZPYDER_MCP_PERSONAL_P
         raise CapabilityHubError("MCP catalog manifest exceeds bound")
     try:
         rows = json.loads(raw)
-        if not isinstance(rows, list) or not 1 <= len(rows) <= 1000:
+        if not isinstance(rows, list) or len(rows)>1000:
+            raise ValueError("Invalid catalog size")
+        # Reviewed specialist preset: official anonymous scholarly search only.
+        # Explicit operator opt-in still requires the same trusted host, egress,
+        # exact schema and broker boundaries. Thread creation is NOT admitted.
+        if os.getenv("DRAGONZPYDER_MCP_CONSENSUS_PUBLIC_SEARCH_ENABLED")=="1":
+            rows.append({"provider_id":"consensus","url":"https://mcp.consensus.app/mcp",
+                "readonly_tools":["search"],"description":"Scholarly literature research: semantic search of peer-reviewed papers, citations and evidence."})
+        if not 1<=len(rows)<=1000:
             raise ValueError("Invalid catalog size")
         entries = []
         for row in rows:

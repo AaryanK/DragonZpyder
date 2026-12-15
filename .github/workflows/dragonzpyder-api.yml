@@ -22,6 +22,35 @@ jobs:
         run: python -m compileall -q api/main.py api/admin_evidence.py api/admin_hatchet.py api/provider_gateway.py api/usage_ledger.py api/observability.py api/agent_platform api/tests
       - name: Run FastAPI contract checks
         run: pytest -q api/tests/test_fastapi_gateway.py api/tests/test_admin_evidence.py api/tests/test_usage_audit.py api/tests/test_provider_gateway.py api/tests/test_agent_platform_contract.py api/tests/test_agent_gateway_protocol.py api/tests/test_first_party_chat.py api/tests/test_first_party_request_ledger.py api/tests/test_first_party_voice.py api/tests/test_first_party_goal_management.py api/tests/test_modular_voice.py api/tests/test_openrouter_voice.py
+  semantic-memory-real-model:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install CPU-only reviewed model test dependencies
+        run: |
+          python -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install sentence-transformers==3.4.1 transformers==4.49.0 pytest
+      - name: Fetch only pinned safetensors and model configuration
+        run: |
+          python -c "from huggingface_hub import snapshot_download; snapshot_download('sentence-transformers/all-MiniLM-L6-v2', revision='c9745ed1d9f207416be6d2e6f8de32d1f16199bf', local_dir='/tmp/dz-ci-embedding', allow_patterns=['*.json','vocab.txt','model.safetensors','1_Pooling/config.json'])"
+          test -f /tmp/dz-ci-embedding/model.safetensors
+      - name: Measure real local embedding recall against lexical baseline
+        working-directory: api
+        env:
+          DZ_CI_PINNED_EMBEDDING_MODEL: /tmp/dz-ci-embedding
+          HF_HUB_OFFLINE: "1"
+          TRANSFORMERS_OFFLINE: "1"
+          OMP_NUM_THREADS: "2"
+          MKL_NUM_THREADS: "2"
+        run: python -m pytest -q -s tests/test_semantic_memory.py
   agent-stack-imports:
     runs-on: ubuntu-latest
     permissions:

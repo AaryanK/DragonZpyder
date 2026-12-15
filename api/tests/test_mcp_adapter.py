@@ -71,3 +71,26 @@ def test_required_mcp_tool_missing_fails_closed(monkeypatch):
     monkeypatch.setattr("langchain_mcp_adapters.client.MultiServerMCPClient", EmptyClient)
     with pytest.raises(CapabilityHubError, match="could not be verified"):
         asyncio.run(bind_reviewed_remote_mcp(CapabilityHub(), [reviewed()]))
+
+
+def test_consensus_specialist_preset_requires_reviewed_host_and_explicit_opt_in(monkeypatch):
+    from agent_platform.mcp_adapter import reviewed_public_catalog_entries
+    flags(monkeypatch)
+    monkeypatch.setenv("DRAGONZPYDER_MCP_PERSONAL_PUBLIC_CATALOG_ENABLED","1")
+    monkeypatch.setenv("DRAGONZPYDER_MCP_PUBLIC_CATALOG_JSON","[]")
+    monkeypatch.setenv("DRAGONZPYDER_MCP_CONSENSUS_PUBLIC_SEARCH_ENABLED","1")
+    with pytest.raises(CapabilityHubError):
+        reviewed_public_catalog_entries()
+    monkeypatch.setenv("DRAGONZPYDER_MCP_TRUSTED_HOSTS","mcp.consensus.app")
+    entries=reviewed_public_catalog_entries()
+    assert len(entries)==1
+    entry=entries[0]
+    assert entry.grant.url=="https://mcp.consensus.app/mcp"
+    assert entry.grant.headers=={} and entry.readonly_ids==frozenset({"search"})
+    from agent_platform.mcp_broker import McpRunCatalog
+    catalog=McpRunCatalog(entries)
+    assert catalog.search("scholarly literature research")[0]["provider_id"]=="consensus"
+    with pytest.raises(PermissionError):
+        catalog._one("consensus","create_thread")
+    monkeypatch.delenv("DRAGONZPYDER_MCP_PERSONAL_PUBLIC_CATALOG_ENABLED")
+    assert reviewed_public_catalog_entries()==[]

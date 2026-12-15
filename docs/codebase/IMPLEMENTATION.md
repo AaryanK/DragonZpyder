@@ -1,5 +1,7 @@
 # Implementation and execution flows
 
+The optional Consensus specialist preset enters the existing operator-reviewed public catalog only with its explicit flag, trusted host and egress gate. It uses the same broker search/describe/invoke contract; it does not permit research-thread creation. No deployment changes. CI separately provisions an immutable local embedding model snapshot and runs actual offline retrieval against labeled synthetic cases.
+
 Personal optional adaptive model selection uses the existing foreground request boundary and independently reviewed model tier metrics. Narrow text task signals choose a matching fast, reasoning or authoring benchmark tier; ambiguity retains the configured default. It cannot alter tools, budgets, approval, recovery or provider authorization, and does not apply to attached or media inputs. The Web and Android selector is explicit per request. No live inference evaluation is implied by policy fixtures.
 
 Android account project planning now uses the same authenticated project list, portfolio attention and plan read/write paths as Web. `ProjectPlanningContract` validates exact returned project identity, allowed values and revision; `DragonApi.saveProjectPlan` re-reads server state before UI success. Project planning never activates workflows or grants tool access. New folders are still created through Web. Native instrumentation and device acceptance pending.

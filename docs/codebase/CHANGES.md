@@ -1,5 +1,10 @@
 # Codebase change records
 
+## 2026-12-15 — PI01/PI04/PI08 real local model qualification and first specialist preset
+
+- `mcp_adapter.py`, `test_mcp_adapter.py`: add explicit off-by-default Consensus official anonymous research search preset through existing reviewed public catalog. Host allowlist and egress remain required; only exact search capability, no thread creation, credentials or background grant. Provider docs: https://github.com/Consensus-NLP/consensus-mcp. Live service acceptance not yet established.
+- `semantic_memory.py`: preserve case-sensitive arbitrary fact grouping consistent with non-destructive consolidation. `test_semantic_memory.py`, `.github/workflows/dragonzpyder-api.yml`: add actual pinned all-MiniLM-L6-v2 CPU model qualification and paired lexical/embedding recall over independent synthetic targets; record hit counts, MRR and measured latency. Fetch only pinned configuration and safetensors in CI, infer offline, no user data or paid inference. Exact job pending. This is not comparative generative-agent execution evidence.
+
 ## 2026-12-15 — PI03 matched task-tier model selection
 
 - `personal_execution_strategy.py`, `first_party_chat.py`, `test_personal_execution_strategy.py`: optional explicit adaptive strategy classifies narrow unambiguous foreground text tasks into reviewed fast/reasoning/authoring tiers, compares only within matching independent evidence and preserves default quality floor. Ambiguous requests, attachments, media and continuation paths retain default; confirmed preferences can guide tradeoffs within tier. No new grants, inference middleware or retry changes. Tests added; exact CI pending.
