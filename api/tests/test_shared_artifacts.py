@@ -690,7 +690,8 @@ def test_slide_reflow_preserves_text_and_corrects_overlap():
     assert str(a.text_frame.paragraphs[0].font.color.rgb)=="000000"
 
 
-def test_unsupported_lookup_cannot_be_hidden_by_iferror():
+@pytest.mark.parametrize("formula",["=IFERROR(VLOOKUP(2,A1:B2,2,TRUE),0)","=IFERROR(MATCH(2,A1:A2,1),0)"])
+def test_unsupported_lookup_cannot_be_hidden_by_iferror(formula):
     from agent_platform.artifact_formats import render_document
     with pytest.raises(ValueError,match="Approximate lookups"):
-        render_document("xlsx",{"rows":[[1,2],[3,4]],"formulas":{"C1":"=IFERROR(VLOOKUP(2,A1:B2,2,TRUE),0)"}})
+        render_document("xlsx",{"rows":[[1,2],[3,4]],"formulas":{"C1":formula}})
