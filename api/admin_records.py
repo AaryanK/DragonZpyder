@@ -2,6 +2,8 @@
 import asyncio
 import json
 import logging
+import os
+import re
 from uuid import UUID, uuid4
 
 log=logging.getLogger("dragonzpyder.admin")
@@ -11,6 +13,8 @@ CREATE TABLE IF NOT EXISTS dz_admin_error_events (
     service text NOT NULL, area text NOT NULL, method text NOT NULL, status integer NOT NULL,
     category text NOT NULL
 );
+ALTER TABLE dz_admin_error_events ADD COLUMN IF NOT EXISTS deployed_sha text;
+ALTER TABLE dz_admin_error_events ADD COLUMN IF NOT EXISTS deployment_id uuid;
 CREATE INDEX IF NOT EXISTS dz_admin_error_events_time_idx ON dz_admin_error_events(occurred_at DESC);
 CREATE TABLE IF NOT EXISTS dz_admin_investigations (
     id uuid PRIMARY KEY, actor text NOT NULL, created_at timestamptz NOT NULL DEFAULT now(),
@@ -43,6 +47,14 @@ async def prepare():
         async with _conversation_db() as db:
             await db.execute(SCHEMA)
 
+def revision_identity(sha, deployment):
+    """Accept only fixed-format platform identifiers, never environment dumps."""
+    safe_sha=sha if isinstance(sha,str) and re.fullmatch(r"[0-9a-f]{40}",sha) else None
+    safe_id=None
+    if isinstance(deployment,str) and re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",deployment):
+        safe_id=UUID(deployment)
+    return safe_sha,safe_id
+
 def log_event(service,area,method,status,category):
     """Emit only the allowlisted error projection, independent of database availability."""
     if service not in SERVICES or area not in AREAS or method not in METHODS or category not in CATEGORIES or not should_record(status):
@@ -50,9 +62,15 @@ def log_event(service,area,method,status,category):
     log.warning("admin_http_error service=%s area=%s method=%s status=%s category=%s",service,area,method,status,category)
     return True
 
-async def record(service,area,method,status,category):
+async def record(service,area,method,status,category,*,deployed_sha=None,deployment_id=None):
     if not log_event(service,area,method,status,category):
         return False
+    # API metadata comes from the local service, not client headers. Web identity
+    # is supplied by the authenticated Web service; old senders remain unknown.
+    if service=="api":
+        deployed_sha=os.getenv("RAILWAY_GIT_COMMIT_SHA")
+        deployment_id=os.getenv("RAILWAY_DEPLOYMENT_ID")
+    sha,ident=revision_identity(deployed_sha,deployment_id)
     if _write_slots.locked():
         log.warning("admin_http_error persistence_overloaded")
         return False
@@ -60,7 +78,7 @@ async def record(service,area,method,status,category):
         from agent_platform.first_party_chat import _conversation_db
         async with _write_slots, asyncio.timeout(1):
             async with _conversation_db() as db:
-                await db.execute("INSERT INTO dz_admin_error_events(id,service,area,method,status,category) VALUES($1,$2,$3,$4,$5,$6)",uuid4(),service,area,method,status,category)
+                await db.execute("INSERT INTO dz_admin_error_events(id,service,area,method,status,category,deployed_sha,deployment_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8)",uuid4(),service,area,method,status,category,sha,ident)
         return True
     except Exception:
         log.warning("admin_http_error persistence_unavailable")
@@ -94,5 +112,8 @@ async def investigations(actor,ident=None):
                 rows=await db.fetch("SELECT id,created_at,question,report->>'status' AS status FROM dz_admin_investigations WHERE actor=$1 ORDER BY created_at DESC,id DESC LIMIT 101",actor)
                 return {"investigations":[{"id":str(row["id"]),"created_at":row["created_at"].isoformat(),"question":row["question"],"status":row["status"]} for row in rows[:100]],"truncated":len(rows)>100}
 
-HTTP_ERRORS="""SELECT occurred_at,service,area,method,status,category FROM dz_admin_error_events WHERE occurred_at>=now()-interval '30 days' ORDER BY occurred_at DESC LIMIT 101"""
-HTTP_ERROR_GROUPS="""SELECT service,area,status,category,count(*) AS occurrences,max(occurred_at) AS last_seen FROM dz_admin_error_events WHERE occurred_at>=now()-interval '30 days' GROUP BY 1,2,3,4 ORDER BY occurrences DESC LIMIT 101"""
+HTTP_ERRORS="""SELECT occurred_at,service,area,method,status,category,
+CASE WHEN deployed_sha ~ '^[0-9a-f]{40}$' THEN deployed_sha END AS deployed_sha,
+deployment_id FROM dz_admin_error_events WHERE occurred_at>=now()-interval '30 days' ORDER BY occurred_at DESC LIMIT 101"""
+HTTP_ERROR_GROUPS="""SELECT service,area,status,category,CASE WHEN deployed_sha ~ '^[0-9a-f]{40}$' THEN deployed_sha END AS deployed_sha,
+deployment_id,count(*) AS occurrences,max(occurred_at) AS last_seen FROM dz_admin_error_events WHERE occurred_at>=now()-interval '30 days' GROUP BY 1,2,3,4,5,6 ORDER BY occurrences DESC LIMIT 101"""
