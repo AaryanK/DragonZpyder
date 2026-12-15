@@ -8,6 +8,7 @@ import {validTaskProfiles,sameTaskProfiles,changeTaskProfile} from "./adaptive-w
 // The only style values accepted here are enumerations, bounded numbers and hex colors.
 export const defaultAppearance=Object.freeze({theme:"light",accent:null,ambient:null,glow:100,font:"system",fontScale:100,density:"comfortable",navPosition:"auto",sidebarWidth:265,cornerRadius:20,glassBlur:18,messageWidth:800,navLabels:true,workspacePreset:"auto",locale:"en",adaptiveSuggestions:true,adaptiveLearning:false,taskWorkspaceProfiles:Object.freeze({})});
 const enums={theme:["light","dark","system"],font:fontIds,density:["comfortable","compact","spacious"],navPosition:["auto","left","top","bottom"],workspacePreset:["auto","chat","research","documents","development","apps"],locale:["en","es","ar","ne","hi"]};
+const feedbackCategories=["research","documents","development","apps","authoring","analysis","engineering","business","learning","spatial"];
 const limits={glow:[0,150],fontScale:[85,125],sidebarWidth:[210,340],cornerRadius:[12,32],glassBlur:[0,32],messageWidth:[600,1100]};
 export function validateSnapshot(raw){
  if(!raw||!Number.isSafeInteger(raw.revision)||raw.revision<0||!raw.preferences||typeof raw.preferences!=="object"||Array.isArray(raw.preferences))throw Error("Invalid appearance receipt");
@@ -22,7 +23,7 @@ export function validateSnapshot(raw){
   out[key]=v;
  }
  const feedback={};
- if(out.adaptiveLearning)for(const key of ["research","documents","development","apps"]){
+ if(out.adaptiveLearning)for(const key of feedbackCategories){
   const v=raw.adaptive_feedback?.[key];
   if(v&&["accepted","dismissed"].every(k=>Number.isInteger(v[k])&&v[k]>=0&&v[k]<=20))feedback[key]={accepted:v.accepted,dismissed:v.dismissed};
  }
@@ -88,7 +89,7 @@ export function useProductAppearance(sessionKey){
  async function feedback(preset,choice){
   const ctx=active.current;
   if(!ctx?.current?.preferences?.adaptiveLearning||ctx.writing)return false;
-  if(preset&&(!["research","documents","development","apps"].includes(preset)||!["accepted","dismissed"].includes(choice)))return false;
+  if(preset&&(!feedbackCategories.includes(preset)||!["accepted","dismissed"].includes(choice)))return false;
   // Serialize account preference and explicit feedback changes through the
   // existing owner-scoped controller; never silently retry an uncertain write.
   ctx.writing=true;setPending(true);setError("");
