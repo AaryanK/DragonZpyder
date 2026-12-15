@@ -410,3 +410,42 @@ def test_external_structured_result_can_be_projected_without_inference():
     assert tool.invoke({"columns":columns,"records":[{"title":"record","amount":21}]})=={"data":{"columns":[{"label":"Item","kind":"text"},{"label":"Amount","kind":"number"}],"rows":[["record","21"]]}}
     with pytest.raises(ToolException):
         tool.invoke({"columns":columns,"records":[{"title":"missing amount"}]})
+
+
+def test_provider_dataset_projection_requires_exact_labels_and_types():
+    from agent_platform.workflow_chains import pure_tools
+    from langchain_core.tools import ToolException
+    tool=next(t for t in pure_tools() if t.name=="workflow_dataset")
+    args={"labels":["January","February"],"label_field":"month","value_field":"total","records":[{"month":"February","total":42},{"month":"January","total":"10.5"}]}
+    assert tool.invoke(args)=={"values":["10.5","42"]}
+    for records in ([{"month":"January","total":1}], [{"month":"January","total":1},{"month":"January","total":2}],
+                    [{"month":"January","total":"nan"},{"month":"February","total":2}],
+                    [{"month":"January","total":True},{"month":"February","total":2}],
+                    [{"month":"January","total":1},{"month":"March","total":2}]):
+        with pytest.raises(ToolException):
+            tool.invoke({**args,"records":records})
+    assert tool.invoke({**args,"value_kind":"toggle","records":[{"month":"January","total":True},{"month":"February","total":False}]})=={"values":["1","0"]}
+
+
+def test_projected_values_workflow_must_bind_literal_matching_target_labels():
+    from agent_platform.workflow_chains import validate_chain
+    from uuid import uuid4
+    target={"request_id":str(uuid4()),"path":"0.0","digest":"a"*64}
+    labels=["January","February"]
+    chain=ToolChain.model_validate({"steps":[
+        {"id":"source","tool":"workflow_value","arguments":{"value":[{"month":"February","total":42},{"month":"January","total":10}]}},
+        {"id":"project","tool":"workflow_dataset","arguments":{"labels":labels,"label_field":"month","value_field":"total"},
+         "bindings":{"records":{"source":"source","path":["result","value"]}}},
+        {"id":"read","tool":"workspace_values_get","arguments":target},
+        {"id":"write","tool":"workspace_values_update","arguments":{**target,"expected_labels":labels},
+         "bindings":{"expected_revision":{"source":"read","path":["result","revision"]},"values":{"source":"project","path":["result","values"]}}}],
+         "result":{"source":"write","path":["result"]}})
+    validate_chain(chain,dependencies=[],allow_computer=False)
+    for wrong in (["February","January"],["January"],None):
+        altered=chain.model_copy(deep=True)
+        if wrong is None:
+            altered.steps[3].arguments.pop("expected_labels")
+        else:
+            altered.steps[3].arguments["expected_labels"]=wrong
+        with pytest.raises(ChainRejected,match="chain_workspace_values_invalid"):
+            validate_chain(altered,dependencies=[],allow_computer=False)
