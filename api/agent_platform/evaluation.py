@@ -119,3 +119,69 @@ def verified_model_profiles(records):
             "quality_lower_bound":lower,"cost_per_success":sum(x[1] for x in items)/wins if wins else None,
             "p95_latency_ms":latencies[math.ceil(n*.95)-1]})
     return profiles
+
+
+def compare_personal_execution(records, *, baseline, candidate, suite, revision, expected_cases):
+    """Compare identical independent cases at one exact product revision.
+
+    No runtime routing, synthetic smoke results or self-attested success.
+    Missing cases/metrics fail the comparison rather than selecting a subset.
+    The trusted evaluator owns evidence provenance and case equivalence.
+    """
+    import math
+    from collections import defaultdict
+
+    labels=(baseline,candidate,suite,revision)
+    if not all(isinstance(v,str) and 1<=len(v)<=200 for v in labels) or baseline==candidate:
+        raise ValueError("Invalid comparison identity")
+    if len(revision)!=40 or any(c not in "0123456789abcdef" for c in revision):
+        raise ValueError("Exact product revision required")
+    if not isinstance(expected_cases,(list,tuple)) or not 1<=len(expected_cases)<=10000:
+        raise ValueError("Expected case manifest required")
+    if not all(isinstance(c,str) and 1<=len(c)<=200 for c in expected_cases) or len(set(expected_cases))!=len(expected_cases):
+        raise ValueError("Invalid or duplicate expected case")
+    expected=set(expected_cases)
+    groups=defaultdict(dict)
+    metrics=("passed","memory_correct","execution_verified","artifact_verified")
+    if not isinstance(records,(list,tuple)) or len(records)>20000:
+        raise ValueError("Bounded evaluation records required")
+    for row in records:
+        if not isinstance(row,dict) or row.get("suite")!=suite or row.get("revision")!=revision:
+            raise ValueError("Mismatched evaluation provenance")
+        arm,case=row.get("strategy"),row.get("case_id")
+        if arm not in (baseline,candidate) or case not in expected:
+            raise ValueError("Unexpected comparison case or strategy")
+        if case in groups[arm]:
+            raise ValueError("Duplicate comparison case")
+        if row.get("evaluation_class") not in ("independent-oracle","human-reviewed") or not isinstance(row.get("evidence_id"),str) or not row["evidence_id"].strip():
+            raise ValueError("Independent evidence required")
+        if any(type(row.get(k)) is not bool for k in metrics):
+            raise ValueError("Missing independent verdict")
+        for key in ("cost_usd","latency_ms"):
+            v=row.get(key)
+            if type(v) not in (int,float) or not math.isfinite(v) or not 0<=v<=1e12:
+                raise ValueError("Missing or invalid measured cost or latency")
+        groups[arm][case]=row
+    missing={arm:sorted(expected-set(groups[arm])) for arm in (baseline,candidate)}
+    result={"suite":suite,"revision":revision,"expected_count":len(expected),
+            "complete":not any(missing.values()),"missing_cases":missing,
+            "evaluation_class":"paired-independent-comparison"}
+    if not result["complete"]:
+        return result
+    n=len(expected)
+    def aggregate(arm):
+        rows=[groups[arm][case] for case in sorted(expected)]
+        costs=sum(r["cost_usd"] for r in rows)
+        wins=sum(r["passed"] for r in rows)
+        latency=sorted(r["latency_ms"] for r in rows)
+        return {**{k:sum(r[k] for r in rows)/n for k in metrics},
+                "mean_cost_usd":costs/n,"cost_per_success":costs/wins if wins else None,
+                "p95_latency_ms":latency[math.ceil(.95*n)-1]}
+    result["strategies"]={arm:aggregate(arm) for arm in (baseline,candidate)}
+    result["candidate_minus_baseline"]={k:result["strategies"][candidate][k]-result["strategies"][baseline][k]
+        for k in (*metrics,"mean_cost_usd","p95_latency_ms")}
+    result["paired_task_outcomes"]={"candidate_only":sum(groups[candidate][c]["passed"] and not groups[baseline][c]["passed"] for c in expected),
+        "baseline_only":sum(groups[baseline][c]["passed"] and not groups[candidate][c]["passed"] for c in expected),
+        "both_pass":sum(groups[baseline][c]["passed"] and groups[candidate][c]["passed"] for c in expected),
+        "both_fail":sum(not groups[baseline][c]["passed"] and not groups[candidate][c]["passed"] for c in expected)}
+    return result

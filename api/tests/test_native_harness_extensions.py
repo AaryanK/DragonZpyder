@@ -1130,3 +1130,30 @@ def test_scientific_surface_schema_and_recovery():
            "panels":[{"kind":"value","title":"Acceleration","expr":["div",20,5],"unit":"m/s²"}]}
     content="\n".join(["```dz-ui",json.dumps(panel),"```"])
     assert "scientific_view" in preserve_independent_presentation(content,"Optional operation failed.")
+
+
+def test_paired_personal_execution_requires_complete_independent_evidence():
+    from agent_platform.evaluation import compare_personal_execution
+    import pytest
+    revision="a"*40
+    args=dict(baseline="default",candidate="personalized",suite="personalization-v1",revision=revision,expected_cases=["a","b"])
+    def row(strategy,case,passed,cost,latency):
+        return dict(strategy=strategy,case_id=case,suite=args["suite"],revision=revision,
+            evaluation_class="independent-oracle",evidence_id=strategy+case,passed=passed,
+            memory_correct=passed,execution_verified=passed,artifact_verified=passed,cost_usd=cost,latency_ms=latency)
+    rows=[row("default","a",True,.2,100),row("default","b",False,.4,500),
+          row("personalized","a",True,.1,90),row("personalized","b",True,.3,200)]
+    result=compare_personal_execution(rows,**args)
+    assert result["complete"] is True
+    assert result["paired_task_outcomes"]==dict(candidate_only=1,baseline_only=0,both_pass=1,both_fail=0)
+    assert result["candidate_minus_baseline"]["passed"]==.5
+    assert result["strategies"]["personalized"]["p95_latency_ms"]==200
+    assert result["strategies"]["personalized"]["cost_per_success"]==pytest.approx(.2)
+    incomplete=compare_personal_execution(rows[:-1],**args)
+    assert incomplete["complete"] is False and "strategies" not in incomplete
+    assert incomplete["missing_cases"]["personalized"]==["b"]
+    for invalid in ([*rows,rows[0]], [{**rows[0],"cost_usd":None},*rows[1:]],
+                    [{**rows[0],"evaluation_class":"heuristic-smoke-only"},*rows[1:]],
+                    [{**rows[0],"revision":"b"*40},*rows[1:]],
+                    [{**rows[0],"artifact_verified":None},*rows[1:]]):
+        with pytest.raises(ValueError):compare_personal_execution(invalid,**args)

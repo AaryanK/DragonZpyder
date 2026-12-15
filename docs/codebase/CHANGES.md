@@ -1,5 +1,9 @@
 # Codebase change records
 
+## 2026-12-14 — PI08 paired personal execution evaluation
+
+- Extend the existing offline evaluation module with a strict paired comparison of baseline and candidate on a declared identical case manifest at one exact revision. Require independent evaluator provenance, verdicts for task, memory, execution and artifact evidence, measured cost/latency, and unique case results. Missing cases suppress comparison metrics instead of producing a biased subset. No runtime routing or live benchmark results claimed. Isolated synthetic comparator fixture passed; integrated and independently evaluated actual model/provider runs pending.
+
 ## 2026-12-14 — PI04/PI06 Android native MCP read workspace
 
 - Extend the existing authenticated Android connection interface to browse reviewed read-only native MCP tools, inspect exact schemas, submit explicit bounded JSON arguments and verify the account/tool/schema/result receipt. Action tools are excluded; no background or new provider authority. Use existing server-side broker and approval architecture, not a new endpoint. Add native route and instrumentation regressions; integrated and real-provider qualification pending.
