@@ -432,3 +432,27 @@ test("concave and translated polygon prisms import through real OCCT and preserv
  assert.equal(buildPolygonPrism(profile,2).volume,90);
  for(const sketch of [[[0,0],[10,10],[0,10],[10,0]],[[0,0],[10,0],[10,0]],[[0,0],[1,0],[2,0],[2,1],[0,1]],[[0,0],[1.00001,0],[0,1]],[[0,0],[1,0],[0,.001]]])assert.throws(()=>buildPolygonPrism(sketch,2));
 });
+
+
+test("native MCP form projection is bounded and never grants authority",async()=>{
+ const {nativeToolInventory,nativeToolDescription,nativeFormFields,nativeArguments,nativeResultTable,validNativeRead}=await import("../src/native-mcp-controls.js");
+ const alias="c"+"a".repeat(30),digest="a".repeat(64),tool={tool_name:"lookup",permission:"read"};
+ const schema={type:"object",properties:{query:{type:"string",minLength:1,maxLength:20},limit:{type:"integer",minimum:1,maximum:10},flag:{type:"boolean"},mode:{type:"string",enum:["a","b"]}},required:["query","limit"],additionalProperties:false};
+ assert.deepEqual(nativeToolInventory({tools:[tool]}),[tool]);
+ assert.equal(nativeToolInventory({tools:[tool,tool]}),null);
+ const desc={account_id:alias,...tool,schema_sha256:digest,input_schema:schema,description:"Read records"};
+ assert.equal(nativeToolDescription(desc,alias,tool),desc);
+ assert.equal(nativeToolDescription({...desc,permission:"review"},alias,tool),null);
+ const fields=nativeFormFields(schema);assert.equal(fields.length,4);
+ assert.equal(nativeArguments(fields,{query:"abc",limit:2,flag:false,mode:"a"}).flag,false);
+ for(const args of [{query:"abc"},{query:"",limit:2},{query:"abc",limit:2.5},{query:"abc",limit:11},{query:"abc",limit:2,mode:"bad"}])assert.equal(nativeArguments(fields,args),null);
+ assert.equal(nativeFormFields({type:"object",properties:{record:{type:"object"}}}),null);
+ assert.equal(nativeFormFields({...schema,oneOf:[]}),null);
+ assert.deepEqual(nativeArguments(null,{},'{"nested":{"x":3}}'),{nested:{x:3}});
+ assert.equal(nativeArguments(null,{},"[]"),null);
+ assert.deepEqual(nativeResultTable({structuredContent:{rows:[{name:"A",n:3},{name:"B",n:false}]}}),{columns:["name","n"],rows:[["A","3"],["B","false"]]});
+ assert.equal(nativeResultTable({structuredContent:{rows:[{nested:{x:3}}]}}),null);
+ const receipt={kind:"read",receipt:{status:"completed",provider_id:alias,capability_id:"lookup",schema_sha256:digest,result_sha256:digest,arguments_sha256:digest},result_truncated:false,result:[]};
+ assert.ok(validNativeRead(receipt,alias,"lookup",digest));assert.equal(validNativeRead({...receipt,receipt:{...receipt.receipt,status:"failed"}},alias,"lookup",digest),false);
+ assert.equal(validNativeRead(receipt,"c"+"b".repeat(30),"lookup",digest),false);
+});
