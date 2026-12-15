@@ -62,6 +62,15 @@ export function nativeResultTable(value){
  const records=nativeResultRecords(value);if(!records)return null;
  return {columns:records.columns,rows:records.rows.map(r=>records.columns.map(k=>Object.hasOwn(r,k)&&r[k]!==null?String(r[k]):""))};
 }
+// Display an actual bounded rectangular value matrix, e.g. a Sheets read.
+// Column labels are positional, never invented header data.
+export function nativeResultMatrix(value){
+ const structured=object(value?.structuredContent)?value.structuredContent:value;
+ const rows=Array.isArray(structured)?structured:object(structured)&&Array.isArray(structured.values)?structured.values:null;
+ if(!rows||!rows.length||rows.length>200||!rows.every(r=>Array.isArray(r)&&r.length<=32&&r.every(v=>scalar(v)&&String(v).length<=2000)))return null;
+ const width=Math.max(...rows.map(r=>r.length));if(!width)return null;
+ return {columns:Array.from({length:width},(_,i)=>"Column "+(i+1)),rows:rows.map(r=>Array.from({length:width},(_,i)=>r[i]===undefined||r[i]===null?"":String(r[i])))};
+}
 export function nativeTransferValue(field,value){
  if(!field||value===null||!scalar(value))return false;
  const args=nativeArguments([field],{[field.name]:value},null);
