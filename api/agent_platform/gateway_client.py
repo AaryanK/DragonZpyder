@@ -1,0 +1,148 @@
+"""Shared, metered ChatOpenAI boundary for Deep Agents model invocations.
+
+Supervisor, named specialists, finalization and upstream summary calls reuse
+the same authenticated gateway client. No extra provider, tool binding,
+permission, parallel reservation or output ceiling is introduced.
+"""
+from __future__ import annotations
+
+import importlib
+import logging
+import os
+
+from langchain_core.messages import HumanMessage
+from langchain_core.prompt_values import StringPromptValue
+from langchain_openai import ChatOpenAI
+
+from .gateway_context import (
+    LocalAgentRequestRejected, SUMMARY_CHUNK_BYTES, SUMMARY_OUTPUT_TOKENS,
+    encoded_size, preflight_gateway_payload, summary_plan, summary_step_prompt,
+)
+from .gateway_protocol import REQUEST_SHAPE_CODE
+
+log = logging.getLogger(__name__)
+
+
+def upstream_summary_templates():
+    """Resolve the templates in the installed dependencies, not a copied prompt."""
+    for module_name in (
+        "deepagents.middleware.summarization",
+        "langchain.agents.middleware.summarization",
+    ):
+        module = importlib.import_module(module_name)
+        for name in ("DEEPAGENTS_DEFAULT_SUMMARY_PROMPT", "DEFAULT_SUMMARY_PROMPT"):
+            value = getattr(module, name, None)
+            if isinstance(value, str):
+                yield value
+
+
+def _single_human_text(value):
+    if isinstance(value, str):
+        return value
+    if isinstance(value, StringPromptValue):
+        return value.text
+    if (isinstance(value, (list, tuple)) and len(value) == 1
+            and isinstance(value[0], HumanMessage)
+            and isinstance(value[0].content, str)):
+        return value[0].content
+    return None
+
+
+def _summary_text(response):
+    if getattr(response, "tool_calls", None) or getattr(response, "invalid_tool_calls", None):
+        raise LocalAgentRequestRejected(400, "Unexpected tool call in context compaction",
+                                        code=REQUEST_SHAPE_CODE)
+    text = getattr(response, "content", None)
+    if not isinstance(text, str):
+        text = getattr(response, "text", None)
+        if callable(text):
+            text = text()
+    if not isinstance(text, str) or not text.strip():
+        raise LocalAgentRequestRejected(400, "Empty context compaction result",
+                                        code=REQUEST_SHAPE_CODE)
+    return text
+
+
+class BoundedGatewayChatOpenAI(ChatOpenAI):
+    """SDK-compatible client with canonical gateway preflight and summary repair."""
+
+    def _get_request_payload(self, input_, *, stop=None, **kwargs):
+        payload = super()._get_request_payload(input_, stop=stop, **kwargs)
+        headers = self.default_headers or {}
+        parent = bool(headers.get("X-DragonZpyder-Parent-Job-Id"))
+        expanded = os.getenv("RAILWAY_ENVIRONMENT_NAME") == "production" and not parent
+        voice = headers.get("X-DZ-Interaction-Modality") == "voice" and not parent
+        ceiling = self.max_tokens
+        scoped = None if expanded else (4_096 if parent else 16_384)
+        if scoped is not None:
+            ceiling = min(ceiling, scoped) if type(ceiling) is int else scoped
+        try:
+            preflight_gateway_payload(payload, model=self.model_name, expanded=expanded,
+                                      output_ceiling=ceiling, voice_stream=voice)
+        except LocalAgentRequestRejected as exc:
+            # All exception text is a fixed protocol validation label.
+            # Never log prompts, schemas, arguments, identities or credentials.
+            log.warning("DZ_AGENT_PREFLIGHT_REJECTED code=%s status=%s reason=%s",
+                        exc.code, exc.status, exc.message)
+            raise
+        return payload
+
+    def _bounded_summary_plan(self, input_, kwargs):
+        # Only the recognizable tool-free upstream summary envelope may be
+        # transformed here. Ordinary user/agent requests remain unchanged.
+        if any(kwargs.get(k) is not None for k in (
+            "tools", "functions", "tool_choice", "response_format",
+        )):
+            return None
+        text = _single_human_text(input_)
+        if text is None or encoded_size(text) - 2 <= SUMMARY_CHUNK_BYTES:
+            return None
+        return summary_plan(text, upstream_summary_templates())
+
+    def _summary_options(self, kwargs):
+        cap = self.max_tokens
+        if type(cap) is not int or cap < 1:
+            raise LocalAgentRequestRejected(400, "Missing configured output budget",
+                                            code=REQUEST_SHAPE_CODE)
+        for key in ("max_tokens", "max_completion_tokens"):
+            value = kwargs.get(key)
+            if value is not None:
+                if type(value) is not int or value < 1:
+                    raise LocalAgentRequestRejected(400, "Invalid output token limit",
+                                                    code=REQUEST_SHAPE_CODE)
+                cap = min(cap, value)
+        options = dict(kwargs)
+        options.pop("max_completion_tokens", None)
+        options["max_tokens"] = min(cap, SUMMARY_OUTPUT_TOKENS)
+        options["stream"] = False
+        return options
+
+    def invoke(self, input, config=None, *, stop=None, **kwargs):
+        plan = self._bounded_summary_plan(input, kwargs)
+        if plan is None:
+            return super().invoke(input, config, stop=stop, **kwargs)
+        prefix, parts, suffix = plan
+        options = self._summary_options(kwargs)
+        log.info("DZ_AGENT_SUMMARY_COMPACTION parts=%d", len(parts))
+        previous = ""
+        for index, part in enumerate(parts, 1):
+            prompt = summary_step_prompt(prefix, part, suffix, previous,
+                                         index=index, count=len(parts))
+            response = super().invoke(prompt, config, stop=stop, **options)
+            previous = _summary_text(response)
+        return response
+
+    async def ainvoke(self, input, config=None, *, stop=None, **kwargs):
+        plan = self._bounded_summary_plan(input, kwargs)
+        if plan is None:
+            return await super().ainvoke(input, config, stop=stop, **kwargs)
+        prefix, parts, suffix = plan
+        options = self._summary_options(kwargs)
+        log.info("DZ_AGENT_SUMMARY_COMPACTION parts=%d", len(parts))
+        previous = ""
+        for index, part in enumerate(parts, 1):
+            prompt = summary_step_prompt(prefix, part, suffix, previous,
+                                         index=index, count=len(parts))
+            response = await super().ainvoke(prompt, config, stop=stop, **options)
+            previous = _summary_text(response)
+        return response
