@@ -1,0 +1,220 @@
+"""Offline regressions for the 2026-12-15 oversized inference incident.
+
+Synthetic history only; all SDK HTTP requests use a local MockTransport.
+These tests do not widen gateway scope or consume provider credits.
+"""
+import asyncio
+import json
+
+import httpx
+import pytest
+
+from agent_platform.gateway_context import (
+    LocalAgentRequestRejected, encoded_size, partition_summary_history,
+    preflight_gateway_payload, summary_history, summary_plan, summary_step_prompt,
+)
+from agent_platform.gateway_protocol import MAX_MESSAGE_TEXT
+
+MODEL = "openai/gpt-6-luna"
+TEMPLATE = "Summarize prior context.\n<history>{messages}</history>"
+
+
+def request(text, **options):
+    return {
+        "model": MODEL, "messages": [{"role": "user", "content": text}],
+        "max_tokens": 8192, "stream": False, **options,
+    }
+
+
+def preflight(payload, **options):
+    return preflight_gateway_payload(payload, model=MODEL, expanded=True,
+                                     output_ceiling=8192, **options)
+
+
+def test_exact_incident_message_is_rejected_locally():
+    payload = request("x" * 556615)
+    with pytest.raises(LocalAgentRequestRejected) as exc:
+        preflight(payload)
+    assert exc.value.status == 413
+    assert exc.value.message == "Text field exceeded size limit"
+    assert payload["messages"][0]["content"] == "x" * 556615
+    assert preflight(request("x" * MAX_MESSAGE_TEXT))["model"] == MODEL
+
+
+def test_gateway_preflight_preserves_scopes_and_protocol_history():
+    with pytest.raises(LocalAgentRequestRejected, match="configured model budget"):
+        preflight(request("small", max_tokens=8193))
+    with pytest.raises(LocalAgentRequestRejected, match="allowlist"):
+        preflight(request("small", model="unapproved"))
+    with pytest.raises(LocalAgentRequestRejected, match="byte budget"):
+        preflight_gateway_payload(request("x" * 160000), model=MODEL,
+                                  expanded=False, output_ceiling=8192)
+    with pytest.raises(LocalAgentRequestRejected, match="Streaming"):
+        preflight(request("small", stream=True))
+    voice = request("small", stream=True)
+    assert preflight(voice, voice_stream=True)["stream"] is False
+    assert voice["stream"] is True
+    bad = request("small")
+    bad["messages"].append({"role": "tool", "content": "result", "tool_call_id": "orphan"})
+    with pytest.raises(LocalAgentRequestRejected, match="no outstanding call"):
+        preflight(bad)
+
+
+def test_summary_partition_is_exact_and_escaped_byte_bounded():
+    raw = ('a\n"\\\t\u0000 नेपाली🙂' * 7000)
+    parts = partition_summary_history(raw, budget=32000, max_parts=16)
+    assert "".join(parts) == raw
+    assert len(parts) > 1
+    assert all(encoded_size(part) - 2 <= 32000 for part in parts)
+    with pytest.raises(LocalAgentRequestRejected, match="bounded repair budget"):
+        partition_summary_history("x" * 1000, budget=100, max_parts=2)
+
+
+def test_summary_plan_never_truncates_unrecognized_user_request():
+    raw = "objective; constraints; pending action; receipt-id; " * 11000
+    text = TEMPLATE.format(messages=raw)
+    prefix, parts, suffix = summary_plan(text, [TEMPLATE])
+    assert "".join(parts) == raw
+    assert summary_history(text, [TEMPLATE]) == (prefix, raw, suffix)
+    assert summary_plan(raw, [TEMPLATE]) is None
+    assert summary_plan(TEMPLATE.format(messages="short"), [TEMPLATE]) is None
+    prior = "Prior exact receipt id: artifact-1; not verified"
+    for index, part in enumerate(parts, 1):
+        prompt = summary_step_prompt(prefix, part, suffix, prior,
+                                     index=index, count=len(parts))
+        payload = request(prompt, max_tokens=3072)
+        assert len(prompt) < MAX_MESSAGE_TEXT
+        assert encoded_size(payload) < 160000
+        assert prior in prompt and part in prompt
+        preflight_gateway_payload(payload, model=MODEL, expanded=False,
+                                  output_ceiling=8192)
+
+
+def _model(handler, **options):
+    from agent_platform.gateway_client import BoundedGatewayChatOpenAI
+    sync_client = httpx.Client(transport=httpx.MockTransport(handler))
+    async_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    model = BoundedGatewayChatOpenAI(
+        model=MODEL, api_key="synthetic-not-a-real-credential",
+        base_url="http://local.test/v1", max_tokens=8192, max_retries=0,
+        http_client=sync_client, http_async_client=async_client, **options,
+    )
+    return model, sync_client, async_client
+
+
+def _mock_response(req, calls):
+    body = json.loads(req.content)
+    calls.append(body)
+    assert len(req.content) < 160000
+    assert len(body["messages"]) == 1
+    assert len(body["messages"][0]["content"]) < MAX_MESSAGE_TEXT
+    assert not body.get("tools")
+    assert body.get("max_tokens", body.get("max_completion_tokens")) <= 3072
+    return httpx.Response(200, json={
+        "id": f"completion-{len(calls)}", "object": "chat.completion",
+        "created": 1, "model": MODEL,
+        "choices": [{"index": 0, "finish_reason": "stop",
+                     "message": {"role": "assistant", "content": f"summary-{len(calls)}"}}],
+        "usage": {"prompt_tokens": 100, "completion_tokens": 4, "total_tokens": 104},
+    })
+
+
+@pytest.mark.parametrize("asynchronous", [False, True])
+def test_actual_sdk_summary_repairs_exact_size_without_http_413(monkeypatch, asynchronous):
+    from agent_platform import gateway_client
+    monkeypatch.setattr(gateway_client, "upstream_summary_templates", lambda: iter([TEMPLATE]))
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME", "staging")
+    calls = []
+    model, sync, async_client = _model(lambda req: _mock_response(req, calls))
+    raw = "x" * (556615 - len(TEMPLATE.format(messages="")))
+    prompt = TEMPLATE.format(messages=raw)
+    assert len(prompt) == 556615
+    try:
+        if asynchronous:
+            result = asyncio.run(model.ainvoke(prompt))
+        else:
+            result = model.invoke(prompt)
+        assert result.content == f"summary-{len(calls)}"
+        assert 1 < len(calls) <= 16
+        _, parts, _ = summary_plan(prompt, [TEMPLATE])
+        assert len(parts) == len(calls)
+        for i, (body, part) in enumerate(zip(calls, parts)):
+            text = body["messages"][0]["content"]
+            assert part in text
+            if i:
+                assert f"summary-{i}" in text
+    finally:
+        sync.close()
+        asyncio.run(async_client.aclose())
+
+
+def test_invalid_unrecognized_input_never_reaches_transport_even_if_reinvoked(monkeypatch):
+    from agent_platform import gateway_client
+    from agent_platform.execution_contract import inference_failure_code
+    monkeypatch.setattr(gateway_client, "upstream_summary_templates", lambda: iter([TEMPLATE]))
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME", "production")
+    calls = []
+    model, sync, async_client = _model(lambda req: _mock_response(req, calls))
+    try:
+        for _ in range(3):
+            with pytest.raises(LocalAgentRequestRejected) as exc:
+                model.invoke("x" * 556615)
+            assert inference_failure_code(exc.value) == "INFERENCE_REQUEST_REJECTED"
+        assert calls == []
+    finally:
+        sync.close()
+        asyncio.run(async_client.aclose())
+
+
+def test_local_input_rejection_is_not_retried_by_harness():
+    from agent_platform.harness import bounded_inference_recovery
+
+    class Request:
+        messages = []
+
+    calls = []
+    async def rejected(value):
+        calls.append(value)
+        raise LocalAgentRequestRejected(413, "Text field exceeded size limit")
+
+    middleware = bounded_inference_recovery()
+    with pytest.raises(LocalAgentRequestRejected):
+        asyncio.run(middleware.awrap_model_call(Request(), rejected))
+    assert len(calls) == 1
+
+
+def test_compacted_receipt_remains_pageable_after_history_projection_shrinks():
+    from langchain_core.messages import HumanMessage, ToolMessage
+    from agent_platform.progress_guard import compact_active_receipts, execution_receipt_tool
+
+    raw = "previous exact evidence " * 500
+    receipt = ToolMessage(content=raw, name="computer_read_file", tool_call_id="old")
+    recent = ToolMessage(content="recent", name="computer_read_file", tool_call_id="new")
+    messages = [HumanMessage(content="work"), receipt, recent]
+    cache = {}
+    projected = compact_active_receipts(messages, cache, trigger_chars=1000, keep_recent=1)
+    assert len(projected[1].content) < len(raw)
+    assert messages[1].content == raw
+    # A subsequent projection may contain only a small upstream summary.
+    compact_active_receipts([HumanMessage(content="compacted context")], cache)
+    result = execution_receipt_tool(cache).invoke({"tool_call_id": "old", "offset": 0, "limit": 50})
+    assert result["content"] == raw[:50]
+
+
+def test_existing_deepagents_graph_builds_with_one_named_summary_middleware(monkeypatch):
+    from deepagents.backends import StateBackend
+    from deepagents.middleware.summarization import create_summarization_middleware
+    from langgraph.checkpoint.memory import MemorySaver
+    from agent_platform.harness import build_frontier_agent, early_gateway_compaction
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_USE_GATEWAY", "1")
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME", "staging")
+    model, sync, async_client = _model(lambda req: pytest.fail("unexpected inference"))
+    try:
+        backend = StateBackend()
+        replacement, = early_gateway_compaction(model, backend)
+        assert replacement.name == create_summarization_middleware(model, backend).name
+        graph = build_frontier_agent(model, MemorySaver())
+        assert hasattr(graph, "aget_state")
+    finally:
+        sync.close()
+        asyncio.run(async_client.aclose())
