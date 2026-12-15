@@ -62,12 +62,42 @@ def _utf16(text):
     return len(text.encode("utf-16-le"))//2
 
 
-def document(spec):
-    """Create a title, subtitle, native heading hierarchy and styled paragraphs."""
-    if not isinstance(spec, dict) or set(spec)-{"title","subtitle","sections","template_id"}:
+def section_table(section):
+    """Native rectangular table or editable linear process diagram."""
+    if "table" in section and "diagram" in section:
+        raise ValueError("Choose a table or diagram per section")
+    if "diagram" in section:
+        steps=section["diagram"]
+        if not isinstance(steps,list) or not 2<=len(steps)<=4:
+            raise ValueError("Diagram requires two to four steps")
+        row=[]
+        for step in steps:
+            if row:row.append("→")
+            row.append(_text(step,120))
+        rows=[row]
+    elif "table" in section:
+        rows=section["table"]
+        if not isinstance(rows,list) or not 2<=len(rows)<=20:
+            raise ValueError("Invalid native table rows")
+    else:return None
+    if not isinstance(rows[0],list) or not 1<=len(rows[0])<=8:
+        raise ValueError("Invalid native table columns")
+    if any(not isinstance(row,list) or len(row)!=len(rows[0]) for row in rows):
+        raise ValueError("Native table must be rectangular")
+    for row in rows:
+        for value in row:
+            if not isinstance(value,str) or len(value)>400 or any(ord(ch)<32 for ch in value):
+                raise ValueError("Native table cells must be single-line text")
+    return rows
+
+
+def document(spec, *, phased=False):
+    """Compile native document text; tables require ordered provider phases."""
+
+    if not isinstance(spec, dict) or set(spec)-{"title","subtitle","sections","template_id","page_layout"}:
         raise ValueError("Invalid document authoring specification")
     rows = [("TITLE", _text(spec.get("title"), 180))]
-    list_groups, page_breaks = [], set()
+    list_groups, page_breaks, table_rows = [], set(), []
     if "\n" in rows[0][1]:raise ValueError("Title must occupy one paragraph")
     if spec.get("subtitle"):
         subtitle=_text(spec["subtitle"],250)
@@ -77,7 +107,7 @@ def document(spec):
     if not isinstance(sections,list) or not 1 <= len(sections) <= 40:
         raise ValueError("Invalid document sections")
     for section in sections:
-        if not isinstance(section,dict) or set(section)-{"heading","paragraphs","level","list_items","list_style","page_break_before"}:
+        if not isinstance(section,dict) or set(section)-{"heading","paragraphs","level","list_items","list_style","page_break_before","table","diagram"}:
             raise ValueError("Invalid document section")
         level=section.get("level",1)
         if type(level) is not int or level not in (1,2,3):
@@ -93,7 +123,8 @@ def document(spec):
         items=section.get("list_items",[])
         if not isinstance(paragraphs,list) or len(paragraphs)>30:
             raise ValueError("Invalid document paragraphs")
-        if not isinstance(items,list) or len(items)>30 or not (paragraphs or items):
+        table=section_table(section)
+        if not isinstance(items,list) or len(items)>30 or not (paragraphs or items or table):
             raise ValueError("Invalid document list or empty section")
         for paragraph in paragraphs:
             rows.append(("NORMAL_TEXT",_text(paragraph,4000)))
@@ -112,11 +143,29 @@ def document(spec):
                     raise ValueError("List items must be single flat paragraphs")
                 rows.append(("NORMAL_TEXT",item))
             list_groups.append((start,len(rows)-1,preset))
+        if table is not None:
+            table_rows.append((len(rows)-1,table))
+    if len(table_rows)>4:raise ValueError("Native table count exceeds bound")
     # Insert individual blocks so a long document can be partitioned safely.
     from .document_templates import profile,rgb
     design=profile("docs",spec.get("template_id"))
     requests, index = [], 1
-    if design:
+    layout=spec.get("page_layout")
+    if layout is not None:
+        if not isinstance(layout,dict) or set(layout)-{"size","orientation","margin_pt"}:
+            raise ValueError("Invalid document page layout")
+        size=layout.get("size","letter")
+        orientation=layout.get("orientation","portrait")
+        margin=layout.get("margin_pt",72*design["margin"] if design else 72)
+        if size not in ("letter","a4") or orientation not in ("portrait","landscape") or type(margin) not in (int,float) or not math.isfinite(margin) or not 36<=margin<=108:
+            raise ValueError("Invalid document page layout")
+        w,h=(612,792) if size=="letter" else (595.28,841.89)
+        if orientation=="landscape":w,h=h,w
+        dim=lambda n:{"magnitude":n,"unit":"PT"}
+        style={k:dim(margin) for k in ("marginTop","marginBottom","marginLeft","marginRight")}
+        style["pageSize"]={"width":dim(w),"height":dim(h)}
+        requests.append({"updateDocumentStyle":{"documentStyle":style,"fields":",".join(style)}})
+    elif design:
         margin={"magnitude":72*design["margin"],"unit":"PT"}
         requests.append({"updateDocumentStyle":{"documentStyle":{"marginTop":margin,"marginBottom":margin,
             "marginLeft":margin,"marginRight":margin},"fields":"marginTop,marginBottom,marginLeft,marginRight"}})
@@ -149,7 +198,46 @@ def document(spec):
     for start,stop,preset in list_groups:
         requests.append({"createParagraphBullets":{"range":{"startIndex":ranges[start][0],
             "endIndex":ranges[stop][1]},"bulletPreset":preset}})
-    return {"requests":requests}
+    if not table_rows:
+        return ([{"requests":requests}],None) if phased else {"requests":requests}
+    if not phased:
+        raise ValueError("Native tables require a phased document plan")
+    # Docs requires a separate batch for insertion and cell content.
+    # Insert tables from highest to lowest index so earlier coordinates do not
+    # move until the entire skeleton is installed. Verify the final provider
+    # cell indexes before the separate population batch.
+    skeleton=[]
+    cells=[]
+    expected=[]
+    shift=0
+    for row_number,table in table_rows:
+        location=ranges[row_number][1]
+        start=location+shift+1
+        cols=len(table[0])
+        indices=[]
+        for ri,row in enumerate(table):
+            offsets=[]
+            for ci,value in enumerate(row):
+                index=start+3+ri*(1+2*cols)+2*ci
+                offsets.append(index)
+                if value:
+                    cells.append((index,value,ri==0))
+            indices.append(offsets)
+        expected.append({"start":start,"indices":indices,"values":table})
+        shift+=3+len(table)*(1+2*cols)
+    for row_number,table in reversed(table_rows):
+        location=ranges[row_number][1]
+        skeleton.append({"insertTable":{"rows":len(table),"columns":len(table[0]),"location":{"index":location}}})
+        skeleton.append({"updateTableCellStyle":{"tableRange":{"tableCellLocation":{"tableStartLocation":{"index":location+1},"rowIndex":0,"columnIndex":0},"rowSpan":1,"columnSpan":len(table[0])},
+            "tableCellStyle":{"backgroundColor":{"color":{"rgbColor":rgb(design["paper"]) if design else {"red":.90,"green":.94,"blue":.97}}}},
+            "fields":"backgroundColor"}})
+    fill=[]
+    for index,value,header in sorted(cells,reverse=True):
+        fill.append({"insertText":{"location":{"index":index},"text":value}})
+        if header:
+            fill.append({"updateTextStyle":{"range":{"startIndex":index,"endIndex":index+_utf16(value)},"textStyle":{"bold":True},"fields":"bold"}})
+    # Even an intentionally blank table has a skeleton verification stage.
+    return ([{"requests":requests},{"requests":skeleton}]+([{"requests":fill}] if fill else []),expected)
 
 
 def _rgb(r,g,b):
