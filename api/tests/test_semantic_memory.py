@@ -45,7 +45,14 @@ def test_candidate_bounds_and_conflicts():
     rows += [row("record "+str(i)+" "+("x"*1900)) for i in range(100)]
     _,selected=candidates(rows,"brief answers")
     assert rows[0] in selected and rows[1] not in selected and rows[2] in selected
-    assert len(selected)<=64 and sum(len(r["content"]) for r in selected)+len("brief answers")<=48000
+    assert len(selected)<=200 and sum(len(r["content"]) for r in selected)+len("brief answers")<=48000
+    assert any(r in selected for r in rows[-30:]), "Long recent memories must not starve older sources"
+
+
+def test_full_capacity_candidate_coverage():
+    records=[row("Inventory bin "+str(i)) for i in range(199)]+[row("I play the piano every evening.")]
+    _,selected=candidates(records,"Which musical instrument do I practice?")
+    assert len(selected)==200 and records[-1] in selected
 
 
 def test_real_local_embedding_comparison():
@@ -104,7 +111,18 @@ def test_real_local_embedding_comparison():
     for query in ("How do I repair a broken dishwasher?","Which programming language should I learn?"):
         found,used=asyncio.run(retrieve(unrelated,query,path=path))
         assert used and not found, "Unrelated records must not be recalled"
-    report={"evaluation_class":"actual-local-embedding-retrieval","model_revision":"93da57dece4e396a19773b2658fe3ffdd358e5eb",
+    # A full-size owner store of short facts must reach the oldest relevant
+    # source, not just a recent subset. Measure the existing inference bound.
+    old=row("I play the piano every evening.")
+    full=[row("Warehouse stock count for bin "+str(i)+" is recorded.") for i in range(199)]+[old]
+    private=row("Which musical instrument do I practice?",False)
+    t=time.perf_counter()
+    found,used=asyncio.run(retrieve(full,"Which musical instrument do I practice?",path=path))
+    full_ms=(time.perf_counter()-t)*1000
+    assert used and old in found and private not in found
+    found,used=asyncio.run(retrieve([private,*full[1:]],"Which musical instrument do I practice?",path=path))
+    assert used and old in found and private not in found
+    report={"full_capacity_recall":True,"full_capacity_sample_ms":full_ms,"evaluation_class":"actual-local-embedding-retrieval","model_revision":"93da57dece4e396a19773b2658fe3ffdd358e5eb",
         "product_revision":os.getenv("GITHUB_SHA"),"cases":len(cases),
         "lexical_hits":baseline,"hybrid_hits":hybrid,"lexical_mrr":baseline_rr/len(cases),
         "hybrid_mrr":hybrid_rr/len(cases),"cold_load_ms":cold_ms,"warm_max_ms":max(latencies),

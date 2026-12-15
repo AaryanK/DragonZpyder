@@ -15,7 +15,7 @@ from threading import Lock
 
 from .personal_knowledge import preference_statement, rank_memories
 
-MAX_CANDIDATES=64
+MAX_CANDIDATES=200  # Cover the full native memory store when the character budget permits.
 MAX_CHARS=48000
 MAX_DIMS=4096
 MIN_SIMILARITY=0.60
@@ -38,7 +38,12 @@ def candidates(records,query):
               isinstance(r.get("content"),str) and 1<=len(r["content"])<=2000]
     lexical=rank_memories(eligible,query)
     selected=[];seen=set();chars=len(query)
-    for row in [*lexical,*eligible]:
+    # Once direct lexical evidence is retained, sample across the full age
+    # range instead of exhausting the budget on the newest long records.
+    # Input order is canonical newest-first. Round-robin across four strata.
+    strata=[eligible[i*len(eligible)//4:(i+1)*len(eligible)//4] for i in range(4)]
+    spread=[part[i] for i in range(max(map(len,strata),default=0)) for part in strata if i<len(part)]
+    for row in [*lexical,*spread]:
         key=group_key(row)
         if key in seen or chars+len(row["content"])>MAX_CHARS:
             continue

@@ -114,3 +114,21 @@ def test_attention_surfaces_transitive_unplanned_and_paused_prerequisites():
     graph[a]["plan"]=ProjectPlan(objective="Review missing prerequisite",dependencies=[uuid4()])
     rows=project_attention(graph,today=date(2026,12,15))["items"]
     assert len(rows)==1 and rows[0]["pending_dependencies"][0]["state"]=="unavailable"
+
+
+
+def test_attention_inherits_deadline_without_fabricating_prerequisite_target():
+    from datetime import date
+    from agent_platform.project_planning import project_attention
+    (a,b,c),graph=fixture_graph()
+    graph[a]["plan"]=ProjectPlan(objective="Urgent launch",target_date="2026-12-15",dependencies=[b],state="active",priority="critical")
+    graph[b]["plan"]=ProjectPlan(state="paused",priority="low")
+    graph[c]={"name":"Unrelated","revision":1,"plan":ProjectPlan(objective="Unrelated",priority="critical",target_date="2026-12-20")}
+    rows=project_attention(graph,today=date(2026,12,15))["items"]
+    assert [r["project_id"] for r in rows]==[str(a),str(c),str(b)]
+    # When the dependent is overdue, inherited urgency must beat a later
+    # unrelated due date even if the prerequisite is low priority.
+    graph[a]["plan"]=ProjectPlan(objective="Overdue launch",target_date="2026-12-14",dependencies=[b],state="active",priority="critical")
+    rows=project_attention(graph,today=date(2026,12,15))["items"]
+    assert [r["project_id"] for r in rows]==[str(a),str(b),str(c)]
+    assert rows[1]["target_date"] is None and rows[1]["reasons"]==["blocking_other_projects"]

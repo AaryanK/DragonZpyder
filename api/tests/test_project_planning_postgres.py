@@ -60,6 +60,15 @@ def test_project_plans_postgres_owner_concurrency_and_recovery():
             assert await read_project_plan(second,owner="owner-a",project_id=a)==success[0]
             await update(second,"owner-a",b,plan(0,"Finished",state="completed"))
             assert (await read_project_plan(db,owner="owner-a",project_id=a))["pending_dependencies"]==[]
+            from datetime import date
+            from agent_platform.project_planning import read_project_attention
+            await update(db,"owner-a",a,plan(2,"Critical milestone",target_date="2026-12-14",priority="critical",state="active",dependencies=[b]))
+            await update(second,"owner-a",b,plan(1,"Reopened prerequisite",priority="low",state="paused"))
+            attention=await read_project_attention(second,owner="owner-a",today=date(2026,12,15))
+            assert [r["project_id"] for r in attention["items"]]==[str(a),str(b)]
+            assert attention["items"][1]["reasons"]==["blocking_other_projects"]
+            assert attention["items"][1]["target_date"] is None
+            assert (await read_project_attention(second,owner="owner-b",today=date(2026,12,15)))["items"]==[]
             await db.execute("DELETE FROM dz_personal_projects WHERE owner_id=$1 AND id=$2","owner-a",b)
             assert (await read_project_plan(second,owner="owner-a",project_id=a))["pending_dependencies"][0]["state"]=="unavailable"
             assert not await db.fetchval("SELECT EXISTS(SELECT 1 FROM dz_personal_project_plans WHERE owner_id=$1 AND project_id=$2)","owner-a",b)

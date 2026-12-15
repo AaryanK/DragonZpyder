@@ -157,8 +157,15 @@ def project_attention(graph, *, today, limit=20, workflow_issues=None):
         # Rank a prerequisite using the most important dependent goal while
         # preserving its own user-maintained priority in the response.
         effective_priority=min([priorities[p.priority],*(priorities[graph[root]["plan"].priority] for root in blocked_roots)])
-        key=(0 if issue_count else 1 if overdue else 2 if due_soon else 3,effective_priority,target or date.max,
-             0 if view["pending_dependencies"] else 1,str(pid))
+        # Propagate deadlines as ordering evidence only. An inherited
+        # deadline is never displayed as this project's own target date.
+        inherited=[date.fromisoformat(graph[root]["plan"].target_date) for root in blocked_roots
+                   if graph[root]["plan"].target_date]
+        urgency_target=min([target or date.max,*inherited])
+        urgency=1 if urgency_target<today else 2 if urgency_target<=today+timedelta(days=7) else 3
+        own_urgency=1 if overdue else 2 if due_soon else 3
+        key=(0 if issue_count else urgency,own_urgency,effective_priority,urgency_target,
+             0 if not view["pending_dependencies"] else 1,-len(blocked_roots),str(pid))
         rows.append((key,{"project_id":str(pid),"name":entry["name"],"revision":entry["revision"],
             "priority":p.priority,"state":p.state,"target_date":p.target_date,
             "objective":p.objective[:400],"reasons":reasons,

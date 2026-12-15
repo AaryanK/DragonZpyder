@@ -399,3 +399,74 @@ def test_history_local_semantic_recall_and_deleted_source_fence(monkeypatch):
 def test_lexical_recall_does_not_conflate_case_sensitive_facts():
     a=item("Symbol is FOO.");b=item("Symbol is foo.");duplicate=item("Symbol is FOO.")
     assert rank_memories([a,b,duplicate],"symbol")==[a,b]
+
+
+
+@pytest.mark.skipif(not __import__("os").getenv("DRAGONZPYDER_BUDGET_TEST_DSN"),reason="Disposable PostgreSQL fixture required")
+def test_native_memory_postgres_longitudinal_recall_and_revocation(monkeypatch):
+    """Real stored history across independent sessions; no provider inference."""
+    import os
+    import asyncpg
+    from agent_platform import hatchet_library_events
+    from agent_platform.memory import (prepare_native_memory,save_native_memory,delete_native_memory,
+        list_native_memory,recheck_memory_results,read_personal_knowledge_view,recall_records)
+    async def no_event(*args,**kwargs):return None
+    monkeypatch.setattr(hatchet_library_events,"publish",no_event)
+    monkeypatch.setattr(hatchet_library_events,"ready",lambda:False)
+    async def run():
+        dsn=os.environ["DRAGONZPYDER_BUDGET_TEST_DSN"]
+        schema="native_memory_test_"+uuid4().hex
+        db=await asyncpg.connect(dsn);second=None
+        shared=uuid4();alias=uuid4();conflict=uuid4();hidden=uuid4()
+        try:
+            await db.execute(f'CREATE SCHEMA "{schema}"')
+            await db.execute(f'SET search_path TO "{schema}"')
+            await prepare_native_memory(db)
+            async def save(conn,owner,ident,content,recall=True):
+                return await save_native_memory(conn,owner=owner,memory_id=ident,content=content,consent=True,recall_in_chat=recall)
+            await save(db,"owner-a",shared,"I prefer concise answers.")
+            await save(db,"owner-a",alias,"I prefer brief responses.")
+            await save(db,"owner-a",conflict,"I prefer detailed answers.")
+            await save(db,"owner-a",hidden,"Stored only",False)
+            await save(db,"owner-b",shared,"I prefer technical explanations.")
+            second=await asyncpg.connect(dsn)
+            await second.execute(f'SET search_path TO "{schema}"')
+            view=await read_personal_knowledge_view(second,owner="owner-a")
+            assert view["consolidation"]["source_count"]==3
+            assert view["consolidation"]["distinct_count"]==2
+            assert view["preferences"]["answer_detail"]["status"]=="conflict"
+            assert (await read_personal_profile(second,owner="owner-b"))["explanation_level"]["value"]=="technical"
+            selected=await search_native_memory(second,owner="owner-a",query="brief responses")
+            assert selected and all(r["id"]!=str(hidden) for r in selected)
+            # A second device edits a previously selected source while an
+            # inference/read is in flight. Stale results must be dropped.
+            before=next(r for r in await list_native_memory(db,owner="owner-a") if r["id"]==selected[0]["id"])
+            from uuid import UUID
+            corrected=await revise_native_memory(db,owner="owner-a",memory_id=UUID(before["id"]),expected_sha256=before["sha256"],
+                content="I prefer visual summaries.",recall_in_chat=True,consent=True)
+            assert corrected["sha256"]!=before["sha256"]
+            assert selected[0] not in await recheck_memory_results(second,owner="owner-a",records=selected)
+            with pytest.raises(ValueError):
+                await revise_native_memory(second,owner="owner-a",memory_id=UUID(before["id"]),expected_sha256=before["sha256"],
+                    content="stale edit",recall_in_chat=True,consent=True)
+            recalled=await search_native_memory(second,owner="owner-a",query="visual summaries")
+            assert recalled
+            await update_memory_settings(db,owner="owner-a",expected_revision=0,recall_enabled=False,suggestions_enabled=False)
+            assert await recheck_memory_results(second,owner="owner-a",records=recalled)==[]
+            assert await recall_records(second,owner="owner-a")==[]
+            assert len(await list_native_memory(second,owner="owner-a"))==4
+            await update_memory_settings(second,owner="owner-a",expected_revision=1,recall_enabled=True,suggestions_enabled=True,history_enabled=True)
+            assert await delete_native_memory(db,owner="owner-a",memory_id=UUID(before["id"]))
+            assert await recheck_memory_results(second,owner="owner-a",records=recalled)==[]
+            await second.close();second=await asyncpg.connect(dsn)
+            await second.execute(f'SET search_path TO "{schema}"')
+            assert (await memory_settings(second,owner="owner-a"))["history_enabled"]
+            assert len(await list_native_memory(second,owner="owner-a"))==3
+            assert len(await list_native_memory(second,owner="owner-b"))==1
+        finally:
+            if second is not None:await second.close()
+            try:
+                await db.execute("RESET search_path")
+                await db.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
+            finally:await db.close()
+    asyncio.run(run())

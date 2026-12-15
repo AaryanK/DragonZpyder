@@ -1,5 +1,13 @@
 # Codebase change records
 
+## 2026-12-15 — PI01 / PI02 / PI05 longitudinal qualification and deeper retrieval
+
+- `api/agent_platform/semantic_memory.py`: expand local semantic retrieval from 64 to the full 200-record native store when the unchanged 48k character and five-second limits permit; age-stratified candidate selection prevents long recent entries consuming the entire bounded sample. Exact lexical and recall-consent rules remain intact; no new persistence or inference transport.
+- `api/tests/test_semantic_memory.py`: exercise age-stratified selection and actual pinned-model retrieval at full capacity, with stored-only exclusion; record measured latency and fail if the known old fact is missed. CI pending.
+- `api/tests/test_personal_knowledge.py`: real disposable PostgreSQL multi-connection lifecycle for saved-memory equivalence, conflicts, owner isolation, stale edit fencing, consent revocation, deletion and reconnection. Event publishing is deliberately disabled in this fixture; production event delivery is not asserted.
+- `api/agent_platform/project_planning.py`, `api/tests/test_project_planning.py`, `api/tests/test_project_planning_postgres.py`: propagate dependent-goal deadlines through existing transitive prerequisite relationships for attention ordering, never fabricate a prerequisite's own date. Test real persistent reopening, cross-owner isolation and due-date ranking.
+- `.github/workflows/dragonzpyder-api.yml`: run longitudinal memory lifecycle against disposable PostgreSQL. No deployed configuration or Railway changes. All new qualification pending.
+
 ## 2026-12-15 — PI06/PI07 native Android action review
 
 - `android/app/src/main/java/xyz/dragonzpyder/android/NativeMcpReadContract.java`, `DragonApi.java`, `MainActivity.java`, `ApiRoutePolicy.java`: expand the first-party native tool browser to reviewed and dynamic-review actions. Use the existing server prepare/approve/cancel routes; show the exact server-side arguments, scopes and expiry, require independent explicit confirmation, bind reads and decisions to the active native session, re-read and compare approval identity/digest/arguments before dispatch, never replay an uncertain action, and distinguish provider response from verified external effect. Pending provider continuation questions can be rejected on Android but answering still requires Web. No legacy fallback, new authority, scheduled actions or production flags.
