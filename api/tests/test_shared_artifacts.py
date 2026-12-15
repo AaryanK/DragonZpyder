@@ -419,7 +419,7 @@ def test_native_workbook_multisheet_and_charts():
     with pytest.raises(ValueError,match="workbook chart"):
         render_document("xlsx",{**spec,"charts":[{**chart,"value_columns":[1]}]})
     with pytest.raises(ValueError):
-        render_document("xlsx",{**spec,"sheets":[{"name":"Other","rows":[[1]],"formulas":{"A1":"=Data!B2"}}]})
+        render_document("xlsx",{**spec,"sheets":[{"name":"Other","rows":[[1]],"formulas":{"A1":"=Missing!B2"}}]})
 
 
 def test_word_native_rich_runs_and_inline_image_readback():
@@ -601,3 +601,48 @@ def test_workbook_rejects_calculation_errors_without_declared_oracle():
     assert evidence["all_formula_results_calculated"] is True
     assert evidence["expected_values_checked"]==0
     assert evidence["all_formula_values_checked"] is False
+
+
+def test_general_workbook_formula_compiler_and_independent_results():
+    from agent_platform.artifact_formats import render_document,native_quality_evidence
+    from openpyxl import load_workbook
+    from io import BytesIO
+    spec={"sheet_name":"Inputs","rows":[["Item","Units","Price"],["Alpha",2,10],["Beta",3,20],["Alpha",4,15]],
+          "sheets":[{"name":"Model","rows":[["Metric","Result"]],
+              "formulas":{"B2":"=SUMPRODUCT_PLACEHOLDER","B3":"=SUMIF(Inputs!A2:A4,\"Alpha\",Inputs!B2:B4)",
+                          "B4":"=SUMIFS(Inputs!C2:C4,Inputs!A2:A4,\"Alpha\",Inputs!B2:B4,\">2\")",
+                          "B5":"=IF(B3>5,ROUND(B4/2,0),0)",
+                          "B6":"=IFERROR(1/0,7)",
+                          "B7":"=VLOOKUP(\"Beta\",Inputs!A2:C4,3,FALSE)",
+                          "B8":"=INDEX(Inputs!C2:C4,MATCH(\"Alpha\",Inputs!A2:A4,0))",
+                          "B9":"=PMT(0,12,1200)",
+                          "B10":"=COUNTIF(Inputs!A2:A4,\"Al*\")",
+                          "B11":"=Inputs!$B$2^2+50%",
+                          "B12":"=IF(B3=6,\"OK\",\"FAIL\")"},
+              "expected_values":{"B2":140,"B3":6,"B4":15,"B5":8,"B6":7,"B7":20,"B8":10,"B9":-100,"B10":2,"B11":4.5}}]}
+    spec["sheets"][0]["formulas"]["B2"]="=Inputs!B2*Inputs!C2+Inputs!B3*Inputs!C3+Inputs!B4*Inputs!C4"
+    data=render_document("xlsx",spec)
+    wb=load_workbook(BytesIO(data))
+    try:
+        assert wb["Model"]["B7"].value==spec["sheets"][0]["formulas"]["B7"]
+        assert wb["Model"]["B12"].data_type=="f"
+    finally:wb.close()
+    evidence=native_quality_evidence("xlsx",data,spec)
+    assert evidence["formula_results_calculated"]==11
+    assert evidence["expected_values_checked"]==10
+
+
+@pytest.mark.parametrize("formula",["='[other.xlsx]Data'!A1","=INDIRECT(\"A1\")","=SUM(A1:A2)+WEBSERVICE(\"https://example.invalid\")","=B2**2","=VLOOKUP(1,A1:B2,2,TRUE)"])
+def test_bounded_workbook_rejects_unsupported_formula(formula):
+    from agent_platform.artifact_formats import render_document
+    with pytest.raises(ValueError):
+        render_document("xlsx",{"rows":[[1,2],[3,4]],"formulas":{"C1":formula}})
+
+
+def test_workbook_cross_sheet_cycle_and_quoted_names():
+    from agent_platform.artifact_formats import render_document
+    spec={"sheet_name":"Input Data","rows":[[10]],"sheets":[{"name":"Model","rows":[[None]],
+          "formulas":{"A1":"='Input Data'!$A$1+2"},"expected_values":{"A1":12}}]}
+    assert render_document("xlsx",spec)
+    with pytest.raises(ValueError,match="Circular spreadsheet formula"):
+        render_document("xlsx",{**spec,"formulas":{"A1":"=Model!A1"}})
