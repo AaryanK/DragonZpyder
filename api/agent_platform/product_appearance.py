@@ -13,7 +13,7 @@ DEFAULTS = {"theme": "light", "accent": None, "ambient": None, "glow": 100,
             "font": "system", "fontScale": 100, "density": "comfortable",
             "navPosition": "auto", "sidebarWidth": 265, "cornerRadius": 20,
             "glassBlur": 18, "messageWidth": 800, "navLabels": True,
-            "workspacePreset": "auto", "locale": "en", "adaptiveSuggestions": True, "adaptiveLearning": False,
+            "workspacePreset": "auto", "locale": "en", "adaptiveSuggestions": True, "adaptiveLearning": False, "adaptiveTaskDiscovery": False,
             "taskWorkspaceProfiles": {}}
 WorkspaceTask = Literal["research", "authoring", "analysis", "engineering", "business", "learning", "spatial", "apps"]
 Color = Annotated[str, Field(pattern=r"^#[0-9a-fA-F]{6}$")]
@@ -58,6 +58,7 @@ class AppearancePatch(BaseModel):
     locale: Literal["en", "es", "ar", "ne", "hi"] | None = None
     adaptiveSuggestions: bool | None = None
     adaptiveLearning: bool | None = None
+    adaptiveTaskDiscovery: bool | None = None
     taskWorkspaceProfiles: dict[WorkspaceTask, dict] | None = Field(default=None, max_length=8)
 
     @model_validator(mode="after")
