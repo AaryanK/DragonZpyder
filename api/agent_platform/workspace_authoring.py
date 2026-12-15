@@ -156,6 +156,52 @@ def _rgb(r,g,b):
     return {"red":r,"green":g,"blue":b}
 
 
+def fit_slide_text(text, width, height, requested_size, *, minimum=12):
+    """Conservative preflight estimate; preserve text and readable font floor.
+
+    Not a font renderer. The actual provider/export still needs pixel review.
+    Explicit line breaks are preserved; wrapping is estimated using glyph classes.
+    """
+    import unicodedata
+
+    def glyph_units(ch):
+        if unicodedata.combining(ch):
+            return 0
+        if unicodedata.east_asian_width(ch) in ("W", "F"):
+            return 1.05
+        if ch in "ilI.,:;!| '":
+            return .36
+        if ch in "MW@%":
+            return .92
+        return .65
+
+    def fits(size):
+        available = width-12
+        lines = 0
+        for paragraph in text.split("\n"):
+            lines += 1
+            used = 0
+            for ch in paragraph:
+                advance = glyph_units(ch)*size
+                if advance > available:
+                    return False
+                if used+advance > available:
+                    lines += 1
+                    used = 0
+                used += advance
+        # Allow a line-height reserve and native shape text insets.
+        return lines*size*1.25 <= height-12
+
+    size = requested_size
+    while size >= minimum:
+        if fits(size):
+            return size
+        size -= 1
+    if fits(minimum):
+        return minimum
+    raise ValueError("Slide text exceeds readable layout capacity; split or enlarge the element")
+
+
 def presentation(spec):
     """Native 16:9 text and diagram-card layouts with distinct hierarchy."""
     if not isinstance(spec,dict) or set(spec)-{"slides","template_id"} or "slides" not in spec:
@@ -176,6 +222,7 @@ def presentation(spec):
         teal=rgb(design["accent"])
         card_bg=rgb(design["paper"])
     def box(page, obj, text, x,y,w,h, size,color, bold=False, filled=False):
+        size=fit_slide_text(text,w,h,size,minimum=20 if obj.endswith("_title") else 12)
         req.append({"createShape":{"objectId":obj,"shapeType":"RECTANGLE" if filled else "TEXT_BOX",
                     "elementProperties":{"pageObjectId":page,"size":{"width":{"magnitude":w,"unit":"PT"},
                     "height":{"magnitude":h,"unit":"PT"}},"transform":{"scaleX":1,"scaleY":1,
