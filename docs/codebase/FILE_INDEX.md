@@ -1017,6 +1017,7 @@ Existing paths: `web/main.py`, `web/frontend/src/runtime.jsx`, `web/frontend/src
 
 - [`web/frontend/src/workspace-layout.js`](../../web/frontend/src/workspace-layout.js) — Bounded layout and source verification helpers.
 - [`web/frontend/src/shared-table-views.js`](../../web/frontend/src/shared-table-views.js) — Bounded ACL-authorized shared table draft projections, numeric analysis, chart pagination and exact successor write receipts.
+- [`web/frontend/src/adaptive-workspace-policy.js`](../../web/frontend/src/adaptive-workspace-policy.js) — Bounded task evidence classification, reusable native account templates, independent feedback, required-panel selection and local presentation commands.
 - [`web/frontend/src/workspace-ui-copy.js`](../../web/frontend/src/workspace-ui-copy.js) — Five-language bounded workspace layout control copy and direction.
 - [`web/frontend/src/cad-box.js`](../../web/frontend/src/cad-box.js) — Analytic rectangular prism STEP generation and local kernel dimension acceptance predicate.
 - [`web/frontend/src/extension-table.js`](../../web/frontend/src/extension-table.js) — Pure bounded extension table validation and exact-read cell edit staging.
