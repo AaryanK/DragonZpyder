@@ -1,5 +1,8 @@
 # api/agent_platform — navigation
 
+Core harness qualification follow-up (2026-12-15): `gateway_client.py` distinguishes trusted internal compaction from user text and emits only structural attribution. `progress_guard.py` reads exact current-turn receipts from injected trusted checkpoint state; `orchestration.py` adds dependency-ready Send waves, failure isolation and an optional existing checkpointer. The internal paid runner retains all staging and atomic-budget gates. No new public action surface or replay authority. Actual SDK/mock transport, long-objective graph and real PostgreSQL tests are in the API CI matrix; pending results and integrated #407 acceptance.
+
+
 Core harness reliability (2026-12-15, review branch): `runtime.py` binds `gateway_client.py` on the existing metered gateway path. `gateway_context.py` applies the same protocol validator locally and bounds recognized standalone summary history into rolling requests. `harness.py` configures earlier upstream compaction for gateway supervisors/specialists and bounded output repair; `progress_guard.py` retains exact graph-local receipt pages. No new tool authority, provider, scheduler or canonical checkpoint rewrite. CI and authenticated long-objective replay pending; exact historical summary producer not yet conclusively attributed.
 
 GitHub App read pilot (2026-12-09): `mcp_connections.py` registers a pinned GitHub provider only under `DRAGONZPYDER_GITHUB_APP_MCP_ENABLED=1`, with environment-held client credentials and the existing owner-bound OAuth manager. Only `get_file_contents` and `issue_read` are reviewed; no write or scheduled grants. Real browser OAuth and egress qualification pending.
