@@ -1,5 +1,14 @@
 # Codebase change records
 
+## 2026-12-14 — Recovery artifact lineage
+
+- `api/agent_platform/artifacts.py`: Allow an exact authenticated recovery successor to read ready artifacts from its verified owner/conversation/ancestry, including intermediate work for reconstruction.
+- `api/agent_platform/foreground_recovery.py`: Bind the successor, owner and conversation to the run-local trusted recovery context.
+- `api/agent_platform/first_party_chat.py`: Preserve digest-bound native quality receipts and reconcile all bounded final candidates independently of the five selected attachments.
+- `api/tests/test_first_party_request_ledger.py`: Cover same-lineage scope and reject foreign owners and successors.
+- `docs/codebase/UNIVERSAL_ARTIFACT_MEDIA_RECOVERY.md`: Document recovered input versus final output scope.
+
+
 ## 2026-12-14 — Recovery capability reconciliation
 
 - `api/agent_platform/foreground_recovery.py`: Restore a private server-pinned capability ceiling and same-objective lineage; reconcile exact action identities, native output digests and isolated computer cleanup; wait for explicit approval receipts.

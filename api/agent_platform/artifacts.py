@@ -250,6 +250,25 @@ async def require_run_artifact(db, *, owner, file_id, selected_ids, run_id, conv
              AND direction='generated' AND storage_state='ready')""",
         owner, file_id, run_id,
     )
+    if allowed is not True:
+        from .foreground_recovery import active_scope
+        scope=active_scope.get()
+        if (scope is not None and scope.get("owner")==owner
+                and scope.get("successor")==str(run_id)):
+            # Only the authenticated recovery worker can bind this lineage.
+            # Prior private intermediate outputs may be used to finish work,
+            # not silently promoted to final deliverables. The request and
+            # artifact rows must still be current, same-owner and ready.
+            allowed=await db.fetchval("""SELECT EXISTS(
+                SELECT 1 FROM dz_agent_artifacts a
+                JOIN dz_first_party_chat_requests p ON p.owner_id=a.owner_id AND p.request_id=a.run_id
+                JOIN dz_first_party_chat_requests c ON c.owner_id=p.owner_id
+                WHERE a.owner_id=$1 AND a.id=$2 AND c.request_id=$3
+                  AND c.conversation_id=$4 AND c.status='accepted' AND NOT c.cancel_requested
+                  AND p.conversation_id=$4 AND p.status='completed' AND NOT p.cancel_requested
+                  AND p.request_id=ANY($5::uuid[]) AND a.direction='generated'
+                  AND a.storage_state='ready')""",owner,file_id,run_id,UUID(scope["conversation_id"]),
+                  [UUID(x) for x in scope["origins"]])
     if allowed is not True and isinstance(conversation_id, UUID):
         # Only the authenticated foreground adapter supplies this scope.
         # Reuse a published output of a settled request in the same chat,

@@ -749,3 +749,25 @@ def test_recovery_waits_for_confirmed_isolated_computer_cleanup():
             current={"messages":messages},authorize=AsyncMock(),scope=scope)
     assert asyncio.run(run("uncertain"))["state"]=="waiting"
     assert asyncio.run(run("destroyed"))["state"]=="safe"
+
+
+def test_recovery_artifact_access_is_exact_owner_run_and_lineage():
+    from agent_platform import artifacts
+    from agent_platform.foreground_recovery import active_scope
+    owner="owner"; parent=uuid4(); child=uuid4(); cid=uuid4(); fid=uuid4()
+    db=AsyncMock()
+    async def check(sql,*args):
+        if "JOIN dz_first_party_chat_requests p" not in sql:return False
+        assert args==(owner,fid,child,cid,[parent])
+        return True
+    db.fetchval.side_effect=check
+    async def exercise():
+        token=active_scope.set({"owner":owner,"successor":str(child),"conversation_id":str(cid),"origins":[str(parent)]})
+        try:
+            await artifacts.require_run_artifact(db,owner=owner,file_id=fid,selected_ids=[],run_id=child)
+            with pytest.raises(PermissionError):
+                await artifacts.require_run_artifact(db,owner="other",file_id=fid,selected_ids=[],run_id=child)
+            with pytest.raises(PermissionError):
+                await artifacts.require_run_artifact(db,owner=owner,file_id=fid,selected_ids=[],run_id=uuid4())
+        finally:active_scope.reset(token)
+    asyncio.run(exercise())

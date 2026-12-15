@@ -406,7 +406,7 @@ async def resume_one(request, *, db_factory=None):
     payload=chat.ChatInput(message=original["message"],conversation_id=cid,request_id=successor,
         resume_incomplete_request_id=parent,attachment_ids=original_payload.attachment_ids,
         mcp_connection_ids=scope["selected"],allow_computer=scope["computer"],allow_media=scope["media"])
-    scope["session_hash"]=session
+    scope.update(session_hash=session,owner=owner,conversation_id=str(cid),successor=str(successor))
     token=active_scope.set(scope)
     try:
         await chat._chat_owned(payload,request,owner,recovery_authority=authorize)

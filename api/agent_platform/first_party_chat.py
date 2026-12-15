@@ -2802,8 +2802,9 @@ async def _continuation_context(db, *, owner, conversation_id, previous_id, sele
     def retain_quality(value):
         for item in value.get("artifact_quality",[]) if isinstance(value.get("artifact_quality"),list) else []:
             if (isinstance(item,dict) and isinstance(item.get("id"),str)
-                    and isinstance(item.get("sha256"),str) and item.get("decode_checked") is True
-                    and item.get("structural_readback") is True):
+                    and isinstance(item.get("sha256"),str)
+                    and item.get("structural_readback") is True
+                    and (item.get("format") in ("pdf","docx","xlsx","pptx") or item.get("decode_checked") is True)):
                 recovered_quality.setdefault(item["id"],item)
     retain_quality(report)
     origin=report.get("incomplete_resume")
@@ -2851,15 +2852,30 @@ async def _continuation_context(db, *, owner, conversation_id, previous_id, sele
             formats.add(fmt)
     ordered.extend(item["id"] for item in available)
     ids=list(dict.fromkeys([*selected,*ordered]))[:5]
+    # Internal recovery authorization is separate from the user's five selected
+    # uploads. Keep final candidates and intermediate work distinct.
+    from .foreground_recovery import active_scope
+    scope=active_scope.get()
+    recovered_candidates=available
+    intermediate=[]
+    if (scope is not None and scope.get("owner")==owner and scope.get("conversation_id")==str(conversation_id)
+            and str(previous_id) in scope["origins"] and artifacts.enabled()):
+        intermediate=await db.fetch("""SELECT id,filename,content_type,byte_count,sha256,direction,
+            'intermediate' AS delivery_role FROM dz_agent_artifacts a WHERE owner_id=$1
+            AND run_id=ANY($2::uuid[]) AND direction='generated' AND storage_state='ready'
+            AND COALESCE(to_jsonb(a)->>'delivery_role','unclassified')='intermediate'
+            ORDER BY created_at DESC,id LIMIT 100""",owner,[UUID(x) for x in scope["origins"]])
+    else:
+        recovered_candidates=[r for r in available if r["id"] in ids]
     info={"previous_request_id":str(previous_id),
           "termination_reason":str(report.get("termination_reason","unknown"))[:200],
           "prior_answer":str(report.get("message",report.get("answer","")))[:4000],
-          "recoverable_artifacts":[artifacts.metadata(r) for r in available if r["id"] in ids],
-          "omitted_artifact_count":sum(r["id"] not in ids for r in available),
+          "recoverable_artifacts":[artifacts.metadata(r) for r in recovered_candidates],
+          "recovery_intermediates":[artifacts.metadata(r) for r in intermediate],
+          "omitted_artifact_count":sum(r["id"] not in ids for r in available) if scope is None else 0,
           "requires_reconciliation":requires_reconciliation,
           "ancestor_count":len(ancestors),
-          "recovered_quality":[recovered_quality[str(r["id"])] for r in available if r["id"] in ids
-              and str(r["id"]) in recovered_quality and recovered_quality[str(r["id"])]["sha256"]==r["sha256"]]}
+          "recovered_quality":[recovered_quality[str(r["id"])] for r in recovered_candidates if str(r["id"]) in recovered_quality and recovered_quality[str(r["id"])]["sha256"]==r["sha256"]]}
     if isinstance(origin,dict):
         try:
             root=UUID(str(origin.get("root_request_id")))
@@ -3583,11 +3599,16 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     # selected artifacts from the verified continuation ancestry before crediting.
     if continuation_parent is not None and requirements and artifacts.enabled():
         recovered={item["id"] for item in context.get("recoverable_artifacts",[])}
+        candidates=payload.attachment_ids if recovery_authority is None else [UUID(fid) for fid in recovered]
         async with _conversation_db() as db:
-            for fid in payload.attachment_ids:
+            for fid in candidates:
                 if str(fid) not in recovered:
                     continue
                 try:
+                    if recovery_authority is not None:
+                        await recovery_authority()
+                        await artifacts.require_run_artifact(db,owner=user,file_id=fid,
+                            selected_ids=(),run_id=artifact_run)
                     checked,_=await artifacts.get(db,owner=user,file_id=fid)
                     if any(artifact_matches(req,checked) for req in requirements):
                         verified_outputs.append(checked)
