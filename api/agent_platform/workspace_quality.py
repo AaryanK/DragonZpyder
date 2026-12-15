@@ -16,7 +16,7 @@ LIMITS = {
 }
 MASKS = {
     "docs": "documentId,body(content(paragraph(elements(textRun(content),inlineObjectElement),paragraphStyle(namedStyleType,pageBreakBefore),bullet),table,tableOfContents)),inlineObjects,tabs",
-    "sheets": "spreadsheetId,sheets(properties(sheetId,title),charts(chartId),conditionalFormats,data(startRow,startColumn,rowData(values(userEnteredValue,effectiveValue))))",
+    "sheets": "spreadsheetId,sheets(properties(sheetId,title,gridProperties(frozenColumnCount)),basicFilter(range),charts(chartId),conditionalFormats,data(startRow,startColumn,columnMetadata(pixelSize),rowData(values(userEnteredValue,effectiveValue))))",
     "slides": "presentationId,pageSize,slides(objectId,pageElements(objectId,size,transform,shape(shapeType,text(textElements(textRun(content))),shapeProperties),image,table,line,elementGroup,video,sheetsChart))",
 }
 
@@ -295,14 +295,39 @@ def compare_authoring(kind,data,spec):
     def fail(code,**detail):
         if len(issues)<50:issues.append({"code":code,**detail})
     if kind=="sheets":
-        actual={}
+        actual={}; metadata={}; widths={}
         for sheet in objects(data.get("sheets")):
             name=sheet.get("properties",{}).get("title")
+            metadata[name]=sheet
             for grid in objects(sheet.get("data")):
+                for j,col in enumerate(objects(grid.get("columnMetadata"))):
+                    widths[(name,grid.get("startColumn",0)+j)]=col.get("pixelSize")
                 for i,row in enumerate(objects(grid.get("rowData"))):
                     for j,c in enumerate(objects(row.get("values"))):
                         actual[(name,grid.get("startRow",0)+i,grid.get("startColumn",0)+j)]=c.get("userEnteredValue",{})
         for sheet in spec["sheets"]:
+            name=sheet["name"]
+            observed=metadata.get(name,{})
+            props=observed.get("properties",{})
+            if "freeze_columns" in sheet:
+                checked+=1
+                if not isinstance(props.get("gridProperties"),dict) or props["gridProperties"].get("frozenColumnCount",0)!=sheet["freeze_columns"]:
+                    fail("planned_frozen_columns_mismatch",sheet=name)
+            if "filter" in sheet:
+                checked+=1
+                actual_filter=observed.get("basicFilter")
+                if sheet["filter"]:
+                    bounds=actual_filter.get("range",{}) if isinstance(actual_filter,dict) else {}
+                    if (not bounds or bounds.get("sheetId",0)!=props.get("sheetId",0)
+                        or bounds.get("startRowIndex",0)!=0 or bounds.get("startColumnIndex",0)!=0
+                        or bounds.get("endRowIndex")!=len(sheet["rows"])
+                        or bounds.get("endColumnIndex")!=max(map(len,sheet["rows"]))):
+                        fail("planned_filter_mismatch",sheet=name)
+                elif actual_filter:fail("planned_filter_mismatch",sheet=name)
+            for col,width in sheet.get("column_widths",{}).items():
+                checked+=1
+                if widths.get((name,int(col)))!=width:
+                    fail("planned_column_width_mismatch",sheet=name,column=int(col)+1)
             for i,row in enumerate(sheet["rows"]):
                 for j,value in enumerate(row):
                     if value is None:continue
