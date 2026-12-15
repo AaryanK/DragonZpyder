@@ -1217,7 +1217,8 @@ test("Widget values are explicitly remembered per receipt and conversation, not 
   ].join("\n\n");
   await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
   await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
-  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"State test"}}));
+  let owner="widget-owner-a";
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{id:owner,display_name:"State test"}}));
   await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id,title:"First state chat"},{id:second,title:"Second state chat"}]}}));
   await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
   await page.route("**/dz/v2/personal/conversations/"+id+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",content,widget_request_id:receipt}]}}));
@@ -1234,6 +1235,7 @@ test("Widget values are explicitly remembered per receipt and conversation, not 
   await list.getByRole("button",{name:"Remember values for this session"}).click();
   await calc.getByRole("spinbutton",{name:"Units"}).fill("5");
   await calc.getByRole("button",{name:"Remember values for this session"}).click();
+  await expect(calc.getByRole("status")).toContainText("including reloads");
   await notes.getByRole("textbox",{name:"Note"}).fill("Not remembered");
   await expect(notes.getByRole("button",{name:"Remember values for this session"})).toHaveCount(0);
   await select("Second state chat");
@@ -1250,7 +1252,24 @@ test("Widget values are explicitly remembered per receipt and conversation, not 
   expect(sends).toBe(0);
   await page.reload();
   await select("First state chat");
+  await expect(calc.locator("output")).toHaveText("50");
+  await expect(list.getByRole("checkbox",{name:"Verify values"})).not.toBeChecked();
+  await expect(notes.getByRole("textbox",{name:"Note"})).toHaveValue("");
+  await expect(calc.getByRole("button",{name:"Forget remembered values"})).toBeVisible();
+  const stored=await page.evaluate(()=>JSON.parse(sessionStorage.getItem("dz.personal.widget-values.v1")));
+  expect(stored.owner).toBe(owner);expect(stored.entries).toHaveLength(1);
+  expect(stored.entries[0][0]).toMatch(/^[a-f0-9]{64}$/);
+  expect(JSON.stringify(stored)).not.toContain("Budget");
+  expect(JSON.stringify(stored)).not.toContain("Not remembered");
+  // The next verified identity cannot read the previous account's values.
+  owner="widget-owner-b";
+  await page.reload();
+  await select("First state chat");
+  await expect(calc.getByRole("button",{name:"Remember values for this session"})).toBeEnabled();
   await expect(calc.locator("output")).toHaveText("20");
+  await expect(calc.getByRole("button",{name:"Forget remembered values"})).toHaveCount(0);
+  expect(await page.evaluate(()=>sessionStorage.getItem("dz.personal.widget-values.v1"))).toBeNull();
+  expect(sends).toBe(0);
 });
 
 test("Generated action review uses real approval records and exact one-shot provider continuation",async({page})=>{
