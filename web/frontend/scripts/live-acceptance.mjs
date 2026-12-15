@@ -303,7 +303,7 @@ async function adaptiveCase(cfg){
   const endpoint=t=>route+"/widgets/"+t.request_id+"/"+t.path+"/"+t.digest;
   const original=await Promise.all(targets.map(t=>req(owner.ctx,endpoint(t)).then(r=>json(r,"Initial dataset"))));
   check(original.every(r=>r.revision===0&&r.values===null),"Use a fresh disposable adaptive fixture");
-  let savedLayout=false,goal=null,goalRequest=null;
+  let layoutAttempted=false,goal=null,goalRequest=null;
   try{
     stage="adaptive_browser";
     await owner.page.locator("#sidebar").getByRole("button",{name:fixture.title,exact:true}).click({timeout:30000});
@@ -318,22 +318,40 @@ async function adaptiveCase(cfg){
     await pane.getByRole("button",{name:"Save all changes",exact:true}).click();
     check((await saved).ok(),"Atomic dataset save failed");
     const receipts=await Promise.all(targets.map(t=>req(owner.ctx,endpoint(t)).then(r=>json(r,"Saved dataset"))));
-    check(receipts[0].revision===1&&JSON.stringify(receipts[0].values)===JSON.stringify(["200","300"])&&receipts[1].revision===1,"Atomic readback mismatch");
+    check(receipts[0].revision===1&&JSON.stringify(receipts[0].values)===JSON.stringify(["200","300"])&&receipts[1].revision===1&&JSON.stringify(receipts[1].values)===JSON.stringify(["80","150"]),"Atomic readback mismatch");
     const layoutSaved=owner.page.waitForResponse(r=>new URL(r.url()).pathname===layoutRoute&&r.request().method()==="PATCH",{timeout:30000});
+    layoutAttempted=true;
     await owner.page.getByRole("button",{name:"Keep for this chat",exact:true}).click();
-    check((await layoutSaved).ok(),"Conversation layout save failed");savedLayout=true;
+    check((await layoutSaved).ok(),"Conversation layout save failed");
     const canonical=await json(await req(owner.ctx,layoutRoute),"Saved conversation layout");
     check(canonical.layout?.application?.request_id===rid,"Saved layout source mismatch");
+    stage="adaptive_reload";
+    await owner.page.reload({waitUntil:"domcontentloaded"});
+    await owner.page.locator("#sidebar").getByRole("button",{name:fixture.title,exact:true}).click({timeout:30000});
+    const restoredPane=owner.page.getByRole("region",{name:"Acceptance margin",exact:true});
+    await restoredPane.waitFor({state:"visible",timeout:30000});
+    await owner.page.waitForFunction(()=>Array.from(document.querySelectorAll('output[aria-label="Margin aggregate"]')).some(n=>n.textContent==="54%"),null,{timeout:30000});
+    check(await restoredPane.getByRole("spinbutton",{name:"January Revenue"}).inputValue()==="200","Reloaded dataset input mismatch");
+    const afterReload=await Promise.all(targets.map(t=>req(owner.ctx,endpoint(t)).then(r=>json(r,"Reload dataset readback"))));
+    check(afterReload.every((r,i)=>r.revision===receipts[i].revision&&JSON.stringify(r.values)===JSON.stringify(receipts[i].values)),"Reload changed the saved datasets");
+    const reloadedLayout=await json(await req(owner.ctx,layoutRoute),"Reload layout readback");
+    check(reloadedLayout.revision===canonical.revision&&JSON.stringify(reloadedLayout.layout)===JSON.stringify(canonical.layout),"Reload changed the saved layout");
     stage="adaptive_conflict_and_isolation";
     await deny(other,endpoint(targets[0]));await deny(other,layoutRoute);
     const rejected=await req(other.ctx,endpoint(targets[0]),{method:"PATCH",data:{expected_revision:1,values:["999","999"]}});
     check([401,403,404].includes(rejected.status()),"Cross-owner dataset mutation not denied");
+    const rejectedBatch=await req(other.ctx,route+"/workspace-values/batch",{method:"PATCH",data:{datasets:targets.map((t,i)=>({...t,expected_revision:1,values:i===0?["999","999"]:["80","150"]}))}});
+    check([401,403,404].includes(rejectedBatch.status()),"Cross-owner atomic dataset mutation not denied");
+    const rejectedLayout=await req(other.ctx,layoutRoute,{method:"PATCH",data:{expected_revision:canonical.revision,layout:null}});
+    check([401,403,404].includes(rejectedLayout.status()),"Cross-owner layout mutation not denied");
+    const isolatedLayout=await json(await req(owner.ctx,layoutRoute),"Owner layout after denied writes");
+    check(isolatedLayout.revision===canonical.revision&&JSON.stringify(isolatedLayout.layout)===JSON.stringify(canonical.layout),"Denied mutation changed owner layout");
     const stale=await req(owner.ctx,route+"/workspace-values/batch",{method:"PATCH",data:{datasets:[
        {...targets[0],expected_revision:1,values:["201","300"]},
        {...targets[1],expected_revision:0,values:["80","150"]}]}});
     check(stale.status()===409,"Stale batch not rejected");
-    const unchanged=await json(await req(owner.ctx,endpoint(targets[0])),"Rollback readback");
-    check(unchanged.revision===1&&unchanged.values[0]==="200","Stale batch partially committed");
+    const unchanged=await Promise.all(targets.map(t=>req(owner.ctx,endpoint(t)).then(r=>json(r,"Rollback readback"))));
+    check(unchanged.every((r,i)=>r.revision===receipts[i].revision&&JSON.stringify(r.values)===JSON.stringify(receipts[i].values)),"Stale or denied batch partially committed");
     stage="adaptive_second_session";
     secondDevice=await login(["A-mobile",...cfg.credentials[0].slice(1)],{viewport:{width:390,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:2});
     check(secondDevice.me.id===owner.me.id,"Second session owner mismatch");
@@ -342,7 +360,7 @@ async function adaptiveCase(cfg){
     await mobile.waitFor({state:"visible",timeout:30000});
     await secondDevice.page.waitForFunction(()=>Array.from(document.querySelectorAll('output[aria-label="Margin aggregate"]')).some(n=>n.textContent==="54%"),null,{timeout:30000});
     check(await secondDevice.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),"Mobile workspace overflow");
-    report("adaptive_workspace",{native_model_response:true,atomic_save:true,stale_rollback:true,other_owner_denied:true,second_session:true,mobile_emulated:true});
+    report("adaptive_workspace",{native_model_response:true,atomic_save:true,full_browser_reload:true,reload_did_not_mutate:true,stale_rollback:true,other_owner_denied:true,other_owner_batch_and_layout_write_denied:true,second_session:true,mobile_emulated:true,physical_device_verified:false});
     if(env.DZ_ACCEPTANCE_DURABLE==="1"){
       stage="adaptive_durable";
       // An explicitly enabled operator test submits a finite reviewed-equivalent
@@ -381,7 +399,15 @@ async function adaptiveCase(cfg){
       const t=targets[i],r=await json(await req(owner.ctx,endpoint(t)),"Dataset cleanup state");
       if(r.revision>0)await json(await req(owner.ctx,endpoint(t),{method:"PATCH",data:{expected_revision:r.revision,values:(i===0?a:b).items.map(x=>String(x.value)),schema_json:t.schema_json}}),"Restore sample values");
     }
-    if(savedLayout){const latest=await json(await req(owner.ctx,layoutRoute),"Layout cleanup state");await json(await req(owner.ctx,layoutRoute,{method:"PATCH",data:{expected_revision:latest.revision,layout:null}}),"Restore conversation layout");}
+    if(layoutAttempted){
+      const latest=await json(await req(owner.ctx,layoutRoute),"Layout cleanup state");
+      if(latest.layout!==null){
+        check(latest.layout?.application?.request_id===rid,"Unexpected layout during cleanup; no overwrite");
+        await json(await req(owner.ctx,layoutRoute,{method:"PATCH",data:{expected_revision:latest.revision,layout:null}}),"Restore conversation layout");
+      }
+      const restored=await json(await req(owner.ctx,layoutRoute),"Layout cleanup readback");
+      check(restored.layout===null,"Layout cleanup not confirmed");
+    }
     report("adaptive_cleanup",{sample_values_restored:true,disposable_fixture:true});
   }
 }
