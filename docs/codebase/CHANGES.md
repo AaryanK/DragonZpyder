@@ -1,5 +1,10 @@
 # Codebase change records
 
+## 2026-12-15 — Core harness CI collection and fixture correction
+
+- `.github/workflows/dragonzpyder-api.yml`: Invoke the new SDK suite with `python -m pytest` from `api/` so the module search path includes the package, without omitting any regression tests.
+- `api/tests/test_core_harness_reliability.py`: Use the repository's short inert mock SDK credential convention, retaining the local mock HTTP transport. No secret scanner change and no real credential. Fresh CI is required.
+
 ## 2026-12-15 — Core harness qualification and dependency-wave recovery
 
 - `api/agent_platform/gateway_client.py`: Attribute summary invocations to trusted upstream runtime metadata or the server-owned summarizer adapter; do not interpret user imitation as an internal summary. Log structural sizes by role/schema only, not payloads. Exercise actual SDK tool binding and upstream summary adapter.

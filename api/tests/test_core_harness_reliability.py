@@ -95,7 +95,7 @@ def _model(handler, **options):
     sync_client = httpx.Client(transport=httpx.MockTransport(handler))
     async_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
     model = BoundedGatewayChatOpenAI(
-        model=MODEL, api_key="synthetic-not-a-real-credential",
+        model=MODEL, api_key="test",
         base_url="http://local.test/v1", max_tokens=8192, max_retries=0,
         http_client=sync_client, http_async_client=async_client, **options,
     )
