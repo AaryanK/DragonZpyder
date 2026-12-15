@@ -171,6 +171,46 @@ async def change_memory_settings(payload:MemorySettingsInput,request:Request):
         raise HTTPException(409,str(exc)) from None
 
 
+class MemoryPreferenceProposal(BaseModel):
+    model_config=ConfigDict(extra="forbid",strict=True)
+    content:str=Field(min_length=1,max_length=240)
+
+
+class MemoryPreferenceConfirmation(MemoryPreferenceProposal):
+    id:UUID
+    expected_revision:int=Field(ge=0,lt=2147483647)
+    consent:Literal[True]
+    recall_in_chat:bool
+
+
+@router.post("/memory/suggest")
+async def suggest_memory(payload:MemoryPreferenceProposal,request:Request):
+    owner=await _owner(request,changing=True)
+    _memory_ready(request)
+    from .memory import memory_settings
+    from .personal_knowledge import proposed_preference
+    async with _conversation_db() as db:
+        settings=await memory_settings(db,owner=owner)
+    if not settings["suggestions_enabled"]:
+        return {"candidate":None}
+    return {"candidate":proposed_preference(payload.content),
+            "settings_revision":settings["revision"],"recall_enabled":settings["recall_enabled"]}
+
+
+@router.post("/memory/confirm-preference")
+async def confirm_memory_preference(payload:MemoryPreferenceConfirmation,request:Request):
+    owner=await _owner(request,changing=True)
+    _memory_ready(request)
+    from .memory import confirm_preference
+    try:
+        async with _conversation_db() as db:
+            return await confirm_preference(db,owner=owner,memory_id=payload.id,
+                content=payload.content,expected_revision=payload.expected_revision,
+                consent=payload.consent,recall_in_chat=payload.recall_in_chat)
+    except ValueError as exc:
+        raise HTTPException(409,str(exc)) from None
+
+
 @router.get("/memory/profile")
 async def memory_profile(request:Request):
     owner=await _owner(request,changing=False)
