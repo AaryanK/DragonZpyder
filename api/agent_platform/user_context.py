@@ -104,14 +104,10 @@ class UserContext:
         if section == "memory":
             if not self.memory_recall_ready:
                 return {"recall_available": False}
-            from .memory import recall_records
+            from .memory import stable_recall_records
             from .personal_knowledge import preference_profile,scoped_preference_profile
             async with self.conversation_db() as db:
-                rows=[dict(row) for row in await recall_records(db,owner=self.owner)]
-                # Suppress sources that were edited, removed or disabled during
-                # projection. Never introduce a new source on the recheck.
-                current={str(row["id"]):row["content"] for row in await recall_records(db,owner=self.owner)}
-                rows=[row for row in rows if current.get(str(row["id"]))==row["content"]]
+                rows=await stable_recall_records(db,owner=self.owner)
             await self.authorize()
             return {"recall_available":bool(rows),"preferences":preference_profile(rows),
                     "task_preferences":scoped_preference_profile(rows),

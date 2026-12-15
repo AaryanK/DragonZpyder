@@ -8,13 +8,22 @@ const categories={answer_detail:"Answer detail",explanation_level:"Explanation l
 const choices={concise:"Concise",detailed:"Detailed",introductory:"Introductory",technical:"Technical",visual:"Visual",text:"Text only",guided:"Guided",direct:"Direct",economy:"Cost efficiency",speed:"Speed",quality:"Quality first",progress:"Visible progress",results:"Final results"};
 const allowedChoices={answer_detail:["concise","detailed"],explanation_level:["introductory","technical"],presentation:["visual","text"],interaction:["guided","direct"],execution_tradeoff:["economy","speed","quality"],execution_visibility:["progress","results"]};
 const validChoice=(category,value)=>Object.hasOwn(allowedChoices,category)&&allowedChoices[category].includes(value);
+const taskScopes={research:"Research",authoring:"Authoring",analysis:"Analysis",engineering:"Engineering",business:"Business",learning:"Learning",spatial:"Spatial",apps:"Connected apps"};
+const validScope=scope=>typeof scope==="string"&&Object.hasOwn(taskScopes,scope);
+const profileObject=v=>v&&typeof v==="object"&&!Array.isArray(v);
+const validTaskPreferences=v=>profileObject(v)&&Object.keys(v).length<=8&&Object.entries(v).every(([scope,profile])=>validScope(scope)&&profileObject(profile));
+function PreferenceList({profile}){
+ return <dl>{Object.entries(categories).map(([key,label])=>{const item=profile[key];if(!item||typeof item!=="object")return null;
+  return <React.Fragment key={key}><dt>{label}</dt><dd>{item.status==="explicit"&&validChoice(key,item.value)?choices[item.value]:item.status==="conflict"?"Conflicting saved preferences — edit or disable the outdated record below.":"Not confirmed"}</dd></React.Fragment>;
+ })}</dl>;
+}
 const live=session=>session&&workspaceState.firstParty&&workspaceState.session===session;
 const validProfile=v=>v?.source==="explicit_recall_enabled_memories"&&v.preferences&&typeof v.preferences==="object"&&!Array.isArray(v.preferences);
 const validConsolidation=v=>v?.policy==="non_destructive_explicit_equivalence"&&Number.isInteger(v.source_count)&&Number.isInteger(v.distinct_count)&&v.source_count>=v.distinct_count&&v.source_count<=200&&v.distinct_count>=0&&Array.isArray(v.equivalent_groups)&&v.equivalent_groups.length<=100&&v.equivalent_groups.every(g=>typeof g.representative==="string"&&g.representative.length<=2000&&Array.isArray(g.source_ids)&&g.source_ids.length>=2&&g.source_ids.length<=200&&g.source_ids.every(id=>typeof id==="string"&&/^[a-f0-9-]{36}$/i.test(id)));
 const revisionMatches=(before,next,values)=>validMemorySettings(next)&&next.recall_enabled===values.recall_enabled&&next.suggestions_enabled===values.suggestions_enabled&&next.history_enabled===values.history_enabled&&next.revision===before.revision+Number(before.recall_enabled!==values.recall_enabled||before.suggestions_enabled!==values.suggestions_enabled||before.history_enabled!==values.history_enabled);
 
 export function PersonalMemoryControls({session,refreshKey=0}){
- const [snapshot,setSnapshot]=React.useState(null),[draft,setDraft]=React.useState(null),[profile,setProfile]=React.useState(null),[consolidation,setConsolidation]=React.useState(null),[busy,setBusy]=React.useState(false),[notice,setNotice]=React.useState("");
+ const [snapshot,setSnapshot]=React.useState(null),[draft,setDraft]=React.useState(null),[profile,setProfile]=React.useState(null),[taskPreferences,setTaskPreferences]=React.useState(null),[consolidation,setConsolidation]=React.useState(null),[busy,setBusy]=React.useState(false),[notice,setNotice]=React.useState("");
  const active=React.useRef(null),flight=React.useRef(false);
  const current=c=>active.current===c&&!c.signal.aborted&&live(session);
  async function load(c){
@@ -25,12 +34,12 @@ export function PersonalMemoryControls({session,refreshKey=0}){
    if(!validMemorySettings(settings))throw Error("Settings unavailable");
    const data=await requestJson(route+"/profile",{signal:c.signal});
    if(!validProfile(data))throw Error("Profile unavailable");
-   if(current(c)){setSnapshot(settings);setDraft(settings);setProfile(data.preferences);setConsolidation(validConsolidation(data.consolidation)?data.consolidation:null);setNotice("");}
-  }catch{if(current(c)){setSnapshot(null);setDraft(null);setProfile(null);setConsolidation(null);setNotice("Memory controls unavailable. Existing saved-memory management is separate.");}}
+   if(current(c)){setSnapshot(settings);setDraft(settings);setProfile(data.preferences);setTaskPreferences(validTaskPreferences(data.task_preferences)?data.task_preferences:null);setConsolidation(validConsolidation(data.consolidation)?data.consolidation:null);setNotice("");}
+  }catch{if(current(c)){setSnapshot(null);setDraft(null);setProfile(null);setTaskPreferences(null);setConsolidation(null);setNotice("Memory controls unavailable. Existing saved-memory management is separate.");}}
   finally{if(current(c)){flight.current=false;setBusy(false);}}
  }
  React.useEffect(()=>{
-  const c=new AbortController();active.current=c;flight.current=false;setSnapshot(null);setDraft(null);setProfile(null);setConsolidation(null);setBusy(false);setNotice("");
+  const c=new AbortController();active.current=c;flight.current=false;setSnapshot(null);setDraft(null);setProfile(null);setTaskPreferences(null);setConsolidation(null);setBusy(false);setNotice("");
   if(live(session))void load(c);
   return()=>{c.abort();if(active.current===c){active.current=null;flight.current=false;}};
  },[session,refreshKey]);
@@ -45,8 +54,8 @@ export function PersonalMemoryControls({session,refreshKey=0}){
    if(!revisionMatches(before,verified,values))throw Error("Settings changed");
    const data=await requestJson(route+"/profile",{signal:c.signal});
    if(!validProfile(data))throw Error("Profile unavailable");
-   if(current(c)){setSnapshot(verified);setDraft(verified);setProfile(data.preferences);setConsolidation(validConsolidation(data.consolidation)?data.consolidation:null);setNotice("Memory settings saved and read back.");}
-  }catch{if(current(c)){setSnapshot(null);setDraft(null);setProfile(null);setConsolidation(null);setNotice("Settings outcome unconfirmed. Refresh before another update.");}}
+   if(current(c)){setSnapshot(verified);setDraft(verified);setProfile(data.preferences);setTaskPreferences(validTaskPreferences(data.task_preferences)?data.task_preferences:null);setConsolidation(validConsolidation(data.consolidation)?data.consolidation:null);setNotice("Memory settings saved and read back.");}
+  }catch{if(current(c)){setSnapshot(null);setDraft(null);setProfile(null);setTaskPreferences(null);setConsolidation(null);setNotice("Settings outcome unconfirmed. Refresh before another update.");}}
   finally{if(current(c)){flight.current=false;setBusy(false);}}
  }
  if(!live(session))return null;
@@ -63,9 +72,8 @@ export function PersonalMemoryControls({session,refreshKey=0}){
   {notice&&<p role="status">{notice}</p>}
   {snapshot?.recall_enabled&&consolidation&&<section aria-label="Consolidated knowledge"><h4>Consolidated knowledge</h4><p>{consolidation.source_count} recalled records · {consolidation.distinct_count} distinct groups. Originals remain editable; equivalent records do not count as additional evidence.</p>{consolidation.equivalent_groups.map(g=><details key={g.source_ids[0]}><summary>{g.source_ids.length} equivalent records</summary><p style={{overflowWrap:"anywhere"}}>{g.representative}</p></details>)}</section>}
   {profile&&<section aria-label="Confirmed personal preferences"><h4>Confirmed preferences</h4>
-   {!snapshot.recall_enabled?<p>Account recall is paused. Your saved records remain editable.</p>:Object.keys(categories).every(k=>!profile[k])?<p>No recognized saved preferences yet. Add one such as “I prefer concise answers.”</p>:<dl>{Object.entries(categories).map(([key,label])=>{const item=profile[key];if(!item)return null;
-    return <React.Fragment key={key}><dt>{label}</dt><dd>{item.status==="explicit"&&validChoice(key,item.value)?choices[item.value]:item.status==="conflict"?"Conflicting saved preferences — edit or disable the outdated record below.":"Not confirmed"}</dd></React.Fragment>;
-   })}</dl>}
+   {!snapshot.recall_enabled?<p>Account recall is paused. Your saved records remain editable.</p>:Object.keys(categories).every(k=>!profile[k])?<p>No recognized saved preferences yet. Add one such as “I prefer concise answers.”</p>:<PreferenceList profile={profile}/>}
+   {snapshot.recall_enabled&&taskPreferences&&Object.keys(taskPreferences).length>0&&<section aria-label="Task-specific confirmed preferences"><h4>Task-specific preferences</h4>{Object.entries(taskScopes).filter(([scope])=>taskPreferences[scope]).map(([scope,label])=><details key={scope}><summary>{label}</summary><PreferenceList profile={taskPreferences[scope]}/></details>)}</section>}
    <small>These are interpretations of explicit saved records, not inferred personality or new permissions. Execution priorities guide choices within the available budget, capabilities and verification requirements.</small>
   </section>}
  </section>;
@@ -99,7 +107,7 @@ export function EditMemory({item,session,onSaved}){
 
 // Only short, whole, first-person preference statements can trigger discovery.
 // The server is authoritative for actual candidate classification.
-export const possiblePreference=value=>typeof value==="string"&&value.length<=240&&/^(?:i (?:prefer|like|want)|my preference is|please remember(?: that)? i prefer)\s+/i.test(value.trim())&&!/[\r\n]/.test(value);
+export const possiblePreference=value=>typeof value==="string"&&value.length<=240&&/^(?:for (?:research|authoring|analysis|engineering|business|learning|spatial|apps),? )?(?:i (?:prefer|like|want)|my preference is|please remember(?: that)? i prefer)\s+/i.test(value.trim())&&!/[\r\n]/.test(value);
 export function MemoryPreferenceSuggestion({content,origin}){
  const state=useWorkspaceState();
  const [candidate,setCandidate]=React.useState(null),[review,setReview]=React.useState(false),[busy,setBusy]=React.useState(false),[done,setDone]=React.useState(false),[notice,setNotice]=React.useState("");
@@ -112,7 +120,7 @@ export function MemoryPreferenceSuggestion({content,origin}){
     const settings=await requestJson(route+"/settings",{signal:c.signal});
     if(!current(c)||!validMemorySettings(settings)||!settings.recall_enabled||!settings.suggestions_enabled)return;
     const r=await requestJson(route+"/suggest",{method:"POST",body:{content:content.trim()},signal:c.signal});
-    if(!current(c)||!r?.candidate||r.candidate.content!==content.trim()||r.candidate.requires_confirmation!==true||r.settings_revision!==settings.revision||r.recall_enabled!==true||!validChoice(r.candidate.category,r.candidate.value))return;
+    if(!current(c)||!r?.candidate||r.candidate.content!==content.trim()||r.candidate.requires_confirmation!==true||r.settings_revision!==settings.revision||r.recall_enabled!==true||!validChoice(r.candidate.category,r.candidate.value)||(r.candidate.scope!==undefined&&!validScope(r.candidate.scope)))return;
     setCandidate({...r.candidate,revision:r.settings_revision});
    }catch{/* Optional suggestion cannot block normal chat. */}
   })();
@@ -132,7 +140,7 @@ export function MemoryPreferenceSuggestion({content,origin}){
  }
  if(!candidate||state.session!==origin.session||state.conversationId!==origin.conversationId||state.selectionVersion!==origin.selectionVersion||state.archiveSelected)return null;
  return <section className="dz-center-stack" aria-label="Optional memory suggestion">
-  {!done&&(!review?<><button type="button" onClick={()=>setReview(true)}>Remember this preference?</button><button type="button" onClick={()=>setDone(true)}>Dismiss</button></>:<><p>Save this explicit preference for future chats?</p><p>{candidate.content}</p><small>{categories[candidate.category]} · {choices[candidate.value]}. This will not override future requests.</small><button type="button" disabled={busy} onClick={()=>void save()}>Confirm and remember</button><button type="button" disabled={busy} onClick={()=>setDone(true)}>Do not save</button></>)}
+  {!done&&(!review?<><button type="button" onClick={()=>setReview(true)}>Remember this preference?</button><button type="button" onClick={()=>setDone(true)}>Dismiss</button></>:<><p>Save this explicit preference for future chats?</p><p>{candidate.content}</p><small>{candidate.scope?taskScopes[candidate.scope]+" · ":""}{categories[candidate.category]} · {choices[candidate.value]}. This will not override future requests.</small><button type="button" disabled={busy} onClick={()=>void save()}>Confirm and remember</button><button type="button" disabled={busy} onClick={()=>setDone(true)}>Do not save</button></>)}
   {notice&&<p role="status">{notice}</p>}
  </section>;
 }

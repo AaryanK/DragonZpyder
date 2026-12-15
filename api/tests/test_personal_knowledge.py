@@ -505,3 +505,41 @@ def test_scoped_preferences_are_separate_conflict_aware_and_owner_bound():
         assert (await view("b"))["task_preferences"]
         assert scoped_preference_profile([item("For research I prefer detailed answers but not for work.")])=={}
     asyncio.run(run())
+
+def test_reviewed_scoped_learning_consolidates_only_same_scope(monkeypatch):
+    from agent_platform.personal_knowledge import preference_identity,consolidated_knowledge
+    from agent_platform.memory import read_personal_knowledge_view,stable_recall_records
+    from agent_platform import hatchet_library_events
+    async def no_event(*args,**kwargs):return None
+    monkeypatch.setattr(hatchet_library_events,"publish",no_event)
+    async def run():
+        db=MemoryDB()
+        await update_memory_settings(db,owner="a",expected_revision=0,recall_enabled=True,suggestions_enabled=True)
+        async def save(content):
+            return await confirm_preference(db,owner="a",memory_id=uuid4(),content=content,
+                expected_revision=1,consent=True,recall_in_chat=True)
+        assert proposed_preference("For research I prefer detailed answers.")["scope"]=="research"
+        assert preference_identity("For research I prefer detailed answers for this task only.") is None
+        await save("I prefer detailed answers.")
+        await save("For research I prefer detailed answers.")
+        await save("For engineering I prefer detailed answers.")
+        with pytest.raises(ValueError,match="Equivalent preference"):
+            await save("For research I prefer thorough responses.")
+        await save("For research I prefer concise answers.")
+        view=await read_personal_knowledge_view(db,owner="a")
+        assert view["preferences"]["answer_detail"]["value"]=="detailed"
+        assert view["task_preferences"]["research"]["answer_detail"]["status"]=="conflict"
+        assert view["task_preferences"]["engineering"]["answer_detail"]["value"]=="detailed"
+        rows=[item("For research I prefer brief answers."),item("For research I prefer concise answers."),
+              item("For engineering I prefer concise answers."),item("I prefer concise answers.")]
+        assert consolidated_knowledge(rows)["distinct_count"]==3
+        assert len(rank_memories(rows,"concise answers"))==3
+        old=db.fetch;calls=0
+        async def changed(sql,*args):
+            nonlocal calls
+            calls+=1
+            result=await old(sql,*args)
+            return result if calls==1 else result[:-1]
+        db.fetch=changed
+        assert await stable_recall_records(db,owner="a")==[]
+    asyncio.run(run())

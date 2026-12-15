@@ -53,6 +53,8 @@ def choose(default,requested,profiles,allowed,*,preference=None,eligible=True,ti
     if not eligible:
         return decision(default,"default","selection_unavailable_for_request")
     selected=requested
+    if requested in ("adaptive","personalized") and isinstance(preference,dict) and preference.get("status")=="conflict":
+        return decision(default,"default","confirmed_preference_conflict")
     if requested=="adaptive":
         selected={"fast":"speed","reasoning":"quality","authoring":"quality"}.get(tier)
         if selected is None:
@@ -100,3 +102,37 @@ def decide(default,requested,*,preference=None,eligible=True,tier="default"):
     from .model_capabilities import reviewed_profiles
     allowed={m.strip() for m in os.getenv("DRAGONZPYDER_RUNTIME_ALLOWED_MODELS","openai/gpt-oss-120b").split(",") if m.strip()}
     return choose(default,requested,reviewed_profiles(),allowed,preference=preference,eligible=eligible and enabled(),tier=tier)
+
+def task_scope(message):
+    """Conservative, advisory request domain; mixed or quoted requests abstain."""
+    if not isinstance(message,str) or not 1<=len(message.strip())<=12000:
+        return None
+    if re.search(r"[\n\r`\"<>]|https?://",message) or re.search(r"\b(?:then|also|instead|except|without|do not|don.t)\b",message,re.I):
+        return None
+    text=message.strip().lower()
+    rules={
+        "research":r"^(?:please )?(?:research|review|find|summarize|compare)\b.*\b(?:papers?|literature|studies|scholarly|research|sources)\b",
+        "authoring":r"^(?:please )?(?:create|draft|write|produce|build|edit)\b.*\b(?:document|report|presentation|slide deck|memo|article)\b",
+        "analysis":r"^(?:please )?(?:analyze|analyse|calculate|compare|plot|visualize|create|edit)\b.*\b(?:data|dataset|spreadsheet|worksheet|csv|statistics|chart)\b",
+        "engineering":r"^(?:please )?(?:debug|fix|implement|review|build|refactor|analyze|test)\b.*\b(?:code|software|repository|bug|program|api|tests?|pull request)\b",
+        "business":r"^(?:please )?(?:plan|design|review|analyze|create|build)\b.*\b(?:business|customer|sales|inventory|operations|crm)\b",
+        "learning":r"^(?:please )?(?:teach|explain|practice|learn|derive|prove)\b",
+        "spatial":r"^(?:please )?(?:design|create|edit|build|inspect|measure)\b.*\b(?:cad|step|mesh|3d model|geometry)\b",
+        "apps":r"^(?:please )?(?:search|read|list|send|schedule|find|update)\b.*\b(?:gmail|calendar|drive|connected app|mcp|email)\b",
+    }
+    matches=[scope for scope,pattern in rules.items() if re.search(pattern,text)]
+    return matches[0] if len(matches)==1 else None
+
+
+def resolve_execution_preference(message,global_preferences,task_preferences):
+    """A task-scoped confirmed priority overrides a global one only on match.
+
+    A scoped conflict is retained as a conflict, not hidden behind a global
+    preference. Explicit request strategies still bypass memory selection.
+    """
+    scope=task_scope(message)
+    if scope is not None and isinstance(task_preferences,dict):
+        scoped=task_preferences.get(scope)
+        if isinstance(scoped,dict) and "execution_tradeoff" in scoped:
+            return scoped["execution_tradeoff"]
+    return global_preferences.get("execution_tradeoff") if isinstance(global_preferences,dict) else None

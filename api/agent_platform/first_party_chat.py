@@ -191,14 +191,14 @@ async def suggest_memory(payload:MemoryPreferenceProposal,request:Request):
     owner=await _owner(request,changing=True)
     _memory_ready(request)
     from .memory import memory_settings,recall_records
-    from .personal_knowledge import proposed_preference,preference_statement
+    from .personal_knowledge import proposed_preference,preference_identity
     candidate=proposed_preference(payload.content)
     async with _conversation_db() as db:
         settings=await memory_settings(db,owner=owner)
         if not candidate or not settings["suggestions_enabled"] or not settings["recall_enabled"]:
             return {"candidate":None}
-        equivalent=(candidate["category"],candidate["value"])
-        if any(preference_statement(row["content"])==equivalent for row in await recall_records(db,owner=owner)):
+        equivalent=(candidate.get("scope"),candidate["category"],candidate["value"])
+        if any(preference_identity(row["content"])==equivalent for row in await recall_records(db,owner=owner)):
             # No duplicate prompt for an equivalent explicit preference.
             return {"candidate":None}
     return {"candidate":candidate,
@@ -4401,7 +4401,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                         media_allowed=media_run is not None,computer_allowed=computer_run is not None)
                     workflow_tools=bound_events if event_confirmation_id else [*workflow_tools,*bound_events]
             from .runtime import configured_model
-            from .personal_execution_strategy import decide as decide_execution_strategy, enabled as adaptive_model_enabled, task_tier
+            from .personal_execution_strategy import decide as decide_execution_strategy, enabled as adaptive_model_enabled, task_tier, resolve_execution_preference
             preference=None
             strategy_eligible=(authority is None and payload.interaction_modality=="text" and payload.request_id is not None
                 and payload.resume_request_id is None and payload.resume_incomplete_request_id is None
@@ -4410,10 +4410,11 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             if (payload.execution_strategy in ("personalized","adaptive") and strategy_eligible and adaptive_model_enabled()
                     and getattr(request.app.state,"personal_memory_ready",False)
                     and os.getenv("DRAGONZPYDER_PERSONAL_MEMORY_RECALL_ENABLED","1")=="1"):
-                from .memory import read_personal_profile
+                from .memory import read_personal_knowledge_view
                 if await _owner(request,changing=True)!=user:
                     raise PermissionError("Personal strategy authority revoked")
-                preference=(await read_personal_profile(db,owner=user)).get("execution_tradeoff")
+                knowledge=await read_personal_knowledge_view(db,owner=user)
+                preference=resolve_execution_preference(payload.message,knowledge["preferences"],knowledge["task_preferences"])
                 if await _owner(request,changing=True)!=user:
                     raise PermissionError("Personal strategy authority revoked")
             model_route="default"

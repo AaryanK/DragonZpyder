@@ -1,5 +1,15 @@
 # Codebase change records
 
+## 2026-12-15 — Reviewed task learning and actual personalized routing
+
+- `api/agent_platform/personal_knowledge.py`, `api/agent_platform/semantic_memory.py`: derive and consolidate explicit scoped preference identities without conflating domains, free-text facts or contradictions; suggest only recognized complete first-person statements.
+- `api/agent_platform/memory.py`, `api/agent_platform/user_context.py`: reuse owner-bound native records for global/scoped projections; invalidate the whole profile if the source set changes during disclosure; enforce existing consent/revision and equivalent-source review.
+- `api/agent_platform/first_party_chat.py`, `api/agent_platform/personal_execution_strategy.py`: resolve a confirmed execution preference for a conservatively matched task; abstain on conflicting scoped evidence. Explicit request overrides, model allowlist, benchmark gates, recovery and approval constraints remain unchanged.
+- `web/frontend/src/PersonalMemoryControls.jsx`: show reviewed task-specific profiles and opt-in suggestion scope; no new automatic memory writes.
+- `api/tests/test_personal_execution_strategy.py`, `api/tests/test_personal_knowledge.py`: cover scoped confirmation, equivalence, distinct domains, conflict abstention, source-set change and explicit strategy precedence.
+
+No Android parity work, Railway changes, merge or live model execution. The latest MCP probe passed isolated network denial, authenticated GitHub reads with both SDKs and Microsoft Learn; Consensus returned HTTP 401 and unverified OAuth metadata, so specialist acceptance remains blocked. Luna gateway and full personalized scenario acceptance remain required.
+
 ## 2026-12-15 — Prioritized personal intelligence, mixed workspaces, MCP handoff and Luna diagnostic
 
 - `api/agent_platform/personal_knowledge.py`: derive explicit task-scoped preference profiles separately from global preferences; preserve original record IDs, contradictions and existing consent.

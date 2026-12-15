@@ -13,7 +13,7 @@ import os
 from pathlib import Path
 from threading import Lock
 
-from .personal_knowledge import preference_statement, rank_memories
+from .personal_knowledge import knowledge_group_key, rank_memories
 
 MAX_CANDIDATES=200  # Cover the full native memory store when the character budget permits.
 MAX_CHARS=48000
@@ -33,8 +33,7 @@ _EXECUTOR=ThreadPoolExecutor(max_workers=1,thread_name_prefix="personal-semantic
 
 
 def group_key(row):
-    statement=preference_statement(row["content"])
-    return ("preference",*statement) if statement else ("text",row["content"])
+    return knowledge_group_key(row["content"])
 
 
 def candidates(records,query):

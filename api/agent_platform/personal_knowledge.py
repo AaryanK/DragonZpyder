@@ -74,8 +74,14 @@ def preference_statement(value):
 
 def proposed_preference(value):
     """Return only an explicit, complete preference statement for review."""
-    match=preference_statement(value)
-    return {"content":value.strip(),"category":match[0],"value":match[1],"requires_confirmation":True} if match else None
+    match=preference_identity(value)
+    if not match:
+        return None
+    scope,category,choice=match
+    candidate={"content":value.strip(),"category":category,"value":choice,"requires_confirmation":True}
+    if scope is not None:
+        candidate["scope"]=scope
+    return candidate
 
 def tokens(value):
     return [t for t in re.findall(r"[^\W_]+",normalized(value),flags=re.UNICODE) if len(t)>1 and t not in STOP]
@@ -107,8 +113,7 @@ def rank_memories(records,query,limit=5):
             continue
         content=row["content"]
         body=normalized(content)
-        preference=preference_statement(content)
-        key=("preference",*preference) if preference else ("text",content)
+        key=knowledge_group_key(content)
         groups.setdefault(key,[]).append((i,row,body,set(tokens(content)),concepts(content)))
     # Repeated equivalent memories must not inflate document frequency.
     frequency=Counter(t for group in groups.values() for t in set().union(*(x[3] for x in group)))
@@ -167,13 +172,16 @@ def consolidated_knowledge(records):
         if row.get("recall_in_chat") is not True or not isinstance(row.get("content"),str):
             continue
         text=row["content"]
-        match=preference_statement(text)
-        key=("preference",*match) if match else ("exact_text",text)
+        match=preference_identity(text)
+        key=knowledge_group_key(text) if match else ("exact_text",text)
         if key not in grouped:
             grouped[key]={"kind":key[0],"representative_id":str(row["id"]),
                           "representative":text,"source_ids":[]}
             if match:
-                grouped[key].update(category=match[0],value=match[1])
+                scope,category,value=match
+                grouped[key].update(category=category,value=value)
+                if scope is not None:
+                    grouped[key]["scope"]=scope
         ids=grouped[key]["source_ids"]
         if str(row["id"]) not in ids:
             ids.append(str(row["id"]))
@@ -183,6 +191,29 @@ def consolidated_knowledge(records):
             "policy":"non_destructive_explicit_equivalence"}
 
 TASK_PREFERENCE_SCOPES=("research","authoring","analysis","engineering","business","learning","spatial","apps")
+
+
+def preference_identity(value):
+    """Return (scope or None, category, value); never merge different scopes."""
+    if not isinstance(value,str) or not 1<=len(value)<=240 or "\n" in value or "\r" in value:
+        return None
+    global_match=preference_statement(value)
+    if global_match:
+        return (None,*global_match)
+    match=re.fullmatch(r"for ("+"|".join(TASK_PREFERENCE_SCOPES)+r"),? (.+)",normalized(value))
+    if match:
+        preference=preference_statement(match[2])
+        if preference:
+            return (match[1],*preference)
+    return None
+
+
+def knowledge_group_key(content):
+    match=preference_identity(content)
+    if not match:
+        return ("text",content)
+    scope,category,choice=match
+    return ("preference",category,choice) if scope is None else ("scoped_preference",scope,category,choice)
 
 
 def scoped_preference_profile(records):
@@ -196,10 +227,9 @@ def scoped_preference_profile(records):
         if row.get("recall_in_chat") is not True:
             continue
         text=row.get("content")
-        if not isinstance(text,str) or not 1<=len(text)<=240:
+        identity=preference_identity(text)
+        if not identity or identity[0] is None:
             continue
         match=re.fullmatch(r"for ("+"|".join(TASK_PREFERENCE_SCOPES)+r"),? (.+)",normalized(text))
-        if not match or not preference_statement(match[2]):
-            continue
-        groups.setdefault(match[1],[]).append({**row,"content":match[2]})
+        groups.setdefault(identity[0],[]).append({**row,"content":match[2]})
     return {scope:preference_profile(rows) for scope,rows in groups.items()}

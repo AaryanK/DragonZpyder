@@ -249,8 +249,8 @@ async def confirm_preference(db,*,owner,memory_id,content,expected_revision,cons
     Recheck the current opt-in inside the same per-owner transaction; never
     overwrite a conflicting memory based on a generated suggestion.
     """
-    from .personal_knowledge import preference_statement
-    candidate=preference_statement(content)
+    from .personal_knowledge import preference_identity
+    candidate=preference_identity(content)
     if consent is not True or not candidate:
         raise ValueError("Only an explicitly reviewed preference can be confirmed here")
     async with db.transaction():
@@ -264,7 +264,7 @@ async def confirm_preference(db,*,owner,memory_id,content,expected_revision,cons
         for row in rows:
             if row["content"]==content and row["recall_in_chat"]==recall_in_chat:
                 return {"memory":editable_record(row),"already_saved":True}
-        if any(row["recall_in_chat"]==recall_in_chat and preference_statement(row["content"])==candidate for row in rows):
+        if any(row["recall_in_chat"]==recall_in_chat and preference_identity(row["content"])==candidate for row in rows):
             # Keep exact-content idempotency for legacy clients. A concurrent equivalent
             # preference is not a new fact; let the client review the existing record.
             raise ValueError("Equivalent preference already saved; inspect Personal memory")
@@ -333,16 +333,30 @@ async def recheck_memory_results(db,*,owner,records):
     return [item for item in records if current.get(item["id"])==item]
 
 
+async def stable_recall_records(db,*,owner):
+    """Fail closed when a profile's complete source set changes during read.
+
+    Do not discard a conflicting record and then act on the other preference.
+    A new conflict, edit, deletion or recall revocation invalidates the entire
+    derived view. No writes and no extra access are introduced.
+    """
+    before=[dict(row) for row in await recall_records(db,owner=owner)]
+    after=[dict(row) for row in await recall_records(db,owner=owner)]
+    def identities(rows):
+        return {str(row["id"]):(row["content"],row["recall_in_chat"]) for row in rows}
+    return before if identities(before)==identities(after) else []
+
+
 async def read_personal_knowledge_view(db,*,owner):
-    from .personal_knowledge import preference_profile,consolidated_knowledge
-    records=[dict(row) for row in await recall_records(db,owner=owner)]
-    return {"preferences":preference_profile(records),"consolidation":consolidated_knowledge(records),
-            "source":"explicit_recall_enabled_memories"}
+    from .personal_knowledge import preference_profile,scoped_preference_profile,consolidated_knowledge
+    records=await stable_recall_records(db,owner=owner)
+    return {"preferences":preference_profile(records),"task_preferences":scoped_preference_profile(records),
+            "consolidation":consolidated_knowledge(records),"source":"explicit_recall_enabled_memories"}
 
 
 async def read_personal_profile(db,*,owner):
     from .personal_knowledge import preference_profile
-    return preference_profile([dict(row) for row in await recall_records(db,owner=owner)])
+    return preference_profile(await stable_recall_records(db,owner=owner))
 
 
 from .capability_hub import WorkflowContract, with_workflow_contract
