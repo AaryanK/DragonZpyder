@@ -190,7 +190,8 @@ def test_real_postgres_operational_projections():
               CREATE TEMP TABLE dz_event_outbox
               (event_type text,created_at timestamptz DEFAULT now(),sent_at timestamptz,
                retry_at timestamptz,attempts int);""")
-            telemetry={"status":"completed","elapsed_ms":12.5,"model_started":1,"tool_started":1,
+            telemetry={"status":"incomplete","termination_reason":"tool_call_limit",
+              "observed_input_tokens":1234,"observed_output_tokens":45,"token_usage_complete":False,"elapsed_ms":12.5,"model_started":1,"tool_started":1,
               "tool_failed":0,"unfinished_callbacks":0,"callback_observation_complete":True,
               "call_observations_omitted":0,"call_observations":[{"sequence":1,"kind":"tool",
               "family":"secret_dynamic_account","outcome":"returned","started_offset_ms":1.2,
@@ -222,6 +223,8 @@ def test_real_postgres_operational_projections():
             await db.execute("INSERT INTO dz_event_outbox(event_type,retry_at,attempts) VALUES ('workflow.failed',now()-interval '1 minute',2)")
             receipts=await db.fetch(CALLBACK_RECEIPTS,rid)
             assert len(receipts)==2 and all(r["elapsed_ms"]==12.5 for r in receipts)
+            assert all(r["termination_reason"]=="tool_call_limit" for r in receipts)
+            assert all(r["callback_observed_input_tokens"]==1234 and r["callback_observed_output_tokens"]==45 and r["callback_token_usage_complete"] is False for r in receipts)
             observations=await db.fetch(CALLBACK_EVENTS,rid)
             assert len(observations)==2 and all(r["family"]=="other" for r in observations)
             assert all(r["delegation_sequence"]==1 and r["ancestry_observed"] is True for r in observations)
@@ -250,13 +253,15 @@ def test_real_postgres_operational_projections():
             assert retention["d30_eligible"]==0
             assert len(await db.fetch(REQUEST_ATTENTION))==2
             failed_id=await db.fetchval("SELECT request_id FROM dz_first_party_chat_requests WHERE status='uncertain'")
-            failure=json.dumps({"category":"timeout","stage":"execution","execution_telemetry":telemetry,
+            failure=json.dumps({"category":"timeout","stage":"execution","execution_telemetry":{**telemetry,"termination_reason":"private_provider_secret","observed_input_tokens":"private"},
                                 "private":"must not be returned"})
             await db.execute("UPDATE dz_first_party_chat_requests SET failure_evidence=$2::jsonb WHERE request_id=$1",failed_id,failure)
             diagnostic=await db.fetchrow(FAILED_CHAT,failed_id)
             assert diagnostic["failure_category"]=="timeout" and diagnostic["failure_stage"]=="execution"
             assert "private" not in str(diagnostic)
-            assert len(await db.fetch(FAILED_CALLBACK_RECEIPTS,failed_id))==1
+            failed_receipts=await db.fetch(FAILED_CALLBACK_RECEIPTS,failed_id)
+            assert len(failed_receipts)==1 and failed_receipts[0]["termination_reason"]=="other"
+            assert failed_receipts[0]["callback_observed_input_tokens"] is None and "private" not in str(failed_receipts)
             assert len(await db.fetch(FAILED_SELECTION_EVENTS,failed_id))==1
             assert len(await db.fetch(FAILED_BOUNDARY_EVENTS,failed_id))==1
             failed_events=await db.fetch(FAILED_CALLBACK_EVENTS,failed_id)
@@ -266,7 +271,8 @@ def test_real_postgres_operational_projections():
             assert (await db.fetchrow(FAILURE_GROUPS))["category"]=="timeout"
             await db.execute("UPDATE dz_native_workflows SET state='uncertain',failure_evidence=$2::jsonb WHERE goal_id=$1",gid,
                 json.dumps({"phase":0,"state":"uncertain","recovery":False,"execution_telemetry":telemetry}))
-            assert len(await db.fetch(FAILED_WORKFLOW_CALLBACK_RECEIPTS,rid))==1
+            terminal_receipts=await db.fetch(FAILED_WORKFLOW_CALLBACK_RECEIPTS,rid)
+            assert len(terminal_receipts)==1 and terminal_receipts[0]["termination_reason"]=="tool_call_limit"
             terminal_events=await db.fetch(FAILED_WORKFLOW_CALLBACK_EVENTS,rid)
             assert len(terminal_events)==1 and terminal_events[0]["family"]=="other"
             assert (await db.fetchrow(WORKFLOW_FAILURE_COVERAGE))["with_callbacks"]==1
