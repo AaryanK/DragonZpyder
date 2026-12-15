@@ -1,5 +1,5 @@
 import React from "react";
-import {inspectSTL,spatialViewAction,meshDisplayTransform,meshSourcePoint,meshPointDistance,meshSection,handGestureStep,packPreviewMeshes,parse3DXMLRepresentation,parse3DXMLPackage} from "./spatial-mesh.js";
+import {inspectSTL,spatialCommand,spatialViewAction,meshDisplayTransform,meshSourcePoint,meshPointDistance,meshSection,handGestureStep,packPreviewMeshes,parse3DXMLRepresentation,parse3DXMLPackage} from "./spatial-mesh.js";
 import {zipDirectory} from "./BinaryArtifactPreview.jsx";
 import {buildBoxStep,verifyBoxBounds} from "./cad-box.js";
 
@@ -45,6 +45,49 @@ export function CadBoxAuthor(){
  </section>;
 }
 
+
+function SpatialCommandControls({ready,dispatch}){
+ const [text,setText]=React.useState(""),[status,setStatus]=React.useState(""),[listening,setListening]=React.useState(false);
+ const active=React.useRef(null),mounted=React.useRef(false),readyRef=React.useRef(ready),send=React.useRef(dispatch);
+ readyRef.current=ready;send.current=dispatch;
+ const stop=()=>{const flight=active.current;active.current=null;try{flight?.recognizer?.abort();}catch{}if(mounted.current)setListening(false);};
+ React.useEffect(()=>{
+  mounted.current=true;
+  const hidden=()=>{if(document.visibilityState!=="visible")stop();};
+  document.addEventListener("visibilitychange",hidden);
+  return()=>{mounted.current=false;document.removeEventListener("visibilitychange",hidden);stop();};
+ },[]);
+ React.useEffect(()=>{if(!ready)stop();},[ready]);
+ function run(value){
+  const action=spatialCommand(value);
+  if(!readyRef.current||!mounted.current||document.visibilityState!=="visible")return;
+  if(!action){setStatus("Unsupported camera command. Use one of the listed phrases.");return;}
+  send.current(action);setStatus("Applied local camera action: "+action.replaceAll("_"," ")+".");
+ }
+ async function listen(){
+  if(!readyRef.current||active.current||document.visibilityState!=="visible")return;
+  const Recognition=window.SpeechRecognition||window.webkitSpeechRecognition;
+  if(typeof Recognition?.available!=="function"||!("processLocally" in Recognition.prototype)){setStatus("On-device speech recognition is unavailable. Use the text or keyboard controls.");return;}
+  const flight={recognizer:null};active.current=flight;setListening(true);setStatus("Checking installed on-device English speech support…");
+  try{
+   const availability=await Recognition.available({langs:["en-US"],processLocally:true});
+   if(active.current!==flight||!readyRef.current)return;
+   if(availability!=="available")throw Error("An installed on-device English speech pack is required.");
+   const recognizer=new Recognition();flight.recognizer=recognizer;recognizer.lang="en-US";recognizer.processLocally=true;recognizer.continuous=false;recognizer.interimResults=false;recognizer.maxAlternatives=1;
+   const current=()=>active.current===flight&&mounted.current&&readyRef.current&&document.visibilityState==="visible";
+   recognizer.onresult=e=>{if(current()&&e.results?.[e.resultIndex]?.isFinal)run(e.results[e.resultIndex][0].transcript);};
+   recognizer.onerror=()=>{if(current())setStatus("Local speech was unavailable or permission was denied. No cloud fallback.");};
+   recognizer.onend=()=>{if(active.current===flight){active.current=null;if(mounted.current)setListening(false);}};
+   if(current()){setStatus("Listening on this device for one camera command…");recognizer.start();}
+  }catch(error){if(active.current===flight){stop();setStatus(String(error.message||"Local speech unavailable."));}}
+ }
+ return <fieldset disabled={!ready}><legend>Local camera commands</legend>
+ <p>Use a typed command or optional on-device English speech. No transcript is sent to the agent. Speech starts only when requested, never falls back to cloud recognition, and stops when hidden.</p>
+ <form onSubmit={e=>{e.preventDefault();run(text);}}><label>Camera command<input value={text} maxLength={64} onChange={e=>setText(e.target.value)} placeholder="Rotate left"/></label><button type="submit">Apply camera command</button></form>
+ <button type="button" onClick={()=>{if(listening){stop();setStatus("Local speech stopped.");}else void listen();}}>{listening?"Stop local speech":"Speak camera command"}</button>
+ <small>Rotate or pan left/right/up/down; zoom in/out; reset view; toggle wireframe.</small><p role="status" aria-label="Camera command status">{status}</p>
+ </fieldset>;
+}
 
 function HandGestureControls({ready,dispatch}){
  const [enabled,setEnabled]=React.useState(false),[mode,setMode]=React.useState("rotate"),[status,setStatus]=React.useState("Camera off");
@@ -242,6 +285,7 @@ export function SpatialArtifactPreview({bytes,source=null,parts=null}){
  <div className="dz-center-row-actions">{[["rotate_left","Rotate left"],["rotate_right","Rotate right"],["rotate_up","Rotate up"],["rotate_down","Rotate down"],["zoom_in","Zoom in"],["zoom_out","Zoom out"],["pan_left","Pan left"],["pan_right","Pan right"],["pan_up","Pan up"],["pan_down","Pan down"],["reset","Reset view"]].map(([id,label])=><button type="button" key={id} disabled={!ready} onClick={()=>action.current?.(id)}>{label}</button>)}<button type="button" aria-pressed={wire} disabled={!ready} onClick={()=>action.current?.("wireframe")}>Wireframe</button></div>
  <p id={instructions}>Drag to orbit, scroll or pinch to zoom, and right-drag or use two-finger gestures to pan. With the canvas focused, use arrow keys to rotate, Shift plus arrows to pan, plus/minus to zoom, or Home to reset. All camera actions also have buttons.</p>
  <HandGestureControls ready={ready} dispatch={kind=>action.current?.(kind)}/>
+ <SpatialCommandControls ready={ready} dispatch={kind=>action.current?.(kind)}/>
  <fieldset disabled={!ready}><legend>Visual section</legend><label><input type="checkbox" checked={section.enabled} onChange={e=>action.current?.("section",{...section,enabled:e.target.checked})}/> Enable clipping plane</label><label>Section axis <select value={section.axis} onChange={e=>action.current?.("section",{...section,axis:e.target.value})}>{["X","Y","Z"].map(a=><option key={a}>{a}</option>)}</select></label><label>Section position <input aria-label="Section position" type="range" min={0} max={100} value={Math.round(section.fraction*100)} onChange={e=>action.current?.("section",{...section,fraction:Number(e.target.value)/100})}/></label><small>Keep points with {section.axis} coordinate at or above {fmt(plane.source)} {source?.units==="mm"?"mm":"source units"}. This clips the display; it does not cut or modify the source geometry.</small></fieldset>
  <fieldset disabled={!ready}><legend>Surface distance</legend><button type="button" aria-pressed={measuring} onClick={()=>action.current?.("measure")}>{measuring?"Finish selecting points":"Select two surface points"}</button><button type="button" disabled={!points.length} onClick={()=>action.current?.("clear_measure")}>Clear points</button><p>{measuring?"Click or tap the visible mesh to select points. Camera buttons remain available.":"Point selection is optional; source bounds are always available below."}</p>{points.map((p,i)=><div key={i}>Point {i+1}: {p.map(fmt).join(", ")}</div>)}{distance!==null&&<p>Mesh distance: <output aria-label="Approximate mesh distance">{fmt(distance)}</output> {source?.units==="mm"?"mm":"source units"}. Approximate tessellated-surface measurement.</p>}</fieldset>
  <table aria-label="Source mesh bounding box"><thead><tr><th scope="col">Axis</th><th scope="col">Minimum</th><th scope="col">Maximum</th><th scope="col">Extent</th></tr></thead><tbody>{["X","Y","Z"].map((axis,i)=><tr key={axis}><th scope="row">{axis}</th><td>{fmt(meta.min[i])}</td><td>{fmt(meta.max[i])}</td><td>{fmt(meta.dimensions[i])}</td></tr>)}</tbody></table>
