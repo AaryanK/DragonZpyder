@@ -2,6 +2,8 @@
 
 | Added path | Responsibility | Evidence |
 | --- | --- | --- |
+| [`NativeMcpReadContract.java`](../../android/app/src/main/java/xyz/dragonzpyder/android/NativeMcpReadContract.java) | Android bounded reviewed MCP read inventory, schema and receipt validation. | Instrumentation pending |
+| [`NativeMcpReadContractTest.java`](../../android/app/src/androidTest/java/xyz/dragonzpyder/android/NativeMcpReadContractTest.java) | Read-only policy, duplicate rejection and exact receipt tests. | Instrumentation pending |
 | [`MCP_EGRESS_QUALIFICATION.md`](../../api/agent_platform/MCP_EGRESS_QUALIFICATION.md) | External MCP network boundary design and independent staging acceptance criteria. | Design only |
 | [`mcp_network_boundary.py`](../../api/agent_platform/mcp_network_boundary.py) | Single opt-in provider-independent namespace boundary; exact OAuth and signed grants, both SDK generations. | CI/live qualification pending |
 | [`test_mcp_github_boundary.py`](../../api/tests/test_mcp_github_boundary.py) | Offline DNS, grant, transport and gate regressions. | CI pending |

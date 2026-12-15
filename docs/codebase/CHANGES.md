@@ -1,5 +1,9 @@
 # Codebase change records
 
+## 2026-12-14 — PI04/PI06 Android native MCP read workspace
+
+- Extend the existing authenticated Android connection interface to browse reviewed read-only native MCP tools, inspect exact schemas, submit explicit bounded JSON arguments and verify the account/tool/schema/result receipt. Action tools are excluded; no background or new provider authority. Use existing server-side broker and approval architecture, not a new endpoint. Add native route and instrumentation regressions; integrated and real-provider qualification pending.
+
 ## 2026-12-14 — PI06 Android confirmed preference presentation
 
 - Reuse the existing authenticated memory profile route in native Android; validate category/value, source IDs, source recall flags and current consent revision. Show confirmed choices and conflicts, including execution priorities; optional projection failure does not block saved-memory management. Add instrumentation coverage. Not general Android workspace parity or a physical-device qualification.

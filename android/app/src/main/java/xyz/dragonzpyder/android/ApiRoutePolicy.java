@@ -32,6 +32,7 @@ final class ApiRoutePolicy {
         if(value.matches("/dz/v2/personal/workflows/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(/cancel)?"))return value;
         if(value.matches("/dz/v2/personal/goals/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(/cancel)?"))return value;
         if(value.matches("/dz/internal/mcp/connections/c[a-f0-9]{30}"))return value;
+        if(value.matches("/dz/internal/mcp/connections/c[a-f0-9]{30}/native-tools(/describe|/submit)?"))return value;
         if(value.matches("/dz/internal/mcp/connections/[a-z][a-z0-9_-]{1,30}/native/start"))return value;
         return null;
     }

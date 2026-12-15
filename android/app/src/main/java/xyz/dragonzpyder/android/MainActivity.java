@@ -1104,8 +1104,52 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             if(i==aliases.size()){chooseMcpProvider();return;}
             if(i==aliases.size()+1){completeMcpConnection();return;}
             if(i==aliases.size()+2){try{startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse("https://dragonzpyder.xyz/app")));}catch(Exception unavailable){setStatus("Browser unavailable.");}return;}
-            String alias=aliases.get(i);alert().setTitle("Disconnect "+labels.get(i)+"?").setMessage("This revokes the selected account's local agent authority.").setNegativeButton("Cancel",null).setPositiveButton("Disconnect",(dd,j)->submit("Disconnecting MCP account…",()->api.call("/dz/internal/mcp/connections/"+alias,"DELETE",null),r->{if(!((JSONObject)r).optBoolean("disconnected"))throw new Exception("Disconnection not confirmed");selectedMcpConnections.remove(alias);showFirstPartyConnections();},true)).show();
+            String alias=aliases.get(i),label=labels.get(i);
+            alert().setTitle(label).setItems(new String[]{"Browse read-only tools","Disconnect account"},(dd,j)->{
+                if(j==0){showNativeMcpReads(alias,label);return;}
+                alert().setTitle("Disconnect "+label+"?").setMessage("This revokes the selected account's local agent authority.").setNegativeButton("Cancel",null).setPositiveButton("Disconnect",(confirm,k)->submit("Disconnecting MCP account…",()->api.call("/dz/internal/mcp/connections/"+alias,"DELETE",null),r->{if(!((JSONObject)r).optBoolean("disconnected"))throw new Exception("Disconnection not confirmed");selectedMcpConnections.remove(alias);showFirstPartyConnections();},true)).show();
+            }).setNegativeButton("Close",null).show();
         }).setNegativeButton("Close",null).show();
+    }
+    private void showNativeMcpReads(String alias,String label){
+        if(!signedIn||busy||!api.isFirstParty())return;
+        submit("Loading reviewed read tools…",()->api.nativeMcpReads(alias),r->{
+            JSONArray tools=(JSONArray)r;String[] names=new String[tools.length()];
+            for(int i=0;i<names.length;i++)names[i]=tools.getString(i);
+            if(names.length==0){alert().setTitle(label).setMessage("No reviewed read-only tools are available. Other actions require the existing approval interface on Web.").setPositiveButton("Close",null).show();return;}
+            alert().setTitle(label+" · read tools").setItems(names,(d,i)->inspectNativeMcpRead(alias,label,names[i])).setNegativeButton("Close",null).show();
+        },true);
+    }
+    private void inspectNativeMcpRead(String alias,String label,String tool){
+        if(!signedIn||busy||!api.isFirstParty())return;
+        submit("Inspecting exact tool schema…",()->api.nativeMcpDescribeRead(alias,tool),r->{
+            JSONObject inspected=(JSONObject)r;
+            LinearLayout fields=column();fields.setPadding(dp(18),dp(8),dp(18),dp(8));
+            fields.addView(text(inspected.getString("description"),14,TEXT));
+            fields.addView(text("Input schema (provider data):",13,MUTED));
+            TextView schema=text(inspected.getJSONObject("input_schema").toString(2),12,TEXT);
+            schema.setTextIsSelectable(true);fields.addView(schema);
+            EditText args=accountField(fields,"JSON arguments","{}",4,"");
+            args.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(16000)});
+            fields.addView(text("Read-only operation on "+label+". Do not enter credentials. The broker rechecks the exact schema and current authority.",12,MUTED));
+            ScrollView scroll=new ScrollView(this);scroll.addView(fields);
+            AlertDialog dialog=alert().setTitle(tool).setView(scroll).setNegativeButton("Cancel",null).setPositiveButton("Run read",null).create();
+            dialog.setOnShowListener(d->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+                if(!signedIn||busy||!api.isFirstParty())return;
+                final JSONObject values;
+                try{values=new JSONObject(args.getText().toString());NativeMcpReadContract.request(inspected,alias,tool,values);}
+                catch(Exception invalid){args.setError("Enter a valid bounded JSON object.");return;}
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);dialog.dismiss();
+                submit("Running reviewed read…",()->api.nativeMcpRunRead(alias,tool,inspected,values),response->{
+                    JSONObject result=(JSONObject)response;
+                    Object value=result.get("result");
+                    String output=value instanceof JSONObject?((JSONObject)value).toString(2):value instanceof JSONArray?((JSONArray)value).toString(2):String.valueOf(value);
+                    TextView body=text(output,13,TEXT);body.setTextIsSelectable(true);body.setPadding(dp(16),dp(8),dp(16),dp(8));
+                    ScrollView resultScroll=new ScrollView(this);resultScroll.addView(body);
+                    alert().setTitle(result.getBoolean("result_truncated")?"Read completed · truncated result":"Read completed").setView(resultScroll).setPositiveButton("Close",null).show();
+                },true);
+            }));dialog.show();
+        },true);
     }
     private void chooseMcpProvider(){
         if(mcpOAuth.peek()!=null){

@@ -223,6 +223,19 @@ public final class DragonApi {
         if(PersonalMemoryContract.find(next.getJSONArray("memories"),id)!=null)throw new IOException("Memory still returned after deletion");
         return next;
     }
+    synchronized JSONArray nativeMcpReads(String alias)throws Exception{
+        if(!firstParty||!authenticated)throw unsupported();
+        return NativeMcpReadContract.readInventory((JSONObject)call(NativeMcpReadContract.route(alias,""),null));
+    }
+    synchronized JSONObject nativeMcpDescribeRead(String alias,String tool)throws Exception{
+        if(!firstParty||!authenticated||tool==null||!tool.matches("[A-Za-z0-9_.:-]{1,160}"))throw unsupported();
+        return NativeMcpReadContract.description((JSONObject)call(NativeMcpReadContract.route(alias,"/describe"),new JSONObject().put("tool_name",tool)),alias,tool);
+    }
+    synchronized JSONObject nativeMcpRunRead(String alias,String tool,JSONObject description,JSONObject arguments)throws Exception{
+        if(!firstParty||!authenticated)throw unsupported();
+        JSONObject body=NativeMcpReadContract.request(description,alias,tool,arguments);
+        return NativeMcpReadContract.result((JSONObject)call(NativeMcpReadContract.route(alias,"/submit"),body),alias,tool,body.getString("schema_sha256"));
+    }
     public synchronized JSONObject uploadFile(String name,String mime,byte[] bytes) throws Exception {
         if(!supportsFiles()||!authenticated)throw unsupported();
         if(bytes.length<1||bytes.length>10*1024*1024)throw new IOException("File must be 1 byte to 10 MiB");
