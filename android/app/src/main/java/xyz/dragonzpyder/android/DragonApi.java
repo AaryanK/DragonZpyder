@@ -172,6 +172,44 @@ public final class DragonApi {
         if(!TaskWorkspaceProfiles.equivalent(saved,readback))throw new IOException("Account preferences changed after save. Reload before another update.");
         return readback;
     }
+    synchronized JSONObject personalMemory() throws Exception {
+        if(!firstParty||!authenticated)throw unsupported();
+        JSONObject settings=PersonalMemoryContract.settings((JSONObject)call(PersonalMemoryContract.ROUTE+"/settings",null));
+        JSONObject listing=(JSONObject)call(PersonalMemoryContract.ROUTE,null);
+        JSONArray memories=PersonalMemoryContract.memories(listing);
+        return new JSONObject().put("settings",settings).put("memories",memories);
+    }
+    synchronized JSONObject saveMemorySettings(JSONObject before,boolean recall,boolean suggestions,boolean history) throws Exception {
+        if(!firstParty||!authenticated)throw unsupported();
+        JSONObject patch=PersonalMemoryContract.changeSettings(before,recall,suggestions,history);
+        JSONObject saved=(JSONObject)call(PersonalMemoryContract.ROUTE+"/settings","PATCH",patch);
+        PersonalMemoryContract.verifySettings(before,patch,saved);
+        JSONObject next=personalMemory();
+        PersonalMemoryContract.verifySettings(before,patch,next.getJSONObject("settings"));
+        return next;
+    }
+    synchronized JSONObject savePersonalMemory(JSONObject prior,String content,boolean recall) throws Exception {
+        if(!firstParty||!authenticated)throw unsupported();
+        JSONObject request=PersonalMemoryContract.changeMemory(prior,content,recall);
+        String path=PersonalMemoryContract.ROUTE+(prior==null?"":"/"+PersonalMemoryContract.id(prior.getString("id")));
+        JSONObject saved=(JSONObject)call(path,prior==null?"POST":"PATCH",request);
+        PersonalMemoryContract.verifyMemory(prior,request,saved);
+        JSONObject next=personalMemory();
+        JSONObject readback=PersonalMemoryContract.find(next.getJSONArray("memories"),saved.getString("id"));
+        if(readback==null||!saved.getString("sha256").equals(readback.getString("sha256")))
+            throw new IOException("Memory changed after save. Refresh before another update.");
+        PersonalMemoryContract.verifyMemory(prior,request,readback);
+        return next;
+    }
+    synchronized JSONObject removePersonalMemory(JSONObject prior) throws Exception {
+        if(!firstParty||!authenticated)throw unsupported();
+        String id=PersonalMemoryContract.memory(prior).getString("id");
+        JSONObject removed=(JSONObject)call(PersonalMemoryContract.ROUTE+"/"+id,"DELETE",null);
+        if(!removed.optBoolean("deleted")||!id.equals(removed.optString("id")))throw new IOException("Memory deletion not confirmed");
+        JSONObject next=personalMemory();
+        if(PersonalMemoryContract.find(next.getJSONArray("memories"),id)!=null)throw new IOException("Memory still returned after deletion");
+        return next;
+    }
     public synchronized JSONObject uploadFile(String name,String mime,byte[] bytes) throws Exception {
         if(!supportsFiles()||!authenticated)throw unsupported();
         if(bytes.length<1||bytes.length>10*1024*1024)throw new IOException("File must be 1 byte to 10 MiB");
