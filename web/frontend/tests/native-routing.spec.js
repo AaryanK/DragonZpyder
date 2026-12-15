@@ -863,8 +863,11 @@ test("V4 account appearance reads remote revision and updates through same-origi
   await expect(nav.getByRole("button",{name:"المشاريع"})).toBeVisible();
   const quick=page.getByRole("button",{name:/ابحث في أي موضوع/});
   await expect(quick).toBeVisible();
+  let localizedRequest;
+  await page.route("**/dz/v2/personal/chat",r=>{localizedRequest=r.request().postDataJSON();return r.fulfill({json:{dispatch:"dragonzpyder_first_party",message:"Localized response"}});});
   await quick.click();
-  await expect(page.locator("#message-input")).toHaveValue("ابحث معي في موضوع.");
+  await expect.poll(()=>localizedRequest?.message).toBe("ابحث معي في موضوع.");
+  await expect(page.getByText("Localized response",{exact:true})).toBeVisible();
   await expect(page.locator("#message-input")).toHaveAttribute("dir","auto");
   await page.getByRole("button",{name:"Toggle assistant panel",exact:true}).click();
   const context=page.getByRole("complementary",{name:"لوحة المساعد"});
