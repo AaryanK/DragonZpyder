@@ -55,8 +55,8 @@ def test_native_memory_search_binds_owner_and_consent_and_delete():
     from agent_platform.memory import search_native_memory,delete_native_memory
     class Db:
         async def fetch(self,sql,*args):
-            assert "owner_id=$1 AND recall_in_chat" in sql and "LIMIT 5" in sql
-            assert args==("owner-a","example")
+            assert "owner_id=$1 AND recall_in_chat" in sql and "LIMIT 200" in sql
+            assert "NOT recall_enabled" in sql and args==("owner-a",)
             return []
         async def fetchval(self,sql,*args):
             assert "owner_id=$1 AND id=$2" in sql and args[0]=="owner-a"
