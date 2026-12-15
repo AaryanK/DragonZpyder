@@ -331,3 +331,19 @@ def test_slide_text_fitting_preserves_content_and_readable_floor():
     style=next(r["updateTextStyle"]["style"] for r in requests
                if r.get("updateTextStyle",{}).get("objectId")=="dz_slide_000_element_0")
     assert style["fontSize"]["magnitude"]==actual
+
+
+def test_structured_capability_and_read_schema_preflight():
+    from agent_platform.workspace_quality import preflight_structured_features, preflight_read_schema
+    doc={"title":"Plan","sections":[{"heading":"Context","paragraphs":["Text"]}]}
+    assert preflight_structured_features("docs",doc,{"headings":1})==[]
+    assert preflight_structured_features("docs",doc,{"tables":1})==[
+        {"feature":"tables","expected":1,"planned":0}]
+    schema={"type":"object","properties":{"spreadsheetId":{"type":"string"},
+        "includeGridData":{"type":"boolean"},"fields":{"type":"array","items":{"type":"string"}},
+        "ranges":{"type":"array","items":{"type":"string"}}},
+        "required":["spreadsheetId"],"additionalProperties":False}
+    book={"sheets":[{"name":"Data","rows":[["Header"],[1]]}]}
+    assert preflight_read_schema("sheets",schema,book)==["'Data'!A1:A2"]
+    with pytest.raises(Exception):
+        preflight_read_schema("sheets",{**schema,"required":["spreadsheetId","unavailable"]},book)
