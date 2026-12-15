@@ -59,6 +59,54 @@ def requirements(kind, supplied, updates):
     return result
 
 
+def preflight_structured_features(kind, spec, minima):
+    """Reject a structured plan that cannot supply explicitly requested minima.
+
+    This is compiler capability admission, not provider or visual verification.
+    Raw provider updates are not restricted by structured compiler feature limits.
+    """
+    if kind == "docs":
+        planned = {"headings":len(spec["sections"]), "tables":0, "images":0}
+    elif kind == "sheets":
+        sheets=spec["sheets"]
+        planned={"sheets":len(sheets),
+                 "formulas":sum(isinstance(c,dict) for s in sheets for row in s["rows"] for c in row),
+                 "charts":sum(len(s.get("charts",[])) for s in sheets),
+                 "conditional_formats":sum(len(s.get("conditional_formats",[])) for s in sheets)}
+    elif kind == "slides":
+        slides=spec["slides"]
+        planned={"slides":len(slides),
+                 "visual_slides":sum(bool(s.get("cards") or any(e.get("kind")=="card" for e in s.get("elements",[]))) for s in slides),
+                 "native_shapes":sum(1+bool(s.get("subtitle"))+len(s.get("cards",[]))+len(s.get("elements",[])) for s in slides)}
+    else:
+        raise ValueError("Unknown structured authoring kind")
+    return [{"feature":feature,"expected":minimum,"planned":planned.get(feature,0)}
+            for feature,minimum in minima.items() if planned.get(feature,0)<minimum]
+
+
+def preflight_read_schema(kind, schema, spec=None):
+    """Validate exact read and planned fallback arguments before creating a file."""
+    from jsonschema.validators import validator_for
+    from referencing import Registry
+    if not isinstance(schema,dict):
+        raise ValueError("Workspace read schema unavailable")
+    validator=validator_for(schema)
+    validator.check_schema(schema)
+    check=validator(schema,registry=Registry())
+    ident="pending_document_id"
+    args=read_arguments(kind,ident,schema)
+    check.validate(args)
+    props=schema.get("properties",{})
+    spans=[]
+    if kind=="sheets" and spec is not None and props.get("ranges",{}).get("type")=="array" and field_argument(schema,"spreadsheetId") is not None:
+        spans=authoring_ranges(spec)
+        for span in spans:
+            check.validate({**args,"ranges":[span]})
+        check.validate({IDS[kind]:ident,"fields":field_argument(schema,
+            "spreadsheetId,sheets(properties(sheetId,title,gridProperties(frozenColumnCount)),basicFilter(range),charts(chartId),conditionalFormats)")})
+    return spans
+
+
 def field_argument(schema, mask):
     """Native Google MCP uses repeated string masks; retain older string schemas."""
     props=schema.get("properties",{}) if isinstance(schema,dict) else {}
