@@ -3,7 +3,6 @@ from io import BytesIO
 import json
 import zipfile
 import re
-import ast
 import math
 from pathlib import Path
 from threading import Lock
@@ -44,80 +43,6 @@ def _check_pdf_glyphs(font, values):
         if any(ord(ch) not in supported or supported[ord(ch)] == 0
                for ch in value if ch not in "\n\r\t"):
             raise PdfGlyphUnsupported("Installed PDF font does not cover the requested text")
-
-
-_CELL = re.compile(r"[A-Z]{1,2}[1-9][0-9]{0,2}\Z")
-
-
-def _local_formula_expression(formula):
-    # Strip absolute-reference markers only for dependency/oracle analysis.
-    # Preserve the original Excel formula in the serialized workbook.
-    return re.sub(r"(?<![A-Za-z0-9_])\$?([A-Z]{1,2})\$?([1-9][0-9]{0,2})(?![A-Za-z0-9_])",r"\1\2",formula)
-
-
-def _formula_dependencies(address, formula):
-    """Validate local Excel expressions without executing or evaluating them."""
-    from openpyxl.utils.cell import coordinate_to_tuple
-
-    def coordinate(ref):
-        if not isinstance(ref, str) or not _CELL.fullmatch(ref):
-            raise ValueError("Invalid local spreadsheet reference")
-        row, col = coordinate_to_tuple(ref)
-        if row > 500 or col > 40:
-            raise ValueError("Formula outside spreadsheet bounds")
-        return row, col
-
-    target = coordinate(address)
-    if not isinstance(formula, str) or len(formula) > 256 or not formula.startswith("="):
-        raise ValueError("Invalid formula")
-    formula=_local_formula_expression(formula)
-    summed = re.fullmatch(r"=(SUM|AVERAGE|MIN|MAX|COUNT|COUNTA|PRODUCT|SUMSQ)\(([A-Z]{1,2}[1-9][0-9]{0,2}):([A-Z]{1,2}[1-9][0-9]{0,2})\)", formula)
-    if summed:
-        (r1, c1), (r2, c2) = [coordinate(ref) for ref in summed.groups()[1:]]
-        if r1 > r2 or c1 > c2:
-            raise ValueError("Invalid SUM range")
-        deps = {(r, c) for r in range(r1, r2+1) for c in range(c1, c2+1)}
-    else:
-        expr = formula[1:]
-        if not re.fullmatch(r"[A-Z0-9 .()+*/-]+", expr):
-            raise ValueError("Only local SUM or arithmetic formulas supported")
-        try:
-            tree = ast.parse(expr.strip(), mode="eval")
-        except (SyntaxError, ValueError, RecursionError):
-            raise ValueError("Invalid arithmetic formula") from None
-        deps = set()
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Name):
-                deps.add(coordinate(node.id))
-            elif isinstance(node, ast.Constant):
-                if type(node.value) not in (int, float) or not math.isfinite(node.value):
-                    raise ValueError("Invalid numeric formula literal")
-            elif not isinstance(node, (ast.Expression, ast.BinOp, ast.UnaryOp, ast.Load,
-                                       ast.Add, ast.Sub, ast.Mult, ast.Div, ast.UAdd, ast.USub)):
-                raise ValueError("Unsupported arithmetic formula")
-    if target in deps:
-        raise ValueError("Circular spreadsheet formula")
-    return target, deps
-
-
-def _validate_formulas(formulas):
-    graph = dict(_formula_dependencies(address, formula) for address, formula in formulas.items())
-    active, done = set(), set()
-
-    def visit(cell):
-        if cell in active:
-            raise ValueError("Circular spreadsheet formula")
-        if cell in done:
-            return
-        active.add(cell)
-        for dep in graph[cell]:
-            if dep in graph:
-                visit(dep)
-        active.remove(cell)
-        done.add(cell)
-
-    for cell in graph:
-        visit(cell)
 
 
 def _cell_readback_matches(actual, expected):
@@ -165,89 +90,6 @@ def _report_sections(spec):
             if any(not isinstance(r,list) or len(r)!=len(rows[0]) or any(not isinstance(v,str) or len(v)>200 for v in r) for r in rows):
                 raise ValueError("Invalid document table")
     return sections
-
-
-def _verify_expected_values(sheet, expected):
-    """Evaluate only the previously validated local arithmetic and range-function subset.
-    
-    This is an independent numeric check against declared expected values,
-    not a complete spreadsheet engine or an assurance of source correctness.
-    """
-    from openpyxl.utils.cell import range_boundaries
-    import operator
-    if not isinstance(expected,dict) or len(expected)>100:
-        raise ValueError("Invalid expected formula values")
-    cache={}
-    binary={ast.Add:operator.add,ast.Sub:operator.sub,ast.Mult:operator.mul,ast.Div:operator.truediv}
-    def finite(value):
-        if type(value) not in (int,float) or not math.isfinite(value):
-            raise ValueError("Expected numeric formula operand")
-        return value
-    def read(address):
-        if address in cache:
-            return cache[address]
-        cell=sheet[address]
-        if cell.data_type!="f":
-            return cell.value
-        formula=cell.value
-        _formula_dependencies(address,formula)
-        formula=_local_formula_expression(formula)
-        match=re.fullmatch(r"=(SUM|AVERAGE|MIN|MAX|COUNT|COUNTA|PRODUCT|SUMSQ)\(([A-Z]{1,2}[1-9][0-9]{0,2}):([A-Z]{1,2}[1-9][0-9]{0,2})\)",formula)
-        if match:
-            function,start,end=match.groups()
-            left,top,right,bottom=range_boundaries(start+":"+end)
-            values=(read(c.coordinate) for row in sheet.iter_rows(min_row=top,max_row=bottom,min_col=left,max_col=right) for c in row)
-            values=list(values)
-            numbers=[finite(v) for v in values if type(v) in (int,float)]
-            if function=="COUNTA":
-                result=sum(v is not None for v in values)
-            elif function=="PRODUCT":
-                result=math.prod(numbers) if numbers else 0
-            elif function=="SUMSQ":
-                result=sum(v*v for v in numbers)
-            elif function=="SUM":
-                result=sum(numbers)
-            elif function=="COUNT":
-                result=len(numbers)
-            elif function=="AVERAGE":
-                if not numbers:
-                    raise ValueError("Formula calculation failed")
-                result=sum(numbers)/len(numbers)
-            elif function=="MIN":
-                result=min(numbers,default=0)
-            else:
-                result=max(numbers,default=0)
-        else:
-            def expr(node):
-                if isinstance(node,ast.Constant):return finite(node.value)
-                if isinstance(node,ast.Name):
-                    value=read(node.id)
-                    return 0 if value is None else finite(value)
-                if isinstance(node,ast.UnaryOp):
-                    value=expr(node.operand)
-                    return -value if isinstance(node.op,ast.USub) else value
-                if isinstance(node,ast.BinOp):
-                    return finite(binary[type(node.op)](expr(node.left),expr(node.right)))
-                raise ValueError("Unsupported arithmetic formula")
-            result=expr(ast.parse(formula[1:].strip(),mode="eval").body)
-        cache[address]=finite(result)
-        return cache[address]
-    # Independently declared expectations are optional, but every admitted
-    # formula must be calculable. Never silently deliver a known error cell.
-    try:
-        for row in sheet.iter_rows():
-            for cell in row:
-                if cell.data_type=="f":
-                    read(cell.coordinate)
-        for address,value in expected.items():
-            if not isinstance(address,str) or not _CELL.fullmatch(address) or sheet[address].row>500 or sheet[address].column>40 or sheet[address].data_type!="f":
-                raise ValueError("Invalid expected formula values")
-            actual=read(address)
-            if not math.isclose(finite(value),actual,rel_tol=1e-10,abs_tol=1e-10):
-                raise ValueError("Expected formula value mismatch")
-    except (ZeroDivisionError,OverflowError):
-        raise ValueError("Formula calculation failed") from None
-    return len(cache)
 
 
 def _chart_data(spec):
@@ -663,6 +505,8 @@ def render_document(kind: str, spec: dict) -> bytes:
         from openpyxl.styles import Font, PatternFill, Alignment
         from openpyxl.utils import get_column_letter
         sheets=_workbook_sheets(spec)
+        from .workspace_local_formula import compile_workbook,evaluate_workbook
+        compile_workbook({name:sheet_spec.get("formulas",{}) for name,sheet_spec in sheets})
         book=Workbook()
         for index,(name,sheet_spec) in enumerate(sheets):
             ws=book.active if index==0 else book.create_sheet()
@@ -690,9 +534,8 @@ def render_document(kind: str, spec: dict) -> bytes:
                     if i==1:
                         cell.font=Font(bold=True,color="FFFFFF")
                         cell.fill=PatternFill("solid",fgColor=ink_hex if design else "263746")
-            # Only bounded local range functions and arithmetic; strings remain literal.
-            # Validate all dependencies before inserting any formula.
-            _validate_formulas(formulas)
+            # The workbook-wide compiler checked syntax and dependency cycles.
+            # Original formula text is preserved; ordinary strings stay literal.
             for address,formula in formulas.items():
                 ws[address]=formula
             formats=sheet_spec.get("number_formats",{})
@@ -752,9 +595,9 @@ def render_document(kind: str, spec: dict) -> bytes:
                     cell=actual.get(address)
                     if cell is None or cell.value != formula or cell.data_type!="f":
                         raise ValueError("XLSX formula readback mismatch")
-                _verify_expected_values(readback[name],sheet_spec.get("expected_values",{}))
                 if len(readback[name]._charts)!=len(sheet_spec.get("charts",[])):
                     raise ValueError("XLSX chart readback failed")
+            evaluate_workbook(readback,{name:sheet_spec.get("expected_values",{}) for name,sheet_spec in sheets})
         finally:
             readback.close()
     else:
@@ -952,14 +795,16 @@ def native_quality_evidence(kind, data, spec):
         from openpyxl import load_workbook
         book=load_workbook(BytesIO(data),read_only=False,keep_links=False)
         try:
-            count=confirmed=calculated=0
-            for name,sheet_spec in _workbook_sheets(spec):
+            from .workspace_local_formula import evaluate_workbook
+            sheets=_workbook_sheets(spec)
+            calculated=sum(evaluate_workbook(book,{name:sheet_spec.get("expected_values",{}) for name,sheet_spec in sheets}).values())
+            count=confirmed=0
+            for name,sheet_spec in sheets:
                 ws=book[name]
                 formulas={cell.coordinate for row in ws.iter_rows() for cell in row if cell.data_type=="f"}
                 checked=set(sheet_spec.get("expected_values",{}))
                 count+=len(formulas)
                 confirmed+=len(checked & formulas)
-                calculated+=_verify_expected_values(ws,sheet_spec.get("expected_values",{}))
             primary=book[_workbook_sheets(spec)[0][0]]
             evidence.update(rows=primary.max_row,columns=primary.max_column,formulas=count,
                 expected_values_checked=confirmed,all_formula_values_checked=bool(count) and count==confirmed,
