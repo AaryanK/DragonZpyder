@@ -53,4 +53,35 @@ public class PersonalMemoryContractTest {
         assertNotNull(PersonalMemoryContract.id(add.getString("id")));
         try{PersonalMemoryContract.changeMemory(prior," ",false);fail("Empty memory accepted");}catch(JSONException expected){}
     }
+
+    @Test public void preferenceSuggestionBindsCurrentConsentAndExactSource()throws Exception{
+        String prompt="I prefer concise answers.";
+        JSONObject before=settings(4,true,true,false);
+        JSONObject candidate=new JSONObject().put("content",prompt).put("category","answer_detail").put("value","concise").put("requires_confirmation",true);
+        JSONObject response=new JSONObject().put("candidate",candidate).put("settings_revision",4).put("recall_enabled",true);
+        assertTrue(PersonalMemoryContract.possiblePreference(prompt));
+        assertFalse(PersonalMemoryContract.possiblePreference("Other message"));
+        assertNull(PersonalMemoryContract.suggestion(settings(4,true,false,false),response,prompt));
+        JSONObject reviewed=PersonalMemoryContract.suggestion(before,response,prompt);
+        JSONObject request=PersonalMemoryContract.confirmSuggestion(reviewed);
+        assertEquals(4,request.getInt("expected_revision"));assertTrue(request.getBoolean("consent"));
+        JSONObject saved=memory(request.getString("id"),prompt,true,"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+        assertEquals(saved,PersonalMemoryContract.confirmedSuggestion(request,new JSONObject().put("memory",saved).put("already_saved",false)));
+        try{PersonalMemoryContract.suggestion(before,response,"I prefer detailed answers.");fail("Different source accepted");}catch(JSONException expected){}
+        response.put("settings_revision",5);
+        try{PersonalMemoryContract.suggestion(before,response,prompt);fail("Changed settings accepted");}catch(JSONException expected){}
+    }
+    @Test public void consolidatedViewCannotReferenceDisabledOrWrongSources()throws Exception{
+        String first="00000000-0000-4000-8000-000000000001",second="00000000-0000-4000-8000-000000000002",hash="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        JSONObject a=memory(first,"Same fact",true,hash),b=memory(second,"Same fact",true,hash);
+        JSONArray records=new JSONArray().put(a).put(b);
+        JSONObject group=new JSONObject().put("kind","exact_text").put("representative","Same fact").put("representative_id",first).put("source_ids",new JSONArray().put(first).put(second));
+        JSONObject summary=new JSONObject().put("policy","non_destructive_explicit_equivalence").put("source_count",2).put("distinct_count",1).put("equivalent_groups",new JSONArray().put(group));
+        JSONObject receipt=new JSONObject().put("consolidation",summary);
+        assertEquals(summary,PersonalMemoryContract.consolidation(receipt,records));
+        b.put("recall_in_chat",false);
+        try{PersonalMemoryContract.consolidation(receipt,records);fail("Disabled source accepted");}catch(JSONException expected){}
+        b.put("recall_in_chat",true).put("content","Different fact");
+        try{PersonalMemoryContract.consolidation(receipt,records);fail("Wrong equivalence accepted");}catch(JSONException expected){}
+    }
 }

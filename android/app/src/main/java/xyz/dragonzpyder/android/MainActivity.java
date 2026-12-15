@@ -50,6 +50,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private String attachmentName="";
     private java.io.File cameraCapture;
     private String conversation="", lastAnswer="", pendingPrompt="";
+    private long memorySuggestionEpoch=0;
     private String executionStrategy="default",strategyConversation="";
     // Non-sensitive Activity recreation state; never persist auth tokens or replay a request.
     private String restoredConversation="", restoredDraft="";
@@ -132,6 +133,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     private boolean strong(String p){if(p.length()<12){setStatus("Use at least 12 characters for your password.");return false;}return true;}
     private boolean six(String code){if(!code.matches("[0-9]{6}")){setStatus("Enter the six-digit code.");return false;}return true;}
     private void clearAccountView(){
+        memorySuggestionEpoch++;
+        if(chatUi!=null)chatUi.clearMemorySuggestion();
         closeVoice();
         activeRequestId="";if(agentRequests!=null)agentRequests.reset();
         conversation="";executionStrategy="default";strategyConversation="";pendingPrompt="";attachment=null;pendingFileDownload=null;attachmentName="";transcript.clear();
@@ -532,7 +535,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         CheckBox recall=memoryCheck(preferences,"Allow saved memories in future chats",settings.getBoolean("recall_enabled"));
         CheckBox suggestions=memoryCheck(preferences,"Suggest remembering explicit preferences",settings.getBoolean("suggestions_enabled"));
         CheckBox history=memoryCheck(preferences,"Allow relevant earlier conversation excerpts",settings.getBoolean("history_enabled"));
-        preferences.addView(text("History recall is separate and off by default. Pausing account recall also pauses history search. Learning suggestions appear on supported surfaces.",12,MUTED));
+        preferences.addView(text("History recall is separate and off by default. Pausing account recall also pauses history search. Learning suggestions require explicit confirmation on Web and Android.",12,MUTED));
         preferences.addView(primary("Save memory settings",()->{
             if(!signedIn||busy)return;
             boolean r=recall.isChecked(),s=suggestions.isChecked(),h=history.isChecked();
@@ -550,6 +553,17 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             confirmed.addView(text("These are explicit saved preferences, not new execution permissions. Current task instructions take precedence.",12,MUTED));
         }else if(settings.getBoolean("recall_enabled")&&receipt.optBoolean("profile_unavailable")){
             accountPage.addView(text("Confirmed preference profile unavailable. Saved memories remain editable.",13,MUTED));
+        }
+        JSONObject consolidation=receipt.optJSONObject("consolidation");
+        if(settings.getBoolean("recall_enabled")&&consolidation!=null){
+            gap(accountPage,12);LinearLayout groupCard=accountCard();groupCard.addView(heading("Consolidated knowledge",20));
+            groupCard.addView(text(consolidation.getInt("source_count")+" recalled records · "+consolidation.getInt("distinct_count")+" distinct groups",14,TEXT));
+            groupCard.addView(text("Equivalent memories count once for recall. Original records remain editable.",12,MUTED));
+            JSONArray groups=consolidation.getJSONArray("equivalent_groups");
+            for(int i=0;i<groups.length();i++){
+                JSONObject group=groups.getJSONObject(i);
+                groupCard.addView(text(group.getJSONArray("source_ids").length()+" equivalent records: "+group.getString("representative"),13,TEXT));
+            }
         }
         gap(accountPage,12);accountPage.addView(button("Add memory",()->editPersonalMemory(null)));
         gap(accountPage,12);accountPage.addView(heading("Saved memories ("+memories.length()+")",22));
@@ -891,7 +905,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(!transcript.isEmpty()||attachment!=null)alert().setTitle("Start a new conversation?").setMessage("Switching modes starts a new conversation. Your draft text is retained, but any attachment and the current local context are cleared.").setNegativeButton("Cancel",null).setPositiveButton("Switch",(d,i)->change.run()).show();else change.run();
     }
     private void newChat(){
-        if(busy)return;executionStrategy="default";strategyConversation="";restorePending=false;restoredDraft="";restoredConversation="";transcript.clear();pendingPrompt="";attachment=null;attachmentName="";conversation="";meshMessages=new JSONArray();lastAnswer="";
+        if(busy)return;memorySuggestionEpoch++;executionStrategy="default";strategyConversation="";restorePending=false;restoredDraft="";restoredConversation="";transcript.clear();pendingPrompt="";attachment=null;attachmentName="";conversation="";meshMessages=new JSONArray();lastAnswer="";
         if(chatUi!=null){chatUi.clearMessages();chatUi.setDraft("");chatUi.setAttachmentLabel("");chatUi.setModeLabel(meshMode?"AI Mesh":"Agent");chatUi.setModelLabel(model);}
         setStatus(meshMode?"AI Mesh · "+model:"Personal agent");
     }
@@ -900,6 +914,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(!activeRequestId.isEmpty()){showUnresolvedAgentRequest();return;}
         String prompt=chatUi.getDraft().trim();if(prompt.isEmpty()&&attachment==null)return;
         if(prompt.length()>(meshMode?5000:12000)){setStatus("Message is too long for this mode.");return;}
+        memorySuggestionEpoch++;chatUi.clearMemorySuggestion();
         View focused=getCurrentFocus();if(focused!=null)hideKeyboard(focused);chatUi.setDraft("");pendingPrompt=prompt.isEmpty()?"[Attachment]":prompt;
         if(meshMode){
             final JSONArray next=new JSONArray();
@@ -943,6 +958,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             if(value.isEmpty())throw new Exception("Agent did not return a message.");
             pendingPrompt="";lastAnswer=value;append("assistant",value);appendGeneratedFiles(answer);
             if(answer.has("error_code")&&!answer.optString("error_code").isEmpty())setStatus(answer.optString("error_code"));
+            else if(selectedAttachment==null)maybeOfferMemorySuggestion(prompt);
         },true);
     }
     private void observeClient(String event,String requestId){
@@ -967,11 +983,41 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(answer==null||!activeRequestId.equals(answer.optString("request_id"))||answer.optString("conversation_id").isEmpty()||answer.optString("message").isEmpty()){
             pendingPrompt="";if(restorePending)applyRestoredDraft();setStatus("Response incomplete. Check request status.");return;
         }
+        final String preferencePrompt=attachment==null?pendingPrompt:"";
         clearTrackedRequest();pendingPrompt="";attachment=null;attachmentName="";if(chatUi!=null)chatUi.setAttachmentLabel("");
         String completedConversation=answer.optString("conversation_id");
         if(restorePending){interruptedRequest=false;open(completedConversation);return;}
         conversation=completedConversation;lastAnswer=answer.optString("message");append("assistant",lastAnswer);appendGeneratedFiles(answer);appendExecutionReceipt(answer);setStatus("Personal agent");
         observeClient("response_applied",outcome.id);
+        if(answer.optString("error_code").isEmpty())maybeOfferMemorySuggestion(preferencePrompt);
+    }
+    private boolean currentMemorySuggestion(String binding,String id,long epoch,NativeChatView target){
+        return signedIn&&!busy&&!accountOpen&&api.isFirstParty()&&!binding.isEmpty()&&binding.equals(api.pendingRequestBinding())&&
+            id.equals(conversation)&&epoch==memorySuggestionEpoch&&target==chatUi&&activeRequestId.isEmpty()&&!isDestroyed();
+    }
+    private void maybeOfferMemorySuggestion(String content){
+        if(!PersonalMemoryContract.possiblePreference(content)||!api.isFirstParty()||chatUi==null||conversation.isEmpty())return;
+        final String binding=api.pendingRequestBinding(),id=conversation;final long epoch=memorySuggestionEpoch;final NativeChatView target=chatUi;
+        if(!currentMemorySuggestion(binding,id,epoch,target))return;
+        try{worker.execute(()->{
+            JSONObject candidate;
+            try{candidate=api.memorySuggestion(content,binding);}catch(Exception unavailable){return;}
+            if(candidate==null)return;
+            runOnUiThread(()->{
+                if(!currentMemorySuggestion(binding,id,epoch,target))return;
+                target.showMemorySuggestion(candidate.optString("content"),()->{
+                    if(!currentMemorySuggestion(binding,id,epoch,target))return;
+                    target.clearMemorySuggestion();
+                    alert().setTitle("Remember this preference?").setMessage(candidate.optString("content")+"\n\nSave this explicit preference for future conversations? It does not override future requests.")
+                        .setNegativeButton("Do not save",null).setPositiveButton("Confirm and remember",(d,i)->{
+                            if(!currentMemorySuggestion(binding,id,epoch,target))return;
+                            submit("Saving reviewed preference…",()->api.confirmMemorySuggestion(candidate,binding),r->{
+                                if(currentMemorySuggestion(binding,id,epoch,target))setStatus(((JSONObject)r).getBoolean("already_saved")?"Preference was already saved.":"Preference saved and read back.");
+                            },true);
+                        }).show();
+                });
+            });
+        });}catch(RejectedExecutionException ignored){}
     }
     private void appendExecutionReceipt(JSONObject answer){
         JSONObject receipt=answer.optJSONObject("execution_receipts");
@@ -1074,7 +1120,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         },true);
     }
     private void open(String id){
-        if(busy||id.isEmpty())return;
+        if(busy||id.isEmpty())return;memorySuggestionEpoch++;if(chatUi!=null)chatUi.clearMemorySuggestion();
         observeClient("conversation_opened",null);
         submit("Loading chat…",()->api.call("/api/personal-agent/conversations/"+DragonApi.segment(id)+"/messages",null),r->{
             meshMode=false;model="";modelAcceptsImages=false;attachment=null;attachmentName="";conversation=id;executionStrategy="default";strategyConversation="";transcript.clear();if(chatUi!=null){chatUi.clearMessages();chatUi.setModeLabel("Agent");chatUi.setAttachmentLabel("");chatUi.setDraft("");}JSONArray rows=r instanceof JSONObject?((JSONObject)r).getJSONArray("messages"):(JSONArray)r;

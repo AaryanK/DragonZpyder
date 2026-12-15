@@ -1,5 +1,11 @@
 # Codebase change records
 
+## 2026-12-15 — PI01 / PI06 Android learning and approval accessibility
+
+- `android/app/src/main/java/xyz/dragonzpyder/android/NativeChatView.kt`, `MainActivity.java`: show first-party Approvals in the native drawer, not only the legacy identity realm. Add a dismissible inline preference suggestion after a completed eligible user turn, with separate explicit confirmation; bind to current conversation, native session and view epoch, drop stale callbacks, never auto-save or replay. Show non-destructive consolidated knowledge alongside editable source memories.
+- `android/app/src/main/java/xyz/dragonzpyder/android/PersonalMemoryContract.java`, `DragonApi.java`, `ApiRoutePolicy.java`: validate exact suggestion source, consent revision, candidate category/value, mutation and readback receipts, consolidation provenance and active sources. Only call the existing authenticated suggestion/confirmation routes; no cross-realm fallback.
+- `android/tests/ApiRoutePolicyTest.java`, `android/app/src/androidTest/java/xyz/dragonzpyder/android/PersonalMemoryContractTest.java`: route isolation and stale suggestion, disabled source, wrong equivalence and exact confirmation regressions. Prior Android native action and continuation instrumentation passed; this revision requires a new run.
+
 ## 2026-12-15 — PI01 full-capacity retrieval quality repair
 
 - `api/agent_platform/semantic_memory.py`: the real E5 full-capacity test exposed the preexisting piano/instrument paraphrase miss (prior measured cosine .7848). Retain the primary threshold and ambiguity gate; allow one uniquely separated fallback neighbor only above .78 absolute similarity with at least .045 relative margin, and never when lexical evidence or fewer than two neighbors exists. No change to time/character budget, privacy, persistence or authorization.

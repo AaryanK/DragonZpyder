@@ -56,6 +56,70 @@ final class PersonalMemoryContract {
         return result;
     }
 
+    static JSONObject consolidation(JSONObject receipt,JSONArray records)throws JSONException{
+        JSONObject value=receipt.getJSONObject("consolidation");
+        if(!"non_destructive_explicit_equivalence".equals(value.getString("policy")))throw new JSONException("Invalid consolidation policy");
+        Object count=value.get("source_count"),distinct=value.get("distinct_count");
+        if(!(count instanceof Integer)||!(distinct instanceof Integer))throw new JSONException("Invalid consolidation counts");
+        int active=0,duplicates=0;
+        for(int i=0;i<records.length();i++)if(memory(records.getJSONObject(i)).getBoolean("recall_in_chat"))active++;
+        if((Integer)count!=active||(Integer)distinct<0||(Integer)distinct>active)throw new JSONException("Consolidation sources changed");
+        JSONArray groups=value.getJSONArray("equivalent_groups");Set<String> seen=new HashSet<>();
+        if(groups.length()>100)throw new JSONException("Consolidation group bound");
+        for(int i=0;i<groups.length();i++){
+            JSONObject group=groups.getJSONObject(i);JSONArray ids=group.getJSONArray("source_ids");
+            String kind=group.getString("kind"),representative=group.getString("representative"),representativeId=id(group.getString("representative_id"));
+            if(!("preference".equals(kind)||"exact_text".equals(kind))||ids.length()<2||ids.length()>200||representative.length()>4000)
+                throw new JSONException("Invalid consolidation group");
+            boolean foundRepresentative=false;
+            for(int j=0;j<ids.length();j++){
+                String key=id(ids.getString(j));JSONObject source=find(records,key);
+                if(!seen.add(key)||source==null||!source.getBoolean("recall_in_chat"))throw new JSONException("Consolidation source changed");
+                if("exact_text".equals(kind)&&!representative.equals(source.getString("content")))throw new JSONException("Invalid exact equivalence");
+                if(key.equals(representativeId)){
+                    if(!representative.equals(source.getString("content")))throw new JSONException("Representative changed");
+                    foundRepresentative=true;
+                }
+            }
+            if(!foundRepresentative)throw new JSONException("Representative unavailable");
+            duplicates+=ids.length()-1;
+        }
+        if(active-(Integer)distinct!=duplicates)throw new JSONException("Consolidation counts changed");
+        return value;
+    }
+    static boolean possiblePreference(String content){
+        return content!=null&&content.length()<=240&&!content.contains("\n")&&!content.contains("\r")&&
+            content.trim().matches("(?i)^(?:i (?:prefer|like|want)|my preference is|please remember(?: that)? i prefer)\\s+.+$");
+    }
+    static JSONObject suggestion(JSONObject settings,JSONObject response,String content)throws JSONException{
+        settings(settings);
+        if(!settings.getBoolean("recall_enabled")||!settings.getBoolean("suggestions_enabled")||response.isNull("candidate"))return null;
+        JSONObject candidate=response.getJSONObject("candidate");
+        if(!possiblePreference(content)||!content.equals(candidate.getString("content"))||
+            !Boolean.TRUE.equals(candidate.opt("requires_confirmation"))||!Boolean.TRUE.equals(response.opt("recall_enabled"))||
+            !settings.get("revision").equals(response.get("settings_revision")))
+            throw new JSONException("Memory suggestion changed");
+        valueLabel(candidate.getString("category"),candidate.getString("value"));
+        return new JSONObject(candidate.toString()).put("revision",settings.getInt("revision"));
+    }
+    static JSONObject confirmSuggestion(JSONObject candidate)throws JSONException{
+        String content=candidate.getString("content");
+        Object revision=candidate.get("revision");
+        if(!possiblePreference(content)||!Boolean.TRUE.equals(candidate.opt("requires_confirmation"))||
+            !(revision instanceof Integer)||(Integer)revision<0||(Integer)revision==Integer.MAX_VALUE)
+            throw new JSONException("Invalid preference confirmation");
+        valueLabel(candidate.getString("category"),candidate.getString("value"));
+        return new JSONObject().put("id",UUID.randomUUID().toString()).put("expected_revision",revision)
+            .put("content",content).put("recall_in_chat",true).put("consent",true);
+    }
+    static JSONObject confirmedSuggestion(JSONObject request,JSONObject result)throws JSONException{
+        JSONObject m=memory(result.getJSONObject("memory"));
+        Object existing=result.get("already_saved");
+        if(!(existing instanceof Boolean)||!m.getBoolean("recall_in_chat")||!request.getString("content").equals(m.getString("content"))||
+            (!((Boolean)existing)&&!request.getString("id").equals(m.getString("id"))))
+            throw new JSONException("Preference confirmation not verified");
+        return m;
+    }
     static JSONObject settings(JSONObject value) throws JSONException {
         Object revision=value.get("revision");
         if(!(revision instanceof Integer)||((Integer)revision)<0||((Integer)revision)==Integer.MAX_VALUE)

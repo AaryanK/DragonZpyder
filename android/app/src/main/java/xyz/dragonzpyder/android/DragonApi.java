@@ -181,16 +181,41 @@ public final class DragonApi {
         JSONObject result=new JSONObject().put("settings",settings).put("memories",memories);
         if(settings.getBoolean("recall_enabled")){
             try{
-                JSONObject profile=PersonalMemoryContract.profile((JSONObject)call(PersonalMemoryContract.ROUTE+"/profile",null),memories);
+                JSONObject projection=(JSONObject)call(PersonalMemoryContract.ROUTE+"/profile",null);
+                JSONObject profile=PersonalMemoryContract.profile(projection,memories);
+                JSONObject consolidation=null;
+                if(projection.has("consolidation"))consolidation=PersonalMemoryContract.consolidation(projection,memories);
                 JSONObject latest=PersonalMemoryContract.settings((JSONObject)call(PersonalMemoryContract.ROUTE+"/settings",null));
                 if(!TaskWorkspaceProfiles.equivalent(settings,latest))throw new IOException("Memory consent changed. Refresh.");
                 result.put("profile",profile);
+                if(consolidation!=null)result.put("consolidation",consolidation);
             }catch(Exception unavailable){
                 // A missing or changed optional projection must not make existing memory CRUD unavailable.
                 if(!authenticated)throw unavailable;
                 result.put("profile_unavailable",true);
             }
         }
+        return result;
+    }
+    synchronized JSONObject memorySuggestion(String content,String binding)throws Exception{
+        requireMcpSession(binding);
+        if(!PersonalMemoryContract.possiblePreference(content))return null;
+        JSONObject settings=PersonalMemoryContract.settings((JSONObject)call(PersonalMemoryContract.ROUTE+"/settings",null));
+        if(!settings.getBoolean("recall_enabled")||!settings.getBoolean("suggestions_enabled"))return null;
+        requireMcpSession(binding);
+        JSONObject response=(JSONObject)call(PersonalMemoryContract.ROUTE+"/suggest",object("content",content));
+        requireMcpSession(binding);
+        return PersonalMemoryContract.suggestion(settings,response,content);
+    }
+    synchronized JSONObject confirmMemorySuggestion(JSONObject candidate,String binding)throws Exception{
+        requireMcpSession(binding);
+        JSONObject request=PersonalMemoryContract.confirmSuggestion(candidate);
+        JSONObject result=(JSONObject)call(PersonalMemoryContract.ROUTE+"/confirm-preference",request);
+        JSONObject saved=PersonalMemoryContract.confirmedSuggestion(request,result);
+        requireMcpSession(binding);
+        JSONArray memories=PersonalMemoryContract.memories((JSONObject)call(PersonalMemoryContract.ROUTE,null));
+        JSONObject readback=PersonalMemoryContract.find(memories,saved.getString("id"));
+        if(readback==null||!TaskWorkspaceProfiles.equivalent(saved,readback))throw new IOException("Preference save unconfirmed. Inspect Personal memory before another save.");
         return result;
     }
     synchronized JSONObject saveMemorySettings(JSONObject before,boolean recall,boolean suggestions,boolean history) throws Exception {
