@@ -157,6 +157,21 @@ public final class DragonApi {
             return payload;
         } finally { connection.disconnect(); }
     }
+    synchronized JSONObject taskWorkspacePreferences() throws Exception {
+        if(!firstParty||!authenticated)throw unsupported();
+        JSONObject result=(JSONObject)call(TaskWorkspaceProfiles.ROUTE,null);
+        TaskWorkspaceProfiles.profiles(result);
+        return result;
+    }
+    synchronized JSONObject saveTaskWorkspacePreference(JSONObject prior,String task,JSONObject layout) throws Exception {
+        if(!firstParty||!authenticated)throw unsupported();
+        JSONObject request=TaskWorkspaceProfiles.change(prior,task,layout);
+        JSONObject saved=(JSONObject)call(TaskWorkspaceProfiles.ROUTE,"PATCH",request);
+        TaskWorkspaceProfiles.verify(prior,request,saved);
+        JSONObject readback=taskWorkspacePreferences();
+        if(!TaskWorkspaceProfiles.equivalent(saved,readback))throw new IOException("Account preferences changed after save. Reload before another update.");
+        return readback;
+    }
     public synchronized JSONObject uploadFile(String name,String mime,byte[] bytes) throws Exception {
         if(!supportsFiles()||!authenticated)throw unsupported();
         if(bytes.length<1||bytes.length>10*1024*1024)throw new IOException("File must be 1 byte to 10 MiB");
