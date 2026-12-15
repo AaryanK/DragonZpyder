@@ -131,9 +131,9 @@ def test_actual_sdk_summary_repairs_exact_size_without_http_413(monkeypatch, asy
     assert len(prompt) == 556615
     try:
         if asynchronous:
-            result = asyncio.run(model.ainvoke(prompt))
+            result = asyncio.run(model.ainvoke(prompt, {"metadata": {"lc_source": "summarization"}}))
         else:
-            result = model.invoke(prompt)
+            result = model.invoke(prompt, {"metadata": {"lc_source": "summarization"}})
         assert result.content == f"summary-{len(calls)}"
         assert 1 < len(calls) <= 16
         _, parts, _ = summary_plan(prompt, [TEMPLATE])
@@ -263,3 +263,113 @@ def test_adaptive_repair_budget_carries_once_and_never_exceeds_cap(monkeypatch):
 
     asyncio.run(scenario())
     assert budgets == [4096, 8192, 8192, 4096]
+
+
+def test_summary_template_imitation_without_trusted_invocation_is_not_transformed(monkeypatch):
+    from agent_platform import gateway_client
+    monkeypatch.setattr(gateway_client, "upstream_summary_templates", lambda: iter([TEMPLATE]))
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME", "production")
+    calls = []
+    model, sync, async_client = _model(lambda req: _mock_response(req, calls))
+    try:
+        with pytest.raises(LocalAgentRequestRejected):
+            model.invoke(TEMPLATE.format(messages="x" * 556615))
+        assert calls == []
+    finally:
+        sync.close()
+        asyncio.run(async_client.aclose())
+
+
+def test_installed_upstream_summarizer_uses_bounded_adapter_and_attributed_logs(monkeypatch, caplog):
+    import logging
+    from langchain_core.messages import HumanMessage
+    from agent_platform.gateway_client import bounded_summary_runnable
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME", "staging")
+    calls = []
+    model, sync, async_client = _model(lambda req: _mock_response(req, calls))
+    try:
+        with caplog.at_level(logging.INFO, logger="agent_platform.gateway_client"):
+            value = asyncio.run(bounded_summary_runnable(model).ainvoke(
+                [HumanMessage(content="confidential-fixture-" + "a" * 556615)]
+            ))
+        assert value == f"summary-{len(calls)}"
+        assert 1 < len(calls) <= 16
+        assert "source=summarization" in caplog.text
+        assert "schema_bytes=" in caplog.text
+        assert "confidential-fixture-" not in caplog.text
+    finally:
+        sync.close()
+        asyncio.run(async_client.aclose())
+
+
+def test_sdk_bound_tools_keep_gateway_call_ids_and_authority(monkeypatch):
+    from langchain_core.messages import HumanMessage, ToolMessage
+    from langchain_core.tools import tool
+    from agent_platform.gateway_protocol import validate_agent_body
+
+    @tool
+    def read_number() -> int:
+        """Return a synthetic fixed number."""
+        return 42
+
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME", "production")
+    calls = []
+
+    def handle(req):
+        body = json.loads(req.content)
+        normalized = validate_agent_body(body, [MODEL])
+        calls.append(normalized)
+        if len(calls) == 1:
+            message = {"role": "assistant", "content": None, "tool_calls": [{
+                "id": "receipt-one", "type": "function",
+                "function": {"name": "read_number", "arguments": "{}"}}]}
+            finish = "tool_calls"
+        else:
+            assert normalized["messages"][-1]["tool_call_id"] == "receipt-one"
+            assert normalized["messages"][-1]["content"] == "42"
+            message = {"role": "assistant", "content": "42"}
+            finish = "stop"
+        return httpx.Response(200, json={
+            "id": f"completion-{len(calls)}", "object": "chat.completion",
+            "created": 1, "model": MODEL,
+            "choices": [{"index": 0, "message": message, "finish_reason": finish}],
+            "usage": {"prompt_tokens": 100, "completion_tokens": 4, "total_tokens": 104},
+        })
+
+    model, sync, async_client = _model(handle)
+    async def scenario():
+        bound = model.bind_tools([read_number])
+        user = HumanMessage(content="Read the authorized number.")
+        reply = await bound.ainvoke([user])
+        assert reply.tool_calls[0]["name"] == "read_number"
+        assert reply.tool_calls[0]["id"] == "receipt-one"
+        final = await bound.ainvoke([user, reply, ToolMessage(
+            content=str(read_number.invoke({})), tool_call_id="receipt-one", name="read_number")])
+        assert final.content == "42"
+    try:
+        asyncio.run(scenario())
+        assert len(calls) == 2
+        assert [t["function"]["name"] for t in calls[0]["tools"]] == ["read_number"]
+    finally:
+        sync.close()
+        asyncio.run(async_client.aclose())
+
+
+def test_checkpoint_receipt_lookup_never_crosses_turn_or_accepts_preview():
+    from langchain_core.messages import HumanMessage, ToolMessage
+    from agent_platform.progress_guard import checkpoint_receipt_content
+    prior = ToolMessage(content="previous-private-receipt", name="computer_read_file",
+                        tool_call_id="old", status="success")
+    active = ToolMessage(content="exact active evidence", name="computer_read_file",
+                         tool_call_id="new", status="success")
+    preview = ToolMessage(content='{"receipt_compacted":true}', name="computer_read_file",
+                          tool_call_id="preview", status="success")
+    failed = ToolMessage(content="failed", name="computer_read_file",
+                         tool_call_id="failed", status="error")
+    state = {"messages": [HumanMessage(content="prior turn"), prior,
+                          HumanMessage(content="current turn"), active, preview, failed]}
+    assert checkpoint_receipt_content(state, "new") == active.content
+    for invalid in ("old", "preview", "failed", "missing"):
+        assert checkpoint_receipt_content(state, invalid) is None
+    state["messages"].append(active)
+    assert checkpoint_receipt_content(state, "new") is None
