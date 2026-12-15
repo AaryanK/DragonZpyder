@@ -467,3 +467,12 @@ test("native tool handoff preserves source value types and never coerces destina
  assert.equal(nativeTransferValue(b,false),true);assert.equal(nativeTransferValue(b,null),false);
  assert.equal(nativeTransferValue(s,"yes"),true);assert.equal(nativeTransferValue(s,"other"),false);
 });
+
+
+test("native Sheets-style value matrices are bounded and preserve actual provider cells",async()=>{
+ const {nativeResultMatrix,nativeToolInventory}=await import("../src/native-mcp-controls.js");
+ assert.deepEqual(nativeResultMatrix({structuredContent:{values:[["A",1],["B"]]}}),{columns:["Column 1","Column 2"],rows:[["A","1"],["B",""]]});
+ assert.equal(nativeResultMatrix({structuredContent:{values:[[{"nested":true}]]}}),null);
+ assert.equal(nativeResultMatrix({values:Array.from({length:201},()=>[1])}),null);
+ assert.equal(nativeToolInventory({tools:[{tool_name:"write",permission:"dynamic_review"}]})[0].permission,"dynamic_review");
+});
