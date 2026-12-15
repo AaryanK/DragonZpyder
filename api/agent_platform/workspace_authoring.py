@@ -67,6 +67,7 @@ def document(spec):
     if not isinstance(spec, dict) or set(spec)-{"title","subtitle","sections","template_id"}:
         raise ValueError("Invalid document authoring specification")
     rows = [("TITLE", _text(spec.get("title"), 180))]
+    list_groups, page_breaks = [], set()
     if "\n" in rows[0][1]:raise ValueError("Title must occupy one paragraph")
     if spec.get("subtitle"):
         subtitle=_text(spec["subtitle"],250)
@@ -76,19 +77,41 @@ def document(spec):
     if not isinstance(sections,list) or not 1 <= len(sections) <= 40:
         raise ValueError("Invalid document sections")
     for section in sections:
-        if not isinstance(section,dict) or set(section)-{"heading","paragraphs","level"}:
+        if not isinstance(section,dict) or set(section)-{"heading","paragraphs","level","list_items","list_style","page_break_before"}:
             raise ValueError("Invalid document section")
         level=section.get("level",1)
         if type(level) is not int or level not in (1,2,3):
             raise ValueError("Invalid heading level")
         heading=_text(section.get("heading"),180)
         if "\n" in heading:raise ValueError("Heading must occupy one paragraph")
+        if type(section.get("page_break_before",False)) is not bool:
+            raise ValueError("Invalid page break setting")
+        if section.get("page_break_before"):
+            page_breaks.add(len(rows))
         rows.append(("HEADING_"+str(level),heading))
-        paragraphs=section.get("paragraphs")
-        if not isinstance(paragraphs,list) or not 1 <= len(paragraphs) <= 30:
+        paragraphs=section.get("paragraphs",[])
+        items=section.get("list_items",[])
+        if not isinstance(paragraphs,list) or len(paragraphs)>30:
             raise ValueError("Invalid document paragraphs")
+        if not isinstance(items,list) or len(items)>30 or not (paragraphs or items):
+            raise ValueError("Invalid document list or empty section")
         for paragraph in paragraphs:
             rows.append(("NORMAL_TEXT",_text(paragraph,4000)))
+        if "list_style" in section and not items:
+            raise ValueError("List style requires list items")
+        if items:
+            preset={"bullet":"BULLET_DISC_CIRCLE_SQUARE","numbered":"NUMBERED_DECIMAL_ALPHA_ROMAN"}.get(section.get("list_style","bullet")) if isinstance(section.get("list_style","bullet"),str) else None
+            if preset is None:
+                raise ValueError("Invalid list style")
+            start=len(rows)
+            for item in items:
+                item=_text(item,600)
+                # Leading tabs are removed by createParagraphBullets, shifting
+                # indices. Flat lists deliberately forbid tabs and newlines.
+                if "\n" in item or "\t" in item:
+                    raise ValueError("List items must be single flat paragraphs")
+                rows.append(("NORMAL_TEXT",item))
+            list_groups.append((start,len(rows)-1,preset))
     # Insert individual blocks so a long document can be partitioned safely.
     from .document_templates import profile,rgb
     design=profile("docs",spec.get("template_id"))
@@ -97,7 +120,8 @@ def document(spec):
         margin={"magnitude":72*design["margin"],"unit":"PT"}
         requests.append({"updateDocumentStyle":{"documentStyle":{"marginTop":margin,"marginBottom":margin,
             "marginLeft":margin,"marginRight":margin},"fields":"marginTop,marginBottom,marginLeft,marginRight"}})
-    for style, text in rows:
+    ranges=[]
+    for row_number,(style,text) in enumerate(rows):
         value=text+"\n"
         end=index+_utf16(value)
         requests.extend([
@@ -115,7 +139,16 @@ def document(spec):
                 requests.append({"updateParagraphStyle":{"range":{"startIndex":index,"endIndex":end},
                     "paragraphStyle":{"lineSpacing":116,"spaceAbove":{"magnitude":0,"unit":"PT"},"spaceBelow":{"magnitude":8,"unit":"PT"}},
                     "fields":"lineSpacing,spaceAbove,spaceBelow"}})
+        ranges.append((index,end))
+        if row_number in page_breaks:
+            requests.append({"updateParagraphStyle":{"range":{"startIndex":index,"endIndex":end},
+                "paragraphStyle":{"pageBreakBefore":True},"fields":"pageBreakBefore"}})
         index=end
+    # Apply lists after writing every paragraph so following text cannot
+    # inherit the previous bullet and all planned UTF-16 ranges stay stable.
+    for start,stop,preset in list_groups:
+        requests.append({"createParagraphBullets":{"range":{"startIndex":ranges[start][0],
+            "endIndex":ranges[stop][1]},"bulletPreset":preset}})
     return {"requests":requests}
 
 
@@ -158,7 +191,7 @@ def presentation(spec):
                      "foregroundColor":{"opaqueColor":{"rgbColor":color}},"bold":bold},
                      "fields":"fontFamily,fontSize,foregroundColor,bold"}}])
     for i,slide in enumerate(slides):
-        if not isinstance(slide,dict) or set(slide)-{"title","subtitle","cards","layout"}:
+        if not isinstance(slide,dict) or set(slide)-{"title","subtitle","cards","layout","elements"}:
             raise ValueError("Invalid slide")
         page=f"dz_slide_{i:03d}"
         title=_text(slide.get("title"),70)
@@ -172,10 +205,33 @@ def presentation(spec):
         if slide.get("subtitle"):
             box(page,page+"_sub",_text(slide["subtitle"],130),35,108,650,58,16,teal)
         n=len(cards)
-        layout=slide.get("layout","cards")
-        if layout not in ("cards","comparison","stack","title"):
+        elements=slide.get("elements",[])
+        if not isinstance(elements,list) or len(elements)>8 or (n and elements):
+            raise ValueError("Invalid freeform slide elements")
+        layout=slide.get("layout","freeform" if elements else "cards")
+        if layout not in ("cards","comparison","stack","title","freeform"):
             raise ValueError("Invalid slide layout")
-        if layout=="title" and n:raise ValueError("Title layout cannot contain cards")
+        if layout=="title" and (n or elements):raise ValueError("Title layout cannot contain body objects")
+        if (layout=="freeform") != bool(elements):raise ValueError("Freeform layout requires elements")
+        occupied=[]
+        for j,element in enumerate(elements):
+            if not isinstance(element,dict) or set(element)-{"text","x","y","width","height","font_size","bold","kind"}:
+                raise ValueError("Invalid freeform element")
+            x,y,w,h=(element.get(k) for k in ("x","y","width","height"))
+            size=element.get("font_size",18)
+            if any(type(v) not in (int,float) or not math.isfinite(v) for v in (x,y,w,h,size)):
+                raise ValueError("Invalid freeform geometry")
+            top=177 if slide.get("subtitle") else 108
+            if x<20 or y<top or w<40 or h<30 or x+w>700 or y+h>385 or not 12<=size<=36:
+                raise ValueError("Freeform element exceeds safe slide area")
+            if any(x<ox+ow and ox<x+w and y<oy+oh and oy<y+h for ox,oy,ow,oh in occupied):
+                raise ValueError("Overlapping freeform elements")
+            occupied.append((x,y,w,h))
+            kind=element.get("kind","text")
+            bold=element.get("bold",False)
+            if kind not in ("text","card") or type(bold) is not bool:
+                raise ValueError("Invalid freeform element style")
+            box(page,page+f"_element_{j}",_text(element.get("text"),350),x,y,w,h,size,ink,bold,kind=="card")
         if layout=="comparison" and n!=2:raise ValueError("Comparison requires two cards")
         for j,card in enumerate(cards):
             if not isinstance(card,dict) or set(card)!={"heading","body"}:
@@ -191,7 +247,7 @@ def presentation(spec):
                 w=(650-14*(columns-1))/columns
                 h=(178-10*(lines-1))/lines
                 box(page,page+f"_card_{j}",text,35+(j%columns)*(w+14),177+(j//columns)*(h+10),w,h,15,ink,filled=True)
-        if not n and not slide.get("subtitle"):
+        if not n and not elements and not slide.get("subtitle"):
             raise ValueError("Slide requires supporting content")
     return {"requests":req}
 
@@ -208,7 +264,7 @@ def spreadsheet(spec):
     header_color=rgb(design["ink"]) if design else _rgb(.05,.16,.27)
     setup,req,names=[],[],set()
     for i,sheet in enumerate(sheets):
-        if not isinstance(sheet,dict) or set(sheet)-{"name","rows","formats","charts","inputs","conditional_formats"}:
+        if not isinstance(sheet,dict) or set(sheet)-{"name","rows","formats","charts","inputs","conditional_formats","column_widths","freeze_columns","filter"}:
             raise ValueError("Invalid sheet specification")
         name=_text(sheet.get("name"),80)
         if name.casefold() in names: raise ValueError("Duplicate sheet name")
@@ -222,8 +278,15 @@ def spreadsheet(spec):
         sid=0 if i==0 else 1000+i
         charts=sheet.get("charts",[])
         if not isinstance(charts,list) or len(charts)>4: raise ValueError("Invalid charts")
+        frozen=sheet.get("freeze_columns",0)
+        filtered=sheet.get("filter",False)
+        widths=sheet.get("column_widths",{})
+        if type(frozen) is not int or not 0<=frozen<=cols or type(filtered) is not bool:
+            raise ValueError("Invalid sheet navigation options")
+        if not isinstance(widths,dict) or any(not isinstance(k,str) or not k.isascii() or not k.isdigit() or not 0<=int(k)<cols or type(v) is not int or not 50<=v<=600 for k,v in widths.items()):
+            raise ValueError("Invalid column widths")
         props={"sheetId":sid,"title":name,"gridProperties":{"rowCount":max(len(rows)+5+len(charts)*18,20),
-              "columnCount":max(cols,5),"frozenRowCount":1}}
+              "columnCount":max(cols,5),"frozenRowCount":1,"frozenColumnCount":frozen}}
         if i==0:
             setup.append({"updateSheetProperties":{"properties":props,"fields":"title,gridProperties"}})
         else:
@@ -263,6 +326,13 @@ def spreadsheet(spec):
                         "rows":[{"values":values}],"fields":"userEnteredValue,userEnteredFormat"}})
         req.append({"updateDimensionProperties":{"range":{"sheetId":sid,"dimension":"COLUMNS","startIndex":0,"endIndex":cols},
                     "properties":{"pixelSize":145},"fields":"pixelSize"}})
+        for col,width in sorted(widths.items(),key=lambda pair:int(pair[0])):
+            col=int(col)
+            req.append({"updateDimensionProperties":{"range":{"sheetId":sid,"dimension":"COLUMNS","startIndex":col,"endIndex":col+1},
+                        "properties":{"pixelSize":width},"fields":"pixelSize"}})
+        if filtered:
+            req.append({"setBasicFilter":{"filter":{"range":{"sheetId":sid,"startRowIndex":0,"endRowIndex":len(rows),
+                        "startColumnIndex":0,"endColumnIndex":cols}}}})
         conditional=sheet.get("conditional_formats",[])
         if not isinstance(conditional,list) or len(conditional)>12:raise ValueError("Invalid conditional formats")
         for j,rule in enumerate(conditional):
