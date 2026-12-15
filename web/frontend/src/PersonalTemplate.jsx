@@ -185,7 +185,7 @@ export function PersonalTemplate() {
   const showChat=()=>{setSurface("chat");setContextOpen(false);patchWorkspace({sidebarOpen:false});requestAnimationFrame(()=>document.getElementById("message-input")?.focus());};
   React.useEffect(()=>{setSurface("chat");setContextOpen(false);},[state.profile?.id,state.firstParty,state.session]);
   const appearance=useProductAppearance(v4&&state.firstParty?state.session:null);
-  const profileAccount={receipt:appearance.receipt,pending:appearance.pending,error:appearance.error,loading:!!state.session&&!appearance.receipt&&!appearance.error,setTaskProfile:appearance.setTaskProfile};
+  const profileAccount={receipt:appearance.receipt,pending:appearance.pending,error:appearance.error,loading:!!state.session&&!appearance.receipt&&!appearance.error,discovery:appearance.receipt?.preferences?.adaptiveTaskDiscovery===true,setTaskProfile:appearance.setTaskProfile};
   const desk=useWorkspaceDesk(state,v4,appearance.receipt?.preferences?.workspacePreset||"auto",appearance.receipt?.preferences?.adaptiveSuggestions??true,appearance.receipt?.feedback||{},appearance.feedback,appearance.receipt?.preferences?.taskWorkspaceProfiles||{},profileAccount);
   const previewDesk=value=>{if(surface==="chat"&&desk.propose(value))setContextOpen(false);};
   React.useEffect(()=>{if(v4&&state.firstParty&&state.session){const panel=new URLSearchParams(location.search).get("panel");if(panel==="memory"||panel==="connections")setSurface(panel);}},[v4,state.firstParty,Boolean(state.session)]);
