@@ -201,12 +201,19 @@ with fitz.open(path) as doc:
     if pix.width*pix.height>5_000_000:
         raise ValueError("Rendered page exceeds pixel bound")
     output="preview-"+digest[:24]+"-"+str(page)+".jpg"
+    from collections import Counter
+    samples=pix.samples
+    stride=max(1,(pix.width*pix.height)//50000)
+    colors=Counter((samples[i]>>4,samples[i+1]>>4,samples[i+2]>>4) for i in range(0,len(samples),3*stride))
+    dominant=max(colors.values())/sum(colors.values())
     raw=pix.tobytes("jpeg",jpg_quality=85)
     if not 16<=len(raw)<=3*1024*1024:
         raise ValueError("Rendered page exceeds image bound")
     with open(output,"wb") as f:f.write(raw)
     out={"page":page,"total_pages":len(doc),"source_sha256":digest,"path":output,
          "image_sha256":hashlib.sha256(raw).hexdigest(),"width":pix.width,"height":pix.height,
+         "renderer_profile":hashlib.sha256(("pdf-page-v2:"+fitz.VersionBind).encode()).hexdigest(),
+         "raster_diagnostics":{"dominant_color_fraction":round(dominant,6),"findings":["near_uniform_page"] if dominant>=.999 else []},
          "ocr_status":"not_requested","limitations":["Raster rendering does not by itself verify text, equations or table values."]}
 if ocr:
     executable=shutil.which("tesseract")
