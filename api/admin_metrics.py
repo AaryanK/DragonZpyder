@@ -111,3 +111,66 @@ async def mcp_accounts(request):
         return _safe(rows,500)
     except Exception:
         return {"state":"unavailable","rows":[],"truncated":False}
+
+
+# Correlate existing runtime boundary observations to the configured provider
+# inventory without performing provider discovery or borrowing user authority.
+# Full pseudonymous keys and owner/account identifiers stay inside this function.
+MCP_PROVIDER_KEYS = """
+SELECT owner_id,public_alias,provider_id FROM dz_mcp_connections
+ORDER BY updated_at DESC,owner_id,public_alias LIMIT 10001
+"""
+
+async def mcp_observed_providers(request, history, registry):
+    import hashlib
+    import re
+    from admin_evidence import _safe
+    unavailable={"state":"unavailable","rows":[],"truncated":False}
+    manager=getattr(getattr(getattr(request,"app",None),"state",None),"mcp_connections",None)
+    if manager is None or history.get("state")!="available" or registry.get("state")!="available":
+        return unavailable
+    try:
+        async with asyncio.timeout(5):
+            async with manager.pool.acquire() as db:
+                async with db.transaction(readonly=True):
+                    keys=await db.fetch(MCP_PROVIDER_KEYS)
+        providers={r["provider"] for r in registry["rows"]}
+        mapping={}
+        ambiguous=set()
+        for row in keys[:10000]:
+            owner,alias,provider=row["owner_id"],row["public_alias"],row["provider_id"]
+            if not isinstance(owner,str) or not isinstance(alias,str) or not re.fullmatch(r"c[a-f0-9]{30}",alias):
+                continue
+            if provider not in providers:
+                continue
+            key=hashlib.sha256(("dz-mcp-ops-v1\0"+owner+"\0"+alias).encode()).hexdigest()
+            if key in mapping:
+                ambiguous.add(key)
+            mapping[key]=provider
+        aggregated={}
+        unmatched=0
+        for row in history.get("rows",[]):
+            key=row.get("connection_reference")
+            provider=mapping.get(key) if key not in ambiguous else None
+            stage=row.get("stage")
+            if provider is None or stage not in ("mcp_describe","mcp_invoke"):
+                unmatched+=1
+                continue
+            group=aggregated.setdefault((provider,stage),{"provider":provider,"stage":stage,
+                "observed_operations":0,"returned":0,"failed":0,"denied":0,"other_outcomes":0,"matched_connection_groups":0})
+            for field in ("observed_operations","returned","failed","denied","other_outcomes"):
+                n=row.get(field)
+                if type(n) is not int or n<0:
+                    raise ValueError("Invalid operation counter")
+                group[field]+=n
+            group["matched_connection_groups"]+=1
+        result=_safe(sorted(aggregated.values(),key=lambda r:(r["provider"],r["stage"])),100)
+        result.update({"sampled_connection_rows":min(len(keys),10000),
+                       "connection_sample_capped":len(keys)>10000,
+                       "unmatched_history_groups":unmatched,
+                       "history_truncated":bool(history.get("truncated")),
+                       "scope":"Matched observed describe/invoke boundaries; describe may use cache. Not a live list of tools or a census."})
+        result["truncated"]=bool(result["truncated"] or history.get("truncated") or len(keys)>10000 or unmatched)
+        return result
+    except Exception:
+        return unavailable
