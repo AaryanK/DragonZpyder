@@ -68,7 +68,7 @@ function NativeToolForm({description,session,scope,onClose}){
    </fieldset>
    <details><summary>Inspect live input schema</summary><pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",maxHeight:280,overflow:"auto"}}>{JSON.stringify(description.input_schema,null,2)}</pre></details>
    {args&&<details><summary>Inspect exact proposed arguments</summary><pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{JSON.stringify(args,null,2)}</pre></details>}
-   <button type="submit" disabled={!args||busy||blocked||!!approval||!current()}>{busy?"Submitting…":description.permission==="read"?"Run reviewed read":"Prepare action for approval"}</button>
+   <button type="submit" disabled={!args||busy||blocked||!!approval||state.session!==session||state.conversationId!==scope||state.archiveSelected}>{busy?"Submitting…":description.permission==="read"?"Run reviewed read":"Prepare action for approval"}</button>
   </form>
   {status&&<p role="status">{status}</p>}
   {approval&&<McpActionReview key={approval} targetActionId={approval} embeddedApp onDecision={()=>setStatus("Review recorded. Inspect the approval receipt and provider state; no automatic repeat.")}/>}
@@ -77,6 +77,11 @@ function NativeToolForm({description,session,scope,onClose}){
 }
 export function NativeMcpWorkspace({accounts,session,scope}){
  const state=useWorkspaceState(),selectionVersion=state.selectionVersion;
+ if(state.session!==session||state.conversationId!==scope||state.archiveSelected)return null;
+ return <NativeMcpWorkspaceScope key={selectionVersion+":"+scope} accounts={accounts} session={session} scope={scope} selectionVersion={selectionVersion}/>;
+}
+function NativeMcpWorkspaceScope({accounts,session,scope,selectionVersion}){
+ const state=useWorkspaceState();
  const [alias,setAlias]=React.useState(accounts.length===1?accounts[0].connection_id:""),[inventory,setInventory]=React.useState(null),[choice,setChoice]=React.useState(""),[query,setQuery]=React.useState(""),[opened,setOpened]=React.useState([]),[status,setStatus]=React.useState(""),[busy,setBusy]=React.useState(false);
  const controller=React.useRef(null);
  React.useEffect(()=>{const c=new AbortController();controller.current=c;setOpened([]);setAlias(accounts.length===1?accounts[0].connection_id:"");setInventory(null);setChoice("");setQuery("");setStatus("");setBusy(false);return()=>{c.abort();if(controller.current===c)controller.current=null;};},[session,scope,selectionVersion]);
