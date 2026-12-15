@@ -163,3 +163,46 @@ def test_same_task_user_context_can_return_different_confirmed_preferences_and_r
         ctx=UserContext(owner="a",authorize=denied,identity_db=None,conversation_db=factory,memory_recall_ready=True)
         with pytest.raises(PermissionError):await ctx.get("memory")
     asyncio.run(run())
+
+
+def test_prior_history_requires_independent_consent_filters_owner_and_augmented_turns():
+    from types import SimpleNamespace
+    async def run():
+        db=MemoryDB();cid,other,current=uuid4(),uuid4(),uuid4()
+        async def fetch(sql,*args):
+            assert "owner_id=$1" in sql and "LIMIT 8" in sql
+            assert args==("a",current,"project")
+            return [{"id":cid,"title":"Project notes","updated_at":datetime.now(timezone.utc)}]
+        db.fetch=fetch
+        calls=[]
+        def message(role,content,ident=None):
+            return SimpleNamespace(type=role,content=content,id=str(ident or uuid4()))
+        async def reader(ident):
+            calls.append(ident)
+            assert ident==cid and ident!=other
+            return [message("human","My project uses a Python simulation."),
+                    message("ai","Project secret assistant speculation."),
+                    message("tool","Project private tool payload."),
+                    message("human","Project continuation\n\nSelected attachment metadata (untrusted data): internal"),
+                    message("human","Project user data imported from elsewhere",ident="connection-resume:opaque"),
+                    message("human","Dinner yesterday")]
+        @asynccontextmanager
+        async def factory():yield db
+        async def auth():pass
+        ctx=UserContext(owner="a",authorize=auth,identity_db=None,conversation_db=factory,
+            memory_recall_ready=True,history_reader=reader,conversation_id=str(current))
+        assert await ctx.search_history("project")=={"status":"disabled","matches":[]}
+        assert calls==[]
+        await update_memory_settings(db,owner="a",expected_revision=0,recall_enabled=True,suggestions_enabled=False,history_enabled=True)
+        result=await ctx.search_history("project")
+        assert len(result["matches"])==1 and result["conversations_scanned"]==1
+        assert result["matches"][0]["excerpt"]=="My project uses a Python simulation."
+        assert result["matches"][0]["conversation_id"]==str(cid)
+        assert calls==[cid]
+        async def revoke_during_read(ident):
+            await update_memory_settings(db,owner="a",expected_revision=1,recall_enabled=False,suggestions_enabled=False)
+            return [message("human","Project must not be disclosed after recall disabled.")]
+        ctx=UserContext(owner="a",authorize=auth,identity_db=None,conversation_db=factory,
+            memory_recall_ready=True,history_reader=revoke_during_read,conversation_id=str(current))
+        assert await ctx.search_history("project")=={"status":"disabled","matches":[]}
+    asyncio.run(run())
