@@ -136,7 +136,66 @@ async def workspace_public():
         server.server_close()
 
 
+async def specialist_public():
+    """Execute one real anonymous scholarly read through the existing broker.
+
+    Disposable CI namespace, exact reviewed host/tool, no credentials, no
+    personal query or account actions. Validate returned paper metadata
+    independently of the tool completion receipt.
+    """
+    from agent_platform.mcp_adapter import reviewed_public_catalog_entries
+    os.environ.update(
+        DRAGONZPYDER_MCP_EXPERIMENTAL_ENABLED="1",
+        DRAGONZPYDER_MCP_EGRESS_FIREWALL_ENFORCED="1",
+        DRAGONZPYDER_MCP_PERSONAL_PUBLIC_CATALOG_ENABLED="1",
+        DRAGONZPYDER_MCP_CONSENSUS_PUBLIC_SEARCH_ENABLED="1",
+        DRAGONZPYDER_MCP_TRUSTED_HOSTS="mcp.consensus.app",
+        DRAGONZPYDER_MCP_PUBLIC_CATALOG_JSON="[]",
+        HTTPS_PROXY=PROXY,HTTP_PROXY=PROXY,NO_PROXY="")
+    catalog=McpRunCatalog(reviewed_public_catalog_entries())
+    schema=await catalog.describe("consensus","search")
+    assert "query" in schema["input_schema"].get("properties",{})
+    try:
+        await catalog.describe("consensus","create_thread")
+        raise AssertionError("Research mutation was admitted")
+    except PermissionError:
+        pass
+    result=await catalog.invoke("consensus","search",{"query":"Effect of temperature on lithium ion battery capacity"},schema["schema_sha256"])
+    assert result["receipt"]["status"]=="completed" and not result["result_truncated"]
+    # The official SDK may return structured content or JSON text blocks.
+    def find_papers(value,depth=0):
+        if depth>5:return []
+        if isinstance(value,dict):
+            papers=value.get("papers")
+            if isinstance(papers,list):return papers
+            for key in ("structuredContent","content","text","data","result"):
+                if key in value:
+                    found=find_papers(value[key],depth+1)
+                    if found:return found
+        elif isinstance(value,list):
+            for entry in value[:20]:
+                found=find_papers(entry,depth+1)
+                if found:return found
+        elif isinstance(value,str) and len(value)<=32000:
+            try:return find_papers(json.loads(value),depth+1)
+            except (ValueError,TypeError):pass
+        return []
+    papers=find_papers(result["result"])
+    assert papers and all(isinstance(p,dict) for p in papers)
+    assert any(isinstance(p.get("title"),str) and p["title"].strip()
+               and isinstance(p.get("url"),str) and p["url"].startswith("https://")
+               for p in papers)
+    print("PASS official Consensus specialist search, exact schema/receipt and independent paper metadata check",flush=True)
+
+
 if __name__ == "__main__":
+    if len(sys.argv)>1 and sys.argv[1]=="specialist-public":
+        try:
+            asyncio.run(asyncio.wait_for(specialist_public(),timeout=75))
+        except Exception as exc:
+            print("BLOCKED specialist public search:",type(exc).__name__,flush=True)
+            raise SystemExit(1) from None
+        raise SystemExit(0)
     if len(sys.argv)>1 and sys.argv[1]=="workspace-public":
         asyncio.run(asyncio.wait_for(workspace_public(), timeout=150))
         raise SystemExit(0)

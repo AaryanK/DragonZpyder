@@ -1,6 +1,14 @@
 name: MCP connection security
 
 on:
+  push:
+    branches: [feat/aui00-reconciliation-focus-contracts]
+    paths:
+      - "api/agent_platform/mcp_adapter.py"
+      - "api/tests/mcp_egress_ci_fixture.py"
+      - "api/tests/mcp_egress_authenticated_ci.py"
+      - "api/tests/mcp_egress_linux_canary.sh"
+      - ".github/workflows/mcp-connections.yml"
   pull_request:
     paths:
       - "api/agent_platform/mcp_*"

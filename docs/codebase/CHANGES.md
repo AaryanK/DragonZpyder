@@ -1,5 +1,9 @@
 # Codebase change records
 
+## 2026-12-15 — PI04 real specialist provider read qualification
+
+- `mcp_egress_ci_fixture.py`, `mcp_egress_authenticated_ci.py`, `mcp_egress_linux_canary.sh`, `.github/workflows/mcp-connections.yml`: add exact official `mcp.consensus.app` to the disposable CI relay only and invoke one free anonymous scholarly search via the actual reviewed broker preset, through the existing kernel namespace firewall. Verify exact live schema, deny `create_thread`, check completed receipt and independently parse returned paper titles/links. No credentials, user data, paid inference or production policy changes. Trigger existing MCP security CI on the parent branch for these changes. Provider protocol and result qualification pending; no authenticated private account or CAD engine test implied.
+
 ## 2026-12-15 — PI01/PI08 retrieval-trained model correction
 
 - Actual CI run 49479559132: all five existing API jobs passed; local MiniLM recall retrieved 4/8 targets versus lexical 4/8 and failed its quality gate. Preserve the original gate, add unrelated-query negatives and per-case similarities.
