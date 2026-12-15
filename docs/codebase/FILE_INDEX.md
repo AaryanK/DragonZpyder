@@ -2,6 +2,9 @@
 
 | Added path | Responsibility | Evidence |
 | --- | --- | --- |
+| [`PersonalMemoryContractTest.java`](../../android/app/src/androidTest/java/xyz/dragonzpyder/android/PersonalMemoryContractTest.java) | Verify native memory consent and exact review and readback contracts. | Android instrumentation qualification pending |
+| [`TaskWorkspaceProfilesTest.java`](../../android/app/src/androidTest/java/xyz/dragonzpyder/android/TaskWorkspaceProfilesTest.java) | Verify native adaptive workspace profile selection. | Android instrumentation qualification pending |
+| [`TaskWorkspaceProfiles.java`](../../android/app/src/main/java/xyz/dragonzpyder/android/TaskWorkspaceProfiles.java) | Validated native task-workspace profiles and preferences. | Android qualification pending |
 | [`workspace_pdf_preview.py`](../../api/agent_platform/workspace_pdf_preview.py) | Bound and store a provider-native PDF export as an internal same-run review artifact. | CI/live qualification pending |
 | [`document_templates.py`](../../api/agent_platform/document_templates.py) | Define versioned server-owned professional template profiles and authoring skill discovery without accepting executable template paths. | CI/live qualification pending |
 | [`office_visual_render.py`](../../api/agent_platform/office_visual_render.py) | Preflight Office packages in the isolated task environment and render bounded actual pages with a fresh LibreOffice profile. | CI/live qualification pending |

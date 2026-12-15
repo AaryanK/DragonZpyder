@@ -1,5 +1,10 @@
 # Codebase change records
 
+## 2026-12-15 — Integrated adaptive guidance and inventory correction
+
+- `api/agent_platform/surfaces/web.py`: retain task-adaptive composition guidance at the initial bound Web surface, not only in the richer schema-discovery tool. Preserve explicit choices and the memory, source and authority boundaries.
+- `docs/codebase/FILE_INDEX.md`: restore three missing Android source/test inventory links identified by integrated documentation CI. Verification pending.
+
 ## 2026-12-15 — Reconcile stacked workspace continuity
 
 - `.github/workflows/web.yml`, `web/frontend/scripts/live-acceptance.mjs`, `web/frontend/scripts/test-workspace-runtime.mjs`, `web/frontend/src/GenerativeUI.jsx`, `web/frontend/src/workspace-layout.js`, `web/frontend/tests/native-routing.spec.js`: preserve the combined parent and stacked changes, including actual SDK packed fixture read control and explicit load failure diagnostics, exact write confirmation and both regression suites. Integrated testing remains required.
