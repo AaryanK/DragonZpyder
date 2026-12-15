@@ -373,3 +373,102 @@ def test_checkpoint_receipt_lookup_never_crosses_turn_or_accepts_preview():
         assert checkpoint_receipt_content(state, invalid) is None
     state["messages"].append(active)
     assert checkpoint_receipt_content(state, "new") is None
+
+
+def test_integrated_long_objective_sdk_graph_compacts_and_delivers_three_readback_drafts(monkeypatch, caplog):
+    """Real Deep Agents + SDK transport + canonical state; synthetic inference only."""
+    import logging
+    from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+    from langgraph.checkpoint.memory import MemorySaver
+    from agent_platform.gateway_protocol import validate_agent_body
+    from agent_platform.harness import build_frontier_agent
+    from agent_platform.runtime import summarize_agent_result
+
+    for name in ("DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED", "DRAGONZPYDER_AGENT_WEB_FETCH_ENABLED",
+                 "DRAGONZPYDER_AGENT_QUICKJS_ENABLED", "DRAGONZPYDER_AGENT_EVAL_ALLOW_PAID"):
+        monkeypatch.setenv(name, "0")
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_USE_GATEWAY", "1")
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME", "production")
+
+    marker = "DZ-OBJECTIVE-THREE-DRAFTS"
+    objective = marker + ": Create and read back research, finance and brief virtual drafts."
+    raw = "SOURCE-EVIDENCE-EXACT " * 1800
+    history = [HumanMessage(content=objective)]
+    for i in range(16):
+        call_id = f"source-{i}"
+        history.extend([
+            AIMessage(content="", tool_calls=[{
+                "id": call_id, "name": "computer_read_file", "args": {"index": i}
+            }]),
+            ToolMessage(content=raw + str(i), tool_call_id=call_id,
+                        name="computer_read_file", status="success"),
+        ])
+    assert sum(len(m.content) for m in history if isinstance(m.content, str)) > 556615
+
+    drafts = {
+        "/workspace/research.md": "Research findings: synthetic evidence only.",
+        "/workspace/finance.csv": "month,revenue\n1,42\n2,84\n",
+        "/workspace/brief.md": "Brief: revenue assumptions are illustrative.",
+    }
+    actions = [("read_execution_receipt", {"tool_call_id": "source-0", "offset": 0, "limit": 21})]
+    actions += [("write_file", {"file_path": path, "content": data}) for path, data in drafts.items()]
+    actions += [("read_file", {"file_path": path}) for path in drafts]
+    seen, summaries, requests = [], [], []
+
+    def respond(req):
+        body = json.loads(req.content)
+        normalized = validate_agent_body(body, [MODEL])
+        requests.append(normalized)
+        messages = normalized["messages"]
+        if not normalized.get("tools") and len(messages) == 1 and messages[0]["role"] == "user":
+            summaries.append(messages[0]["content"])
+            message = {"role": "assistant", "content": objective + "\nExact source receipt: source-0."}
+            finish = "stop"
+        elif len(seen) < len(actions):
+            assert marker in json.dumps(messages)
+            if seen and seen[-1] == "read_execution_receipt":
+                page = json.loads(messages[-1]["content"])
+                assert page["content"] == raw[:21]
+            name, args = actions[len(seen)]
+            assert name in {t["function"]["name"] for t in normalized["tools"]}
+            seen.append(name)
+            message = {"role": "assistant", "content": None, "tool_calls": [{
+                "id": f"draft-action-{len(seen)}", "type": "function",
+                "function": {"name": name, "arguments": json.dumps(args)},
+            }]}
+            finish = "tool_calls"
+        else:
+            message = {"role": "assistant", "content": "Three virtual drafts created and read back."}
+            finish = "stop"
+        input_tokens = max(1, len(req.content) // 4)
+        return httpx.Response(200, json={
+            "id": f"long-fixture-{len(requests)}", "object": "chat.completion",
+            "created": 1, "model": MODEL,
+            "choices": [{"index": 0, "message": message, "finish_reason": finish}],
+            "usage": {"prompt_tokens": input_tokens, "completion_tokens": 10,
+                      "total_tokens": input_tokens + 10},
+        })
+
+    model, sync, async_client = _model(respond)
+    async def scenario():
+        from uuid import uuid4
+        graph = build_frontier_agent(model, MemorySaver())
+        config = {"configurable": {"thread_id": uuid4().hex}, "recursion_limit": 180}
+        state = await graph.ainvoke({"messages": history}, config=config)
+        report = summarize_agent_result(state)
+        assert set(report["artifact_readback_paths"]) == set(drafts)
+        assert set(drafts) <= set(state["files"])
+        assert any(getattr(m, "content", None) == raw + "0" for m in state["messages"])
+        assert report["objective_verified"] is False  # virtual readback is not external delivery
+        return state
+
+    try:
+        with caplog.at_level(logging.INFO, logger="agent_platform.gateway_client"):
+            asyncio.run(scenario())
+        assert seen == [name for name, _ in actions]
+        assert summaries, "The actual upstream compaction path was never exercised"
+        assert "source=summarization" in caplog.text
+        assert all(len(req["messages"]) <= 2048 for req in requests)
+    finally:
+        sync.close()
+        asyncio.run(async_client.aclose())
