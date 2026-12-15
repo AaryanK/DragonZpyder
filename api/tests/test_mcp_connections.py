@@ -1205,6 +1205,9 @@ def test_native_workspace_tools_use_live_schema_exact_owner_and_approval_boundar
     monkeypatch.setattr(routes,"app_views_enabled",lambda:True)
     monkeypatch.setattr(routes,"reviewed_providers",lambda:{"archive":provider})
     monkeypatch.setattr(mcp_actions,"action_enabled",lambda:True)
+    from agent_platform import mcp_managed_catalog
+    metadata=AsyncMock(return_value=[{"name":"lookup"},{"name":"update"},{"name":"live_change"}])
+    monkeypatch.setattr(mcp_managed_catalog,"_advertised_metadata",metadata)
     monkeypatch.setattr(mcp_broker,"discover_granted_mcp_tools",discover)
     async def session(request,*,changing):
         if request.headers.get("x-fixture-owner")=="anonymous":
@@ -1215,7 +1218,7 @@ def test_native_workspace_tools_use_live_schema_exact_owner_and_approval_boundar
     monkeypatch.setattr(routes,"_session",session)
     app=FastAPI();app.state.mcp_connections=manager;app.include_router(routes.router)
     client=TestClient(app);base="/internal/mcp/connections/"+alias+"/native-tools";headers={"x-fixture-csrf":"yes"}
-    assert client.get(base).json()=={"tools":[{"tool_name":"lookup","permission":"read"},{"tool_name":"update","permission":"review"}]}
+    assert client.get(base).json()=={"tools":[{"tool_name":"live_change","permission":"dynamic_review"},{"tool_name":"lookup","permission":"read"},{"tool_name":"update","permission":"review"}]}
     assert client.get(base,headers={"x-fixture-owner":"anonymous"}).status_code==401
     assert client.get(base,headers={"x-fixture-owner":"other"}).status_code==403
     assert client.post(base+"/describe",json={"tool_name":"lookup"}).status_code==403
@@ -1242,7 +1245,14 @@ def test_native_workspace_tools_use_live_schema_exact_owner_and_approval_boundar
     assert client.post(base+"/submit",headers=headers,json=action).json()=={"kind":"review","approval":{"state":"pending"}}
     assert prepare.await_count==1 and prepare.await_args.kwargs["expected_schema_sha256"]==desc["schema_sha256"]
     assert "routine_request" not in prepare.await_args.kwargs
+    dynamic={**payload,"tool_name":"live_change","permission":"dynamic_review"}
+    assert client.post(base+"/submit",headers=headers,json=dynamic).json()=={"kind":"review","approval":{"state":"pending"}}
+    assert prepare.await_count==2 and prepare.await_args.kwargs["dynamic"] is True
+    assert "routine_request" not in prepare.await_args.kwargs
+    metadata.return_value=[{"name":"lookup"},{"name":"update"}]
+    assert client.post(base+"/submit",headers=headers,json=dynamic).status_code==403
+    assert prepare.await_count==2
     account["status"]="revoked"
     assert client.post(base+"/submit",headers=headers,json=action).status_code==403
     assert client.post(base+"/submit",headers=headers,json=payload).status_code==403
-    assert prepare.await_count==1 and lookup.ainvoke.await_count==1
+    assert prepare.await_count==2 and lookup.ainvoke.await_count==1
