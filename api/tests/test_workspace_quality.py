@@ -379,9 +379,10 @@ def test_document_visual_repair_cycle_and_identity():
                     "raster_diagnostics":{"findings":["near_uniform_page"] if uniform else []}}
         return call
     async def review(preview):
+        receipt={"gateway_request_id":"request","trace_id":"trace","model":"vision"}
         if preview["source_sha256"]==original:
-            return json.dumps({"status":"needs_repair","issues":["overlap"]})
-        return json.dumps({"status":"pass","issues":[]})
+            return json.dumps({"status":"needs_repair","issues":["overlap"]}),receipt
+        return json.dumps({"status":"pass","issues":[]}),receipt
     async def publish():
         published.append(True)
         return {"id":"new","sha256":candidate}
@@ -417,7 +418,7 @@ def test_document_visual_unknown_publication_does_not_retry():
         return render
     async def review(preview):
         return ('{"status":"needs_repair","issues":["clipped_text"]}' if preview["source_sha256"]==original
-                else '{"status":"pass","issues":[]}')
+                else '{"status":"pass","issues":[]}'),{"gateway_request_id":"request","trace_id":"trace","model":"vision"}
     async def publish():
         calls.append("publish")
         raise RuntimeError("unconfirmed")
