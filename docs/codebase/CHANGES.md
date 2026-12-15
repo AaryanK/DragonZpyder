@@ -1,5 +1,9 @@
 # Codebase change records
 
+## 2026-12-15 — PI06 reviewed visual reference
+
+- `.github/workflows/web.yml`: update the fallback visual reference to Web run 49481435232 at 615b98b. Reviewed the prior and candidate desktop/mobile Settings screenshots and desktop Files screenshot: the new language selector, explicit layout-learning controls and collapsed CAD authoring section account for the intended changes. The remaining 13 comparisons were pixel-identical. All existing comparison thresholds, screenshot coverage, and operator override remain unchanged. Fresh comparison required; this does not establish complete Android/Web parity or production readiness.
+
 ## 2026-12-15 — PI01 episodic semantic recall and PI03/PI08 comparison evidence integrity
 
 - `api/agent_platform/user_context.py`, `api/agent_platform/personal_knowledge.py`, `api/tests/test_personal_knowledge.py`: extend independently opted-in foreground native history recall to the existing optional local embedding worker, with bounded per-conversation sampling, preserved lexical matches, owner and consent rechecks before local inference and disclosure, and no transcript/vector persistence or provider transport. Recheck live ownership even for lexical results. Exact source grouping preserves case-sensitive facts rather than conflating them. Added semantic fixture, deletion race and case-sensitive regression.
