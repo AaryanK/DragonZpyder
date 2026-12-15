@@ -216,9 +216,10 @@ def computer_artifact_tools(binding):
     return result
 
 
-async def _qualify_selected_document(binding,media_run,file_id,requirements,repair,expected_sha256):
+async def _qualify_selected_document(binding,media_run,file_id,requirements,repair,expected_sha256,continue_review=False):
     """Use existing authorized renderer, vision and immutable storage boundaries."""
-    from .workspace_document_review import qualify,repair_spec,PROMPT
+    from .workspace_document_review import (qualify,repair_spec,PROMPT,review_identity,durable_review_window,
+        load_durable_pages,save_durable_page,MAX_DOCUMENT_PAGES)
     from .artifact_formats import MIME,render_document,native_quality_evidence
     from .media_policy import MAX_INPUT_BYTES,image_mime,bounded_text
     from .file_skills import pdf_page_program
@@ -245,10 +246,40 @@ async def _qualify_selected_document(binding,media_run,file_id,requirements,repa
         if hashlib.sha256(raw).hexdigest()!=preview["image_sha256"]:
             raise ValueError("Rendered document page changed")
         mime=image_mime(raw)
-        _,observation,receipt=await media_run.invoke("vision",{"messages":[{"role":"user","content":[
+        operation_id,observation,receipt=await media_run.invoke("vision",{"messages":[{"role":"user","content":[
             {"type":"text","text":prompt},
             {"type":"image_url","image_url":{"url":"data:"+mime+";base64,"+base64.b64encode(raw).decode()}}]}],"max_tokens":768})
-        return observation,receipt
+        return observation,{**receipt,"operation_id":str(operation_id)}
+
+    if continue_review:
+        if repair:raise ValueError("Durable review and immediate repair are separate operations")
+        first=await render_original(1)
+        total=first.get("total_pages")
+        renderer=first.get("renderer_profile")
+        if type(total) is not int or not 1<=total<=MAX_DOCUMENT_PAGES:
+            return {"status":"incomplete","file_id":str(fid),"reason":"document_page_bound","total_pages":total,"visual_verified":False}
+        model=media_run.operations["vision"][1]
+        key=review_identity(digest,renderer,model,prompt)
+        try:
+            async with binding.db_factory() as db:
+                prior=await load_durable_pages(db,owner=binding.owner,artifact_id=fid,source=digest,review_key=key)
+        except Exception:
+            return {"status":"incomplete","file_id":str(fid),"reason":"document_review_ledger_unavailable","visual_verified":False}
+        if any(row["page"]==1 and row["image_sha256"]!=first["image_sha256"] for row in prior):
+            return {"status":"incomplete","file_id":str(fid),"reason":"renderer_output_changed","visual_verified":False}
+        async def render_window(page):
+            return first if page==1 else await render_original(page)
+        async def save(row,receipt):
+            if receipt.get("model")!=model:raise ValueError("Document review model changed")
+            await media_run.authorize()
+            async with binding.db_factory() as db:
+                await save_durable_page(db,owner=binding.owner,artifact_id=fid,source=digest,
+                    review_key=key,run_id=binding.run_id,row=row,receipt=receipt)
+        checked=await durable_review_window(digest,renderer,total,prior,render_window,review,save)
+        return {**checked,"file_id":str(fid),"source_sha256":digest,"review_key":key,
+                "review_model":model,"original_preserved":True,"objective_verified":False,
+                "continuation":"Select the same immutable file and exact criteria in another authorized review run to review remaining pages." if checked["missing_pages"] else None,
+                "renderer":"source_pdf" if kind=="pdf" else "office_compatibility"}
 
     async def prepare_repair(issues):
         # Explicit repair is restricted to this run's native generated source;
@@ -324,13 +355,13 @@ def computer_visual_review_tool(binding, media_run):
         raise ValueError("Same-run authorized visual review required")
 
     @tool
-    async def computer_review_render(path: str = "", requirements: str = "", expected_sha256: str|None=None, file_id: str|None=None, repair: bool=False) -> dict:
-        """Review actual PNG/JPEG images or sample video frames using path. For a selected PDF/DOCX/XLSX/PPTX or same-run generated document use file_id instead, optionally with its source expected_sha256. Document mode assesses up to four actual pages; repair=True explicitly permits one content-preserving layout repair of a same-run native generated document, with at most two pages per version. A candidate is published as a new file only after full re-render/review and storage readback; original is preserved. Unreviewed pages and unsupported repairs remain incomplete. Visual evidence is separate from semantic and formula validation."""
+    async def computer_review_render(path: str = "", requirements: str = "", expected_sha256: str|None=None, file_id: str|None=None, repair: bool=False, continue_review: bool=False) -> dict:
+        """Review actual PNG/JPEG images or sample video frames using path. For a selected PDF/DOCX/XLSX/PPTX or same-run generated document use file_id instead, optionally with its source expected_sha256. Document mode assesses up to four actual pages; continue_review=true accumulates source-bound review evidence for up to 100 pages across separately authorized runs with the exact same criteria (not compatible with immediate repair). repair=True explicitly permits one content-preserving layout repair of a same-run native generated document, with at most two pages per version. A candidate is published as a new file only after full re-render/review and storage readback; original is preserved. Unreviewed pages and unsupported repairs remain incomplete. Visual evidence is separate from semantic and formula validation."""
         try:
             if file_id is not None:
                 if path:raise ValueError("Choose document ID or rendered path")
-                return await _qualify_selected_document(binding,media_run,file_id,requirements,repair,expected_sha256)
-            if repair:raise ValueError("Document repair requires a selected file ID")
+                return await _qualify_selected_document(binding,media_run,file_id,requirements,repair,expected_sha256,continue_review)
+            if repair or continue_review:raise ValueError("Document review or repair requires a selected file ID")
             from uuid import uuid4
             from .video_review import video_review_program
             path_=_path(path)
