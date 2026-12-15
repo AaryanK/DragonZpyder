@@ -255,7 +255,7 @@ export function PersonalTemplate() {
       <button className="side-action" id="approvals-button" onClick={()=>state.openApprovals?.()}><span className="dz-footer-icon"><UiIcon name="shield"/></span><span>Approvals</span><span className="badge-count" id="approval-count" hidden={!state.approvals.length}>{state.approvals.length}</span></button>
       <a className="side-action" href="/account"><span className="dz-footer-icon"><UiIcon name="user"/></span><span>Settings</span></a>
     </aside>
-    <WorkspaceDesk desk={desk} enabled={v4&&surface==="chat"} activity={<ConversationExecutionPanel/>} renderFiles={files=><ArtifactLinks files={files}/>}><section className="workspace" aria-hidden={v4&&surface!=="chat"?true:undefined} inert={v4&&surface!=="chat"?true:undefined}>
+    <WorkspaceDesk locale={appearance.receipt?.preferences?.locale||"en"} desk={desk} enabled={v4&&surface==="chat"} activity={<ConversationExecutionPanel/>} renderFiles={files=><ArtifactLinks files={files}/>}><section className="workspace" aria-hidden={v4&&surface!=="chat"?true:undefined} inert={v4&&surface!=="chat"?true:undefined}>
       <header className="workspace-head">
         <button className="icon-btn mobile-only" id="open-sidebar" onClick={()=>patchWorkspace({sidebarOpen:true})} aria-label="Open sidebar"><UiIcon name="menu"/></button>
         <SidebarToggle />
