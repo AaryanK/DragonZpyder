@@ -92,6 +92,8 @@ def build_admin_surface_tools():
                     keys.add("durable_execution_journal")
                 if diagnostic_category=="tool_failure_details":
                     keys.add("callback_tool_failures")
+                if diagnostic_category in ("context_attribution","deployed_revisions"):
+                    keys.add("gateway_context_sizes")
                 result={**result,"sources":{k:v for k,v in sources.items() if k in keys}}
                 result.pop("inference",None)
                 result["diagnostic_category"]=diagnostic_category
