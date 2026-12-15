@@ -19,7 +19,7 @@ const expected=env.DZ_ACCEPTANCE_SHA||"";
 const config=async()=>{
   check(env.DZ_ACCEPTANCE_ENVIRONMENT==="staging","Explicit isolated staging required");
   check(/^[a-f0-9]{40}$/.test(expected),"Exact candidate SHA required");
-  check(["auth","computer","voice","frontend","workspace","adaptive","collaboration","personalization","native-mcp"].includes(caseName),"Unsupported acceptance case");
+  check(["auth","computer","voice","frontend","workspace","adaptive","collaboration","personalization","native-mcp","personal-memory"].includes(caseName),"Unsupported acceptance case");
   const u=new URL(env.DZ_ACCEPTANCE_ORIGIN||"");
   check(u.protocol==="https:"&&!u.username&&!u.password&&u.pathname==="/"&&!u.search&&!u.hash&&/(^|[.-])staging([.-]|$)/i.test(u.hostname),"Explicit HTTPS staging origin required");
   const credentials=[["A",env.DZ_ACCEPTANCE_EMAIL_A,env.DZ_ACCEPTANCE_PASSWORD_A],["B",env.DZ_ACCEPTANCE_EMAIL_B,env.DZ_ACCEPTANCE_PASSWORD_B]];
@@ -584,6 +584,78 @@ async function nativeMcpCase(){
   check(result.kind==="read"&&receipt?.status==="completed"&&receipt.provider_id===alias&&receipt.capability_id===tool&&receipt.schema_sha256===describe.schema_sha256&&/^[a-f0-9]{64}$/.test(receipt.result_sha256),"Actual provider read receipt mismatch");
   report("native_mcp",{read_receipt_verified:true,owner_isolation:true,invalid_csrf_denied:true,stale_schema_denied:true,elapsed_ms:Math.round(performance.now()-started),result_truncated:result.result_truncated,mutation_executed:false,rendered_interface_verified:false});
 }
+async function personalMemoryCase(cfg){
+  stage="personal_memory_clean_fixtures";
+  const base="/dz/v2/personal/memory";
+  const settings=async person=>json(await req(person.ctx,base+"/settings"),"Memory settings");
+  const list=async person=>(await json(await req(person.ctx,base),"Memory list")).memories;
+  const profile=async person=>(await json(await req(person.ctx,base+"/profile"),"Memory profile")).preferences;
+  const prior=await settings(owner),priorOther=await settings(other);
+  check((await list(owner)).length===0&&(await list(other)).length===0,"Clean disposable memory fixtures required");
+  check(prior.recall_enabled===true&&prior.suggestions_enabled===false&&prior.history_enabled===false,"Default owner memory settings required");
+  check(priorOther.recall_enabled===true&&priorOther.suggestions_enabled===false&&priorOther.history_enabled===false,"Default second-owner memory settings required");
+  const ownerId=randomUUID(),otherId=randomUUID(),a="I prefer concise answers.",b="I prefer detailed answers.";
+  let current=prior,attempted=false;
+  const saveSettings=async(before,values)=>{
+    const r=await json(await req(owner.ctx,base+"/settings",{method:"PATCH",data:{expected_revision:before.revision,...values}}),"Memory settings save");
+    check(r.revision===before.revision+1&&r.recall_enabled===values.recall_enabled&&r.suggestions_enabled===values.suggestions_enabled&&r.history_enabled===values.history_enabled,"Memory settings successor mismatch");
+    return r;
+  };
+  try{
+    stage="personal_memory_consent";
+    const noConsent=await json(await req(owner.ctx,base+"/suggest",{method:"POST",data:{content:a}}),"Opt-out suggestion");
+    check(noConsent.candidate===null&&(await list(owner)).length===0,"Opted-out suggestion created data");
+    const invalid=await req(owner.ctx,base+"/settings",{method:"PATCH",csrf:false,data:{expected_revision:prior.revision,recall_enabled:true,suggestions_enabled:true,history_enabled:true}});
+    check([401,403].includes(invalid.status()),"Invalid memory CSRF accepted");
+    attempted=true;
+    current=await saveSettings(prior,{recall_enabled:true,suggestions_enabled:true,history_enabled:true});
+    const proposal=await json(await req(owner.ctx,base+"/suggest",{method:"POST",data:{content:a}}),"Memory proposal");
+    check(proposal.candidate?.content===a&&proposal.settings_revision===current.revision&&proposal.candidate.requires_confirmation===true,"Reviewed proposal unavailable");
+    check((await list(owner)).length===0,"Proposal unexpectedly saved a memory");
+    const confirmation={id:ownerId,expected_revision:current.revision,content:a,recall_in_chat:true,consent:true};
+    const saved=(await json(await req(owner.ctx,base+"/confirm-preference",{method:"POST",data:confirmation}),"Confirmed preference")).memory;
+    check(saved.id===ownerId&&saved.content===a&&/^[a-f0-9]{64}$/.test(saved.sha256),"Confirmed owner memory mismatch");
+    const repeat=await json(await req(owner.ctx,base+"/confirm-preference",{method:"POST",data:confirmation}),"Memory deduplication");
+    check(repeat.already_saved===true&&(await list(owner)).length===1,"Duplicate confirmation added memory");
+    await json(await req(other.ctx,base,{method:"POST",data:{id:otherId,content:b,recall_in_chat:true,consent:true}}),"Second owner preference");
+    check((await profile(owner)).answer_detail?.value==="concise"&&(await profile(other)).answer_detail?.value==="detailed","Two-user preference separation failed");
+    stage="personal_memory_second_device";
+    secondDevice=await login(cfg.credentials[0],{viewport:{width:390,height:844},isMobile:true,hasTouch:true});
+    check(secondDevice.me.id===owner.me.id&&(await list(secondDevice)).some(m=>m.id===ownerId&&m.sha256===saved.sha256),"Independent mobile session did not restore memory");
+    const edit={expected_sha256:saved.sha256,content:b,recall_in_chat:true,consent:true};
+    const denied=await req(other.ctx,base+"/"+ownerId,{method:"PATCH",data:edit});
+    check([401,403,404].includes(denied.status()),"Cross-owner memory correction accepted");
+    const changed=await json(await req(secondDevice.ctx,base+"/"+ownerId,{method:"PATCH",data:edit}),"Mobile memory correction");
+    check(changed.id===ownerId&&changed.content===b&&changed.sha256!==saved.sha256,"Memory correction receipt mismatch");
+    check((await list(owner)).some(m=>m.id===ownerId&&m.sha256===changed.sha256)&&(await profile(owner)).answer_detail?.value==="detailed","Correction not reflected in desktop profile");
+    const stale=await req(owner.ctx,base+"/"+ownerId,{method:"PATCH",data:edit});check(stale.status()===409,"Stale correction accepted");
+    stage="personal_memory_pause";
+    current=await saveSettings(current,{recall_enabled:false,suggestions_enabled:false,history_enabled:false});
+    check(Object.keys(await profile(owner)).length===0&&(await list(owner)).length===1,"Recall pause did not suppress profile or removed memory");
+    check((await profile(other)).answer_detail?.value==="detailed","Other owner affected");
+    report("personal_memory",{two_distinct_profiles:true,explicit_confirmation:true,duplicate_suppressed:true,mobile_session_readback:true,stale_write_denied:true,owner_isolation:true,recall_pause:true,physical_device_verified:false,model_response_tailoring_verified:false,history_tool_live_verified:false});
+  }finally{
+    stage="personal_memory_cleanup";
+    for(const [person,id] of [[owner,ownerId],[other,otherId]]){
+      const items=await list(person);
+      if(items.some(m=>m.id===id)){
+        await json(await req(person.ctx,base+"/"+id,{method:"DELETE"}),"Memory fixture removal");
+        check(!(await list(person)).some(m=>m.id===id),"Memory fixture removal unconfirmed");
+      }
+    }
+    if(attempted){
+      const actual=await settings(owner);
+      const same=(x,y)=>x.revision===y.revision&&x.recall_enabled===y.recall_enabled&&x.suggestions_enabled===y.suggestions_enabled&&x.history_enabled===y.history_enabled;
+      if(!same(actual,prior)){
+        check(same(actual,current),"Unconfirmed concurrent settings mutation; manual fixture cleanup required");
+        if(actual.recall_enabled!==prior.recall_enabled||actual.suggestions_enabled!==prior.suggestions_enabled||actual.history_enabled!==prior.history_enabled)
+          await saveSettings(actual,{recall_enabled:prior.recall_enabled,suggestions_enabled:prior.suggestions_enabled,history_enabled:prior.history_enabled});
+      }
+    }
+    check((await list(owner)).length===0&&(await list(other)).length===0,"Unexpected residual fixture memory");
+    report("personal_memory_cleanup",{verified:true});
+  }
+}
 async function main(){
   const cfg=await config();origin=cfg.origin;
   stage="release_attestation";
@@ -608,6 +680,7 @@ async function main(){
   if(caseName==="collaboration")await collaborationCase(cap);
   if(caseName==="personalization")await personalizationCase(cfg);
   if(caseName==="native-mcp")await nativeMcpCase();
+  if(caseName==="personal-memory")await personalMemoryCase(cfg);
   check(!owner.legacy.length&&!other.legacy.length&&(!secondDevice||!secondDevice.legacy.length),"Legacy route used during live acceptance");
   report("acceptance",{case:caseName,passed:true});
 }
