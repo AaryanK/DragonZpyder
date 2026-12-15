@@ -140,6 +140,9 @@ def test_confirmation_requires_current_opt_in_deduplicates_and_does_not_overwrit
         second=await confirm_preference(db,**{**kwargs,"memory_id":uuid4()})
         assert second["already_saved"] is True and second["memory"]==first["memory"]
         assert len(db.rows)==1
+        with pytest.raises(ValueError,match="Equivalent preference"):
+            await confirm_preference(db,**{**kwargs,"memory_id":uuid4(),"content":"I prefer brief responses."})
+        assert len(db.rows)==1
         await confirm_preference(db,**{**kwargs,"memory_id":uuid4(),"content":"I prefer detailed answers."})
         assert (await read_personal_profile(db,owner="a"))["answer_detail"]["status"]=="conflict"
         await update_memory_settings(db,owner="a",expected_revision=1,recall_enabled=False,suggestions_enabled=False)
@@ -321,3 +324,23 @@ def test_execution_preferences_explicit_and_conflict_aware():
                   "I prefer bypassing verification.","I prefer fast execution when handling credentials."):
         assert proposed_preference(value) is None
     assert preference_profile([economy,quality])["execution_tradeoff"]["value"]=="economy"
+
+
+def test_consolidated_knowledge_keeps_sources_and_conflicting_facts_distinct():
+    from agent_platform.personal_knowledge import consolidated_knowledge
+    a=item("I prefer concise answers.")
+    b=item("I prefer brief responses.")
+    c=item("I prefer detailed answers.")
+    d=item("Symbol is FOO.")
+    e=item("Symbol is foo.")
+    f=item("Symbol is FOO.")
+    hidden=item("I prefer brief answers.",False)
+    rows=[a,b,c,d,e,f,hidden]
+    result=consolidated_knowledge(rows)
+    assert result["source_count"]==6 and result["distinct_count"]==4
+    assert [set(g["source_ids"]) for g in result["equivalent_groups"]]==[
+        {str(a["id"]),str(b["id"])},{str(d["id"]),str(f["id"])}]
+    after=consolidated_knowledge([a,c,d,e,f,hidden])
+    assert after["source_count"]==5 and after["distinct_count"]==4
+    assert len(after["equivalent_groups"])==1
+    assert preference_profile(rows)["answer_detail"]["status"]=="conflict"

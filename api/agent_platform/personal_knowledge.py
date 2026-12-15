@@ -152,3 +152,31 @@ def preference_profile(records):
         else:
             result[key]={"status":"conflict","choices":[{"value":v,"memory_ids":ids[:5]} for v,ids in values.items()]}
     return result
+
+
+def consolidated_knowledge(records):
+    """Lossless, derived grouping of approved recall sources.
+
+    Group only exact text and explicitly recognized equivalent preferences.
+    Never treat embedding proximity as equivalence or overwrite a source.
+    Source IDs preserve provenance; changes/deletion take effect on next read.
+    """
+    grouped={}
+    for row in records[:200]:
+        if row.get("recall_in_chat") is not True or not isinstance(row.get("content"),str):
+            continue
+        text=row["content"]
+        match=preference_statement(text)
+        key=("preference",*match) if match else ("exact_text",text)
+        if key not in grouped:
+            grouped[key]={"kind":key[0],"representative_id":str(row["id"]),
+                          "representative":text,"source_ids":[]}
+            if match:
+                grouped[key].update(category=match[0],value=match[1])
+        ids=grouped[key]["source_ids"]
+        if str(row["id"]) not in ids:
+            ids.append(str(row["id"]))
+    duplicates=[g for g in grouped.values() if len(g["source_ids"])>1]
+    return {"source_count":sum(len(g["source_ids"]) for g in grouped.values()),
+            "distinct_count":len(grouped),"equivalent_groups":duplicates,
+            "policy":"non_destructive_explicit_equivalence"}

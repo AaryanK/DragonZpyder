@@ -190,14 +190,16 @@ class MemoryPreferenceConfirmation(MemoryPreferenceProposal):
 async def suggest_memory(payload:MemoryPreferenceProposal,request:Request):
     owner=await _owner(request,changing=True)
     _memory_ready(request)
-    from .memory import memory_settings
-    from .personal_knowledge import proposed_preference
+    from .memory import memory_settings,recall_records
+    from .personal_knowledge import proposed_preference,preference_statement
     candidate=proposed_preference(payload.content)
     async with _conversation_db() as db:
         settings=await memory_settings(db,owner=owner)
         if not candidate or not settings["suggestions_enabled"] or not settings["recall_enabled"]:
             return {"candidate":None}
-        if await db.fetchval("SELECT EXISTS(SELECT 1 FROM dz_personal_memory WHERE owner_id=$1 AND content=$2 AND recall_in_chat)",owner,candidate["content"]):
+        equivalent=(candidate["category"],candidate["value"])
+        if any(preference_statement(row["content"])==equivalent for row in await recall_records(db,owner=owner)):
+            # No duplicate prompt for an equivalent explicit preference.
             return {"candidate":None}
     return {"candidate":candidate,
             "settings_revision":settings["revision"],"recall_enabled":settings["recall_enabled"]}
@@ -221,10 +223,12 @@ async def confirm_memory_preference(payload:MemoryPreferenceConfirmation,request
 async def memory_profile(request:Request):
     owner=await _owner(request,changing=False)
     _memory_ready(request)
-    from .memory import read_personal_profile
+    from .memory import read_personal_knowledge_view
     async with _conversation_db() as db:
-        return {"preferences":await read_personal_profile(db,owner=owner),
-                "source":"explicit_recall_enabled_memories"}
+        result=await read_personal_knowledge_view(db,owner=owner)
+    if await _owner(request,changing=False)!=owner:
+        raise HTTPException(403,"Memory authority revoked")
+    return result
 
 
 @router.patch("/memory/{memory_id}")

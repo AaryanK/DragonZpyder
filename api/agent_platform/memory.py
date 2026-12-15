@@ -250,7 +250,8 @@ async def confirm_preference(db,*,owner,memory_id,content,expected_revision,cons
     overwrite a conflicting memory based on a generated suggestion.
     """
     from .personal_knowledge import preference_statement
-    if consent is not True or not preference_statement(content):
+    candidate=preference_statement(content)
+    if consent is not True or not candidate:
         raise ValueError("Only an explicitly reviewed preference can be confirmed here")
     async with db.transaction():
         await db.execute("SELECT pg_advisory_xact_lock(hashtextextended($1,0))","dz-personal-memory:"+owner)
@@ -263,6 +264,10 @@ async def confirm_preference(db,*,owner,memory_id,content,expected_revision,cons
         for row in rows:
             if row["content"]==content and row["recall_in_chat"]==recall_in_chat:
                 return {"memory":editable_record(row),"already_saved":True}
+        if any(row["recall_in_chat"]==recall_in_chat and preference_statement(row["content"])==candidate for row in rows):
+            # Keep exact-content idempotency for legacy clients. A concurrent equivalent
+            # preference is not a new fact; let the client review the existing record.
+            raise ValueError("Equivalent preference already saved; inspect Personal memory")
         saved=await save_native_memory(db,owner=owner,memory_id=memory_id,content=content,consent=True,recall_in_chat=recall_in_chat)
         return {"memory":saved,"already_saved":False}
 
@@ -326,6 +331,13 @@ async def recheck_memory_results(db,*,owner,records):
         owner,ids)
     current={str(row["id"]):record(row) for row in rows}
     return [item for item in records if current.get(item["id"])==item]
+
+
+async def read_personal_knowledge_view(db,*,owner):
+    from .personal_knowledge import preference_profile,consolidated_knowledge
+    records=[dict(row) for row in await recall_records(db,owner=owner)]
+    return {"preferences":preference_profile(records),"consolidation":consolidated_knowledge(records),
+            "source":"explicit_recall_enabled_memories"}
 
 
 async def read_personal_profile(db,*,owner):

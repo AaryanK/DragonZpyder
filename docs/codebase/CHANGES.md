@@ -1,5 +1,10 @@
 # Codebase change records
 
+## 2026-12-15 — PI01 automatic non-destructive knowledge consolidation
+
+- `personal_knowledge.py`, `memory.py`, `first_party_chat.py`: derive lossless equivalent source groups from current owner recall-enabled records; exact text or explicit preference equality only. Suppress equivalent suggestions and reject racing equivalent confirmations without rewriting or deleting records. Profile response retains original fields and adds consolidation; recheck live owner before return.
+- `PersonalMemoryControls.jsx`: present distinct counts and source group review without granting new permissions or automatic deletes. `test_personal_knowledge.py`: check aliases, conflicts, case-sensitive facts, source deletion and duplicate confirmation. Integrated CI pending.
+
 ## 2026-12-15 — PI02/PI05/PI06 Android project planning
 
 - `ApiRoutePolicy.java`, `DragonApi.java`, `MainActivity.java`: use canonical Personal project list, attention, exact plan GET/PUT and readback. Native account UI exposes objective, date, status, priority and dependencies; explicit one-operation save, no automatic replay, session binding and stale revision guards.
