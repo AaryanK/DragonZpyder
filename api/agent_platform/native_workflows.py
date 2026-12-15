@@ -1206,6 +1206,34 @@ def make_sandbox_maintenance_task(hatchet):
     return run
 
 
+def make_foreground_recovery_task(hatchet):
+    """Same private worker, separate bounded foreground wake, no user scheduler."""
+    @hatchet.task(name="dragonzpyder-foreground-recovery",input_validator=SandboxMaintenanceInput,
+                  on_crons=["*/2 * * * *"],concurrency=1,retries=0,
+                  execution_timeout=timedelta(minutes=12))
+    async def run(input:SandboxMaintenanceInput,ctx)->dict:
+        endpoint,token=_worker_endpoint()
+        endpoint=endpoint.removesuffix("/native-workflow/wake")+"/foreground-recovery"
+        async with httpx.AsyncClient(trust_env=False,follow_redirects=False) as http:
+            response=await http.post(endpoint,json={},headers={"Authorization":"Bearer "+token},timeout=640)
+            if response.status_code!=200 or len(response.content)>4000:
+                raise RuntimeError("Foreground recovery outcome unavailable")
+            return response.json()
+    return run
+
+
+@router.post("/internal/agents/foreground-recovery")
+async def foreground_recovery(payload:SandboxMaintenanceInput,request:Request):
+    token=os.getenv("DRAGONZPYDER_NATIVE_DURABLE_WORKER_TOKEN","")
+    if len(token)<40 or not hmac.compare_digest(request.headers.get("authorization",""),"Bearer "+token):
+        raise HTTPException(403,"Dedicated workflow worker required")
+    from .foreground_recovery import resume_one
+    try:
+        return await asyncio.wait_for(resume_one(request),timeout=630)
+    except TimeoutError:
+        raise HTTPException(503,"Foreground recovery deadline reached") from None
+
+
 @router.post("/internal/agents/sandbox-maintenance")
 async def sandbox_maintenance(payload:SandboxMaintenanceInput,request:Request):
     # Reuse the dedicated worker trust boundary, never a user or model token.

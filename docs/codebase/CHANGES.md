@@ -1,5 +1,23 @@
 # Codebase change records
 
+## 2026-12-14 — Authenticated foreground recovery
+
+- `api/agent_platform/foreground_recovery.py`: Reconcile exact checkpoint operations, recheck original browser-session authority, reserve a deterministic successor in the existing ledger, and dispatch restricted foreground work from the private worker.
+- `api/agent_platform/first_party_chat.py`: Persist objective admission, isolate approval continuations, retain digest-bound evidence, bind original session reference privately, and restrict unattended capabilities and cancellation.
+- `api/agent_platform/artifacts.py`: Bind native authoring quality receipts to published content digests.
+- `api/agent_platform/execution_contract.py`: Record exact readback artifact IDs and digests for each explicit requirement.
+- `api/agent_platform/mcp_actions.py`: Bind approval readback to its exact originating request.
+- `api/agent_platform/migrations/20261125_first_party_request_ledger.sql`: Add private admission and bounded recovery fields without changing the terminal response invariant.
+- `api/agent_platform/native_workflows.py`: Add worker-token-protected bounded foreground recovery wake using the existing Hatchet worker.
+- `api/agent_platform/worker.py`: Register the opt-in foreground recovery wake.
+- `api/tests/test_first_party_request_ledger.py`: Cover recovery proof, stable successor and capability isolation.
+- `api/tests/test_first_party_request_ledger_postgres.py`: Cover admission persistence and terminal response invariant.
+- `api/tests/test_mcp_actions.py`: Check origin-specific approval and its exact public control projection.
+- `docs/codebase/UNIVERSAL_ARTIFACT_MEDIA_RECOVERY.md`: Document recovery scope and remaining qualification.
+
+This default-off increment executes restricted foreground continuation, not arbitrary external effects or computer/media replay. Live worker restart, provider-specific effect verification and exact-head CI remain required.
+
+
 ## 2026-12-13 — Workstation and reliability branch reconciliation
 
 - `api/agent_platform/computer_artifacts.py`: Preserve both newly merged workstation sampled visual review and digest-bound decoded-media publication, exact artifact scopes and bounded structural receipts. A matching review digest does not establish semantic quality.

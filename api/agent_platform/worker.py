@@ -32,6 +32,9 @@ def main() -> None:
         _worker_endpoint()
         workflows.append(make_native_workflow_task(hatchet))
         workflows.append(make_sandbox_maintenance_task(hatchet))
+        if os.getenv("DRAGONZPYDER_FOREGROUND_RECOVERY_ENABLED")=="1":
+            from .native_workflows import make_foreground_recovery_task
+            workflows.append(make_foreground_recovery_task(hatchet))
         from .hatchet_cron import make_cron_task
         # The worker does not need API-only artifact or gateway feature flags;
         # its authenticated wake endpoint rechecks those gates on the API.

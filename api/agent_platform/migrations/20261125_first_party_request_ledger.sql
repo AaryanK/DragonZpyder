@@ -73,3 +73,8 @@ CREATE INDEX IF NOT EXISTS dz_execution_journal_recorded
 
 -- Private admission snapshot, separate from the terminal response invariant.
 ALTER TABLE dz_first_party_chat_requests ADD COLUMN IF NOT EXISTS objective_admission jsonb;
+
+-- One stable automatic foreground successor per original objective; no external replay.
+ALTER TABLE dz_first_party_chat_requests ADD COLUMN IF NOT EXISTS recovery_child_id uuid;
+ALTER TABLE dz_first_party_chat_requests ADD COLUMN IF NOT EXISTS recovery_claimed_at timestamptz;
+ALTER TABLE dz_first_party_chat_requests ADD COLUMN IF NOT EXISTS recovery_operations jsonb;

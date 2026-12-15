@@ -147,7 +147,8 @@ def test_postgres_exact_approval_and_no_duplicate_dispatch(monkeypatch):
             updates=await actions.conversation_updates(manager,owner=owner,conversation_id=conversation_id)
             assert len(updates)==1 and updates[0]["action_id"]==draft["action_id"]
             assert updates[0]["state"]=="completed" and updates[0]["provider_response_observed"]
-            assert set(updates[0])=={"action_id","conversation_id","state","expires_at","provider_response_observed","effect_verified"}
+            assert set(updates[0])=={"action_id","conversation_id","state","expires_at","provider_response_observed","effect_verified","request_id","resume_id"}
+            assert updates[0]["request_id"]==str(origin)
             assert await actions.conversation_updates(manager,owner=owner,conversation_id=uuid4())==[]
             assert await actions.conversation_updates(manager,owner="other",conversation_id=conversation_id)==[]
             changed=await prepare()

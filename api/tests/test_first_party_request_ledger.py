@@ -669,3 +669,43 @@ def test_artifact_delivery_links_exact_readback_digests():
     report=artifact_delivery_evidence([req],[file,file,{"id":"bad","filename":"draft.pdf","sha256":"bad"}])
     assert report["bindings"]==[{"requirement":req,"artifacts":[{"id":file["id"],"sha256":file["sha256"]}]}]
     assert artifact_delivery_evidence([req],[])["missing"]==[req]
+
+
+def test_foreground_recovery_exact_operations_and_stable_successor():
+    from langchain_core.messages import HumanMessage,AIMessage,ToolMessage
+    from agent_platform.foreground_recovery import exact_operations,child_id
+    parent=uuid4()
+    call={"name":"read_file","args":{"file_path":"/workspace/a"},"id":"call-one"}
+    ai=AIMessage(content="",tool_calls=[call])
+    result=ToolMessage(content="text",name="read_file",tool_call_id="call-one",status="success")
+    assert exact_operations([HumanMessage(content="work"),ai,result])[0][3]==result
+    assert exact_operations([HumanMessage(content="work"),ai])[0][3] is None
+    with pytest.raises(ValueError):exact_operations([HumanMessage(content="work"),ai,result,result])
+    with pytest.raises(ValueError):exact_operations([HumanMessage(content="work"),ai,ToolMessage(content="x",name="other",tool_call_id="call-one")])
+    assert child_id(parent)==child_id(parent) and child_id(parent)!=child_id(uuid4())
+
+
+def test_foreground_recovery_blocks_unknown_and_external_writes(monkeypatch):
+    from langchain_core.messages import HumanMessage,AIMessage,ToolMessage
+    from agent_platform.foreground_recovery import reconcile_operations
+    parent,root,cid=uuid4(),uuid4(),uuid4()
+    db=AsyncMock(); authorize=AsyncMock()
+    async def check(name,receipt=None):
+        messages=[HumanMessage(content="work"),AIMessage(content="",tool_calls=[{"name":name,"args":{},"id":"one"}])]
+        if receipt is not None:messages.append(receipt)
+        return await reconcile_operations(db,owner="owner",parent=parent,root=root,cid=cid,current={"messages":messages},authorize=authorize)
+    assert asyncio.run(check("read_file"))["state"]=="safe"
+    assert asyncio.run(check("prepare_mcp_action"))["state"]=="blocked"
+    assert asyncio.run(check("computer_shell"))["state"]=="blocked"
+    returned=ToolMessage(content="{}",name="invoke_tool",tool_call_id="one",status="success")
+    assert asyncio.run(check("invoke_tool",returned))["state"]=="blocked"
+
+
+def test_foreground_recovery_rejects_capability_expansion_before_admission():
+    from agent_platform.first_party_chat import _chat_owned,ChatInput
+    from agent_platform.foreground_recovery import child_id
+    parent=uuid4(); authorize=AsyncMock()
+    payload=ChatInput(message="work",conversation_id=uuid4(),request_id=child_id(parent),resume_incomplete_request_id=parent,allow_computer=True)
+    with pytest.raises(HTTPException) as denied:asyncio.run(_chat_owned(payload,object(),"owner",recovery_authority=authorize))
+    assert denied.value.status_code==403
+    authorize.assert_not_awaited()
