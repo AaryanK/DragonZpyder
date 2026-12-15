@@ -246,7 +246,7 @@ async def confirm_preference(db,*,owner,memory_id,content,expected_revision,cons
     Recheck the current opt-in inside the same per-owner transaction; never
     overwrite a conflicting memory based on a generated suggestion.
     """
-    from .personal_knowledge import preference_statement,normalized
+    from .personal_knowledge import preference_statement
     if consent is not True or not preference_statement(content):
         raise ValueError("Only an explicitly reviewed preference can be confirmed here")
     async with db.transaction():
@@ -258,7 +258,7 @@ async def confirm_preference(db,*,owner,memory_id,content,expected_revision,cons
             raise ValueError("Account recall is disabled")
         rows=await db.fetch("SELECT * FROM dz_personal_memory WHERE owner_id=$1 ORDER BY created_at DESC,id LIMIT 200",owner)
         for row in rows:
-            if normalized(row["content"])==normalized(content) and row["recall_in_chat"]==recall_in_chat:
+            if row["content"]==content and row["recall_in_chat"]==recall_in_chat:
                 return {"memory":editable_record(row),"already_saved":True}
         saved=await save_native_memory(db,owner=owner,memory_id=memory_id,content=content,consent=True,recall_in_chat=recall_in_chat)
         return {"memory":saved,"already_saved":False}
