@@ -245,10 +245,10 @@ async def _qualify_selected_document(binding,media_run,file_id,requirements,repa
         if hashlib.sha256(raw).hexdigest()!=preview["image_sha256"]:
             raise ValueError("Rendered document page changed")
         mime=image_mime(raw)
-        _,observation,_=await media_run.invoke("vision",{"messages":[{"role":"user","content":[
+        _,observation,receipt=await media_run.invoke("vision",{"messages":[{"role":"user","content":[
             {"type":"text","text":prompt},
             {"type":"image_url","image_url":{"url":"data:"+mime+";base64,"+base64.b64encode(raw).decode()}}]}],"max_tokens":768})
-        return observation
+        return observation,receipt
 
     async def prepare_repair(issues):
         # Explicit repair is restricted to this run's native generated source;
