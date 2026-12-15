@@ -42,6 +42,15 @@ PREFERENCE_RULES={
         ("visual",r"(?:charts and graphs|visual explanations|visual summaries)"),
         ("text",r"(?:text[- ]only|plain[- ]text) (?:answers|responses|summaries)"),
     ),
+    "execution_tradeoff":(
+        ("economy",r"(?:low[- ]cost|cost[- ]efficient|budget[- ]friendly) execution"),
+        ("speed",r"(?:fast|low[- ]latency) execution"),
+        ("quality",r"(?:quality[- ]first|high[- ]quality) execution"),
+    ),
+    "execution_visibility":(
+        ("progress",r"(?:visible progress|step[- ]by[- ]step progress) updates"),
+        ("results",r"(?:results[- ]only|final[- ]result) updates"),
+    ),
     "interaction":(
         ("guided",r"(?:step[- ]by[- ]step|guided) (?:instructions|guidance)"),
         ("direct",r"(?:direct answers|answer[- ]first responses)"),

@@ -1,5 +1,10 @@
 # Codebase change records
 
+## 2026-12-14 — PI01/PI03 bounded history relevance and explicit execution preferences
+
+- Apply existing reviewed concept matches to opt-in prior user excerpts. Preserve bounded history coverage and consent/ownership checks. Add explicit, conflict-aware cost/speed/quality and progress/result preference recognition through existing saved memory; these are advisory and cannot grant tools, change model routes, relax verification or alter budgets.
+- Keep native workflow-table availability checks lazy inside project lookup. Add fixtures for concept retrieval, scoped and unsafe preference rejection, and unavailable workflow storage. Integrated CI not yet qualified.
+
 ## 2026-12-14 — PI02/PI05 project continuity and Personal product admission
 
 - Expose current assigned project and bounded native durable workflow progress through the existing authenticated user context. Join owner and conversation membership; recheck membership and authorization before returning. Only blocked/uncertain noncancelled recorded work yields a review suggestion. No workflow mutation, new store or inferred completion.

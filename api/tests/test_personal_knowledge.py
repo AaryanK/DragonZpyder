@@ -171,7 +171,7 @@ def test_prior_history_requires_independent_consent_filters_owner_and_augmented_
         db=MemoryDB();cid,other,current=uuid4(),uuid4(),uuid4()
         async def fetch(sql,*args):
             assert "owner_id=$1" in sql and "LIMIT 8" in sql
-            assert args==("a",current,"project")
+            assert args[:2]==("a",current) and args[2] in ("project","software")
             return [{"id":cid,"title":"Project notes","updated_at":datetime.now(timezone.utc)}]
         db.fetch=fetch
         calls=[]
@@ -199,6 +199,12 @@ def test_prior_history_requires_independent_consent_filters_owner_and_augmented_
         assert result["matches"][0]["excerpt"]=="My project uses a Python simulation."
         assert result["matches"][0]["conversation_id"]==str(cid)
         assert calls==[cid]
+        async def concept_reader(ident):
+            return [message("human","I maintain a programming repository."),message("ai","Software private speculation"),message("human","Dinner yesterday")]
+        ctx2=UserContext(owner="a",authorize=auth,identity_db=None,conversation_db=factory,
+            memory_recall_ready=True,history_reader=concept_reader,conversation_id=str(current))
+        concept_result=await ctx2.search_history("software")
+        assert [m["excerpt"] for m in concept_result["matches"]]==["I maintain a programming repository."]
         async def revoke_during_read(ident):
             await update_memory_settings(db,owner="a",expected_revision=1,recall_enabled=False,suggestions_enabled=False)
             return [message("human","Project must not be disclosed after recall disabled.")]
@@ -269,9 +275,13 @@ def test_project_snapshot_uses_current_owner_membership_and_recorded_workflows()
                         "updated_at":datetime.now(timezone.utc)}]
                 return [{"id":current,"title":"Sample","updated_at":datetime.now(timezone.utc)}]
             async def fetchval(self,sql,*args):
+                if "has_table_privilege" in sql:
+                    assert not args
+                    return self.workflow_table
                 assert args==("a",current,project)
                 return self.member
             member=True
+            workflow_table=True
         db=ProjectDB()
         @asynccontextmanager
         async def factory():yield db
@@ -289,6 +299,25 @@ def test_project_snapshot_uses_current_owner_membership_and_recorded_workflows()
         assert data["workflows"][0]["completed_phases"]==1
         assert data["recommendations"]==[{"goal_id":str(goal),"kind":"review_recorded_status",
             "reason":"uncertain","requires_user_action":True}]
+        db.workflow_table=False
+        limited=await context(projects_ready=True,workflows_ready=True).get("project")
+        assert limited["workflow_coverage"]=="unavailable" and limited["workflows"]==[]
         db.member=False
         assert await context(projects_ready=True,workflows_ready=True).get("project")=={"status":"unassigned"}
     asyncio.run(run())
+
+
+def test_execution_preferences_explicit_and_conflict_aware():
+    economy=item("I prefer low-cost execution.")
+    speed=item("I prefer fast execution.")
+    quality=item("I prefer quality-first execution.",False)
+    visible=item("I prefer visible progress updates.")
+    profile=preference_profile([economy,speed,quality,visible])
+    assert profile["execution_tradeoff"]["status"]=="conflict"
+    assert {x["value"] for x in profile["execution_tradeoff"]["choices"]}=={"economy","speed"}
+    assert profile["execution_visibility"]["value"]=="progress"
+    assert proposed_preference("I prefer fast execution.")["value"]=="speed"
+    for value in ("I prefer fast execution for this task only.","I prefer fast execution without approvals.",
+                  "I prefer bypassing verification.","I prefer fast execution when handling credentials."):
+        assert proposed_preference(value) is None
+    assert preference_profile([economy,quality])["execution_tradeoff"]["value"]=="economy"
