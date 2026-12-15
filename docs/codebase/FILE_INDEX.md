@@ -1072,3 +1072,13 @@ Existing paths: `web/main.py`, `web/frontend/src/runtime.jsx`, `web/frontend/src
 - [`api/agent_platform/computer_workspace_recovery.py`](../../api/agent_platform/computer_workspace_recovery.py) — Private isolated workspace archive capture, validation and reconstruction.
 
 - [`api/agent_platform/effect_reconciliation.py`](../../api/agent_platform/effect_reconciliation.py) — Exact-attempt proof registry, durable observations and native readback reconciliation.
+
+## CPU workstation qualification
+
+| File | Purpose | Evidence |
+| --- | --- | --- |
+| [`.github/workflows/cpu-workstation.yml`](../../.github/workflows/cpu-workstation.yml) | Build exact CPU workstation image and run credential-free media, runner and namespace qualification. | Candidate; CI and live qualification pending |
+| [`api/agent_platform/video_review.py`](../../api/agent_platform/video_review.py) | Sample decoded video frames and bounded audio diagnostics with exact source digest and restricted demuxers. | Candidate; CI and live qualification pending |
+| [`api/tests/test_workstation_video_review.py`](../../api/tests/test_workstation_video_review.py) | Test low frame rates, mismatched audio duration and rejection of disguised playlists. | Candidate; CI and live qualification pending |
+| [`apps/sandbox_runner/workstation_extended_qualification.mjs`](../../apps/sandbox_runner/workstation_extended_qualification.mjs) | Exercise CAD, ManimGL, offline packages and multi-minute execution in a synthetic namespace. | Candidate; CI and live qualification pending |
+| [`apps/sandbox_runner/workstation_qualification.mjs`](../../apps/sandbox_runner/workstation_qualification.mjs) | Verify CPU package imports, Cairo math rendering, LaTeX and decode inside a synthetic namespace. | Candidate; CI and live qualification pending |

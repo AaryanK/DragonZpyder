@@ -1081,13 +1081,14 @@ def make_native_workflow_task(hatchet):
                   concurrency=2,retries=2,execution_timeout=timedelta(minutes=18))
     async def run(input:WorkflowWake,ctx)->dict:
         endpoint,token=_worker_endpoint()
+        long_compute=os.getenv('DRAGONZPYDER_COMPUTER_DURABLE_LONG_COMMANDS_ENABLED')=='1'
         async with httpx.AsyncClient(trust_env=False,follow_redirects=False) as http:
             for _ in range(MAX_STEPS+1):
                 from observability import operation_span,outbound_trace_headers
                 with operation_span("worker.workflow.wake") as span:
                     span.set_attribute("dragonzpyder.goal_id",str(input.goal_id))
                     response=await http.post(endpoint,json=input.model_dump(mode="json",exclude_defaults=True),
-                        headers={"Authorization":"Bearer "+token,**outbound_trace_headers()},timeout=220)
+                        headers={"Authorization":"Bearer "+token,**outbound_trace_headers()},timeout=660 if long_compute else 220)
                     span.set_attribute("http.response.status_code",response.status_code)
                 if response.status_code!=200 or len(response.content)>16000:
                     raise RuntimeError("Workflow wake outcome unavailable")
@@ -1106,6 +1107,15 @@ def make_native_workflow_task(hatchet):
                 if result.get("state")!="active" or result.get("reason")=="sandbox_capacity_wait":
                     # The persisted wait marker is picked up by Hatchet maintenance.
                     # Do not hold an execution slot or replay an in-flight phase.
+                    return result
+                if long_compute:
+                    # One completed phase per wake leaves room for the next
+                    # full phase within Hatchet's independent execution limit.
+                    # Maintenance recovers a lost dispatch from persisted state.
+                    try:
+                        await run.aio_schedule(run_at=datetime.now(timezone.utc)+timedelta(seconds=1),input=input)
+                    except Exception:
+                        log.warning('DZ_LONG_COMPUTE_NEXT_PHASE_DISPATCH_UNCONFIRMED')
                     return result
         raise RuntimeError("Workflow exceeded phase bound")
     return run
@@ -1516,6 +1526,7 @@ async def execute_phase(goal_id,app_state):
                 return await stop("checkpoint_service_unavailable")
             recovering=row["state"]=="inflight"
             chain_result=None
+            compute_phase_deadline=180
             phase_computer=plan.allow_computer and (phase.tool_chain is None or any(
                 workflow_plan_contracts(plan)[step.tool].requires_computer for step in phase.tool_chain.steps))
             checkpoint=None
@@ -1570,6 +1581,8 @@ async def execute_phase(goal_id,app_state):
                         from .computer_run import ComputerAdmissionDenied
                         policy=ComputerAdmissionPolicy.from_environment()
                         transport=ScopedComputerTransport.from_environment()
+                        if transport.durable_command_deadline_limit == 480:
+                            compute_phase_deadline=600
                         snapshot_mode=checkpoint is not None
                         if snapshot_mode:
                             # A deterministic phase owns its workspace, not the
@@ -1612,7 +1625,7 @@ async def execute_phase(goal_id,app_state):
                             return {"goal_id":str(goal_id),"state":"active","reason":"sandbox_capacity_wait"}
                         run=admitted_run(db_factory=_conversation_db,owner=owner,run_id=allocation_id,
                             policy=policy,transport=transport,authorize=authorize,pre_reserved=True,
-                            max_calls=64 if snapshot_mode else 16)
+                            max_calls=64 if snapshot_mode else 16, deadline_seconds=compute_phase_deadline)
                         run.telemetry=run_telemetry
                     elif not recovering:
                         claimed=await db.fetchval("""UPDATE dz_native_workflows SET state='inflight',updated_at=now()
@@ -1697,7 +1710,7 @@ async def execute_phase(goal_id,app_state):
                             chain_result=await asyncio.wait_for(execute_chain(phase.tool_chain,tools=chain_tools,
                                 dependencies=chain_dependencies,origin=origin,authorize=authorize,
                                 allow_computer=phase_computer,telemetry=run_telemetry,checkpoint=checkpoint,
-                                workspace_capture=workspace_capture,reconcilers=reconcilers),timeout=180 if run or plan.allow_media else 90)
+                                workspace_capture=workspace_capture,reconcilers=reconcilers),timeout=compute_phase_deadline if run else (180 if plan.allow_media else 90))
                             current={"messages":chain_result["messages"],"files":workspace}
                         finally:
                             if run and not await run.close():
@@ -1712,7 +1725,7 @@ async def execute_phase(goal_id,app_state):
                             graph_input["files"]=workspace
                         try:
                             result=await execute_once(agent.ainvoke(graph_input,config=config),
-                                timeout_seconds=180 if run else 90,check_authority=authorize,
+                                timeout_seconds=compute_phase_deadline if run else 90,check_authority=authorize,
                                 poll_seconds=.5,timeout_message="Workflow phase deadline")
                             current=exact_turn_state(result,turn_id=str(run_id),prompt=prompt,require_answer=True)
                         finally:
