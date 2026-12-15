@@ -49,6 +49,12 @@ def _check_pdf_glyphs(font, values):
 _CELL = re.compile(r"[A-Z]{1,2}[1-9][0-9]{0,2}\Z")
 
 
+def _local_formula_expression(formula):
+    # Strip absolute-reference markers only for dependency/oracle analysis.
+    # Preserve the original Excel formula in the serialized workbook.
+    return re.sub(r"(?<![A-Za-z0-9_])\$?([A-Z]{1,2})\$?([1-9][0-9]{0,2})(?![A-Za-z0-9_])",r"\1\2",formula)
+
+
 def _formula_dependencies(address, formula):
     """Validate local Excel expressions without executing or evaluating them."""
     from openpyxl.utils.cell import coordinate_to_tuple
@@ -64,7 +70,8 @@ def _formula_dependencies(address, formula):
     target = coordinate(address)
     if not isinstance(formula, str) or len(formula) > 256 or not formula.startswith("="):
         raise ValueError("Invalid formula")
-    summed = re.fullmatch(r"=(SUM|AVERAGE|MIN|MAX|COUNT)\(([A-Z]{1,2}[1-9][0-9]{0,2}):([A-Z]{1,2}[1-9][0-9]{0,2})\)", formula)
+    formula=_local_formula_expression(formula)
+    summed = re.fullmatch(r"=(SUM|AVERAGE|MIN|MAX|COUNT|COUNTA|PRODUCT|SUMSQ)\(([A-Z]{1,2}[1-9][0-9]{0,2}):([A-Z]{1,2}[1-9][0-9]{0,2})\)", formula)
     if summed:
         (r1, c1), (r2, c2) = [coordinate(ref) for ref in summed.groups()[1:]]
         if r1 > r2 or c1 > c2:
@@ -184,13 +191,21 @@ def _verify_expected_values(sheet, expected):
             return cell.value
         formula=cell.value
         _formula_dependencies(address,formula)
-        match=re.fullmatch(r"=(SUM|AVERAGE|MIN|MAX|COUNT)\(([A-Z]{1,2}[1-9][0-9]{0,2}):([A-Z]{1,2}[1-9][0-9]{0,2})\)",formula)
+        formula=_local_formula_expression(formula)
+        match=re.fullmatch(r"=(SUM|AVERAGE|MIN|MAX|COUNT|COUNTA|PRODUCT|SUMSQ)\(([A-Z]{1,2}[1-9][0-9]{0,2}):([A-Z]{1,2}[1-9][0-9]{0,2})\)",formula)
         if match:
             function,start,end=match.groups()
             left,top,right,bottom=range_boundaries(start+":"+end)
             values=(read(c.coordinate) for row in sheet.iter_rows(min_row=top,max_row=bottom,min_col=left,max_col=right) for c in row)
+            values=list(values)
             numbers=[finite(v) for v in values if type(v) in (int,float)]
-            if function=="SUM":
+            if function=="COUNTA":
+                result=sum(v is not None for v in values)
+            elif function=="PRODUCT":
+                result=math.prod(numbers) if numbers else 0
+            elif function=="SUMSQ":
+                result=sum(v*v for v in numbers)
+            elif function=="SUM":
                 result=sum(numbers)
             elif function=="COUNT":
                 result=len(numbers)
@@ -411,8 +426,11 @@ def _slide_elements(slide, elements, slide_width, slide_height):
         tf=shape.text_frame
         tf.word_wrap=True
         tf.text=entry["text"]
+        from .workspace_authoring import fit_slide_text
+        size=fit_slide_text(entry["text"],entry["w"]*72,entry["h"]*72,
+                            entry["size"],minimum=min(12,entry["size"])) if entry["text"] else entry["size"]
         for paragraph in tf.paragraphs:
-            paragraph.font.size=Pt(entry["size"])
+            paragraph.font.size=Pt(size)
             paragraph.font.bold=entry["bold"]
             paragraph.font.color.rgb=RGBColor.from_string(entry["color"][1:].upper())
         expected.append((name,(x,y,w,h),entry["text"]))
