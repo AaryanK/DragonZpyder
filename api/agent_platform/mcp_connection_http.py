@@ -257,7 +257,7 @@ async def app_view_action(alias:str,payload:AppViewAction,request:Request):
 
 # Native workspaces can control reviewed tools even when the provider has no
 # advertised ui:// resource. Keep the same account, network and approval gates.
-async def _native_tool_policy(manager,owner,alias):
+async def _native_tool_policy(manager,owner,alias,*,include_live=False,strict_live=False):
     if not re.fullmatch(r"c[a-f0-9]{30}",alias):
         raise ConnectionDenied("Invalid account")
     rows=await manager.list_connections(owner)
@@ -268,7 +268,21 @@ async def _native_tool_policy(manager,owner,alias):
     from .mcp_actions import action_enabled
     reads=set(provider.readonly_tools)
     actions=set(dict(provider.approval_tools))-reads-set(provider.interactive_action_tools) if action_enabled() else set()
-    return {name:"read" for name in reads}|{name:"review" for name in actions}
+    policy={name:"read" for name in reads}|{name:"review" for name in actions}
+    if include_live and action_enabled():
+        # Same owner-bound, isolated metadata discovery as foreground chat.
+        # Unknown names are never inferred to be reads. They can only be
+        # prepared for exact review after live rediscovery and schema checks.
+        from .mcp_managed_catalog import _advertised_metadata
+        try:
+            metadata=await _advertised_metadata(manager,owner,alias,False)
+            names={r["name"] for r in metadata}
+        except Exception:
+            if strict_live:raise ConnectionDenied("Live tool inventory unavailable") from None
+            names=set()
+        for name in names-reads-set(dict(provider.approval_tools))-set(provider.interactive_action_tools):
+            policy[name]="dynamic_review"
+    return policy
 
 
 class NativeToolDescribe(OpenAppView):
@@ -276,7 +290,7 @@ class NativeToolDescribe(OpenAppView):
 
 
 class NativeToolSubmit(NativeToolDescribe):
-    permission:Literal["read","review"]
+    permission:Literal["read","review","dynamic_review"]
     schema_sha256:str=Field(pattern=r"^[a-f0-9]{64}$")
     arguments:dict=Field(default_factory=dict)
     conversation_id:UUID|None=None
@@ -285,9 +299,9 @@ class NativeToolSubmit(NativeToolDescribe):
 async def _native_tool_resolve(manager,owner,alias,name,permission):
     import asyncio
     from .mcp_broker import discover_granted_mcp_tools
-    if permission=="review":
+    if permission in ("review","dynamic_review"):
         from .mcp_actions import resolve
-        _,_,grant,tool=await resolve(manager,owner,alias,name)
+        _,_,grant,tool=await resolve(manager,owner,alias,name,**({"dynamic":True} if permission=="dynamic_review" else {}))
     else:
         grant=await manager.grant(owner=owner,alias=alias,capability=name,authorized=True)
         if not grant.isolated:
@@ -304,7 +318,7 @@ async def native_tool_inventory(alias:str,request:Request):
     _app_gate()
     owner,_=await _session(request,changing=False)
     try:
-        policy=await _native_tool_policy(_manager(request),owner,alias)
+        policy=await _native_tool_policy(_manager(request),owner,alias,include_live=True)
         return JSONResponse({"tools":[{"tool_name":n,"permission":policy[n]} for n in sorted(policy)[:200]]},headers={"Cache-Control":"no-store"})
     except ConnectionDenied:
         raise HTTPException(403,"Native tools unavailable for this account") from None
@@ -321,6 +335,8 @@ async def native_tool_describe(alias:str,payload:NativeToolDescribe,request:Requ
     from .mcp_managed_catalog import _redact
     try:
         permission=(await _native_tool_policy(manager,owner,alias)).get(payload.tool_name)
+        if not permission:
+            permission=(await _native_tool_policy(manager,owner,alias,include_live=True,strict_live=True)).get(payload.tool_name)
         if not permission:raise ConnectionDenied("Unreviewed tool")
         grant,tool=await _native_tool_resolve(manager,owner,alias,payload.tool_name,permission)
         schema=input_schema(tool)
@@ -346,7 +362,7 @@ async def native_tool_submit(alias:str,payload:NativeToolSubmit,request:Request)
     from .mcp_managed_catalog import _redact
     from dataclasses import asdict
     try:
-        permission=(await _native_tool_policy(manager,owner,alias)).get(payload.tool_name)
+        permission=(await _native_tool_policy(manager,owner,alias,include_live=payload.permission=="dynamic_review",strict_live=payload.permission=="dynamic_review")).get(payload.tool_name)
         if not permission or permission!=payload.permission:raise ConnectionDenied("Unreviewed or changed tool policy")
         if len(json.dumps(payload.arguments,allow_nan=False).encode())>16000:
             raise ValueError("Arguments exceed bound")
@@ -354,13 +370,13 @@ async def native_tool_submit(alias:str,payload:NativeToolSubmit,request:Request)
             from .first_party_chat import _conversation_db,_require_conversation
             async with _conversation_db() as db:
                 await _require_conversation(db,user=owner,conversation_id=payload.conversation_id)
-        if permission=="review":
-            # No routine dispatch, dynamic action, provider URLs or background
-            # grant. Approval store freezes the current schema and arguments.
+        if permission in ("review","dynamic_review"):
+            # Never dispatch routinely or grant background authority. For a
+            # live-discovered action, exact review remains mandatory.
             from .mcp_actions import prepare
             result=await prepare(manager,owner=owner,alias=alias,capability=payload.tool_name,
                 arguments=payload.arguments,conversation_id=payload.conversation_id,
-                expected_schema_sha256=payload.schema_sha256)
+                expected_schema_sha256=payload.schema_sha256,**({"dynamic":True} if permission=="dynamic_review" else {}))
             return JSONResponse({"kind":"review","approval":result},headers={"Cache-Control":"no-store"})
         grant,tool=await _native_tool_resolve(manager,owner,alias,payload.tool_name,permission)
         secret=grant.headers.get("Authorization","")[7:]
@@ -390,7 +406,7 @@ async def providers(request: Request):
     return {"providers": [
         {"provider_id": p.provider_id, "description": p.description,
          "requested_scopes": list(p.requested_scopes),
-         "sdk_mode":p.sdk_mode, **({"interactive_views":True} if app_views_enabled() and p.sdk_mode=="sdk_auto" and any(u.startswith("ui://") for u in p.resource_uris) else {}), **({"native_tools":True} if app_views_enabled() and p.sdk_mode=="sdk_auto" and p.provider_id!="operly" and (p.readonly_tools or p.approval_tools) else {})}
+         "sdk_mode":p.sdk_mode, **({"interactive_views":True} if app_views_enabled() and p.sdk_mode=="sdk_auto" and any(u.startswith("ui://") for u in p.resource_uris) else {}), **({"native_tools":True} if app_views_enabled() and p.sdk_mode=="sdk_auto" and p.provider_id!="operly" and (p.readonly_tools or p.approval_tools or __import__("agent_platform.mcp_actions",fromlist=["action_enabled"]).action_enabled()) else {})}
         for p in reviewed_providers().values()
     ]}
 
