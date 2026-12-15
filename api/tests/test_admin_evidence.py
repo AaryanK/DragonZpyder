@@ -746,7 +746,7 @@ def test_trace_readback_compares_collector_and_ledger_without_exposing_identifie
     assert not any(v in str(result) for v in ids)
 
 
-def test_journal_lost_write_ack_retries_observations_not_execution():
+def test_journal_lost_write_ack_retries_observations_not_execution(monkeypatch):
     import asyncio
     from contextlib import asynccontextmanager
     from uuid import uuid4
@@ -770,9 +770,14 @@ def test_journal_lost_write_ack_retries_observations_not_execution():
     async def connect():
         yield DB()
     async def exercise():
+        deployment=uuid4()
+        monkeypatch.setenv("RAILWAY_GIT_COMMIT_SHA","a"*40)
+        monkeypatch.setenv("RAILWAY_DEPLOYMENT_ID",str(deployment))
         journal=ExecutionJournal(connect,owner="owner",request_id=uuid4())
         await journal.flush()
         assert not journal.persisted and len(rows)==1
+        monkeypatch.setenv("RAILWAY_GIT_COMMIT_SHA","b"*40)
+        monkeypatch.setenv("RAILWAY_DEPLOYMENT_ID",str(uuid4()))
         journal.collector=RunTelemetry()
         journal.collector.on_tool_start({"name":"mcp_read_private_alias"},"secret",run_id="private")
         await journal.flush(checkpoint=True)
@@ -783,12 +788,13 @@ def test_journal_lost_write_ack_retries_observations_not_execution():
         await journal.close("scope_returned")
         assert journal.persisted=={0,1,2,513,1001}
         assert len(rows)==5
+        assert all(row[-2:]==("a"*40,deployment) for row in rows.values())
         assert "private" not in str(rows) and "secret" not in str(rows)
         assert any(row[7]=="tool" and row[8]=="mcp_capability" for row in rows.values())
     asyncio.run(exercise())
 
 
-def test_journal_hard_process_loss_evidence_in_disposable_postgres():
+def test_journal_hard_process_loss_evidence_in_disposable_postgres(monkeypatch):
     import asyncio
     import os
     import asyncpg
@@ -812,6 +818,9 @@ def test_journal_hard_process_loss_evidence_in_disposable_postgres():
             @asynccontextmanager
             async def connect():
                 yield db
+            deployment=uuid4()
+            monkeypatch.setenv("RAILWAY_GIT_COMMIT_SHA","c"*40)
+            monkeypatch.setenv("RAILWAY_DEPLOYMENT_ID",str(deployment))
             journal=ExecutionJournal(connect,owner="owner",request_id=request)
             await journal.flush()
             journal.collector=RunTelemetry()
@@ -823,6 +832,7 @@ def test_journal_hard_process_loss_evidence_in_disposable_postgres():
             await db.execute("UPDATE dz_execution_journal SET recorded_at=now()-interval '3 minutes'")
             events=await db.fetch(JOURNAL_EVENTS,request)
             assert len(events)==3
+            assert all(r["deployed_sha"]=="c"*40 and r["deployment_id"]==deployment for r in events)
             assert "private" not in str(events)
             attention=await db.fetchrow(JOURNAL_ATTENTION)
             assert attention["callback_starts"]==1 and attention["callback_finishes"]==0
@@ -1134,3 +1144,35 @@ def test_focused_admin_diagnostic_read_has_no_write_authority(monkeypatch):
         finally:
             ADMIN_READ_CONTEXT.reset(token)
     asyncio.run(scenario())
+
+
+def test_execution_journal_revision_migration_and_unknown_metadata(monkeypatch):
+    from agent_platform import execution_journal as journal
+    from uuid import uuid4
+    class DB:
+        def __init__(self,exists,columns):
+            self.exists=exists
+            self.columns=columns
+            self.commands=[]
+        @asynccontextmanager
+        async def transaction(self):
+            yield
+        async def execute(self,sql):
+            self.commands.append(sql)
+        async def fetchval(self,sql):
+            return self.columns if "pg_attribute" in sql else self.exists
+    async def exercise():
+        for exists,columns,expected in ((False,False,journal.DDL),(True,False,journal.REVISION_MIGRATION),(True,True,None)):
+            db=DB(exists,columns)
+            @asynccontextmanager
+            async def connect():
+                yield db
+            await journal.prepare(connect)
+            assert journal._ready is True
+            assert db.commands==["SET LOCAL lock_timeout = '2s'"]+([expected] if expected else [])
+        monkeypatch.setenv("RAILWAY_GIT_COMMIT_SHA","secret-path")
+        monkeypatch.setenv("RAILWAY_DEPLOYMENT_ID","private")
+        scope=journal.ExecutionJournal(connect,owner="owner",request_id=uuid4())
+        assert scope.revision==(None,None)
+    monkeypatch.setattr(journal,"_ready",False)
+    asyncio.run(exercise())
