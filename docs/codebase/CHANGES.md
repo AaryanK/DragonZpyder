@@ -1,5 +1,10 @@
 # Codebase change records
 
+## 2026-12-15 — PI04 engineering specialist qualification
+
+- `api/agent_platform/mcp_adapter.py`, `api/tests/test_mcp_adapter.py`: add separately opted-in official Microsoft Learn public MCP documentation and code sample tools using the existing reviewed modern broker, exact host and allowlist, no credentials, writes or implicit scheduling. Official endpoint/tool reference: https://learn.microsoft.com/en-us/training/support/mcp-developer-reference.
+- `api/tests/mcp_egress_authenticated_ci.py`, `api/tests/mcp_egress_ci_fixture.py`, `api/tests/mcp_egress_linux_canary.sh`: exercise actual live schema and engineering read through the isolated relay with an independent documentation-content check and denied unreviewed capability. Preserve both provider outcomes and the existing failed scholarly qualification; no bypass or production configuration changes. CI pending.
+
 ## 2026-12-15 — PI06 reviewed visual reference
 
 - `.github/workflows/web.yml`: update the fallback visual reference to Web run 49481435232 at 615b98b. Reviewed the prior and candidate desktop/mobile Settings screenshots and desktop Files screenshot: the new language selector, explicit layout-learning controls and collapsed CAD authoring section account for the intended changes. The remaining 13 comparisons were pixel-identical. All existing comparison thresholds, screenshot coverage, and operator override remain unchanged. Fresh comparison required; this does not establish complete Android/Web parity or production readiness.

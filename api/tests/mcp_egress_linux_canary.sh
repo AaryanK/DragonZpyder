@@ -110,5 +110,14 @@ printf "%s\n" "$PROBE_TOKEN" | guest env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$
 # Public Google metadata only: no GitHub or Google credential in stdin/environment.
 guest env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$fixture_dir/api" /tmp/dz-mcp-ci-sdk2/bin/python "$fixture_dir/api/tests/mcp_egress_authenticated_ci.py" workspace-public </dev/null
 
+# Official public engineering documentation, independent of scholarly provider.
+# Run both and preserve each failure rather than masking either provider gate.
+set +e
+guest env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$fixture_dir/api" /tmp/dz-mcp-ci-sdk2/bin/python "$fixture_dir/api/tests/mcp_egress_authenticated_ci.py" engineering-public </dev/null
+engineering_status=$?
 # Real public specialist search; no credentials or provider mutations.
 guest env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$fixture_dir/api" /tmp/dz-mcp-ci-sdk2/bin/python "$fixture_dir/api/tests/mcp_egress_authenticated_ci.py" specialist-public </dev/null
+
+scholarly_status=$?
+set -e
+[[ "$engineering_status" == 0 && "$scholarly_status" == 0 ]]

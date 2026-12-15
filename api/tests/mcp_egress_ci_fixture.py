@@ -16,7 +16,7 @@ CANARY_PORT = 18444
 HOSTS = frozenset({"github.com", "api.github.com", "api.githubcopilot.com",
                    "gmailmcp.googleapis.com", "people.googleapis.com",
                    "docsmcp.googleapis.com", "sheetsmcp.googleapis.com",
-                   "calendarmcp.googleapis.com", "drivemcp.googleapis.com", "mcp.consensus.app"})
+                   "calendarmcp.googleapis.com", "drivemcp.googleapis.com", "mcp.consensus.app", "learn.microsoft.com"})
 
 
 def public_addresses(host):

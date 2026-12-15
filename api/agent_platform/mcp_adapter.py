@@ -133,6 +133,12 @@ def reviewed_public_catalog_entries(*, enabled_flag="DRAGONZPYDER_MCP_PERSONAL_P
         if os.getenv("DRAGONZPYDER_MCP_CONSENSUS_PUBLIC_SEARCH_ENABLED")=="1":
             rows.append({"provider_id":"consensus","url":"https://mcp.consensus.app/mcp",
                 "readonly_tools":["search"],"description":"Scholarly literature research: semantic search of peer-reviewed papers, citations and evidence."})
+        # Official public engineering documentation, separately enabled.
+        # Exact tools from Microsoft's documented read-only search/fetch surface.
+        if os.getenv("DRAGONZPYDER_MCP_MICROSOFT_LEARN_ENABLED")=="1":
+            rows.append({"provider_id":"microsoftlearn","url":"https://learn.microsoft.com/api/mcp",
+                "readonly_tools":["microsoft_docs_search","microsoft_docs_fetch","microsoft_code_sample_search"],
+                "description":"Microsoft Learn official technical documentation and code sample research."})
         if not 1<=len(rows)<=1000:
             raise ValueError("Invalid catalog size")
         entries = []
@@ -178,6 +184,11 @@ def reviewed_public_catalog_entries(*, enabled_flag="DRAGONZPYDER_MCP_PERSONAL_P
                 from .mcp_host import sdk_auto_ready
                 if not sdk_auto_ready():
                     raise ValueError("Consensus specialist requires the reviewed modern MCP SDK")
+                mode="sdk_auto"
+            if provider=="microsoftlearn" and os.getenv("DRAGONZPYDER_MCP_MICROSOFT_LEARN_ENABLED")=="1":
+                from .mcp_host import sdk_auto_ready
+                if not sdk_auto_ready():
+                    raise ValueError("Microsoft Learn requires the reviewed modern MCP SDK")
                 mode="sdk_auto"
             entries.append(CatalogGrant(
                 McpGrant(provider, url, frozenset({parsed.hostname}), {}, exact_names, mode, isolated=isolated),

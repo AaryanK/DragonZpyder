@@ -216,7 +216,52 @@ async def specialist_public():
     server.shutdown();server.server_close()
 
 
+async def engineering_public():
+    """Official public Microsoft documentation: live schema, read and output oracle."""
+    from agent_platform.mcp_adapter import reviewed_public_catalog_entries
+    server=socketserver.ThreadingTCPServer(("127.0.0.1",18443),LocalProxy)
+    threading.Thread(target=server.serve_forever,daemon=True).start()
+    try:
+        os.environ.update(
+            DRAGONZPYDER_MCP_SDK_AUTO_ENABLED="1",DRAGONZPYDER_MCP_ISOLATED_CHILD="1",
+            DRAGONZPYDER_MCP_EXPERIMENTAL_ENABLED="1",
+            DRAGONZPYDER_MCP_EGRESS_FIREWALL_ENFORCED="1",
+            DRAGONZPYDER_MCP_PERSONAL_PUBLIC_CATALOG_ENABLED="1",
+            DRAGONZPYDER_MCP_MICROSOFT_LEARN_ENABLED="1",
+            DRAGONZPYDER_MCP_TRUSTED_HOSTS="learn.microsoft.com",
+            DRAGONZPYDER_MCP_PUBLIC_CATALOG_JSON="[]",
+            HTTPS_PROXY=PROXY,HTTP_PROXY=PROXY,NO_PROXY="")
+        catalog=McpRunCatalog(reviewed_public_catalog_entries())
+        provider="microsoftlearn"
+        tool="microsoft_docs_search"
+        schema=await catalog.describe(provider,tool)
+        assert "query" in schema["input_schema"].get("properties",{})
+        print("PASS Microsoft Learn exact live schema",flush=True)
+        try:
+            await catalog.describe(provider,"write_file")
+        except PermissionError:
+            pass
+        else:
+            raise AssertionError("Unreviewed engineering mutation was admitted")
+        result=await catalog.invoke(provider,tool,{"query":"Azure Functions Python programming model"},schema["schema_sha256"])
+        assert result["receipt"]["status"]=="completed"
+        serialized=json.dumps(result["result"],ensure_ascii=False).lower()
+        # A receipt alone cannot prove useful technical documentation.
+        assert "https://learn.microsoft.com/" in serialized and "azure functions" in serialized
+        print("PASS Microsoft Learn official engineering read and documentation evidence",flush=True)
+    finally:
+        server.shutdown();server.server_close()
+
+
 if __name__ == "__main__":
+    if len(sys.argv)>1 and sys.argv[1]=="engineering-public":
+        try:
+            asyncio.run(asyncio.wait_for(engineering_public(),timeout=75))
+        except Exception as exc:
+            from agent_platform.mcp_network_boundary import child_failure
+            print("BLOCKED Microsoft Learn specialist:",type(exc).__name__,child_failure(exc),flush=True)
+            raise SystemExit(1) from None
+        raise SystemExit(0)
     if len(sys.argv)>1 and sys.argv[1]=="specialist-public":
         try:
             asyncio.run(asyncio.wait_for(specialist_public(),timeout=75))
