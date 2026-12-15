@@ -17,6 +17,7 @@ from uuid import UUID
 
 import asyncpg
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from agent_platform.execution_journal import revision_identity
 
 log = logging.getLogger(__name__)
 
@@ -81,6 +82,17 @@ ALTER TABLE model_usage_events ADD COLUMN IF NOT EXISTS agent_role text;
 ALTER TABLE model_usage_events ADD COLUMN IF NOT EXISTS workflow_phase integer;
 ALTER TABLE model_usage_events ADD COLUMN IF NOT EXISTS operation text;
 ALTER TABLE model_usage_events ADD COLUMN IF NOT EXISTS served_provider text;
+ALTER TABLE model_usage_events ADD COLUMN IF NOT EXISTS context_request_bytes bigint;
+ALTER TABLE model_usage_events ADD COLUMN IF NOT EXISTS context_instruction_bytes bigint;
+ALTER TABLE model_usage_events ADD COLUMN IF NOT EXISTS context_user_bytes bigint;
+ALTER TABLE model_usage_events ADD COLUMN IF NOT EXISTS context_assistant_bytes bigint;
+ALTER TABLE model_usage_events ADD COLUMN IF NOT EXISTS context_tool_result_bytes bigint;
+ALTER TABLE model_usage_events ADD COLUMN IF NOT EXISTS context_other_message_bytes bigint;
+ALTER TABLE model_usage_events ADD COLUMN IF NOT EXISTS context_schema_bytes bigint;
+ALTER TABLE model_usage_events ADD COLUMN IF NOT EXISTS context_overhead_bytes bigint;
+ALTER TABLE model_usage_events ADD COLUMN IF NOT EXISTS context_reserved_output_tokens bigint;
+ALTER TABLE model_usage_events ADD COLUMN IF NOT EXISTS deployed_sha text;
+ALTER TABLE model_usage_events ADD COLUMN IF NOT EXISTS deployment_id uuid;
 CREATE INDEX IF NOT EXISTS model_usage_events_origin_idx ON model_usage_events(origin_key, occurred_at);
 CREATE INDEX IF NOT EXISTS model_usage_events_origin_request_idx ON model_usage_events(origin_request_id, occurred_at);
 CREATE INDEX IF NOT EXISTS model_usage_events_time_idx ON model_usage_events(occurred_at DESC);
@@ -137,6 +149,40 @@ def token_usage(response) -> dict:
         # Usage may omit cost entirely; never substitute zero or price estimates.
         "provider_cost_usd": safe_cost(usage.get("cost")),
     }
+
+
+def gateway_context_sizes(payload):
+    """Measure normalized compact JSON bytes, never retain text or schemas.
+
+    This is the gateway envelope received by the existing usage recorder,
+    not provider wire bytes or a tokenizer measurement. Categories partition
+    the encoded envelope: message-object bytes, tool-array bytes, remainder.
+    User and assistant roles can contain history; no inferred source labels.
+    """
+    if not isinstance(payload,dict) or not isinstance(payload.get("messages"),list):
+        return (None,)*9
+    def size(value):
+        return len(json.dumps(value,ensure_ascii=False,separators=(",",":"),allow_nan=False).encode("utf-8"))
+    roles={"system":0,"developer":0,"user":1,"assistant":2,"tool":3,"function":3}
+    counts=[0]*5
+    try:
+        total=size(payload)
+        for message in payload["messages"]:
+            role=message.get("role") if isinstance(message,dict) else None
+            index=roles.get(role,4) if isinstance(role,str) else 4
+            counts[index]+=size(message)
+        schema=size(payload["tools"]) if "tools" in payload else 0
+        overhead=total-sum(counts)-schema
+        if overhead<0:
+            return (None,)*9
+        reserved=payload.get("max_tokens",payload.get("max_completion_tokens"))
+        if type(reserved) is not int or not 0<=reserved<=1_000_000_000:
+            reserved=None
+        if "max_tokens" in payload and "max_completion_tokens" in payload and payload["max_tokens"]!=payload["max_completion_tokens"]:
+            reserved=None
+        return (total,*counts,schema,overhead,reserved)
+    except (TypeError,ValueError,UnicodeError,RecursionError,OverflowError):
+        return (None,)*9
 
 
 class UsageLedger:
@@ -233,8 +279,10 @@ class UsageLedger:
                      provider_generation_id,status,duration_ms,input_tokens,
                      output_tokens,total_tokens,cache_read_tokens,reasoning_tokens,
                      provider_cost_usd,failure_code,request_sha256,response_sha256,
-                     encrypted_payload,origin_key,origin_request_id,agent_role,workflow_phase,operation,served_provider)
-                    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)
+                     encrypted_payload,origin_key,origin_request_id,agent_role,workflow_phase,operation,served_provider,
+                     context_request_bytes,context_instruction_bytes,context_user_bytes,context_assistant_bytes,context_tool_result_bytes,context_other_message_bytes,context_schema_bytes,context_overhead_bytes,context_reserved_output_tokens,
+                     deployed_sha,deployment_id)
+                    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35)
                     ON CONFLICT(request_id) DO NOTHING""",
                     UUID(request_id), app_id, trace_id, requested_model, served_model,
                     generation_id, status, duration_ms,
@@ -243,6 +291,8 @@ class UsageLedger:
                     usage["provider_cost_usd"], failure_code, digest(request_payload),
                     digest(response), sealed,origin_key,UUID(origin_request_id) if origin_request_id else None,
                     agent_role,workflow_phase,operation,served_provider,
+                    *gateway_context_sizes(request_payload), *revision_identity(
+                        os.getenv("RAILWAY_GIT_COMMIT_SHA"),os.getenv("RAILWAY_DEPLOYMENT_ID")),
                 )
             return True
         except Exception:

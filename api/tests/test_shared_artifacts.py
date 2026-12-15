@@ -419,7 +419,7 @@ def test_native_workbook_multisheet_and_charts():
     with pytest.raises(ValueError,match="workbook chart"):
         render_document("xlsx",{**spec,"charts":[{**chart,"value_columns":[1]}]})
     with pytest.raises(ValueError):
-        render_document("xlsx",{**spec,"sheets":[{"name":"Other","rows":[[1]],"formulas":{"A1":"=Data!B2"}}]})
+        render_document("xlsx",{**spec,"sheets":[{"name":"Other","rows":[[1]],"formulas":{"A1":"=Missing!B2"}}]})
 
 
 def test_word_native_rich_runs_and_inline_image_readback():
@@ -458,3 +458,326 @@ def test_native_slide_elements_and_blank_layout_readback():
         render_document("pptx",{"slides":[{"title":"Outside","elements":[{**element,"x":13}]}]})
     with pytest.raises(ValueError,match="slide layout"):
         render_document("pptx",{"slides":[{"title":"Invalid","layout":"blank","bullets":["Hidden content"]}]})
+
+
+def test_builtin_template_profiles_and_native_docx_layout():
+    from agent_platform.document_templates import catalog,profile
+    from agent_platform.artifact_formats import render_document
+    from docx import Document
+    from io import BytesIO
+    assert len(catalog())>=9
+    report=Document(BytesIO(render_document("docx",{"template_id":"executive_report","title":"Decision report",
+        "sections":[{"heading":"Findings","paragraphs":["Evidence"],"table":[["Metric","Value"],["Cost","10"]]}]})))
+    assert report.core_properties.subject=="Executive report"
+    assert len(report.tables)==1 and report.sections[0].different_first_page_header_footer
+    assert "PAGE" in report.sections[0].footer._element.xml
+    assert report.styles["Title"].font.size.pt==30
+    with pytest.raises(ValueError):
+        profile("docx","../private/template")
+    with pytest.raises(ValueError):
+        profile("xlsx","technical_whitepaper")
+
+
+def test_template_native_workspace_style_and_card_grid():
+    from agent_platform.workspace_authoring import compile_authoring
+    doc=compile_authoring("docs",{"template_id":"technical_whitepaper","title":"Architecture",
+        "sections":[{"heading":"System","paragraphs":["Body"]}]})
+    assert "updateDocumentStyle" in doc["requests"][0]
+    assert any("updateTextStyle" in r for r in doc["requests"])
+    slide=compile_authoring("slides",{"template_id":"technical_deck","slides":[{"title":"Architecture",
+        "cards":[{"heading":str(i),"body":"System component"} for i in range(4)]}]})
+    cards=[r["createShape"] for r in slide["requests"] if "createShape" in r and "_card_" in r["createShape"]["objectId"]]
+    assert len(cards)==4
+    assert cards[0]["elementProperties"]["transform"]["translateY"]<cards[2]["elementProperties"]["transform"]["translateY"]
+
+
+def test_downloadable_sections_lists_and_page_breaks():
+    from docx import Document
+    from pypdf import PdfReader
+    spec={"title":"Work plan","sections":[
+        {"heading":"Overview","paragraphs":["Scope"]},
+        {"heading":"Actions","level":2,"page_break_before":True,
+         "list_style":"numbered","list_items":["Prepare evidence","Review findings"]},
+        {"heading":"Notes","level":3,"list_items":["Retain original"]}]}
+    doc=Document(BytesIO(render_document("docx",spec)))
+    by_text={p.text:p for p in doc.paragraphs}
+    assert by_text["Actions"].style.name=="Heading 2"
+    assert by_text["Actions"].paragraph_format.page_break_before is True
+    assert by_text["Prepare evidence"].style.name=="List Number"
+    assert by_text["Retain original"].style.name=="List Bullet"
+    pdf=PdfReader(BytesIO(render_document("pdf",spec)))
+    assert len(pdf.pages)>=2
+    assert "Prepare evidence" in pdf.pages[1].extract_text()
+    with pytest.raises(ValueError):
+        render_document("docx",{"sections":[{"heading":"Bad","list_items":["A"],"level":9}]})
+
+
+def test_primary_worksheet_name_and_quality_readback():
+    from openpyxl import load_workbook
+    from agent_platform.artifact_formats import native_quality_evidence
+    spec={"sheet_name":"Inventory","rows":[["Product","Quantity"],["A",3]],
+        "sheets":[{"name":"Notes","rows":[["Note"],["Sample"]]}]}
+    raw=render_document("xlsx",spec)
+    book=load_workbook(BytesIO(raw))
+    try:
+        assert book.sheetnames==["Inventory","Notes"]
+        assert book["Inventory"]["B2"].value==3
+    finally:
+        book.close()
+    evidence=native_quality_evidence("xlsx",raw,spec)
+    assert evidence["rows"]==2 and evidence["sheets"]==2
+    with pytest.raises(ValueError):
+        render_document("xlsx",{**spec,"sheet_name":"notes"})
+
+
+def test_local_xlsx_absolute_references_and_aggregate_oracle():
+    from io import BytesIO
+    from openpyxl import load_workbook
+    from agent_platform.artifact_formats import render_document
+    spec={"rows":[["Input","Result"],[3,None],[4,None]],
+          "formulas":{"B2":"=PRODUCT($A$2:$A$3)","B3":"=$A2+A$3"},
+          "expected_values":{"B2":12,"B3":7}}
+    wb=load_workbook(BytesIO(render_document("xlsx",spec)))
+    try:
+        assert wb.active["B2"].value=="=PRODUCT($A$2:$A$3)"
+        assert wb.active["B3"].value=="=$A2+A$3"
+    finally:
+        wb.close()
+
+
+@pytest.mark.parametrize("kind",["pdf","docx","pptx","xlsx"])
+def test_compact_layout_repair_preserves_native_content(kind):
+    from io import BytesIO
+    from agent_platform.artifact_formats import render_document,native_quality_evidence
+    if kind in ("pdf","docx"):
+        spec={"title":"Original evidence","sections":[{"heading":"Results",
+              "paragraphs":["Revenue was 250."],"table":[["Metric","Value"],["Revenue","250"]]}]}
+    elif kind=="pptx":
+        spec={"slides":[{"title":"Original evidence","bullets":["Revenue was 250.","Source is preserved."]}]}
+    else:
+        spec={"rows":[["Metric","Value"],["Revenue",250],[None,None]],
+              "formulas":{"B3":"=B2*2"},"expected_values":{"B3":500}}
+    original=render_document(kind,spec)
+    revised_spec={**spec,"layout_repair":"compact"}
+    revised=render_document(kind,revised_spec)
+    assert original!=revised
+    first=native_quality_evidence(kind,original,spec)
+    second=native_quality_evidence(kind,revised,revised_spec)
+    assert second["requirements_missing"]==[]
+    if kind=="docx":
+        from docx import Document
+        def read(raw):
+            doc=Document(BytesIO(raw))
+            return [p.text for p in doc.paragraphs],[[[c.text for c in r.cells] for r in t.rows] for t in doc.tables]
+        assert read(original)==read(revised)
+    elif kind=="pdf":
+        from pypdf import PdfReader
+        def read(raw):
+            return " ".join(" ".join(p.extract_text().split()) for p in PdfReader(BytesIO(raw)).pages)
+        assert read(original)==read(revised)
+    elif kind=="pptx":
+        from pptx import Presentation
+        def read(raw):
+            return [shape.text for slide in Presentation(BytesIO(raw)).slides for shape in slide.shapes if shape.has_text_frame]
+        assert read(original)==read(revised)
+    else:
+        from openpyxl import load_workbook
+        def read(raw):
+            book=load_workbook(BytesIO(raw))
+            try:return list(book.active.values)
+            finally:book.close()
+        assert read(original)==read(revised)
+        assert first["expected_values_checked"]==second["expected_values_checked"]==1
+
+
+def test_workbook_rejects_calculation_errors_without_declared_oracle():
+    from agent_platform.artifact_formats import render_document,native_quality_evidence
+    for formula in ("=1/0","=AVERAGE(A2:A3)","=A1/0"):
+        with pytest.raises(ValueError,match="Formula calculation failed"):
+            render_document("xlsx",{"rows":[[2]],"formulas":{"B1":formula}})
+    spec={"rows":[[2],[3]],"formulas":{"A3":"=SUM(A1:A2)"}}
+    evidence=native_quality_evidence("xlsx",render_document("xlsx",spec),spec)
+    assert evidence["formula_results_calculated"]==1
+    assert evidence["all_formula_results_calculated"] is True
+    assert evidence["expected_values_checked"]==0
+    assert evidence["all_formula_values_checked"] is False
+
+
+def test_general_workbook_formula_compiler_and_independent_results():
+    from agent_platform.artifact_formats import render_document,native_quality_evidence
+    from openpyxl import load_workbook
+    from io import BytesIO
+    spec={"sheet_name":"Inputs","rows":[["Item","Units","Price"],["Alpha",2,10],["Beta",3,20],["Alpha",4,15]],
+          "sheets":[{"name":"Model","rows":[["Metric","Result"]],
+              "formulas":{"B2":"=SUMPRODUCT(Inputs!B2:B4,Inputs!C2:C4)","B3":"=SUMIF(Inputs!A2:A4,\"Alpha\",Inputs!B2:B4)",
+                          "B4":"=SUMIFS(Inputs!C2:C4,Inputs!A2:A4,\"Alpha\",Inputs!B2:B4,\">2\")",
+                          "B5":"=IF(B3>5,ROUND(B4/2,0),0)",
+                          "B6":"=IFERROR(1/0,7)",
+                          "B7":"=VLOOKUP(\"Beta\",Inputs!A2:C4,3,FALSE)",
+                          "B8":"=INDEX(Inputs!C2:C4,MATCH(\"Alpha\",Inputs!A2:A4,0))",
+                          "B9":"=PMT(0,12,1200)",
+                          "B10":"=COUNTIF(Inputs!A2:A4,\"Al*\")",
+                          "B11":"=Inputs!$B$2^2+50%",
+                          "B12":"=IF(B3=6,\"OK\",\"FAIL\")"},
+              "expected_values":{"B2":140,"B3":6,"B4":15,"B5":8,"B6":7,"B7":20,"B8":10,"B9":-100,"B10":2,"B11":4.5}}]}
+    data=render_document("xlsx",spec)
+    wb=load_workbook(BytesIO(data))
+    try:
+        assert wb["Model"]["B7"].value==spec["sheets"][0]["formulas"]["B7"]
+        assert wb["Model"]["B12"].data_type=="f"
+    finally:wb.close()
+    evidence=native_quality_evidence("xlsx",data,spec)
+    assert evidence["formula_results_calculated"]==11
+    assert evidence["expected_values_checked"]==10
+
+
+@pytest.mark.parametrize("formula",["='[other.xlsx]Data'!A1","=INDIRECT(\"A1\")","=SUM(A1:A2)+WEBSERVICE(\"https://example.invalid\")","=B2**2","=VLOOKUP(1,A1:B2,2,TRUE)"])
+def test_bounded_workbook_rejects_unsupported_formula(formula):
+    from agent_platform.artifact_formats import render_document
+    with pytest.raises(ValueError):
+        render_document("xlsx",{"rows":[[1,2],[3,4]],"formulas":{"C1":formula}})
+
+
+def test_workbook_cross_sheet_cycle_and_quoted_names():
+    from agent_platform.artifact_formats import render_document
+    spec={"sheet_name":"Input Data","rows":[[10]],"sheets":[{"name":"Model","rows":[[None]],
+          "formulas":{"A1":"='Input Data'!$A$1+2"},"expected_values":{"A1":12}}]}
+    assert render_document("xlsx",spec)
+    with pytest.raises(ValueError,match="Circular spreadsheet formula"):
+        render_document("xlsx",{**spec,"formulas":{"A1":"=Model!A1"}})
+
+
+@pytest.mark.parametrize("kind",["docx","pdf","xlsx"])
+def test_wide_repair_preserves_table_content_and_formulas(kind):
+    from io import BytesIO
+    from agent_platform.artifact_formats import render_document,native_quality_evidence
+    spec={"title":"Wide","sections":[{"heading":"Data","table":[["A","B","C"],["1","2","3"]]}]}
+    if kind=="xlsx":
+        spec={"rows":[["A","B","C"],[1,2,None]],"formulas":{"C2":"=SUM(A2:B2)"},"expected_values":{"C2":3}}
+    revised={**spec,"layout_repair":"wide"}
+    raw=render_document(kind,revised)
+    assert not native_quality_evidence(kind,raw,revised)["requirements_missing"]
+    if kind=="docx":
+        from docx import Document
+        doc=Document(BytesIO(raw))
+        assert doc.sections[0].page_width>doc.sections[0].page_height
+        assert [[c.text for c in row.cells] for row in doc.tables[0].rows]==spec["sections"][0]["table"]
+    elif kind=="pdf":
+        from pypdf import PdfReader
+        page=PdfReader(BytesIO(raw)).pages[0]
+        assert page.mediabox.width>page.mediabox.height
+        assert "Data" in page.extract_text()
+    else:
+        from openpyxl import load_workbook
+        wb=load_workbook(BytesIO(raw))
+        assert wb.active["C2"].value=="=SUM(A2:B2)"
+        assert wb.active.page_setup.orientation=="landscape"
+        wb.close()
+
+
+def test_slide_reflow_preserves_text_and_corrects_overlap():
+    from io import BytesIO
+    from pptx import Presentation
+    from agent_platform.artifact_formats import render_document
+    element={"type":"rectangle","text":"First","x":1,"y":2,"w":3,"h":1,
+             "fill":"#FFFFFF","color":"#FFFFFF","size":20,"bold":False}
+    spec={"layout_repair":"reflow","slides":[{"title":"Workflow","elements":[element,{**element,"text":"Second"}]}]}
+    deck=Presentation(BytesIO(render_document("pptx",spec)))
+    shapes=[s for s in deck.slides[0].shapes if s.name.startswith("DZ authored element ")]
+    assert [s.text for s in shapes]==["First","Second"]
+    a,b=shapes
+    assert a.left+a.width<=b.left or b.left+b.width<=a.left or a.top+a.height<=b.top or b.top+b.height<=a.top
+    assert str(a.text_frame.paragraphs[0].font.color.rgb)=="000000"
+
+
+@pytest.mark.parametrize("formula",["=IFERROR(VLOOKUP(2,A1:B2,2,TRUE),0)","=IFERROR(MATCH(2,A1:A2,1),0)"])
+def test_unsupported_lookup_cannot_be_hidden_by_iferror(formula):
+    from agent_platform.artifact_formats import render_document
+    with pytest.raises(ValueError,match="Approximate lookups"):
+        render_document("xlsx",{"rows":[[1,2],[3,4]],"formulas":{"C1":formula}})
+
+
+def test_durable_repair_stages_and_qualifies_all_candidate_pages(monkeypatch):
+    import ast,asyncio,hashlib,json
+    from contextlib import asynccontextmanager
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from uuid import uuid4
+    from agent_platform.computer_artifacts import _durable_document_repair
+    from agent_platform import workspace_document_review as review_module
+    from agent_platform.artifact_formats import MIME
+
+    source_id=uuid4()
+    source_spec={"title":"Report","paragraphs":["Preserve the original content."]}
+    source_data=render_document("docx",source_spec)
+    source_digest=hashlib.sha256(source_data).hexdigest()
+    source_info={"id":str(source_id),"filename":"report.docx","sha256":source_digest,"content_type":MIME["docx"]}
+    rows={source_id:{"editor_source":b"sealed","sha256":source_digest}}
+    payloads={}
+    pages={}
+    publications=[]
+    class DB:
+        async def fetchrow(self,query,owner,file_id):
+            return rows.get(file_id)
+    @asynccontextmanager
+    async def database():
+        yield DB()
+    async def put(db,**kwargs):
+        fid=kwargs["artifact_id"];data=kwargs["data"]
+        assert fid not in rows
+        digest=hashlib.sha256(data).hexdigest()
+        metadata={"id":str(fid),"filename":kwargs["name"],"sha256":digest,"content_type":kwargs["mime"],"direction":"generated"}
+        payloads[fid]=(metadata,data)
+        rows[fid]={**metadata,"storage_state":"ready","delivery_role":"intermediate" if kwargs.get("internal_preview") else "final",
+                   "parent_artifact_id":kwargs.get("review_parent"),"editor_source":None}
+        publications.append(kwargs)
+        return metadata
+    async def get(db,*,owner,file_id):
+        return payloads[file_id]
+    async def save_editor(db,*,owner,info,kind,spec,parent):
+        from uuid import UUID
+        rows[UUID(info["id"])].update(editor_source=b"sealed",parent_artifact_id=parent)
+        assert spec["paragraphs"]==source_spec["paragraphs"]
+    async def load(db,*,owner,artifact_id,source,review_key):
+        return list(pages.get((owner,artifact_id,source,review_key),[]))
+    async def save(db,*,owner,artifact_id,source,review_key,run_id,row,receipt):
+        pages.setdefault((owner,artifact_id,source,review_key),[]).append(row)
+    async def execute(operation,args):
+        if operation=="artifact.import":
+            data=base64.b64decode(args["content_base64"])
+            return {"ok":True,"path":args["path"],"size_bytes":len(data),"sha256":hashlib.sha256(data).hexdigest()}
+        assert operation=="python.exec"
+        path,digest,page=ast.literal_eval(args["code"].splitlines()[0].split("=",1)[1])
+        preview={"path":"office-preview-"+digest[:24]+"-"+str(page)+".jpg","source_sha256":digest,
+                 "page":page,"total_pages":5,"renderer_profile":"a"*64,"image_sha256":format(page,"064x")}
+        return {"exit_code":0,"stdout":json.dumps(preview)}
+    async def review(preview):
+        return '{"status":"pass","issues":[]}',{"model":"vision"}
+    monkeypatch.setattr(artifacts,"require_run_artifact",AsyncMock())
+    monkeypatch.setattr(artifacts,"open_editor_source",lambda *args:{"kind":"docx","specification":source_spec})
+    monkeypatch.setattr(artifacts,"put",put)
+    monkeypatch.setattr(artifacts,"get",get)
+    monkeypatch.setattr(artifacts,"save_editor_metadata",save_editor)
+    monkeypatch.setattr(review_module,"load_durable_pages",load)
+    monkeypatch.setattr(review_module,"save_durable_page",save)
+    binding=SimpleNamespace(owner="owner",run_id=uuid4(),allowed_ids={source_id},db_factory=database,
+                            run=SimpleNamespace(execute=execute))
+    media=SimpleNamespace(authorize=AsyncMock())
+    def run():
+        binding.run_id=uuid4()
+        return asyncio.run(_durable_document_repair(binding,media,fid=source_id,info=source_info,kind="docx",
+            source_review_key="b"*64,issues=["clipped_text"],prompt="criteria",model="vision",
+            review=review,defer_review=False))
+    first=run()
+    assert first["reason"]=="candidate_staged" and first["repaired_artifact"] is None
+    assert len(publications)==1 and publications[0]["internal_preview"] is True
+    assert publications[0]["review_parent"]==source_id
+    second=run()
+    assert second["status"]=="incomplete" and second["reviewed_pages"]==4
+    assert len(publications)==1
+    third=run()
+    assert third["status"]=="repaired_visual_pass" and third["reviewed_pages"]==5
+    assert len(publications)==2 and not publications[1].get("internal_preview")
+    fourth=run()
+    assert fourth["repaired_artifact"]["previously_published"] is True
+    assert len(publications)==2

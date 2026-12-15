@@ -11,7 +11,7 @@ from .computer_run import _path
 
 # The program is executed inside the sandbox, never in the API process.
 _PROGRAM = r'''
-import json, math, subprocess, tempfile, time
+import hashlib, json, math, re, subprocess, tempfile, time
 from pathlib import Path
 
 cfg = json.loads(CONFIG)
@@ -35,8 +35,9 @@ def run(args, seconds):
         raise ValueError("Media operation failed: " + result.stderr[-1200:])
     return result.stdout
 
-def probe(path):
+def probe(path, demuxer=None):
     raw = run(["ffprobe", "-v", "error", "-protocol_whitelist", "file,pipe",
+               * (["-f", demuxer] if demuxer else []),
                "-show_entries", "format=duration:stream=codec_type,codec_name,duration,width,height",
                "-of", "json", path], 10)
     value = json.loads(raw)
@@ -62,6 +63,43 @@ def probe(path):
 def first(info, kind):
     return next((s for s in info["streams"] if s["codec_type"] == kind), None)
 
+
+def validate_video():
+    # Match the exact exported bytes before and after a real decode. Demuxers
+    # are fixed by the requested container family, never by untrusted content.
+    path=local(cfg["path"])
+    def identity():
+        p=Path(path)
+        if not 0<p.stat().st_size<=10*1024**2:
+            raise ValueError("Video outside artifact size bound")
+        return hashlib.sha256(p.read_bytes()).hexdigest()
+    digest=identity()
+    demuxer=cfg["demuxer"]
+    info=probe(path,demuxer)
+    video=first(info,"video")
+    if not video or not all(type(video.get(k)) is int and 0<video[k]<=8192 for k in ("width","height")):
+        raise ValueError("No supported video stream")
+    audio=first(info,"audio")
+    decoded=subprocess.run(["ffmpeg","-nostdin","-v","info","-xerror","-threads","1",
+                  "-protocol_whitelist","file,pipe","-f",demuxer,"-i",path,
+                  "-map","0:v:0","-map","0:a:0?",*(["-af","volumedetect"] if audio else []),
+                  "-nostats","-progress","pipe:1","-f","null","-"],
+                  stdin=subprocess.DEVNULL,capture_output=True,text=True,timeout=42,check=True)
+    progress=decoded.stdout
+    peak=re.findall(r"max_volume:\s*(-?\d+(?:\.\d+)?)\s*dB",decoded.stderr)
+    # A stream of silence is not evidence of narration. This measures signal,
+    # not spoken words or semantic synchronization.
+    audio_signal=bool(audio and peak and float(peak[-1])>-60.0)
+    frames=[int(line.split("=",1)[1]) for line in progress.splitlines()
+            if line.startswith("frame=") and line.split("=",1)[1].strip().isdigit()]
+    if not frames or max(frames)<1 or "progress=end" not in progress.splitlines() or identity()!=digest:
+        raise ValueError("Video decode or source identity unconfirmed")
+    print(json.dumps({"status":"validated","path":cfg["path"],"sha256":digest,
+                      "decode_checked":True,"video_frames":max(frames),
+                      "duration_ms":round(info["duration"]*1000),"audio_stream":audio is not None,
+                      "audio_signal":audio_signal,
+                      "width":video["width"],"height":video["height"],"semantic_verified":False}))
+
 def storyboard():
     target=local(cfg["output"],output=True)
     scenes=[]
@@ -74,8 +112,8 @@ def storyboard():
         if not track:
             raise ValueError("Storyboard narration stream missing")
         duration=track["duration"]
-        if elapsed+duration>180:
-            raise ValueError("Storyboard exceeds 3-minute bound")
+        if elapsed+duration>240:
+            raise ValueError("Storyboard exceeds 4-minute bound")
         scenes.append({"image":image,"audio":audio,"start":elapsed,"end":elapsed+duration,
                        "duration":duration,"index":i})
         elapsed+=duration
@@ -91,7 +129,7 @@ def storyboard():
             concat=[]
             for scene in scenes:
                 segment=work/("scene-%02d.mp4"%scene["index"])
-                bounded(["ffmpeg","-nostdin","-v","error","-n","-loop","1","-framerate","24",
+                bounded(["ffmpeg","-nostdin","-v","error","-n","-loop","1","-framerate","12",
                          "-protocol_whitelist","file,pipe","-i",scene["image"],
                          "-protocol_whitelist","file,pipe","-i",scene["audio"],
                          "-map","0:v:0","-map","1:a:0",
@@ -126,7 +164,9 @@ def storyboard():
         Path(target).unlink(missing_ok=True)
         raise
 
-if cfg["operation"] == "probe":
+if cfg["operation"] == "validate":
+    validate_video()
+elif cfg["operation"] == "probe":
     print(json.dumps({"path": cfg["path"], **probe(local(cfg["path"]))}))
 elif cfg["operation"] == "storyboard":
     storyboard()
@@ -166,6 +206,15 @@ else:
 
 
 def media_program(operation, **paths):
+    if operation=="validate":
+        if set(paths)!={"path","format"}:
+            raise ValueError("Expected video path and output container")
+        demuxers={"mp4":"mov","mov":"mov","m4v":"mov","webm":"matroska","mkv":"matroska","avi":"avi"}
+        path=_path(paths["path"])
+        if path=="." or paths["format"] not in demuxers:
+            raise ValueError("Unsupported video container")
+        config=json.dumps({"operation":operation,"path":path,"demuxer":demuxers[paths["format"]]})
+        return "CONFIG = " + repr(config) + "\n" + _PROGRAM
     if operation=="storyboard":
         if set(paths)!={"scenes","output"} or type(paths["scenes"]) is not list or not 1<=len(paths["scenes"])<=8:
             raise ValueError("Invalid bounded storyboard")
@@ -218,7 +267,7 @@ def computer_media_tools(binding):
 
     @tool
     async def computer_compose_storyboard(scenes:list[dict[str,str]],output:str)->dict:
-        """Create a narrated slide video from ordered image/audio pairs. Each visual's duration is derived from its own narration. Up to eight scenes and three minutes. Returns scene timeline and decode evidence, not semantic approval."""
+        """Create a narrated slide video from ordered image/audio pairs. Each visual's duration is derived from its own narration. Up to eight scenes and four minutes. Returns scene timeline and decode evidence, not semantic approval."""
         return await execute("storyboard",scenes=scenes,output=output)
 
     result = [computer_probe_media, computer_mux_media,computer_compose_storyboard]

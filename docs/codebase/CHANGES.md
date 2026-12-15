@@ -1,5 +1,486 @@
 # Codebase change records
 
+## 2026-12-15 — Reconcile adaptive workspace with integrated develop
+
+- `.github/workflows/dragonzpyder-api.yml`, `.github/workflows/mcp-connections.yml`, `android/app/src/main/java/xyz/dragonzpyder/android/DragonApi.java`, `api/agent_platform/file_skills.py`, `api/agent_platform/first_party_chat.py`, `api/agent_platform/harness.py`, `api/agent_platform/mcp_actions.py`, `api/agent_platform/mcp_managed_catalog.py`, `api/agent_platform/native_workflows.py`, `api/agent_platform/runtime.py`, `api/main.py`, `api/tests/test_native_harness_extensions.py`, `api/tests/test_surface_registry.py`, `docs/codebase/FILE_INDEX.md`, `docs/codebase/IMPLEMENTATION.md`, `web/frontend/src/runtime.jsx`, `web/frontend/src/workspace-controller.js`: three-way reconciliation preserves both parent changes, including combined API test coverage, recovery-authority memory boundary, exact MCP schema fencing, durable write restrictions, and authoring/runtime contracts. Both parents retained; integrated validation required. Prior Android parity limitations and provider qualification gaps are not waived.
+
+## 2026-12-15 — Admin command center integrated qualification
+
+- `api/tests/test_execution_journal_revision.py`: Document observation-time revision, lost acknowledgement and schema initialization regressions.
+- `api/tests/test_usage_audit.py`: Document gateway context accounting and owner-scoped deployment evidence regression with disposable PostgreSQL.
+- `api/tests/test_harness_product_surface.py`: Compare shared tool names and schemas, not closure identity, and verify independent timezone bindings.
+- `web/frontend/tests/admin-usability.spec.js`: Scope duplicate diagnostic labels to the intended inspector region or table without weakening assertions.
+- `api/admin_evidence.py`, `api/agent_platform/first_party_chat.py`, `api/agent_platform/harness.py`, `api/agent_platform/hatchet_cron.py`, `api/agent_platform/hatchet_library_events.py`, `api/agent_platform/native_workflows.py`: Reconcile admin and timezone contracts with the merged recovery and bounded harness baseline; preserve callback error allowlist and existing recovery authorization.
+- `.github/workflows/dragonzpyder-api.yml`, `api/tests/test_admin_evidence.py`, `docs/codebase/FILE_INDEX.md`: Preserve both test inventories, evidence tests and path inventory through integration.
+
+## 2026-12-15 — Integrated artifact delivery regression fixture
+
+- `api/tests/test_cross_capability_media.py`: Match the real artifact metadata contract by including the filename in the existing delivery-role fixture. Test that wrong-owner and wrong-run requests cannot update delivery roles, and that an internal authoring review candidate cannot be designated final but remains eligible for intermediate classification. The production publication guard is unchanged; no security check is removed. Requalify the combined revision.
+
+## 2026-12-15 — Integrated objective, professional authoring and core harness qualification
+
+Reconcile source heads #404 9c5138c0, #406 392d3106 and #409 ea066f72 on #407; preserve all source commits and unchanged develop. Their exact source revisions independently passed 6/6, 6/6 and 4/4 workflows respectively; this new combined tree requires its own CI.
+
+- `api/agent_platform/mcp_actions.py`: Compose existing Workspace plan and preview fields with foreground recovery scope; retain PDF export reference-only projection and attachment echo redaction for other provider responses.
+- `api/agent_platform/mcp_managed_catalog.py`: Pass both trusted authoring stage/read context and recovery scope to existing action admission, without changing grant or approval behavior.
+- `api/agent_platform/foreground_recovery.py`: Include authoring plan digest, verification read context and preview run identity in exact recovery matching; first population after creation must retain the original plan digest. Preserve conservative handling of subsequent phases and uncertain writes.
+- `api/tests/test_first_party_request_ledger.py`: Cover exact reuse, changed authoring plan requiring review and fresh verification reads after changed context or preview run.
+- `.github/workflows/dragonzpyder-api.yml`: Reconcile the objective and core-harness regression inventories; preserve SDK and PostgreSQL qualification.
+- `api/agent_platform/artifacts.py`, `api/agent_platform/computer_artifacts.py`, `api/agent_platform/execution_contract.py`, `api/agent_platform/harness.py`, `api/agent_platform/runtime.py`, `api/tests/test_mcp_actions.py`, `docs/codebase/FILE_INDEX.md`: Combine verified nonoverlapping source patches, preserving both objective recovery and authoring/harness changes.
+
+No production merge, migration, deployment or real provider action was performed by this integration. Live authenticated and migration acceptance remain explicit release gates.
+
+## 2026-12-15 — Foreground recovery admission and activation evidence
+
+- `api/agent_platform/computer_admission.py`: Bind foreground process admission to original request and operation digest; persist return evidence and fence unresolved or already-dispatched prior non-read operations.
+- `api/agent_platform/computer_run.py`: Bind per-operation Personal process admission before dispatch and persist the returned operation evidence before treating it as returned.
+- `api/agent_platform/hatchet_cron.py`: Invoke the supplied foreground activation authorization hook before direct cron creation; leave draft preparation and existing grants in place.
+- `api/agent_platform/hatchet_library_events.py`: Invoke the supplied activation authorization hook for event draft creation and exact subscription confirmation, preserving the existing confirmation path.
+- `api/agent_platform/migrations/20261126_computer_admission.sql`: Add nullable foreground request, operation, return and effect digest fields and read-only classification to the existing allocation ledger.
+
+Documentation reconciles the existing code on 3e9dd41e; no runtime or migration behavior changed. Fresh exact-head CI and authenticated recovery acceptance remain required.
+
+
+## 2026-12-14 — Persistent Personal disk and workflow activation recovery
+
+- `api/agent_platform/computer_admission.py`, `api/agent_platform/computer_run.py`: Persist request-linked, signed Personal process return digests; reject ambiguous or repeated mutations while allowing proven read-only operations.
+- `api/agent_platform/foreground_recovery.py`: Reopen only the original authenticated Personal filesystem backend; reconcile exact file writes by signed byte readback and reconcile durable finite, cron and event identities against their existing scheduler ledgers.
+- `api/agent_platform/first_party_chat.py`: Pin the actual Personal backend and workflow capability; persist immutable root activation claims and exact drafts; restore original workflow authority and project existing scheduler receipts.
+- `api/agent_platform/native_workflows.py`, `api/agent_platform/hatchet_cron.py`, `api/agent_platform/hatchet_library_events.py`: Integrate the original activation grant into existing tool adapters, retaining explicit confirmation and original relative scheduling time.
+- `api/agent_platform/migrations/20261125_first_party_request_ledger.sql`, `api/agent_platform/migrations/20261126_computer_admission.sql`: Add private request and process reconciliation columns.
+- `api/tests/test_first_party_request_ledger.py`, `api/tests/test_first_party_request_ledger_postgres.py`: Exercise disk/backend proof, exact scheduler receipt and root claim isolation.
+- `docs/codebase/UNIVERSAL_ARTIFACT_MEDIA_RECOVERY.md`: Document Personal disk and scheduler recovery boundaries.
+
+
+## 2026-12-14 — Recovery admission ceiling and completion projection
+
+- `api/agent_platform/first_party_chat.py`: Record the initial consent ceiling and narrow it to actual bound capabilities; preserve digest-bound native quality; distinguish completed execution from unverified semantics and scheduling.
+- `api/agent_platform/foreground_recovery.py`: Capture current server capability consent before first dispatch.
+- `api/tests/test_first_party_request_ledger.py`: Verify digest-bound native quality and reject fabricated semantic verification.
+- `docs/codebase/UNIVERSAL_ARTIFACT_MEDIA_RECOVERY.md`: Document completion and admission semantics.
+
+
+## 2026-12-14 — Recovery connection and native document receipts
+
+- `api/agent_platform/foreground_recovery.py`: Recognize exact prior connection controls after the original account is explicitly authorized; reconcile known external completion receipts without re-dispatch.
+- `api/agent_platform/effect_reconciliation.py`: Recover native document and spreadsheet publications from exact encrypted source specifications and matching immutable artifact readback.
+- `api/tests/test_first_party_request_ledger.py`: Reject unrelated account expansion during recovery.
+- `docs/codebase/UNIVERSAL_ARTIFACT_MEDIA_RECOVERY.md`: Document exact connection and native source proofs.
+
+
+## 2026-12-14 — Foreground pre-dispatch fence
+
+- `api/agent_platform/first_party_chat.py`: Atomically claim first graph dispatch and recover a server-reserved conversation before its first checkpoint only when no dispatch was possible.
+- `api/agent_platform/foreground_recovery.py`: Admit exact never-dispatched recovery proof and check cancellation across all ancestors and the current successor.
+- `api/agent_platform/migrations/20261125_first_party_request_ledger.sql`: Add a nullable dispatch fence so old rows remain unknown.
+- `api/tests/test_first_party_request_ledger_postgres.py`: Assert one durable successor reservation under concurrent worker wakes.
+- `docs/codebase/FILE_INDEX.md`: Index the foreground recovery module.
+- `docs/codebase/UNIVERSAL_ARTIFACT_MEDIA_RECOVERY.md`: Document authoritative pre-dispatch recovery.
+
+
+## 2026-12-14 — Recovery artifact lineage
+
+- `api/agent_platform/artifacts.py`: Allow an exact authenticated recovery successor to read ready artifacts from its verified owner/conversation/ancestry, including intermediate work for reconstruction.
+- `api/agent_platform/foreground_recovery.py`: Bind the successor, owner and conversation to the run-local trusted recovery context.
+- `api/agent_platform/first_party_chat.py`: Preserve digest-bound native quality receipts and reconcile all bounded final candidates independently of the five selected attachments.
+- `api/tests/test_first_party_request_ledger.py`: Cover same-lineage scope and reject foreign owners and successors.
+- `docs/codebase/UNIVERSAL_ARTIFACT_MEDIA_RECOVERY.md`: Document recovered input versus final output scope.
+
+
+## 2026-12-14 — Recovery capability reconciliation
+
+- `api/agent_platform/foreground_recovery.py`: Restore a private server-pinned capability ceiling and same-objective lineage; reconcile exact action identities, native output digests and isolated computer cleanup; wait for explicit approval receipts.
+- `api/agent_platform/first_party_chat.py`: Persist actual capability bindings, revalidate live session authority, and bind fresh isolated compute, metered media and scoped MCP to the existing foreground executor.
+- `api/agent_platform/mcp_actions.py`: Reconcile encrypted prior action rows under the existing owner mutation lock; reuse exact completed receipts, block uncertain effects and require exact review for changed subsequent writes.
+- `api/agent_platform/mcp_managed_catalog.py`: Carry recovery scope into existing action and reviewed read paths.
+- `api/agent_platform/media_tools.py`: Enforce ancestry-wide paid media attempt and digest fences, preserving existing quota.
+- `api/agent_platform/migrations/20261125_first_party_request_ledger.sql`: Bound automatic successor attempts per root.
+- `api/tests/test_first_party_request_ledger.py`: Exercise exact action reuse, changed-argument review, capability ceiling and cleanup wait.
+- `api/tests/test_first_party_request_ledger_postgres.py`: Retain original private session lookup through a deterministic successor.
+- `docs/codebase/UNIVERSAL_ARTIFACT_MEDIA_RECOVERY.md`: Document capability-specific recovery limits and qualification.
+
+No new scheduler, model retry middleware, or unattended arbitrary effect authority. Persistent personal filesystem replay and unknown external effects remain fenced.
+
+
+## 2026-12-14 — Authenticated foreground recovery
+
+- `api/agent_platform/foreground_recovery.py`: Reconcile exact checkpoint operations, recheck original browser-session authority, reserve a deterministic successor in the existing ledger, and dispatch restricted foreground work from the private worker.
+- `api/agent_platform/first_party_chat.py`: Persist objective admission, isolate approval continuations, retain digest-bound evidence, bind original session reference privately, and restrict unattended capabilities and cancellation.
+- `api/agent_platform/artifacts.py`: Bind native authoring quality receipts to published content digests.
+- `api/agent_platform/execution_contract.py`: Record exact readback artifact IDs and digests for each explicit requirement.
+- `api/agent_platform/mcp_actions.py`: Bind approval readback to its exact originating request.
+- `api/agent_platform/migrations/20261125_first_party_request_ledger.sql`: Add private admission and bounded recovery fields without changing the terminal response invariant.
+- `api/agent_platform/native_workflows.py`: Add worker-token-protected bounded foreground recovery wake using the existing Hatchet worker.
+- `api/agent_platform/worker.py`: Register the opt-in foreground recovery wake.
+- `api/tests/test_first_party_request_ledger.py`: Cover recovery proof, stable successor and capability isolation.
+- `api/tests/test_first_party_request_ledger_postgres.py`: Cover admission persistence and terminal response invariant.
+- `api/tests/test_mcp_actions.py`: Check origin-specific approval and its exact public control projection.
+- `docs/codebase/UNIVERSAL_ARTIFACT_MEDIA_RECOVERY.md`: Document recovery scope and remaining qualification.
+
+This default-off increment executes restricted foreground continuation, not arbitrary external effects or computer/media replay. Live worker restart, provider-specific effect verification and exact-head CI remain required.
+
+
+## 2026-12-13 — Workstation and reliability branch reconciliation
+
+- `api/agent_platform/computer_artifacts.py`: Preserve both newly merged workstation sampled visual review and digest-bound decoded-media publication, exact artifact scopes and bounded structural receipts. A matching review digest does not establish semantic quality.
+- `api/agent_platform/harness.py`: Retain both merged workstation review guidance and explicit original objective, attachment and validation instructions.
+
+Reconciled fixed branch heads against the current develop commit without discarding upstream paths. Fresh combined CI is required; CAD/GL tools remain deferred by the merged workstation scope change, not silently enabled.
+
+## 2026-12-13 — Interrupted request objective recovery
+
+- `api/agent_platform/first_party_chat.py`: Attach a bounded private server-owned original objective and ancestry to the exact human checkpoint message. The existing maintenance worker recovers it only from that turn, retains non-intermediate verified files and exact returned video quality receipts matched to stored digests, and strips the private continuation snapshot from status responses. No inference, external action, or permission is replayed by recovery.
+- `api/tests/test_first_party_request_ledger.py`: Exercise LangChain message conversion, exact request identity and ancestry, rejection of untrusted or malformed objective metadata, and digest/receipt validation of recovered media.
+
+These changes make interrupted objective evidence more complete, but do not authorize unattended re-execution of unresolved operations. Legacy checkpoints without server-owned objective metadata remain incomplete and are never assigned a fabricated original objective. Exact-head CI and real restart/provider acceptance remain required.
+
+## 2026-12-13 — Required reliability test coverage and path-specific records
+
+- `.github/workflows/dragonzpyder-api.yml`: Install and check FFmpeg/ffprobe before the agent tests, and explicitly run the cross-capability media, binary attachment binding, and dynamic onboarding regression suites. Previously the explicit CI selection omitted these suites.
+- `api/agent_platform/mcp_interactive.py`: Carry exact scoped artifact binding descriptors through provider-driven interactive invocation and validate materialized arguments.
+- `api/agent_platform/mcp_network_boundary.py`: Preserve the signed binary descriptor in isolated interactive operations without expanding ordinary input bounds.
+- `api/agent_platform/media_tools.py`: Resolve prior published artifacts using trusted foreground scope, retaining explicit scheduled and voice grants.
+- `api/tests/test_mcp_artifact_binding.py`: Exercise large binary forms, restricted identities and read-only Sent metadata verification without resending.
+- `api/tests/test_shared_artifacts_postgres.py`: Exercise real owner/conversation/digest authorization, output discovery and cancellation in PostgreSQL.
+- `apps/sandbox_runner/mcp_runner.mjs`: Admit exact pinned signed Workspace binary forms, preserving ordinary and app payload limits.
+- `apps/sandbox_runner/tests/mcp_artifact_transport.test.mjs`: Verify acceptance of actual-sized binary forms and rejection of foreign identity, unreviewed policy and ordinary oversized requests.
+
+Head 8199ebed passed API, general CI, scoped sandbox and isolated MCP checks, but failed the documentation gate because grouped path records did not match its one-path-per-line parser. Dedicated new suites were not all run. Fresh exact-head CI remains mandatory.
+
+## 2026-12-13 — Digest-bound video quality and exact historical action receipts
+
+- `api/agent_platform/media_composition.py`: Add an isolated video validation program using fixed container demuxers, source digest before/after decoding, positive decoded frame count, measured duration and a non-silent audio signal check. Extend narration-timed static storyboards to four minutes at 12 fps, retaining wall-clock and storage bounds. No claim of speech recognition or visual synchronization.
+- `api/agent_platform/computer_artifacts.py`: Validate video before publication, enforce consistent filename/MIME, compare the validated digest with exported bytes, and retain structural receipts alongside independent storage readback.
+- `api/agent_platform/first_party_chat.py`: Pass the trusted quality receipt collector to computer publication; recover digest-matched video validation receipts from settled continuation ancestry and show upper duration bounds correctly.
+- `api/agent_platform/execution_contract.py`: Recognize explicit companion-output clauses after a direct creation request; require one exact published video to satisfy decode, non-silent audio when requested, and explicit duration-range obligations. Do not combine passing properties of different drafts.
+- `api/agent_platform/mcp_actions.py`, `api/agent_platform/mcp_managed_catalog.py`: Allow exact historical action receipt lookup to rebuild current dynamic discovery only after encrypted record integrity, owner and conversation checks. No redispatch.
+- `api/agent_platform/harness.py`: Distinguish decoded audio signal from verified spoken narration/caption quality and retain user requirements.
+- `api/tests/test_cross_capability_media.py`: Real FFmpeg positive/negative fixtures for audible, silent, video-only and fake MP4; verify duration range, companion file and exact digest constraints.
+- `api/tests/test_mcp_actions.py`: Verify historical receipt recovery, cross-owner/conversation denial before rediscovery and no duplicate mutation.
+
+Local command smoke tests using actual FFmpeg confirmed positive frames and progress for three synthetic files and peak audio -17.7 dB versus -91 dB for silence. These are not exact-head CI, provider acceptance or full semantic QA. Exact-head CI required. Google Gmail MCP get_message provides attachment metadata; as of 2026-12-01, RAW attachment retrieval requires a separate Gmail REST attachment read. No new REST egress or production scopes were authorized.
+
+## 2026-12-13 — Committed artifact continuity and provider-form attachment delivery
+
+- `api/agent_platform/artifacts.py`: Authorize historical generated outputs only with exact owner, current accepted request, same conversation, settled publishing request and committed artifact digest; exclude intermediate assets. Expose bounded metadata without retrieving bytes.
+- `api/agent_platform/first_party_chat.py`: Supply trusted foreground conversation scope to artifact, computer, media and MCP resolution, and bounded published metadata to the model independent of history compaction.
+- `api/agent_platform/computer_artifacts.py`, `api/agent_platform/media_tools.py`: Carry optional trusted conversation scope through byte resolution while retaining existing explicit workflow/voice grants.
+- `api/agent_platform/mcp_artifact_binding.py`: Bind authorized historical IDs; accept exact signed binary operations through pinned Google provider-driven forms while retaining aggregate and wire limits.
+- `api/agent_platform/mcp_actions.py`: Materialize bound bytes only for the dispatch leg, retain reference-only approval state, redact echoed bytes, and record bounded exact Gmail Sent metadata readback after completed send. Readback denial or mismatch never reopens a completed mutation.
+- `api/agent_platform/mcp_interactive.py`, `api/agent_platform/mcp_network_boundary.py`, `apps/sandbox_runner/mcp_runner.mjs`: Carry and validate the exact binary descriptor and signed connection/capability scope through provider approval legs. No blanket increase to ordinary request bounds.
+- `api/agent_platform/mcp_managed_catalog.py`, `api/agent_platform/harness.py`: Explain authorized cross-turn artifact binding and distinguish verified Sent metadata from attachment byte equality and recipient inbox delivery.
+- `api/agent_platform/workspace_results.py`: Match exact sent ID, labels, recipients, subject and attachment filename/MIME metadata without exposing those values in verification status.
+- `api/tests/test_mcp_artifact_binding.py`, `api/tests/test_shared_artifacts_postgres.py`, `apps/sandbox_runner/tests/mcp_artifact_transport.test.mjs`: Cover large binary provider-form transport, rejected foreign/app scopes, historical artifact authorization, exact sent metadata and read denial without mutation replay.
+
+Prior integrated revision 195cc96 passed all five workflows; all six Google public catalogs and both authenticated GitHub SDK reads passed isolation checks. New changes require exact-head CI and a real authorized Gmail attachment send/readback. Metadata verification does not prove bytes received or inbox delivery. The historical denial reason was not retained. No production deployment or external write was performed in this repair pass.
+
+
+## 2026-12-13 — Objective reliability integration and precise recovery
+
+- `api/agent_platform/mcp_managed_catalog.py`: Integrate #394's current-account action resolution before describe/prepare. Live metadata cache remains authority-rechecked; current exact schemas still gate dispatch.
+- `api/tests/test_dynamic_mcp_onboarding.py`: Integrate cross-turn discovery, external-recipient, unknown-tool and revocation regressions.
+- `api/admin_evidence.py`: Integrate #395 independent aggregate gateway coverage when application lookup cannot establish a unique correlation; retain newer develop transport implementation; expose missing advertised action code.
+- `api/tests/test_admin_evidence.py`: Cover absent, unavailable and ambiguous application ledger correlation without leaking owner/call IDs.
+- `api/observability.py`: Send the reviewed Langfuse ingestion version header.
+- `apps/sandbox_runner/trace_export.mjs`: Send the same ingestion version header from the isolated runner.
+- `api/agent_platform/first_party_chat.py`: Retain effective objective/selected artifacts through approval resumes; reject superseded continuation requests under the conversation lock; propagate reconciliation requirements from ancestors.
+- `api/agent_platform/runtime.py`: Clear only an exact proven pre-dispatch failure after a subsequent observed matching action receipt; retain unresolved/uncertain effects.
+- `api/agent_platform/execution_contract.py`: Keep objective status unconfirmed on an external action failure even when artifacts are verified.
+- `api/agent_platform/run_telemetry.py`: Include missing advertised action in the closed diagnostic code set.
+- `api/tests/test_cross_capability_media.py`: Cover exact matching, unrelated actions, reserved effects and approval ancestry.
+
+Retain newer pinned Google routing implementation from develop rather than reintroducing superseded #395 transport. Original CI: #393 image build and isolation passed but Manim/PyAV encoder failed; #395 authenticated GitHub reads passed both SDKs, public Workspace discovery blocked five services. Latest integrated CI and real authorized attachment send/readback remain required. No production scope expansion or deployment.
+
+## 2026-12-13 — Objective reliability and artifact continuity
+
+- `api/admin_evidence.py`: Project closed failure categories in per-request callback evidence, excluding raw provider content.
+- `api/agent_platform/execution_contract.py`: Require a native video artifact for direct video creation rather than treating HTML or audio as fulfillment.
+- `api/agent_platform/first_party_chat.py`: Recover final artifacts across authenticated continuation ancestry, preserve original objective and exact routine action identity, and re-read recovered outputs.
+- `api/agent_platform/run_telemetry.py`: Retain allowlisted operational failure categories only for trusted tool envelopes.
+- `api/agent_platform/runtime.py`: Mark unresolved external action failures incomplete even when discovery succeeded.
+- `api/agent_platform/workspace_results.py`: Distinguish local permission and action-policy denial from provider failures.
+- `api/tests/test_cross_capability_media.py`: Exercise failed external actions, continuation ancestry, video format and diagnostic redaction.
+
+Initial API and general CI passed; authenticated cross-provider acceptance, automatic recovery and remaining objective/effect reconciliation are outstanding.
+
+## 2026-12-15 — Authoring ledger PostgreSQL regression fix
+
+- `api/agent_platform/workspace_document_review.py`: Explicitly bind the source SHA-256 SQL parameter as text and cast to the ledger column type for insertion, preserving exact artifact identity and receipt predicates. Fixes the real PostgreSQL regression on head a25dd56c; no security checks removed.
+
+
+## 2026-12-14 — Durable native document repair and integration regression
+
+- `api/agent_platform/artifacts.py`: Reserve internal repair-candidate names, bind staging to a native source and deny final designation of unqualified intermediate candidates. Existing quota and encrypted storage remain in use.
+- `api/agent_platform/computer_artifacts.py`: Bind visual requests to source and page identity; stage and qualify large native repair candidates across separately authorized review windows before publishing one immutable final copy.
+- `api/agent_platform/workspace_document_review.py`: Reconcile durable page evidence with immutable source and returned media ledger receipts.
+- `api/agent_platform/file_skills.py`: Expose continued review and repair procedures without adding grants.
+- `api/tests/test_shared_artifacts.py`: Verify staged repair, incomplete coverage and deterministic final publication across runs with mocked storage and renderer transport.
+- `api/tests/test_mcp_actions.py`: Exercise actual phased native Docs tool routing with synthetic provider responses; exercise durable page persistence and owner isolation in isolated PostgreSQL CI.
+- `docs/workspace-authoring-qualification.md`: Record new staged repair and remaining release gates.
+
+No production migration, merge, deployment, core inference, context or shared retry changes.
+
+## 2026-12-14 — Expanded authoring qualification and defect-specific repairs
+
+- `api/agent_platform/workspace_authoring.py`: Add phased native Docs tables and linear diagrams, page setup, adaptive slide grids and editable process connectors.
+- `api/agent_platform/workspace_quality.py`: Verify native table skeletons, exact content, page layout and process connectors.
+- `api/agent_platform/mcp_managed_catalog.py`: Guard native table fill behind exact provider skeleton readback.
+- `api/agent_platform/workspace_local_formula.py`: Independently calculate bounded cross-sheet formulas, exact lookups, conditional aggregations and common finance functions; reject cycles and unverified semantics.
+- `api/agent_platform/artifact_formats.py`: Use the workbook oracle and defect-specific wide-page and slide-reflow repairs.
+- `api/agent_platform/workspace_document_review.py`: Track source-bound full-page coverage across authorized runs; choose safe repair strategies.
+- `api/agent_platform/office_visual_render.py`: Include exact renderer profile in page evidence.
+- `api/agent_platform/file_skills.py`: Include PDF renderer profile and deterministic raster diagnostics.
+- `api/agent_platform/computer_artifacts.py`: Persist and resume bounded document review windows without changing grants.
+- `api/agent_platform/migrations/20261214_document_visual_pages.sql`: Add isolated authoring page evidence table; migration not applied.
+- `api/tests/test_workspace_quality.py`: Exercise table placement, adaptive layouts, defect classification and multi-window review.
+- `api/tests/test_shared_artifacts.py`: Exercise expanded workbook formulas, wide repair and slide reflow.
+- `docs/workspace-authoring-qualification.md`: Specify supported capabilities, migration and qualification blockers.
+- `docs/codebase/FILE_INDEX.md`: Index the new evaluator and authoring ledger.
+
+No merge, deployment, migration application, shared inference, context or retry middleware changes. Exact-head CI and authenticated provider qualification remain mandatory.
+
+## 2026-12-14 — Authoring capability preflight and bounded visual repair
+
+- `api/agent_platform/workspace_authoring.py`, `api/agent_platform/workspace_formula_security.py`, `api/agent_platform/workspace_quality.py`, `api/agent_platform/mcp_managed_catalog.py`: Preflight compiler features, readable geometry and actual provider schemas; strengthen local formula admission.
+- `api/agent_platform/artifact_formats.py`, `api/agent_platform/artifacts.py`, `api/agent_platform/file_skills.py`: Preserve absolute/mixed spreadsheet references; independently calculate admitted formulas, reject known calculation failures, expose compact layout repair without changing content.
+- `api/agent_platform/office_visual_render.py`, `api/agent_platform/computer_artifacts.py`, `api/agent_platform/workspace_document_review.py`: Source-bound document raster assessment, persisted vision receipts, one safe same-run native repair, candidate re-render and verified version publication. Existing authorization, media budgets and computer grants are unchanged.
+- `api/tests/test_workspace_quality.py`, `api/tests/test_shared_artifacts.py`, `api/tests/test_office_visual_render.py`: Cover strict verdict and identity, repair and partial/unknown outcomes, format content preservation, formula errors and real Office rasterization.
+- `docs/workspace-authoring-qualification.md`, `docs/codebase/FILE_INDEX.md`: Record scope, exact limitations and qualification gates. No shared inference/context/retry changes; no merge/deployment.
+
+## 2026-12-14 — Everyday authoring primitives and readback
+
+- `api/agent_platform/workspace_authoring.py`: Compile native flat lists, section page breaks, bounded freeform slides, and sheet navigation controls without changing authorization or batch limits.
+- `api/agent_platform/workspace_quality.py`: Verify authored lists, explicit page breaks, freeform content and sheet navigation metadata; extend readback masks.
+- `api/agent_platform/mcp_managed_catalog.py`: Expose expanded authoring schemas and retain spreadsheet navigation inventory during bounded reads.
+- `api/agent_platform/artifact_formats.py`: Generate heading hierarchy, list and section pagination in downloadable PDF/DOCX; permit a named primary XLSX worksheet and read back its actual dimensions.
+- `api/agent_platform/artifacts.py`, `api/agent_platform/file_skills.py`: Expose authoring controls in existing tools and reviewed instructions.
+- `api/tests/test_workspace_quality.py`, `api/tests/test_shared_artifacts.py`: Add native request/readback fixtures and real downloadable format regression cases.
+- `docs/workspace-authoring-qualification.md`: Record feature scope and remaining qualification gates.
+
+## 2026-12-14 — Native Google PDF review export
+
+- `api/agent_platform/workspace_pdf_preview.py`: Verify exact Drive identity, PDF MIME, base64 bounds and readback; store a same-run intermediate artifact without forwarding binary content to inference.
+- `api/agent_platform/artifacts.py`: Atomically mark internal PDF previews as intermediate and suppress automatic library generation events for them.
+- `api/agent_platform/mcp_actions.py`: Bind preview run identity to the exact authorized Drive read and persist compact preview metadata through provider approval.
+- `api/agent_platform/mcp_managed_catalog.py`: Expose bounded native PDF preview export using the reviewed Drive read grant and ordinary provider approval path.
+- `api/tests/test_workspace_quality.py`: Exercise strict PDF preview identity, MIME and transport limits.
+
+## 2026-12-14 — Professional Workspace templates and isolated rendering
+
+- `.github/workflows/mcp-connections.yml`: Run native Workspace regression tests and trigger on structured authoring and template changes.
+- `.github/workflows/scoped-sandbox-runner.yml`: Run credential-free actual Office conversion fixtures and active-content rejection tests.
+- `api/agent_platform/artifact_formats.py`: Apply versioned design profiles to native PDF, DOCX, XLSX and PPTX; use editable styles, covers, page fields and table palettes.
+- `api/agent_platform/artifacts.py`: Advertise optional built-in templates while preserving the existing authenticated artifact publication path.
+- `api/agent_platform/computer_artifacts.py`: Add source-bound Office rendering and optional image hash verification using the existing authorized computer and vision operations.
+- `api/agent_platform/document_templates.py`: Define versioned server-owned professional template profiles and authoring skill discovery without accepting executable template paths.
+- `api/agent_platform/file_skills.py`: Expose built-in template IDs and source-bound final-page review procedures to the authoring agent.
+- `api/agent_platform/mcp_actions.py`: Persist immutable Workspace plan fingerprints, stable batch identities and phase-specific readback contexts.
+- `api/agent_platform/mcp_managed_catalog.py`: Compile and validate native Workspace plans, retain resource IDs, read back exact content and never replay uncertain writes.
+- `api/agent_platform/office_visual_render.py`: Preflight Office packages in the isolated task environment and render bounded actual pages with a fresh LibreOffice profile.
+- `api/agent_platform/workspace_authoring.py`: Generate native styled Workspace content, charts and cards; enforce ordered batch bounds and structured formula admission.
+- `api/agent_platform/workspace_cell_checks.py`: Compare expected numeric values and formula identities with provider-calculated cells without evaluating remote expressions.
+- `api/agent_platform/workspace_forecast.py`: Build an editable scenario forecast with an independent numerical recurrence and dashboard assertions.
+- `api/agent_platform/workspace_formula_security.py`: Restrict structured spreadsheet formulas to approved local functions and distinguish literal strings from formulas.
+- `api/agent_platform/workspace_quality.py`: Validate native structures, planned content, bounded readbacks, formula errors and slide geometry without claiming pixel approval.
+- `api/tests/test_mcp_actions.py`: Exercise exact plan and ordered-stage receipt fencing with an isolated PostgreSQL fixture.
+- `api/tests/test_office_visual_render.py`: Exercise hostile-package rejection and actual DOCX/XLSX/PPTX raster conversion using trusted offline fixtures.
+- `api/tests/test_shared_artifacts.py`: Test professional built-in templates, cover styling, page fields and native Workspace layout requests.
+- `api/tests/test_workspace_quality.py`: Exercise structural validation, provider resource envelopes, calculation assertions and structured formula safety.
+- `apps/sandbox_runner/Dockerfile.namespace`: Install LibreOffice Writer, Calc and Impress plus fallback fonts in the network-isolated computer image.
+
+## 2026-12-13 — Native Workspace authoring, readback and recovery
+
+- `api/agent_platform/workspace_authoring.py`, `api/agent_platform/workspace_forecast.py`: Compile structured Docs, Sheets and Slides authoring plans; bound ordered provider batches and freeze the exact plan digest; deterministic SaaS scenario template and independent calculation oracle.
+- `api/agent_platform/workspace_quality.py`, `api/agent_platform/workspace_cell_checks.py`: Inspect native structures, compare planned content and independently specified expected cell values, detect calculation errors and out-of-page elements; bounded spreadsheet readback.
+- `api/agent_platform/mcp_managed_catalog.py`, `api/agent_platform/mcp_actions.py`: Retain known file identities and completed stages, separate partial and final verification reads, use exact stage receipts and do not replay uncertain writes; existing-file verification.
+- `api/tests/test_workspace_quality.py`, `api/tests/test_mcp_actions.py`, `.github/workflows/mcp-connections.yml`: Regression and persistent ledger tests in CI.
+- `docs/workspace-authoring-qualification.md`: Production regression evidence and remaining authenticated/visual/effect qualification gates.
+
+## 2026-12-15 — Core harness CI collection and fixture correction
+
+- `.github/workflows/dragonzpyder-api.yml`: Invoke the new SDK suite with `python -m pytest` from `api/` so the module search path includes the package, without omitting any regression tests.
+- `api/tests/test_core_harness_reliability.py`: Use the repository's short inert mock SDK credential convention, retaining the local mock HTTP transport. No secret scanner change and no real credential. Fresh CI is required.
+
+## 2026-12-15 — Core harness qualification and dependency-wave recovery
+
+- `api/agent_platform/gateway_client.py`: Attribute summary invocations to trusted upstream runtime metadata or the server-owned summarizer adapter; do not interpret user imitation as an internal summary. Log structural sizes by role/schema only, not payloads. Exercise actual SDK tool binding and upstream summary adapter.
+- `api/agent_platform/progress_guard.py`: Read exact successful active-turn evidence from trusted injected ToolRuntime checkpoint state after graph reconstruction; never look up another turn/thread or replace failed/uncertain evidence with a projection.
+- `api/agent_platform/orchestration.py`: Extend the existing bounded LangGraph Send graph with validated optional dependencies, deterministic ready waves, failure propagation and checkpoint support for trusted read/virtual investigations. No second scheduler or new external-action authority.
+- `api/agent_platform/runtime.py`: Preserve existing atomic paid-parent and staging gates; pass bounded unverified prerequisite reports to the existing child runner. Fail explicitly rather than silently discard over-budget prerequisite context.
+- `api/tests/test_core_harness_reliability.py`: Add real SDK tool calls, summary attribution/impersonation regression, exact receipt scope and integrated oversized-history Deep Agents virtual draft creation/readback with mocked HTTP only.
+- `api/tests/test_orchestration.py`: Assert measured concurrent independent waves, prerequisite completion ordering, blocked dependents and cyclic/unknown dependency rejection.
+- `api/tests/test_core_harness_reliability_postgres.py`: Exercise real PostgreSQL saver restart with a fresh graph and empty receipt cache; verify active receipt paging, thread isolation and dependency-wave resume without redispatching completed tracks.
+- `.github/workflows/dragonzpyder-api.yml`: Explicitly include the new SDK/long-objective and PostgreSQL suites in the existing CI jobs and record the installed SDK versions.
+
+The original deployed backend is 50cfe744; retained Railway deployment build logs show healthcheck completion but not exact installed dependency versions or the historical caller stack. Tests are authored and wired, not yet demonstrated passing. The dependency graph remains subject to existing internal/staging admission; ordinary foreground task delegation and #404 objective-ancestry recovery still need combined qualification with #407. No production deployment, live provider spending, scheduler replacement or permission widening.
+
+
+## 2026-12-15 — Bounded core harness inference and context recovery
+
+- `api/agent_platform/gateway_context.py`: Reuse the canonical gateway validator for local payload preflight; partition recognized summary history without dropping characters, bound rolling requests and preserve configured output ceilings.
+- `api/agent_platform/gateway_client.py`: Use the same authenticated ChatOpenAI gateway client for supervisor, specialist and upstream summary invocations; split the recognized oversized summary envelope, with no tools in repair calls and no raw content in diagnostics.
+- `api/agent_platform/runtime.py`: Bind the shared preflight client on the existing gateway route without changing provider credentials, authority or parent-job admission.
+- `api/agent_platform/execution_contract.py`: Classify deterministic local request rejection separately from transient provider failure; do not retry unchanged invalid requests through the harness.
+- `api/agent_platform/harness.py`: Configure earlier existing Deep Agents summary middleware for gateway models, reuse bounded output-repair budgets for one following invocation, and give existing specialists scoped dependency-aware handoffs. No new scheduler, permissions or parallel spending authority.
+- `api/agent_platform/progress_guard.py`: Retain exact graph-local compacted receipts within the existing cache bound; compact medium and individually oversized successful receipts without modifying original checkpoints or failed/uncertain control messages.
+- `api/tests/test_core_harness_reliability.py`: Synthetic 556,615-character regression, Unicode byte accounting, sync/async SDK mock transport, no unchanged invalid dispatch, middleware construction, receipt paging and bounded output-repair budget tests.
+
+Observed production failure: three HTTP 413 rejections of one 556,615-character user-role message against a 256,000-character limit. The shape is consistent with upstream standalone summarization, but the exact originating stack frame is not retained in the inspected edge trace. The new client defends that boundary without asserting the historical producer is proven. Full SDK/graph CI, cross-run checkpoint resume, authenticated long-objective acceptance and measured dependency execution remain pending. No live inference or deployment was performed.
+
+## 2026-12-14 — Reconcile independent admin diagnostics with runtime producers
+
+- `api/admin_evidence.py`: Read the exact reviewed callback `error_code` enum emitted by #404, across chat/uncertain chat/workflow/terminal workflow receipts. Add request-scoped unresolved and failed callback observations and bounded cross-request failure groups. The grouped callbacks are not unique incidents, and unknown codes are not exposed.
+- `api/usage_ledger.py`: Extend the existing metered gateway usage ledger with nullable numeric normalized-JSON envelope bytes by message role, tool-definition array, remainder, configured output reservation, and observing API revision. Exact compact-JSON byte partition, not network wire size or per-source token attribution; provider token totals remain separate. No payload escrow decryption or changes to inference, context, retry decisions or authorization.
+- `api/admin_evidence.py`, `api/agent_platform/surfaces/admin.py`, `web/frontend/src/admin.jsx`: Owner-derived request/gateway-call correlation, focused failure and context reads, recorded scope lifecycle, gateway invocation revisions, bounded cross-source failure search and pauseable error refresh.
+- `api/admin_metrics.py`: Match existing full pseudonymous MCP operation keys to sampled current reviewed provider connections internally; return only provider aggregates and unmatched/truncated coverage. Describe observations can be cached; this is not remote live tool enumeration. The public per-connection history retains shortened references.
+- `api/tests/test_admin_evidence.py`, `api/tests/test_usage_audit.py`, `web/frontend/tests/admin-usability.spec.js`, `.github/workflows/dragonzpyder-api.yml`: Add producer-shape, owner isolation, Unicode/context byte conservation, database readback, provider-key privacy, filter and display regressions; register usage tests in disposable PostgreSQL CI.
+
+Qualification: the extracted committed numeric context helper and its unit test body were reproduced with matching fingerprints and passed locally (1 test). Full repository checkout, database/browser tests, and latest-head CI remain unverified. #409 currently logs structural context counts and retry boundary events, but local preflight-only rejections, semantic context source/token attribution, compaction IDs, and exact retry lineage must be emitted by the core owner. No inference/compaction/retry middleware edit, merge or deployment in this pass.
+
+
+## 2026-12-14 — Harden diagnostic evidence and qualify execution revision persistence
+
+- `api/agent_platform/execution_journal.py`: Add backward-compatible nullable deployment SHA and UUID fields to the existing append-only journal; freeze process identity at scope admission, preserve it across lost acknowledgments, and migrate existing schema with bounded lock timeout.
+- `api/admin_records.py`: Reuse the deployment identity validator.
+- `api/admin_evidence.py`: Project journal revisions even on historical schemas, cap each diagnostic array scan, and exclude explicitly uncertain/approval/authorization-gated tool returns from returned-call counts.
+- `web/frontend/src/admin.jsx`, `api/agent_platform/surfaces/admin.py`: Expose journal scope revision records in the existing request inspector and focused assistant read.
+- `api/tests/test_admin_evidence.py`, `api/tests/test_execution_journal_revision.py`, `.github/workflows/dragonzpyder-api.yml`: Add readback, migration, outcome and dependency-light regression coverage.
+
+Local qualification: Python compilation and 11 focused tests passed against a byte-for-byte Git blob `5336ff64bcee2d4b41993280d3ce1019b37883af` of the journal module using simulated storage; real PostgreSQL, browser, authenticated staging, and full exact-head CI remain required. Revision metadata is process-reported, not independent image attestation. No inference/context/retry policy changes and no merge/deployment.
+
+
+## 2026-12-14 — Scoped administrator execution diagnostic inspector
+
+- `api/admin_evidence.py`: Read optional typed diagnostic arrays from the existing execution_telemetry receipts of completed chat, uncertain chat, regular workflow phases and terminal workflow phases. Keep request uniqueness and owner/conversation fences. Project reviewed enums, bounded integers and opaque identifiers only; report omitted/absent coverage. Expose the existing root tool outcome separately from transport status.
+- `api/admin_records.py`, `api/main.py`, `web/main.py`: Extend the existing administrator HTTP journal and authenticated ingestion with observation-time Railway commit SHA/deployment UUID. API uses its own environment, Web uses its server environment; legacy records remain unknown. Invalid identity metadata is discarded. Existing authentication and error-journal scope are unchanged. Historical request/worker/image identity requires runtime receipt producers; HTTP error journal identity does not prove which instance handled an earlier request.
+- `web/frontend/src/admin.jsx`: Request diagnostic category inspector, receipt coverage, termination codes and observed token totals, and unlinked retry/fallback boundary evidence.
+- `api/agent_platform/surfaces/admin.py`: Focused diagnostic category read through the existing protected evidence tool, limiting model-visible rows without changing inference or runtime retry policy.
+- `api/tests/test_admin_evidence.py`, `web/frontend/tests/admin-usability.spec.js`: Add database, privacy, ambiguous request, mixed revision, assistant and browser regression fixtures.
+
+### Additive receipt interface for separately owned runtime instrumentation
+
+Optional arrays in existing `execution_telemetry`, with up to 256 retained entries per category. Each item is server-generated and contains a sequence. The admin API accepts only fixed enumerations, bounded non-negative integer metrics and fixed-format IDs; never copy provider messages, user content, tool inputs or outputs into the receipt. Missing fields and legacy data are unknown. The following field names are the consumer-side proposed contract; runtime owners must reconcile producers before integrated acceptance.
+
+| Array | Projected fields |
+| --- | --- |
+| tool_failure_details | call_sequence, tool_family, stage, reason_code, http_status, effect_certainty |
+| termination_details | reason_code, source, phase, limit, consumed, configured, outstanding_calls, effect_certainty |
+| context_attribution | model_call_sequence, component, bytes, tokens, context_limit, reserved_output_tokens, measurement |
+| retry_history | operation_id (opaque 32 lowercase hex), attempt, parent_attempt, backoff_ms, offset_ms, kind, outcome, reason_code, effect_certainty |
+| deployed_revisions | service, commit_sha (40 lowercase hex), image_digest (sha256: + 64 hex), deployment_id (UUID), environment |
+
+Allowed values are in the read-only projection definitions. Context components must be non-overlapping and measurement must distinguish exact/estimated/unavailable. Existing provider boundary callbacks are not linked retry attempts. Neither an external action's success nor a root cause may be inferred from absence, transport return, or a Git SHA. Producers must attach trusted revision and effect metadata, not use arbitrary error strings. The admin changes do not implement inference/context/retry middleware or worker lifecycle instrumentation. Qualification requires the exact PR head CI, disposable PostgreSQL fixtures, browser suite and authenticated integrated producer acceptance; local checkout is blocked by DNS. No merge or deployment.
+
+
+## 2026-12-14 — Expose existing sanitized termination and callback token evidence
+
+- `api/admin_evidence.py`: Project reviewed termination codes and bounded callback token totals/completeness for regular and failed chat/workflow receipts; unknown codes become `other`, missing fields remain null.
+- `api/tests/test_admin_evidence.py`: Exercise known and malicious reason values, missing numeric evidence, and terminal workflow projection.
+
+Qualification pending. These are existing callback observations, not full termination root-cause capture, context-source attribution, retry lineage or deployed-revision tracking.
+
+## 2026-12-14 — Preserve sanitized error visibility when the admin journal is unavailable
+
+- `api/admin_records.py`: Separate validation and structured log emission from database persistence.
+- `api/main.py`: Emit the allowlisted fallback event when journal initialization failed; do not write to an unavailable journal or recursively journal the internal ingestion endpoint.
+- `api/tests/test_admin_evidence.py`: Cover unavailable storage, privacy of request paths/payloads, successful responses, and recursion exclusion.
+
+Qualification pending. This fallback remains service-log evidence, not a claim that an incident was persisted in the admin database.
+
+## 2026-12-14 — Admin command-center qualification and clock scope repair
+
+- `.github/workflows/dragonzpyder-api.yml`: Include admin evidence and surface qualification in existing API jobs.
+- `android/app/src/main/java/xyz/dragonzpyder/android/DragonApi.java`: Propagate device IANA timezone.
+- `api/admin_evidence.py`: Expose bounded read-only investigation projections.
+- `api/admin_metrics.py`: Bounded token attribution and MCP inventory; preserves unavailable data.
+- `api/admin_records.py`: Sanitized HTTP error journal and actor-scoped investigation archive.
+- `api/agent_platform/admin_assistant.py`: Metered read-only administrator investigations and evidence receipts.
+- `api/agent_platform/client_clock.py`: Validated device timezone and deterministic local-to-UTC resolution.
+- `api/agent_platform/surfaces/admin.py`: Privileged admin-only read capability binding and bounded evidence.
+- `api/agent_platform/first_party_chat.py`: Move validated optional timezone into the actual chat execution scope; preserve ledger reservation and legacy/mock request behavior.
+- `api/agent_platform/harness.py`: Supply validated clock guidance to the harness.
+- `api/agent_platform/hatchet_cron.py`: Carry timezone context without changing fixed UTC recurrence.
+- `api/agent_platform/hatchet_library_events.py`: Carry timezone context into event workflows.
+- `api/agent_platform/native_workflows.py`: Retain timezone context for durable execution.
+- `api/agent_platform/surfaces/__init__.py`: Register separately authorized admin surface.
+- `api/main.py`: Expose protected admin endpoints and sanitized HTTP journaling.
+- `api/tests/test_admin_evidence.py`: Cover bounded evidence, attribution, archive and local clock.
+- `api/tests/test_surface_registry.py`: Initialize the API module path before imports, consistent with standalone API tests; retain all admin authorization assertions.
+- `web/frontend/playwright.config.mjs`: Include admin usability qualification.
+- `web/frontend/src/admin.css`: Style admin command-center navigation and evidence.
+- `web/frontend/src/admin.jsx`: Render admin metrics, investigations, errors and MCP inventory.
+- `web/frontend/src/openrouter-voice.js`: Transmit device timezone in voice requests.
+- `web/frontend/src/runtime.jsx`: Transmit device timezone in text requests.
+- `web/frontend/src/workspace-controller.js`: Preserve client timezone in Workspace transport.
+- `web/frontend/tests/admin-usability.spec.js`: Admin command-center usability and authorization regressions.
+- `web/main.py`: Protect admin proxy and journal sanitized errors.
+- `web/tests/test_admin_protection.py`: Retain privileged access and proxy protection tests.
+
+Exact-head CI and authenticated acceptance remain required; no live deployment, permission expansion, or claims of complete observability.
+
+## 2026-12-13 — Scope reduction approved for workstation rollout
+
+- `apps/sandbox_runner/Dockerfile.namespace`: Exclude Blender and ManimGL until qualified; retain Manim Community, TeX, OpenSCAD and FreeCAD.
+- `.github/workflows/cpu-workstation.yml`: Qualify only the supported image and ordinary memory profile; retain all isolation and supported workload gates.
+- `apps/sandbox_runner/workstation_extended_qualification.mjs`: Remove deferred applications from required probes, assert original resource limits and explicitly log deferral.
+- `apps/sandbox_runner/namespace_backend.mjs`: Remove the experimental enlarged memory profile and ManimGL mount; retain ordinary trusted namespace configuration.
+- `apps/sandbox_runner/namespace_guest.py`: Restore original 1 GiB address-space hard limit.
+- `apps/sandbox_runner/namespace_backend.test.mjs`: Remove only tests for the deferred resource profile.
+- `api/agent_platform/computer_capabilities.py`: Advertise only retained engines; explicitly disclose deferral.
+- `apps/sandbox_runner/README.md`: Document narrowed rollout and unchanged isolation requirements.
+
+Previous exact-head qualification passed every retained workload. Blender failed file-size limits and ManimGL failed graphics context creation; neither is claimed qualified. Fresh CI and live deployment evidence remain required.
+
+
+## 2026-12-13 — Headless EGL and Blender failure isolation
+
+- `apps/sandbox_runner/Dockerfile.namespace`: Patch only the reviewed pinned ManimGL camera's default standalone context to explicitly select EGL, using the documented ModernGL headless backend. No X server or network fallback.
+- `apps/sandbox_runner/workstation_extended_qualification.mjs`: Independently exercise the EGL context, Blender version and startup, and compressed native Blender save/reopen with an eight-vertex mesh assertion. Retain all prior probes and report bounded more complete diagnostic output on failure.
+
+Head 15c5160d passed the expanded resource profile checks and five other workflows, but failed the workstation image qualification on Blender SIGXFSZ and ManimGL's default standalone context creation. The actual Blender source of the file-size signal remains unknown. The compressed-save path is a candidate repair, not established success. No sandbox resource or syscall policy change in this increment. Re-run the real image gate.
+
+## 2026-12-13 — Bounded native CAD/GL workstation qualification
+
+- `apps/sandbox_runner/namespace_backend.mjs`: Permit the fixed opt-in CAD/GL virtual address-space profile only on an operator-enabled service with a verified finite 2–4 GiB aggregate cgroup memory cap and single-session configuration. Keep the normal 1 GiB profile.
+- `apps/sandbox_runner/namespace_guest.py`: Set 3 GiB virtual address space only when selected by the trusted launcher. Retain hard process, file, core, CPU limits and namespace cleanup.
+- `apps/sandbox_runner/computer_tool.py`: Default bounded native allocator/graphics threads, noninteractive matplotlib and disabled Python bytecode writes; no capability/network expansion.
+- `.github/workflows/cpu-workstation.yml`: Qualify the expanded profile within a real 2 GiB aggregate memory cap, no additional swap and two CPUs.
+- `apps/sandbox_runner/workstation_extended_qualification.mjs`: Check exact hard limits inside the guest before retained CAD/ManimGL/long-command probes.
+- `apps/sandbox_runner/namespace_backend.test.mjs`: Verify fail-closed profile selection, no model parameter or additional mounts.
+- `apps/sandbox_runner/README.md`: Record opt-in contract and qualification limitations.
+
+Exact-head 16fa4165 passed Manim Community Cairo, TeX and MP4 decode, wheelhouse, OpenSCAD, FreeCAD and 65/125-second commands. Blender failed with a file-size signal and ManimGL failed with MemoryError. Larger virtual mappings and reduced allocator/thread overhead are candidate repairs, not proven fixes. The new exact-head image and all tests must pass; no production configuration changed.
+
+## 2026-12-13 — Constrained workstation encoder repair
+
+- `apps/sandbox_runner/Dockerfile.namespace`: Set the reviewed Manim 0.19 PyAV video encoder thread count to one at image build, with an exact source anchor; avoid automatic encoder thread pressure under the existing sandbox limits.
+- `apps/sandbox_runner/workstation_qualification.mjs`: Assert unchanged address-space and process limits and the installed encoder configuration before actual TeX scene render and MP4 decode.
+
+Previous exact-head image build, dependency checks and namespace isolation passed; video encoder open failed. Automatic codec threading is a candidate cause, not yet proven. Real image rebuild and complete workstation qualification remain mandatory.
+
+## CPU workstation reconciliation (2026-12-13)
+
+- `.github/workflows/cpu-workstation.yml`: Build exact CPU workstation image and run credential-free media, runner and namespace qualification.
+- `api/agent_platform/computer.py`: Carry explicit signed durable command grants and isolated workspace selection in one valid allocation payload.
+- `api/agent_platform/computer_artifacts.py`: Review video frames and audio signals; bind review evidence to published bytes while retaining effect receipts.
+- `api/agent_platform/computer_capabilities.py`: Describe verified-at-runtime CPU application inventory, offline wheels and output checks.
+- `api/agent_platform/computer_run.py`: Enforce trusted command deadline budgets and retain default foreground bounds.
+- `api/agent_platform/harness.py`: Guide task-specific rendered artifact inspection and correction without unverified quality claims.
+- `api/agent_platform/native_workflows.py`: Bound longer authorized compute phases and separately schedule continuation while preserving checkpoint recovery.
+- `api/agent_platform/video_review.py`: Sample decoded video frames and bounded audio diagnostics with exact source digest and restricted demuxers.
+- `api/tests/test_native_harness_extensions.py`: Exercise long-compute grant policy and real media diagnostics with synthetic fixtures.
+- `api/tests/test_workstation_video_review.py`: Test low frame rates, mismatched audio duration and rejection of disguised playlists.
+- `apps/sandbox_runner/Dockerfile.namespace`: Build CPU-only scientific, animation and CAD tooling with reviewed offline wheel cache.
+- `apps/sandbox_runner/computer_tool.py`: Support bounded longer namespace execution without widening legacy VM limits.
+- `apps/sandbox_runner/namespace_backend.mjs`: Select per-session long-command authorization, mount reviewed runtime assets read-only and preserve disk separation.
+- `apps/sandbox_runner/namespace_guest.py`: Apply bounded command watchdog and CPU allowance while preserving private guest isolation.
+- `apps/sandbox_runner/namespace_launch.py`: Extend the fixed host launcher watchdog bound for authorized long computation.
+- `apps/sandbox_runner/scope.mjs`: Validate signed long-command allocation requests and preserve explicit snapshot filesystem selection.
+- `apps/sandbox_runner/scope.test.mjs`: Verify long commands are denied by default and bounded when explicitly authorized.
+- `apps/sandbox_runner/workstation_extended_qualification.mjs`: Exercise CAD, ManimGL, offline packages and multi-minute execution in a synthetic namespace.
+- `apps/sandbox_runner/workstation_qualification.mjs`: Verify CPU package imports, Cairo math rendering, LaTeX and decode inside a synthetic namespace.
+- `.github/workflows/cpu-workstation.yml`: Qualify private procfs mounts on the disposable offline CI host; retain actual isolation and software gates.
+- `apps/sandbox_runner/namespace_backend.mjs`: Record bounded stderr only for the fixed credential-free startup probe, without exposing production workload output.
 ## 2026-12-15 — PI01 / PI06 Android learning and approval accessibility
 
 - `android/app/src/main/java/xyz/dragonzpyder/android/NativeChatView.kt`, `MainActivity.java`: show first-party Approvals in the native drawer, not only the legacy identity realm. Add a dismissible inline preference suggestion after a completed eligible user turn, with separate explicit confirmation; bind to current conversation, native session and view epoch, drop stale callbacks, never auto-save or replay. Show non-destructive consolidated knowledge alongside editable source memories.

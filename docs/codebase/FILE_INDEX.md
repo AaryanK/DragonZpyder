@@ -2,6 +2,26 @@
 
 | Added path | Responsibility | Evidence |
 | --- | --- | --- |
+| [`workspace_pdf_preview.py`](../../api/agent_platform/workspace_pdf_preview.py) | Bound and store a provider-native PDF export as an internal same-run review artifact. | CI/live qualification pending |
+| [`document_templates.py`](../../api/agent_platform/document_templates.py) | Define versioned server-owned professional template profiles and authoring skill discovery without accepting executable template paths. | CI/live qualification pending |
+| [`office_visual_render.py`](../../api/agent_platform/office_visual_render.py) | Preflight Office packages in the isolated task environment and render bounded actual pages with a fresh LibreOffice profile. | CI/live qualification pending |
+| [`workspace_authoring.py`](../../api/agent_platform/workspace_authoring.py) | Generate native styled Workspace content, charts and cards; enforce ordered batch bounds and structured formula admission. | CI/live qualification pending |
+| [`workspace_local_formula.py`](../../api/agent_platform/workspace_local_formula.py) | Independently evaluate a bounded local workbook formula grammar and cross-sheet dependency graph. | Targeted smoke test; full CI pending |
+| [`workspace_document_review.py`](../../api/agent_platform/workspace_document_review.py) | Source-bound bounded visual review, persisted media receipts, content-preserving layout repair and verified version publication. | CI/live qualification pending |
+| [`workspace_cell_checks.py`](../../api/agent_platform/workspace_cell_checks.py) | Compare expected numeric values and formula identities with provider-calculated cells without evaluating remote expressions. | CI/live qualification pending |
+| [`workspace_forecast.py`](../../api/agent_platform/workspace_forecast.py) | Build an editable scenario forecast with an independent numerical recurrence and dashboard assertions. | CI/live qualification pending |
+| [`workspace_formula_security.py`](../../api/agent_platform/workspace_formula_security.py) | Restrict structured spreadsheet formulas to approved local functions and distinguish literal strings from formulas. | CI/live qualification pending |
+| [`workspace_quality.py`](../../api/agent_platform/workspace_quality.py) | Validate native structures, planned content, bounded readbacks, formula errors and slide geometry without claiming pixel approval. | CI/live qualification pending |
+| [`test_office_visual_render.py`](../../api/tests/test_office_visual_render.py) | Exercise hostile-package rejection and actual DOCX/XLSX/PPTX raster conversion using trusted offline fixtures. | CI/live qualification pending |
+| [`test_workspace_quality.py`](../../api/tests/test_workspace_quality.py) | Exercise structural validation, provider resource envelopes, calculation assertions and structured formula safety. | CI/live qualification pending |
+| [`workspace-authoring-qualification.md`](../../docs/workspace-authoring-qualification.md) | Native Workspace authoring acceptance and release evidence. | CI/live qualification pending |
+| [`api/tests/test_execution_journal_revision.py`](../../api/tests/test_execution_journal_revision.py) | Dependency-light revision validation, migration and lost-ack regression. | Local focused checks; full CI pending |
+| [`api/admin_metrics.py`](../../api/admin_metrics.py) | Bounded token attribution and MCP inventory; preserves unavailable data. | Qualification pending |
+| [`api/admin_records.py`](../../api/admin_records.py) | Sanitized HTTP error journal and actor-scoped investigation archive. | Qualification pending |
+| [`api/agent_platform/admin_assistant.py`](../../api/agent_platform/admin_assistant.py) | Metered read-only administrator investigations and evidence receipts. | Qualification pending |
+| [`api/agent_platform/client_clock.py`](../../api/agent_platform/client_clock.py) | Validated device timezone and deterministic local-to-UTC resolution. | Qualification pending |
+| [`api/agent_platform/surfaces/admin.py`](../../api/agent_platform/surfaces/admin.py) | Privileged admin-only read capability binding and bounded evidence. | Qualification pending |
+| [`web/frontend/tests/admin-usability.spec.js`](../../web/frontend/tests/admin-usability.spec.js) | Admin command-center usability and authorization regressions. | Qualification pending |
 | [`ProjectPlanningContract.java`](../../android/app/src/main/java/xyz/dragonzpyder/android/ProjectPlanningContract.java) | Native project planning and readback validation. | Android CI pending |
 | [`ProjectPlanningContractTest.java`](../../android/app/src/androidTest/java/xyz/dragonzpyder/android/ProjectPlanningContractTest.java) | Project planning revision and exact receipt regressions. | Android CI pending |
 | [`test_project_planning_postgres.py`](../../api/tests/test_project_planning_postgres.py) | Disposable PostgreSQL project-plan owner isolation, concurrency, reconnect and cascade tests. | Integrated CI pending |
@@ -122,6 +142,8 @@ Shared harness, runtime, capabilities, MCP, bridges, scheduling, budgets, memory
 | [`frontier_batch.py`](../../api/agent_platform/frontier_batch.py) | Navigation hint: frontier batch; source behavior not independently reviewed. | Indexed |
 | [`frontier_stress.py`](../../api/agent_platform/frontier_stress.py) | Navigation hint: frontier stress; source behavior not independently reviewed. | Indexed |
 | [`gateway_parent_budget.py`](../../api/agent_platform/gateway_parent_budget.py) | ParentBudgetGateway reserves a conservative ceiling before dispatch; ambiguous costs retain their hold. | Reviewed |
+| [`gateway_context.py`](../../api/agent_platform/gateway_context.py) | Local canonical gateway preflight and bounded exact summary-history partitioning. | CI pending |
+| [`gateway_client.py`](../../api/agent_platform/gateway_client.py) | Shared metered SDK client; bounded upstream summary invocation and deterministic local rejection. | CI pending |
 | [`gateway_protocol.py`](../../api/agent_platform/gateway_protocol.py) | Validates bounded internal OpenAI-compatible tool-call request and response schemas; never executes tools. | Reviewed |
 | [`voice_presentation.py`](../../api/agent_platform/voice_presentation.py) | Speech projection, phrase buffer and conservative conversational preview eligibility. | Implemented; verification pending |
 | [`gateway_stream.py`](../../api/agent_platform/gateway_stream.py) | Assemble bounded upstream SSE, deliver provisional SDK text and withhold terminal tool calls/receipt until validated accounting. | Implemented; verification pending |
@@ -208,6 +230,7 @@ SQL migrations for Personal goals/chat, request ledger, MCP and native voice/his
 | --- | --- | --- |
 | [`20261121_personal_goal_receipts.sql`](../../api/agent_platform/migrations/20261121_personal_goal_receipts.sql) | SQL named for 20261121 personal goal receipts; inspect statements, transaction requirements and target database before use. | Indexed |
 | [`20261122_first_party_chat.sql`](../../api/agent_platform/migrations/20261122_first_party_chat.sql) | SQL named for 20261122 first party chat; inspect statements, transaction requirements and target database before use. | Indexed |
+| [`20261214_document_visual_pages.sql`](../../api/agent_platform/migrations/20261214_document_visual_pages.sql) | Additive source-bound document page evidence ledger; conversation DB migration. | Not applied; integration pending |
 | [`20261205_mcp_action_approvals.sql`](../../api/agent_platform/migrations/20261205_mcp_action_approvals.sql) | Manual additive approval ledger in dedicated MCP credential database. | Pending qualification |
 | [`20261205_mcp_durable_grants.sql`](../../api/agent_platform/migrations/20261205_mcp_durable_grants.sql) | Manual additive grant metadata on native workflow ledger in conversation DB. | Pending qualification |
 | [`20261122_mcp_connections.sql`](../../api/agent_platform/migrations/20261122_mcp_connections.sql) | SQL named for 20261122 mcp connections; inspect statements, transaction requirements and target database before use. | Indexed |
@@ -303,6 +326,8 @@ Backend contracts, regressions, PostgreSQL integration, and explicitly gated liv
 | [`acceptance_subjective_monitoring.py`](../../api/tests/acceptance_subjective_monitoring.py) | Evidence-bound subjective recommendation contract exercised by offline tests; not a product execution path. | Test support; CI pending |
 | [`test_admin_evidence.py`](../../api/tests/test_admin_evidence.py) | Read-only evidence projection, unavailable-state, serialization and tool bounds regression contracts. | Tests added; CI pending |
 | [`test_agent_evaluation.py`](../../api/tests/test_agent_evaluation.py) | Test target: agent evaluation; inspect assertions and fixtures for the exact contract. | Indexed |
+| [`test_core_harness_reliability_postgres.py`](../../api/tests/test_core_harness_reliability_postgres.py) | Real PostgreSQL saver restart, active receipt paging, isolation and dependency-wave continuation. | CI pending |
+| [`test_core_harness_reliability.py`](../../api/tests/test_core_harness_reliability.py) | Synthetic oversized inference, actual SDK mock transport, context and retry regression tests. | CI pending |
 | [`test_agent_gateway_protocol.py`](../../api/tests/test_agent_gateway_protocol.py) | Test target: agent gateway protocol; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_voice_presentation.py`](../../api/tests/test_voice_presentation.py) | Offline speech projection, modality fingerprint, phrase buffer and context preservation regression contracts. | Implemented; verification pending |
 | [`test_gateway_stream.py`](../../api/tests/test_gateway_stream.py) | Offline fragmented-tool, usage, malformed/truncated SSE regression contracts. | Implemented; verification pending |
@@ -1091,6 +1116,18 @@ Existing paths: `web/main.py`, `web/frontend/src/runtime.jsx`, `web/frontend/src
 - [`api/agent_platform/computer_workspace_recovery.py`](../../api/agent_platform/computer_workspace_recovery.py) — Private isolated workspace archive capture, validation and reconstruction.
 
 - [`api/agent_platform/effect_reconciliation.py`](../../api/agent_platform/effect_reconciliation.py) — Exact-attempt proof registry, durable observations and native readback reconciliation.
+
+- [`api/agent_platform/foreground_recovery.py`](../../api/agent_platform/foreground_recovery.py) — Authenticated foreground recovery worker, operation reconciliation, original capability ceilings and bounded successor dispatch.
+
+## CPU workstation qualification
+
+| File | Purpose | Evidence |
+| --- | --- | --- |
+| [`.github/workflows/cpu-workstation.yml`](../../.github/workflows/cpu-workstation.yml) | Build exact CPU workstation image and run credential-free media, runner and namespace qualification. | Candidate; CI and live qualification pending |
+| [`api/agent_platform/video_review.py`](../../api/agent_platform/video_review.py) | Sample decoded video frames and bounded audio diagnostics with exact source digest and restricted demuxers. | Candidate; CI and live qualification pending |
+| [`api/tests/test_workstation_video_review.py`](../../api/tests/test_workstation_video_review.py) | Test low frame rates, mismatched audio duration and rejection of disguised playlists. | Candidate; CI and live qualification pending |
+| [`apps/sandbox_runner/workstation_extended_qualification.mjs`](../../apps/sandbox_runner/workstation_extended_qualification.mjs) | Exercise CAD, ManimGL, offline packages and multi-minute execution in a synthetic namespace. | Candidate; CI and live qualification pending |
+| [`apps/sandbox_runner/workstation_qualification.mjs`](../../apps/sandbox_runner/workstation_qualification.mjs) | Verify CPU package imports, Cairo math rendering, LaTeX and decode inside a synthetic namespace. | Candidate; CI and live qualification pending |
 
 - [`web/frontend/src/PersonalMemoryControls.jsx`](../../web/frontend/src/PersonalMemoryControls.jsx) — Account memory consent controls, digest-bound correction, explicit preference review; no silent storage or automatic execution.
 - [`api/tests/test_personal_knowledge.py`](../../api/tests/test_personal_knowledge.py) — Two-owner memory, correction, consent, conflict and bounded history search fixtures.

@@ -1,0 +1,170 @@
+import { test, expect } from "@playwright/test";
+
+const id="22222222-2222-4222-8222-222222222222";
+const record={request_id:id,conversation_id:"11111111-1111-4111-8111-111111111111",status:"completed",execution_status:"incomplete",created_at:"2026-12-13T10:00:00Z",updated_at:"2026-12-13T10:01:00Z"};
+const available=rows=>({state:"available",rows,truncated:false});
+async function mockAdmin(page){
+  await page.route("**/admin/api/operations?**",route=>route.fulfill({json:{retrieved_at:"2026-12-13T10:01:00Z",checks:[]}}));
+  await page.route("**/admin/api/evidence?**",route=>{
+    const params=new URL(route.request().url()).searchParams,view=params.get("view"),request_id=params.get("request_id");
+    const sources=view==="request"?{requests:available([record]),tool_events:available([{sequence:1,tool:"computer_python",status:"failed"}]),browser_delivery:available([]),failure_diagnostic:available([{failure_code:"computer_operation_unconfirmed"}]),workflows:available([]),callback_receipts:available([{source:"chat",termination_reason:"tool_call_limit",callback_observed_input_tokens:1234}]),
+      diagnostic_coverage:available([{retained_receipts:1,with_tool_failure_details:1,with_termination_details:1,with_context_attribution:0,with_retry_history:1,with_deployed_revisions:1}]),
+      tool_failure_details:available([{reason_code:"rate_limited",http_status:429,effect_certainty:"not_dispatched"}]),
+      termination_details:available([{reason_code:"context_limit",configured:128000}]),
+      context_attribution:available([]),
+      callback_tool_failures:available([{family:"prepare_mcp_action",outcome:"failed",error_code:"http_auth_denied"}]),
+      gateway_context_sizes:available([{model_call_id:"33333333-3333-4333-8333-333333333333",normalized_request_bytes:4321,provider_input_tokens:321,measurement:"gateway_normalized_json",deployed_sha:"c".repeat(40)}]),
+      retry_history:available([{attempt:2,kind:"reconciliation",effect_certainty:"unconfirmed"}]),
+      deployed_revisions:available([{service:"api",commit_sha:"b".repeat(40)}])}:view==="recent"?{requests:available([record])}:{};
+    return route.fulfill({json:{view,request_id,observed_at:"2026-12-13T10:01:00Z",sources,note:"Recorded data only.",inference:view==="request"?{recorded_calls:0,observations:[]}:undefined}});
+  });
+}
+test("admin home exposes the key operator tasks and every existing evidence view",async({page})=>{
+  await mockAdmin(page);
+  await page.goto("/admin.html");
+  await expect(page.getByRole("heading",{name:"What do you want to do?"})).toBeVisible();
+  const nav=page.getByRole("navigation",{name:"Admin navigation"});
+  for(const label of ["Find a request","What went wrong?","Live activity","Warnings","Inspect a request by ID","Tool performance","Did the response arrive?","Missing diagnostic data","Scheduled work & automations","Background workers","Files, computers, media & voice","Capability checks","Engagement & retention","Budgets & cost records","Compare invoices","Database inventory"]){
+    await expect(nav.getByRole("button",{name:label,exact:true})).toHaveCount(1);
+  }
+  await page.getByRole("button",{name:/Find a conversation request/}).click();
+  await expect(page).toHaveURL(/#evidence\/recent$/);
+  await page.getByRole("button",{name:"Inspect →",exact:true}).click();
+  await expect(page).toHaveURL(new RegExp("#evidence/request/"+id+"$"));
+  await expect(page.getByRole("heading",{name:"Request at a glance"})).toBeVisible();
+  await expect(page.getByText("Not confirmed",{exact:true})).toBeVisible();
+  await expect(page.getByText("computer_operation_unconfirmed",{exact:true})).toBeVisible();
+  await expect(page.getByRole("heading",{name:"Execution summaries"})).toBeHidden();
+  await page.getByText("Detailed execution records and technical diagnostics",{exact:true}).click();
+  await expect(page.getByRole("heading",{name:"Execution summaries"})).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole("heading",{name:"Find a request",exact:true})).toBeVisible();
+});
+test("legacy evidence bookmark, request search, and direct request links work",async({page})=>{
+  await mockAdmin(page);
+  await page.goto("/admin.html#evidence");
+  await expect(page.getByRole("heading",{name:"Find a request",exact:true})).toBeVisible();
+  const search=page.getByRole("searchbox",{name:"Find a page or paste a request ID"});
+  await search.fill(id);await search.press("Enter");
+  await expect(page.getByRole("heading",{name:"Request at a glance"})).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("heading",{name:"Request at a glance"})).toBeVisible();
+  await page.getByRole("navigation",{name:"Admin navigation"}).getByRole("button",{name:"Inspect a request by ID",exact:true}).click();
+  await expect(page.getByText("Paste a request ID below, or browse recent requests if you do not know it.")).toBeVisible();
+  await expect(page.getByRole("heading",{name:"Request at a glance"})).toHaveCount(0);
+});
+test("mobile admin home has no page-wide horizontal overflow",async({page})=>{
+  await mockAdmin(page);
+  await page.setViewportSize({width:390,height:844});
+  await page.goto("/admin.html");
+  await expect(page.getByRole("heading",{name:"What do you want to do?"})).toBeVisible();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1)).toBe(true);
+});
+
+
+test("admin assistant queries the authorized endpoint and opens recorded supporting requests",async({page})=>{
+  await mockAdmin(page);
+  const questions=[];
+  await page.route("**/admin/api/assistant",route=>{
+    questions.push(route.request().postDataJSON());
+    return route.fulfill({json:{answer:"A recorded tool failed. Its external effect is not confirmed.",status:"completed",admin_reads:2,sources:[{label:"Request evidence",route:"#evidence/request/"+id}]}});
+  });
+  await page.goto("/admin.html");
+  await page.getByRole("button",{name:/Ask the AI to investigate/}).click();
+  await page.getByRole("button",{name:"What went wrong in recent requests? →"}).click();
+  await expect(page.getByText("A recorded tool failed. Its external effect is not confirmed.",{exact:true})).toBeVisible();
+  expect(questions[0]).toEqual({question:"What went wrong in recent requests?",history:[]});
+  await page.getByRole("button",{name:"Request evidence ↗"}).click();
+  await expect(page.getByRole("heading",{name:"Request at a glance"})).toBeVisible();
+  await expect(page.getByRole("heading",{name:"Recorded tool timeline"})).toBeVisible();
+  await page.getByRole("button",{name:"Ask the AI about this request →"}).click();
+  await expect(page.getByLabel("Your question")).toHaveValue(new RegExp(id));
+  await expect(page.getByText("A recorded tool failed. Its external effect is not confirmed.",{exact:true})).toBeVisible();
+  await page.getByRole("button",{name:"Ask DragonZpyder",exact:true}).click();
+  await expect.poll(()=>questions.length).toBe(2);
+  expect(questions[1].question).toContain(id);
+  expect(questions[1].history).toHaveLength(2);
+});
+
+test("admin assistant does not retry or present success after an unavailable investigation",async({page})=>{
+  await mockAdmin(page);
+  let requests=0;
+  await page.route("**/admin/api/assistant",route=>{requests++;return route.fulfill({status:503,json:{detail:"Unavailable"}})});
+  await page.goto("/admin.html#assistant");
+  await page.getByLabel("Your question").fill("Check recent activity");
+  await page.getByRole("button",{name:"Ask DragonZpyder",exact:true}).click();
+  await expect(page.getByRole("alert")).toContainText("No automatic retry");
+  await expect(page.getByLabel("Your question")).toHaveValue("Check recent activity");
+  expect(requests).toBe(1);
+});
+
+
+test("founder dashboard presents recorded metrics, unknowns, and navigable MCP inventory",async({page})=>{
+ await mockAdmin(page);
+ await page.route("**/admin/api/evidence?view=analytics",r=>r.fulfill({json:{view:"analytics",observed_at:"2026-12-13T12:00:00Z",sources:{retained_token_totals:available([{total_tokens:9000,today_tokens:1000,model_calls:24,missing_token_calls:2}]),engagement:available([{active_owners_today:2,active_owners_30_calendar_days:8}]),daily_token_usage:available([{day:"2026-12-13",total_tokens:1000,input_tokens:700,output_tokens:300}]),daily_activity:available([{day:"2026-12-13",active_owners:2}]),attributed_daily_tokens:available([{day:"2026-12-13",average_known_tokens_per_attributed_owner:300}])}}}));
+ await page.route("**/admin/api/evidence?view=mcp",r=>r.fulfill({json:{view:"mcp",sources:{reviewed_provider_catalog:available([{provider:"fixture",reviewed_read_tools:"list_items"}]),connection_counts:available([{provider_id:"fixture",connections:3}])}}}));
+ await page.goto("/admin.html");
+ await expect(page.getByRole("heading",{name:"Platform pulse"})).toBeVisible();
+ await expect(page.getByRole("button",{name:/Recorded tokens to date/})).toContainText("9,000");
+ await expect(page.getByRole("button",{name:/Active owners today/})).toContainText("2");
+ await expect(page.getByText("Sampled HTTP requests, not unique users;",{exact:false})).toBeVisible();
+ await page.getByRole("button",{name:"Pause automatic refresh"}).click();
+ await expect(page.getByRole("button",{name:"Resume automatic refresh"})).toBeVisible();
+ await page.getByRole("navigation",{name:"Admin navigation"}).getByRole("button",{name:"MCP integrations",exact:true}).click();
+ await expect(page.getByText("list_items",{exact:true})).toBeVisible();
+});
+
+test("saved admin investigations can be reopened after page navigation",async({page})=>{
+ await mockAdmin(page);
+ await page.route("**/admin/api/investigations",r=>r.fulfill({json:{investigations:[{id,question:"What failed?",created_at:"2026-12-13T10:00:00Z",status:"completed"}]}}));
+ await page.route("**/admin/api/investigations?id=*",r=>r.fulfill({json:{id,question:"What failed?",created_at:"2026-12-13T10:00:00Z",report:{answer:"Historical finding.",sources:[{label:"Request evidence",route:"#evidence/request/"+id}]}}}));
+ await page.goto("/admin.html#investigations");
+ await page.getByRole("button",{name:/What failed/}).click();
+ await expect(page.getByText("Historical finding.",{exact:true})).toBeVisible();
+ await expect(page.getByText(/Historical answer, not refreshed evidence/)).toBeVisible();
+ await page.getByRole("button",{name:"Request evidence ↗"}).click();
+ await expect(page.getByRole("heading",{name:"Request at a glance"})).toBeVisible();
+});
+
+test("execution inspector displays exact safe evidence and missing coverage without guessing",async({page})=>{
+ await mockAdmin(page);
+ await page.goto("/admin.html#evidence/request/"+id);
+ const inspector=page.getByRole("region",{name:"Execution diagnostic inspector"});
+ await expect(inspector.getByRole("heading",{name:"Execution diagnostic inspector"})).toBeVisible();
+ await expect(inspector.getByText("tool_call_limit",{exact:true})).toBeVisible();
+ await expect(inspector.getByText("rate_limited",{exact:true})).toBeVisible();
+ await expect(inspector.getByText("http_auth_denied",{exact:true})).toBeVisible();
+ const category=inspector.getByLabel("Diagnostic category");
+ await category.selectOption("context_attribution");
+ await expect(page.getByText(/Receipt coverage: 0 of 1/)).toBeVisible();
+ await expect(page.getByText("No detailed evidence was recorded for this category.")).toBeVisible();
+ await expect(page.getByRole("heading",{name:"Gateway context sizes by model invocation"})).toBeVisible();
+ await expect(inspector.getByText("4321",{exact:true})).toBeVisible();
+ await expect(inspector.getByText("gateway_normalized_json",{exact:true})).toBeVisible();
+ await category.selectOption("retry_history");
+ await expect(inspector.getByText("reconciliation",{exact:true})).toBeVisible();
+ await category.selectOption("deployed_revisions");
+ await expect(inspector.getByText("b".repeat(40),{exact:true})).toBeVisible();
+ await category.selectOption("termination_details");
+ await expect(inspector.getByText("context_limit",{exact:true})).toBeVisible();
+});
+
+
+test("error history filters bounded returned records across sources without implying a complete incident count",async({page})=>{
+  await mockAdmin(page);
+  await page.route("**/admin/api/evidence?view=errors",route=>route.fulfill({json:{view:"errors",observed_at:"2026-12-13T10:01:00Z",sources:{
+    recent_http_errors:available([{service:"api",failure_code:"http_auth_denied",deployed_sha:"a".repeat(40)}]),
+    recent_callback_failure_groups:available([{family:"invoke_tool",error_code:"http_auth_denied",observed_callbacks:2},{family:"web_fetch",error_code:"transport_timeout",observed_callbacks:1}])
+  }}}));
+  await page.goto("/admin.html#evidence/errors");
+  await page.getByRole("button",{name:"Pause automatic refresh"}).click();
+  await expect(page.getByText(/3 matching rows from returned/)).toBeVisible();
+  await page.getByLabel("Search returned error records").fill("http_auth_denied");
+  await expect(page.getByText(/2 matching rows from returned/)).toBeVisible();
+  await page.getByLabel("Error source").selectOption("recent_callback_failure_groups");
+  await expect(page.getByText(/1 matching rows from returned/)).toBeVisible();
+  await page.getByLabel("Search returned error records").fill("unrecorded_value");
+  await expect(page.getByText(/0 matching rows from returned/)).toBeVisible();
+  await page.getByRole("button",{name:"Clear error filters"}).click();
+  await expect(page.getByText(/3 matching rows from returned/)).toBeVisible();
+});

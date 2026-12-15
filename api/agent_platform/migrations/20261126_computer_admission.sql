@@ -29,3 +29,10 @@ ALTER TABLE dz_computer_allocations
 -- Provider provenance survives migration and rollback. Never resolve old
 -- VM or container holds against an unrelated runtime/daemon generation.
 ALTER TABLE dz_computer_allocations ADD COLUMN IF NOT EXISTS runtime_backend text NOT NULL DEFAULT 'railway_vm';
+
+-- Foreground recovery links the original signed Personal process to its request.
+ALTER TABLE dz_computer_allocations ADD COLUMN IF NOT EXISTS foreground_request_id uuid;
+ALTER TABLE dz_computer_allocations ADD COLUMN IF NOT EXISTS foreground_operation_sha256 text;
+ALTER TABLE dz_computer_allocations ADD COLUMN IF NOT EXISTS foreground_return_sha256 text;
+ALTER TABLE dz_computer_allocations ADD COLUMN IF NOT EXISTS foreground_effect_sha256 text;
+ALTER TABLE dz_computer_allocations ADD COLUMN IF NOT EXISTS foreground_readonly boolean;

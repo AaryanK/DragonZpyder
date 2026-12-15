@@ -144,3 +144,93 @@ def test_incomplete_child_is_not_counted_as_successful_parallel_track():
     assert partial["termination_reason"]=="repeated_tool_cycle"
     assert partial["checkpoint_recovered"] is True
     assert report["objective_verified"] is False
+
+
+def test_dependency_wave_waits_for_both_independent_reports():
+    from agent_platform.orchestration import run_parallel_tracks
+
+    async def scenario():
+        independent = set()
+        done = set()
+        gate = asyncio.Event()
+
+        async def worker(track):
+            tid = track["id"]
+            if tid in {"research", "finance"}:
+                independent.add(tid)
+                if len(independent) == 2:
+                    gate.set()
+                await asyncio.wait_for(gate.wait(), 2)
+            else:
+                assert done == {"research", "finance"}
+                reports = track["dependency_reports"]
+                assert {r["id"]: r["answer"] for r in reports} == {
+                    "research": "result research", "finance": "result finance"}
+                assert not any(r["objective_verified"] for r in reports)
+            done.add(tid)
+            return {"answer": "result " + tid, "status": "completed"}
+
+        return await run_parallel_tracks([
+            {"id": "compose", "prompt": "Compose from reports",
+             "depends_on": ["research", "finance"]},
+            {"id": "research", "prompt": "Research"},
+            {"id": "finance", "prompt": "Financial calculations"},
+        ], worker)
+
+    report = asyncio.run(scenario())
+    assert report["completed"] == 3
+    assert report["parallelism_observed"] is True
+    assert report["objective_verified"] is False
+    waves = {row["id"]: row["wave"] for row in report["tracks"]}
+    assert waves["research"] == waves["finance"] < waves["compose"]
+
+
+def test_dependency_failure_blocks_transitive_dependents_without_dispatch():
+    from agent_platform.orchestration import run_parallel_tracks
+
+    started = []
+    async def worker(track):
+        started.append(track["id"])
+        return {"status": "incomplete", "answer": "not usable"}
+
+    result = asyncio.run(run_parallel_tracks([
+        {"id": "a", "prompt": "A"},
+        {"id": "b", "prompt": "B", "depends_on": ["a"]},
+        {"id": "c", "prompt": "C", "depends_on": ["b"]},
+    ], worker))
+    assert started == ["a"]
+    assert result["completed"] == 0 and result["failed"] == 3
+    assert [r["status"] for r in result["tracks"]] == ["incomplete", "blocked", "blocked"]
+
+
+@pytest.mark.parametrize("deps_a,deps_b", [
+    (["b"], ["a"]), (["a"], []), (["missing"], []), (["b", "b"], []),
+])
+def test_dependency_cycles_and_unknown_prerequisites_are_rejected_before_worker(deps_a, deps_b):
+    from agent_platform.orchestration import validate_tracks
+    with pytest.raises(ValueError):
+        validate_tracks([
+            {"id": "a", "prompt": "A", "depends_on": deps_a},
+            {"id": "b", "prompt": "B", "depends_on": deps_b},
+        ])
+
+
+def test_dependency_dag_keeps_independent_branch_running_on_other_failure():
+    from agent_platform.orchestration import run_parallel_tracks
+    started = []
+
+    async def worker(track):
+        started.append(track["id"])
+        if track["id"] == "bad":
+            raise RuntimeError("synthetic failure")
+        return {"answer": "independent result"}
+
+    result = asyncio.run(run_parallel_tracks([
+        {"id": "bad", "prompt": "A"},
+        {"id": "independent", "prompt": "B"},
+        {"id": "blocked", "prompt": "C", "depends_on": ["bad"]},
+    ], worker))
+    assert set(started) == {"bad", "independent"}
+    rows = {r["id"]: r for r in result["tracks"]}
+    assert rows["independent"]["status"] == "reported"
+    assert rows["blocked"]["blocked_by"] == ["bad"]

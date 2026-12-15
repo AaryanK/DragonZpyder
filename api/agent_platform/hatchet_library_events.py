@@ -347,8 +347,8 @@ async def cancel_subscription(subscription_id:UUID,request:Request):
 
 
 def tools(*,owner,session_hash,conversation_id,request_id,message,claim=None,
-          mcp_connection_ids=(),client_surface=None,appearance_ready=False,
-          media_allowed=False,computer_allowed=False):
+          mcp_connection_ids=(),client_surface=None,appearance_ready=False,client_timezone=None,
+          media_allowed=False,computer_allowed=False,authorize_activation=None):
     from langchain_core.tools import tool,ToolException
 
     @tool
@@ -369,10 +369,12 @@ def tools(*,owner,session_hash,conversation_id,request_id,message,claim=None,
             if claim is not None:
                 claim("event")
             plan=native.WorkflowPlan(objective=objective,phases=phases,conversation_id=conversation_id,request_id=request_id,
-                mcp_connection_ids=list(mcp_connection_ids),client_surface=client_surface,
+                mcp_connection_ids=list(mcp_connection_ids),client_surface=client_surface,client_timezone=client_timezone,
                 allow_appearance=bool(appearance_ready and native.uses_appearance(phases)),
                 allow_media=bool(media_allowed and native.uses_media(phases)),
                 allow_computer=bool(computer_allowed and native.uses_computer_steps(phases)))
+            if authorize_activation is not None:
+                await authorize_activation("event",request_id,"draft")
             return await create_draft(owner=owner,session_hash=session_hash,plan=plan,event_type=event_type,
                                       filters=[f.model_dump() for f in filters],include_event_file=include_event_file)
         except Exception:
@@ -388,6 +390,8 @@ def tools(*,owner,session_hash,conversation_id,request_id,message,claim=None,
             try:
                 if claim is not None:
                     claim("event")
+                if authorize_activation is not None:
+                    await authorize_activation("event",cid,"confirm")
                 return await confirm(owner=owner,session_hash=session_hash,subscription_id=cid)
             except Exception:
                 raise ToolException("Event confirmation unavailable; inspect persisted state") from None

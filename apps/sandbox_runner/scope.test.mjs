@@ -132,3 +132,23 @@ test("runner trace export preserves authenticated ancestry, bounds and privacy",
   try{assert.equal(disabled.health().configured,false);assert.equal(disabled.enqueue(event),false);}
   finally{disabled.close();}
 });
+
+
+test("long compute is trusted opt-in, bounded and remains offline",()=>{
+  assert.throws(()=>parseToolArguments("terminal.exec",{command:"echo ok",timeout_seconds:480}));
+  assert.throws(()=>parseToolArguments("terminal.exec",{command:"echo ok",timeout_seconds:480},120));
+  assert.equal(parseToolArguments("terminal.exec",{command:"echo ok",timeout_seconds:480},480).timeout_seconds,480);
+  assert.throws(()=>parseToolArguments("terminal.exec",{timeout_seconds:481},480));
+  assert.throws(()=>parseToolArguments("terminal.exec",{background:true},480));
+  assert.throws(()=>parseToolArguments("web.fetch",{url:"https://example.org"},480));
+});
+
+
+test("long compute allocation is explicit, personal, and disabled by default",()=>{
+  const request={scope:alice,ttlSeconds:720,longCommands:true};
+  assert.throws(()=>parseCreate(request));
+  assert.throws(()=>parseCreate({...request,ttlSeconds:180},true));
+  assert.throws(()=>parseCreate({...request,scope:{...alice,scopeKind:"workspace",workspaceId:"work-123"}},true));
+  assert.equal(parseCreate(request,true).longCommands,true);
+  assert.equal(parseCreate({scope:alice},true).longCommands,undefined);
+});

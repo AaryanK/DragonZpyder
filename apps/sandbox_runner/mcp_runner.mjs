@@ -13,7 +13,17 @@ function inputLimit(operation){
     bound.every(x=>x && Object.keys(x).length===2 && ["base64","utf8"].includes(x.encoding) &&
       Array.isArray(x.path) && x.path.length>=1 && x.path.length<=16 &&
       x.path.every(p=>(typeof p==="string"&&p.length>0&&p.length<=256)||(Number.isInteger(p)&&p>=0&&p<=10000)));
-  if((!convenience&&!generic) || operation.op!=="invoke" ||
+  const policy=operation.payload?.policy;
+  const interactive=operation.op==="interactive" &&
+    policy?.interactive_form===true && policy?.provider_driven_form===true &&
+    !policy.provider_read && !policy.app_view && policy.mode==="sdk_auto" &&
+    policy.endpoint===grant?.url && policy.tool===operation.name &&
+    policy.issuer==="https://accounts.google.com" &&
+    /^https:\/\/[a-z]+mcp\.googleapis\.com\/mcp\/v1$/.test(grant?.url??"") &&
+    operation.payload?.connection_id===grant?.provider_id &&
+    !Object.hasOwn(operation.payload,"artifact_binding") &&
+    Array.isArray(grant?.capabilities) && grant.capabilities.length===1;
+  if((!convenience&&!generic) || (operation.op!=="invoke"&&!interactive) ||
      (operation.audience??"model")!=="model" || grant?.sdk_mode!=="sdk_auto" ||
      typeof grant?.url!=="string" || !grant.url.startsWith("https://") || !Array.isArray(grant.capabilities) ||
      !grant.capabilities.includes(operation.name))

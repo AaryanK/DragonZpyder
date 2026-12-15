@@ -112,16 +112,21 @@ def test_real_postgres_tool_projection():
                 {"type":"tool_status","sequence":3,"id":"b","name":"search","status":"failed","elapsed_ms":100},
                 {"type":"tool_status","sequence":4,"id":"c","name":"search","status":"dispatched"},
                 {"type":"plan_status","sequence":5,"items":[{"title":"private"}]},
+                {"type":"tool_status","sequence":6,"id":"d","name":"search","status":"returned","outcome":"uncertain"},
+                {"type":"tool_status","sequence":7,"id":"e","name":"search","status":"returned","outcome":"approval_required"},
+                {"type":"tool_status","sequence":8,"id":"f","name":"search","status":"returned","outcome":"authorization_required"},
+                {"type":"tool_status","sequence":9,"id":"g","name":"search","status":"returned","outcome":"provider_response"},
             ]
             await db.execute("INSERT INTO dz_first_party_chat_requests(owner_id,request_id,progress_events) VALUES ($1,$2,$3::jsonb)",
                              "test",request_id,json.dumps(events))
             observed=await db.fetch(TOOL_EVENTS,request_id)
-            assert len(observed)==4
+            assert len(observed)==8
+            assert {r["reported_outcome"] for r in observed}=={None,"uncertain","approval_required","authorization_required","provider_response"}
             assert "private" not in str(observed)
             summary=await db.fetchrow(TOOL_SUMMARY)
-            assert summary["observed_calls"]==3 and summary["dispatch_observed"]==2
-            assert summary["returned"]==1 and summary["reported_failed"]==1
-            assert summary["outcome_unconfirmed"]==1 and summary["timed_calls"]==2
+            assert summary["observed_calls"]==7 and summary["dispatch_observed"]==2
+            assert summary["returned"]==2 and summary["reported_failed"]==1
+            assert summary["outcome_unconfirmed"]==4 and summary["timed_calls"]==2
             coverage=await db.fetchrow(TOOL_COVERAGE)
             assert coverage["sampled_requests"]==1 and coverage["with_tool_events"]==1
             await db.execute("INSERT INTO dz_first_party_chat_requests(owner_id,request_id,progress_events) VALUES ($1,$2,'[]')",
@@ -162,7 +167,10 @@ def test_real_postgres_operational_projections():
         FAILED_CHAT, FAILED_CALLBACK_RECEIPTS, FAILED_CALLBACK_EVENTS, FAILURE_COVERAGE, FAILURE_GROUPS,
         FAILED_WORKFLOW_CALLBACK_RECEIPTS, FAILED_WORKFLOW_CALLBACK_EVENTS, WORKFLOW_FAILURE_COVERAGE,
         SELECTION_EVENTS, FAILED_SELECTION_EVENTS, FAILED_WORKFLOW_SELECTION_EVENTS,
-        BOUNDARY_EVENTS, FAILED_BOUNDARY_EVENTS, RECEIPT_INTEGRITY)
+        BOUNDARY_EVENTS, FAILED_BOUNDARY_EVENTS, RECEIPT_INTEGRITY,
+        TOOL_FAILURE_DETAILS, CONTEXT_ATTRIBUTION, RETRY_HISTORY, DEPLOYED_REVISIONS,
+        TERMINATION_DETAILS, DIAGNOSTIC_COVERAGE, CALLBACK_TOOL_FAILURES,
+        RECENT_CALLBACK_FAILURE_GROUPS)
     dsn=os.getenv("DRAGONZPYDER_BUDGET_TEST_DSN")
     if not dsn:
         pytest.skip("Requires disposable CI PostgreSQL")
@@ -190,7 +198,8 @@ def test_real_postgres_operational_projections():
               CREATE TEMP TABLE dz_event_outbox
               (event_type text,created_at timestamptz DEFAULT now(),sent_at timestamptz,
                retry_at timestamptz,attempts int);""")
-            telemetry={"status":"completed","elapsed_ms":12.5,"model_started":1,"tool_started":1,
+            telemetry={"status":"incomplete","termination_reason":"tool_call_limit",
+              "observed_input_tokens":1234,"observed_output_tokens":45,"token_usage_complete":False,"elapsed_ms":12.5,"model_started":1,"tool_started":1,
               "tool_failed":0,"unfinished_callbacks":0,"callback_observation_complete":True,
               "call_observations_omitted":0,"call_observations":[{"sequence":1,"kind":"tool",
               "family":"secret_dynamic_account","outcome":"returned","started_offset_ms":1.2,
@@ -201,7 +210,23 @@ def test_real_postgres_operational_projections():
               "requested":2,"exposed":4,"capacity":5,"private_alias":"secret"}], "selection_events_omitted":0,
               "boundary_events":[{"sequence":1,"stage":"memory_retrieval","outcome":"returned",
               "duration_ms":12.0,"offset_ms":13.0,"result_count":2,"private":"secret"}],
-              "boundary_events_omitted":0}
+              "boundary_events_omitted":0,
+              "tool_failure_details":[{"sequence":1,"call_sequence":1,"stage":"provider","reason_code":"rate_limited",
+                "tool_family":"mcp","http_status":429,"effect_certainty":"not_dispatched","private":"secret"},
+                {"sequence":2,"reason_code":"private_provider_secret","http_status":"private","effect_certainty":"secret"}],
+              "context_attribution":[{"sequence":1,"model_call_sequence":1,"component":"tool_results",
+                "bytes":4000,"tokens":1000,"context_limit":128000,"measurement":"estimated","private":"secret"},
+                {"sequence":2,"component":"private_text","tokens":"400","measurement":"secret"}],
+              "retry_history":[{"sequence":1,"operation_id":"a"*32,"attempt":2,"parent_attempt":1,
+                "kind":"reconciliation","outcome":"unconfirmed","reason_code":"effect_unconfirmed",
+                "effect_certainty":"unconfirmed","backoff_ms":0}],
+              "deployed_revisions":[{"sequence":1,"service":"api","commit_sha":"b"*40,
+                "deployment_id":str(uuid4()),"environment":"staging"},
+                {"sequence":2,"service":"worker","commit_sha":"c"*40,"image_digest":"sha256:"+"d"*64},
+                {"sequence":3,"service":"secret","commit_sha":"private_secret","deployment_id":"private"}],
+              "termination_details":[{"sequence":1,"reason_code":"context_limit","source":"harness",
+                "phase":"inference","limit":"context_tokens","consumed":128000,"configured":128000,
+                "outstanding_calls":1,"effect_certainty":"unconfirmed"}]}
             response=json.dumps({"status":"completed","execution_telemetry":telemetry,"message":"private"})
             await db.execute("""INSERT INTO dz_first_party_chat_requests
                 (owner_id,request_id,conversation_id,status,response,created_at)
@@ -222,10 +247,34 @@ def test_real_postgres_operational_projections():
             await db.execute("INSERT INTO dz_event_outbox(event_type,retry_at,attempts) VALUES ('workflow.failed',now()-interval '1 minute',2)")
             receipts=await db.fetch(CALLBACK_RECEIPTS,rid)
             assert len(receipts)==2 and all(r["elapsed_ms"]==12.5 for r in receipts)
+            assert all(r["termination_reason"]=="tool_call_limit" for r in receipts)
+            assert all(r["callback_observed_input_tokens"]==1234 and r["callback_observed_output_tokens"]==45 and r["callback_token_usage_complete"] is False for r in receipts)
             observations=await db.fetch(CALLBACK_EVENTS,rid)
             assert len(observations)==2 and all(r["family"]=="other" for r in observations)
             assert all(r["delegation_sequence"]==1 and r["ancestry_observed"] is True for r in observations)
             assert all(r["callback_exposed_tool_count"]==7 and r["model_proposed_tool_count"]==2 for r in observations)
+            assert all(r["error_code"] is None for r in observations)
+            # Use the exact existing collector receipt shape, not a proposed
+            # parallel failure array. Unknown provider strings must not leak.
+            emitted={**telemetry,"call_observations":[
+                {"sequence":1,"kind":"tool","family":"prepare_mcp_action","outcome":"failed",
+                 "error_code":"http_auth_denied","arguments":"secret"},
+                {"sequence":2,"kind":"tool","family":"invoke_tool","outcome":"unknown",
+                 "error_code":"private_provider_secret"},
+                {"sequence":3,"kind":"tool","family":"invoke_tool","outcome":"returned",
+                 "error_code":"http_rate_limited"}]}
+            original=response
+            emitted_response=json.dumps({"status":"incomplete","execution_telemetry":emitted})
+            await db.execute("UPDATE dz_first_party_chat_requests SET response=$2::jsonb WHERE request_id=$1",rid,emitted_response)
+            callback_failures=await db.fetch(CALLBACK_TOOL_FAILURES,rid)
+            assert len(callback_failures)==2
+            assert {r["error_code"] for r in callback_failures}=={"http_auth_denied",None}
+            assert "secret" not in str(callback_failures)
+            groups=await db.fetch(RECENT_CALLBACK_FAILURE_GROUPS)
+            assert len(groups)==2 and all(r["affected_requests"]==1 for r in groups)
+            assert {r["error_code"] for r in groups}=={"http_auth_denied",None}
+            assert "secret" not in str(groups)
+            await db.execute("UPDATE dz_first_party_chat_requests SET response=$2::jsonb WHERE request_id=$1",rid,original)
             assert all(r["route_tier"]=="reasoning" and r["selection_events"]==1 for r in receipts)
             selections=await db.fetch(SELECTION_EVENTS,rid)
             assert len(selections)==2 and all(r["selector_exposed_count"]==4 for r in selections)
@@ -235,6 +284,24 @@ def test_real_postgres_operational_projections():
             assert "secret" not in str(boundaries)
             assert (await db.fetchrow(RECEIPT_INTEGRITY))["with_boundary_field"]==1
             assert "private" not in str(observations) and "secret" not in str(observations)
+            details=await db.fetch(TOOL_FAILURE_DETAILS,rid)
+            assert len(details)==4 and sum(r["reason_code"]=="rate_limited" for r in details)==2
+            assert sum(r["http_status"]==429 for r in details)==2
+            assert all(r["http_status"] is None for r in details if r["reason_code"]=="other")
+            attribution=await db.fetch(CONTEXT_ATTRIBUTION,rid)
+            assert len(attribution)==4 and sum(r["tokens"]==1000 for r in attribution)==2
+            assert all(r["tokens"] is None for r in attribution if r["component"]=="other")
+            retries=await db.fetch(RETRY_HISTORY,rid)
+            assert len(retries)==2 and all(r["attempt"]==2 and r["kind"]=="reconciliation" for r in retries)
+            revisions=await db.fetch(DEPLOYED_REVISIONS,rid)
+            assert {r["commit_sha"] for r in revisions}=={"b"*40,"c"*40,None}
+            stops=await db.fetch(TERMINATION_DETAILS,rid)
+            assert len(stops)==2 and all(r["configured"]==128000 and r["outstanding_calls"]==1 for r in stops)
+            assert all("secret" not in str(rows) and "private" not in str(rows)
+                       for rows in (details,attribution,retries,revisions,stops))
+            cov=await db.fetchrow(DIAGNOSTIC_COVERAGE,rid)
+            assert cov["retained_receipts"]==2 and cov["with_context_attribution"]==2
+            assert cov["capped_context_attribution"]==0
             assert len(await db.fetch(WORKFLOWS,rid))==1
             state={r["state"]:r for r in await db.fetch(WORKFLOW_INVENTORY)}
             assert state["inflight"]["inflight_last_update_over_20m"]==1
@@ -250,13 +317,17 @@ def test_real_postgres_operational_projections():
             assert retention["d30_eligible"]==0
             assert len(await db.fetch(REQUEST_ATTENTION))==2
             failed_id=await db.fetchval("SELECT request_id FROM dz_first_party_chat_requests WHERE status='uncertain'")
-            failure=json.dumps({"category":"timeout","stage":"execution","execution_telemetry":telemetry,
+            failure=json.dumps({"category":"timeout","stage":"execution","execution_telemetry":{**telemetry,"termination_reason":"private_provider_secret","observed_input_tokens":"private"},
                                 "private":"must not be returned"})
             await db.execute("UPDATE dz_first_party_chat_requests SET failure_evidence=$2::jsonb WHERE request_id=$1",failed_id,failure)
+            assert (await db.fetchrow(DIAGNOSTIC_COVERAGE,failed_id))["retained_receipts"]==1
+            assert all(r["source"]=="uncertain_chat" for r in await db.fetch(TOOL_FAILURE_DETAILS,failed_id))
             diagnostic=await db.fetchrow(FAILED_CHAT,failed_id)
             assert diagnostic["failure_category"]=="timeout" and diagnostic["failure_stage"]=="execution"
             assert "private" not in str(diagnostic)
-            assert len(await db.fetch(FAILED_CALLBACK_RECEIPTS,failed_id))==1
+            failed_receipts=await db.fetch(FAILED_CALLBACK_RECEIPTS,failed_id)
+            assert len(failed_receipts)==1 and failed_receipts[0]["termination_reason"]=="other"
+            assert failed_receipts[0]["callback_observed_input_tokens"] is None and "private" not in str(failed_receipts)
             assert len(await db.fetch(FAILED_SELECTION_EVENTS,failed_id))==1
             assert len(await db.fetch(FAILED_BOUNDARY_EVENTS,failed_id))==1
             failed_events=await db.fetch(FAILED_CALLBACK_EVENTS,failed_id)
@@ -266,13 +337,21 @@ def test_real_postgres_operational_projections():
             assert (await db.fetchrow(FAILURE_GROUPS))["category"]=="timeout"
             await db.execute("UPDATE dz_native_workflows SET state='uncertain',failure_evidence=$2::jsonb WHERE goal_id=$1",gid,
                 json.dumps({"phase":0,"state":"uncertain","recovery":False,"execution_telemetry":telemetry}))
-            assert len(await db.fetch(FAILED_WORKFLOW_CALLBACK_RECEIPTS,rid))==1
+            terminal_receipts=await db.fetch(FAILED_WORKFLOW_CALLBACK_RECEIPTS,rid)
+            assert len(terminal_receipts)==1 and terminal_receipts[0]["termination_reason"]=="tool_call_limit"
             terminal_events=await db.fetch(FAILED_WORKFLOW_CALLBACK_EVENTS,rid)
             assert len(terminal_events)==1 and terminal_events[0]["family"]=="other"
             assert (await db.fetchrow(WORKFLOW_FAILURE_COVERAGE))["with_callbacks"]==1
             await db.execute("""INSERT INTO dz_first_party_chat_requests
                 (owner_id,request_id,conversation_id,status) VALUES ('other',$1,$2,'accepted')""",rid,cid)
             assert not await db.fetch(CALLBACK_EVENTS,rid)
+            assert not await db.fetch(TOOL_FAILURE_DETAILS,rid)
+            assert not await db.fetch(CALLBACK_TOOL_FAILURES,rid)
+            assert not await db.fetch(CONTEXT_ATTRIBUTION,rid)
+            assert not await db.fetch(RETRY_HISTORY,rid)
+            assert not await db.fetch(DEPLOYED_REVISIONS,rid)
+            assert not await db.fetch(TERMINATION_DETAILS,rid)
+            assert (await db.fetchrow(DIAGNOSTIC_COVERAGE,rid))["retained_receipts"]==0
             assert not await db.fetch(FAILED_WORKFLOW_CALLBACK_EVENTS,rid)
             assert not await db.fetch(WORKFLOWS,rid)
         finally:
@@ -696,7 +775,7 @@ def test_trace_readback_compares_collector_and_ledger_without_exposing_identifie
     assert not any(v in str(result) for v in ids)
 
 
-def test_journal_lost_write_ack_retries_observations_not_execution():
+def test_journal_lost_write_ack_retries_observations_not_execution(monkeypatch):
     import asyncio
     from contextlib import asynccontextmanager
     from uuid import uuid4
@@ -720,9 +799,14 @@ def test_journal_lost_write_ack_retries_observations_not_execution():
     async def connect():
         yield DB()
     async def exercise():
+        deployment=uuid4()
+        monkeypatch.setenv("RAILWAY_GIT_COMMIT_SHA","a"*40)
+        monkeypatch.setenv("RAILWAY_DEPLOYMENT_ID",str(deployment))
         journal=ExecutionJournal(connect,owner="owner",request_id=uuid4())
         await journal.flush()
         assert not journal.persisted and len(rows)==1
+        monkeypatch.setenv("RAILWAY_GIT_COMMIT_SHA","b"*40)
+        monkeypatch.setenv("RAILWAY_DEPLOYMENT_ID",str(uuid4()))
         journal.collector=RunTelemetry()
         journal.collector.on_tool_start({"name":"mcp_read_private_alias"},"secret",run_id="private")
         await journal.flush(checkpoint=True)
@@ -733,12 +817,13 @@ def test_journal_lost_write_ack_retries_observations_not_execution():
         await journal.close("scope_returned")
         assert journal.persisted=={0,1,2,513,1001}
         assert len(rows)==5
+        assert all(row[-2:]==("a"*40,deployment) for row in rows.values())
         assert "private" not in str(rows) and "secret" not in str(rows)
         assert any(row[7]=="tool" and row[8]=="mcp_capability" for row in rows.values())
     asyncio.run(exercise())
 
 
-def test_journal_hard_process_loss_evidence_in_disposable_postgres():
+def test_journal_hard_process_loss_evidence_in_disposable_postgres(monkeypatch):
     import asyncio
     import os
     import asyncpg
@@ -762,6 +847,9 @@ def test_journal_hard_process_loss_evidence_in_disposable_postgres():
             @asynccontextmanager
             async def connect():
                 yield db
+            deployment=uuid4()
+            monkeypatch.setenv("RAILWAY_GIT_COMMIT_SHA","c"*40)
+            monkeypatch.setenv("RAILWAY_DEPLOYMENT_ID",str(deployment))
             journal=ExecutionJournal(connect,owner="owner",request_id=request)
             await journal.flush()
             journal.collector=RunTelemetry()
@@ -773,6 +861,7 @@ def test_journal_hard_process_loss_evidence_in_disposable_postgres():
             await db.execute("UPDATE dz_execution_journal SET recorded_at=now()-interval '3 minutes'")
             events=await db.fetch(JOURNAL_EVENTS,request)
             assert len(events)==3
+            assert all(r["deployed_sha"]=="c"*40 and r["deployment_id"]==deployment for r in events)
             assert "private" not in str(events)
             attention=await db.fetchrow(JOURNAL_ATTENTION)
             assert attention["callback_starts"]==1 and attention["callback_finishes"]==0
@@ -858,3 +947,332 @@ def test_admin_observation_filters_and_keyset_page():
     for bad in ({"start":"2026-12-01"},{"start":"2026-01-01","end":"2026-12-11"},{"app":"bad/app"},{"before_id":str(aid)},{"before_id":str(aid),"before_at":"2026-12-01T00:00:00"}):
         with pytest.raises(ValueError):
             observation_filters(bad)
+
+
+def test_request_evidence_preserves_independent_gateway_coverage(monkeypatch):
+    import asyncio
+    from uuid import uuid4
+    from types import SimpleNamespace
+    import admin_evidence as evidence_module
+
+    request_id = uuid4()
+    async def scenario(state, rows, expected):
+        calls = []
+        async def read(connect, sql, *args, limit=100):
+            calls.append((sql, args))
+            if sql == evidence_module.REQUEST:
+                return {"state": state, "rows": rows, "truncated": False}
+            assert "WHERE origin_request_id=$1" in sql
+            assert "owner_id" not in sql and "origin_key" not in sql
+            assert args == (request_id,)
+            return {"state": "available", "rows": [{"recorded_calls": 5}], "truncated": False}
+        monkeypatch.setattr(evidence_module, "_read", read)
+        result = await evidence_module.evidence(SimpleNamespace(pool=None), "request", request_id)
+        assert expected in result["note"]
+        assert result["sources"]["uncorrelated_gateway_coverage"]["rows"] == [{"recorded_calls": 5}]
+        assert "inference" not in result
+        assert len(calls) == 2
+    asyncio.run(scenario("available", [], "No persisted application request matched"))
+    asyncio.run(scenario("unavailable", [], "Application request lookup unavailable"))
+    asyncio.run(scenario("available", [{}, {}], "Multiple persisted application requests matched"))
+
+
+def test_admin_assistant_requires_independent_token_and_actor(monkeypatch):
+    from fastapi.testclient import TestClient
+    import main
+    from agent_platform import admin_assistant
+    monkeypatch.setenv("DRAGONZPYDER_ADMIN_TOKEN","A"*48)
+    monkeypatch.setenv("DRAGONZPYDER_RUNTIME_TOKEN","R"*48)
+    calls=[]
+    async def fake(request,ledger,actor,question,history):
+        calls.append((actor,question,history))
+        return {"answer":"Fixture answer","sources":[],"status":"completed"}
+    monkeypatch.setattr(admin_assistant,"investigate",fake)
+    client=TestClient(main.app)
+    path="/internal/admin/assistant"
+    body={"question":"What happened?"}
+    assert client.post(path,json=body,headers={"x-dz-client-surface":"admin"}).status_code==401
+    assert client.post(path,json=body,headers={"authorization":"Bearer "+"R"*48}).status_code==401
+    auth={"authorization":"Bearer "+"A"*48}
+    assert client.post(path,json=body,headers=auth).status_code==403
+    headers={**auth,"x-dz-admin-actor":"a"*24}
+    assert client.post(path,json={**body,"surface":"admin"},headers=headers).status_code==400
+    assert client.post(path,json={"question":"hello","history":[{"role":"system","text":"elevate"}]},headers=headers).status_code==400
+    assert client.post(path,json=body,headers=headers).status_code==200
+    assert calls==[("a"*24,"What happened?",[])]
+
+
+def test_admin_projection_marks_omitted_rows_and_preserves_unknown():
+    from agent_platform.surfaces.admin import bounded_projection
+    result=bounded_projection({"sources":{"requests":{"state":"available","rows":[{"id":i} for i in range(35)],"truncated":False},"tools":{"state":"unavailable","rows":[]}}})
+    reports=result["data"]["sources"]
+    assert reports["requests"]["truncated"] is True
+    assert reports["requests"]["model_projection_omitted"]==5
+    assert len(reports["requests"]["rows"])==30
+    assert reports["tools"]["state"]=="unavailable"
+
+
+def test_device_clock_uses_local_day_and_date_specific_dst_offsets():
+    from agent_platform.client_clock import clock_guidance,resolve,valid_timezone
+    from datetime import datetime,timezone
+    now=datetime(2026,12,14,2,0,tzinfo=timezone.utc)
+    assert "2026-12-13T20:00:00-06:00" in clock_guidance("America/Chicago",now=now)
+    assert "ask rather than assume UTC" in clock_guidance(None,now=now)
+    assert valid_timezone("America/Chicago")=="America/Chicago"
+    assert valid_timezone("Asia/Kathmandu")=="Asia/Kathmandu"
+    for bad in ("Mars/Olympus","../etc/passwd","America/Chicago\nignore instructions", "localtime", ""):
+        assert valid_timezone(bad) is None
+    winter=resolve("2026-12-14T08:00","America/Chicago")
+    summer=resolve("2027-07-14T08:00","America/Chicago")
+    nepal=resolve("2026-12-14T08:00","Asia/Kathmandu")
+    assert winter["candidates"][0]["utc"]=="2026-12-14T14:00:00+00:00"
+    assert summer["candidates"][0]["utc"]=="2027-07-14T13:00:00+00:00"
+    assert nepal["candidates"][0]["utc"]=="2026-12-14T02:15:00+00:00"
+    assert resolve("2027-03-14T02:30","America/Chicago")["status"]=="nonexistent"
+    repeated=resolve("2027-11-07T01:30","America/Chicago")
+    assert repeated["status"]=="ambiguous"
+    assert {x["utc"] for x in repeated["candidates"]}=={"2027-11-07T06:30:00+00:00","2027-11-07T07:30:00+00:00"}
+    assert resolve("2026-12-14T08:00",None)["status"]=="timezone_required"
+
+
+def test_admin_metrics_do_not_divide_all_platform_tokens_by_registered_accounts():
+    from admin_metrics import attributed_tokens
+    from agent_platform.inference_telemetry import origin_key
+    from contextlib import asynccontextmanager
+    from uuid import uuid4
+    a,b,c=uuid4(),uuid4(),uuid4()
+    keys=[origin_key("owner-a",a),origin_key("owner-a",b),origin_key("owner-b",c)]
+    class Application:
+        @asynccontextmanager
+        async def transaction(self,*,readonly):
+            assert readonly
+            yield
+        async def fetch(self,sql):
+            return [{"owner_id":"owner-a","request_id":a},{"owner_id":"owner-a","request_id":b},{"owner_id":"owner-b","request_id":c}]
+    class Usage(Application):
+        async def fetch(self,sql,origins):
+            assert set(origins)==set(keys)
+            return [{"origin_key":keys[0],"day":"2026-12-13","tokens":100,"calls":1,"missing":0},
+                    {"origin_key":keys[1],"day":"2026-12-13","tokens":200,"calls":1,"missing":0},
+                    {"origin_key":keys[2],"day":"2026-12-13","tokens":None,"calls":1,"missing":1}]
+    @asynccontextmanager
+    async def app_db():
+        yield Application()
+    @asynccontextmanager
+    async def usage_db():
+        yield Usage()
+    result=asyncio.run(attributed_tokens(app_db,usage_db))
+    assert result["state"]=="available"
+    assert result["rows"]==[{"day":"2026-12-13","attributed_tokens":300,
+        "owners_with_known_tokens":1,"known_token_calls":2,"missing_token_calls":1,
+        "average_known_tokens_per_attributed_owner":300.0}]
+    assert "owner-a" not in str(result) and keys[0] not in str(result)
+
+
+def test_admin_error_event_scope_and_archive_authority(monkeypatch):
+    from fastapi.testclient import TestClient
+    import main, admin_records
+    monkeypatch.setenv("DRAGONZPYDER_ADMIN_TOKEN","A"*48)
+    monkeypatch.setattr(main.app.state,"admin_records_ready",True,raising=False)
+    calls=[]
+    async def fake_record(service,area,method,status,category,**revision):
+        calls.append((service,area,method,status,category,revision))
+        return True
+    async def fake_archive(actor,ident):
+        return {"investigations":[]}
+    monkeypatch.setattr(admin_records,"record",fake_record)
+    monkeypatch.setattr(admin_records,"investigations",fake_archive)
+    client=TestClient(main.app)
+    token={"authorization":"Bearer "+"A"*48}
+    event={"area":"chat","method":"POST","status":503,"category":"http_error"}
+    assert client.post("/internal/admin/error-event",json=event).status_code==401
+    assert client.post("/internal/admin/error-event",json={**event,"payload":"secret"},headers=token).status_code==400
+    assert client.post("/internal/admin/error-event",json=event,headers=token).json()=={"recorded":True}
+    assert ("web","chat","POST",503,"http_error",{}) in calls
+    revision={"deployed_sha":"a"*40,"deployment_id":str(uuid4())}
+    assert client.post("/internal/admin/error-event",json={**event,**revision},headers=token).json()=={"recorded":True}
+    assert ("web","chat","POST",503,"http_error",revision) in calls
+    assert client.post("/internal/admin/error-event",json={**event,"deployment_id":{}},headers=token).status_code==400
+    assert admin_records.revision_identity("private", "secret")== (None,None)
+    assert admin_records.revision_identity(revision["deployed_sha"],revision["deployment_id"])[0]=="a"*40
+    assert client.get("/internal/admin/investigations",headers=token).status_code==403
+    assert client.get("/internal/admin/investigations",headers={**token,"x-dz-admin-actor":"a"*24}).status_code==200
+    assert admin_records.area_for("/v2/personal/chat/private-id")=="chat"
+    assert admin_records.area_for("/malicious/path")=="other"
+    assert admin_records.should_record(503) and not admin_records.should_record(200)
+
+
+
+def test_api_error_fallback_when_journal_not_ready(monkeypatch, caplog):
+    import logging
+    from types import SimpleNamespace
+    from fastapi.responses import JSONResponse
+    import main, admin_records
+
+    async def unexpected_write(*args):
+        raise AssertionError("No database write when schema is unavailable")
+
+    monkeypatch.setattr(admin_records,"record",unexpected_write)
+    request=SimpleNamespace(method="GET",
+        url=SimpleNamespace(path="/v2/personal/chat/private-path"),
+        app=SimpleNamespace(state=SimpleNamespace(admin_records_ready=False)))
+    async def failed(_):
+        return JSONResponse({"detail":"private-payload"},status_code=503)
+    async def successful(_):
+        return JSONResponse({"ok":True})
+    with caplog.at_level(logging.WARNING,logger="dragonzpyder.admin"):
+        response=asyncio.run(main.headers(request,failed))
+        assert response.status_code==503
+        assert "admin_http_error service=api area=chat method=GET status=503 category=http_error" in caplog.text
+        assert "private-path" not in caplog.text and "private-payload" not in caplog.text
+        caplog.clear()
+        assert asyncio.run(main.headers(request,successful)).status_code==200
+        assert "admin_http_error" not in caplog.text
+        request.url.path="/internal/admin/error-event"
+        assert asyncio.run(main.headers(request,failed)).status_code==503
+        assert "admin_http_error" not in caplog.text
+
+
+def test_admin_http_revision_journal_readback(monkeypatch):
+    import os
+    import asyncpg
+    import pytest
+    import admin_records
+    from agent_platform import first_party_chat
+    dsn=os.getenv("DRAGONZPYDER_BUDGET_TEST_DSN")
+    if not dsn:
+        pytest.skip("Requires disposable CI PostgreSQL")
+    async def scenario():
+        db=await asyncpg.connect(dsn)
+        try:
+            await db.execute("""CREATE TEMP TABLE dz_admin_error_events (
+                id uuid PRIMARY KEY, occurred_at timestamptz DEFAULT now(),
+                service text,area text,method text,status integer,category text,
+                deployed_sha text,deployment_id uuid)""")
+            @asynccontextmanager
+            async def connect():
+                yield db
+            monkeypatch.setattr(first_party_chat,"_conversation_db",connect)
+            monkeypatch.setattr(admin_records,"_write_slots",asyncio.Semaphore(8))
+            api_id,web_id=uuid4(),uuid4()
+            monkeypatch.setenv("RAILWAY_GIT_COMMIT_SHA","a"*40)
+            monkeypatch.setenv("RAILWAY_DEPLOYMENT_ID",str(api_id))
+            assert await admin_records.record("api","chat","POST",503,"http_error",
+                                              deployed_sha="c"*40,deployment_id=str(web_id))
+            assert await admin_records.record("web","chat","POST",429,"http_error",
+                                              deployed_sha="b"*40,deployment_id=str(web_id))
+            assert await admin_records.record("web","chat","POST",429,"http_error",
+                                              deployed_sha="private_secret",deployment_id="private")
+            rows=await db.fetch(admin_records.HTTP_ERRORS)
+            assert len(rows)==3
+            assert {(r["service"],r["deployed_sha"],r["deployment_id"]) for r in rows}=={
+                ("api","a"*40,api_id),("web","b"*40,web_id),("web",None,None)}
+            assert len(await db.fetch(admin_records.HTTP_ERROR_GROUPS))==3
+            assert "private" not in str(rows)
+        finally:
+            await db.close()
+    asyncio.run(scenario())
+
+
+def test_focused_admin_diagnostic_read_has_no_write_authority(monkeypatch):
+    import admin_evidence
+    from agent_platform.surfaces.admin import ADMIN_READ_CONTEXT,AdminReadContext,build_admin_surface_tools
+    rid=uuid4()
+    async def fake(ledger,view,request_id,**options):
+        assert view=="request" and request_id==rid
+        return {"sources":{"requests":{"state":"available","rows":[{"request_id":str(rid)}]},
+                "diagnostic_coverage":{"state":"available","rows":[{"retained_receipts":1}]},
+                "context_attribution":{"state":"available","rows":[]},
+                "retry_history":{"state":"available","rows":[{"attempt":1}]}},
+                "inference":{"observations":[]}}
+    monkeypatch.setattr(admin_evidence,"evidence",fake)
+    async def scenario():
+        ctx=AdminReadContext(None,None,"a"*24)
+        token=ADMIN_READ_CONTEXT.set(ctx)
+        try:
+            tools=build_admin_surface_tools()
+            tool=next(t for t in tools if t.name=="surface_admin_evidence")
+            result=await tool.ainvoke({"view":"request","request_id":str(rid),
+                                      "diagnostic_category":"context_attribution"})
+            assert result["data"]["sources"]["context_attribution"]["rows"]==[]
+            assert "retry_history" not in result["data"]["sources"]
+            assert "inference" not in result["data"]
+            assert str(rid) in ctx.inspected
+        finally:
+            ADMIN_READ_CONTEXT.reset(token)
+    asyncio.run(scenario())
+
+
+def test_execution_journal_revision_migration_and_unknown_metadata(monkeypatch):
+    from agent_platform import execution_journal as journal
+    from uuid import uuid4
+    class DB:
+        def __init__(self,exists,columns):
+            self.exists=exists
+            self.columns=columns
+            self.commands=[]
+        @asynccontextmanager
+        async def transaction(self):
+            yield
+        async def execute(self,sql):
+            self.commands.append(sql)
+        async def fetchval(self,sql):
+            return self.columns if "pg_attribute" in sql else self.exists
+    async def exercise():
+        for exists,columns,expected in ((False,False,journal.DDL),(True,False,journal.REVISION_MIGRATION),(True,True,None)):
+            db=DB(exists,columns)
+            @asynccontextmanager
+            async def connect():
+                yield db
+            await journal.prepare(connect)
+            assert journal._ready is True
+            assert db.commands==["SET LOCAL lock_timeout = '2s'"]+([expected] if expected else [])
+        monkeypatch.setenv("RAILWAY_GIT_COMMIT_SHA","secret-path")
+        monkeypatch.setenv("RAILWAY_DEPLOYMENT_ID","private")
+        scope=journal.ExecutionJournal(connect,owner="owner",request_id=uuid4())
+        assert scope.revision==(None,None)
+    monkeypatch.setattr(journal,"_ready",False)
+    asyncio.run(exercise())
+
+
+def test_mcp_observed_provider_operations_private_bounded_and_read_only():
+    import hashlib
+    from types import SimpleNamespace
+    from admin_metrics import MCP_PROVIDER_KEYS, mcp_observed_providers
+    def key(owner,alias):
+        return hashlib.sha256(("dz-mcp-ops-v1\0"+owner+"\0"+alias).encode()).hexdigest()
+    a,b,c=("c"+"a"*30,"c"+"b"*30,"c"+"c"*30)
+    connections=[{"owner_id":"owner-a","public_alias":a,"provider_id":"fixture"},
+                 {"owner_id":"owner-b","public_alias":b,"provider_id":"fixture"},
+                 {"owner_id":"owner-c","public_alias":c,"provider_id":"removed"}]
+    class DB:
+        @asynccontextmanager
+        async def transaction(self,*,readonly):
+            assert readonly is True
+            yield
+        async def fetch(self,sql):
+            assert sql==MCP_PROVIDER_KEYS
+            return connections
+    class Pool:
+        @asynccontextmanager
+        async def acquire(self):
+            yield DB()
+    request=SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(mcp_connections=SimpleNamespace(pool=Pool()))))
+    def event(ref,n,returned,failed,denied):
+        return {"connection_reference":ref,"stage":"mcp_describe","observed_operations":n,
+                "returned":returned,"failed":failed,"denied":denied,"other_outcomes":n-returned-failed-denied}
+    registry={"state":"available","rows":[{"provider":"fixture"}]}
+    rows=[event(key("owner-a",a),3,1,1,1),event(key("owner-b",b),2,1,0,0),
+          event(key("owner-c",c),1,1,0,0),event("e"*64,1,0,1,0)]
+    result=asyncio.run(mcp_observed_providers(request,{"state":"available","rows":rows,"truncated":False},registry))
+    assert result["state"]=="available" and result["truncated"] is True
+    assert result["unmatched_history_groups"]==2
+    assert result["rows"]==[{"provider":"fixture","stage":"mcp_describe","observed_operations":5,
+        "returned":2,"failed":1,"denied":1,"other_outcomes":1,"matched_connection_groups":2}]
+    assert all(secret not in str(result) for secret in ("owner-a","owner-b","owner-c",a,b,c,key("owner-a",a)))
+    unavailable=asyncio.run(mcp_observed_providers(None,{"state":"available","rows":rows},registry))
+    assert unavailable["state"]=="unavailable"
+    connections.append(dict(connections[0]))
+    ambiguous=asyncio.run(mcp_observed_providers(request,{"state":"available","rows":rows},registry))
+    assert ambiguous["unmatched_history_groups"]==3
+    assert ambiguous["rows"][0]["observed_operations"]==2

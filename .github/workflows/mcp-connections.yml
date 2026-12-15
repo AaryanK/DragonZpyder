@@ -14,6 +14,9 @@ on:
       - "api/agent_platform/mcp_*"
       - "api/agent_platform/google_workspace_mcp.py"
       - "api/tests/test_google_workspace_mcp.py"
+      - "api/agent_platform/workspace_*.py"
+      - "api/agent_platform/document_templates.py"
+      - "api/tests/test_workspace_quality.py"
       - "apps/sandbox_runner/Dockerfile.namespace"
       - "api/agent_platform/personal_bridge.py"
       - "api/agent_platform/personal_goal_tools.py"
@@ -69,7 +72,7 @@ jobs:
             api/tests/test_mcp_schedule_selection.py api/tests/test_mcp_egress_probe.py api/tests/test_mcp_github_boundary.py \
             api/tests/test_mcp_broker.py api/tests/test_universal_mcp_catalog.py \
             api/tests/test_mcp_host.py api/tests/test_mcp_actions.py api/tests/test_mcp_interactive.py \
-            api/tests/test_google_workspace_mcp.py
+            api/tests/test_google_workspace_mcp.py api/tests/test_workspace_quality.py
 
   sdk-v2-conformance:
     runs-on: ubuntu-latest
