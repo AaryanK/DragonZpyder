@@ -232,15 +232,22 @@ def _verify_expected_values(sheet, expected):
             result=expr(ast.parse(formula[1:].strip(),mode="eval").body)
         cache[address]=finite(result)
         return cache[address]
-    for address,value in expected.items():
-        if not isinstance(address,str) or not _CELL.fullmatch(address) or sheet[address].row>500 or sheet[address].column>40 or sheet[address].data_type!="f":
-            raise ValueError("Invalid expected formula values")
-        try:
+    # Independently declared expectations are optional, but every admitted
+    # formula must be calculable. Never silently deliver a known error cell.
+    try:
+        for row in sheet.iter_rows():
+            for cell in row:
+                if cell.data_type=="f":
+                    read(cell.coordinate)
+        for address,value in expected.items():
+            if not isinstance(address,str) or not _CELL.fullmatch(address) or sheet[address].row>500 or sheet[address].column>40 or sheet[address].data_type!="f":
+                raise ValueError("Invalid expected formula values")
             actual=read(address)
             if not math.isclose(finite(value),actual,rel_tol=1e-10,abs_tol=1e-10):
                 raise ValueError("Expected formula value mismatch")
-        except (ZeroDivisionError,OverflowError):
-            raise ValueError("Formula calculation failed") from None
+    except (ZeroDivisionError,OverflowError):
+        raise ValueError("Formula calculation failed") from None
+    return len(cache)
 
 
 def _chart_data(spec):
@@ -945,16 +952,18 @@ def native_quality_evidence(kind, data, spec):
         from openpyxl import load_workbook
         book=load_workbook(BytesIO(data),read_only=False,keep_links=False)
         try:
-            count=confirmed=0
+            count=confirmed=calculated=0
             for name,sheet_spec in _workbook_sheets(spec):
                 ws=book[name]
                 formulas={cell.coordinate for row in ws.iter_rows() for cell in row if cell.data_type=="f"}
                 checked=set(sheet_spec.get("expected_values",{}))
                 count+=len(formulas)
                 confirmed+=len(checked & formulas)
+                calculated+=_verify_expected_values(ws,sheet_spec.get("expected_values",{}))
             primary=book[_workbook_sheets(spec)[0][0]]
             evidence.update(rows=primary.max_row,columns=primary.max_column,formulas=count,
                 expected_values_checked=confirmed,all_formula_values_checked=bool(count) and count==confirmed,
+                formula_results_calculated=calculated,all_formula_results_calculated=bool(count) and count==calculated,
                 sheets=len(book.sheetnames),charts=sum(len(ws._charts) for ws in book.worksheets))
             if count!=confirmed:
                 warnings.append("formula_values_not_all_checked")
