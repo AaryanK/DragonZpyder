@@ -247,3 +247,48 @@ def test_recall_quality_fixture_equivalent_records_do_not_exhaust_top_five():
     assert {facts[0]["id"],facts[1]["id"],facts[3]["id"]}<=ids
     assert facts[2]["id"] not in ids
     assert rank_memories(rows,"brief responses concise answers")==result
+
+
+def test_project_snapshot_uses_current_owner_membership_and_recorded_workflows():
+    async def run():
+        current,project,goal=uuid4(),uuid4(),uuid4()
+        calls=[]
+        class ProjectDB:
+            async def fetchrow(self,sql,*args):
+                assert "p.owner_id=$1" in sql and "c.owner_id=m.owner_id" in sql
+                calls.append(("project",args))
+                return {"id":project,"name":"Research"} if args==("a",current) else None
+            async def fetch(self,sql,*args):
+                assert args==("a",project)
+                assert "m.owner_id" in sql and "LIMIT 21" in sql
+                if "dz_native_workflows" in sql:
+                    assert "w.owner_id=$1" in sql and "m.owner_id=w.owner_id" in sql
+                    calls.append(("workflow",args))
+                    return [{"goal_id":goal,"conversation_id":current,"objective":"Analyze sample",
+                        "state":"uncertain","next_sequence":1,"total_phases":3,"cancel_requested":False,
+                        "updated_at":datetime.now(timezone.utc)}]
+                return [{"id":current,"title":"Sample","updated_at":datetime.now(timezone.utc)}]
+            async def fetchval(self,sql,*args):
+                assert args==("a",current,project)
+                return self.member
+            member=True
+        db=ProjectDB()
+        @asynccontextmanager
+        async def factory():yield db
+        async def auth():pass
+        def context(owner="a",**kw):
+            return UserContext(owner=owner,authorize=auth,identity_db=None,conversation_db=factory,
+                conversation_id=str(current),**kw)
+        assert await context().get("project")=={"status":"unavailable"}
+        assert calls==[]
+        assert await context("b",projects_ready=True,workflows_ready=True).get("project")=={"status":"unassigned"}
+        limited=await context(projects_ready=True).get("project")
+        assert limited["workflow_coverage"]=="unavailable" and limited["workflows"]==[]
+        data=await context(projects_ready=True,workflows_ready=True).get("project")
+        assert data["project"]["id"]==str(project)
+        assert data["workflows"][0]["completed_phases"]==1
+        assert data["recommendations"]==[{"goal_id":str(goal),"kind":"review_recorded_status",
+            "reason":"uncertain","requires_user_action":True}]
+        db.member=False
+        assert await context(projects_ready=True,workflows_ready=True).get("project")=={"status":"unassigned"}
+    asyncio.run(run())

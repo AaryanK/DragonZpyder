@@ -65,3 +65,7 @@ different explicit profiles, explicit confirmation, deduplication, mobile
 browser-session readback, owner/CSRF/stale correction fences, recall pause
 and cleanup. It is not a model response-tailoring benchmark, physical
 Android test or live semantic/history-recall qualification.
+
+### Project continuity
+
+The existing user context can return the current assigned project's conversation titles and bounded native durable workflow objective/phase progress. It uses canonical project membership and workflow records, not a new memory store. It does not read plan arguments, receipts or other projects; blocked or uncertain recorded work may suggest review but never replay or activate a workflow. No general goal graph or background recommendation engine is claimed.

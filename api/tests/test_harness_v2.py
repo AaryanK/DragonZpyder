@@ -561,13 +561,16 @@ def test_authenticated_harness_accepts_actual_workspace_product_binding(monkeypa
     context=[SimpleNamespace(name=n) for n in ("user_context_get","user_chats_search","user_chat_rename")]
     appearance=[SimpleNamespace(name=n) for n in ("appearance_get","appearance_update")]
     layout=workspace_layout_tools(owner="fixture",conversation_id=uuid4(),db_factory=None,authorize=authorize)
-    for base in (context,context+appearance):
+    history=[SimpleNamespace(name="user_history_search")]
+    from agent_platform.first_party_chat import shared_application_tools
+    shared=shared_application_tools(owner="fixture",db_factory=None,authorize=authorize)
+    for base in (context,context+appearance,context+history,context+shared,context+appearance+history+shared):
         for extra in (workspace,layout,workspace+layout):
             harness.build_frontier_agent(object(),object(),product_tools=base+extra)
             assert {t.name for t in extra}<={t.name for t in capture.call_args.kwargs["tools"]}
     with pytest.raises(ValueError,match="Trusted Personal product binding required"):
         harness.build_frontier_agent(object(),object(),product_tools=context+layout[:1])
-    for invalid in (context+workspace[:1],context+workspace+[workspace[0]],context+workspace+[SimpleNamespace(name="untrusted")]):
+    for invalid in (context+workspace[:1],context+workspace+[workspace[0]],context+workspace+[SimpleNamespace(name="untrusted")],context+shared[:1],appearance+history,appearance+shared,context+history+history):
         with pytest.raises(ValueError,match="Trusted Personal product binding required"):
             harness.build_frontier_agent(object(),object(),product_tools=invalid)
     with pytest.raises(ValueError,match="Trusted Personal product binding required"):

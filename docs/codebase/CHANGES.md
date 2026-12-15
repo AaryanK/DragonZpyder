@@ -1,5 +1,10 @@
 # Codebase change records
 
+## 2026-12-14 — PI02/PI05 project continuity and Personal product admission
+
+- Expose current assigned project and bounded native durable workflow progress through the existing authenticated user context. Join owner and conversation membership; recheck membership and authorization before returning. Only blocked/uncertain noncancelled recorded work yields a review suggestion. No workflow mutation, new store or inferred completion.
+- Admit the existing interactive history tool and complete shared-application family alongside the existing Personal context tools. Retain duplicate, unknown tool and non-Personal rejection; bound history calls. Add owner/readiness/reassignment and product binding regression fixtures. Integrated CI and live acceptance remain pending.
+
 ## 2026-12-14 — PI01/PI08 bounded recall consolidation
 
 - Consolidate normalized duplicates and equivalent explicitly recognized saved preferences at retrieval, without mutating sources or combining contradictory values. Rank the strongest matching source per group; calculate token frequency across groups. Preserve existing owner/consent filters and source IDs.

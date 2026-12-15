@@ -3928,6 +3928,8 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                     appearance_ready=bool(getattr(request.app.state,"personal_appearance_ready",False)),
                     memory_recall_ready=bool(getattr(request.app.state,"personal_memory_ready",False)
                         and os.getenv("DRAGONZPYDER_PERSONAL_MEMORY_RECALL_ENABLED","1")=="1"),
+                    projects_ready=bool(getattr(request.app.state,"personal_projects_ready",False)),
+                    workflows_ready=bool(await db.fetchval("SELECT to_regclass('dz_native_workflows') IS NOT NULL AND has_table_privilege(current_user,to_regclass('dz_native_workflows'),'SELECT')")) if getattr(request.app.state,"personal_projects_ready",False) and os.getenv("DRAGONZPYDER_NATIVE_DURABLE_WORKFLOWS_ENABLED")=="1" else False,
                     history_reader=read_personal_history_checkpoint if history_opted_in and runtime._checkpointer is not None else None)
                 product_tools=user_context_tools(user_context)
                 if user_context.appearance_ready:
