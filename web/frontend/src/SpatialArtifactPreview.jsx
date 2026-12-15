@@ -1,6 +1,50 @@
 import React from "react";
 import {inspectSTL,spatialViewAction,meshDisplayTransform,meshSourcePoint,meshPointDistance,meshSection,handGestureStep,packPreviewMeshes,parse3DXMLRepresentation,parse3DXMLPackage} from "./spatial-mesh.js";
 import {zipDirectory} from "./BinaryArtifactPreview.jsx";
+import {buildBoxStep,verifyBoxBounds} from "./cad-box.js";
+
+export function CadBoxAuthor(){
+ const [input,setInput]=React.useState(["100","60","30"]),[job,setJob]=React.useState(null),[preview,setPreview]=React.useState(null),[notice,setNotice]=React.useState(""),[url,setUrl]=React.useState("");
+ const serial=React.useRef(0);
+ React.useEffect(()=>{
+  if(!job)return;
+  let active=true,worker=null,timer=null,download=null;
+  const fail=message=>{if(active){setNotice(message);setPreview(null);setUrl("");}};
+  try{
+   worker=new Worker("/assets/cad-occt-0.0.23/dz-cad-worker-v1.js");
+   timer=window.setTimeout(()=>{worker.terminate();fail("Local STEP verification timed out. Nothing exported.");},30000);
+   worker.onerror=()=>{clearTimeout(timer);worker.terminate();fail("Local CAD kernel unavailable. Nothing exported.");};
+   worker.onmessage=e=>{
+    clearTimeout(timer);worker.terminate();if(!active)return;
+    try{
+     if(e.data?.ok!==true)throw Error(e.data?.error||"Local CAD import failed");
+     const converted=packPreviewMeshes(e.data.meshes),meta=inspectSTL(converted.bytes);
+     if(!verifyBoxBounds(meta,job.dimensions))throw Error("Imported dimensions do not match the authored dimensions");
+     download=URL.createObjectURL(new Blob([job.bytes],{type:"model/step"}));
+     setUrl(download);setPreview(converted);setNotice("STEP kernel import and dimension readback verified. Export the new solid below.");
+    }catch(error){fail(String(error.message||"STEP verification failed").slice(0,300));}
+   };
+   const copy=job.bytes.slice();worker.postMessage({bytes:copy},[copy.buffer]);
+  }catch(error){fail("Could not start local CAD verification.");}
+  return()=>{active=false;if(timer!==null)clearTimeout(timer);worker?.terminate();if(download)URL.revokeObjectURL(download);};
+ },[job]);
+ const edit=(index,value)=>{setJob(null);setPreview(null);setUrl("");setNotice("");setInput(old=>old.map((v,i)=>i===index?value:v));};
+ function generate(e){
+  e.preventDefault();setPreview(null);setUrl("");setJob(null);
+  try{
+   if(input.some(v=>!v.trim()))throw Error("Enter all three dimensions.");
+   const dimensions=input.map(Number),bytes=buildBoxStep(dimensions);
+   setNotice("Verifying generated STEP with the local kernel…");setJob({id:++serial.current,dimensions,bytes});
+  }catch(error){setNotice(error.message);}
+ }
+ return <section aria-label="Rectangular solid authoring" className="dz-center-detail"><h3>Parametric rectangular solid</h3>
+ <p>Create a new millimetre-scale solid with six planar faces and shared boundary edges. The original file is not changed. Only export after local Open CASCADE import verifies the dimensions.</p>
+ <form onSubmit={generate}>{["X length","Y width","Z height"].map((label,i)=><label key={label}>{label} (mm)<input type="number" required min=".01" max="100000" step=".001" value={input[i]} onChange={e=>edit(i,e.target.value)}/></label>)}<button type="submit">Generate and verify STEP</button></form>
+ <p role="status">{notice}</p>
+ {preview&&job&&url&&<><a href={url} download="rectangular-prism.step">Download verified STEP</a><SpatialArtifactPreview key={job.id} bytes={preview.bytes} source={{label:"Authored planar solid · verified STEP preview",units:"mm"}} parts={preview.parts}/></>}
+ </section>;
+}
+
 
 function HandGestureControls({ready,dispatch}){
  const [enabled,setEnabled]=React.useState(false),[mode,setMode]=React.useState("rotate"),[status,setStatus]=React.useState("Camera off");
