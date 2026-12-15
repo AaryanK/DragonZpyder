@@ -1,5 +1,14 @@
 # Codebase change records
 
+## 2026-12-14 — Personalized task-native adaptive workspace
+
+- `api/agent_platform/product_appearance.py`, `web/frontend/src/ProductAppearance.jsx`, `AppearanceSettings.jsx`: owner-scoped reusable layouts by eight task categories, revision-checked save/readback, individual removal, independent opt-in feedback and optional structured-result discovery. Existing global preference and explicit saved chat/project layouts take precedence. Templates carry native presentation only, no response identifiers, data or permission grants.
+- `web/frontend/src/adaptive-workspace-policy.js`, `WorkspaceDesk.jsx`, `PersonalTemplate.jsx`, `workspace-layout.js`: classify verified structured result types, recorded files and app views, preserve response-bound compositions, honor compatible explicit templates and required panels, allow native add/remove and existing docking/resizing/locks. Preserve old automatic proposal behavior; unsolicited structured-result discovery is opt-in or triggered by an explicitly saved task template.
+- `web/frontend/src/workspace-ui-copy.js`: five-language labels for task profiles, task-specific preview, native composition and local navigation. Recorded and user content unchanged; full product localization remains incomplete.
+- `web/frontend/src/SpatialArtifactPreview.jsx`, `WorkspaceDesk.jsx`: reuse on-device speech lifecycle for bounded English view commands. Focus/restore/preview only, no tool execution or mutation; stop on close, hidden page or scope change. Expose existing verified rectangular-solid authoring, shared applications and reviewed extensions in appropriate native panels. No new CAD kernel or provider authority.
+- `web/frontend/scripts/test-workspace-runtime.mjs`, `web/frontend/tests/native-routing.spec.js`, `api/tests/test_product_appearance.py`: task-policy, owner isolation, native layout edits, speech command vocabulary, explicit profile save and reload regressions. 56 isolated assertions passed against exact policy/layout sources. Browser, Python service, physical-device and live provider acceptance not executed here.
+- No core inference, retry middleware, context-management, merge or deployment changes. Exact integrated CI, parent reconciliation, arbitrary CAD authoring, broader extension coverage, complete localization, cross-surface/mobile and live authenticated acceptance remain open.
+
 ## 2026-12-14 — Adaptive workspace six-area functional increments
 
 - `web/frontend/src/workspace-ui-copy.js`, `WorkspaceDesk.jsx`, `PersonalTemplate.jsx`: Localize 31 core layout controls in five existing languages, retain stable native layout identifiers and mark RTL control regions; recorded content is unchanged. Full product localization and assistive-device qualification remain open.
