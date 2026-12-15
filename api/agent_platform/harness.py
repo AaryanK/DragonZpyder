@@ -192,7 +192,7 @@ Return actionable corrections and a clear pass/fail/unknown.
 """
 
 
-def specialist_specs(models: dict | None = None, search_tools=None) -> list[dict]:
+def specialist_specs(models: dict | None = None, search_tools=None, *, backend=None, default_model=None) -> list[dict]:
     """Delegation profiles. Optional operator-approved model specialization."""
     models = models or {}
     # Extended reasoning budgets require explicit metered-operator opt-in.
@@ -270,6 +270,9 @@ def specialist_specs(models: dict | None = None, search_tools=None) -> list[dict
     for spec in specs:
         if spec["name"] in models:
             spec["model"] = models[spec["name"]]
+        if backend is not None:
+            spec["middleware"] = [*early_gateway_compaction(spec.get("model", default_model), backend),
+                                  *spec["middleware"]]
     return specs
 
 
@@ -351,8 +354,12 @@ def early_gateway_compaction(model, backend):
     }
     # Newer upstream versions can reuse the full tool-bearing prompt for a
     # summary. Prefer its standalone tool-free summary path when available.
-    if "reuse_agent_prompt" in inspect.signature(SummarizationMiddleware).parameters:
+    parameters = inspect.signature(SummarizationMiddleware).parameters
+    if "reuse_agent_prompt" in parameters:
         options["reuse_agent_prompt"] = False
+    if "summarizer" in parameters:
+        from .gateway_client import bounded_summary_runnable
+        options["summarizer"] = bounded_summary_runnable(model)
     return [SummarizationMiddleware(**options)]
 
 
@@ -966,6 +973,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
                 )
             ] if allow_search else []),
         ],
-        subagents=specialist_specs(specialist_models, search_tools=search_tools),
+        subagents=specialist_specs(specialist_models, search_tools=search_tools,
+                                   backend=virtual_state, default_model=model),
         system_prompt=prompt,
     )
