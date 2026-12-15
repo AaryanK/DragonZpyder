@@ -30,4 +30,38 @@ export function savePersonalDraft(owner,scope,value){
     return true;
   }catch{return false;}
 }
-export function clearPersonalDrafts(){try{sessionStorage.removeItem(key);}catch{}}
+// Explicitly remembered non-free-text widget values use the same tab-local
+// account boundary as composer drafts. Store only a SHA-256 scope digest,
+// never the response schema, credentials, actions, or authorization.
+const widgetKey="dz.personal.widget-values.v1";
+const digestValid=v=>typeof v==="string"&&/^[a-f0-9]{64}$/.test(v);
+const scalarValid=v=>typeof v==="boolean"||typeof v==="number"&&Number.isFinite(v)||typeof v==="string"&&v.length<=256;
+const widgetValueValid=v=>scalarValid(v)||Array.isArray(v)&&v.length<=64&&v.every(scalarValid);
+function readWidgets(owner){
+  if(!validOwner(owner))return [];
+  try{
+    const raw=sessionStorage.getItem(widgetKey);
+    if(!raw)return [];
+    if(raw.length>131072){sessionStorage.removeItem(widgetKey);return [];}
+    const data=JSON.parse(raw);
+    if(data?.owner!==owner){sessionStorage.removeItem(widgetKey);return [];}
+    return Array.isArray(data.entries)?data.entries.filter(e=>Array.isArray(e)&&e.length===2&&digestValid(e[0])&&widgetValueValid(e[1])).slice(-128):[];
+  }catch{return [];}
+}
+export function readRememberedWidget(owner,digest){
+  return digestValid(digest)?new Map(readWidgets(owner)).get(digest):undefined;
+}
+export function saveRememberedWidget(owner,digest,value){
+  if(!validOwner(owner)||!digestValid(digest)||value!==undefined&&!widgetValueValid(value))return false;
+  try{
+    const entries=new Map(readWidgets(owner));entries.delete(digest);
+    if(value!==undefined)entries.set(digest,value);
+    const limited=[...entries].slice(-128);
+    while(limited.length&&JSON.stringify({owner,entries:limited}).length>131072)limited.shift();
+    if(value!==undefined&&!limited.some(e=>e[0]===digest))return false;
+    if(limited.length)sessionStorage.setItem(widgetKey,JSON.stringify({owner,entries:limited}));
+    else sessionStorage.removeItem(widgetKey);
+    return true;
+  }catch{return false;}
+}
+export function clearPersonalDrafts(){try{sessionStorage.removeItem(key);sessionStorage.removeItem(widgetKey);}catch{}}
