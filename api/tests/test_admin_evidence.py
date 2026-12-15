@@ -162,7 +162,9 @@ def test_real_postgres_operational_projections():
         FAILED_CHAT, FAILED_CALLBACK_RECEIPTS, FAILED_CALLBACK_EVENTS, FAILURE_COVERAGE, FAILURE_GROUPS,
         FAILED_WORKFLOW_CALLBACK_RECEIPTS, FAILED_WORKFLOW_CALLBACK_EVENTS, WORKFLOW_FAILURE_COVERAGE,
         SELECTION_EVENTS, FAILED_SELECTION_EVENTS, FAILED_WORKFLOW_SELECTION_EVENTS,
-        BOUNDARY_EVENTS, FAILED_BOUNDARY_EVENTS, RECEIPT_INTEGRITY)
+        BOUNDARY_EVENTS, FAILED_BOUNDARY_EVENTS, RECEIPT_INTEGRITY,
+        TOOL_FAILURE_DETAILS, CONTEXT_ATTRIBUTION, RETRY_HISTORY, DEPLOYED_REVISIONS,
+        TERMINATION_DETAILS, DIAGNOSTIC_COVERAGE)
     dsn=os.getenv("DRAGONZPYDER_BUDGET_TEST_DSN")
     if not dsn:
         pytest.skip("Requires disposable CI PostgreSQL")
@@ -202,7 +204,23 @@ def test_real_postgres_operational_projections():
               "requested":2,"exposed":4,"capacity":5,"private_alias":"secret"}], "selection_events_omitted":0,
               "boundary_events":[{"sequence":1,"stage":"memory_retrieval","outcome":"returned",
               "duration_ms":12.0,"offset_ms":13.0,"result_count":2,"private":"secret"}],
-              "boundary_events_omitted":0}
+              "boundary_events_omitted":0,
+              "tool_failure_details":[{"sequence":1,"call_sequence":1,"stage":"provider","reason_code":"rate_limited",
+                "tool_family":"mcp","http_status":429,"effect_certainty":"not_dispatched","private":"secret"},
+                {"sequence":2,"reason_code":"private_provider_secret","http_status":"private","effect_certainty":"secret"}],
+              "context_attribution":[{"sequence":1,"model_call_sequence":1,"component":"tool_results",
+                "bytes":4000,"tokens":1000,"context_limit":128000,"measurement":"estimated","private":"secret"},
+                {"sequence":2,"component":"private_text","tokens":"400","measurement":"secret"}],
+              "retry_history":[{"sequence":1,"operation_id":"a"*32,"attempt":2,"parent_attempt":1,
+                "kind":"reconciliation","outcome":"unconfirmed","reason_code":"effect_unconfirmed",
+                "effect_certainty":"unconfirmed","backoff_ms":0}],
+              "deployed_revisions":[{"sequence":1,"service":"api","commit_sha":"b"*40,
+                "deployment_id":str(uuid4()),"environment":"staging"},
+                {"sequence":2,"service":"worker","commit_sha":"c"*40,"image_digest":"sha256:"+"d"*64},
+                {"sequence":3,"service":"secret","commit_sha":"private_secret","deployment_id":"private"}],
+              "termination_details":[{"sequence":1,"reason_code":"context_limit","source":"harness",
+                "phase":"inference","limit":"context_tokens","consumed":128000,"configured":128000,
+                "outstanding_calls":1,"effect_certainty":"unconfirmed"}]}
             response=json.dumps({"status":"completed","execution_telemetry":telemetry,"message":"private"})
             await db.execute("""INSERT INTO dz_first_party_chat_requests
                 (owner_id,request_id,conversation_id,status,response,created_at)
@@ -238,6 +256,24 @@ def test_real_postgres_operational_projections():
             assert "secret" not in str(boundaries)
             assert (await db.fetchrow(RECEIPT_INTEGRITY))["with_boundary_field"]==1
             assert "private" not in str(observations) and "secret" not in str(observations)
+            details=await db.fetch(TOOL_FAILURE_DETAILS,rid)
+            assert len(details)==4 and sum(r["reason_code"]=="rate_limited" for r in details)==2
+            assert sum(r["http_status"]==429 for r in details)==2
+            assert all(r["http_status"] is None for r in details if r["reason_code"]=="other")
+            attribution=await db.fetch(CONTEXT_ATTRIBUTION,rid)
+            assert len(attribution)==4 and sum(r["tokens"]==1000 for r in attribution)==2
+            assert all(r["tokens"] is None for r in attribution if r["component"]=="other")
+            retries=await db.fetch(RETRY_HISTORY,rid)
+            assert len(retries)==2 and all(r["attempt"]==2 and r["kind"]=="reconciliation" for r in retries)
+            revisions=await db.fetch(DEPLOYED_REVISIONS,rid)
+            assert {r["commit_sha"] for r in revisions}=={"b"*40,"c"*40,None}
+            stops=await db.fetch(TERMINATION_DETAILS,rid)
+            assert len(stops)==2 and all(r["configured"]==128000 and r["outstanding_calls"]==1 for r in stops)
+            assert all("secret" not in str(rows) and "private" not in str(rows)
+                       for rows in (details,attribution,retries,revisions,stops))
+            cov=await db.fetchrow(DIAGNOSTIC_COVERAGE,rid)
+            assert cov["retained_receipts"]==2 and cov["with_context_attribution"]==2
+            assert cov["capped_context_attribution"]==0
             assert len(await db.fetch(WORKFLOWS,rid))==1
             state={r["state"]:r for r in await db.fetch(WORKFLOW_INVENTORY)}
             assert state["inflight"]["inflight_last_update_over_20m"]==1
@@ -256,6 +292,8 @@ def test_real_postgres_operational_projections():
             failure=json.dumps({"category":"timeout","stage":"execution","execution_telemetry":{**telemetry,"termination_reason":"private_provider_secret","observed_input_tokens":"private"},
                                 "private":"must not be returned"})
             await db.execute("UPDATE dz_first_party_chat_requests SET failure_evidence=$2::jsonb WHERE request_id=$1",failed_id,failure)
+            assert (await db.fetchrow(DIAGNOSTIC_COVERAGE,failed_id))["retained_receipts"]==1
+            assert all(r["source"]=="uncertain_chat" for r in await db.fetch(TOOL_FAILURE_DETAILS,failed_id))
             diagnostic=await db.fetchrow(FAILED_CHAT,failed_id)
             assert diagnostic["failure_category"]=="timeout" and diagnostic["failure_stage"]=="execution"
             assert "private" not in str(diagnostic)
@@ -279,6 +317,12 @@ def test_real_postgres_operational_projections():
             await db.execute("""INSERT INTO dz_first_party_chat_requests
                 (owner_id,request_id,conversation_id,status) VALUES ('other',$1,$2,'accepted')""",rid,cid)
             assert not await db.fetch(CALLBACK_EVENTS,rid)
+            assert not await db.fetch(TOOL_FAILURE_DETAILS,rid)
+            assert not await db.fetch(CONTEXT_ATTRIBUTION,rid)
+            assert not await db.fetch(RETRY_HISTORY,rid)
+            assert not await db.fetch(DEPLOYED_REVISIONS,rid)
+            assert not await db.fetch(TERMINATION_DETAILS,rid)
+            assert (await db.fetchrow(DIAGNOSTIC_COVERAGE,rid))["retained_receipts"]==0
             assert not await db.fetch(FAILED_WORKFLOW_CALLBACK_EVENTS,rid)
             assert not await db.fetch(WORKFLOWS,rid)
         finally:
@@ -964,8 +1008,8 @@ def test_admin_error_event_scope_and_archive_authority(monkeypatch):
     monkeypatch.setenv("DRAGONZPYDER_ADMIN_TOKEN","A"*48)
     monkeypatch.setattr(main.app.state,"admin_records_ready",True,raising=False)
     calls=[]
-    async def fake_record(service,area,method,status,category):
-        calls.append((service,area,method,status,category))
+    async def fake_record(service,area,method,status,category,**revision):
+        calls.append((service,area,method,status,category,revision))
         return True
     async def fake_archive(actor,ident):
         return {"investigations":[]}
@@ -977,7 +1021,13 @@ def test_admin_error_event_scope_and_archive_authority(monkeypatch):
     assert client.post("/internal/admin/error-event",json=event).status_code==401
     assert client.post("/internal/admin/error-event",json={**event,"payload":"secret"},headers=token).status_code==400
     assert client.post("/internal/admin/error-event",json=event,headers=token).json()=={"recorded":True}
-    assert ("web","chat","POST",503,"http_error") in calls
+    assert ("web","chat","POST",503,"http_error",{}) in calls
+    revision={"deployed_sha":"a"*40,"deployment_id":str(uuid4())}
+    assert client.post("/internal/admin/error-event",json={**event,**revision},headers=token).json()=={"recorded":True}
+    assert ("web","chat","POST",503,"http_error",revision) in calls
+    assert client.post("/internal/admin/error-event",json={**event,"deployment_id":{}},headers=token).status_code==400
+    assert admin_records.revision_identity("private", "secret")== (None,None)
+    assert admin_records.revision_identity(revision["deployed_sha"],revision["deployment_id"])[0]=="a"*40
     assert client.get("/internal/admin/investigations",headers=token).status_code==403
     assert client.get("/internal/admin/investigations",headers={**token,"x-dz-admin-actor":"a"*24}).status_code==200
     assert admin_records.area_for("/v2/personal/chat/private-id")=="chat"
