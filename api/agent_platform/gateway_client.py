@@ -10,6 +10,7 @@ import importlib
 import inspect
 import logging
 import os
+from contextvars import ContextVar
 
 from langchain_core.messages import HumanMessage
 from langchain_core.prompt_values import StringPromptValue
@@ -22,6 +23,25 @@ from .gateway_context import (
 from .gateway_protocol import REQUEST_SHAPE_CODE
 
 log = logging.getLogger(__name__)
+_summary_active = ContextVar("dz_summary_active", default=False)
+
+
+def _summary_origin(config=None):
+    # Internal runnable metadata is server-generated; never derive this from
+    # user text or from a tool result that happens to imitate the template.
+    metadata = (config or {}).get("metadata") or {}
+    return _summary_active.get() or metadata.get("lc_source") == "summarization"
+
+
+def _payload_sizes(payload):
+    # Structural counters only, not raw input or provider data.
+    categories = {"instructions": 0, "user": 0, "assistant": 0, "tool_results": 0}
+    roles = {"system": "instructions", "developer": "instructions", "user": "user",
+             "assistant": "assistant", "tool": "tool_results"}
+    for message in payload.get("messages") or []:
+        if isinstance(message, dict) and message.get("role") in roles:
+            categories[roles[message["role"]]] += encoded_size(message)
+    return categories, encoded_size(payload.get("tools") or []), encoded_size(payload)
 
 
 def upstream_summary_templates():
@@ -86,12 +106,20 @@ def bounded_summary_runnable(model):
         return template.format(messages=history).rstrip()
 
     def run(messages, config):
-        return _summary_text(model.invoke(prompt(messages), config,
-                                         **model._summary_options({})))
+        token = _summary_active.set(True)
+        try:
+            return _summary_text(model.invoke(prompt(messages), config,
+                                              **model._summary_options({})))
+        finally:
+            _summary_active.reset(token)
 
     async def arun(messages, config):
-        return _summary_text(await model.ainvoke(prompt(messages), config,
-                                                **model._summary_options({})))
+        token = _summary_active.set(True)
+        try:
+            return _summary_text(await model.ainvoke(prompt(messages), config,
+                                                     **model._summary_options({})))
+        finally:
+            _summary_active.reset(token)
 
     return RunnableLambda(run, afunc=arun, name="dz_bounded_summary")
 
@@ -109,6 +137,16 @@ class BoundedGatewayChatOpenAI(ChatOpenAI):
         scoped = None if expanded else (4_096 if parent else 16_384)
         if scoped is not None:
             ceiling = min(ceiling, scoped) if type(ceiling) is int else scoped
+        sizes, schema_bytes, wire_bytes = _payload_sizes(payload)
+        source = "summarization" if _summary_active.get() else "agent_model"
+        # Role and origin IDs come only from the already authenticated client
+        # binding. Emit numeric size attribution, never payloads or credentials.
+        role = headers.get("X-DZ-Agent-Role", "supervisor")
+        if role not in {"supervisor", "analyst", "researcher", "builder", "verifier", "media"}:
+            role = "unknown"
+        log.info("DZ_AGENT_CONTEXT source=%s role=%s bytes=%d instruction_bytes=%d user_bytes=%d assistant_bytes=%d tool_result_bytes=%d schema_bytes=%d",
+                 source, role, wire_bytes, sizes["instructions"], sizes["user"],
+                 sizes["assistant"], sizes["tool_results"], schema_bytes)
         try:
             preflight_gateway_payload(payload, model=self.model_name, expanded=expanded,
                                       output_ceiling=ceiling, voice_stream=voice)
@@ -120,9 +158,11 @@ class BoundedGatewayChatOpenAI(ChatOpenAI):
             raise
         return payload
 
-    def _bounded_summary_plan(self, input_, kwargs):
+    def _bounded_summary_plan(self, input_, kwargs, config=None):
         # Only the recognizable tool-free upstream summary envelope may be
         # transformed here. Ordinary user/agent requests remain unchanged.
+        if not _summary_origin(config):
+            return None
         if any(kwargs.get(k) is not None for k in (
             "tools", "functions", "tool_choice", "response_format",
         )):
@@ -151,33 +191,41 @@ class BoundedGatewayChatOpenAI(ChatOpenAI):
         return options
 
     def invoke(self, input, config=None, *, stop=None, **kwargs):
-        plan = self._bounded_summary_plan(input, kwargs)
+        plan = self._bounded_summary_plan(input, kwargs, config)
         if plan is None:
             return super().invoke(input, config, stop=stop, **kwargs)
         prefix, parts, suffix = plan
         options = self._summary_options(kwargs)
         log.info("DZ_AGENT_SUMMARY_COMPACTION source=upstream_summary_template parts=%d history_chars=%d",
                  len(parts), sum(len(part) for part in parts))
-        previous = ""
-        for index, part in enumerate(parts, 1):
-            prompt = summary_step_prompt(prefix, part, suffix, previous,
-                                         index=index, count=len(parts))
-            response = super().invoke(prompt, config, stop=stop, **options)
-            previous = _summary_text(response)
-        return response
+        token = _summary_active.set(True)
+        try:
+            previous = ""
+            for index, part in enumerate(parts, 1):
+                prompt = summary_step_prompt(prefix, part, suffix, previous,
+                                             index=index, count=len(parts))
+                response = super().invoke(prompt, config, stop=stop, **options)
+                previous = _summary_text(response)
+            return response
+        finally:
+            _summary_active.reset(token)
 
     async def ainvoke(self, input, config=None, *, stop=None, **kwargs):
-        plan = self._bounded_summary_plan(input, kwargs)
+        plan = self._bounded_summary_plan(input, kwargs, config)
         if plan is None:
             return await super().ainvoke(input, config, stop=stop, **kwargs)
         prefix, parts, suffix = plan
         options = self._summary_options(kwargs)
         log.info("DZ_AGENT_SUMMARY_COMPACTION source=upstream_summary_template parts=%d history_chars=%d",
                  len(parts), sum(len(part) for part in parts))
-        previous = ""
-        for index, part in enumerate(parts, 1):
-            prompt = summary_step_prompt(prefix, part, suffix, previous,
-                                         index=index, count=len(parts))
-            response = await super().ainvoke(prompt, config, stop=stop, **options)
-            previous = _summary_text(response)
-        return response
+        token = _summary_active.set(True)
+        try:
+            previous = ""
+            for index, part in enumerate(parts, 1):
+                prompt = summary_step_prompt(prefix, part, suffix, previous,
+                                             index=index, count=len(parts))
+                response = await super().ainvoke(prompt, config, stop=stop, **options)
+                previous = _summary_text(response)
+            return response
+        finally:
+            _summary_active.reset(token)
