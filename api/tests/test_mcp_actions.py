@@ -463,3 +463,78 @@ def test_workspace_plan_fence_and_ordered_stage_ids(monkeypatch):
         finally:
             await pool.close()
     asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("bad_skeleton",[False,True])
+def test_native_document_phased_catalog_guard(monkeypatch,bad_skeleton):
+    """Exercise actual foreground authoring routing with synthetic provider receipts."""
+    from agent_platform import mcp_managed_catalog as catalog_module
+    from agent_platform import mcp_interactive
+    from agent_platform.google_workspace_mcp import endpoint
+    from agent_platform.workspace_authoring import document
+    spec={"title":"Report","sections":[{"heading":"Results","table":[["Metric","Value"],["Revenue","250"]]}]}
+    phases,tables=document(spec,phased=True)
+    ident="document_123"
+    calls=[]
+    def paragraph(style,text):
+        return {"paragraph":{"paragraphStyle":{"namedStyleType":style},
+            "elements":[{"textRun":{"content":text+"\n"}}]}}
+    def provider_doc(filled=False,broken=False):
+        content=[paragraph("TITLE","Report"),paragraph("HEADING_1","Results")]
+        for table in tables:
+            content.append({"startIndex":table["start"]+(1 if broken else 0),"table":{"tableRows":[
+                {"tableCells":[{"content":[{"startIndex":index,"paragraph":{"elements":[{"textRun":{"content":(value if filled else "")+"\n"}}]}}]}
+                  for index,value in zip(indices,values)]} for indices,values in zip(table["indices"],table["values"])]}})
+        return {"documentId":ident,"body":{"content":content}}
+    create_schema={"type":"object","properties":{"title":{"type":"string"},"contentMimeType":{"type":"string"}},
+                   "required":["title","contentMimeType"],"additionalProperties":False}
+    write_schema={"type":"object","properties":{"documentId":{"type":"string"},"requests":{"type":"array"}},
+                  "required":["documentId","requests"],"additionalProperties":False}
+    read_schema={"type":"object","properties":{"documentId":{"type":"string"},"fields":{"type":"string"}},
+                 "required":["documentId"],"additionalProperties":False}
+    async def resolve(manager,owner,account,name,**kwargs):
+        drive=account=="drive-account"
+        return {"automatic_actions":True},{"provider_driven_form":True},SimpleNamespace(url=endpoint("drive" if drive else "docs")),SimpleNamespace(args_schema=create_schema if drive else write_schema)
+    async def prepare(manager,**kwargs):
+        return kwargs
+    async def dispatch(catalog,draft,routine):
+        name=draft["capability"]; args=draft["arguments"]
+        calls.append((name,args))
+        if name=="create_file":
+            data={"id":ident,"mimeType":"application/vnd.google-apps.document"}
+        else:
+            data={"documentId":ident}
+        return {"status":"completed","action_id":str(uuid4()),"result":{"structuredContent":data}}
+    async def invoke(account,name,args,schema_sha256,**kwargs):
+        calls.append((name,args))
+        filled=sum(n=="update_doc" for n,_ in calls)==3
+        return {"status":"completed","result":{"structuredContent":provider_doc(filled,broken=bad_skeleton and not filled)}}
+    @asynccontextmanager
+    async def operation(*args):
+        yield
+    monkeypatch.setattr(actions,"action_enabled",lambda:True)
+    monkeypatch.setattr(mcp_interactive,"enabled",lambda:True)
+    monkeypatch.setattr(actions,"resolve",resolve)
+    monkeypatch.setattr(actions,"prepare",prepare)
+    monkeypatch.setattr(catalog_module,"_dispatch_foreground_draft",dispatch)
+    cat=SimpleNamespace(scheduled=False,manager=None,owner="test-owner",
+        _routine_request=(uuid4(),"Create report"),conversation_id=uuid4(),_origin_request_id=uuid4(),
+        _automatic_accounts={"drive-account","docs-account"},_operation=operation,_authorize=AsyncMock(),
+        describe=AsyncMock(return_value={"input_schema":read_schema,"schema_sha256":"schema"}),invoke=invoke)
+    live={("drive-account","create_file"),("docs-account","update_doc")}
+    tools=catalog_module.action_catalog_tools(cat,[],live_actions=live,live_aliases={"drive-account","docs-account"})
+    create=next(t for t in tools if t.name=="create_workspace_document")
+    result=asyncio.run(create.coroutine(drive_account="drive-account",editor_account="docs-account",kind="docs",
+        creation={"title":"Report","contentMimeType":"application/vnd.google-apps.document"},
+        updates={},authoring=spec,allow_multiple_batches=True))
+    names=[name for name,_ in calls]
+    assert result["file_id"]==ident
+    if bad_skeleton:
+        assert names==["create_file","update_doc","update_doc","read_doc"]
+        assert result["stage"]=="table_skeleton_readback" and result["status"]=="failed"
+        assert result["do_not_retry"] is True
+    else:
+        assert names==["create_file","update_doc","update_doc","read_doc","update_doc","read_doc"]
+        assert result["status"]=="completed" and result["quality"]["planned_content"]["status"]=="pass"
+        assert [args["requests"] for name,args in calls if name=="update_doc"]==[phase["requests"] for phase in phases]
+        assert result["objective_verified"] is False
