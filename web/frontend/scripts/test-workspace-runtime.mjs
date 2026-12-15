@@ -4,7 +4,19 @@ import {readFileSync,existsSync} from "node:fs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {inspectBinarySTL,inspectASCIISTL,inspectSTL,spatialViewAction,meshDisplayTransform,meshSourcePoint,meshPointDistance,meshSection,handGestureStep,packPreviewMeshes,parse3DXMLRepresentation,parse3DXMLPackage} from "../src/spatial-mesh.js";
-import {sameDeskLayout,deskSplitters,resizeDeskPair,layoutBindings,appendRecordedApplication,removeRecordedPanel,exportDeskConfiguration,importDeskConfiguration,datasetMatrix,aggregateDatasetComparison,datasetHistoryChange,datasetHistoryMove,focusDeskGrid,normalizeProposalLayout,buildDatasetArguments,deriveNumericDataset,projectRecordedDataset,validDeskLayout,deskGrid,dockDesk,editDesk,moveDesk,DEFAULT_DESK,reconcileInitialDraftRevision,mergeDatasetDraft,layoutRespectsLocks,toggleDeskPanelLock} from "../src/workspace-layout.js";
+import {sameDeskLayout,deskSplitters,resizeDeskPair,layoutBindings,appendRecordedApplication,removeRecordedPanel,exportDeskConfiguration,importDeskConfiguration,datasetMatrix,aggregateDatasetComparison,datasetHistoryChange,datasetHistoryMove,focusDeskGrid,normalizeProposalLayout,buildDatasetArguments,deriveNumericDataset,projectRecordedDataset,validDeskLayout,deskGrid,dockDesk,editDesk,moveDesk,DEFAULT_DESK,reconcileInitialDraftRevision,mergeDatasetDraft,confirmedDatasetWrite,layoutRespectsLocks,toggleDeskPanelLock} from "../src/workspace-layout.js";
+test("dataset write receipts must confirm exactly the submitted successor revision",()=>{
+ const values=["12","0"];
+ assert.equal(confirmedDatasetWrite({revision:1,values},0,values),true);
+ assert.equal(confirmedDatasetWrite({revision:8,values},7,values),true);
+ for(const revision of [0,6,7,9,NaN,Infinity,"8"])assert.equal(confirmedDatasetWrite({revision,values},7,values),false);
+ assert.equal(confirmedDatasetWrite({revision:8,values:["12","1"]},7,values),false);
+ assert.equal(confirmedDatasetWrite({revision:8,values:[12,0]},7,values),false);
+ assert.equal(confirmedDatasetWrite({revision:8,values:null},7,values),false);
+ assert.equal(confirmedDatasetWrite(null,7,values),false);
+ assert.equal(confirmedDatasetWrite({revision:1,values},-1,values),false);
+});
+
 test("recursive layouts, tabs, docking and legacy compatibility",()=>{
  const tree={panels:DEFAULT_DESK.panels,tree:{type:"split",axis:"horizontal",children:[{type:"split",axis:"vertical",children:[{type:"panel",id:"work"},{type:"panel",id:"sources"}]},{type:"panel",id:"chat"}]}};
  assert.ok(validDeskLayout(DEFAULT_DESK));assert.ok(validDeskLayout(tree));
