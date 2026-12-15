@@ -19,6 +19,7 @@ import {WorkflowReview} from "./WorkflowReview.jsx";
 import {WorkspaceResultCards} from "./WorkspaceResultCards.jsx";
 import {validArtifact,subscribeTranscript,getTranscriptSnapshot,getInitialTranscriptSnapshot,summarizeExecutionSteps,executionStepPresentation,executionStepStatus,validWorkflowReview} from "./transcript-store.js";
 import {requestJson} from "./runtime.jsx";
+import {PersonalMemoryControls,EditMemory,MemoryPreferenceSuggestion,possiblePreference} from "./PersonalMemoryControls.jsx";
 import {useWorkspaceDesk,WorkspaceDesk,NamedWorkspaceLibrary,SharedApplications,ExtensionLibrary} from "./WorkspaceDesk.jsx";
 import {DEFAULT_DESK,verifyRecordedLinks} from "./workspace-layout.js";
 
@@ -128,9 +129,11 @@ function CameraAttachment() {
 }
 
 
-// Exact user-entered memories; no model extraction or auto-saving.
+// Explicit saved memory and opt-in, review-only preference suggestions.
 // The first-party API rechecks session/CSRF and owner on every operation.
 function PersonalMemoryPanel({compact=false,embedded=false,onClose}={}) {
+  const {session,firstParty}=useWorkspaceState();
+  const [refreshKey,setRefreshKey]=React.useState(0);
   const [open,setOpen]=React.useState(false),[items,setItems]=React.useState([]),[draft,setDraft]=React.useState("");
   const [recall,setRecall]=React.useState(false),[busy,setBusy]=React.useState(false),[error,setError]=React.useState("");
   const [memoryQuery,setMemoryQuery]=React.useState(""),[memoryFilter,setMemoryFilter]=React.useState("all"),[loaded,setLoaded]=React.useState(false);
@@ -138,13 +141,13 @@ function PersonalMemoryPanel({compact=false,embedded=false,onClose}={}) {
   const dialogRef=React.useRef(null), pendingId=React.useRef(null);
   useModalFocus(dialogRef,open&&!embedded);
   const request=(path,method="GET",body)=>requestJson("/dz/v2/personal/memory"+path,{method,body});
-  const load=async()=>{setBusy(true);setError("");try{const value=await request("");if(!Array.isArray(value.memories))throw Error("Memory list unavailable.");setItems(value.memories);setLoaded(true);}catch(e){setError(e.message);}finally{setBusy(false);}};
+  const load=async()=>{setBusy(true);setError("");try{const value=await request("");if(!Array.isArray(value.memories))throw Error("Memory list unavailable.");setItems(value.memories);setLoaded(true);setRefreshKey(k=>k+1);}catch(e){setError(e.message);}finally{setBusy(false);}};
   const save=async()=>{if(!draft.trim()||busy)return;setBusy(true);setError("");try{
     pendingId.current ||= crypto.randomUUID();
     const item=await request("","POST",{id:pendingId.current,content:draft,consent:true,recall_in_chat:recall});
-    setItems(old=>[item,...old.filter(x=>x.id!==item.id)]);setDraft("");setRecall(false);pendingId.current=null;
+    setItems(old=>[item,...old.filter(x=>x.id!==item.id)]);setRefreshKey(k=>k+1);setDraft("");setRecall(false);pendingId.current=null;
   }catch(e){setError(e.message);}finally{setBusy(false);}};
-  const remove=async(id)=>{setBusy(true);setError("");try{await request("/"+encodeURIComponent(id),"DELETE");setItems(old=>old.filter(x=>x.id!==id));}catch(e){setError(e.message);}finally{setBusy(false);}};
+  const remove=async(id)=>{setBusy(true);setError("");try{await request("/"+encodeURIComponent(id),"DELETE");setItems(old=>old.filter(x=>x.id!==id));setRefreshKey(k=>k+1);}catch(e){setError(e.message);}finally{setBusy(false);}};
   const close=()=>{setOpen(false);setItems([]);setDraft("");setRecall(false);setError("");pendingId.current=null;};
   React.useEffect(()=>{if(!open||embedded)return;const key=e=>{if(e.key==="Escape"&&!busy)close();};window.addEventListener("keydown",key);return()=>window.removeEventListener("keydown",key);},[open,busy]);
   React.useEffect(()=>{if(embedded||new URLSearchParams(location.search).get("panel")==="memory"){setOpen(true);load();}},[embedded]);
@@ -152,13 +155,14 @@ function PersonalMemoryPanel({compact=false,embedded=false,onClose}={}) {
   const content=<section ref={dialogRef} className={embedded?"v4-product-body v4-memory-page":"camera-capture-panel dz-memory-panel"} role={embedded?"region":"dialog"} aria-modal={embedded?undefined:true} aria-label="Personal memory">
       <div className="camera-capture-header"><h2>Personal memory</h2><button type="button" aria-label="Close memory" disabled={busy} onClick={embedded?onClose:close}>{embedded?"Back to chat":"×"}</button></div>
       {embedded&&<><div className="v4-memory-hero"><span className="v4-memory-symbol"><UiIcon name="idea" size={34}/></span><div><h3>Make it personal.</h3><p>Choose what DragonZpyder can remember and recall in future conversations.</p></div></div>{loaded&&<div className="v4-stat-grid"><article><small>Saved memories</small><strong>{items.length}</strong></article><article><small>Chat recall allowed</small><strong>{items.filter(item=>item.recall_in_chat===true).length}</strong></article><article><small>Stored only</small><strong>{items.filter(item=>item.recall_in_chat!==true).length}</strong></article></div>}<h3 className="v4-section-title">Add a memory</h3></>}
+      {firstParty&&session&&<PersonalMemoryControls key={String(session)} session={session} refreshKey={refreshKey}/>}
       <p>Save only information you choose. Memories allowed in chat may be sent to the model. Removing a memory does not remove older chat history.</p>
       <textarea rows={4} aria-label="New memory" maxLength={2000} value={draft} disabled={busy} onChange={e=>{setDraft(e.target.value);pendingId.current=null;}} placeholder="A fact or preference to remember" />
       <label className="dz-memory-recall"><input type="checkbox" checked={recall} disabled={busy} onChange={e=>{setRecall(e.target.checked);pendingId.current=null;}}/> Allow recall in future personal chats</label>
       <button className="camera-capture-action" type="button" disabled={busy||!draft.trim()} onClick={save}>Save memory</button>
       {error&&<p role="alert" className="camera-capture-error">{error}</p>}
       {embedded&&<><div className="v4-section-heading"><h3 className="v4-section-title">What DragonZpyder remembers</h3><button type="button" disabled={busy} onClick={load}>Refresh memories</button></div><div className="v4-filter-row"><div role="group" aria-label="Memory recall filter">{[["all","All"],["recall","Recall allowed"],["stored","Stored only"]].map(([value,title])=><button key={value} type="button" aria-pressed={memoryFilter===value} onClick={()=>setMemoryFilter(value)}>{title}</button>)}</div><input type="search" aria-label="Search memories" placeholder="Search memories" value={memoryQuery} onChange={e=>setMemoryQuery(e.target.value)}/></div></>}
-      <div className={embedded?"v4-memory-list":"v4-legacy-memory-list"}>{visibleItems.map(item=><div key={item.id} className={embedded?"v4-product-card v4-memory-item":"v4-legacy-memory-item"}>{embedded&&<span className="v4-memory-item-icon"><UiIcon name="idea" size={19}/></span>}<div className="v4-memory-copy"><p style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{item.content}</p><small>{item.recall_in_chat?"Chat recall allowed":"Stored only"}</small></div><button type="button" disabled={busy} onClick={()=>remove(item.id)}>Remove</button></div>)}</div>
+      <div className={embedded?"v4-memory-list":"v4-legacy-memory-list"}>{visibleItems.map(item=><div key={item.id} className={embedded?"v4-product-card v4-memory-item":"v4-legacy-memory-item"}>{embedded&&<span className="v4-memory-item-icon"><UiIcon name="idea" size={19}/></span>}<div className="v4-memory-copy"><p style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{item.content}</p><small>{item.recall_in_chat?"Chat recall allowed":"Stored only"}</small></div>{firstParty&&session&&<EditMemory key={item.sha256||item.id} item={item} session={session} onSaved={next=>{setItems(old=>old.map(x=>x.id===next.id?next:x));setRefreshKey(k=>k+1);}}/>}<button type="button" disabled={busy} onClick={()=>remove(item.id)}>Remove</button></div>)}</div>
       {busy&&embedded&&<p role="status">Reading or saving memories…</p>}
       {!items.length&&!busy&&!error&&loaded&&<p>No saved memories.</p>}{embedded&&items.length>0&&!visibleItems.length&&<p>No matching memories.</p>}
     </section>;
@@ -323,7 +327,7 @@ export function PersonalTemplate() {
       </footer>
     </section></WorkspaceDesk>
     {v4&&surface!=="chat"&&<section ref={secondaryRef} className="v4-secondary-page" role="region" aria-label="Product workspace" tabIndex={-1}>
-      {surface==="computer"?<V4ComputerSurface state={state} onClose={showChat} openFiles={()=>openCenter("library")}/>:surface==="approvals"?<ApprovalDrawer embedded onClose={showChat}/>:state.firstParty&&state.session&&surface==="memory"?<PersonalMemoryPanel key={state.profile?.id||"memory"} embedded onClose={showChat}/>:state.firstParty&&state.session&&surface==="customize"?<section className="v4-product-body"><header className="v4-page-heading"><div><h2>Customize</h2><p>Make DragonZpyder your own. Changes are saved to your account.</p></div><button type="button" onClick={showChat}>Back to chat</button></header><AppearanceEditor ownerId={state.session.accountId||"authenticated"} account={appearance}/></section>:state.firstParty&&state.session&&surface==="projects"?<V4Projects state={state} onClose={showChat}/>:state.firstParty&&state.session?<NativeMcpCenter key={surface+":"+providerFocus} embedded page={surface} initialProvider={providerFocus} onClose={showChat}/>:<div className="v4-page-heading"><h2>Sign in to use this workspace</h2><button type="button" onClick={showChat}>Return to chat</button></div>}
+      {surface==="computer"?<V4ComputerSurface state={state} onClose={showChat} openFiles={()=>openCenter("library")}/>:surface==="approvals"?<ApprovalDrawer embedded onClose={showChat}/>:state.firstParty&&state.session&&surface==="memory"?<PersonalMemoryPanel key={String(state.session)+":"+(state.profile?.id||"memory")} embedded onClose={showChat}/>:state.firstParty&&state.session&&surface==="customize"?<section className="v4-product-body"><header className="v4-page-heading"><div><h2>Customize</h2><p>Make DragonZpyder your own. Changes are saved to your account.</p></div><button type="button" onClick={showChat}>Back to chat</button></header><AppearanceEditor ownerId={state.session.accountId||"authenticated"} account={appearance}/></section>:state.firstParty&&state.session&&surface==="projects"?<V4Projects state={state} onClose={showChat}/>:state.firstParty&&state.session?<NativeMcpCenter key={surface+":"+providerFocus} embedded page={surface} initialProvider={providerFocus} onClose={showChat}/>:<div className="v4-page-heading"><h2>Sign in to use this workspace</h2><button type="button" onClick={showChat}>Return to chat</button></div>}
     </section>}
     {v4&&surface==="chat"&&!desk.layout&&contextOpen&&<LuminousContextPanel locale={appearance.receipt?.preferences?.locale||"en"} runtime={state.runtime.text} computerAvailable={Boolean(state.firstParty&&state.session&&state.nativeCapabilities.computer_enabled===true)} authenticated={Boolean(state.firstParty&&state.session)} chatTitle={chatTitle} draftFiles={state.agentFiles.length} activeRuns={state.activeRunCount} approvalCount={approvalCount} execution={<ConversationExecutionPanel/>} onNavigate={navigateV4} onClose={()=>{setContextOpen(false);requestAnimationFrame(()=>document.querySelector(".v4-panel-toggle")?.focus());}} onFocusChat={()=>{setContextOpen(false);document.getElementById("message-input")?.focus();}}/>}
   </LuminousShell>
@@ -547,6 +551,7 @@ function NativeTranscript({v4=false,active=true,onNavigate,appearance,onLayoutPr
   }
   const remaining=data.files.filter(f=>!seen.has(f.id));
   const latestTaskRow=data.rows.filter(x=>!x.workflowResultId&&!x.mcpActionId&&!x.recoveredResponse).at(-1);
+  const latestUserRow=origin?data.rows.filter(x=>x.role==="user"&&!x.pending&&!x.error).at(-1):null;
   const latestContinuationRow=data.rows.filter(x=>!x.workflowResultId&&!x.mcpActionId).at(-1);
   const taskActions=data.rows.filter(x=>x.mcpActionId&&x.mcpRequestId&&x.mcpRequestId===latestTaskRow?.widgetRequestId);
   const pendingActions=taskActions.filter(x=>x.mcpActionState==="pending"),completedActions=taskActions.filter(x=>x.mcpActionState==="completed");
@@ -554,6 +559,7 @@ function NativeTranscript({v4=false,active=true,onNavigate,appearance,onLayoutPr
   return <section className={"messages"+(data.visible&&!data.mesh?" active":"")} id="messages" aria-live="polite" hidden={data.mesh}>
     {data.archived&&<p className="message-meta">Read-only Operly archive. Start a new chat to use DragonZpyder.</p>}
     {data.rows.map(row=><TranscriptRow key={row.id} row={row} latestTask={row.id===latestTaskRow?.id} continueApproval={row.id===continuationAction} continueIncomplete={origin&&row.id===latestContinuationRow?.id&&!state.sending&&!state.meshBusy&&!state.runLimitReached&&typeof state.continueIncompleteRequest==="function"?()=>state.continueIncompleteRequest(row.id,origin):undefined} files={data.files} inlineFiles={inlineByRow.get(row.id)} v4={v4} onStage={onStage} origin={origin} onNavigate={origin?onNavigate:undefined} appearance={appearance} onLayoutPreview={onLayoutPreview}/>)}
+    {origin&&latestUserRow&&possiblePreference(latestUserRow.content)&&<MemoryPreferenceSuggestion key={String(latestUserRow.id)+":"+origin.selectionVersion} origin={origin} content={latestUserRow.content}/>}
     {data.notice&&<p role="status">{data.notice}</p>}
     {!!remaining.length&&<section className="dz-conversation-outputs"><h3>Files from this conversation</h3><ArtifactLinks files={remaining}/></section>}
   </section>;
