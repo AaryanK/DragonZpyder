@@ -1,5 +1,17 @@
 # Codebase change records
 
+## 2026-12-14 — Durable native document repair and integration regression
+
+- `api/agent_platform/artifacts.py`: Reserve internal repair-candidate names, bind staging to a native source and deny final designation of unqualified intermediate candidates. Existing quota and encrypted storage remain in use.
+- `api/agent_platform/computer_artifacts.py`: Bind visual requests to source and page identity; stage and qualify large native repair candidates across separately authorized review windows before publishing one immutable final copy.
+- `api/agent_platform/workspace_document_review.py`: Reconcile durable page evidence with immutable source and returned media ledger receipts.
+- `api/agent_platform/file_skills.py`: Expose continued review and repair procedures without adding grants.
+- `api/tests/test_shared_artifacts.py`: Verify staged repair, incomplete coverage and deterministic final publication across runs with mocked storage and renderer transport.
+- `api/tests/test_mcp_actions.py`: Exercise actual phased native Docs tool routing with synthetic provider responses; exercise durable page persistence and owner isolation in isolated PostgreSQL CI.
+- `docs/workspace-authoring-qualification.md`: Record new staged repair and remaining release gates.
+
+No production migration, merge, deployment, core inference, context or shared retry changes.
+
 ## 2026-12-14 — Expanded authoring qualification and defect-specific repairs
 
 - `api/agent_platform/workspace_authoring.py`: Add phased native Docs tables and linear diagrams, page setup, adaptive slide grids and editable process connectors.
