@@ -994,7 +994,7 @@ async def _discover_metadata_batch(manager,owner,targets,automatic):
     return await asyncio.gather(*(one(pid,alias) for pid,alias in targets[:2]))
 
 
-def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_actions=None,public_entries=()):
+def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_actions=None,public_entries=(),recovery_accounts=None):
     """One bounded metadata retrieval tool, even when no app is connected."""
     from langchain_core.tools import tool, ToolException
     from .tool_relevance import rank_candidates, terms
@@ -1027,6 +1027,7 @@ def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_
             active = [r for r in rows if r["status"] == "active"]
             selected = set(selected_account_ids)
             automatic = set(automatic_chat_accounts(rows, selected, reviewed))
+            if recovery_accounts is not None:automatic.intersection_update(recovery_accounts)
             public = current_public()
             if not query.strip():
                 services=[{"service": pid, "mode":"service_inventory", "access":"available", "authentication":"none", "active_accounts":0, "foreground_write_authorized":False} for pid in sorted(public)]
@@ -1179,6 +1180,7 @@ def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_
             active=[r for r in rows if r["status"]=="active" and r["provider_id"]==pid]
             selected=set(selected_account_ids)
             automatic=set(automatic_chat_accounts(rows,selected,reviewed))
+            if recovery_accounts is not None:automatic.intersection_update(recovery_accounts)
             eligible=[r for r in active if r["connection_id"] in selected|automatic]
             if len(eligible)!=1:
                 return {"service":pid,"status":"choose_account" if len(eligible)>1 or len(active)>1 else
@@ -1237,6 +1239,7 @@ def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_
             active=[r for r in rows if r["status"]=="active" and r["provider_id"]==pid]
             selected=set(selected_account_ids)
             automatic=set(automatic_chat_accounts(rows,selected,reviewed))
+            if recovery_accounts is not None:automatic.intersection_update(recovery_accounts)
             eligible=[r for r in active if r["connection_id"] in selected|automatic]
             if len(eligible)!=1:
                 return {"service":pid,"status":"choose_account" if len(eligible)>1 or len(active)>1 else
@@ -1286,4 +1289,6 @@ def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_
     list_app_tools.handle_tool_error = True
     request_app_connection.handle_tool_error = True
     inspect_app_access.handle_tool_error = True
+    if recovery_accounts is not None:
+        return [search_apps,list_app_tools]
     return [search_apps,list_app_tools,request_app_connection,inspect_app_access] if live_actions is not None else [search_apps]

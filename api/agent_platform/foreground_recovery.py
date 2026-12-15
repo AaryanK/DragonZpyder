@@ -195,6 +195,22 @@ async def reconcile_operations(db,*,owner,parent,root,cid,current,authorize,mana
         outcome=tool_outcome(receipt) if receipt is not None else "unknown"
         if name in SAFE or name in MCP_READS or (name.startswith("mcp_read_") and outcome=="returned"):
             item["disposition"]="returned" if outcome=="returned" else "safe_local_or_read_retry"
+        elif name=="invoke_tool" and outcome=="returned":
+            value=decoded(getattr(receipt,"content",None)) or {}
+            observed=value.get("receipt")
+            if (isinstance(observed,dict) and observed.get("status")=="completed"
+                    and observed.get("provider_id")==args.get("provider_id")
+                    and observed.get("capability_id")==args.get("tool_name")
+                    and isinstance(observed.get("arguments_sha256"),str)
+                    and observed.get("arguments_sha256")==digest(args.get("arguments",{}))):
+                item["disposition"]="returned"
+            elif value.get("action_id") and manager is not None:
+                try:
+                    action=await exact_external_action(manager,owner=owner,parent=parent,cid=cid,args=args,receipt=value)
+                    if action and action["state"]=="completed":
+                        item.update(disposition="external_returned",action_id=action["action_id"],provider_state="completed")
+                except Exception:
+                    pass
         elif name in COMPUTER_LOCAL and computer_safe:
             item["disposition"]="safe_local_or_read_retry"
         elif name in ("inspect_image","transcribe_audio","computer_review_render","computer_inspect_pdf_visual") and outcome=="returned":
@@ -281,7 +297,8 @@ async def resume_one(request, *, db_factory=None):
             AND r.response->>'status'='incomplete'
             AND r.response->>'termination_reason' IN ('interrupted_execution_recovered','execution_deadline',
                 'external_outcome_unconfirmed','external_approval_required','external_connection_required')
-            AND r.objective_admission->>'recovery_session_hash' ~ '^[0-9a-f]{64}
+            AND r.objective_admission->>'recovery_session_hash' ~ '^[0-9a-f]{64}$'
+            AND r.created_at>=now()-interval '7 days'
             AND (r.recovery_operations IS NULL OR r.recovery_operations->>'state' IN ('safe','waiting'))
             AND (r.recovery_claimed_at IS NULL OR r.recovery_claimed_at<now()-interval '15 minutes')
             AND NOT EXISTS(SELECT 1 FROM dz_first_party_chat_requests newer
@@ -351,7 +368,8 @@ async def resume_one(request, *, db_factory=None):
                 if not latest:
                     return {"state":"superseded"}
                 await db.execute("""UPDATE dz_first_party_chat_requests SET recovery_operations=$3::jsonb,
-                    recovery_claimed_at=now() WHERE owner_id=$1 AND request_id=$2""",owner,parent,json.dumps(proof))
+                    recovery_claimed_at=now(),response=response || $4::jsonb WHERE owner_id=$1 AND request_id=$2""",
+                    owner,parent,json.dumps(proof),json.dumps({"automatic_recovery_status":proof["state"]}))
                 if proof["state"]!="safe":
                     return {"state":proof["state"]}
                 claimed=await db.fetchval("""UPDATE dz_first_party_chat_requests
@@ -389,113 +407,6 @@ async def resume_one(request, *, db_factory=None):
         resume_incomplete_request_id=parent,attachment_ids=original_payload.attachment_ids,
         mcp_connection_ids=scope["selected"],allow_computer=scope["computer"],allow_media=scope["media"])
     scope["session_hash"]=session
-    token=active_scope.set(scope)
-    try:
-        await chat._chat_owned(payload,request,owner,recovery_authority=authorize)
-    finally:
-        active_scope.reset(token)
-    return {"state":"resumed","request_id":str(successor)}
-
-            AND r.created_at>=now()-interval '7 days'
-            AND (r.recovery_operations IS NULL OR r.recovery_operations->>'state' IN ('safe','waiting'))
-            AND (r.recovery_claimed_at IS NULL OR r.recovery_claimed_at<now()-interval '15 minutes')
-            AND NOT EXISTS(SELECT 1 FROM dz_first_party_chat_requests newer
-                WHERE newer.owner_id=r.owner_id AND newer.conversation_id=r.conversation_id
-                AND (newer.created_at,newer.request_id)>(r.created_at,r.request_id))
-            ORDER BY r.updated_at LIMIT 1""")
-        if row is None:
-            return {"state":"idle"}
-        owner,parent,cid=row["owner_id"],row["request_id"],row["conversation_id"]
-        admission=decoded(row["objective_admission"])
-        fields=chat.admission_recovery_fields(admission,parent)
-        if not fields:
-            return {"state":"blocked"}
-        original=fields["incomplete_resume"]
-        root=UUID(original["root_request_id"]); successor=child_id(parent)
-        try:
-            origins=await lineage(db,owner,cid,parent,root)
-            scope=frozen_scope(admission,root,origins)
-        except ValueError:
-            await db.execute("""UPDATE dz_first_party_chat_requests SET recovery_operations=$3::jsonb
-                WHERE owner_id=$1 AND request_id=$2""",owner,parent,json.dumps({"state":"blocked","reason":"lineage_or_scope_invalid"}))
-            return {"state":"blocked"}
-        session=admission["recovery_session_hash"]
-        lock="dragonzpyder-first-party:"+owner+":"+str(cid)
-        if not await db.fetchval("SELECT pg_try_advisory_lock(hashtextextended($1,0))",lock):
-            return {"state":"busy"}
-        try:
-            async def verify():
-                if not enabled():
-                    raise PermissionError("Foreground recovery disabled")
-                await verify_authority(owner,session)
-            try:
-                await verify()
-            except PermissionError:
-                await db.execute("""UPDATE dz_first_party_chat_requests SET recovery_operations=$3::jsonb
-                    WHERE owner_id=$1 AND request_id=$2""",owner,parent,json.dumps({"state":"blocked","reason":"authority_revoked"}))
-                return {"state":"blocked"}
-            saved=await asyncio.wait_for(runtime._checkpointer.aget_tuple({"configurable":{
-                "thread_id":personal_thread(owner,str(cid))}}),timeout=5)
-            current=chat.recoverable_checkpoint_turn(saved.checkpoint.get("channel_values"),parent) if saved is not None else None
-            if current is None or chat.checkpoint_recovery_objective(current,parent)!=fields:
-                proof={"state":"blocked","reason":"checkpoint_mismatch","operations":[]}
-            else:
-                proof=await reconcile_operations(db,owner=owner,parent=parent,root=root,cid=cid,current=current,
-                    authorize=verify,manager=getattr(request.app.state,"mcp_connections",None),scope=scope)
-            if row["termination_reason"] not in ("interrupted_execution_recovered","execution_deadline") or row["recovery_blocked"]=="true":
-                proof={**proof,"state":"waiting" if proof["state"]=="waiting" else "blocked","reason":"original_control_unsettled"}
-            if scope["computer"] and not scope["computer_isolated"]:
-                if any(item["tool"] in COMPUTER_LOCAL for item in proof.get("operations",[])):
-                    proof={**proof,"state":"blocked","reason":"persistent_computer_effect_unconfirmed"}
-            from langchain_core.messages import ToolMessage
-            scope["pending_messages"]=[ToolMessage(content=json.dumps(p["content"]),name=p["name"],
-                tool_call_id=p["call_id"],status=p["status"]) for p in proof.pop("pending",[])]
-            # Exact durable root/child reservation, with a lease for crashes
-            # BEFORE child admission. Once admitted the child is never replayed.
-            async with db.transaction():
-                latest=await db.fetchval("""SELECT EXISTS(SELECT 1 FROM dz_first_party_chat_requests p
-                    WHERE p.owner_id=$1 AND p.request_id=$2 AND p.conversation_id=$3 AND NOT p.cancel_requested
-                    AND p.status='completed' AND NOT EXISTS(SELECT 1 FROM dz_first_party_chat_requests n
-                        WHERE n.owner_id=p.owner_id AND n.conversation_id=p.conversation_id
-                        AND (n.created_at,n.request_id)>(p.created_at,p.request_id)))""",owner,parent,cid)
-                if not latest:
-                    return {"state":"superseded"}
-                await db.execute("""UPDATE dz_first_party_chat_requests SET recovery_operations=$3::jsonb,
-                    recovery_claimed_at=now() WHERE owner_id=$1 AND request_id=$2""",owner,parent,json.dumps(proof))
-                if proof["state"]!="safe":
-                    return {"state":proof["state"]}
-                claimed=await db.fetchval("""UPDATE dz_first_party_chat_requests
-                    SET recovery_child_id=$4 WHERE owner_id=$1 AND request_id=$2 AND conversation_id=$3
-                    AND NOT cancel_requested AND (recovery_child_id IS NULL OR recovery_child_id=$4)
-                    AND NOT EXISTS(SELECT 1 FROM dz_first_party_chat_requests c
-                        WHERE c.owner_id=$1 AND c.request_id=$4)
-                    RETURNING request_id""",owner,root,cid,successor)
-                if claimed!=root:
-                    await db.execute("""UPDATE dz_first_party_chat_requests SET recovery_operations=$3::jsonb
-                        WHERE owner_id=$1 AND request_id=$2""",owner,parent,json.dumps({**proof,"state":"already_claimed"}))
-                    return {"state":"already_claimed"}
-        finally:
-            await db.execute("SELECT pg_advisory_unlock(hashtextextended($1,0))",lock)
-    async def authorize():
-        if not enabled():
-            raise PermissionError("Foreground recovery disabled")
-        await verify_authority(owner,session)
-        async with db_factory() as db:
-            allowed=await db.fetchval("""SELECT EXISTS(SELECT 1 FROM dz_first_party_chat_requests p
-                JOIN dz_first_party_chat_requests r ON r.owner_id=p.owner_id AND r.conversation_id=p.conversation_id
-                WHERE p.owner_id=$1 AND p.request_id=$2 AND p.conversation_id=$3 AND r.request_id=$4
-                AND r.recovery_child_id=$5 AND NOT p.cancel_requested AND NOT r.cancel_requested
-                AND NOT EXISTS(SELECT 1 FROM dz_first_party_chat_requests n
-                    WHERE n.owner_id=p.owner_id AND n.conversation_id=p.conversation_id AND n.request_id<>$5
-                    AND (n.created_at,n.request_id)>(p.created_at,p.request_id)))""",owner,parent,cid,root,successor)
-            if allowed is not True:
-                raise PermissionError("Recovery objective cancelled or superseded")
-    await authorize()
-    # Restore the server-pinned capability ceiling; live checks remain mandatory.
-    original_payload=chat.ChatInput.model_validate(admission["payload"])
-    payload=chat.ChatInput(message=original["message"],conversation_id=cid,request_id=successor,
-        resume_incomplete_request_id=parent,attachment_ids=original_payload.attachment_ids,
-        mcp_connection_ids=scope["selected"],allow_computer=scope["computer"],allow_media=scope["media"])
     token=active_scope.set(scope)
     try:
         await chat._chat_owned(payload,request,owner,recovery_authority=authorize)

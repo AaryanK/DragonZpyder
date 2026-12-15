@@ -2050,7 +2050,7 @@ async def cancel_request(request_id: UUID, request: Request):
         row = await db.fetchrow(
             """UPDATE dz_first_party_chat_requests SET cancel_requested=true, updated_at=now()
                WHERE owner_id=$1 AND request_id=$2 AND (status='accepted' OR (status='completed' AND response->>'status'='incomplete'
-                    AND response->>'termination_reason' IN ('interrupted_execution_recovered','execution_deadline')))
+                    AND response->>'termination_reason' IN ('interrupted_execution_recovered','execution_deadline','external_approval_required','external_connection_required','external_outcome_unconfirmed')))
                RETURNING request_id, fingerprint, conversation_id, status, response, cancel_requested""",
             user, request_id)
         if row is None:
@@ -3084,10 +3084,10 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 automatic = automatic_chat_accounts(await manager.list_connections(user), chosen, reviewed_providers())
                 if recovery_scope is not None:
                     automatic=tuple(a for a in automatic if a in recovery_scope["automatic"])
-                else:
-                    tools.extend(app_directory_tools(manager=manager, owner=user,
-                        selected_account_ids=chosen, authorize=authorize_apps,live_actions=live_actions,
-                        **({"public_entries":public_entries} if public_entries else {})))
+                tools.extend(app_directory_tools(manager=manager, owner=user,
+                    selected_account_ids=chosen, authorize=authorize_apps,live_actions=live_actions,
+                    **({"recovery_accounts":frozenset(recovery_scope["automatic"])} if recovery_scope is not None else {}),
+                    **({"public_entries":public_entries} if public_entries else {})))
             except Exception:
                 # Unavailable connector metadata must not break ordinary chat.
                 automatic = ()
