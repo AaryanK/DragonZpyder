@@ -456,3 +456,14 @@ test("native MCP form projection is bounded and never grants authority",async()=
  assert.ok(validNativeRead(receipt,alias,"lookup",digest));assert.equal(validNativeRead({...receipt,receipt:{...receipt.receipt,status:"failed"}},alias,"lookup",digest),false);
  assert.equal(validNativeRead(receipt,"c"+"b".repeat(30),"lookup",digest),false);
 });
+
+
+test("native tool handoff preserves source value types and never coerces destination fields",async()=>{
+ const {nativeFormFields,nativeResultRecords,nativeTransferValue}=await import("../src/native-mcp-controls.js");
+ const [n,b,s]=nativeFormFields({type:"object",properties:{n:{type:"integer",minimum:0,maximum:9},b:{type:"boolean"},s:{type:"string",enum:["yes","no"]}}});
+ const {rows}=nativeResultRecords({structuredContent:{items:[{value:7,flag:false,label:"yes"}]}});
+ assert.equal(nativeTransferValue(n,rows[0].value),true);
+ assert.equal(nativeTransferValue(n,"7"),false);assert.equal(nativeTransferValue(n,10),false);
+ assert.equal(nativeTransferValue(b,false),true);assert.equal(nativeTransferValue(b,null),false);
+ assert.equal(nativeTransferValue(s,"yes"),true);assert.equal(nativeTransferValue(s,"other"),false);
+});
