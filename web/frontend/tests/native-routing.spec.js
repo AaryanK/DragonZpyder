@@ -3926,10 +3926,14 @@ test("native MCP workbench composes two reviewed accounts, copies typed read dat
 });
 
 
-test("personal intelligence controls require explicit preference confirmation, persist account consent and expose corrections",async({page})=>{
- const cid="00000000-0000-4000-8000-000000000731",text="I prefer concise answers.",digest="a".repeat(64),correctedDigest="b".repeat(64);
+for(const scenario of [
+ {name:"response detail",text:"I prefer concise answers.",category:"answer_detail",value:"concise",label:"Concise",correction:"I prefer detailed answers.",correctedValue:"detailed",correctedLabel:"Detailed"},
+ {name:"execution priority",text:"I prefer low-cost execution.",category:"execution_tradeoff",value:"economy",label:"Cost efficiency",correction:"I prefer quality-first execution.",correctedValue:"quality",correctedLabel:"Quality first"}
+]){
+test("personal intelligence controls require explicit preference confirmation, persist account consent and expose corrections: "+scenario.name,async({page})=>{
+ const cid="00000000-0000-4000-8000-000000000731",text=scenario.text,digest="a".repeat(64),correctedDigest="b".repeat(64);
  let settings={revision:0,recall_enabled:true,suggestions_enabled:false,history_enabled:false},memories=[],confirmed=0,settingsWrites=0,corrections=0,suggestions=0;
- const profile=()=>({source:"explicit_recall_enabled_memories",preferences:settings.recall_enabled&&memories.some(m=>m.recall_in_chat)?{answer_detail:{status:"explicit",value:memories[0].content===text?"concise":"detailed",memory_ids:[memories[0].id]}}:{}});
+ const profile=()=>({source:"explicit_recall_enabled_memories",preferences:settings.recall_enabled&&memories.some(m=>m.recall_in_chat)?{[scenario.category]:{status:"explicit",value:memories[0].content===text?scenario.value:scenario.correctedValue,memory_ids:[memories[0].id]}}:{}});
  await page.context().addCookies([{name:"__Host-dz_csrf",value:"memory-test",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
@@ -3949,7 +3953,7 @@ test("personal intelligence controls require explicit preference confirmation, p
  });
  await page.route("**/dz/v2/personal/memory/suggest",r=>{
   suggestions++;expect(settings.suggestions_enabled).toBe(true);expect(r.request().postDataJSON()).toEqual({content:text});
-  return r.fulfill({json:{candidate:memories.length?null:{content:text,category:"answer_detail",value:"concise",requires_confirmation:true},settings_revision:settings.revision,recall_enabled:settings.recall_enabled}});
+  return r.fulfill({json:{candidate:memories.length?null:{content:text,category:scenario.category,value:scenario.value,requires_confirmation:true},settings_revision:settings.revision,recall_enabled:settings.recall_enabled}});
  });
  await page.route("**/dz/v2/personal/memory/confirm-preference",r=>{
   confirmed++;const body=r.request().postDataJSON();
@@ -3985,10 +3989,11 @@ test("personal intelligence controls require explicit preference confirmation, p
  await suggestion.getByRole("button",{name:"Confirm and remember"}).click();
  await expect(suggestion.getByText("Preference saved for future conversations.")).toBeVisible();expect(confirmed).toBe(1);
  await nav.getByRole("button",{name:"Personal memory"}).click();
- await expect(panel.getByRole("region",{name:"Confirmed personal preferences"}).getByText("Concise",{exact:true})).toBeVisible();
+ await expect(panel.getByRole("region",{name:"Confirmed personal preferences"}).getByText(scenario.label,{exact:true})).toBeVisible();
  await panel.getByRole("button",{name:"Edit memory",exact:true}).click();
- await panel.getByLabel("Memory content").fill("I prefer detailed answers.");
+ await panel.getByLabel("Memory content").fill(scenario.correction);
  await panel.getByRole("button",{name:"Save correction"}).click();
- await expect(panel.getByRole("region",{name:"Confirmed personal preferences"}).getByText("Detailed",{exact:true})).toBeVisible();
+ await expect(panel.getByRole("region",{name:"Confirmed personal preferences"}).getByText(scenario.correctedLabel,{exact:true})).toBeVisible();
  expect(corrections).toBe(1);expect(memories).toHaveLength(1);expect(confirmed).toBe(1);expect(suggestions).toBeGreaterThanOrEqual(1);
 });
+}

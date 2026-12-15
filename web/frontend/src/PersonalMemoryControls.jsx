@@ -4,8 +4,10 @@ import {requestJson,workspaceState,useWorkspaceState} from "./runtime.jsx";
 const route="/dz/v2/personal/memory";
 export const validMemorySettings=v=>v&&Number.isSafeInteger(v.revision)&&v.revision>=0&&typeof v.recall_enabled==="boolean"&&typeof v.suggestions_enabled==="boolean"&&typeof v.history_enabled==="boolean";
 export const validMemoryItem=v=>v&&typeof v.id==="string"&&/^[a-f0-9-]{36}$/i.test(v.id)&&typeof v.content==="string"&&v.content.length<=2000&&typeof v.recall_in_chat==="boolean"&&/^[a-f0-9]{64}$/.test(v.sha256);
-const categories={answer_detail:"Answer detail",explanation_level:"Explanation level",presentation:"Presentation",interaction:"Interaction"};
-const choices={concise:"Concise",detailed:"Detailed",introductory:"Introductory",technical:"Technical",visual:"Visual",text:"Text only",guided:"Guided",direct:"Direct"};
+const categories={answer_detail:"Answer detail",explanation_level:"Explanation level",presentation:"Presentation",interaction:"Interaction",execution_tradeoff:"Execution priorities",execution_visibility:"Execution updates"};
+const choices={concise:"Concise",detailed:"Detailed",introductory:"Introductory",technical:"Technical",visual:"Visual",text:"Text only",guided:"Guided",direct:"Direct",economy:"Cost efficiency",speed:"Speed",quality:"Quality first",progress:"Visible progress",results:"Final results"};
+const allowedChoices={answer_detail:["concise","detailed"],explanation_level:["introductory","technical"],presentation:["visual","text"],interaction:["guided","direct"],execution_tradeoff:["economy","speed","quality"],execution_visibility:["progress","results"]};
+const validChoice=(category,value)=>Object.hasOwn(allowedChoices,category)&&allowedChoices[category].includes(value);
 const live=session=>session&&workspaceState.firstParty&&workspaceState.session===session;
 const validProfile=v=>v?.source==="explicit_recall_enabled_memories"&&v.preferences&&typeof v.preferences==="object"&&!Array.isArray(v.preferences);
 const revisionMatches=(before,next,values)=>validMemorySettings(next)&&next.recall_enabled===values.recall_enabled&&next.suggestions_enabled===values.suggestions_enabled&&next.history_enabled===values.history_enabled&&next.revision===before.revision+Number(before.recall_enabled!==values.recall_enabled||before.suggestions_enabled!==values.suggestions_enabled||before.history_enabled!==values.history_enabled);
@@ -60,9 +62,9 @@ export function PersonalMemoryControls({session,refreshKey=0}){
   {notice&&<p role="status">{notice}</p>}
   {profile&&<section aria-label="Confirmed personal preferences"><h4>Confirmed preferences</h4>
    {!snapshot.recall_enabled?<p>Account recall is paused. Your saved records remain editable.</p>:Object.keys(categories).every(k=>!profile[k])?<p>No recognized saved preferences yet. Add one such as “I prefer concise answers.”</p>:<dl>{Object.entries(categories).map(([key,label])=>{const item=profile[key];if(!item)return null;
-    return <React.Fragment key={key}><dt>{label}</dt><dd>{item.status==="explicit"&&Object.hasOwn(choices,item.value)?choices[item.value]:item.status==="conflict"?"Conflicting saved preferences — edit or disable the outdated record below.":"Not confirmed"}</dd></React.Fragment>;
+    return <React.Fragment key={key}><dt>{label}</dt><dd>{item.status==="explicit"&&validChoice(key,item.value)?choices[item.value]:item.status==="conflict"?"Conflicting saved preferences — edit or disable the outdated record below.":"Not confirmed"}</dd></React.Fragment>;
    })}</dl>}
-   <small>These are interpretations of explicit saved records, not inferred personality or new permissions.</small>
+   <small>These are interpretations of explicit saved records, not inferred personality or new permissions. Execution priorities guide choices within the available budget, capabilities and verification requirements.</small>
   </section>}
  </section>;
 }
@@ -108,7 +110,7 @@ export function MemoryPreferenceSuggestion({content,origin}){
     const settings=await requestJson(route+"/settings",{signal:c.signal});
     if(!current(c)||!validMemorySettings(settings)||!settings.recall_enabled||!settings.suggestions_enabled)return;
     const r=await requestJson(route+"/suggest",{method:"POST",body:{content:content.trim()},signal:c.signal});
-    if(!current(c)||!r?.candidate||r.candidate.content!==content.trim()||r.candidate.requires_confirmation!==true||r.settings_revision!==settings.revision||r.recall_enabled!==true||!Object.hasOwn(categories,r.candidate.category)||!Object.hasOwn(choices,r.candidate.value))return;
+    if(!current(c)||!r?.candidate||r.candidate.content!==content.trim()||r.candidate.requires_confirmation!==true||r.settings_revision!==settings.revision||r.recall_enabled!==true||!validChoice(r.candidate.category,r.candidate.value))return;
     setCandidate({...r.candidate,revision:r.settings_revision});
    }catch{/* Optional suggestion cannot block normal chat. */}
   })();

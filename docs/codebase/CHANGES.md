@@ -1,5 +1,9 @@
 # Codebase change records
 
+## 2026-12-14 — PI03/PI06 reviewable execution preferences in Web
+
+- Display and review the new execution priority and update preferences in the existing Personal memory interface. Validate category/value combinations and preserve the same explicit confirmation/correction flow. Parameterize the existing browser regression for both answer detail and execution priority; browser run pending.
+
 ## 2026-12-14 — PI01/PI03 bounded history relevance and explicit execution preferences
 
 - Apply existing reviewed concept matches to opt-in prior user excerpts. Preserve bounded history coverage and consent/ownership checks. Add explicit, conflict-aware cost/speed/quality and progress/result preference recognition through existing saved memory; these are advisory and cannot grant tools, change model routes, relax verification or alter budgets.
