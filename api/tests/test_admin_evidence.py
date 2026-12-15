@@ -112,16 +112,21 @@ def test_real_postgres_tool_projection():
                 {"type":"tool_status","sequence":3,"id":"b","name":"search","status":"failed","elapsed_ms":100},
                 {"type":"tool_status","sequence":4,"id":"c","name":"search","status":"dispatched"},
                 {"type":"plan_status","sequence":5,"items":[{"title":"private"}]},
+                {"type":"tool_status","sequence":6,"id":"d","name":"search","status":"returned","outcome":"uncertain"},
+                {"type":"tool_status","sequence":7,"id":"e","name":"search","status":"returned","outcome":"approval_required"},
+                {"type":"tool_status","sequence":8,"id":"f","name":"search","status":"returned","outcome":"authorization_required"},
+                {"type":"tool_status","sequence":9,"id":"g","name":"search","status":"returned","outcome":"provider_response"},
             ]
             await db.execute("INSERT INTO dz_first_party_chat_requests(owner_id,request_id,progress_events) VALUES ($1,$2,$3::jsonb)",
                              "test",request_id,json.dumps(events))
             observed=await db.fetch(TOOL_EVENTS,request_id)
-            assert len(observed)==4
+            assert len(observed)==8
+            assert {r["reported_outcome"] for r in observed}=={None,"uncertain","approval_required","authorization_required","provider_response"}
             assert "private" not in str(observed)
             summary=await db.fetchrow(TOOL_SUMMARY)
-            assert summary["observed_calls"]==3 and summary["dispatch_observed"]==2
-            assert summary["returned"]==1 and summary["reported_failed"]==1
-            assert summary["outcome_unconfirmed"]==1 and summary["timed_calls"]==2
+            assert summary["observed_calls"]==7 and summary["dispatch_observed"]==2
+            assert summary["returned"]==2 and summary["reported_failed"]==1
+            assert summary["outcome_unconfirmed"]==4 and summary["timed_calls"]==2
             coverage=await db.fetchrow(TOOL_COVERAGE)
             assert coverage["sampled_requests"]==1 and coverage["with_tool_events"]==1
             await db.execute("INSERT INTO dz_first_party_chat_requests(owner_id,request_id,progress_events) VALUES ($1,$2,'[]')",
