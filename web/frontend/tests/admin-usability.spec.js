@@ -147,3 +147,23 @@ test("execution inspector displays exact safe evidence and missing coverage with
  await category.selectOption("termination_details");
  await expect(page.getByText("context_limit",{exact:true})).toBeVisible();
 });
+
+
+test("error history filters bounded returned records across sources without implying a complete incident count",async({page})=>{
+  await mockAdmin(page);
+  await page.route("**/admin/api/evidence?view=errors",route=>route.fulfill({json:{view:"errors",observed_at:"2026-12-13T10:01:00Z",sources:{
+    recent_http_errors:available([{service:"api",failure_code:"http_auth_denied",deployed_sha:"a".repeat(40)}]),
+    recent_callback_failure_groups:available([{family:"invoke_tool",error_code:"http_auth_denied",observed_callbacks:2},{family:"web_fetch",error_code:"transport_timeout",observed_callbacks:1}])
+  }}}));
+  await page.goto("/admin.html#evidence/errors");
+  await page.getByRole("button",{name:"Pause automatic refresh"}).click();
+  await expect(page.getByText(/3 matching rows from returned/)).toBeVisible();
+  await page.getByLabel("Search returned error records").fill("http_auth_denied");
+  await expect(page.getByText(/2 matching rows from returned/)).toBeVisible();
+  await page.getByLabel("Error source").selectOption("recent_callback_failure_groups");
+  await expect(page.getByText(/1 matching rows from returned/)).toBeVisible();
+  await page.getByLabel("Search returned error records").fill("unrecorded_value");
+  await expect(page.getByText(/0 matching rows from returned/)).toBeVisible();
+  await page.getByRole("button",{name:"Clear error filters"}).click();
+  await expect(page.getByText(/3 matching rows from returned/)).toBeVisible();
+});
