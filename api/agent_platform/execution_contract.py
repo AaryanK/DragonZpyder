@@ -135,8 +135,8 @@ _FILE_LIST_ENTRY = re.compile(
     r"^\s*(?:\d+[.)]\s+|[-*]\s+)(?:\*\*|\x60)?"
     r"([A-Za-z0-9][A-Za-z0-9_. -]{0,168}\.(?:" + _ARTIFACT_FORMATS
     + r"))(?=\*\*|\x60|\s*(?:—|–|:|$))", re.I)
-_FORMAT_WORD = r"(?:" + _ARTIFACT_FORMATS + r"|word document|excel workbook|powerpoint presentation)"
-_MODIFIERS = r"(?:(?:a|an|me|the|new|actual|real|professional|professionally|well|well-formatted|formatted|downloadable|editable)\s+){0,6}"
+_FORMAT_WORD = r"(?:" + _ARTIFACT_FORMATS + r"|word document|excel workbook|powerpoint presentation|video)"
+_MODIFIERS = r"(?:(?:a|an|me|the|new|actual|real|professional|professionally|well|well-formatted|formatted|downloadable|editable|interactive|animated|animative|narrated|captioned|educational|instructional|short)\s+){0,6}"
 _DIRECT_FORMAT = re.compile(_PREFIX + _CREATE + r"(?:\s+and\s+" + _CREATE + r")?\s+" + _MODIFIERS + r"(" + _FORMAT_WORD + r")\b", re.I)
 _CONVERSION_FORMAT = re.compile(r"\b(?:into|as|to|in)\s+" + _MODIFIERS + r"(" + _FORMAT_WORD + r")\b", re.I)
 
@@ -177,7 +177,20 @@ def explicit_artifact_requirements(prompt: str) -> list[dict[str, str]]:
     if not match:
         return []
     kind = match.group(1).lower()
-    return [{"format": _FORMAT_ALIASES.get(kind, kind)}]
+    # Explicit subsequent format overrides the generic video category.
+    if kind=="video":
+        converted=_CONVERSION_FORMAT.search(clause)
+        if converted and converted.group(1).lower()=="mp4":
+            kind="mp4"
+    kinds=[_FORMAT_ALIASES.get(kind,kind)]
+    # Once a direct creation is established, capture expressly requested
+    # companion outputs, not incidental mentions of source formats.
+    extra=re.compile(r"(?:[.!?;\n]|,|\band\b|\balso\b)\s*(?:also\s+)?(?:create|generate|make|produce|export|provide|send|attach|include)\s+(?:(?:some|a|an|the|additional|companion|supporting|further|downloadable)\s+){0,5}("+_FORMAT_WORD+r")\b",re.I)
+    for item in extra.finditer(prompt[:12000]):
+        fmt=_FORMAT_ALIASES.get(item.group(1).lower(),item.group(1).lower())
+        if fmt not in kinds:
+            kinds.append(fmt)
+    return [{"format":fmt} for fmt in kinds[:30]]
 
 
 def artifact_matches(requirement: dict[str, str], file: dict) -> bool:
@@ -186,14 +199,28 @@ def artifact_matches(requirement: dict[str, str], file: dict) -> bool:
         return False
     if "filename" in requirement:
         return name == requirement["filename"]
+    if requirement.get("format")=="video":
+        return (name.rsplit(".",1)[-1].lower() in {"mp4","webm","mov","mkv","avi","m4v"}
+                and str(file.get("content_type","")).lower().startswith("video/"))
     return "." in name and name.rsplit(".", 1)[-1].lower() == requirement.get("format")
 
 
 def artifact_delivery_evidence(requirements: list[dict], verified_files: list[dict]) -> dict:
     """Compare explicit obligations with independently verified current-run files."""
     verified = [req for req in requirements if any(artifact_matches(req, file) for file in verified_files)]
+    bindings=[]
+    for req in verified:
+        candidates=[]
+        for file in verified_files:
+            if (artifact_matches(req,file) and isinstance(file.get("id"),str)
+                    and isinstance(file.get("sha256"),str) and re.fullmatch(r"[0-9a-f]{64}",file["sha256"])):
+                candidate={"id":file["id"],"sha256":file["sha256"]}
+                if candidate not in candidates:
+                    candidates.append(candidate)
+        if candidates:
+            bindings.append({"requirement":req,"artifacts":candidates})
     return {"expected": requirements, "verified": verified,
-            "missing": [req for req in requirements if req not in verified]}
+            "missing": [req for req in requirements if req not in verified],"bindings":bindings}
 
 
 def explicit_native_structure(prompt: str, requirements: list[dict]) -> dict:
@@ -203,9 +230,22 @@ def explicit_native_structure(prompt: str, requirements: list[dict]) -> dict:
     kinds = {req.get("format") or req.get("filename", "").rsplit(".", 1)[-1].lower()
              for req in requirements}
     text = prompt[:16000]
-    if re.search(r"\b(?:no|without|exclude|do not include)\s+(?:a\s+|any\s+)?(?:tables?|charts?|slides?)\b",text,re.I):
-        return {}
+    exclude_document_structure=bool(re.search(r"\b(?:no|without|exclude|do not include)\s+(?:a\s+|any\s+)?(?:tables?|charts?|slides?)\b",text,re.I))
     result = {}
+    for kind in kinds & {"video","mp4","webm","mov","mkv","avi","m4v"}:
+        metrics={"decode_checked":True}
+        if (re.search(r"\b(?:narrated|narration|spoken audio|voiceover|voice-over|with audio|with sound)\b",text,re.I)
+                and not re.search(r"\b(?:no|without|exclude)\s+(?:audio|sound|narration)\b",text,re.I)):
+            metrics.update(audio_stream=True,audio_signal=True)
+        span=re.search(r"\b(\d{1,2})\s*(?:-|–|to)\s*(\d{1,2})\s*(minutes?|mins?|seconds?|secs?)\b",text,re.I)
+        if span:
+            lo,hi=map(int,span.groups()[:2])
+            unit=60000 if span.group(3).lower().startswith("min") else 1000
+            if 0<lo<=hi and hi*unit<=600000:
+                metrics.update(min_duration_ms=lo*unit,max_duration_ms=hi*unit)
+        result[kind]=metrics
+    if exclude_document_structure:
+        return result
     for kind in kinds & {"pdf","docx"}:
         if re.search(r"\b(?:include|use|with|containing)\b[^.!?\n]{0,120}\b(?:real |numeric |native |structured )?tables?\b",text,re.I):
             result[kind] = {"table_sections_requested" if kind=="pdf" else "tables":1}
@@ -233,12 +273,23 @@ def native_structure_evidence(prompt, requirements, verified_files, quality_rece
         metrics=expected.get(kind,{})
         if not metrics: continue
         matches=[f for f in verified_files if artifact_matches(req,f)]
+        def meets(f,metric,target):
+            q=quality_receipts.get(f.get("id"),{})
+            if q.get("structural_readback") is not True:
+                return False
+            video=kind in {"video","mp4","webm","mov","mkv","avi","m4v"}
+            if video and (not isinstance(f.get("sha256"),str) or q.get("sha256")!=f["sha256"]):
+                return False
+            observed=q.get("duration_ms" if metric in ("min_duration_ms","max_duration_ms") else metric)
+            if target is True:
+                return observed is True
+            return type(observed) is int and (observed<=target if metric=="max_duration_ms" else observed>=target)
+        # For a video, do not assemble a passing result from separate drafts:
+        # one exact published digest must satisfy every structural constraint.
+        if kind in {"video","mp4","webm","mov","mkv","avi","m4v"}:
+            matches=[f for f in matches if all(meets(f,m,t) for m,t in metrics.items())]
         for metric,target in metrics.items():
-            def meets(f):
-                q=quality_receipts.get(f.get("id"),{})
-                observed=q.get(metric)
-                return q.get("structural_readback") is True and (observed is True if target is True else type(observed) is int and observed>=target)
-            matching_ids=[f["id"] for f in matches if isinstance(f.get("id"),str) and meets(f)]
+            matching_ids=[f["id"] for f in matches if isinstance(f.get("id"),str) and meets(f,metric,target)]
             if matching_ids:
                 verified.append({"output":req.get("filename",kind),"metric":metric,"minimum":target})
             else:
@@ -429,7 +480,7 @@ def execution_receipt_report(report: dict) -> dict:
     retained = report.get("independent_content_retained") is True
     reason = report.get("termination_reason")
     effect_unconfirmed = reason in {"external_connection_required", "external_approval_required",
-                                    "external_outcome_unconfirmed", "workflow_not_confirmed",
+                                    "external_outcome_unconfirmed", "external_action_failed", "workflow_not_confirmed",
                                     "workflow_not_scheduled", "media_not_delivered"}
     required_missing = effect_unconfirmed or reason in {"execution_requirements_unmet",
                         "artifact_requirements_unmet", "research_evidence_missing"} or any(
@@ -458,17 +509,20 @@ def execution_receipt_report(report: dict) -> dict:
 
 
 def inference_failure_code(error: Exception) -> str | None:
-    """Classify only known OpenAI-compatible SDK failures; never expose text.
+    """Classify typed local preflight and known SDK failures; never expose text.
 
     Do not classify MCP/tool errors as inference failures based on their HTTP
     status alone. A nested provider APIStatusError may be wrapped by LangGraph.
     """
+    from .gateway_context import LocalAgentRequestRejected
     seen: set[int] = set()
     current: BaseException | None = error
     for _ in range(5):
         if current is None or id(current) in seen:
             break
         seen.add(id(current))
+        if isinstance(current, LocalAgentRequestRejected):
+            return "INFERENCE_REQUEST_REJECTED"
         error_type = type(current)
         # Recognize SDK wrappers without classifying tool errors by prose.
         if error_type.__module__.startswith(("openai", "langchain_openai")):

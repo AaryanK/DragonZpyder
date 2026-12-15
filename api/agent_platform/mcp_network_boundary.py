@@ -666,9 +666,10 @@ async def app_resource(grant, *, tool_name):
                                 "tool_name":tool_name})
 
 
-async def interactive(grant, payload, answers):
+async def interactive(grant, payload, answers, *, artifact_bound=False):
     return await run_operation({"op":"interactive","grant":_grant_payload(grant),
-                                "payload":payload,"answers":answers})
+                                "payload":payload,"answers":answers,
+                                **({"name":payload["policy"]["tool"],"artifact_bound":artifact_bound} if artifact_bound else {})})
 
 
 async def _mcp(operation):
@@ -725,7 +726,8 @@ async def _mcp(operation):
         if len(tools)!=1:
             raise BoundaryDenied("Exact interactive tool unavailable")
         os.environ["DRAGONZPYDER_MCP_INTERACTIVE_ACTIONS_ENABLED"]="1"
-        return await invoke_round(grant, tools[0], operation["payload"], operation["answers"])
+        return await invoke_round(grant, tools[0], operation["payload"], operation["answers"],
+                                  **({"artifact_bound":operation["artifact_bound"]} if "artifact_bound" in operation else {}))
     if operation["op"]=="invoke":
         outcome=await invoke_granted_mcp_tool(tools=tools,provider_id=grant.provider_id,
             capability_id=operation["name"],approved_ids=grant.capability_ids,

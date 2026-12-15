@@ -283,7 +283,7 @@ async def stop_cron(cron_id:UUID,request:Request):
 
 def tools(*,owner,session_hash,conversation_id,request_id,grant,prepare_draft=None,claim=None,
           mcp_connection_ids=(),client_surface=None,appearance_ready=False,client_timezone=None,
-          media_allowed=False,computer_allowed=False):
+          media_allowed=False,computer_allowed=False,authorize_activation=None):
     from langchain_core.tools import tool,ToolException
 
     @tool
@@ -323,6 +323,8 @@ def tools(*,owner,session_hash,conversation_id,request_id,grant,prepare_draft=No
                 claim("cron")
             if not direct:
                 return await prepare_draft("cron",plan,cron={"expression_utc":expression,"max_runs":max_runs,"days":days})
+            if authorize_activation is not None:
+                await authorize_activation("cron",request_id,"create")
             return await create(owner=owner,session_hash=session_hash,plan=plan,
                                 expression=expression,max_runs=max_runs,days=days)
         except ToolException:

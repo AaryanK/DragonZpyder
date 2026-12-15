@@ -29,7 +29,25 @@ def test_one_shared_harness_but_distinct_product_presentation(monkeypatch):
     assert "Operly AI assistant inside the Operly" in prompts[1]
     assert "underlying agent execution platform" in prompts[1]
     assert "Only claim access to workspaces" in prompts[1]
-    assert default["tools"] == branded["tools"]
+    def contracts(tools):
+        return [(t.name, t.description, t.args) for t in tools]
+    assert contracts(default["tools"]) == contracts(branded["tools"])
+
+
+def test_clock_tools_bind_each_surface_timezone_independently(monkeypatch):
+    monkeypatch.setattr(harness, "create_deep_agent", lambda **kw: kw)
+    monkeypatch.delenv("DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED", raising=False)
+    monkeypatch.delenv("DRAGONZPYDER_AGENT_QUICKJS_ENABLED", raising=False)
+    chicago = harness.build_frontier_agent(object(), object(), client_timezone="America/Chicago")
+    kathmandu = harness.build_frontier_agent(object(), object(), product_surface="operly",
+                                               client_timezone="Asia/Kathmandu")
+    def clock(graph):
+        return next(t for t in graph["tools"] if t.name == "resolve_local_time")
+    assert clock(chicago).args == clock(kathmandu).args
+    local = {"local_time": "2026-12-15T08:00"}
+    assert clock(chicago).invoke(local)["candidates"][0]["utc"] == "2026-12-15T14:00:00+00:00"
+    assert clock(kathmandu).invoke(local)["candidates"][0]["utc"] == "2026-12-15T02:15:00+00:00"
+
 
 
 def test_arbitrary_brand_or_client_selected_identity_rejected(monkeypatch):

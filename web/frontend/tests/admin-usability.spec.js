@@ -129,23 +129,24 @@ test("saved admin investigations can be reopened after page navigation",async({p
 test("execution inspector displays exact safe evidence and missing coverage without guessing",async({page})=>{
  await mockAdmin(page);
  await page.goto("/admin.html#evidence/request/"+id);
- await expect(page.getByRole("heading",{name:"Execution diagnostic inspector"})).toBeVisible();
- await expect(page.getByText("tool_call_limit",{exact:true})).toBeVisible();
- await expect(page.getByText("rate_limited",{exact:true})).toBeVisible();
- await expect(page.getByText("http_auth_denied",{exact:true})).toBeVisible();
- const category=page.getByLabel("Diagnostic category");
+ const inspector=page.getByRole("region",{name:"Execution diagnostic inspector"});
+ await expect(inspector.getByRole("heading",{name:"Execution diagnostic inspector"})).toBeVisible();
+ await expect(inspector.getByText("tool_call_limit",{exact:true})).toBeVisible();
+ await expect(inspector.getByText("rate_limited",{exact:true})).toBeVisible();
+ await expect(inspector.getByText("http_auth_denied",{exact:true})).toBeVisible();
+ const category=inspector.getByLabel("Diagnostic category");
  await category.selectOption("context_attribution");
  await expect(page.getByText(/Receipt coverage: 0 of 1/)).toBeVisible();
  await expect(page.getByText("No detailed evidence was recorded for this category.")).toBeVisible();
  await expect(page.getByRole("heading",{name:"Gateway context sizes by model invocation"})).toBeVisible();
- await expect(page.getByText("4321",{exact:true})).toBeVisible();
- await expect(page.getByText("gateway_normalized_json",{exact:true})).toBeVisible();
+ await expect(inspector.getByText("4321",{exact:true})).toBeVisible();
+ await expect(inspector.getByText("gateway_normalized_json",{exact:true})).toBeVisible();
  await category.selectOption("retry_history");
- await expect(page.getByText("reconciliation",{exact:true})).toBeVisible();
+ await expect(inspector.getByText("reconciliation",{exact:true})).toBeVisible();
  await category.selectOption("deployed_revisions");
- await expect(page.getByText("b".repeat(40),{exact:true})).toBeVisible();
+ await expect(inspector.getByText("b".repeat(40),{exact:true})).toBeVisible();
  await category.selectOption("termination_details");
- await expect(page.getByText("context_limit",{exact:true})).toBeVisible();
+ await expect(inspector.getByText("context_limit",{exact:true})).toBeVisible();
 });
 
 

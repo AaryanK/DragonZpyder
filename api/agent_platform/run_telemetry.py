@@ -24,11 +24,34 @@ _NATIVE = frozenset({"ls","read_file","write_file","edit_file","glob","grep",
                      "check_quadratic_gradient_step","check_trilinear_interpolation"})
 _REASONS = frozenset({"graph_recursion_limit","model_call_limit","tool_call_limit",
                       "execution_deadline","repeated_tool_cycle","external_approval_required","external_connection_required",
-                      "external_outcome_unconfirmed","inference_limit_reached","inference_provider_unavailable",
+                      "external_outcome_unconfirmed","external_action_failed","computer_execution_unconfirmed","inference_limit_reached","inference_provider_unavailable",
                       "inference_output_limit_reached","inference_tool_selection_rejected",
                       "inference_invalid_tool_arguments","inference_payment_required","inference_provider_access_denied","inference_request_rejected",
                       "no_progress","turn_limit","cancelled","workflow_not_confirmed","workflow_not_scheduled","workflow_outcome_unconfirmed","artifact_not_delivered","artifact_requirements_unmet","media_not_delivered","execution_requirements_unmet","research_evidence_missing"})
 
+
+_DIAGNOSTIC_CODES=frozenset(["mcp_action_not_advertised","action_policy_denied","local_permission_denied","invalid_arguments","http_auth_denied","http_not_found","http_rate_limited","http_client_error","http_server_error","http_redirect","transport_connect","transport_timeout","transport_protocol","provider_timeout","sdk_validation","sdk_protocol","tool_unavailable","endpoint_rejected","child_rejected","schema_changed","output_schema","connection_failure","approval_required"])
+_DIAGNOSTIC_TOOLS=frozenset({"prepare_mcp_action","create_workspace_document","describe_mcp_action","invoke_tool","describe_tool"})
+
+def safe_tool_error_code(output):
+    """Retain only known fixed codes from trusted top-level tool envelopes."""
+    if getattr(output,"type",None)!="tool" or getattr(output,"name",None) not in _DIAGNOSTIC_TOOLS:
+        return None
+    import json
+    value=getattr(output,"content",None)
+    if isinstance(value,str):
+        if len(value)>100000:
+            return None
+        try:
+            value=json.loads(value)
+        except (ValueError,RecursionError):
+            return None
+    if not isinstance(value,dict):
+        return None
+    code=value.get("error_code")
+    if code is None and isinstance(value.get("receipt"),dict):
+        code=value["receipt"].get("error_code")
+    return code if isinstance(code,str) and code in _DIAGNOSTIC_CODES else None
 
 def tool_family(name):
     if not isinstance(name,str):
@@ -209,7 +232,7 @@ class RunTelemetry(BaseCallbackHandler):
         name=(serialized or {}).get("name") or kwargs.get("name")
         self._start(run_id,"tool",tool_family(name),kwargs.get("parent_run_id"))
 
-    def _finish(self,run_id,status,usage=None,proposed_count=None):
+    def _finish(self,run_id,status,usage=None,proposed_count=None,error_code=None):
         with self._lock:
             started=self._active.pop(run_id,None)
             if started is None:
@@ -223,6 +246,8 @@ class RunTelemetry(BaseCallbackHandler):
                 self._observations[index]["duration_ms"]=round(elapsed/1_000_000,3)
                 self._observations[index]["outcome"]=status
                 self._observations[index]["proposed_tool_count"]=proposed_count
+                if isinstance(error_code,str) and error_code in _DIAGNOSTIC_CODES:
+                    self._observations[index]["error_code"]=error_code
             if kind=="tool":
                 self._tool_counts[(family,status)]+=1
             elif status=="returned":
@@ -286,7 +311,7 @@ class RunTelemetry(BaseCallbackHandler):
                     for value in values:
                         if len(target)<200:
                             target.add(sha256(value.encode()).digest())
-        self._finish(run_id,outcome)
+        self._finish(run_id,outcome,error_code=safe_tool_error_code(output) if outcome in {"failed","unknown"} else None)
 
     def requested_source_evidence(self, prompt):
         """Compare explicitly requested public HTTPS URLs with direct read receipts.

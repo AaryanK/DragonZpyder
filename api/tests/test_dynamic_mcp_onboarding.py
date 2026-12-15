@@ -102,6 +102,73 @@ def test_independent_discovery_and_dynamic_action_binding(monkeypatch):
     asyncio.run(scenario())
 
 
+def test_followup_resolves_dynamic_action_without_model_rediscovery(monkeypatch):
+    install(monkeypatch)
+    alias="c"+"a"*30
+    other="c"+"b"*30
+    account={"provider_id":"example","connection_id":alias,"status":"active",
+             "automatic_chat":True,"automatic_actions":True}
+    manager=SimpleNamespace(list_connections=AsyncMock(return_value=[account]),
+        grant_catalog=AsyncMock(return_value=broker.McpGrant(alias,config()["mcp_url"],
+            frozenset({"service.example.com"}),{"Authorization":"Bearer synthetic"},
+            frozenset(),"sdk_auto",isolated=True)))
+    remote=AsyncMock(return_value=[{"name":"send_message","description":"Send message"}])
+    monkeypatch.setattr(mcp_host,"advertised_tool_catalog",remote)
+    monkeypatch.setattr(mcp_actions,"action_enabled",lambda:True)
+    monkeypatch.setattr(managed,"_ADVERTISED_CACHE",__import__("collections").OrderedDict())
+    prepare=AsyncMock(return_value={"action_id":"synthetic","state":"pending",
+        "tool_name":"send_message","expires_at":"later"})
+    monkeypatch.setattr(mcp_actions,"prepare",prepare)
+    authorize=AsyncMock()
+
+    async def new_turn():
+        live=set()
+        tools=await managed.managed_catalog_tools(manager=manager,owner="owner",
+            selected_account_ids=[],automatic_account_ids=(alias,),authorize=authorize,
+            live_actions=live)
+        return live,{t.name:t for t in tools}
+
+    async def scenario():
+        # The initial request discovered the action, but the next request
+        # receives an empty catalog, just as a new foreground chat turn does.
+        first_live,first=await new_turn()
+        directory=managed.app_directory_tools(manager=manager,owner="owner",
+            selected_account_ids=[],authorize=authorize,live_actions=first_live)[1]
+        await directory.ainvoke({"service":"example"})
+        assert (alias,"send_message") in first_live
+        args={"provider_id":alias,"tool_name":"send_message",
+              "arguments":{"to":["self@example.com"]}}
+        assert (await first["prepare_mcp_action"].ainvoke(args))["state"]=="pending_user_approval"
+        live,followup=await new_turn()
+        assert not live
+        args["arguments"]={"to":["external@example.com"]}
+        result=await followup["prepare_mcp_action"].ainvoke(args)
+        assert result["state"]=="pending_user_approval"
+        assert (alias,"send_message") in live
+        assert prepare.await_count==2
+        assert prepare.call_args.kwargs["arguments"]==args["arguments"]
+        assert prepare.call_args.kwargs["dynamic"] is True
+        assert prepare.call_args.kwargs["automatic_chat"] is True
+        # Cached metadata still requires a current account grant.
+        assert manager.grant_catalog.await_count==2
+        assert remote.await_count==1
+        denied=await followup["prepare_mcp_action"].ainvoke({**args,"tool_name":"not_advertised"})
+        assert denied["error_code"]=="mcp_action_not_advertised"
+        assert denied["executed"] is False
+        before=manager.grant_catalog.await_count
+        await followup["prepare_mcp_action"].ainvoke({**args,"provider_id":other})
+        assert manager.grant_catalog.await_count==before
+        assert prepare.await_count==2
+        # Account access revoked after the new turn was initialized.
+        _,revoked=await new_turn()
+        account["automatic_chat"]=False
+        result=await revoked["prepare_mcp_action"].ainvoke(args)
+        assert result["executed"] is False
+        assert prepare.await_count==2
+        assert manager.grant_catalog.await_count==before
+    asyncio.run(scenario())
+
+
 def test_metadata_batch_overlaps_and_preserves_partial_results(monkeypatch):
     async def scenario():
         first,second=asyncio.Event(),asyncio.Event()
