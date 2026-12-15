@@ -239,7 +239,7 @@ def _verify_word_rich_content(doc,data,expected,images):
             raise ValueError("Word image readback failed")
 
 
-def _slide_elements(slide, elements, slide_width, slide_height, *, compact=False):
+def _slide_elements(slide, elements, slide_width, slide_height, *, compact=False, region=None):
     from pptx.util import Inches,Pt
     from pptx.dml.color import RGBColor
     from pptx.enum.shapes import MSO_SHAPE
@@ -259,6 +259,26 @@ def _slide_elements(slide, elements, slide_width, slide_height, *, compact=False
             raise ValueError("Invalid slide element")
         if any(type(entry[k]) not in (int,float) or abs(entry[k])>14 or not math.isfinite(entry[k]) for k in ("x","y","w","h")):
             raise ValueError("Invalid slide element position")
+        if region is not None:
+            if i==0:
+                from .workspace_authoring import readable_grid
+                # All entries are validated again before they are rendered.
+                if any(not isinstance(e,dict) or not isinstance(e.get("text"),str) or type(e.get("size")) is not int for e in elements):
+                    raise ValueError("Invalid slide element")
+                rx,ry,rw,rh=region
+                grid=readable_grid([e["text"] for e in elements],[max(12,e["size"]) for e in elements],
+                    x=rx*72,y=ry*72,width=rw*72,height=rh*72)
+            gx,gy,gw,gh,gs=grid[i]
+            entry={**entry,"x":gx/72,"y":gy/72,"w":gw/72,"h":gh/72,"size":int(gs)}
+            bg=entry["fill"] or "#FFFFFF"
+            def lum(hex_color):
+                channels=[int(hex_color[j:j+2],16)/255 for j in (1,3,5)]
+                linear=[v/12.92 if v<=.04045 else ((v+.055)/1.055)**2.4 for v in channels]
+                return sum(v*w for v,w in zip(linear,(.2126,.7152,.0722)))
+            l=lum(bg)
+            fg=lum(entry["color"])
+            if (max(l,fg)+.05)/(min(l,fg)+.05)<4.5:
+                entry["color"]="#000000" if (l+.05)/.05>=1.05/(l+.05) else "#FFFFFF"
         x,y,w,h=[Inches(entry[k]) for k in ("x","y","w","h")]
         if min(x,y)<0 or min(w,h)<Inches(.25) or x+w>slide_width or y+h>slide_height:
             raise ValueError("Invalid slide element position")
@@ -305,9 +325,11 @@ def render_document(kind: str, spec: dict) -> bytes:
     from .document_templates import profile
     design=profile(kind,spec.get("template_id"))
     repair=spec.get("layout_repair")
-    if repair not in (None,"compact"):
+    if repair not in (None,"compact") and not (repair=="wide" and kind in ("pdf","docx","xlsx")) and not (repair=="reflow" and kind=="pptx"):
         raise ValueError("Invalid renderer layout repair")
     compact=repair=="compact"
+    wide=repair=="wide"
+    reflow=repair=="reflow"
     ink_hex=design["ink"] if design else "17354A"
     accent_hex=design["accent"] if design else "166B72"
     paper_hex=design["paper"] if design else "EFF4F6"
@@ -323,13 +345,14 @@ def render_document(kind: str, spec: dict) -> bytes:
 
     if kind=="pdf":
         from reportlab.lib.styles import getSampleStyleSheet
-        from reportlab.lib.pagesizes import letter
+        from reportlab.lib.pagesizes import letter, landscape
         from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, PageBreak, ListFlowable, ListItem
         from reportlab.lib import colors
         from reportlab.lib.styles import ParagraphStyle
         from reportlab.lib.enums import TA_LEFT
         from xml.sax.saxutils import escape
         from pypdf import PdfReader
+        page_size=landscape(letter) if wide else letter
         style=getSampleStyleSheet()
         paragraphs=strings(spec.get("paragraphs",[]),100,30_000)
         sections=_report_sections(spec)
@@ -389,7 +412,7 @@ def render_document(kind: str, spec: dict) -> bytes:
             if "table" in section:
                 rows=section["table"]
                 table=Table([[para(v,header_style if i==0 else cell_style) for v in row] for i,row in enumerate(rows)],
-                    colWidths=[(612-2*margin-12 if design or compact else 468)/len(rows[0])]*len(rows[0]),repeatRows=1,hAlign="LEFT")
+                    colWidths=[(page_size[0]-2*margin-12 if design or compact or wide else 468)/len(rows[0])]*len(rows[0]),repeatRows=1,hAlign="LEFT")
                 table.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,0),navy),
                     ("ROWBACKGROUNDS",(0,1),(-1,-1),[colors.HexColor("#"+paper_hex),colors.white]),
                     ("VALIGN",(0,0),(-1,-1),"TOP"),("TOPPADDING",(0,0),(-1,-1),4 if compact else 6),
@@ -402,7 +425,7 @@ def render_document(kind: str, spec: dict) -> bytes:
             canvas.setFont(_PDF_FONT,8)
             canvas.setFillColor(navy)
             canvas.drawRightString(w-doc.rightMargin,30,str(doc.page))
-        SimpleDocTemplate(out,title=title,pagesize=letter,leftMargin=margin,rightMargin=margin,topMargin=58,bottomMargin=52).build(story,onFirstPage=footer,onLaterPages=footer)
+        SimpleDocTemplate(out,title=title,pagesize=page_size,leftMargin=margin,rightMargin=margin,topMargin=58,bottomMargin=52).build(story,onFirstPage=footer,onLaterPages=footer)
         if not len(PdfReader(BytesIO(out.getvalue())).pages):
             raise ValueError("PDF readback failed")
     elif kind=="docx":
@@ -413,6 +436,10 @@ def render_document(kind: str, spec: dict) -> bytes:
         doc=Document()
         sections=_report_sections(spec)
         for page in doc.sections:
+            if wide:
+                from docx.enum.section import WD_ORIENT
+                page.orientation=WD_ORIENT.LANDSCAPE
+                page.page_width,page.page_height=Inches(11),Inches(8.5)
             page.top_margin=page.bottom_margin=Inches(.75)
             margin=design["margin"] if design else .85
             page.left_margin=page.right_margin=Inches(max(.55,margin-.15) if compact else margin)
@@ -555,7 +582,7 @@ def render_document(kind: str, spec: dict) -> bytes:
                     cell.alignment=Alignment(vertical="center",wrap_text=True)
                     if i>1 and i%2==0:
                         cell.fill=PatternFill("solid",fgColor=paper_hex)
-            if compact:
+            if compact or wide:
                 # Preserve values/formulas. Improve wrapping and page fit for
                 # ordinary-width tables; do not squeeze wide workbooks.
                 for i,row in enumerate(ws.iter_rows(),1):
@@ -565,14 +592,14 @@ def render_document(kind: str, spec: dict) -> bytes:
                             width=ws.column_dimensions[get_column_letter(cell.column)].width
                             lines=max(lines,sum(max(1,math.ceil(len(line)/max(1,width-3))) for line in cell.value.split("\n")))
                     ws.row_dimensions[i].height=min(360,max(24 if i==1 else 15,15*lines+5))
-                if ws.max_column<=8:
+                if ws.max_column<=8 or wide:
                     ws.sheet_properties.pageSetUpPr.fitToPage=True
                     ws.page_setup.orientation="landscape"
-                    ws.page_setup.fitToWidth=1
+                    ws.page_setup.fitToWidth=max(1,math.ceil(ws.max_column/8)) if wide else 1
                     ws.page_setup.fitToHeight=0
                     ws.print_title_rows="1:1"
             ws.freeze_panes="A2"
-            if not compact:ws.row_dimensions[1].height=24
+            if not (compact or wide):ws.row_dimensions[1].height=24
             ws.sheet_view.showGridLines=False
             _add_workbook_charts(ws,sheet_spec.get("charts",[]))
         book.save(out)
@@ -626,7 +653,7 @@ def render_document(kind: str, spec: dict) -> bytes:
                 raise ValueError("Invalid slide layout")
             if layout=="blank":
                 slide=deck.slides.add_slide(deck.slide_layouts[6])
-                expected_elements.append(_slide_elements(slide,entry.get("elements",[]),deck.slide_width,deck.slide_height,compact=compact))
+                expected_elements.append(_slide_elements(slide,entry.get("elements",[]),deck.slide_width,deck.slide_height,compact=compact,region=(.65,.65,12,6.1) if reflow else None))
                 continue
             slide=deck.slides.add_slide(deck.slide_layouts[1])
             heading=slide.shapes.title
@@ -646,7 +673,8 @@ def render_document(kind: str, spec: dict) -> bytes:
             accent.fill.fore_color.rgb=RGBColor.from_string(accent_hex)
             accent.line.fill.background()
             body=slide.placeholders[1]
-            body.left,body.top,body.width,body.height=Inches(.72),Inches(1.8),Inches(11.7 if "chart" not in entry else 5.1),Inches(4.85)
+            body_height=2.0 if reflow and entry.get("elements") else 4.85
+            body.left,body.top,body.width,body.height=Inches(.72),Inches(1.8),Inches(11.7 if "chart" not in entry else 5.1),Inches(body_height)
             tf=body.text_frame
             tf.clear()
             tf.word_wrap=True
@@ -657,7 +685,7 @@ def render_document(kind: str, spec: dict) -> bytes:
             if compact:bullet_size=max(14,bullet_size-2)
             if bullets:
                 bullet_size=fit_slide_text("\n".join(bullets),(5.1 if "chart" in entry else 11.7)*72-24,
-                    4.85*72-len(bullets)*bullet_spacing,bullet_size,minimum=14)
+                    body_height*72-len(bullets)*bullet_spacing,bullet_size,minimum=14)
             for i,bullet in enumerate(bullets):
                 p=tf.paragraphs[0] if i==0 else tf.add_paragraph()
                 p.text=bullet
@@ -687,7 +715,7 @@ def render_document(kind: str, spec: dict) -> bytes:
             p.text=str(len(deck.slides))
             p.font.size=Pt(10)
             p.font.color.rgb=RGBColor.from_string("64748B")
-            expected_elements.append(_slide_elements(slide,entry.get("elements",[]),deck.slide_width,deck.slide_height,compact=compact))
+            expected_elements.append(_slide_elements(slide,entry.get("elements",[]),deck.slide_width,deck.slide_height,compact=compact,region=(.72,4.0 if bullets else 1.8,5.1 if "chart" in entry else 11.7,2.65 if bullets else 4.85) if reflow else None))
         deck.save(out)
         checked=Presentation(BytesIO(out.getvalue()))
         if len(checked.slides)!=len(slides) or sum(s.has_chart for sl in checked.slides for s in sl.shapes)!=sum("chart" in s for s in slides):
