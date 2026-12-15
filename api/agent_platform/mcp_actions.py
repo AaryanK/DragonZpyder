@@ -149,7 +149,7 @@ def _approval_arguments(payload):
     return preview_arguments(payload["arguments"],payload["artifact_binding"])
 
 
-async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=None,automatic_chat=False,routine_request=None,dynamic=False,app_view=None,provider_read=False,origin_request_id=None,operation_key=None,workspace_plan_digest=None,workspace_read_context=None,workspace_preview_run_id=None,artifact_ids=None,artifact_context=None,artifact_bindings=None):
+async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=None,automatic_chat=False,routine_request=None,dynamic=False,app_view=None,provider_read=False,origin_request_id=None,operation_key=None,workspace_plan_digest=None,workspace_read_context=None,workspace_preview_run_id=None,artifact_ids=None,artifact_context=None,artifact_bindings=None,recovery_scope=None):
     require_action_gate()
     if type(arguments) is not dict or len(canonical(arguments))>16000:
         raise ConnectionDenied("Action arguments exceed bound")
@@ -216,7 +216,7 @@ async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=Non
     if conversation_id is not None:
         # Bound by the authenticated first-party chat caller, not model arguments.
         payload["conversation_id"]=str(UUID(str(conversation_id)))
-    if routine_request is not None:
+    if origin_request_id is not None or routine_request is not None:
         payload["origin_request_id"]=str(UUID(str(origin_request_id or routine_request[0])))
     if routine_request is not None and routine_request_matches(policy,arguments,routine_request[1]):
         if not provider_read and record.get("automatic_actions") is not True:
@@ -247,11 +247,39 @@ async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=Non
             aid=uuid5(NAMESPACE_URL,digest({"owner":owner,"request":payload["routine_request_id"],"stage":operation_key}))
         else:
             aid=uuid5(NAMESPACE_URL,digest({"owner":owner,"payload":stable}))
-    fingerprint=digest(payload)
-    sealed=manager.cipher.seal(owner,"action:"+str(aid),payload)
     async with manager.pool.acquire() as db:
         async with db.transaction():
             await db.execute("SELECT pg_advisory_xact_lock(hashtextextended($1,0))","dz-mcp-action:"+owner)
+            needs_review=False
+            if recovery_scope is not None:
+                from .foreground_recovery import prior_action_decision
+                rows=await db.fetch("""SELECT * FROM dz_mcp_action_approvals WHERE owner_id=$1
+                    AND created_at>=now()-interval '7 days' ORDER BY created_at DESC LIMIT 512""",owner)
+                if len(rows)>=512:
+                    raise ConnectionDenied("Recovery action history exceeds safe reconciliation bound")
+                priors=[]
+                for row in rows:
+                    prior=manager.cipher.open(owner,"action:"+str(row["id"]),row["encrypted_payload"])
+                    if digest(prior)!=row["approval_digest"]:
+                        raise ConnectionDenied("Recovery action receipt integrity mismatch")
+                    if (prior.get("conversation_id")==payload.get("conversation_id") and
+                        (prior.get("origin_request_id") in recovery_scope["origins"]
+                         or prior.get("routine_request_id")==recovery_scope["root"]
+                         or prior.get("recovery_root_request_id")==recovery_scope["root"])):
+                        priors.append((row,prior))
+                decision,existing=prior_action_decision(payload,priors,provider_read=provider_read)
+                if decision=="reuse":
+                    return {**approval_view(manager,owner,existing),"recovery_reused":True}
+                if decision=="blocked":
+                    raise ConnectionDenied("Prior external operation remains uncertain; reconcile before dispatch")
+                if decision=="review":
+                    needs_review=True
+                    payload.pop("routine_request_id",None)
+                    payload.pop("routine_automatic_chat",None)
+                    aid=uuid4()
+                payload["recovery_root_request_id"]=recovery_scope["root"]
+            fingerprint=digest(payload)
+            sealed=manager.cipher.seal(owner,"action:"+str(aid),payload)
             if "routine_request_id" in payload:
                 existing=await db.fetchrow("SELECT * FROM dz_mcp_action_approvals WHERE owner_id=$1 AND id=$2",owner,aid)
                 if existing is not None:
@@ -270,7 +298,7 @@ async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=Non
                 (id,owner_id,approval_digest,encrypted_payload,expires_at,state,receipt)
                 VALUES($1,$2,$3,$4,now()+interval '15 minutes','pending',$5::jsonb) RETURNING *""",aid,owner,fingerprint,sealed,
                 json.dumps({"provider_read":True}) if provider_read else None)
-    return approval_view(manager,owner,row)
+    return {**approval_view(manager,owner,row),**({"recovery_requires_review":True} if needs_review else {})}
 
 
 async def list_pending(manager,owner):
@@ -284,7 +312,7 @@ async def list_pending(manager,owner):
     return [approval_view(manager,owner,row) for row in rows]
 
 
-async def _bound_receipt(manager,*,owner,conversation_id,aid,allowed_actions=None,resolve_allowed=None):
+async def _bound_receipt(manager,*,owner,conversation_id,aid,allowed_actions=None,resolve_allowed=None,expected_origin_request_id=None):
     """Read only the originating chat's exact approval state; never dispatch."""
     require_action_gate()
     try:
@@ -302,6 +330,8 @@ async def _bound_receipt(manager,*,owner,conversation_id,aid,allowed_actions=Non
         raise ConnectionDenied("Action receipt unavailable")
     payload=manager.cipher.open(owner,"action:"+str(aid),row["encrypted_payload"])
     if digest(payload)!=row["approval_digest"] or payload.get("conversation_id")!=cid:
+        raise ConnectionDenied("Action receipt unavailable")
+    if expected_origin_request_id is not None and payload.get("origin_request_id")!=str(expected_origin_request_id):
         raise ConnectionDenied("Action receipt unavailable")
     pair=(payload["connection_id"],payload["policy"]["tool"])
     # Rebuild run-local dynamic discovery only after owner, conversation and

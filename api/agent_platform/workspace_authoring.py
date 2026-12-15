@@ -62,11 +62,42 @@ def _utf16(text):
     return len(text.encode("utf-16-le"))//2
 
 
-def document(spec):
-    """Create a title, subtitle, native heading hierarchy and styled paragraphs."""
-    if not isinstance(spec, dict) or set(spec)-{"title","subtitle","sections","template_id"}:
+def section_table(section):
+    """Native rectangular table or editable linear process diagram."""
+    if "table" in section and "diagram" in section:
+        raise ValueError("Choose a table or diagram per section")
+    if "diagram" in section:
+        steps=section["diagram"]
+        if not isinstance(steps,list) or not 2<=len(steps)<=4:
+            raise ValueError("Diagram requires two to four steps")
+        row=[]
+        for step in steps:
+            if row:row.append("→")
+            row.append(_text(step,120))
+        rows=[row]
+    elif "table" in section:
+        rows=section["table"]
+        if not isinstance(rows,list) or not 2<=len(rows)<=20:
+            raise ValueError("Invalid native table rows")
+    else:return None
+    if not isinstance(rows[0],list) or not 1<=len(rows[0])<=8:
+        raise ValueError("Invalid native table columns")
+    if any(not isinstance(row,list) or len(row)!=len(rows[0]) for row in rows):
+        raise ValueError("Native table must be rectangular")
+    for row in rows:
+        for value in row:
+            if not isinstance(value,str) or len(value)>400 or any(ord(ch)<32 for ch in value):
+                raise ValueError("Native table cells must be single-line text")
+    return rows
+
+
+def document(spec, *, phased=False):
+    """Compile native document text; tables require ordered provider phases."""
+
+    if not isinstance(spec, dict) or set(spec)-{"title","subtitle","sections","template_id","page_layout"}:
         raise ValueError("Invalid document authoring specification")
     rows = [("TITLE", _text(spec.get("title"), 180))]
+    list_groups, page_breaks, table_rows = [], set(), []
     if "\n" in rows[0][1]:raise ValueError("Title must occupy one paragraph")
     if spec.get("subtitle"):
         subtitle=_text(spec["subtitle"],250)
@@ -76,28 +107,70 @@ def document(spec):
     if not isinstance(sections,list) or not 1 <= len(sections) <= 40:
         raise ValueError("Invalid document sections")
     for section in sections:
-        if not isinstance(section,dict) or set(section)-{"heading","paragraphs","level"}:
+        if not isinstance(section,dict) or set(section)-{"heading","paragraphs","level","list_items","list_style","page_break_before","table","diagram"}:
             raise ValueError("Invalid document section")
         level=section.get("level",1)
         if type(level) is not int or level not in (1,2,3):
             raise ValueError("Invalid heading level")
         heading=_text(section.get("heading"),180)
         if "\n" in heading:raise ValueError("Heading must occupy one paragraph")
+        if type(section.get("page_break_before",False)) is not bool:
+            raise ValueError("Invalid page break setting")
+        if section.get("page_break_before"):
+            page_breaks.add(len(rows))
         rows.append(("HEADING_"+str(level),heading))
-        paragraphs=section.get("paragraphs")
-        if not isinstance(paragraphs,list) or not 1 <= len(paragraphs) <= 30:
+        paragraphs=section.get("paragraphs",[])
+        items=section.get("list_items",[])
+        if not isinstance(paragraphs,list) or len(paragraphs)>30:
             raise ValueError("Invalid document paragraphs")
+        table=section_table(section)
+        if not isinstance(items,list) or len(items)>30 or not (paragraphs or items or table):
+            raise ValueError("Invalid document list or empty section")
         for paragraph in paragraphs:
             rows.append(("NORMAL_TEXT",_text(paragraph,4000)))
+        if "list_style" in section and not items:
+            raise ValueError("List style requires list items")
+        if items:
+            preset={"bullet":"BULLET_DISC_CIRCLE_SQUARE","numbered":"NUMBERED_DECIMAL_ALPHA_ROMAN"}.get(section.get("list_style","bullet")) if isinstance(section.get("list_style","bullet"),str) else None
+            if preset is None:
+                raise ValueError("Invalid list style")
+            start=len(rows)
+            for item in items:
+                item=_text(item,600)
+                # Leading tabs are removed by createParagraphBullets, shifting
+                # indices. Flat lists deliberately forbid tabs and newlines.
+                if "\n" in item or "\t" in item:
+                    raise ValueError("List items must be single flat paragraphs")
+                rows.append(("NORMAL_TEXT",item))
+            list_groups.append((start,len(rows)-1,preset))
+        if table is not None:
+            table_rows.append((len(rows)-1,table))
+    if len(table_rows)>4:raise ValueError("Native table count exceeds bound")
     # Insert individual blocks so a long document can be partitioned safely.
     from .document_templates import profile,rgb
     design=profile("docs",spec.get("template_id"))
     requests, index = [], 1
-    if design:
+    layout=spec.get("page_layout")
+    if layout is not None:
+        if not isinstance(layout,dict) or set(layout)-{"size","orientation","margin_pt"}:
+            raise ValueError("Invalid document page layout")
+        size=layout.get("size","letter")
+        orientation=layout.get("orientation","portrait")
+        margin=layout.get("margin_pt",72*design["margin"] if design else 72)
+        if size not in ("letter","a4") or orientation not in ("portrait","landscape") or type(margin) not in (int,float) or not math.isfinite(margin) or not 36<=margin<=108:
+            raise ValueError("Invalid document page layout")
+        w,h=(612,792) if size=="letter" else (595.28,841.89)
+        if orientation=="landscape":w,h=h,w
+        dim=lambda n:{"magnitude":n,"unit":"PT"}
+        style={k:dim(margin) for k in ("marginTop","marginBottom","marginLeft","marginRight")}
+        style["pageSize"]={"width":dim(w),"height":dim(h)}
+        requests.append({"updateDocumentStyle":{"documentStyle":style,"fields":",".join(style)}})
+    elif design:
         margin={"magnitude":72*design["margin"],"unit":"PT"}
         requests.append({"updateDocumentStyle":{"documentStyle":{"marginTop":margin,"marginBottom":margin,
             "marginLeft":margin,"marginRight":margin},"fields":"marginTop,marginBottom,marginLeft,marginRight"}})
-    for style, text in rows:
+    ranges=[]
+    for row_number,(style,text) in enumerate(rows):
         value=text+"\n"
         end=index+_utf16(value)
         requests.extend([
@@ -115,12 +188,127 @@ def document(spec):
                 requests.append({"updateParagraphStyle":{"range":{"startIndex":index,"endIndex":end},
                     "paragraphStyle":{"lineSpacing":116,"spaceAbove":{"magnitude":0,"unit":"PT"},"spaceBelow":{"magnitude":8,"unit":"PT"}},
                     "fields":"lineSpacing,spaceAbove,spaceBelow"}})
+        ranges.append((index,end))
+        if row_number in page_breaks:
+            requests.append({"updateParagraphStyle":{"range":{"startIndex":index,"endIndex":end},
+                "paragraphStyle":{"pageBreakBefore":True},"fields":"pageBreakBefore"}})
         index=end
-    return {"requests":requests}
+    # Apply lists after writing every paragraph so following text cannot
+    # inherit the previous bullet and all planned UTF-16 ranges stay stable.
+    for start,stop,preset in list_groups:
+        requests.append({"createParagraphBullets":{"range":{"startIndex":ranges[start][0],
+            "endIndex":ranges[stop][1]},"bulletPreset":preset}})
+    if not table_rows:
+        return ([{"requests":requests}],None) if phased else {"requests":requests}
+    if not phased:
+        raise ValueError("Native tables require a phased document plan")
+    # Docs requires a separate batch for insertion and cell content.
+    # Insert tables from highest to lowest index so earlier coordinates do not
+    # move until the entire skeleton is installed. Verify the final provider
+    # cell indexes before the separate population batch.
+    skeleton=[]
+    cells=[]
+    expected=[]
+    shift=0
+    for row_number,table in table_rows:
+        location=ranges[row_number][1]
+        start=location+shift+1
+        cols=len(table[0])
+        indices=[]
+        for ri,row in enumerate(table):
+            offsets=[]
+            for ci,value in enumerate(row):
+                index=start+3+ri*(1+2*cols)+2*ci
+                offsets.append(index)
+                if value:
+                    cells.append((index,value,ri==0))
+            indices.append(offsets)
+        expected.append({"start":start,"indices":indices,"values":table})
+        shift+=3+len(table)*(1+2*cols)
+    for row_number,table in reversed(table_rows):
+        location=ranges[row_number][1]
+        skeleton.append({"insertTable":{"rows":len(table),"columns":len(table[0]),"location":{"index":location}}})
+    fill=[]
+    for table in expected:
+        fill.append({"updateTableCellStyle":{"tableRange":{"tableCellLocation":{"tableStartLocation":{"index":table["start"]},"rowIndex":0,"columnIndex":0},"rowSpan":1,"columnSpan":len(table["values"][0])},
+            "tableCellStyle":{"backgroundColor":{"color":{"rgbColor":rgb(design["paper"]) if design else {"red":.90,"green":.94,"blue":.97}}}},
+            "fields":"backgroundColor"}})
+    for index,value,header in sorted(cells,reverse=True):
+        fill.append({"insertText":{"location":{"index":index},"text":value}})
+        if header:
+            fill.append({"updateTextStyle":{"range":{"startIndex":index,"endIndex":index+_utf16(value)},"textStyle":{"bold":True},"fields":"bold"}})
+    return ([{"requests":requests},{"requests":skeleton},{"requests":fill}],expected)
 
 
 def _rgb(r,g,b):
     return {"red":r,"green":g,"blue":b}
+
+
+def fit_slide_text(text, width, height, requested_size, *, minimum=12):
+    """Conservative preflight estimate; preserve text and readable font floor.
+
+    Not a font renderer. The actual provider/export still needs pixel review.
+    Explicit line breaks are preserved; wrapping is estimated using glyph classes.
+    """
+    import unicodedata
+
+    def glyph_units(ch):
+        if unicodedata.combining(ch):
+            return 0
+        if unicodedata.east_asian_width(ch) in ("W", "F"):
+            return 1.05
+        if ch in "ilI.,:;!| '":
+            return .36
+        if ch in "MW@%":
+            return .92
+        return .65
+
+    def fits(size):
+        available = width-12
+        lines = 0
+        for paragraph in text.split("\n"):
+            lines += 1
+            used = 0
+            for ch in paragraph:
+                advance = glyph_units(ch)*size
+                if advance > available:
+                    return False
+                if used+advance > available:
+                    lines += 1
+                    used = 0
+                used += advance
+        # Allow a line-height reserve and native shape text insets.
+        return lines*size*1.25 <= height-12
+
+    size = requested_size
+    while size >= minimum:
+        if fits(size):
+            return size
+        size -= 1
+    if fits(minimum):
+        return minimum
+    raise ValueError("Slide text exceeds readable layout capacity; split or enlarge the element")
+
+
+def readable_grid(texts,sizes,*,x,y,width,height,gap=12,max_columns=4,minimum=12):
+    """Choose non-overlapping point geometry while preserving text and font floor."""
+    if not texts or len(texts)!=len(sizes):raise ValueError("Invalid slide grid")
+    candidates=[]
+    n=len(texts)
+    for columns in range(1,min(n,max_columns)+1):
+        rows=math.ceil(n/columns)
+        w=(width-gap*(columns-1))/columns
+        h=(height-gap*(rows-1))/rows
+        if w<40 or h<30:continue
+        try:
+            fitted=[fit_slide_text(t,w,h,s,minimum=minimum) for t,s in zip(texts,sizes)]
+        except ValueError:
+            continue
+        boxes=[(x+(i%columns)*(w+gap),y+(i//columns)*(h+gap),w,h,fitted[i]) for i in range(n)]
+        # Prefer readability, then fewer unused cells and balanced geometry.
+        candidates.append(((min(fitted),sum(fitted),-(columns*rows-n),-abs(columns-rows)),boxes))
+    if not candidates:raise ValueError("Slide text exceeds readable layout capacity; split or enlarge the element")
+    return max(candidates,key=lambda item:item[0])[1]
 
 
 def presentation(spec):
@@ -143,6 +331,7 @@ def presentation(spec):
         teal=rgb(design["accent"])
         card_bg=rgb(design["paper"])
     def box(page, obj, text, x,y,w,h, size,color, bold=False, filled=False):
+        size=fit_slide_text(text,w,h,size,minimum=20 if obj.endswith("_title") else 12)
         req.append({"createShape":{"objectId":obj,"shapeType":"RECTANGLE" if filled else "TEXT_BOX",
                     "elementProperties":{"pageObjectId":page,"size":{"width":{"magnitude":w,"unit":"PT"},
                     "height":{"magnitude":h,"unit":"PT"}},"transform":{"scaleX":1,"scaleY":1,
@@ -158,7 +347,7 @@ def presentation(spec):
                      "foregroundColor":{"opaqueColor":{"rgbColor":color}},"bold":bold},
                      "fields":"fontFamily,fontSize,foregroundColor,bold"}}])
     for i,slide in enumerate(slides):
-        if not isinstance(slide,dict) or set(slide)-{"title","subtitle","cards","layout"}:
+        if not isinstance(slide,dict) or set(slide)-{"title","subtitle","cards","layout","elements","auto_reflow"}:
             raise ValueError("Invalid slide")
         page=f"dz_slide_{i:03d}"
         title=_text(slide.get("title"),70)
@@ -172,16 +361,71 @@ def presentation(spec):
         if slide.get("subtitle"):
             box(page,page+"_sub",_text(slide["subtitle"],130),35,108,650,58,16,teal)
         n=len(cards)
-        layout=slide.get("layout","cards")
-        if layout not in ("cards","comparison","stack","title"):
+        elements=slide.get("elements",[])
+        if not isinstance(elements,list) or len(elements)>8 or (n and elements):
+            raise ValueError("Invalid freeform slide elements")
+        layout=slide.get("layout","freeform" if elements else "cards")
+        if layout not in ("cards","comparison","stack","title","freeform","auto","process"):
             raise ValueError("Invalid slide layout")
-        if layout=="title" and n:raise ValueError("Title layout cannot contain cards")
+        if layout=="title" and (n or elements):raise ValueError("Title layout cannot contain body objects")
+        if (layout=="freeform") != bool(elements):raise ValueError("Freeform layout requires elements")
+        reflow=slide.get("auto_reflow",False)
+        if type(reflow) is not bool or (reflow and not elements):raise ValueError("Invalid slide reflow setting")
+        occupied=[]
+        prepared=[]
+        for j,element in enumerate(elements):
+            if not isinstance(element,dict) or set(element)-{"text","x","y","width","height","font_size","bold","kind"}:
+                raise ValueError("Invalid freeform element")
+            x,y,w,h=(element.get(k) for k in ("x","y","width","height"))
+            size=element.get("font_size",18)
+            if any(type(v) not in (int,float) or not math.isfinite(v) for v in (x,y,w,h,size)):
+                raise ValueError("Invalid freeform geometry")
+            top=177 if slide.get("subtitle") else 108
+            if not 12<=size<=36 or (not reflow and (x<20 or y<top or w<40 or h<30 or x+w>700 or y+h>385)):
+                raise ValueError("Freeform element exceeds safe slide area")
+            if not reflow and any(x<ox+ow and ox<x+w and y<oy+oh and oy<y+h for ox,oy,ow,oh in occupied):
+                raise ValueError("Overlapping freeform elements")
+            occupied.append((x,y,w,h))
+            kind=element.get("kind","text")
+            bold=element.get("bold",False)
+            if kind not in ("text","card") or type(bold) is not bool:
+                raise ValueError("Invalid freeform element style")
+            prepared.append((_text(element.get("text"),350),x,y,w,h,size,bold,kind))
+        if reflow:
+            geometry=readable_grid([e[0] for e in prepared],[e[5] for e in prepared],
+                x=35,y=top,width=650,height=377-top)
+        else:
+            geometry=[e[1:6] for e in prepared]
+        for j,(e,g) in enumerate(zip(prepared,geometry)):
+            x,y,w,h,size=g
+            box(page,page+f"_element_{j}",e[0],x,y,w,h,size,ink,e[6],e[7]=="card")
         if layout=="comparison" and n!=2:raise ValueError("Comparison requires two cards")
-        for j,card in enumerate(cards):
+        card_texts=[]
+        for card in cards:
             if not isinstance(card,dict) or set(card)!={"heading","body"}:
                 raise ValueError("Invalid slide card")
-            text=_text(card["heading"],30)+"\n"+_text(card["body"],75)
-            if layout=="stack":
+            card_texts.append(_text(card["heading"],60 if layout=="auto" else 30)+"\n"+_text(card["body"],240 if layout=="auto" else 75))
+        if layout in ("auto","process") and not n:raise ValueError("Layout requires cards")
+        if layout=="auto":
+            top=177 if slide.get("subtitle") else 118
+            auto=readable_grid(card_texts,[20]*n,x=35,y=top,width=650,height=377-top,max_columns=3)
+        if layout=="process" and n<2:raise ValueError("Process layout requires at least two cards")
+        for j,text in enumerate(card_texts):
+            if layout=="auto":
+                x,y,w,h,size=auto[j]
+                box(page,page+f"_card_{j}",text,x,y,w,h,size,ink,filled=True)
+            elif layout=="process":
+                top=177 if slide.get("subtitle") else 118
+                gap=28;w=(650-gap*(n-1))/n;h=377-top
+                x=35+j*(w+gap)
+                box(page,page+f"_card_{j}",text,x,top,w,h,17,ink,filled=True)
+                if j<n-1:
+                    arrow=page+f"_arrow_{j}"
+                    req.extend([{"createShape":{"objectId":arrow,"shapeType":"RIGHT_ARROW","elementProperties":{"pageObjectId":page,
+                        "size":{"width":{"magnitude":20,"unit":"PT"},"height":{"magnitude":18,"unit":"PT"}},
+                        "transform":{"scaleX":1,"scaleY":1,"translateX":x+w+4,"translateY":top+(h-18)/2,"unit":"PT"}}}},
+                        {"updateShapeProperties":{"objectId":arrow,"shapeProperties":{"shapeBackgroundFill":{"solidFill":{"color":{"rgbColor":teal}}},"outline":{"propertyState":"NOT_RENDERED"}},"fields":"shapeBackgroundFill,outline"}}])
+            elif layout=="stack":
                 h=(178-8*(n-1))/n
                 box(page,page+f"_card_{j}",text,35,177+j*(h+8),650,h,15,ink,filled=True)
             else:
@@ -191,7 +435,7 @@ def presentation(spec):
                 w=(650-14*(columns-1))/columns
                 h=(178-10*(lines-1))/lines
                 box(page,page+f"_card_{j}",text,35+(j%columns)*(w+14),177+(j//columns)*(h+10),w,h,15,ink,filled=True)
-        if not n and not slide.get("subtitle"):
+        if not n and not elements and not slide.get("subtitle"):
             raise ValueError("Slide requires supporting content")
     return {"requests":req}
 
@@ -208,7 +452,7 @@ def spreadsheet(spec):
     header_color=rgb(design["ink"]) if design else _rgb(.05,.16,.27)
     setup,req,names=[],[],set()
     for i,sheet in enumerate(sheets):
-        if not isinstance(sheet,dict) or set(sheet)-{"name","rows","formats","charts","inputs","conditional_formats"}:
+        if not isinstance(sheet,dict) or set(sheet)-{"name","rows","formats","charts","inputs","conditional_formats","column_widths","freeze_columns","filter"}:
             raise ValueError("Invalid sheet specification")
         name=_text(sheet.get("name"),80)
         if name.casefold() in names: raise ValueError("Duplicate sheet name")
@@ -222,8 +466,15 @@ def spreadsheet(spec):
         sid=0 if i==0 else 1000+i
         charts=sheet.get("charts",[])
         if not isinstance(charts,list) or len(charts)>4: raise ValueError("Invalid charts")
+        frozen=sheet.get("freeze_columns",0)
+        filtered=sheet.get("filter",False)
+        widths=sheet.get("column_widths",{})
+        if type(frozen) is not int or not 0<=frozen<=cols or type(filtered) is not bool:
+            raise ValueError("Invalid sheet navigation options")
+        if not isinstance(widths,dict) or any(not isinstance(k,str) or not k.isascii() or not k.isdigit() or not 0<=int(k)<cols or type(v) is not int or not 50<=v<=600 for k,v in widths.items()):
+            raise ValueError("Invalid column widths")
         props={"sheetId":sid,"title":name,"gridProperties":{"rowCount":max(len(rows)+5+len(charts)*18,20),
-              "columnCount":max(cols,5),"frozenRowCount":1}}
+              "columnCount":max(cols,5),"frozenRowCount":1,"frozenColumnCount":frozen}}
         if i==0:
             setup.append({"updateSheetProperties":{"properties":props,"fields":"title,gridProperties"}})
         else:
@@ -263,6 +514,13 @@ def spreadsheet(spec):
                         "rows":[{"values":values}],"fields":"userEnteredValue,userEnteredFormat"}})
         req.append({"updateDimensionProperties":{"range":{"sheetId":sid,"dimension":"COLUMNS","startIndex":0,"endIndex":cols},
                     "properties":{"pixelSize":145},"fields":"pixelSize"}})
+        for col,width in sorted(widths.items(),key=lambda pair:int(pair[0])):
+            col=int(col)
+            req.append({"updateDimensionProperties":{"range":{"sheetId":sid,"dimension":"COLUMNS","startIndex":col,"endIndex":col+1},
+                        "properties":{"pixelSize":width},"fields":"pixelSize"}})
+        if filtered:
+            req.append({"setBasicFilter":{"filter":{"range":{"sheetId":sid,"startRowIndex":0,"endRowIndex":len(rows),
+                        "startColumnIndex":0,"endColumnIndex":cols}}}})
         conditional=sheet.get("conditional_formats",[])
         if not isinstance(conditional,list) or len(conditional)>12:raise ValueError("Invalid conditional formats")
         for j,rule in enumerate(conditional):

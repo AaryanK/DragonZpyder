@@ -52,6 +52,7 @@ class ManagedMcpRunCatalog(McpRunCatalog):
             raise ConnectionDenied("Public MCP is restricted to authorized foreground chat")
         self._routine_request = routine_request if not scheduled and authorize is not None else None
         self._origin_request_id = origin_request_id
+        self._recovery_scope=None
         self._workspace_cards=workspace_cards if not scheduled and authorize is not None else None
         self._app_results = app_results if not scheduled and authorize is not None else None
         self._app_policies = app_policies or {}
@@ -238,7 +239,8 @@ class ManagedMcpRunCatalog(McpRunCatalog):
                     automatic_chat=provider_id in self._automatic_accounts,
                     routine_request=self._routine_request,provider_read=True,origin_request_id=self._origin_request_id,
                     **({"workspace_read_context":workspace_read_context} if workspace_read_context is not None else {}),
-                    **({"workspace_preview_run_id":workspace_preview_run_id} if workspace_preview_run_id is not None else {}))
+                    **({"workspace_preview_run_id":workspace_preview_run_id} if workspace_preview_run_id is not None else {}),
+                    **({"recovery_scope":self._recovery_scope} if self._recovery_scope is not None else {}))
                 return await _dispatch_foreground_draft(self,draft,self._routine_request)
         if workspace_preview_run_id is not None:
             raise ConnectionDenied("Trusted Workspace preview path unavailable")
@@ -394,6 +396,10 @@ async def _dispatch_foreground_draft(catalog,draft,routine):
     from uuid import UUID
     aid=UUID(draft["action_id"])
     provider_result={}
+    if draft.get("recovery_requires_review") is True:
+        return {"action_id":str(aid),"state":"pending_user_approval","status":"approval_required",
+                "tool_name":draft["tool_name"],"executed":False,"expires_at":draft["expires_at"],
+                "review_location":"Connected Apps > Pending actions"}
     if draft["state"]=="pending" and not draft.get("question"):
         draft=await mcp_actions.approve(catalog.manager,owner=catalog.owner,aid=aid,
             approval_digest=draft["approval_digest"],authorize=catalog._authorize,
@@ -534,9 +540,12 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
                     **({"routine_request":routine} if routine else {}),
                     **({"origin_request_id":catalog._origin_request_id} if getattr(catalog,"_origin_request_id",None) else {}),
                     **({"dynamic":True} if dynamic_pair(provider_id,tool_name) else {}),
-                    **({"automatic_chat":True} if provider_id in getattr(catalog,"_automatic_accounts",()) else {}))
+                    **({"automatic_chat":True} if provider_id in getattr(catalog,"_automatic_accounts",()) else {}),
+                    **({"recovery_scope":catalog._recovery_scope} if getattr(catalog,"_recovery_scope",None) is not None else {}))
                 if draft.get("state")=="connection_authorization_required":
                     return draft
+                if draft.get("recovery_reused") is True and draft.get("state")=="completed":
+                    return await _dispatch_foreground_draft(catalog,draft,routine)
                 if routine and draft.get("routine_request_id")==str(routine[0]):
                     action_id=draft["action_id"]
                     dispatch_attempted=True
@@ -565,11 +574,19 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
         Use native heading styles, tables, charts and diagrams when requested; inspect rendered
         output separately and validate financial/business formulas against independent expectations.
         Optional authoring compiles a native structured spec instead of raw updates (pass updates={}):
-        docs {title,subtitle,sections:[{heading,paragraphs,level}]}; slides {slides:[{title,subtitle,cards:[{heading,body}]}]};
-        sheets {sheets:[{name,rows,formats,charts}]} with formula cells {"formula":"=..."},
-        zero-based column formats and chart category/values columns. Optional template_id selects
-        a built-in profile from load_authoring_skill; slides additionally accept layout
-        cards/comparison/stack/title. Structured formulas only admit local approved functions.
+        docs {title,subtitle,page_layout:{size,orientation,margin_pt},sections:[{heading,paragraphs,level,list_items,list_style,page_break_before,table,diagram}]};
+        table is rectangular single-line string cells; diagram is two to four editable linear process steps.
+        Native tables/diagrams require allow_multiple_batches=true and an exact skeleton read before cell writes.
+        list_style is bullet or numbered; lists must contain single-line items.
+        slides {slides:[{title,subtitle,cards:[{heading,body}]}]}; alternatively layout=freeform
+        and elements=[{text,x,y,width,height,font_size,bold,kind}] (coordinates in points on 720×405,
+        kind=text or card; within body safe area). Use cards or elements, not both.
+        sheets {sheets:[{name,rows,formats,charts,filter,freeze_columns,column_widths}]} with
+        formula cells {"formula":"=..."}, zero-based column formats and chart category/values columns.
+        column_widths maps zero-based string column indices to integer pixels from 50–600.
+        Optional template_id selects a built-in profile from load_authoring_skill; slide layouts
+        cards/comparison/stack/title also remain supported. Structured formulas only admit local approved functions.
+        Structured plans that cannot meet requested feature minima or readable slide layouts fail before creation.
         Raw updates remain supported through the existing authorization path.
         For a hypothetical SaaS forecast use authoring={template:"saas_forecast",assumptions:{...}}
         with explicitly provided inputs or clearly labeled defaults. This creates three live scenarios,
@@ -580,8 +597,8 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
         Preserve existing file IDs on partial failure; never replay uncertain writes.
         """
         from .workspace_results import result_object,failure
-        from .workspace_quality import inspect, requirements, read_arguments, authoring_ranges, merge_sheet_readbacks, compare_authoring, field_argument, resource
-        from .workspace_authoring import compile_authoring, partition, plan_digest
+        from .workspace_quality import inspect, requirements, read_arguments, merge_sheet_readbacks, compare_authoring, field_argument, resource, preflight_structured_features, preflight_read_schema, verify_table_skeleton
+        from .workspace_authoring import compile_authoring, partition, plan_digest, document
         from .workspace_cell_checks import validate_checks, compare_checks
         from .google_workspace_mcp import endpoint
         editors={"docs":("update_doc","read_doc","documentId","document"),
@@ -591,6 +608,8 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
             return {"status":"failed","error_code":"workspace_plan_invalid","message":"An authenticated foreground creation plan is required."}
         write,read,id_key,mime=editors[kind]
         expected="application/vnd.google-apps."+mime
+        table_plan=None
+        table_guard_index=None
         try:
             if authoring is not None:
                 if updates:raise ValueError("Choose authoring or raw updates")
@@ -599,7 +618,11 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
                     if expected_cells:raise ValueError("Forecast template has its own independent checks")
                     authoring,expected_cells=build(authoring)
                     allow_multiple_batches=True
-                updates=compile_authoring(kind,authoring)
+                if kind=="docs":
+                    phases,table_plan=document(authoring,phased=True)
+                    updates={"requests":[request for phase in phases for request in phase["requests"]]}
+                else:
+                    updates=compile_authoring(kind,authoring)
             checks=validate_checks(expected_cells)
             if checks and kind!="sheets":raise ValueError("Cell checks require a spreadsheet")
             if (type(creation) is not dict or type(updates) is not dict or id_key in updates
@@ -617,13 +640,27 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
                 minima["slides"]=max(minima.get("slides",0),len(authoring["slides"]))
             if authoring is not None and kind=="docs":
                 minima["headings"]=max(minima.get("headings",0),len(authoring["sections"]))
+                if table_plan:minima["tables"]=max(minima.get("tables",0),len(table_plan))
+            if authoring is not None:
+                missing=preflight_structured_features(kind,authoring,minima)
+                if missing:
+                    return {"status":"failed","stage":"preflight","error_code":"workspace_structured_feature_unavailable",
+                            "missing_features":missing,"message":"The structured plan cannot satisfy requested features; no file was created."}
             if creation.get("contentMimeType")!=expected:
                 raise ValueError("Workspace creation MIME type mismatch")
             # Match the actual action admission bound before creating an empty file.
             if len(mcp_actions.canonical(creation))>16000:
                 return {"status":"failed","stage":"preflight","error_code":"workspace_plan_exceeds_action_bound",
                         "message":"Use a bounded creation plan; no file was created.","do_not_retry":False}
-            batches=partition(updates,id_key,allow_multiple=allow_multiple_batches)
+            if table_plan:
+                if not allow_multiple_batches:raise ValueError("Native tables require explicit ordered batches")
+                # The skeleton and its cell writes must never share a batch.
+                # The fill stays atomic and is bounded to one provider action.
+                batches=partition(phases[0],id_key,allow_multiple=True)+partition(phases[1],id_key)+partition(phases[2],id_key)
+                if len(batches)>16:raise ValueError("Workspace batch count exceeds bound")
+                table_guard_index=len(batches)-1
+            else:
+                batches=partition(updates,id_key,allow_multiple=allow_multiple_batches)
             fingerprint=plan_digest(kind,drive_account,editor_account,creation,batches,minima,checks)
             if not dynamic_pair(drive_account,"create_file") or not dynamic_pair(editor_account,write):
                 return {"status":"failed","error_code":"workspace_catalog_missing","message":"Discover the live Drive and editor actions before creating a file."}
@@ -646,6 +683,7 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
                         validate_arguments(remote,{**batch,id_key:"pending_document_id"})
             # Read capability must also be present before creation.
             read_info=await catalog.describe(editor_account,read)
+            verification_spans=preflight_read_schema(kind,read_info.get("input_schema"),authoring)
         except Exception as exc:
             return {**failure(exc,read=True),"stage":"preflight","retryable":False}
         async def stage(account,name,args,key):
@@ -655,7 +693,8 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
                     capability=name,arguments=args,conversation_id=catalog.conversation_id,
                     routine_request=catalog._routine_request,dynamic=True,
                     automatic_chat=account in catalog._automatic_accounts,
-                    origin_request_id=catalog._origin_request_id,operation_key=key,workspace_plan_digest=fingerprint)
+                    origin_request_id=catalog._origin_request_id,operation_key=key,workspace_plan_digest=fingerprint,
+                    **({"recovery_scope":catalog._recovery_scope} if getattr(catalog,"_recovery_scope",None) is not None else {}))
                 if draft.get("state")=="connection_authorization_required":return draft
                 return await _dispatch_foreground_draft(catalog,draft,catalog._routine_request)
         try:
@@ -675,6 +714,14 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
         for index,batch in enumerate(batches):
             key="workspace-populate" if index==0 else "workspace-populate-"+str(index)
             try:
+                if index==table_guard_index:
+                    guard_args=read_arguments(kind,ident,read_info["input_schema"])
+                    guard=await catalog.invoke(editor_account,read,guard_args,read_info["schema_sha256"],
+                        workspace_read_context=mcp_actions.digest([fingerprint,ident,"table-skeleton",completed_batches]))
+                    if guard.get("status") in ("approval_required","unknown","failed"):
+                        return {**guard,"stage":"table_skeleton_readback","file_id":ident,"view_url":file.get("viewUrl"),"completed_batches":completed_batches,"do_not_retry":True}
+                    if guard.get("result_truncated") or not verify_table_skeleton(ident,resource(kind,guard.get("result")),table_plan):
+                        return {"status":"failed","stage":"table_skeleton_readback","file_id":ident,"view_url":file.get("viewUrl"),"completed_batches":completed_batches,"error_code":"workspace_table_skeleton_unconfirmed","do_not_retry":True}
                 edited=await stage(editor_account,write,{**batch,id_key:ident},key)
             except Exception as exc:
                 return {**failure(exc),"stage":"populate","file_id":ident,"completed_batches":completed_batches,
@@ -708,13 +755,13 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
         if kind=="sheets" and authoring is not None and properties.get("ranges",{}).get("type")=="array" and field_argument(read_info.get("input_schema",{}),"spreadsheetId") is not None and (truncated or data is None or any(not s.get("data") for s in data.get("sheets",[]))):
             try:
                 inventory_args={id_key:ident,"fields":field_argument(read_info["input_schema"],
-                    "spreadsheetId,sheets(properties(sheetId,title),charts(chartId),conditionalFormats)")}
+                    "spreadsheetId,sheets(properties(sheetId,title,gridProperties(frozenColumnCount)),basicFilter(range),charts(chartId),conditionalFormats)")}
                 inventory_result=await catalog.invoke(editor_account,read,inventory_args,read_info["schema_sha256"],
                                                       workspace_read_context=read_context)
                 if inventory_result.get("result_truncated"):raise ValueError("Inventory truncated")
                 inventory=resource(kind,inventory_result.get("result"))
                 parts=[]
-                for span in authoring_ranges(authoring):
+                for span in verification_spans:
                     args={**read_arguments(kind,ident,read_info["input_schema"]),"ranges":[span]}
                     part=await catalog.invoke(editor_account,read,args,read_info["schema_sha256"],
                                               workspace_read_context=read_context)
@@ -984,7 +1031,7 @@ async def managed_catalog_tools(
     selected_account_ids: list[str], scheduled: bool = False,
     objective: str | None = None, authorize=None,durable_grant=None,conversation_id=None,telemetry=None,
     automatic_account_ids=(),routine_request=None,live_actions=None,app_results=None,public_entries=(),
-    action_only_account_ids=(),origin_request_id=None,workspace_cards=None,artifact_context=None,
+    action_only_account_ids=(),origin_request_id=None,workspace_cards=None,artifact_context=None,recovery_scope=None,
 ) -> list:
     started=monotonic()
     outcome="unknown"
@@ -994,7 +1041,7 @@ async def managed_catalog_tools(
             selected_account_ids=selected_account_ids,scheduled=scheduled,objective=objective,
             authorize=authorize,durable_grant=durable_grant,conversation_id=conversation_id,telemetry=telemetry,
             automatic_account_ids=automatic_account_ids,routine_request=routine_request,live_actions=live_actions,app_results=app_results,public_entries=public_entries,
-            action_only_account_ids=action_only_account_ids,origin_request_id=origin_request_id,workspace_cards=workspace_cards,artifact_context=artifact_context)
+            action_only_account_ids=action_only_account_ids,origin_request_id=origin_request_id,workspace_cards=workspace_cards,artifact_context=artifact_context,recovery_scope=recovery_scope)
         count=len(tools)
         outcome="returned"
         return tools
@@ -1017,7 +1064,7 @@ async def _managed_catalog_tools(
     selected_account_ids: list[str], scheduled: bool = False,
     objective: str | None = None, authorize=None,durable_grant=None,conversation_id=None,telemetry=None,
     automatic_account_ids=(),routine_request=None,live_actions=None,app_results=None,public_entries=(),
-    action_only_account_ids=(),origin_request_id=None,workspace_cards=None,artifact_context=None,
+    action_only_account_ids=(),origin_request_id=None,workspace_cards=None,artifact_context=None,recovery_scope=None,
 ) -> list:
     """Only a trusted, authenticated caller may choose account IDs.
 
@@ -1097,6 +1144,7 @@ async def _managed_catalog_tools(
         automatic_account_ids=automatic,routine_request=routine_request,app_results=app_results,app_policies=app_policies,public_entries=public_entries,origin_request_id=origin_request_id,workspace_cards=workspace_cards,
     )
     catalog._artifact_context = artifact_context if not scheduled and authorize is not None and routine_request is not None else None
+    catalog._recovery_scope=recovery_scope
     bound = catalog_tools(catalog)
     # No live action or automatic foreground account receives durable authority.
     if scheduled or (selected_account_ids and not automatic and not public_entries):
@@ -1166,7 +1214,7 @@ async def _discover_metadata_batch(manager,owner,targets,automatic):
     return await asyncio.gather(*(one(pid,alias) for pid,alias in targets[:2]))
 
 
-def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_actions=None,public_entries=()):
+def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_actions=None,public_entries=(),recovery_accounts=None):
     """One bounded metadata retrieval tool, even when no app is connected."""
     from langchain_core.tools import tool, ToolException
     from .tool_relevance import rank_candidates, terms
@@ -1199,6 +1247,7 @@ def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_
             active = [r for r in rows if r["status"] == "active"]
             selected = set(selected_account_ids)
             automatic = set(automatic_chat_accounts(rows, selected, reviewed))
+            if recovery_accounts is not None:automatic.intersection_update(recovery_accounts)
             public = current_public()
             if not query.strip():
                 services=[{"service": pid, "mode":"service_inventory", "access":"available", "authentication":"none", "active_accounts":0, "foreground_write_authorized":False} for pid in sorted(public)]
@@ -1351,6 +1400,7 @@ def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_
             active=[r for r in rows if r["status"]=="active" and r["provider_id"]==pid]
             selected=set(selected_account_ids)
             automatic=set(automatic_chat_accounts(rows,selected,reviewed))
+            if recovery_accounts is not None:automatic.intersection_update(recovery_accounts)
             eligible=[r for r in active if r["connection_id"] in selected|automatic]
             if len(eligible)!=1:
                 return {"service":pid,"status":"choose_account" if len(eligible)>1 or len(active)>1 else
@@ -1409,6 +1459,7 @@ def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_
             active=[r for r in rows if r["status"]=="active" and r["provider_id"]==pid]
             selected=set(selected_account_ids)
             automatic=set(automatic_chat_accounts(rows,selected,reviewed))
+            if recovery_accounts is not None:automatic.intersection_update(recovery_accounts)
             eligible=[r for r in active if r["connection_id"] in selected|automatic]
             if len(eligible)!=1:
                 return {"service":pid,"status":"choose_account" if len(eligible)>1 or len(active)>1 else
@@ -1458,4 +1509,6 @@ def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_
     list_app_tools.handle_tool_error = True
     request_app_connection.handle_tool_error = True
     inspect_app_access.handle_tool_error = True
+    if recovery_accounts is not None:
+        return [search_apps,list_app_tools]
     return [search_apps,list_app_tools,request_app_connection,inspect_app_access] if live_actions is not None else [search_apps]

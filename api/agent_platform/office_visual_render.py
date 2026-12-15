@@ -97,6 +97,7 @@ with tempfile.TemporaryDirectory(prefix="dz-office-") as temporary:
         resource.setrlimit(resource.RLIMIT_FSIZE,(64*1024*1024,64*1024*1024))
         resource.setrlimit(resource.RLIMIT_CORE,(0,0))
     env={"PATH":"/usr/bin:/bin","HOME":str(work),"TMPDIR":str(work),"LANG":"C.UTF-8","SAL_USE_VCLPLUGIN":"svp"}
+    version=subprocess.check_output([binary,"--version"],env=env,cwd=work,timeout=5).decode("utf-8","replace").strip()[:200]
     result=subprocess.run([binary,"-env:UserInstallation="+profile.as_uri(),"--headless","--invisible",
        "--nologo","--nodefault","--norestore","--nofirststartwizard","--convert-to","pdf","--outdir",str(work),str(source)],
        env=env,cwd=work,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
@@ -115,6 +116,18 @@ with tempfile.TemporaryDirectory(prefix="dz-office-") as temporary:
         scale=min(2.5,1800/max(w,h))
         pix=p.get_pixmap(matrix=fitz.Matrix(scale,scale),colorspace=fitz.csRGB,alpha=False)
         if pix.width*pix.height>4_000_000:raise ValueError("Rendered pixel limit")
+        # A uniform raster (including a solid non-white background) is
+        # potential missing content. Quantization suppresses tiny variations;
+        # a sparse but intentional page remains an advisory, never an approval.
+        from collections import Counter
+        samples=pix.samples
+        stride=max(1,(pix.width*pix.height)//50000)
+        colors=Counter((samples[i]>>4,samples[i+1]>>4,samples[i+2]>>4)
+                       for i in range(0,len(samples),3*stride))
+        dominant=max(colors.values())/sum(colors.values())
+        visual_findings=[]
+        if dominant>=.999:
+            visual_findings.append("near_uniform_page")
         image=pix.tobytes("jpeg",jpg_quality=83)
         if not 16<=len(image)<=3*1024*1024:raise ValueError("Rendered image limit")
         output="office-preview-"+digest[:24]+"-"+str(page)+".jpg"
@@ -127,6 +140,8 @@ with tempfile.TemporaryDirectory(prefix="dz-office-") as temporary:
             if os.path.exists(name):os.unlink(name)
         print(json.dumps({"page":page,"total_pages":len(doc),"source_sha256":digest,
             "image_sha256":hashlib.sha256(image).hexdigest(),"path":output,"width":pix.width,"height":pix.height,
-            "renderer":"libreoffice_pdf","text_blocks":len(p.get_text("blocks")),
+            "renderer":"libreoffice_pdf","renderer_profile":hashlib.sha256(("office-page-v2:"+version+":"+fitz.VersionBind).encode()).hexdigest(),"text_blocks":len(p.get_text("blocks")),
+            "raster_diagnostics":{"dominant_color_fraction":round(dominant,6),"findings":visual_findings},
+            "visual_verified":False,
             "limitations":["Office compatibility render, not Google provider pixels.","Pixel inspection and semantic checks are separate."]}))
 '''

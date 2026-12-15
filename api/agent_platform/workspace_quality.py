@@ -15,8 +15,8 @@ LIMITS = {
     "slides": {"slides", "visual_slides", "native_shapes"},
 }
 MASKS = {
-    "docs": "documentId,body(content(paragraph(elements(textRun(content),inlineObjectElement),paragraphStyle(namedStyleType)),table,tableOfContents)),inlineObjects,tabs",
-    "sheets": "spreadsheetId,sheets(properties(sheetId,title),charts(chartId),conditionalFormats,data(startRow,startColumn,rowData(values(userEnteredValue,effectiveValue))))",
+    "docs": "documentId,documentStyle(pageSize,marginTop,marginBottom,marginLeft,marginRight),body(content(startIndex,endIndex,paragraph(elements(textRun(content),inlineObjectElement),paragraphStyle(namedStyleType,pageBreakBefore),bullet),table,tableOfContents)),inlineObjects,tabs",
+    "sheets": "spreadsheetId,sheets(properties(sheetId,title,gridProperties(frozenColumnCount)),basicFilter(range),charts(chartId),conditionalFormats,data(startRow,startColumn,columnMetadata(pixelSize),rowData(values(userEnteredValue,effectiveValue))))",
     "slides": "presentationId,pageSize,slides(objectId,pageElements(objectId,size,transform,shape(shapeType,text(textElements(textRun(content))),shapeProperties),image,table,line,elementGroup,video,sheetsChart))",
 }
 
@@ -57,6 +57,54 @@ def requirements(kind, supplied, updates):
         elif kind == "slides":
             if "createSlide" in request: demand("slides")
     return result
+
+
+def preflight_structured_features(kind, spec, minima):
+    """Reject a structured plan that cannot supply explicitly requested minima.
+
+    This is compiler capability admission, not provider or visual verification.
+    Raw provider updates are not restricted by structured compiler feature limits.
+    """
+    if kind == "docs":
+        planned = {"headings":len(spec["sections"]), "tables":sum("table" in s or "diagram" in s for s in spec["sections"]), "images":0}
+    elif kind == "sheets":
+        sheets=spec["sheets"]
+        planned={"sheets":len(sheets),
+                 "formulas":sum(isinstance(c,dict) for s in sheets for row in s["rows"] for c in row),
+                 "charts":sum(len(s.get("charts",[])) for s in sheets),
+                 "conditional_formats":sum(len(s.get("conditional_formats",[])) for s in sheets)}
+    elif kind == "slides":
+        slides=spec["slides"]
+        planned={"slides":len(slides),
+                 "visual_slides":sum(bool(s.get("cards") or any(e.get("kind")=="card" for e in s.get("elements",[]))) for s in slides),
+                 "native_shapes":sum(1+bool(s.get("subtitle"))+len(s.get("cards",[]))+len(s.get("elements",[]))+(max(0,len(s.get("cards",[]))-1) if s.get("layout")=="process" else 0) for s in slides)}
+    else:
+        raise ValueError("Unknown structured authoring kind")
+    return [{"feature":feature,"expected":minimum,"planned":planned.get(feature,0)}
+            for feature,minimum in minima.items() if planned.get(feature,0)<minimum]
+
+
+def preflight_read_schema(kind, schema, spec=None):
+    """Validate exact read and planned fallback arguments before creating a file."""
+    from jsonschema.validators import validator_for
+    from referencing import Registry
+    if not isinstance(schema,dict):
+        raise ValueError("Workspace read schema unavailable")
+    validator=validator_for(schema)
+    validator.check_schema(schema)
+    check=validator(schema,registry=Registry())
+    ident="pending_document_id"
+    args=read_arguments(kind,ident,schema)
+    check.validate(args)
+    props=schema.get("properties",{})
+    spans=[]
+    if kind=="sheets" and spec is not None and props.get("ranges",{}).get("type")=="array" and field_argument(schema,"spreadsheetId") is not None:
+        spans=authoring_ranges(spec)
+        for span in spans:
+            check.validate({**args,"ranges":[span]})
+        check.validate({IDS[kind]:ident,"fields":field_argument(schema,
+            "spreadsheetId,sheets(properties(sheetId,title,gridProperties(frozenColumnCount)),basicFilter(range),charts(chartId),conditionalFormats)")})
+    return spans
 
 
 def field_argument(schema, mask):
@@ -287,6 +335,47 @@ def off_canvas(item,page):
     return any(a<-2 or b<-2 or a>width+2 or b>height+2 for a,b in corners)
 
 
+def document_tables(data):
+    """Read first-tab native tables, including exact cell paragraph positions."""
+    if not isinstance(data,dict):raise ValueError("Document readback unavailable")
+    body=data.get("body")
+    if not isinstance(body,dict) or not isinstance(body.get("content"),list):
+        raise ValueError("Document body unavailable")
+    result=[]
+    for block in objects(body["content"]):
+        if "table" not in block:continue
+        table=block["table"]
+        rows=table.get("tableRows")
+        if not isinstance(rows,list) or not rows:raise ValueError("Document table rows unavailable")
+        positions=[]; values=[]
+        for row in rows:
+            cells=row.get("tableCells")
+            if not isinstance(cells,list) or not cells:raise ValueError("Document table cells unavailable")
+            offsets=[]; texts=[]
+            for cell in cells:
+                content=cell.get("content")
+                if not isinstance(content,list) or not content or any("paragraph" not in item for item in content):
+                    raise ValueError("Unsupported table cell structure")
+                offsets.append(content[0].get("startIndex"))
+                texts.append("".join(str(e.get("textRun",{}).get("content",""))
+                    for item in content for e in objects(item["paragraph"].get("elements"))).removesuffix("\n"))
+            positions.append(offsets); values.append(texts)
+        result.append({"start":block.get("startIndex"),"indices":positions,"values":values})
+    return result
+
+
+def verify_table_skeleton(ident,data,expected):
+    """Never write cell coordinates inferred from a mismatched provider state."""
+    if not isinstance(data,dict) or data.get("documentId")!=ident:
+        return False
+    try:actual=document_tables(data)
+    except (ValueError,TypeError,KeyError,AttributeError):return False
+    return len(actual)==len(expected) and all(
+        type(a["start"]) is int and a["start"]==e["start"] and a["indices"]==e["indices"]
+        and a["values"]==[["" for _ in row] for row in e["values"]]
+        for a,e in zip(actual,expected))
+
+
 def compare_authoring(kind,data,spec):
     """Compare structured content to the exact plan, independent of receipt state."""
     import math
@@ -295,14 +384,39 @@ def compare_authoring(kind,data,spec):
     def fail(code,**detail):
         if len(issues)<50:issues.append({"code":code,**detail})
     if kind=="sheets":
-        actual={}
+        actual={}; metadata={}; widths={}
         for sheet in objects(data.get("sheets")):
             name=sheet.get("properties",{}).get("title")
+            metadata[name]=sheet
             for grid in objects(sheet.get("data")):
+                for j,col in enumerate(objects(grid.get("columnMetadata"))):
+                    widths[(name,grid.get("startColumn",0)+j)]=col.get("pixelSize")
                 for i,row in enumerate(objects(grid.get("rowData"))):
                     for j,c in enumerate(objects(row.get("values"))):
                         actual[(name,grid.get("startRow",0)+i,grid.get("startColumn",0)+j)]=c.get("userEnteredValue",{})
         for sheet in spec["sheets"]:
+            name=sheet["name"]
+            observed=metadata.get(name,{})
+            props=observed.get("properties",{})
+            if "freeze_columns" in sheet:
+                checked+=1
+                if not isinstance(props.get("gridProperties"),dict) or props["gridProperties"].get("frozenColumnCount",0)!=sheet["freeze_columns"]:
+                    fail("planned_frozen_columns_mismatch",sheet=name)
+            if "filter" in sheet:
+                checked+=1
+                actual_filter=observed.get("basicFilter")
+                if sheet["filter"]:
+                    bounds=actual_filter.get("range",{}) if isinstance(actual_filter,dict) else {}
+                    if (not bounds or bounds.get("sheetId",0)!=props.get("sheetId",0)
+                        or bounds.get("startRowIndex",0)!=0 or bounds.get("startColumnIndex",0)!=0
+                        or bounds.get("endRowIndex")!=len(sheet["rows"])
+                        or bounds.get("endColumnIndex")!=max(map(len,sheet["rows"]))):
+                        fail("planned_filter_mismatch",sheet=name)
+                elif actual_filter:fail("planned_filter_mismatch",sheet=name)
+            for col,width in sheet.get("column_widths",{}).items():
+                checked+=1
+                if widths.get((name,int(col)))!=width:
+                    fail("planned_column_width_mismatch",sheet=name,column=int(col)+1)
             for i,row in enumerate(sheet["rows"]):
                 for j,value in enumerate(row):
                     if value is None:continue
@@ -324,6 +438,12 @@ def compare_authoring(kind,data,spec):
             wanted={page+"_title":slide["title"]}
             if slide.get("subtitle"):wanted[page+"_sub"]=slide["subtitle"]
             for j,c in enumerate(slide.get("cards",[])):wanted[page+f"_card_{j}"]=c["heading"]+"\n"+c["body"]
+            for j,e in enumerate(slide.get("elements",[])):wanted[page+f"_element_{j}"]=e["text"]
+            if slide.get("layout")=="process":
+                for j in range(len(slide.get("cards",[]))-1):
+                    checked+=1
+                    if items.get(page+f"_arrow_{j}",{}).get("shape",{}).get("shapeType")!="RIGHT_ARROW":
+                        fail("planned_slide_connector_missing",slide=i+1,connector=j+1)
             for key,value in wanted.items():
                 checked+=1
                 runs=objects(items.get(key,{}).get("shape",{}).get("text",{}).get("textElements"))
@@ -337,16 +457,44 @@ def compare_authoring(kind,data,spec):
         for block in objects(body["content"]):
             p=block.get("paragraph",{})
             text="".join(str(e.get("textRun",{}).get("content","")) for e in objects(p.get("elements"))).rstrip("\n")
-            if text.strip():actual.append((p.get("paragraphStyle",{}).get("namedStyleType","NORMAL_TEXT"),text))
-        wanted=[("TITLE",spec["title"])]
-        if spec.get("subtitle"):wanted.append(("SUBTITLE",spec["subtitle"]))
+            if text.strip():actual.append((p.get("paragraphStyle",{}).get("namedStyleType","NORMAL_TEXT"),text,bool(p.get("bullet")),bool(p.get("paragraphStyle",{}).get("pageBreakBefore"))))
+        wanted=[("TITLE",spec["title"],False,False)]
+        if spec.get("subtitle"):wanted.append(("SUBTITLE",spec["subtitle"],False,False))
         for section in spec["sections"]:
-            wanted.append(("HEADING_"+str(section.get("level",1)),section["heading"]))
-            for text in section["paragraphs"]:
-                wanted.extend(("NORMAL_TEXT",p) for p in text.split("\n") if p.strip())
-        for i,(style,text) in enumerate(wanted):
+            wanted.append(("HEADING_"+str(section.get("level",1)),section["heading"],False,section.get("page_break_before",False)))
+            for text in section.get("paragraphs",[]):
+                wanted.extend(("NORMAL_TEXT",p,False,False) for p in text.split("\n") if p.strip())
+            wanted.extend(("NORMAL_TEXT",item,True,False) for item in section.get("list_items",[]))
+        for i,(style,text,bullet,page_break) in enumerate(wanted):
             checked+=1
-            if i>=len(actual) or actual[i]!=(style,text):
+            # A default heading style can itself include pageBreakBefore;
+            # only assert the explicit page break when it was requested.
+            if i>=len(actual) or actual[i][:3]!=(style,text,bullet) or (page_break and not actual[i][3]):
                 fail("planned_document_paragraph_mismatch",paragraph=i+1)
         if len(actual)!=len(wanted):fail("planned_document_paragraph_count_mismatch")
+        if spec.get("page_layout") is not None:
+            from .workspace_authoring import document
+            phases,_=document(spec,phased=True)
+            style=next(r["updateDocumentStyle"]["documentStyle"] for r in phases[0]["requests"] if "updateDocumentStyle" in r)
+            observed=data.get("documentStyle",{})
+            def compare_dimension(a,b):
+                return isinstance(a,dict) and a.get("unit")==b["unit"] and type(a.get("magnitude")) in (int,float) and math.isclose(a["magnitude"],b["magnitude"],abs_tol=.1)
+            for key,dim in style.items():
+                if key=="pageSize":
+                    checked+=2
+                    size=observed.get(key,{})
+                    if not isinstance(size,dict) or not all(compare_dimension(size.get(axis),dim[axis]) for axis in ("width","height")):fail("planned_document_page_size_mismatch")
+                else:
+                    checked+=1
+                    if not compare_dimension(observed.get(key),dim):fail("planned_document_margin_mismatch",margin=key)
+        from .workspace_authoring import section_table
+        expected_tables=[table for s in spec["sections"] if (table:=section_table(s)) is not None]
+        try:actual_tables=document_tables(data)
+        except (ValueError,TypeError,KeyError,AttributeError):
+            return {"status":"incomplete","checked":checked,"issues":[{"code":"document_table_readback_unavailable"}]}
+        if len(actual_tables)!=len(expected_tables):fail("planned_document_table_count_mismatch")
+        for index,(actual_table,wanted_table) in enumerate(zip(actual_tables,expected_tables)):
+            checked+=sum(len(row) for row in wanted_table)
+            if actual_table["values"]!=wanted_table:
+                fail("planned_document_table_content_mismatch",table=index+1)
     return {"status":"needs_repair" if issues else "pass","checked":checked,"issues":issues}

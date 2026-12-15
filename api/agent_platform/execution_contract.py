@@ -208,8 +208,19 @@ def artifact_matches(requirement: dict[str, str], file: dict) -> bool:
 def artifact_delivery_evidence(requirements: list[dict], verified_files: list[dict]) -> dict:
     """Compare explicit obligations with independently verified current-run files."""
     verified = [req for req in requirements if any(artifact_matches(req, file) for file in verified_files)]
+    bindings=[]
+    for req in verified:
+        candidates=[]
+        for file in verified_files:
+            if (artifact_matches(req,file) and isinstance(file.get("id"),str)
+                    and isinstance(file.get("sha256"),str) and re.fullmatch(r"[0-9a-f]{64}",file["sha256"])):
+                candidate={"id":file["id"],"sha256":file["sha256"]}
+                if candidate not in candidates:
+                    candidates.append(candidate)
+        if candidates:
+            bindings.append({"requirement":req,"artifacts":candidates})
     return {"expected": requirements, "verified": verified,
-            "missing": [req for req in requirements if req not in verified]}
+            "missing": [req for req in requirements if req not in verified],"bindings":bindings}
 
 
 def explicit_native_structure(prompt: str, requirements: list[dict]) -> dict:
@@ -498,17 +509,20 @@ def execution_receipt_report(report: dict) -> dict:
 
 
 def inference_failure_code(error: Exception) -> str | None:
-    """Classify only known OpenAI-compatible SDK failures; never expose text.
+    """Classify typed local preflight and known SDK failures; never expose text.
 
     Do not classify MCP/tool errors as inference failures based on their HTTP
     status alone. A nested provider APIStatusError may be wrapped by LangGraph.
     """
+    from .gateway_context import LocalAgentRequestRejected
     seen: set[int] = set()
     current: BaseException | None = error
     for _ in range(5):
         if current is None or id(current) in seen:
             break
         seen.add(id(current))
+        if isinstance(current, LocalAgentRequestRejected):
+            return "INFERENCE_REQUEST_REJECTED"
         error_type = type(current)
         # Recognize SDK wrappers without classifying tool errors by prose.
         if error_type.__module__.startswith(("openai", "langchain_openai")):
