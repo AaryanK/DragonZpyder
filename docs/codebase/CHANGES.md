@@ -1,5 +1,16 @@
 # Codebase change records
 
+## 2026-12-14 — Reconcile independent admin diagnostics with runtime producers
+
+- `api/admin_evidence.py`: Read the exact reviewed callback `error_code` enum emitted by #404, across chat/uncertain chat/workflow/terminal workflow receipts. Add request-scoped unresolved and failed callback observations and bounded cross-request failure groups. The grouped callbacks are not unique incidents, and unknown codes are not exposed.
+- `api/usage_ledger.py`: Extend the existing metered gateway usage ledger with nullable numeric normalized-JSON envelope bytes by message role, tool-definition array, remainder, configured output reservation, and observing API revision. Exact compact-JSON byte partition, not network wire size or per-source token attribution; provider token totals remain separate. No payload escrow decryption or changes to inference, context, retry decisions or authorization.
+- `api/admin_evidence.py`, `api/agent_platform/surfaces/admin.py`, `web/frontend/src/admin.jsx`: Owner-derived request/gateway-call correlation, focused failure and context reads, recorded scope lifecycle, gateway invocation revisions, bounded cross-source failure search and pauseable error refresh.
+- `api/admin_metrics.py`: Match existing full pseudonymous MCP operation keys to sampled current reviewed provider connections internally; return only provider aggregates and unmatched/truncated coverage. Describe observations can be cached; this is not remote live tool enumeration. The public per-connection history retains shortened references.
+- `api/tests/test_admin_evidence.py`, `api/tests/test_usage_audit.py`, `web/frontend/tests/admin-usability.spec.js`, `.github/workflows/dragonzpyder-api.yml`: Add producer-shape, owner isolation, Unicode/context byte conservation, database readback, provider-key privacy, filter and display regressions; register usage tests in disposable PostgreSQL CI.
+
+Qualification: the extracted committed numeric context helper and its unit test body were reproduced with matching fingerprints and passed locally (1 test). Full repository checkout, database/browser tests, and latest-head CI remain unverified. #409 currently logs structural context counts and retry boundary events, but local preflight-only rejections, semantic context source/token attribution, compaction IDs, and exact retry lineage must be emitted by the core owner. No inference/compaction/retry middleware edit, merge or deployment in this pass.
+
+
 ## 2026-12-14 — Harden diagnostic evidence and qualify execution revision persistence
 
 - `api/agent_platform/execution_journal.py`: Add backward-compatible nullable deployment SHA and UUID fields to the existing append-only journal; freeze process identity at scope admission, preserve it across lost acknowledgments, and migrate existing schema with bounded lock timeout.
