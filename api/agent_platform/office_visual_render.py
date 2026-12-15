@@ -97,6 +97,7 @@ with tempfile.TemporaryDirectory(prefix="dz-office-") as temporary:
         resource.setrlimit(resource.RLIMIT_FSIZE,(64*1024*1024,64*1024*1024))
         resource.setrlimit(resource.RLIMIT_CORE,(0,0))
     env={"PATH":"/usr/bin:/bin","HOME":str(work),"TMPDIR":str(work),"LANG":"C.UTF-8","SAL_USE_VCLPLUGIN":"svp"}
+    version=subprocess.check_output([binary,"--version"],env=env,cwd=work,timeout=5).decode("utf-8","replace").strip()[:200]
     result=subprocess.run([binary,"-env:UserInstallation="+profile.as_uri(),"--headless","--invisible",
        "--nologo","--nodefault","--norestore","--nofirststartwizard","--convert-to","pdf","--outdir",str(work),str(source)],
        env=env,cwd=work,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
@@ -139,7 +140,7 @@ with tempfile.TemporaryDirectory(prefix="dz-office-") as temporary:
             if os.path.exists(name):os.unlink(name)
         print(json.dumps({"page":page,"total_pages":len(doc),"source_sha256":digest,
             "image_sha256":hashlib.sha256(image).hexdigest(),"path":output,"width":pix.width,"height":pix.height,
-            "renderer":"libreoffice_pdf","text_blocks":len(p.get_text("blocks")),
+            "renderer":"libreoffice_pdf","renderer_profile":hashlib.sha256(("office-page-v2:"+version+":"+fitz.VersionBind).encode()).hexdigest(),"text_blocks":len(p.get_text("blocks")),
             "raster_diagnostics":{"dominant_color_fraction":round(dominant,6),"findings":visual_findings},
             "visual_verified":False,
             "limitations":["Office compatibility render, not Google provider pixels.","Pixel inspection and semantic checks are separate."]}))
