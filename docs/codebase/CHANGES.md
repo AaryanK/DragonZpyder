@@ -1,5 +1,12 @@
 # Codebase change records
 
+## 2026-12-14 — Shared application views and adaptive shell localization
+
+- `web/frontend/src/shared-table-views.js`, `web/frontend/src/WorkspaceDesk.jsx`: Record editor and bounded numeric analysis with chart paging read and edit the same role-authorized table draft; no duplicated data store or provider request. Require exact successor write receipts and explicit readback after an unconfirmed write; never replay automatically.
+- `web/frontend/src/LuminousShell.jsx`, `web/frontend/src/PersonalTemplate.jsx`: Extend the existing account locale to welcome actions, staged prompt language and contextual navigation in all five supported languages; Arabic RTL with user content direction preserved. Not full product localization.
+- `web/frontend/scripts/test-workspace-runtime.mjs`, `web/frontend/tests/native-routing.spec.js`: Test numeric validation, paging, exact receipt, synchronization, ambiguous commit readback and Arabic localization. Twenty isolated assertions passed against the exact shared table projection module; integrated CI not yet qualified.
+- No changes to core inference, context management, retry middleware, backend authorization or deployment. Full shared-document collaboration, exact CAD authoring, physical devices, third-party extension/provider and authenticated staging qualification remain open.
+
 ## 2026-12-13 — Reviewed executable extension SDK v1 lifecycle
 
 - `api/agent_platform/first_party_chat.py`: Owner-scoped manifest registry with strict versions, reviewed SHA-256, revision checks, enable/disable, update, uninstall and per-operation declared capability enforcement. Version changes disable execution until explicitly enabled. Shared application data remains separately role-authorized.
