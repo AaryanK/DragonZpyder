@@ -100,6 +100,23 @@ function detach(node,id){
  const children=node.children.map(c=>detach(c,id)).filter(Boolean);
  return children.length===0?null:children.length===1?children[0]:{...node,children};
 }
+// Explicit native panel composition uses the same layout and lock contracts.
+// No source, identity or provider capability can be created by this operation.
+export function changeNativeDeskPanel(layout,id,operation){
+ if(!validDeskLayout(layout)||!DESK_IDS.includes(id)||id==="chat"||!["add","remove"].includes(operation))return null;
+ const existing=layout.panels.find(p=>p.id===id);
+ if(operation==="add"&&(existing||layout.panels.length>=10)||operation==="remove"&&(!existing||existing.locked||layout.panels.length<=2))return null;
+ const panels=operation==="add"?[...layout.panels,{id,size:2}]:layout.panels.filter(p=>p.id!==id);
+ let next={panels};
+ if(layout.columns)next.columns=operation==="add"?[...layout.columns,[id]]:layout.columns.map(c=>c.filter(v=>v!==id)).filter(c=>c.length);
+ if(layout.tree){
+  const root=layout.tree;
+  next.tree=operation==="remove"?detach(root,id):root.type==="split"&&root.axis==="horizontal"?{...root,children:[...root.children,panel(id)]}:split("horizontal",[root,panel(id)]);
+ }
+ next=keepApplication(next,layout);
+ return validDeskLayout(next)&&layoutRespectsLocks(layout,next)?next:null;
+}
+
 export function dockDesk(layout,from,to,position){
  if(!validDeskLayout(layout)||from===to||!layout.panels.some(p=>p.id===from)||!layout.panels.some(p=>p.id===to)||!["left","right","above","below","tab"].includes(position))return layout;
  const root=detach(deskTree(layout),from);
