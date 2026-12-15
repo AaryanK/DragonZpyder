@@ -78,3 +78,5 @@ ALTER TABLE dz_first_party_chat_requests ADD COLUMN IF NOT EXISTS objective_admi
 ALTER TABLE dz_first_party_chat_requests ADD COLUMN IF NOT EXISTS recovery_child_id uuid;
 ALTER TABLE dz_first_party_chat_requests ADD COLUMN IF NOT EXISTS recovery_claimed_at timestamptz;
 ALTER TABLE dz_first_party_chat_requests ADD COLUMN IF NOT EXISTS recovery_operations jsonb;
+
+ALTER TABLE dz_first_party_chat_requests ADD COLUMN IF NOT EXISTS recovery_attempts integer NOT NULL DEFAULT 0;

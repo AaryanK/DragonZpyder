@@ -133,6 +133,44 @@ def exact_operations(messages):
     return [(cid,name,args,receipts.get(cid)) for cid,(name,args) in calls.items()]
 
 
+async def exact_external_action(manager,*,owner,parent,cid,args,receipt):
+    """Reconcile only exact origin-bound, integrity-checked approval rows."""
+    if manager is None:
+        return None
+    from .mcp_actions import _bound_receipt,digest as action_digest
+    if receipt and receipt.get("action_id"):
+        return await _bound_receipt(manager,owner=owner,conversation_id=cid,
+            aid=receipt["action_id"],expected_origin_request_id=parent)
+    if not all(key in args for key in ("provider_id","tool_name","arguments")):
+        return None
+    async with manager.pool.acquire() as db:
+        rows=await db.fetch("""SELECT * FROM dz_mcp_action_approvals WHERE owner_id=$1
+            AND created_at>=now()-interval '7 days' ORDER BY created_at DESC LIMIT 512""",owner)
+    if len(rows)>=512:
+        return None
+    matches=[]
+    for row in rows:
+        prior=manager.cipher.open(owner,"action:"+str(row["id"]),row["encrypted_payload"])
+        if action_digest(prior)!=row["approval_digest"]:
+            return None
+        if (prior.get("origin_request_id")!=str(parent) or prior.get("conversation_id")!=str(cid)
+                or prior.get("connection_id")!=args["provider_id"]
+                or prior.get("policy",{}).get("tool")!=args["tool_name"]
+                or prior.get("arguments")!=args["arguments"]):
+            continue
+        files=prior.get("artifact_binding",{}).get("files",[])
+        if args.get("artifact_ids"):
+            if [p.get("id") for p in files]!=args["artifact_ids"]:continue
+        elif args.get("artifact_bindings"):
+            if [{"file_id":p.get("id"),"path":p.get("path"),"encoding":p.get("encoding")} for p in files]!=args["artifact_bindings"]:continue
+        elif files:
+            continue
+        matches.append(row["id"])
+    if len(matches)!=1:
+        return None
+    return await _bound_receipt(manager,owner=owner,conversation_id=cid,aid=matches[0],expected_origin_request_id=parent)
+
+
 async def reconcile_operations(db,*,owner,parent,root,cid,current,authorize,manager=None,scope=None):
     """Persist only proof identities/status; no raw arguments or provider data."""
     from . import artifacts
@@ -197,15 +235,18 @@ async def reconcile_operations(db,*,owner,parent,root,cid,current,authorize,mana
             # as authority to repeat or change an action. Provider return is
             # not effect verification. Unknown/new remote mutations are blocked.
             value=decoded(getattr(receipt,"content",None)) if receipt is not None else None
-            if manager is not None and value and value.get("action_id"):
+            if manager is not None and (name in ("prepare_mcp_action","invoke_tool") or (value and value.get("action_id"))):
                 try:
-                    from .mcp_actions import _bound_receipt
-                    observed=await _bound_receipt(manager,owner=owner,conversation_id=cid,
-                        aid=value["action_id"],expected_origin_request_id=parent)
-                    item["provider_state"]=observed["state"]
-                    item["disposition"]="external_returned" if observed["state"]=="completed" else "external_blocked"
-                    if observed["state"] in ("pending","executing"):
-                        waiting=True
+                    observed=await exact_external_action(manager,owner=owner,parent=parent,cid=cid,args=args,receipt=value)
+                    if observed:
+                        item["provider_state"]=observed["state"]
+                        item["action_id"]=observed.get("action_id")
+                        item["disposition"]="external_returned" if observed["state"]=="completed" else "external_blocked"
+                        if observed["state"] in ("pending","executing"):
+                            waiting=True
+                        if receipt is None and observed["state"]=="completed":
+                            pending.append({"call_id":call_id,"name":name,"status":"success",
+                                "content":{**observed,"effect_verified":False}})
                 except Exception:
                     pass
         if item["disposition"] not in ("returned","safe_local_or_read_retry","verified_applied","external_returned"):
@@ -233,14 +274,129 @@ async def resume_one(request, *, db_factory=None):
         # Only interrupted requests, not arbitrary failure/approval responses.
         # A settled blocked proof is never retried by this unattended path.
         row=await db.fetchrow("""SELECT r.owner_id,r.request_id,r.conversation_id,r.objective_admission
-            ,r.response->>'termination_reason' AS termination_reason,
+            ,r.response AS response,r.response->>'termination_reason' AS termination_reason,
             r.response->>'recovery_blocked' AS recovery_blocked
             FROM dz_first_party_chat_requests r
             WHERE r.status='completed' AND NOT r.cancel_requested
             AND r.response->>'status'='incomplete'
             AND r.response->>'termination_reason' IN ('interrupted_execution_recovered','execution_deadline',
                 'external_outcome_unconfirmed','external_approval_required','external_connection_required')
-            AND r.objective_admission->>'recovery_session_hash' ~ '^[0-9a-f]{64}$'
+            AND r.objective_admission->>'recovery_session_hash' ~ '^[0-9a-f]{64}
+            AND (r.recovery_operations IS NULL OR r.recovery_operations->>'state' IN ('safe','waiting'))
+            AND (r.recovery_claimed_at IS NULL OR r.recovery_claimed_at<now()-interval '15 minutes')
+            AND NOT EXISTS(SELECT 1 FROM dz_first_party_chat_requests newer
+                WHERE newer.owner_id=r.owner_id AND newer.conversation_id=r.conversation_id
+                AND (newer.created_at,newer.request_id)>(r.created_at,r.request_id))
+            ORDER BY r.updated_at LIMIT 1""")
+        if row is None:
+            return {"state":"idle"}
+        owner,parent,cid=row["owner_id"],row["request_id"],row["conversation_id"]
+        admission=decoded(row["objective_admission"])
+        fields=chat.admission_recovery_fields(admission,parent)
+        if not fields:
+            return {"state":"blocked"}
+        original=fields["incomplete_resume"]
+        root=UUID(original["root_request_id"]); successor=child_id(parent)
+        try:
+            origins=await lineage(db,owner,cid,parent,root)
+            scope=frozen_scope(admission,root,origins)
+        except ValueError:
+            await db.execute("""UPDATE dz_first_party_chat_requests SET recovery_operations=$3::jsonb
+                WHERE owner_id=$1 AND request_id=$2""",owner,parent,json.dumps({"state":"blocked","reason":"lineage_or_scope_invalid"}))
+            return {"state":"blocked"}
+        session=admission["recovery_session_hash"]
+        lock="dragonzpyder-first-party:"+owner+":"+str(cid)
+        if not await db.fetchval("SELECT pg_try_advisory_lock(hashtextextended($1,0))",lock):
+            return {"state":"busy"}
+        try:
+            async def verify():
+                if not enabled():
+                    raise PermissionError("Foreground recovery disabled")
+                await verify_authority(owner,session)
+            try:
+                await verify()
+            except PermissionError:
+                await db.execute("""UPDATE dz_first_party_chat_requests SET recovery_operations=$3::jsonb
+                    WHERE owner_id=$1 AND request_id=$2""",owner,parent,json.dumps({"state":"blocked","reason":"authority_revoked"}))
+                return {"state":"blocked"}
+            saved=await asyncio.wait_for(runtime._checkpointer.aget_tuple({"configurable":{
+                "thread_id":personal_thread(owner,str(cid))}}),timeout=5)
+            current=chat.recoverable_checkpoint_turn(saved.checkpoint.get("channel_values"),parent) if saved is not None else None
+            if current is None or chat.checkpoint_recovery_objective(current,parent)!=fields:
+                proof={"state":"blocked","reason":"checkpoint_mismatch","operations":[]}
+            else:
+                proof=await reconcile_operations(db,owner=owner,parent=parent,root=root,cid=cid,current=current,
+                    authorize=verify,manager=getattr(request.app.state,"mcp_connections",None),scope=scope)
+            response=decoded(row["response"]) or {}
+            control=response.get("mcp_approval_request")
+            exact_approval=bool(isinstance(control,dict) and any(item.get("action_id")==control.get("action_id")
+                and item.get("disposition")=="external_returned" for item in proof.get("operations",[])))
+            scope["control_reconciled"]=exact_approval and row["termination_reason"]=="external_approval_required"
+            if (row["termination_reason"] not in ("interrupted_execution_recovered","execution_deadline") or row["recovery_blocked"]=="true") and not scope["control_reconciled"]:
+                proof={**proof,"state":"waiting" if proof["state"]=="waiting" else "blocked","reason":"original_control_unsettled"}
+            if scope["computer"] and not scope["computer_isolated"]:
+                if any(item["tool"] in COMPUTER_LOCAL for item in proof.get("operations",[])):
+                    proof={**proof,"state":"blocked","reason":"persistent_computer_effect_unconfirmed"}
+            from langchain_core.messages import ToolMessage
+            scope["pending_messages"]=[ToolMessage(content=json.dumps(p["content"]),name=p["name"],
+                tool_call_id=p["call_id"],status=p["status"]) for p in proof.pop("pending",[])]
+            # Exact durable root/child reservation, with a lease for crashes
+            # BEFORE child admission. Once admitted the child is never replayed.
+            async with db.transaction():
+                latest=await db.fetchval("""SELECT EXISTS(SELECT 1 FROM dz_first_party_chat_requests p
+                    WHERE p.owner_id=$1 AND p.request_id=$2 AND p.conversation_id=$3 AND NOT p.cancel_requested
+                    AND p.status='completed' AND NOT EXISTS(SELECT 1 FROM dz_first_party_chat_requests n
+                        WHERE n.owner_id=p.owner_id AND n.conversation_id=p.conversation_id
+                        AND (n.created_at,n.request_id)>(p.created_at,p.request_id)))""",owner,parent,cid)
+                if not latest:
+                    return {"state":"superseded"}
+                await db.execute("""UPDATE dz_first_party_chat_requests SET recovery_operations=$3::jsonb,
+                    recovery_claimed_at=now() WHERE owner_id=$1 AND request_id=$2""",owner,parent,json.dumps(proof))
+                if proof["state"]!="safe":
+                    return {"state":proof["state"]}
+                claimed=await db.fetchval("""UPDATE dz_first_party_chat_requests
+                    SET recovery_child_id=$4,recovery_attempts=CASE WHEN recovery_child_id=$4 THEN recovery_attempts ELSE recovery_attempts+1 END
+                    WHERE owner_id=$1 AND request_id=$2 AND conversation_id=$3
+                    AND created_at>=now()-interval '7 days' AND NOT cancel_requested
+                    AND (recovery_child_id=$4 OR (recovery_attempts<3 AND (recovery_child_id IS NULL OR recovery_child_id=$5)))
+                    AND NOT EXISTS(SELECT 1 FROM dz_first_party_chat_requests c
+                        WHERE c.owner_id=$1 AND c.request_id=$4)
+                    RETURNING request_id""",owner,root,cid,successor,parent)
+                if claimed!=root:
+                    await db.execute("""UPDATE dz_first_party_chat_requests SET recovery_operations=$3::jsonb
+                        WHERE owner_id=$1 AND request_id=$2""",owner,parent,json.dumps({**proof,"state":"already_claimed"}))
+                    return {"state":"already_claimed"}
+        finally:
+            await db.execute("SELECT pg_advisory_unlock(hashtextextended($1,0))",lock)
+    async def authorize():
+        if not enabled():
+            raise PermissionError("Foreground recovery disabled")
+        await verify_authority(owner,session)
+        async with db_factory() as db:
+            allowed=await db.fetchval("""SELECT EXISTS(SELECT 1 FROM dz_first_party_chat_requests p
+                JOIN dz_first_party_chat_requests r ON r.owner_id=p.owner_id AND r.conversation_id=p.conversation_id
+                WHERE p.owner_id=$1 AND p.request_id=$2 AND p.conversation_id=$3 AND r.request_id=$4
+                AND r.recovery_child_id=$5 AND NOT p.cancel_requested AND NOT r.cancel_requested
+                AND NOT EXISTS(SELECT 1 FROM dz_first_party_chat_requests n
+                    WHERE n.owner_id=p.owner_id AND n.conversation_id=p.conversation_id AND n.request_id<>$5
+                    AND (n.created_at,n.request_id)>(p.created_at,p.request_id)))""",owner,parent,cid,root,successor)
+            if allowed is not True:
+                raise PermissionError("Recovery objective cancelled or superseded")
+    await authorize()
+    # Restore the server-pinned capability ceiling; live checks remain mandatory.
+    original_payload=chat.ChatInput.model_validate(admission["payload"])
+    payload=chat.ChatInput(message=original["message"],conversation_id=cid,request_id=successor,
+        resume_incomplete_request_id=parent,attachment_ids=original_payload.attachment_ids,
+        mcp_connection_ids=scope["selected"],allow_computer=scope["computer"],allow_media=scope["media"])
+    scope["session_hash"]=session
+    token=active_scope.set(scope)
+    try:
+        await chat._chat_owned(payload,request,owner,recovery_authority=authorize)
+    finally:
+        active_scope.reset(token)
+    return {"state":"resumed","request_id":str(successor)}
+
+            AND r.created_at>=now()-interval '7 days'
             AND (r.recovery_operations IS NULL OR r.recovery_operations->>'state' IN ('safe','waiting'))
             AND (r.recovery_claimed_at IS NULL OR r.recovery_claimed_at<now()-interval '15 minutes')
             AND NOT EXISTS(SELECT 1 FROM dz_first_party_chat_requests newer

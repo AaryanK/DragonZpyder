@@ -1,5 +1,20 @@
 # Codebase change records
 
+## 2026-12-14 — Recovery capability reconciliation
+
+- `api/agent_platform/foreground_recovery.py`: Restore a private server-pinned capability ceiling and same-objective lineage; reconcile exact action identities, native output digests and isolated computer cleanup; wait for explicit approval receipts.
+- `api/agent_platform/first_party_chat.py`: Persist actual capability bindings, revalidate live session authority, and bind fresh isolated compute, metered media and scoped MCP to the existing foreground executor.
+- `api/agent_platform/mcp_actions.py`: Reconcile encrypted prior action rows under the existing owner mutation lock; reuse exact completed receipts, block uncertain effects and require exact review for changed subsequent writes.
+- `api/agent_platform/mcp_managed_catalog.py`: Carry recovery scope into existing action and reviewed read paths.
+- `api/agent_platform/media_tools.py`: Enforce ancestry-wide paid media attempt and digest fences, preserving existing quota.
+- `api/agent_platform/migrations/20261125_first_party_request_ledger.sql`: Bound automatic successor attempts per root.
+- `api/tests/test_first_party_request_ledger.py`: Exercise exact action reuse, changed-argument review, capability ceiling and cleanup wait.
+- `api/tests/test_first_party_request_ledger_postgres.py`: Retain original private session lookup through a deterministic successor.
+- `docs/codebase/UNIVERSAL_ARTIFACT_MEDIA_RECOVERY.md`: Document capability-specific recovery limits and qualification.
+
+No new scheduler, model retry middleware, or unattended arbitrary effect authority. Persistent personal filesystem replay and unknown external effects remain fenced.
+
+
 ## 2026-12-14 — Authenticated foreground recovery
 
 - `api/agent_platform/foreground_recovery.py`: Reconcile exact checkpoint operations, recheck original browser-session authority, reserve a deterministic successor in the existing ledger, and dispatch restricted foreground work from the private worker.

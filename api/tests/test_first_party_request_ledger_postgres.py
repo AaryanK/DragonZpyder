@@ -116,7 +116,7 @@ def test_authenticated_recovery_worker_reserves_exactly_one_successor(monkeypatc
             stored=await db.fetchrow("SELECT status,objective_admission FROM dz_first_party_chat_requests WHERE owner_id=$1 AND request_id=$2",owner,child)
             assert stored["status"]=="completed"
             recovered_admission=json.loads(stored["objective_admission"])
-            assert recovered_admission["root_request_id"]==str(root) and "recovery_session_hash" not in recovered_admission
+            assert recovered_admission["root_request_id"]==str(root) and recovered_admission["recovery_session_hash"]=="a"*64
             verify.assert_awaited_with(owner,"a"*64)
         finally:
             await db.execute("DELETE FROM dz_first_party_chat_requests WHERE owner_id=$1",owner)

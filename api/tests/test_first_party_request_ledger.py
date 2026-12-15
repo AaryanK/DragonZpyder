@@ -709,3 +709,43 @@ def test_foreground_recovery_rejects_capability_expansion_before_admission():
     with pytest.raises(HTTPException) as denied:asyncio.run(_chat_owned(payload,object(),"owner",recovery_authority=authorize))
     assert denied.value.status_code==403
     authorize.assert_not_awaited()
+
+
+def test_recovery_mcp_exact_identity_never_reissues_mutation():
+    from agent_platform.foreground_recovery import prior_action_decision
+    payload={"connection_id":"a","policy":{"tool":"send"},"arguments":{"to":"recipient"}}
+    done={"state":"completed"}; uncertain={"state":"executing"}
+    assert prior_action_decision(payload,[(done,payload)])==("reuse",done)
+    assert prior_action_decision(payload,[(uncertain,payload)])[0]=="blocked"
+    different={**payload,"arguments":{"to":"other"}}
+    assert prior_action_decision(different,[(done,payload)])[0]=="review"
+    assert prior_action_decision(different,[(uncertain,payload)])[0]=="blocked"
+    assert prior_action_decision(payload,[])[0]=="new"
+
+
+def test_recovery_capability_scope_uses_server_snapshot_only():
+    from agent_platform.foreground_recovery import frozen_scope
+    root=uuid4()
+    scope=frozen_scope({"payload":{"allow_computer":True,"allow_media":True}},root,[root])
+    assert not scope["computer"] and not scope["media"] and not scope["selected"]
+    scope=frozen_scope({"recovery_scope":{"selected":["a"],"automatic":["a","b"],
+        "public":["p"],"computer":True,"media":True,"computer_isolated":True}},root,[root])
+    assert scope["selected"]==["a"] and scope["automatic"]==["b"]
+    assert scope["computer"] and scope["media"] and scope["computer_isolated"]
+
+
+def test_recovery_waits_for_confirmed_isolated_computer_cleanup():
+    from langchain_core.messages import HumanMessage,AIMessage,ToolMessage
+    from agent_platform.foreground_recovery import reconcile_operations,frozen_scope
+    parent=uuid4(); cid=uuid4()
+    scope=frozen_scope({"recovery_scope":{"computer":True,"computer_isolated":True}},parent,[parent])
+    messages=[HumanMessage(content="work"),AIMessage(content="",tool_calls=[
+        {"name":"computer_shell","args":{"command":"pwd"},"id":"one"}]),
+        ToolMessage(content='{"ok":true}',name="computer_shell",tool_call_id="one",status="success")]
+    db=AsyncMock()
+    async def run(state):
+        db.fetch.return_value=[{"state":state}]
+        return await reconcile_operations(db,owner="owner",parent=parent,root=parent,cid=cid,
+            current={"messages":messages},authorize=AsyncMock(),scope=scope)
+    assert asyncio.run(run("uncertain"))["state"]=="waiting"
+    assert asyncio.run(run("destroyed"))["state"]=="safe"

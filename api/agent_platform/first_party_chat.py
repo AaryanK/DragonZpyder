@@ -1528,7 +1528,7 @@ async def prepare_execution_progress():
         "ALTER TABLE IF EXISTS dz_first_party_chat_requests ADD COLUMN IF NOT EXISTS client_received_at timestamptz, ADD COLUMN IF NOT EXISTS client_delivery_metrics jsonb",
         "ALTER TABLE IF EXISTS dz_first_party_chat_requests ADD COLUMN IF NOT EXISTS recovery_checked_at timestamptz",
         "ALTER TABLE IF EXISTS dz_first_party_chat_requests ADD COLUMN IF NOT EXISTS objective_admission jsonb",
-        "ALTER TABLE IF EXISTS dz_first_party_chat_requests ADD COLUMN IF NOT EXISTS recovery_child_id uuid, ADD COLUMN IF NOT EXISTS recovery_claimed_at timestamptz, ADD COLUMN IF NOT EXISTS recovery_operations jsonb",
+        "ALTER TABLE IF EXISTS dz_first_party_chat_requests ADD COLUMN IF NOT EXISTS recovery_child_id uuid, ADD COLUMN IF NOT EXISTS recovery_claimed_at timestamptz, ADD COLUMN IF NOT EXISTS recovery_operations jsonb, ADD COLUMN IF NOT EXISTS recovery_attempts integer NOT NULL DEFAULT 0",
         "ALTER TABLE IF EXISTS dz_openrouter_voice_speech ADD COLUMN IF NOT EXISTS playback_ended_at timestamptz",
         "ALTER TABLE IF EXISTS dz_native_workflows ADD COLUMN IF NOT EXISTS scheduled_wake_at timestamptz",
         "ALTER TABLE IF EXISTS dz_native_workflows ADD COLUMN IF NOT EXISTS failure_report jsonb",
@@ -2428,6 +2428,11 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
         if admission is not None:
             admission["payload"]=payload.model_dump(mode="json",exclude={"resume_request_id","resume_incomplete_request_id"})
             from .foreground_recovery import enabled as foreground_recovery_enabled
+            if recovery_authority is not None and scope is not None:
+                admission["recovery_session_hash"]=scope["session_hash"]
+                admission["recovery_scope"]={k:scope[k] for k in ("selected","automatic","public","computer","media","computer_isolated")}
+                if scope["computer"]:
+                    admission["recovery_scope"]["computer_isolated"]=True
             if recovery_authority is None and foreground_recovery_enabled():
                 from .native_workflows import session_reference
                 try:
@@ -2929,7 +2934,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         async with _conversation_db() as db:
             selected,context=await _continuation_context(db,owner=user,conversation_id=conversation_id,
                 previous_id=continuation_parent,selected=payload.attachment_ids,
-                authorization_resume=payload.resume_request_id is not None)
+                authorization_resume=payload.resume_request_id is not None or bool(recovery_scope and recovery_scope.get("control_reconciled")))
         payload=payload.model_copy(update={"attachment_ids":selected})
         for item in context.get("recovered_quality",[]):
             quality_receipts[item["id"]]={k:v for k,v in item.items() if k!="id"}
