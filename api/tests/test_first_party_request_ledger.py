@@ -14,12 +14,12 @@ class LedgerDB:
     def __init__(self):
         self.rows = {}
 
-    async def fetchval(self, query, owner, rid, fingerprint, conversation):
+    async def fetchval(self, query, owner, rid, fingerprint, conversation, response=None):
         key = (owner, rid)
         if key in self.rows:
             return None
         self.rows[key] = dict(request_id=rid, fingerprint=fingerprint,
-                              conversation_id=conversation, status="accepted", response=None)
+                              conversation_id=conversation, status="accepted", response=None, objective_admission=response)
         return rid
 
     async def fetchrow(self, query, owner, rid, *scope):
@@ -455,6 +455,7 @@ def test_failed_request_preserves_safe_diagnostics_and_replay_fence(ledger,monke
             await native.chat(payload,object())
         row=ledger.rows["owner-a",rid]
         assert row["status"]=="uncertain" and row["response"] is None
+        assert row["objective_admission"] is not None
         evidence=json.loads(row["failure_evidence"])
         assert evidence["category"]=="timeout" and evidence["stage"]=="execution"
         assert evidence["execution_telemetry"]["tool_started"]==1
@@ -566,3 +567,331 @@ def test_recovery_maintenance_leases_candidates_and_never_dispatches(monkeypatch
     monkeypatch.setattr(chat,"recover_interrupted_request",recover)
     assert asyncio.run(chat.reconcile_interrupted_requests(SimpleNamespace(_checkpointer=object()),db_factory=factory))==1
     assert calls==[("owner",rid)]
+
+
+def test_interrupted_checkpoint_retains_original_objective_without_granting_replay():
+    from langchain_core.messages import HumanMessage, AIMessage, convert_to_messages
+    from agent_platform.first_party_chat import checkpoint_turn_id, checkpoint_recovery_objective, recoverable_checkpoint_turn
+    rid,root,parent=uuid4(),uuid4(),uuid4()
+    snapshot={"root_request_id":str(root),"message":"Create the MP4 and PDF and send them.",
+              "parent_request_id":str(parent)}
+    turn=convert_to_messages([{"role":"user","id":checkpoint_turn_id(rid),
+        "content":"Continue; server-provided context",
+        "response_metadata":{"dz_recovery_objective":snapshot}}])[0]
+    state={"messages":[turn,AIMessage(content="Partial result")]}
+    current=recoverable_checkpoint_turn(state,rid)
+    assert checkpoint_recovery_objective(current,rid)=={
+        "incomplete_resume":{"root_request_id":str(root),"message":snapshot["message"]},
+        "resumed_from_request_id":str(parent)}
+    assert checkpoint_recovery_objective(current,uuid4())=={}
+    assert checkpoint_recovery_objective({"messages":[HumanMessage(content=str(snapshot),
+        id=checkpoint_turn_id(rid))]},rid)=={}
+    for patch in ({"parent_request_id":str(rid)},{"parent_request_id":None},
+                  {"message":""},{"root_request_id":"bad"}):
+        invalid=turn.model_copy(update={"response_metadata":{"dz_recovery_objective":{**snapshot,**patch}}})
+        assert checkpoint_recovery_objective({"messages":[invalid]},rid)=={}
+
+
+def test_interrupted_checkpoint_video_receipt_requires_exact_returned_and_readback_digest():
+    import json
+    from langchain_core.messages import ToolMessage
+    from agent_platform.first_party_chat import checkpoint_video_quality
+    fid=str(uuid4())
+    file={"id":fid,"sha256":"a"*64}
+    receipt={"id":fid,"media_validation":{"sha256":file["sha256"],"structural_readback":True,
+        "decode_checked":True,"duration_ms":195000,"video_frames":2340,
+        "audio_stream":True,"audio_signal":True}}
+    def recovered(value,files=None,name="computer_publish_file",status="success"):
+        turn={"messages":[ToolMessage(content=json.dumps(value),tool_call_id="publish",name=name,status=status)]}
+        return checkpoint_video_quality(turn,[file] if files is None else files)
+    assert recovered(receipt)[0]["duration_ms"]==195000
+    assert recovered(receipt,[])==[]
+    assert recovered(receipt,[{**file,"sha256":"b"*64}])==[]
+    assert recovered(receipt,name="computer_python")==[]
+    assert recovered(receipt,status="error")==[]
+    assert recovered({**receipt,"media_validation":{**receipt["media_validation"],"audio_signal":"true"}})==[]
+
+
+@pytest.mark.parametrize("reason,control",[
+    ("external_approval_required",{"mcp_approval_request":{"action_id":"test"}}),
+    ("external_connection_required",{"mcp_connection_request":{"provider_id":"test"}}),
+])
+def test_ordinary_continuation_cannot_bypass_provider_control(reason,control):
+    from agent_platform.first_party_chat import _continuation_context
+    owner="owner"; cid=uuid4(); parent=uuid4()
+    db=AsyncMock()
+    db.fetchrow.return_value={"status":"completed","cancel_requested":False,
+        "response":{"status":"incomplete","termination_reason":reason,**control}}
+    with pytest.raises(HTTPException) as blocked:
+        asyncio.run(_continuation_context(db,owner=owner,conversation_id=cid,previous_id=parent,selected=[]))
+    assert blocked.value.status_code==409
+    db.fetch.assert_not_awaited()
+
+
+def test_recovered_artifact_quality_survives_delivery_only_continuation():
+    from agent_platform.first_party_chat import reconciled_artifact_quality
+    fid=str(uuid4()); digest="a"*64
+    recovered={"id":fid,"sha256":digest}
+    quality={fid:{"sha256":digest,"decode_checked":True,"video_frames":100}}
+    assert reconciled_artifact_quality([recovered,recovered],quality)==[{"id":fid,**quality[fid]}]
+    assert reconciled_artifact_quality([{**recovered,"sha256":"b"*64}],quality)==[]
+    assert reconciled_artifact_quality([],quality)==[]
+
+
+def test_objective_admission_is_original_and_private():
+    from agent_platform.first_party_chat import admitted_objective, admission_recovery_fields, _ledger_response
+    root,child=uuid4(),uuid4()
+    objective=admitted_objective(root,"Create a report and send it")
+    next_objective=admitted_objective(child,"Continue",parent=root,previous={"objective_admission":objective})
+    assert next_objective=={**objective,"parent_request_id":str(root)}
+    assert admission_recovery_fields(next_objective,child)["incomplete_resume"]=={"root_request_id":str(root),"message":objective["message"]}
+    assert admission_recovery_fields(objective,child)=={}
+    assert admitted_objective(child,"Continue",parent=root,previous={}) is None
+    ledger={"request_id":child,"conversation_id":uuid4(),"status":"completed","response":{"message":"ok","objective_admission":next_objective}}
+    assert _ledger_response(ledger)["response"]=={"message":"ok"}
+
+
+def test_missing_checkpoint_recovery_is_not_permission_to_dispatch():
+    from agent_platform.first_party_chat import _continuation_context
+    db=AsyncMock()
+    db.fetchrow.return_value={"status":"completed","cancel_requested":False,
+        "response":{"status":"incomplete","recovery_blocked":True}}
+    with pytest.raises(HTTPException) as blocked:
+        asyncio.run(_continuation_context(db,owner="owner",conversation_id=uuid4(),previous_id=uuid4(),selected=[]))
+    assert blocked.value.status_code==409
+    db.fetch.assert_not_awaited()
+
+
+def test_artifact_delivery_links_exact_readback_digests():
+    from agent_platform.execution_contract import artifact_delivery_evidence
+    req={"format":"pdf"}
+    file={"id":str(uuid4()),"filename":"report.pdf","sha256":"a"*64}
+    report=artifact_delivery_evidence([req],[file,file,{"id":"bad","filename":"draft.pdf","sha256":"bad"}])
+    assert report["bindings"]==[{"requirement":req,"artifacts":[{"id":file["id"],"sha256":file["sha256"]}]}]
+    assert artifact_delivery_evidence([req],[])["missing"]==[req]
+
+
+def test_foreground_recovery_exact_operations_and_stable_successor():
+    from langchain_core.messages import HumanMessage,AIMessage,ToolMessage
+    from agent_platform.foreground_recovery import exact_operations,child_id
+    parent=uuid4()
+    call={"name":"read_file","args":{"file_path":"/workspace/a"},"id":"call-one"}
+    ai=AIMessage(content="",tool_calls=[call])
+    result=ToolMessage(content="text",name="read_file",tool_call_id="call-one",status="success")
+    assert exact_operations([HumanMessage(content="work"),ai,result])[0][3]==result
+    assert exact_operations([HumanMessage(content="work"),ai])[0][3] is None
+    with pytest.raises(ValueError):exact_operations([HumanMessage(content="work"),ai,result,result])
+    with pytest.raises(ValueError):exact_operations([HumanMessage(content="work"),ai,ToolMessage(content="x",name="other",tool_call_id="call-one")])
+    assert child_id(parent)==child_id(parent) and child_id(parent)!=child_id(uuid4())
+
+
+def test_foreground_recovery_blocks_unknown_and_external_writes(monkeypatch):
+    from langchain_core.messages import HumanMessage,AIMessage,ToolMessage
+    from agent_platform.foreground_recovery import reconcile_operations
+    parent,root,cid=uuid4(),uuid4(),uuid4()
+    db=AsyncMock(); authorize=AsyncMock()
+    async def check(name,receipt=None):
+        messages=[HumanMessage(content="work"),AIMessage(content="",tool_calls=[{"name":name,"args":{},"id":"one"}])]
+        if receipt is not None:messages.append(receipt)
+        return await reconcile_operations(db,owner="owner",parent=parent,root=root,cid=cid,current={"messages":messages},authorize=authorize)
+    assert asyncio.run(check("read_file"))["state"]=="safe"
+    assert asyncio.run(check("prepare_mcp_action"))["state"]=="blocked"
+    assert asyncio.run(check("computer_shell"))["state"]=="blocked"
+    returned=ToolMessage(content="{}",name="invoke_tool",tool_call_id="one",status="success")
+    assert asyncio.run(check("invoke_tool",returned))["state"]=="blocked"
+
+
+def test_foreground_recovery_rejects_capability_expansion_before_admission():
+    from agent_platform.first_party_chat import _chat_owned,ChatInput
+    from agent_platform.foreground_recovery import child_id
+    parent=uuid4(); authorize=AsyncMock()
+    payload=ChatInput(message="work",conversation_id=uuid4(),request_id=child_id(parent),resume_incomplete_request_id=parent,allow_computer=True)
+    with pytest.raises(HTTPException) as denied:asyncio.run(_chat_owned(payload,object(),"owner",recovery_authority=authorize))
+    assert denied.value.status_code==403
+    authorize.assert_not_awaited()
+
+
+def test_recovery_mcp_exact_identity_never_reissues_mutation():
+    from agent_platform.foreground_recovery import prior_action_decision
+    payload={"connection_id":"a","policy":{"tool":"send"},"arguments":{"to":"recipient"}}
+    done={"state":"completed"}; uncertain={"state":"executing"}
+    assert prior_action_decision(payload,[(done,payload)])==("reuse",done)
+    assert prior_action_decision(payload,[(uncertain,payload)])[0]=="blocked"
+    different={**payload,"arguments":{"to":"other"}}
+    assert prior_action_decision(different,[(done,payload)])[0]=="review"
+    assert prior_action_decision(different,[(uncertain,payload)])[0]=="blocked"
+    assert prior_action_decision(payload,[])[0]=="new"
+
+
+def test_recovery_workspace_receipt_is_bound_to_plan_and_verification_context():
+    from agent_platform.foreground_recovery import prior_action_decision
+    done={"state":"completed"}
+    original={"connection_id":"a","policy":{"tool":"create"},"arguments":{"name":"Report"},
+              "operation_key":"workspace-create","workspace_plan_digest":"a"*64}
+    assert prior_action_decision(original,[(done,original)])==("reuse",done)
+    changed={**original,"workspace_plan_digest":"b"*64}
+    assert prior_action_decision(changed,[(done,original)])[0]=="review"
+    populate={**original,"operation_key":"workspace-populate","arguments":{"id":"doc"}}
+    assert prior_action_decision(populate,[(done,original)])[0]=="new"
+    assert prior_action_decision({**populate,"workspace_plan_digest":"b"*64},
+                                 [(done,original)])[0]=="review"
+    read={"connection_id":"a","policy":{"tool":"export","provider_read":True},
+          "arguments":{"id":"doc"},"workspace_read_context":"c"*64,
+          "workspace_preview_run_id":"run-one"}
+    assert prior_action_decision(read,[(done,read)],provider_read=True)==("reuse",done)
+    for changed_read in ({**read,"workspace_read_context":"d"*64},
+                         {**read,"workspace_preview_run_id":"run-two"}):
+        assert prior_action_decision(changed_read,[(done,read)],provider_read=True)==("new",None)
+
+
+def test_recovery_capability_scope_uses_server_snapshot_only():
+    from agent_platform.foreground_recovery import frozen_scope
+    root=uuid4()
+    scope=frozen_scope({"payload":{"allow_computer":True,"allow_media":True}},root,[root])
+    assert not scope["computer"] and not scope["media"] and not scope["selected"]
+    scope=frozen_scope({"recovery_scope":{"selected":["a"],"automatic":["a","b"],
+        "public":["p"],"computer":True,"media":True,"computer_isolated":True}},root,[root])
+    assert scope["selected"]==["a"] and scope["automatic"]==["b"]
+    assert scope["computer"] and scope["media"] and scope["computer_isolated"]
+
+
+def test_recovery_waits_for_confirmed_isolated_computer_cleanup():
+    from langchain_core.messages import HumanMessage,AIMessage,ToolMessage
+    from agent_platform.foreground_recovery import reconcile_operations,frozen_scope
+    parent=uuid4(); cid=uuid4()
+    scope=frozen_scope({"recovery_scope":{"computer":True,"computer_isolated":True}},parent,[parent])
+    messages=[HumanMessage(content="work"),AIMessage(content="",tool_calls=[
+        {"name":"computer_shell","args":{"command":"pwd"},"id":"one"}]),
+        ToolMessage(content='{"ok":true}',name="computer_shell",tool_call_id="one",status="success")]
+    db=AsyncMock()
+    async def run(state):
+        db.fetch.return_value=[{"state":state}]
+        return await reconcile_operations(db,owner="owner",parent=parent,root=parent,cid=cid,
+            current={"messages":messages},authorize=AsyncMock(),scope=scope)
+    assert asyncio.run(run("uncertain"))["state"]=="waiting"
+    assert asyncio.run(run("destroyed"))["state"]=="safe"
+
+
+def test_recovery_artifact_access_is_exact_owner_run_and_lineage():
+    from agent_platform import artifacts
+    from agent_platform.foreground_recovery import active_scope
+    owner="owner"; parent=uuid4(); child=uuid4(); cid=uuid4(); fid=uuid4()
+    db=AsyncMock()
+    async def check(sql,*args):
+        if "JOIN dz_first_party_chat_requests p" not in sql:return False
+        assert args==(owner,fid,child,cid,[parent])
+        return True
+    db.fetchval.side_effect=check
+    async def exercise():
+        token=active_scope.set({"owner":owner,"successor":str(child),"conversation_id":str(cid),"origins":[str(parent)]})
+        try:
+            await artifacts.require_run_artifact(db,owner=owner,file_id=fid,selected_ids=[],run_id=child)
+            with pytest.raises(PermissionError):
+                await artifacts.require_run_artifact(db,owner="other",file_id=fid,selected_ids=[],run_id=child)
+            with pytest.raises(PermissionError):
+                await artifacts.require_run_artifact(db,owner=owner,file_id=fid,selected_ids=[],run_id=uuid4())
+        finally:active_scope.reset(token)
+    asyncio.run(exercise())
+
+
+def test_recovery_connection_control_only_adds_exact_authorized_account():
+    from agent_platform.foreground_recovery import verify_connection_control,frozen_scope
+    root=uuid4(); scope=frozen_scope({},root,[root])
+    manager=AsyncMock()
+    manager.list_connections.return_value=[{"provider_id":"gmail","connection_id":"a","status":"active","automatic_chat":True},
+        {"provider_id":"github","connection_id":"b","status":"active","automatic_chat":True}]
+    assert asyncio.run(verify_connection_control(manager,"owner",{"provider_id":"gmail","mode":"connect"},scope))
+    assert scope["automatic"]==["a"]
+    assert not asyncio.run(verify_connection_control(manager,"owner",{"provider_id":"github","mode":"enable","connection_id":"wrong"},scope))
+    assert scope["automatic"]==["a"]
+
+
+def test_interrupted_native_quality_is_digest_bound():
+    import json
+    from langchain_core.messages import ToolMessage
+    from agent_platform.first_party_chat import checkpoint_video_quality
+    fid=str(uuid4()); sha="a"*64
+    quality={"format":"docx","structural_readback":True,"sha256":sha,"words":300,"tables":2,"semantic_verified":True}
+    result={"id":fid,"sha256":sha,"quality_evidence":quality}
+    message=ToolMessage(content=json.dumps(result),name="create_document_artifact",tool_call_id="one",status="success")
+    recovered=checkpoint_video_quality({"messages":[message]},[{"id":fid,"sha256":sha}])
+    assert recovered[0]["words"]==300 and recovered[0]["tables"]==2 and recovered[0]["semantic_verified"] is False
+    assert checkpoint_video_quality({"messages":[message]},[{"id":fid,"sha256":"b"*64}])==[]
+
+
+def test_personal_filesystem_recovery_distinguishes_cleanup_return_and_effect():
+    from agent_platform.foreground_recovery import personal_process_identity,personal_process_state
+    backend="namespace:"+"a"*32
+    args={"path":"report.txt","content":"hello"}
+    identity=personal_process_identity("computer_write_file",args)
+    assert identity and identity!=personal_process_identity("computer_write_file",{**args,"content":"changed"})
+    assert personal_process_identity("computer_shell",{"command":"pwd"}) is not None
+    assert personal_process_identity("computer_publish_file",{}) is None
+    row={"runtime_backend":backend,"state":"destroyed","dispatch_started":True,
+        "foreground_return_sha256":None,"foreground_effect_sha256":None,"foreground_readonly":False}
+    assert personal_process_state([row],backend)=="blocked"
+    assert personal_process_state([{**row,"state":"uncertain"}],backend)=="waiting"
+    assert personal_process_state([{**row,"foreground_readonly":True}],backend)=="safe"
+    assert personal_process_state([{**row,"foreground_effect_sha256":"a"*64}],backend)=="safe"
+    assert personal_process_state([{**row,"foreground_return_sha256":"b"*64}],backend)=="safe"
+    assert personal_process_state([{**row,"foreground_return_sha256":"b"*64}],"other")=="blocked"
+
+
+def test_personal_filesystem_scope_never_inferred_from_client_flags():
+    from agent_platform.foreground_recovery import frozen_scope
+    root=uuid4()
+    scope=frozen_scope({"payload":{"allow_computer":True,"allow_durable":True}},root,[root])
+    assert not scope["computer_persistent"] and not scope["durable"]
+    scope=frozen_scope({"recovery_scope":{"computer":True,"computer_persistent":True,
+        "computer_backend":"namespace:"+"a"*32,"durable":True}},root,[root])
+    assert scope["computer_persistent"] and scope["durable"]
+    assert scope["computer_backend"]=="namespace:"+"a"*32
+
+
+def test_recovery_workflow_claim_is_exact_and_single_kind():
+    from agent_platform.foreground_recovery import claim_workflow_activation
+    import json
+    root,cid=uuid4(),uuid4()
+    db=AsyncMock()
+    db.fetchval.return_value=root
+    async def run():
+        await claim_workflow_activation(db,owner="owner",cid=cid,root=root,
+            kind="finite",target=root,mode="create")
+        args=db.fetchval.await_args.args
+        assert args[1:4]==("owner",root,cid)
+        assert json.loads(args[4])=={"kind":"finite","target":str(root),"mode":"create"}
+        db.fetchval.return_value=None
+        with pytest.raises(PermissionError):
+            await claim_workflow_activation(db,owner="owner",cid=cid,root=root,
+                kind="cron",target=root,mode="create")
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("kind,observed,expected",[
+    ("finite","active","settled"),("cron","active","settled"),("event","draft","settled"),
+    ("finite","uncertain","blocked"),("cron","preparing","blocked"),("event","revoked","blocked"),
+    ("finite",None,"not_dispatched"),("cron",None,"not_dispatched")])
+def test_recovery_reads_scheduler_ledger_without_redispatch(kind,observed,expected):
+    from agent_platform.foreground_recovery import workflow_recovery_state
+    from agent_platform.native_workflows import objective_id
+    root,cid=uuid4(),uuid4()
+    db=AsyncMock()
+    claim={"kind":kind,"target":str(root),"mode":"draft" if kind=="event" else "create"}
+    db.fetch.return_value=[{"workflow_recovery_claim":claim,"workflow_recovery_draft":None}]
+    db.fetchval.return_value=True
+    db.fetchrow.return_value={"state":observed,"plan":{"conversation_id":str(cid)}} if observed else None
+    result=asyncio.run(workflow_recovery_state(db,owner="owner",cid=cid,root=root,origins=[root]))
+    assert result["state"]==expected
+    assert db.fetchrow.await_args.args[1:]==("owner",objective_id("owner",root))
+    db.execute.assert_not_awaited()
+
+
+def test_recovery_workflow_requires_original_conversation():
+    from agent_platform.foreground_recovery import workflow_recovery_state
+    root,cid=uuid4(),uuid4()
+    db=AsyncMock()
+    db.fetch.return_value=[{"workflow_recovery_claim":{"kind":"event","target":str(root),"mode":"draft"},
+        "workflow_recovery_draft":None}]
+    db.fetchval.return_value=True
+    db.fetchrow.return_value={"state":"active","plan":{"conversation_id":str(uuid4())}}
+    assert asyncio.run(workflow_recovery_state(db,owner="owner",cid=cid,root=root,origins=[root]))["state"]=="blocked"

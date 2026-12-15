@@ -44,7 +44,7 @@ class MediaAdmissionDenied(PermissionError):
 
 
 class MediaRun:
-    def __init__(self,*,owner,run_id,allowed_ids,db_factory,authorize,http):
+    def __init__(self,*,owner,run_id,allowed_ids,db_factory,authorize,http,conversation_id=None,recovery_origins=()):
         if not enabled() or not isinstance(run_id,UUID) or not isinstance(owner,str) or not owner:
             raise ValueError("Authorized media run unavailable")
         if len(allowed_ids)>5 or not all(isinstance(x,UUID) for x in allowed_ids):
@@ -56,7 +56,9 @@ class MediaRun:
                 p.hostname.endswith(".railway.internal"))) or not p.hostname or p.username or p.password or p.query or p.fragment or not p.path.endswith("/internal/agent/v1") or len(token)<32:
             raise ValueError("Private metered gateway required")
         self.owner,self.run_id=owner,run_id
+        self.recovery_origins=tuple(UUID(str(x)) for x in recovery_origins)
         self.allowed_ids=frozenset(allowed_ids)
+        self.conversation_scope={"conversation_id":conversation_id} if conversation_id is not None else {}
         self.db_factory,self.authorize,self.http=db_factory,authorize,http
         self._base,self._token=base,token
         self.operations=configured_operations()
@@ -69,7 +71,7 @@ class MediaRun:
         await self.authorize()
         async with self.db_factory() as db:
             meta,raw=await artifacts.get_for_run(db,owner=self.owner,file_id=fid,
-                selected_ids=self.allowed_ids,run_id=self.run_id)
+                selected_ids=self.allowed_ids,run_id=self.run_id,**self.conversation_scope)
         if len(raw)>MAX_INPUT_BYTES:
             raise ValueError("Selected media exceeds 3 MiB limit")
         return meta,raw
@@ -110,6 +112,14 @@ class MediaRun:
                         count(*) FILTER (WHERE run_id=$2) AS run_calls,
                         count(*) FILTER (WHERE kind=$3 AND created_at>=date_trunc('day',now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') AS daily_calls
                         FROM dz_agent_media_attempts WHERE owner_id=$1""",self.owner,self.run_id,kind)
+                    if self.recovery_origins:
+                        prior=await db.fetch("""SELECT kind,request_sha256,state FROM dz_agent_media_attempts
+                            WHERE owner_id=$1 AND run_id=ANY($2::uuid[])""",self.owner,list(self.recovery_origins))
+                        if any(r["state"]!="returned" for r in prior):
+                            raise PermissionError("Prior media effect unconfirmed; no new dispatch")
+                        if any(r["kind"]==kind and r["request_sha256"]==digest for r in prior):
+                            raise PermissionError("Exact media already attempted; reuse prior artifact or receipt")
+                        counts={**counts,"run_calls":counts["run_calls"]+len(prior)}
                     if counts["run_calls"]>=4 or counts["daily_calls"]>=media_daily_limit():
                         self.denied_kinds.update(self.operations if counts["run_calls"]>=4 else [kind])
                         reason="run_call_allowance_exhausted" if counts["run_calls"]>=4 else "daily_call_allowance_exhausted"

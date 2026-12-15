@@ -1,6 +1,113 @@
 import React from "react";
-import {inspectSTL,spatialViewAction,meshDisplayTransform,meshSourcePoint,meshPointDistance,meshSection,handGestureStep,packPreviewMeshes,parse3DXMLRepresentation,parse3DXMLPackage} from "./spatial-mesh.js";
+import {inspectSTL,spatialCommand,spatialViewAction,meshDisplayTransform,meshSourcePoint,meshPointDistance,meshSection,handGestureStep,packPreviewMeshes,parse3DXMLRepresentation,parse3DXMLPackage} from "./spatial-mesh.js";
 import {zipDirectory} from "./BinaryArtifactPreview.jsx";
+import {buildBoxStep,verifyBoxBounds,buildPolygonPrism,verifyPrismReadback} from "./cad-box.js";
+
+export function CadBoxAuthor(){
+ const [input,setInput]=React.useState(["100","60","30"]),[job,setJob]=React.useState(null),[preview,setPreview]=React.useState(null),[notice,setNotice]=React.useState(""),[url,setUrl]=React.useState("");
+ const [mode,setMode]=React.useState("box"),[sketch,setSketch]=React.useState("0,0\n100,0\n100,30\n50,30\n50,60\n0,60");
+ const serial=React.useRef(0);
+ React.useEffect(()=>{
+  if(!job)return;
+  let active=true,worker=null,timer=null,download=null;
+  const fail=message=>{if(active){setNotice(message);setPreview(null);setUrl("");}};
+  try{
+   worker=new Worker("/assets/cad-occt-0.0.23/dz-cad-worker-v1.js");
+   timer=window.setTimeout(()=>{worker.terminate();fail("Local STEP verification timed out. Nothing exported.");},30000);
+   worker.onerror=()=>{clearTimeout(timer);worker.terminate();fail("Local CAD kernel unavailable. Nothing exported.");};
+   worker.onmessage=e=>{
+    clearTimeout(timer);worker.terminate();if(!active)return;
+    try{
+     if(e.data?.ok!==true)throw Error(e.data?.error||"Local CAD import failed");
+     const converted=packPreviewMeshes(e.data.meshes),meta=inspectSTL(converted.bytes);
+     if(job.prism?!verifyPrismReadback(meta,converted.bytes,job.prism):!verifyBoxBounds(meta,job.dimensions))throw Error("Imported geometry does not match the authored bounds or volume");
+     download=URL.createObjectURL(new Blob([job.bytes],{type:"model/step"}));
+     setUrl(download);setPreview(converted);setNotice(job.prism?"STEP kernel import, bounds and tessellated volume verified.":"STEP kernel import and dimension readback verified. Export the new solid below.");
+    }catch(error){fail(String(error.message||"STEP verification failed").slice(0,300));}
+   };
+   const copy=job.bytes.slice();worker.postMessage({bytes:copy},[copy.buffer]);
+  }catch(error){fail("Could not start local CAD verification.");}
+  return()=>{active=false;if(timer!==null)clearTimeout(timer);worker?.terminate();if(download)URL.revokeObjectURL(download);};
+ },[job]);
+ const clear=()=>{setJob(null);setPreview(null);setUrl("");setNotice("");};
+ const edit=(index,value)=>{clear();setInput(old=>old.map((v,i)=>i===index?value:v));};
+ function generate(e){
+  e.preventDefault();setPreview(null);setUrl("");setJob(null);
+  try{
+   if(mode==="polygon"){
+    if(!input[2].trim()||sketch.length>4096)throw Error("Enter a bounded sketch and extrusion height.");
+    const profile=sketch.trim().split(/\r?\n/).map(row=>{
+     const cells=row.split(",").map(v=>v.trim());
+     if(cells.length!==2||cells.some(v=>!/^[-+]?(?:\d+(?:\.\d{1,3})?|\.\d{1,3})$/.test(v)))throw Error("Use one X,Y coordinate pair per line, in millimetres.");
+     return cells.map(Number);
+    });
+    const prism=buildPolygonPrism(profile,Number(input[2]));
+    setJob({id:++serial.current,prism,bytes:prism.bytes,filename:"polygon-prism.step"});
+   }else{
+    if(input.some(v=>!v.trim()))throw Error("Enter all three dimensions.");
+    const dimensions=input.map(Number),bytes=buildBoxStep(dimensions);
+    setJob({id:++serial.current,dimensions,bytes,filename:"rectangular-prism.step"});
+   }
+   setNotice("Verifying generated STEP with the local kernel…");
+  }catch(error){setNotice(error.message);}
+ }
+ return <section aria-label="Rectangular solid authoring" className="dz-center-detail"><h3>Parametric solid authoring</h3>
+ <p>Author a rectangular solid or extrude a closed, simple polygon sketch. Original files remain unchanged. Export requires local Open CASCADE readback.</p>
+ <label>Solid type<select value={mode} onChange={e=>{clear();setMode(e.target.value);}}><option value="box">Rectangular prism</option><option value="polygon">Extruded polygon</option></select></label>
+ <form onSubmit={generate}>{mode==="polygon"&&<><label>Polygon sketch (X,Y in mm)<textarea rows={7} maxLength={4096} value={sketch} onChange={e=>{clear();setSketch(e.target.value);}}/></label><p>One coordinate pair per line, 3–32 vertices. The last edge closes automatically. Concave outlines are supported; self-intersections, holes and curves are not.</p></>}
+ {["X length","Y width","Z height"].map((label,i)=>(mode==="box"||i===2)&&<label key={label}>{label} (mm)<input type="number" required min=".01" max="100000" step=".001" value={input[i]} onChange={e=>edit(i,e.target.value)}/></label>)}<button type="submit">Generate and verify STEP</button></form>
+ <p role="status">{notice}</p>
+ {preview&&job&&url&&<>{job.prism&&<p>Authored volume: {Number(job.prism.volume.toPrecision(9))} mm³ · {job.prism.vertexCount} sketch vertices.</p>}<a href={url} download={job.filename}>Download verified STEP</a><SpatialArtifactPreview key={job.id} bytes={preview.bytes} source={{label:"Authored planar solid · verified STEP preview",units:"mm"}} parts={preview.parts}/></>}
+ </section>;
+}
+
+
+export function LocalCommandControls({ready,dispatch,parse,labels,scope=null}){
+ const [text,setText]=React.useState(""),[status,setStatus]=React.useState(""),[listening,setListening]=React.useState(false);
+ const active=React.useRef(null),mounted=React.useRef(false),readyRef=React.useRef(ready),send=React.useRef(dispatch);
+ readyRef.current=ready;send.current=dispatch;
+ const stop=()=>{const flight=active.current;active.current=null;try{flight?.recognizer?.abort();}catch{}if(mounted.current)setListening(false);};
+ React.useEffect(()=>{
+  mounted.current=true;
+  const hidden=()=>{if(document.visibilityState!=="visible")stop();};
+  document.addEventListener("visibilitychange",hidden);
+  return()=>{mounted.current=false;document.removeEventListener("visibilitychange",hidden);stop();};
+ },[]);
+ React.useEffect(()=>{if(!ready)stop();return()=>stop();},[ready,scope]);
+ function run(value){
+  const action=parse(value);
+  if(!readyRef.current||!mounted.current||document.visibilityState!=="visible")return;
+  if(!action){setStatus(labels.unsupported);return;}
+  const applied=send.current(action);setStatus(applied===false?labels.unavailable:labels.applied);
+ }
+ async function listen(){
+  if(!readyRef.current||active.current||document.visibilityState!=="visible")return;
+  const Recognition=window.SpeechRecognition||window.webkitSpeechRecognition;
+  if(typeof Recognition?.available!=="function"||!("processLocally" in Recognition.prototype)){setStatus("On-device speech recognition is unavailable. Use the text or keyboard controls.");return;}
+  const flight={recognizer:null};active.current=flight;setListening(true);setStatus("Checking installed on-device English speech support…");
+  try{
+   const availability=await Recognition.available({langs:["en-US"],processLocally:true});
+   if(active.current!==flight||!readyRef.current)return;
+   if(availability!=="available")throw Error("An installed on-device English speech pack is required.");
+   const recognizer=new Recognition();flight.recognizer=recognizer;recognizer.lang="en-US";recognizer.processLocally=true;recognizer.continuous=false;recognizer.interimResults=false;recognizer.maxAlternatives=1;
+   const current=()=>active.current===flight&&mounted.current&&readyRef.current&&document.visibilityState==="visible";
+   recognizer.onresult=e=>{if(current()&&e.results?.[e.resultIndex]?.isFinal)run(e.results[e.resultIndex][0].transcript);};
+   recognizer.onerror=()=>{if(current())setStatus("Local speech was unavailable or permission was denied. No cloud fallback.");};
+   recognizer.onend=()=>{if(active.current===flight){active.current=null;if(mounted.current)setListening(false);}};
+   if(current()){setStatus("Listening on this device for one local command…");recognizer.start();}
+  }catch(error){if(active.current===flight){stop();setStatus(String(error.message||"Local speech unavailable."));}}
+ }
+ return <fieldset disabled={!ready}><legend>{labels.legend}</legend>
+ <p>Use a typed command or optional on-device English speech. No transcript is sent to the agent. Speech starts only when requested, never falls back to cloud recognition, and stops when hidden.</p>
+ <form onSubmit={e=>{e.preventDefault();run(text);}}><label>{labels.input}<input value={text} maxLength={64} onChange={e=>setText(e.target.value)} placeholder={labels.placeholder}/></label><button type="submit">{labels.apply}</button></form>
+ <button type="button" onClick={()=>{if(listening){stop();setStatus("Local speech stopped.");}else void listen();}}>{listening?"Stop local speech":labels.speak}</button>
+ <small>{labels.help}</small><p role="status" aria-label={labels.status}>{status}</p>
+ </fieldset>;
+}
+
+function SpatialCommandControls({ready,dispatch}){
+ return <LocalCommandControls ready={ready} dispatch={dispatch} parse={spatialCommand} labels={{legend:"Local camera commands",input:"Camera command",placeholder:"Rotate left",apply:"Apply camera command",speak:"Speak camera command",help:"Rotate or pan left/right/up/down; zoom in/out; reset view; toggle wireframe.",status:"Camera command status",unsupported:"Unsupported camera command. Use one of the listed phrases.",unavailable:"Camera action unavailable.",applied:"Applied local camera action."}}/>;
+}
 
 function HandGestureControls({ready,dispatch}){
  const [enabled,setEnabled]=React.useState(false),[mode,setMode]=React.useState("rotate"),[status,setStatus]=React.useState("Camera off");
@@ -198,6 +305,7 @@ export function SpatialArtifactPreview({bytes,source=null,parts=null}){
  <div className="dz-center-row-actions">{[["rotate_left","Rotate left"],["rotate_right","Rotate right"],["rotate_up","Rotate up"],["rotate_down","Rotate down"],["zoom_in","Zoom in"],["zoom_out","Zoom out"],["pan_left","Pan left"],["pan_right","Pan right"],["pan_up","Pan up"],["pan_down","Pan down"],["reset","Reset view"]].map(([id,label])=><button type="button" key={id} disabled={!ready} onClick={()=>action.current?.(id)}>{label}</button>)}<button type="button" aria-pressed={wire} disabled={!ready} onClick={()=>action.current?.("wireframe")}>Wireframe</button></div>
  <p id={instructions}>Drag to orbit, scroll or pinch to zoom, and right-drag or use two-finger gestures to pan. With the canvas focused, use arrow keys to rotate, Shift plus arrows to pan, plus/minus to zoom, or Home to reset. All camera actions also have buttons.</p>
  <HandGestureControls ready={ready} dispatch={kind=>action.current?.(kind)}/>
+ <SpatialCommandControls ready={ready} dispatch={kind=>action.current?.(kind)}/>
  <fieldset disabled={!ready}><legend>Visual section</legend><label><input type="checkbox" checked={section.enabled} onChange={e=>action.current?.("section",{...section,enabled:e.target.checked})}/> Enable clipping plane</label><label>Section axis <select value={section.axis} onChange={e=>action.current?.("section",{...section,axis:e.target.value})}>{["X","Y","Z"].map(a=><option key={a}>{a}</option>)}</select></label><label>Section position <input aria-label="Section position" type="range" min={0} max={100} value={Math.round(section.fraction*100)} onChange={e=>action.current?.("section",{...section,fraction:Number(e.target.value)/100})}/></label><small>Keep points with {section.axis} coordinate at or above {fmt(plane.source)} {source?.units==="mm"?"mm":"source units"}. This clips the display; it does not cut or modify the source geometry.</small></fieldset>
  <fieldset disabled={!ready}><legend>Surface distance</legend><button type="button" aria-pressed={measuring} onClick={()=>action.current?.("measure")}>{measuring?"Finish selecting points":"Select two surface points"}</button><button type="button" disabled={!points.length} onClick={()=>action.current?.("clear_measure")}>Clear points</button><p>{measuring?"Click or tap the visible mesh to select points. Camera buttons remain available.":"Point selection is optional; source bounds are always available below."}</p>{points.map((p,i)=><div key={i}>Point {i+1}: {p.map(fmt).join(", ")}</div>)}{distance!==null&&<p>Mesh distance: <output aria-label="Approximate mesh distance">{fmt(distance)}</output> {source?.units==="mm"?"mm":"source units"}. Approximate tessellated-surface measurement.</p>}</fieldset>
  <table aria-label="Source mesh bounding box"><thead><tr><th scope="col">Axis</th><th scope="col">Minimum</th><th scope="col">Maximum</th><th scope="col">Extent</th></tr></thead><tbody>{["X","Y","Z"].map((axis,i)=><tr key={axis}><th scope="row">{axis}</th><td>{fmt(meta.min[i])}</td><td>{fmt(meta.max[i])}</td><td>{fmt(meta.dimensions[i])}</td></tr>)}</tbody></table>

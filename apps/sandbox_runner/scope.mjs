@@ -30,9 +30,9 @@ export function verifyScope(metadata, supplied, {allowExpired=false, now=Date.no
   if (!allowExpired && now >= expiry) fail("Computer session expired",410);
   return scope;
 }
-export function parseCreate(value) {
+export function parseCreate(value, allowLongCommands=false) {
   if (!value || typeof value !== "object" || Array.isArray(value)) fail("Computer request is required");
-  if (Object.keys(value).some(k => !["scope","profile","networkPolicy","ttlSeconds","personalFiles"].includes(k))) fail("Unknown create field");
+  if (Object.keys(value).some(k => !["scope","profile","networkPolicy","ttlSeconds","personalFiles","longCommands"].includes(k))) fail("Unknown create field");
   const scope = parseScope(value.scope);
   const profile = value.profile ?? "general";
   if (!["general","coding","data"].includes(profile)) fail("Invalid computer profile");
@@ -40,14 +40,16 @@ export function parseCreate(value) {
   const ttlSeconds = value.ttlSeconds ?? 900;
   if (!Number.isInteger(ttlSeconds) || ttlSeconds < 60 || ttlSeconds > 1800) fail("Invalid computer TTL");
   if(value.personalFiles!==undefined&&typeof value.personalFiles!=="boolean")fail("Invalid personal filesystem mode");
-  return {scope, profile, networkPolicy:"off", ttlSeconds,...(value.personalFiles!==undefined?{personalFiles:value.personalFiles}:{})};
+  if(value.longCommands!==undefined && (value.longCommands!==true || allowLongCommands!==true || scope.scopeKind!=="personal" || ttlSeconds<635)) fail("Long command allocation not approved");
+  return {scope, profile, networkPolicy:"off", ttlSeconds,...(value.personalFiles!==undefined?{personalFiles:value.personalFiles}:{}),...(value.longCommands===true?{longCommands:true}:{})};
 }
-export function parseToolArguments(tool, value) {
+export function parseToolArguments(tool, value, maxDeadline=60) {
+  if (![60,120,480].includes(maxDeadline)) fail("Invalid trusted deadline policy");
   if (!allowed.has(tool)) fail("Tool not approved in scoped runner",404);
   if (!value || typeof value !== "object" || Array.isArray(value)) fail("Tool arguments must be an object");
   if ("background" in value || "env" in value) fail("Background execution and arbitrary environment overrides are not approved");
   if ("timeout_seconds" in value &&
-      (!Number.isInteger(value.timeout_seconds) || value.timeout_seconds < 1 || value.timeout_seconds > 60))
+      (!Number.isInteger(value.timeout_seconds) || value.timeout_seconds < 1 || value.timeout_seconds > maxDeadline))
     fail("Invalid tool deadline");
   const result = {...value};
   if (["terminal.exec","python.exec"].includes(tool)) result.timeout_seconds = value.timeout_seconds ?? 30;

@@ -1118,6 +1118,47 @@ def test_recovery_cannot_override_external_blocker_or_add_active_widget():
     assert validated_reconciliation_fields({"objective_status":"verified","tool_execution_status":"unconfirmed"})=={"tool_execution_status":"unconfirmed"}
 
 
+def test_long_compute_requires_reserved_extended_grant():
+    from agent_platform.computer import ComputerScope
+    from agent_platform.computer_run import ComputerRun, ComputerRunGrant
+    scope=ComputerScope("personal","owner-test",str(uuid4()))
+    transport=SimpleNamespace(command_deadline_limit=120,durable_command_deadline_limit=480)
+    short=ComputerRun(transport,ComputerRunGrant(scope,deadline_seconds=180))
+    ordinary=ComputerRun(transport,ComputerRunGrant(scope,deadline_seconds=600))
+    durable=ComputerRun(transport,ComputerRunGrant(scope,deadline_seconds=600),
+                        admission=object(),pre_reserved=True)
+    assert short.command_deadline_limit==120
+    assert ordinary.command_deadline_limit==120
+    assert durable.command_deadline_limit==480
+
+
+def test_video_review_reports_actual_decode_and_signal_diagnostics(tmp_path, monkeypatch):
+    import json
+    import shutil
+    import subprocess
+    import hashlib
+    from agent_platform.video_review import video_review_program
+    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+        pytest.skip("ffmpeg not installed in this test environment")
+    pytest.importorskip("PIL")
+    monkeypatch.chdir(tmp_path)
+    subprocess.run(["ffmpeg","-v","error","-f","lavfi","-i","color=black:s=160x120:r=12",
+                    "-f","lavfi","-i","anullsrc=r=44100:cl=mono","-t","2",
+                    "-c:v","mpeg4","-c:a","aac","input.mp4"],check=True,timeout=20)
+    result=subprocess.run(["python","-c",video_review_program("input.mp4","preview.jpg")],
+                          capture_output=True,text=True,check=True,timeout=55)
+    report=json.loads(result.stdout)
+    assert report["source_sha256"]==hashlib.sha256((tmp_path/"input.mp4").read_bytes()).hexdigest()
+    assert report["image_sha256"]==hashlib.sha256((tmp_path/"preview.jpg").read_bytes()).hexdigest()
+    assert report["decode"]["status"]=="passed"
+    assert report["has_audio"] and len(report["sample_times"])==6
+    assert all(frame["near_uniform"] for frame in report["frame_stats"])
+    assert report["audio_video_duration_difference"] is not None
+    result=subprocess.run(["python","-c",video_review_program("input.mp4","preview.jpg")],
+                          capture_output=True,text=True,timeout=55)
+    assert result.returncode!=0  # never overwrite existing previews
+
+
 def test_scientific_surface_schema_and_recovery():
     import json
     from agent_platform.surfaces.web import WEB_SURFACE, SCIENTIFIC_UI_GUIDE, WEB_UI_GUIDE
@@ -1130,3 +1171,53 @@ def test_scientific_surface_schema_and_recovery():
            "panels":[{"kind":"value","title":"Acceleration","expr":["div",20,5],"unit":"m/s²"}]}
     content="\n".join(["```dz-ui",json.dumps(panel),"```"])
     assert "scientific_view" in preserve_independent_presentation(content,"Optional operation failed.")
+
+
+def test_paired_personal_execution_requires_complete_independent_evidence():
+    from agent_platform.evaluation import compare_personal_execution
+    import pytest
+    revision="a"*40
+    args=dict(baseline="default",candidate="personalized",suite="personalization-v1",revision=revision,expected_cases=["a","b"])
+    def row(strategy,case,passed,cost,latency):
+        return dict(strategy=strategy,case_id=case,suite=args["suite"],revision=revision,
+            evaluation_class="independent-oracle",evidence_id=strategy+case,passed=passed,
+            memory_correct=passed,execution_verified=passed,artifact_verified=passed,cost_usd=cost,latency_ms=latency)
+    rows=[row("default","a",True,.2,100),row("default","b",False,.4,500),
+          row("personalized","a",True,.1,90),row("personalized","b",True,.3,200)]
+    result=compare_personal_execution(rows,**args)
+    assert result["complete"] is True
+    assert result["paired_task_outcomes"]==dict(candidate_only=1,baseline_only=0,both_pass=1,both_fail=0)
+    assert result["candidate_minus_baseline"]["passed"]==.5
+    assert result["strategies"]["personalized"]["p95_latency_ms"]==200
+    assert result["strategies"]["personalized"]["cost_per_success"]==pytest.approx(.2)
+    incomplete=compare_personal_execution(rows[:-1],**args)
+    assert incomplete["complete"] is False and "strategies" not in incomplete
+    assert incomplete["missing_cases"]["personalized"]==["b"]
+    for invalid in ([*rows,rows[0]], [{**rows[0],"cost_usd":None},*rows[1:]],
+                    [{**rows[0],"evaluation_class":"heuristic-smoke-only"},*rows[1:]],
+                    [{**rows[0],"revision":"b"*40},*rows[1:]],
+                    [{**rows[0],"artifact_verified":None},*rows[1:]]):
+        with pytest.raises(ValueError):compare_personal_execution(invalid,**args)
+
+
+def test_benchmark_profiles_reject_mismatched_case_cohorts():
+    from agent_platform.evaluation import verified_model_profiles
+    def row(model,case,tier="reasoning"):
+        return dict(evaluation_class="independent-oracle",model=model,tier=tier,
+            case_id=case,passed=True,cost_usd=.01,latency_ms=10)
+    rows=[row("baseline","a"),row("baseline","b"),row("candidate","a"),row("candidate","c")]
+    assert verified_model_profiles(rows)==[]
+    rows[-1]=row("candidate","b")
+    assert {p["model"] for p in verified_model_profiles(rows)}=={"baseline","candidate"}
+
+
+def test_paired_personal_execution_rejects_reused_evidence():
+    import pytest
+    from agent_platform.evaluation import compare_personal_execution
+    revision="a"*40
+    base=dict(case_id="a",suite="fixture",revision=revision,evaluation_class="independent-oracle",
+        evidence_id="same-receipt",passed=True,memory_correct=True,execution_verified=True,
+        artifact_verified=True,cost_usd=.01,latency_ms=10)
+    with pytest.raises(ValueError,match="Distinct bounded"):
+        compare_personal_execution([{**base,"strategy":"default"},{**base,"strategy":"adaptive"}],
+            baseline="default",candidate="adaptive",suite="fixture",revision=revision,expected_cases=["a"])

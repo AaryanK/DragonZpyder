@@ -71,3 +71,57 @@ def test_required_mcp_tool_missing_fails_closed(monkeypatch):
     monkeypatch.setattr("langchain_mcp_adapters.client.MultiServerMCPClient", EmptyClient)
     with pytest.raises(CapabilityHubError, match="could not be verified"):
         asyncio.run(bind_reviewed_remote_mcp(CapabilityHub(), [reviewed()]))
+
+
+def test_consensus_specialist_preset_requires_reviewed_host_and_explicit_opt_in(monkeypatch):
+    from agent_platform.mcp_adapter import reviewed_public_catalog_entries
+    flags(monkeypatch)
+    monkeypatch.setenv("DRAGONZPYDER_MCP_PERSONAL_PUBLIC_CATALOG_ENABLED","1")
+    monkeypatch.setenv("DRAGONZPYDER_MCP_PUBLIC_CATALOG_JSON","[]")
+    monkeypatch.setenv("DRAGONZPYDER_MCP_CONSENSUS_PUBLIC_SEARCH_ENABLED","1")
+    with pytest.raises(CapabilityHubError):
+        reviewed_public_catalog_entries()
+    monkeypatch.setenv("DRAGONZPYDER_MCP_TRUSTED_HOSTS","mcp.consensus.app")
+    monkeypatch.setattr("agent_platform.mcp_host.sdk_auto_ready",lambda:False)
+    with pytest.raises(CapabilityHubError):
+        reviewed_public_catalog_entries()
+    monkeypatch.setattr("agent_platform.mcp_host.sdk_auto_ready",lambda:True)
+    entries=reviewed_public_catalog_entries()
+    assert len(entries)==1
+    entry=entries[0]
+    assert entry.grant.url=="https://mcp.consensus.app/mcp"
+    assert entry.grant.headers=={} and entry.readonly_ids==frozenset({"search"}) and entry.grant.sdk_mode=="sdk_auto"
+    from agent_platform.mcp_broker import McpRunCatalog
+    catalog=McpRunCatalog(entries)
+    assert catalog.search("scholarly literature research")[0]["provider_id"]=="consensus"
+    with pytest.raises(PermissionError):
+        catalog._one("consensus","create_thread")
+    monkeypatch.delenv("DRAGONZPYDER_MCP_PERSONAL_PUBLIC_CATALOG_ENABLED")
+    assert reviewed_public_catalog_entries()==[]
+
+
+def test_microsoft_learn_specialist_requires_opt_in_egress_host_and_sdk(monkeypatch):
+    from agent_platform.mcp_adapter import reviewed_public_catalog_entries
+    from agent_platform.mcp_broker import McpRunCatalog
+    flags(monkeypatch)
+    monkeypatch.setenv("DRAGONZPYDER_MCP_PERSONAL_PUBLIC_CATALOG_ENABLED","1")
+    monkeypatch.setenv("DRAGONZPYDER_MCP_PUBLIC_CATALOG_JSON","[]")
+    monkeypatch.setenv("DRAGONZPYDER_MCP_MICROSOFT_LEARN_ENABLED","1")
+    with pytest.raises(CapabilityHubError):
+        reviewed_public_catalog_entries()
+    monkeypatch.setenv("DRAGONZPYDER_MCP_TRUSTED_HOSTS","learn.microsoft.com")
+    monkeypatch.setattr("agent_platform.mcp_host.sdk_auto_ready",lambda:False)
+    with pytest.raises(CapabilityHubError):
+        reviewed_public_catalog_entries()
+    monkeypatch.setattr("agent_platform.mcp_host.sdk_auto_ready",lambda:True)
+    entries=reviewed_public_catalog_entries()
+    assert len(entries)==1
+    entry=entries[0]
+    assert entry.grant.url=="https://learn.microsoft.com/api/mcp"
+    assert entry.grant.headers=={} and entry.grant.sdk_mode=="sdk_auto"
+    assert entry.readonly_ids==frozenset({"microsoft_docs_search","microsoft_docs_fetch","microsoft_code_sample_search"})
+    with pytest.raises(PermissionError):
+        McpRunCatalog(entries)._one("microsoftlearn","write_file")
+    monkeypatch.setenv("DRAGONZPYDER_MCP_EGRESS_FIREWALL_ENFORCED","0")
+    with pytest.raises(CapabilityHubError):
+        reviewed_public_catalog_entries()

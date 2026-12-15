@@ -122,6 +122,8 @@ SELECT CASE WHEN e.event->>'sequence' ~ '^[0-9]{1,10}$'
             THEN (e.event->>'sequence')::bigint END AS sequence,
        md5(e.event->>'id') AS call_id, """ + TOOL_FAMILY + """ AS tool,
        e.event->>'status' AS status,
+       CASE WHEN e.event->>'outcome' IN ('returned','failed','uncertain','approval_required',
+            'authorization_required','provider_response') THEN e.event->>'outcome' END AS reported_outcome,
        CASE WHEN e.event->>'elapsed_ms' ~ '^[0-9]{1,10}$'
             THEN (e.event->>'elapsed_ms')::bigint END AS elapsed_ms,
        CASE WHEN e.event->>'server_observed_at' ~ '^[0-9T:+.Z-]{1,40}$'
@@ -143,6 +145,8 @@ WITH sampled AS MATERIALIZED (
 ), events AS (
     SELECT s.owner_id, s.request_id, e.event->>'id' AS call_id,
            """ + TOOL_FAMILY + """ AS tool, e.event->>'status' AS status,
+           CASE WHEN e.event->>'outcome' IN ('returned','failed','uncertain','approval_required',
+                'authorization_required','provider_response') THEN e.event->>'outcome' END AS reported_outcome,
            CASE WHEN e.event->>'elapsed_ms' ~ '^[0-9]{1,10}$'
                 THEN (e.event->>'elapsed_ms')::bigint END AS elapsed_ms
     FROM sampled s CROSS JOIN LATERAL jsonb_array_elements(
@@ -152,16 +156,17 @@ WITH sampled AS MATERIALIZED (
 ), calls AS (
     SELECT owner_id, request_id, call_id, tool,
            bool_or(status='dispatched') AS dispatched,
-           bool_or(status='returned') AS returned,
-           bool_or(status='failed') AS failed,
+           bool_or(status='returned' AND coalesce(reported_outcome,'returned') IN ('returned','provider_response')) AS returned,
+           bool_or(status='failed' OR coalesce(reported_outcome,'')='failed') AS failed,
+           bool_or(status='unconfirmed' OR coalesce(reported_outcome,'') IN ('uncertain','approval_required','authorization_required')) AS unresolved,
            max(elapsed_ms) FILTER (WHERE status IN ('returned','failed')) AS elapsed_ms
     FROM events GROUP BY owner_id, request_id, call_id, tool
 )
 SELECT tool, count(*) AS observed_calls,
        count(*) FILTER (WHERE dispatched) AS dispatch_observed,
-       count(*) FILTER (WHERE returned AND NOT failed) AS returned,
+       count(*) FILTER (WHERE returned AND NOT failed AND NOT unresolved) AS returned,
        count(*) FILTER (WHERE failed) AS reported_failed,
-       count(*) FILTER (WHERE NOT returned AND NOT failed) AS outcome_unconfirmed,
+       count(*) FILTER (WHERE NOT failed AND (NOT returned OR unresolved)) AS outcome_unconfirmed,
        count(elapsed_ms) AS timed_calls,
        round(percentile_cont(0.95) WITHIN GROUP (ORDER BY elapsed_ms))::bigint AS p95_observed_ms
 FROM calls GROUP BY tool ORDER BY observed_calls DESC,tool LIMIT 101
@@ -202,6 +207,24 @@ CALLBACK_RECEIPTS = RECEIPTS + """
 SELECT source,goal_id,phase,recorded_at,
        CASE WHEN telemetry->>'status' IN ('completed','incomplete','failed','cancelled','unknown')
             THEN telemetry->>'status' END AS execution_status,
+       CASE WHEN telemetry->>'termination_reason' IN (
+           'graph_recursion_limit','model_call_limit','tool_call_limit','execution_deadline',
+           'repeated_tool_cycle','external_approval_required','external_connection_required',
+           'external_outcome_unconfirmed','external_action_failed','computer_execution_unconfirmed','inference_limit_reached','inference_provider_unavailable',
+           'inference_output_limit_reached','inference_tool_selection_rejected',
+           'inference_invalid_tool_arguments','inference_payment_required','inference_provider_access_denied',
+           'inference_request_rejected','no_progress','turn_limit','cancelled','workflow_not_confirmed',
+           'workflow_not_scheduled','workflow_outcome_unconfirmed','artifact_not_delivered',
+           'artifact_requirements_unmet','media_not_delivered','execution_requirements_unmet',
+           'research_evidence_missing','other') THEN telemetry->>'termination_reason'
+            WHEN telemetry->>'termination_reason' IS NOT NULL THEN 'other'
+            END AS termination_reason,
+       CASE WHEN telemetry->>'observed_input_tokens' ~ '^[0-9]{1,12}$'
+            THEN (telemetry->>'observed_input_tokens')::bigint END AS callback_observed_input_tokens,
+       CASE WHEN telemetry->>'observed_output_tokens' ~ '^[0-9]{1,12}$'
+            THEN (telemetry->>'observed_output_tokens')::bigint END AS callback_observed_output_tokens,
+       CASE WHEN telemetry->>'token_usage_complete' IN ('true','false')
+            THEN (telemetry->>'token_usage_complete')::boolean END AS callback_token_usage_complete,
        CASE WHEN telemetry->>'elapsed_ms' ~ '^[0-9]{1,10}([.][0-9]{1,3})?$'
             THEN (telemetry->>'elapsed_ms')::double precision END AS elapsed_ms,
        CASE WHEN telemetry->>'model_started' ~ '^[0-9]{1,9}$'
@@ -235,6 +258,13 @@ SELECT source,goal_id,phase,recorded_at,
             THEN (telemetry->>'boundary_events_omitted')::integer END AS boundary_events_omitted
 FROM receipts ORDER BY recorded_at,source,goal_id,phase LIMIT 101
 """
+# Exact reviewed callback error codes emitted by the objective reliability collector.
+# Keep in sync with its producer; never pass unknown strings through.
+CALLBACK_ERROR_CODES = "'mcp_action_not_advertised','action_policy_denied','local_permission_denied','invalid_arguments','http_auth_denied','http_not_found','http_rate_limited','http_client_error','http_server_error','http_redirect','transport_connect','transport_timeout','transport_protocol','provider_timeout','sdk_validation','sdk_protocol','tool_unavailable','endpoint_rejected','child_rejected','schema_changed','output_schema','connection_failure','approval_required'"
+CALLBACK_ERROR_EXPRESSION = (
+    "CASE WHEN e.event->>'error_code' IN (" + CALLBACK_ERROR_CODES + ") "
+    "THEN e.event->>'error_code' END"
+)
 CALLBACK_EVENTS = RECEIPTS + """
 SELECT r.source,r.goal_id,r.phase,r.recorded_at,
        CASE WHEN e.event->>'sequence' ~ '^[0-9]{1,9}$'
@@ -248,6 +278,7 @@ SELECT r.source,r.goal_id,r.phase,r.recorded_at,
            'discover_workflow_tools','discover_mcp_actions','describe_mcp_action','prepare_mcp_action','discover_events','other')
             THEN e.event->>'family' ELSE 'other' END AS family,
        e.event->>'outcome' AS outcome,
+       """ + CALLBACK_ERROR_EXPRESSION + """ AS error_code,
        CASE WHEN e.event->>'started_offset_ms' ~ '^[0-9]{1,10}([.][0-9]{1,3})?$'
             THEN (e.event->>'started_offset_ms')::double precision END AS started_offset_ms,
        CASE WHEN e.event->>'duration_ms' ~ '^[0-9]{1,10}([.][0-9]{1,3})?$'
@@ -503,6 +534,171 @@ FAILED_WORKFLOW_CALLBACK_RECEIPTS = WORKFLOW_FAILURE_RECEIPTS + CALLBACK_RECEIPT
 FAILED_WORKFLOW_CALLBACK_EVENTS = WORKFLOW_FAILURE_RECEIPTS + CALLBACK_EVENTS.removeprefix(RECEIPTS)
 FAILED_WORKFLOW_SELECTION_EVENTS = WORKFLOW_FAILURE_RECEIPTS + SELECTION_EVENTS.removeprefix(RECEIPTS)
 FAILED_WORKFLOW_BOUNDARY_EVENTS = WORKFLOW_FAILURE_RECEIPTS + BOUNDARY_EVENTS.removeprefix(RECEIPTS)
+# Additive producer contract: optional typed diagnostics on the existing
+# execution_telemetry receipt. Do not read arbitrary JSON or raw provider text.
+# Missing producer fields mean no recorded evidence, not an absence of failure.
+_DIAGNOSTIC_RECEIPTS = "WITH combined AS (" + " UNION ALL ".join(
+    "(" + prefix + " SELECT * FROM receipts)" for prefix in
+    (RECEIPTS, FAILURE_RECEIPTS, WORKFLOW_FAILURE_RECEIPTS)
+) + ") "
+
+def _diagnostic_query(field, columns, limit=257):
+    """Only fixed internal field names, SQL expressions and limits are used."""
+    return _DIAGNOSTIC_RECEIPTS + """
+SELECT r.source,r.goal_id,r.phase,r.recorded_at,
+""" + columns + """
+FROM combined r
+CROSS JOIN LATERAL generate_series(0,
+    CASE WHEN jsonb_typeof(r.telemetry->'""" + field + """')='array'
+         THEN least(jsonb_array_length(r.telemetry->'""" + field + """'),257)-1
+         ELSE -1 END) AS i(idx)
+CROSS JOIN LATERAL (SELECT (r.telemetry->'""" + field + """')->i.idx AS event,
+                          i.idx+1 AS ordinal) AS e
+WHERE jsonb_typeof(e.event)='object'
+ORDER BY r.recorded_at,r.source,r.goal_id,r.phase,e.ordinal LIMIT """ + str(limit)
+
+# All strings below are reviewed enums or fixed-format opaque identifiers.
+# Unknown codes never leave the evidence API verbatim.
+_DIAGNOSTIC_CODES = (
+    "'timeout','deadline_exceeded','rate_limited','invalid_arguments','permission_denied',"
+    "'authorization_required','approval_required','provider_rejected','provider_unavailable',"
+    "'connection_required','not_found','transport_error','effect_unconfirmed','context_limit',"
+    "'output_limit','cancelled','retry_exhausted','resource_exhausted','policy_denied',"
+    "'computer_operation_unconfirmed','missing_receipt','internal_error','other',"
+    + CALLBACK_ERROR_CODES
+)
+def _enum(key, allowed, alias):
+    return ("CASE WHEN e.event->>'"+key+"' IN ("+allowed+") THEN e.event->>'"+key+
+            "' WHEN e.event->>'"+key+"' IS NOT NULL THEN 'other' END AS "+alias)
+
+def _number(key, alias=None):
+    return ("CASE WHEN jsonb_typeof(e.event->'"+key+"')='number' AND e.event->>'"+key+
+            "' ~ '^[0-9]{1,12}$' THEN (e.event->>'"+key+"')::bigint END AS "+(alias or key))
+
+def _identifier(key, pattern, alias=None):
+    return ("CASE WHEN e.event->>'"+key+"' ~ '"+pattern+"' THEN e.event->>'"+key+
+            "' END AS "+(alias or key))
+
+_SEQUENCE = _number("sequence")
+_EFFECT = _enum("effect_certainty","'not_dispatched','confirmed','unconfirmed','not_applicable','unknown'","effect_certainty")
+_REASON = _enum("reason_code",_DIAGNOSTIC_CODES,"reason_code")
+TOOL_FAILURE_DETAILS = _diagnostic_query("tool_failure_details", ",\n".join((
+    _SEQUENCE, _number("call_sequence"),
+    _enum("stage","'admission','dispatch','provider','execution','verification','persistence','cleanup'","stage"),
+    _REASON, _EFFECT,
+    "CASE WHEN e.event->>'http_status' ~ '^[1-5][0-9]{2}$' THEN (e.event->>'http_status')::integer END AS http_status",
+    _enum("tool_family","'native','mcp','computer','surface','workflow','inference','other'","tool_family"),
+)))
+CONTEXT_ATTRIBUTION = _diagnostic_query("context_attribution", ",\n".join((
+    _SEQUENCE, _number("model_call_sequence"),
+    _enum("component","'system','developer','current_request','history','summary','memory','tool_definitions','tool_results','attachments','multimodal','overhead','other'","component"),
+    _number("bytes"), _number("tokens"), _number("context_limit"), _number("reserved_output_tokens"),
+    _enum("measurement","'exact','estimated','unavailable'","measurement"),
+)))
+RETRY_HISTORY = _diagnostic_query("retry_history", ",\n".join((
+    _SEQUENCE, _identifier("operation_id","^[0-9a-f]{32}$"), _number("attempt"),
+    _number("parent_attempt"), _number("backoff_ms"), _number("offset_ms"),
+    _enum("kind","'retry','fallback','continuation','reconciliation'","kind"),
+    _enum("outcome","'attempted','returned','failed','cancelled','denied','unconfirmed','exhausted'","outcome"),
+    _REASON, _EFFECT,
+)))
+DEPLOYED_REVISIONS = _diagnostic_query("deployed_revisions", ",\n".join((
+    _SEQUENCE, _enum("service","'api','web','worker','runner','android','other'","service"),
+    _identifier("commit_sha","^[0-9a-f]{40}$"),
+    _identifier("image_digest","^sha256:[0-9a-f]{64}$"),
+    _identifier("deployment_id","^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"),
+    _enum("environment","'production','staging','development'","environment"),
+)))
+TERMINATION_DETAILS = _diagnostic_query("termination_details", ",\n".join((
+    _SEQUENCE, _REASON,
+    _enum("source","'harness','provider','policy','user','worker','scheduler','recovery'","stop_source"),
+    _enum("phase","'admission','inference','tool_execution','verification','persistence','cleanup'","stop_phase"),
+    _enum("limit","'model_calls','tool_calls','recursion','deadline_ms','context_tokens','output_tokens'","limit_kind"),
+    _number("consumed"), _number("configured"), _number("outstanding_calls"), _EFFECT,
+)))
+# Expose receipt coverage explicitly even when producers are not yet emitting.
+DIAGNOSTIC_COVERAGE = _DIAGNOSTIC_RECEIPTS + """
+SELECT count(*) AS retained_receipts,
+""" + ",\n".join(
+    "count(*) FILTER (WHERE jsonb_typeof(telemetry->'"+field+"')='array') AS with_"+field+
+    ",count(*) FILTER (WHERE CASE WHEN jsonb_typeof(telemetry->'"+field+"')='array' "
+    "THEN jsonb_array_length(telemetry->'"+field+"')>256 ELSE false END) AS capped_"+field
+    for field in ("tool_failure_details","context_attribution","retry_history","deployed_revisions","termination_details")
+) + " FROM combined"
+
+# Query only the already retained callback observations. A reported failure
+# does not establish dispatch or effect certainty; old or unclassified codes
+# stay null. Reuse the owner/phase fences of the existing callback queries.
+# Numeric gateway attribution uses the existing owner-derived origin key and
+# gateway invocation identity. No payload escrow decryption, guessed tokenizer
+# split, or association based merely on time/model similarity.
+GATEWAY_CONTEXT_SIZES = """
+SELECT request_id AS model_call_id,occurred_at,workflow_phase,agent_role,requested_model,
+       status,input_tokens AS provider_input_tokens,output_tokens AS provider_output_tokens,
+       context_request_bytes AS normalized_request_bytes,
+       context_instruction_bytes AS instruction_message_bytes,
+       context_user_bytes AS user_role_message_bytes,
+       context_assistant_bytes AS assistant_role_message_bytes,
+       context_tool_result_bytes AS tool_result_message_bytes,
+       context_other_message_bytes AS other_message_bytes,
+       context_schema_bytes AS tool_definition_array_bytes,
+       context_overhead_bytes AS envelope_other_bytes,
+       context_reserved_output_tokens AS reserved_output_tokens,
+       CASE WHEN context_request_bytes IS NOT NULL THEN 'gateway_normalized_json' END AS measurement,
+       CASE WHEN deployed_sha ~ '^[0-9a-f]{40}$' THEN deployed_sha END AS deployed_sha,
+       deployment_id
+FROM model_usage_events
+WHERE origin_key=$1 AND origin_request_id=$2
+ORDER BY occurred_at DESC,request_id DESC LIMIT 101
+"""
+
+CALLBACK_TOOL_FAILURES = """
+WITH calls AS (
+""" + " UNION ALL ".join("(" + sql + ")" for sql in (
+    CALLBACK_EVENTS, FAILED_CALLBACK_EVENTS, FAILED_WORKFLOW_CALLBACK_EVENTS
+)) + """
+)
+SELECT source,goal_id,phase,recorded_at,sequence,family,outcome,error_code,
+       started_offset_ms,duration_ms
+FROM calls WHERE kind='tool' AND outcome IN ('failed','unknown','approval_required','unfinished')
+ORDER BY recorded_at,source,goal_id,phase,sequence LIMIT 513
+"""
+
+# Recent, bounded chat-only sample; counts refer to callback observations,
+# not unique incidents, provider dispatches, or an exhaustive failure history.
+RECENT_CALLBACK_FAILURE_GROUPS = """
+WITH sampled AS MATERIALIZED (
+    SELECT owner_id,request_id,updated_at,
+           CASE WHEN status='uncertain' THEN failure_evidence->'execution_telemetry'
+                ELSE response->'execution_telemetry' END AS telemetry
+    FROM dz_first_party_chat_requests WHERE updated_at>=now()-interval '30 days'
+      AND status IN ('completed','uncertain')
+    ORDER BY updated_at DESC,owner_id,request_id LIMIT 1000
+), failures AS (
+    SELECT s.owner_id,s.request_id,s.updated_at,
+           CASE WHEN e.event->>'family' IN ('prepare_mcp_action','describe_mcp_action','invoke_tool',
+               'describe_tool','mcp_capability','computer_capability','artifact_capability',
+               'operly_capability','persistent_capability','web_search','web_fetch','read_file',
+               'write_file','edit_file','ls','glob','grep','task','eval')
+               THEN e.event->>'family' ELSE 'other' END AS family,
+           e.event->>'outcome' AS outcome,
+           """ + CALLBACK_ERROR_EXPRESSION + """ AS error_code
+    FROM sampled s
+    CROSS JOIN LATERAL generate_series(0,
+       CASE WHEN jsonb_typeof(s.telemetry->'call_observations')='array'
+            THEN least(jsonb_array_length(s.telemetry->'call_observations'),256)-1
+            ELSE -1 END) AS i(idx)
+    CROSS JOIN LATERAL (SELECT (s.telemetry->'call_observations')->i.idx AS event) AS e
+    WHERE e.event->>'kind'='tool'
+      AND e.event->>'outcome' IN ('failed','unknown','approval_required','unfinished')
+)
+SELECT family,outcome,error_code,count(*) AS observed_callbacks,
+       count(DISTINCT (owner_id,request_id)) AS affected_requests,
+       min(updated_at) AS first_receipt_at,max(updated_at) AS last_receipt_at
+FROM failures GROUP BY family,outcome,error_code
+ORDER BY observed_callbacks DESC,family,outcome,error_code LIMIT 101
+"""
+
 WORKFLOW_FAILURE_COVERAGE = """
 SELECT state,count(*) AS terminal_workflows,
        count(*) FILTER (WHERE jsonb_typeof(failure_evidence)='object') AS with_diagnostics,
@@ -988,6 +1184,13 @@ FROM timings GROUP BY connection_key,stage
 ORDER BY observed_operations DESC,connection_reference,stage LIMIT 101
 """
 
+# Full keys are internal only for provider matching. Public history continues
+# to expose only the existing shortened pseudonymous connection reference.
+MCP_CONNECTION_HISTORY_INTERNAL = MCP_CONNECTION_HISTORY.replace(
+    "left(connection_key,20) AS connection_reference",
+    "connection_key AS connection_reference"
+)
+
 TRACE_EXPORT_SAMPLE = """
 SELECT trace_id,max(occurred_at) AS latest_event
 FROM model_usage_events WHERE occurred_at>=now()-interval '24 hours'
@@ -1057,7 +1260,11 @@ GROUP BY day,surface,event ORDER BY day DESC,surface,event LIMIT 241
 # Append-only callback journal is independent of completion receipts.
 JOURNAL_EVENTS = """
 SELECT j.attempt_id,j.goal_id,j.phase,j.ordinal,j.event,j.kind,j.family,
-       j.offset_ms,j.duration_ms,j.outcome,j.omitted,j.recorded_at
+       j.offset_ms,j.duration_ms,j.outcome,j.omitted,j.recorded_at,
+       CASE WHEN to_jsonb(j)->>'deployed_sha' ~ '^[0-9a-f]{40}$'
+            THEN to_jsonb(j)->>'deployed_sha' END AS deployed_sha,
+       CASE WHEN to_jsonb(j)->>'deployment_id' ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+            THEN (to_jsonb(j)->>'deployment_id')::uuid END AS deployment_id
 FROM dz_execution_journal j
 JOIN dz_first_party_chat_requests r ON r.owner_id=j.owner_id AND r.request_id=j.request_id
 WHERE j.request_id=$1
@@ -1145,7 +1352,7 @@ async def _origin_key(connect, request_id):
     return None
 
 
-async def evidence(ledger, view, request_id=None, *, filters=None):
+async def evidence(ledger, view, request_id=None, *, filters=None, request=None):
     from agent_platform.first_party_chat import _conversation_db
     from identity.http_bridge import _identity_db
 
@@ -1212,12 +1419,23 @@ async def evidence(ledger, view, request_id=None, *, filters=None):
                 _read(_conversation_db, CLIENT_TIMINGS,request_id,limit=20),
                 _read(_conversation_db, JOURNAL_EVENTS,request_id,limit=1024))
             result["sources"].update(zip(names, reports))
+            diagnostic_names = ("tool_failure_details","context_attribution","retry_history",
+                                "deployed_revisions","termination_details","diagnostic_coverage","callback_tool_failures")
+            diagnostic_reports = await asyncio.gather(*(
+                _read(_conversation_db,sql,request_id,limit=limit) for sql,limit in (
+                    (TOOL_FAILURE_DETAILS,256),(CONTEXT_ATTRIBUTION,256),(RETRY_HISTORY,256),
+                    (DEPLOYED_REVISIONS,256),(TERMINATION_DETAILS,256),(DIAGNOSTIC_COVERAGE,1),(CALLBACK_TOOL_FAILURES,512))))
+            result["sources"].update(zip(diagnostic_names,diagnostic_reports))
+            result["sources"]["gateway_context_sizes"]={"state":"unavailable","rows":[],"truncated":False}
             try:
                 key = await _origin_key(_conversation_db, request_id)
-                async with asyncio.timeout(5):
-                    result["inference"] = (
-                        await ledger.observations(origin_key=key, request_id=request_id, limit=100)
-                        if key else None)
+                if key:
+                    result["sources"]["gateway_context_sizes"] = await _read(
+                        usage_db,GATEWAY_CONTEXT_SIZES,key,request_id)
+                    async with asyncio.timeout(5):
+                        result["inference"] = await ledger.observations(origin_key=key,request_id=request_id,limit=100)
+                else:
+                    result["inference"] = None
             except Exception:
                 result["inference"] = None
             result["note"] = ("Inference correlation is owner-derived; older unlinked calls are excluded. "
@@ -1227,10 +1445,29 @@ async def evidence(ledger, view, request_id=None, *, filters=None):
                               "Root stream tool events overlap callback observations; do not sum them. "
                               "Selection counts describe the harness boundary, not verified provider acceptance. "
                               "Callback ancestry links only within each collector, not a complete distributed trace. "
+                              "Termination codes are allowlisted observations, not inferred root causes; callback token totals are not per-source attribution or billing. Detailed diagnostics depend on producer receipt coverage; missing fields are unknown. Gateway context sizes partition normalized JSON bytes, not tokenizer counts or exact outbound provider wire bytes. User/assistant roles may include history. "
                               "Journal records are best-effort writer commits, not dispatch or external-effect receipts; "
-                              "the most recent batch can be lost on a crash.")
+                              "the most recent batch can be lost on a crash. Journal deployment identity is recorded by the process that observed the execution; missing identity is unknown.")
         else:
-            result["note"] = "Correlation withheld: exactly one matching persisted chat request is required."
+            # An absent or inaccessible application ledger must not hide
+            # whether the gateway independently observed the origin UUID.
+            # Return aggregate metadata only: no owner, trace or call IDs.
+            if requests["state"] != "available":
+                reason = "Application request lookup unavailable"
+            elif not requests["rows"]:
+                reason = "No persisted application request matched"
+            else:
+                reason = "Multiple persisted application requests matched"
+            result["sources"]["uncorrelated_gateway_coverage"] = await _read(
+                usage_db, """SELECT count(*) AS recorded_calls,
+                    count(nullif(trace_id,'')) AS with_trace_id,
+                    min(occurred_at) AS first_observed_at,
+                    max(occurred_at) AS last_observed_at
+                    FROM model_usage_events WHERE origin_request_id=$1""",
+                request_id, limit=1)
+            result["note"] = (reason + ". Gateway counts are independent evidence only; "
+                              "owner-scoped call details remain withheld until exactly one "
+                              "persisted application request is resolved.")
         result["request_id"] = str(request_id)
     elif view == "tools":
         summary, coverage = await asyncio.gather(_read(_conversation_db, TOOL_SUMMARY),
@@ -1253,6 +1490,42 @@ async def evidence(ledger, view, request_id=None, *, filters=None):
                           "Old inflight timestamps and retry due dates are attention signals, not proof of a stalled worker. "
                           "Claimed cron runs do not establish completion. Outbox sent markers do not establish downstream "
                           "receipt. Hatchet internal queues and worker heartbeats are not queried.")
+    elif view == "analytics":
+        from admin_metrics import TOKEN_TOTALS,TOKEN_DAILY,attributed_tokens
+        names=("retained_token_totals","daily_token_usage","engagement","daily_activity","attributed_daily_tokens")
+        reports=await asyncio.gather(_read(usage_db,TOKEN_TOTALS,limit=1),_read(usage_db,TOKEN_DAILY,limit=90),
+            _read(_conversation_db,PRODUCT_ACTIVITY,limit=1),_read(_conversation_db,PRODUCT_DAILY,limit=30),
+            attributed_tokens(_conversation_db,usage_db))
+        result["sources"].update(zip(names,reports))
+        result["note"]=("UTC calendar days. Cumulative totals cover retained model usage records, not necessarily all historical consumption. "
+            "Missing tokens are unknown, not zero. Daily average is known tokens per distinct owner of matched recent first-party chat origins; "
+            "not a platform-wide average or a count of registered accounts. Scheduled and unlinked usage is not included in that average.")
+    elif view == "errors":
+        from admin_metrics import MODEL_ERRORS
+        from admin_records import HTTP_ERRORS,HTTP_ERROR_GROUPS
+        names=("recent_http_errors","http_error_groups","recent_model_failures","requests_needing_attention","workflow_attention","tool_failure_summary","client_daily_activity","stale_journal_attempts","recent_callback_failure_groups")
+        reports=await asyncio.gather(_read(_conversation_db,HTTP_ERRORS),_read(_conversation_db,HTTP_ERROR_GROUPS),
+            _read(usage_db,MODEL_ERRORS),_read(_conversation_db,REQUEST_ATTENTION),
+            _read(_conversation_db,INCIDENT_WORKFLOWS),_read(_conversation_db,TOOL_SUMMARY),
+            _read(_conversation_db,CLIENT_ACTIVITY_DAILY,limit=240),_read(_conversation_db,JOURNAL_ATTENTION),
+            _read(_conversation_db,RECENT_CALLBACK_FAILURE_GROUPS))
+        result["sources"].update(zip(names,reports))
+        result["note"]=("Separate bounded sources for recent HTTP, model, request, workflow and tool failures. "
+            "They can overlap; do not sum them into a unique incident count. HTTP history begins with journal deployment; "
+            "handled logical failures may not have HTTP error status. Callback failure groups sample at most 1,000 recent chat receipts and 256 callbacks per receipt; workflow phases are excluded. Missing records do not establish success.")
+    elif view == "mcp":
+        from admin_metrics import mcp_inventory,mcp_accounts,mcp_observed_providers
+        registry,connections,internal_history=await asyncio.gather(mcp_inventory(),
+            mcp_accounts(request) if request is not None else asyncio.sleep(0,result={"state":"unavailable","rows":[],"truncated":False}),
+            _read(_conversation_db,MCP_CONNECTION_HISTORY_INTERNAL))
+        provider_operations=await mcp_observed_providers(request,internal_history,registry)
+        history={**internal_history,"rows":[{**r,"connection_reference":r["connection_reference"][:20]}
+                                            for r in internal_history["rows"]]}
+        result["sources"].update({"reviewed_provider_catalog":registry,"connection_counts":connections,
+            "recent_connection_operations":history,"observed_provider_operations":provider_operations})
+        result["note"]=("Reviewed registry capabilities are not a live remote tool list or proof of account authorization. "
+            "Connection state is persisted; an expired access token may be refreshable. Counts are grouped by provider and state; "
+            "owners can appear in several groups. History is pseudonymous and bounded. Provider aggregates match retained describe/invoke observations to the current reviewed catalog and sampled connection inventory; describe may use a cache. Unmatched or omitted groups are unknown, not zero. No account secrets are returned.")
     elif view == "product":
         names = ("engagement", "daily_activity", "first_observed_retention")
         queries = ((PRODUCT_ACTIVITY, 1), (PRODUCT_DAILY, 30), (PRODUCT_RETENTION, 60))

@@ -282,8 +282,8 @@ async def stop_cron(cron_id:UUID,request:Request):
 
 
 def tools(*,owner,session_hash,conversation_id,request_id,grant,prepare_draft=None,claim=None,
-          mcp_connection_ids=(),client_surface=None,appearance_ready=False,
-          media_allowed=False,computer_allowed=False):
+          mcp_connection_ids=(),client_surface=None,appearance_ready=False,client_timezone=None,
+          media_allowed=False,computer_allowed=False,authorize_activation=None):
     from langchain_core.tools import tool,ToolException
 
     @tool
@@ -309,7 +309,7 @@ def tools(*,owner,session_hash,conversation_id,request_id,grant,prepare_draft=No
             if type(max_runs) is not int or type(days) is not int or not 1<=max_runs<=MAX_RUNS or not 1<=days<=MAX_DAYS:
                 raise ValueError("Cron grant bounds exceeded")
             plan=native.WorkflowPlan(objective=objective,phases=phases,conversation_id=conversation_id,request_id=request_id,
-                mcp_connection_ids=list(mcp_connection_ids),client_surface=client_surface,
+                mcp_connection_ids=list(mcp_connection_ids),client_surface=client_surface,client_timezone=client_timezone,
                 allow_appearance=bool(appearance_ready and native.uses_appearance(phases)),
                 allow_media=bool(media_allowed and native.uses_media(phases)),
                 allow_computer=bool(computer_allowed and native.uses_computer_steps(phases)))
@@ -323,6 +323,8 @@ def tools(*,owner,session_hash,conversation_id,request_id,grant,prepare_draft=No
                 claim("cron")
             if not direct:
                 return await prepare_draft("cron",plan,cron={"expression_utc":expression,"max_runs":max_runs,"days":days})
+            if authorize_activation is not None:
+                await authorize_activation("cron",request_id,"create")
             return await create(owner=owner,session_hash=session_hash,plan=plan,
                                 expression=expression,max_runs=max_runs,days=days)
         except ToolException:

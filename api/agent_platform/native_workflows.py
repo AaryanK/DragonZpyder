@@ -242,6 +242,7 @@ class WorkflowPlan(BaseModel):
     acceptance_version:int=Field(default=0,ge=0,le=2,strict=True)
     origin_artifacts:list[ArtifactInput]=Field(default_factory=list,max_length=5)
     client_surface:str|None=None
+    client_timezone:str|None=None
     allow_appearance:bool=Field(default=False,strict=True)
     allow_media:bool=Field(default=False,strict=True)
     capability_contracts:dict[str,str]=Field(default_factory=dict)
@@ -399,6 +400,9 @@ def validate_plan(plan:WorkflowPlan):
     from .artifact_evidence import _workspace_path
     from .artifacts import filename
     absolute_start(plan,datetime.now(timezone.utc))
+    from .client_clock import valid_timezone
+    if plan.client_timezone is not None and valid_timezone(plan.client_timezone) is None:
+        raise WorkflowPlanRejected("invalid_client_timezone")
     contracts=workflow_plan_contracts(plan)
     if plan.allow_appearance != uses_appearance(plan.phases):
         raise WorkflowPlanRejected("invalid_appearance_scope")
@@ -470,6 +474,8 @@ def validate_plan(plan:WorkflowPlan):
         frozen.pop("origin_artifacts")
     if plan.client_surface is None:
         frozen.pop("client_surface")
+    if plan.client_timezone is None:
+        frozen.pop("client_timezone")
     if not plan.allow_appearance:
         frozen.pop("allow_appearance")
     if not plan.allow_media:
@@ -586,7 +592,7 @@ async def create_budget(goal_id,ceiling,http):
         raise RuntimeError("Parent budget evidence missing")
 
 
-async def schedule(*,owner,session_hash,plan,http,origin_budget=None,trigger_fired=False):
+async def schedule(*,owner,session_hash,plan,http,origin_budget=None,trigger_fired=False,recovery_started_at=None):
     """Admit a durable goal, then dispatch its first wake.
 
     Only trusted cron/event dispatchers pass trigger_fired after claiming a
@@ -600,6 +606,12 @@ async def schedule(*,owner,session_hash,plan,http,origin_budget=None,trigger_fir
     require_acceptance(plan)
     now=datetime.now(timezone.utc)
     requested_start=absolute_start(plan,now)
+    if recovery_started_at is not None and requested_start is None and not trigger_fired:
+        # Preserve the original relative time instead of silently shifting the
+        # schedule by the time spent recovering an interrupted foreground turn.
+        if recovery_started_at.tzinfo is None:
+            raise ValueError("Recovery scheduling origin must be timezone aware")
+        requested_start=recovery_started_at+timedelta(minutes=plan.start_after_minutes)
     immediate=trigger_fired and requested_start is None and plan.start_after_minutes==1
     await verify_authority(owner,session_hash)
     from . import artifacts
@@ -895,7 +907,8 @@ async def resume(goal_id:UUID,request:Request):
 def native_workflow_tools(*,owner,session_hash,conversation_id,request_id,
                           attachment_ids,mcp_connection_ids,allow_computer,http,origin_budget=None,
                           dispatch_allowed=True,prepare_draft=None,claim=None,
-                          cancel_allowed=None,draft_computer=False,client_surface=None,appearance_ready=False,media_allowed=False):
+                          cancel_allowed=None,draft_computer=False,client_surface=None,appearance_ready=False,media_allowed=False,client_timezone=None,
+                          origin_run_id=None,authorize_activation=None,recovery_started_at=None):
     """Bind candidate tools; discovery is not permission to dispatch.
 
     First-party model-led turns supply a trusted consent decision and an inert
@@ -967,6 +980,9 @@ def native_workflow_tools(*,owner,session_hash,conversation_id,request_id,
                 direct = (dispatch_allowed and (not use_computer or allow_computer)
                           and not workflow_action_keys(phases)
                           and not any(p.tool_chain and any(t.tool in {"appearance_update","workspace_values_update","workspace_layout_update","shared_application_update"} for t in p.tool_chain.steps) for p in phases))
+                if direct and recovery_started_at is not None and start_at is None:
+                    if recovery_started_at+timedelta(minutes=start_after_minutes)<=datetime.now(timezone.utc)+timedelta(seconds=10):
+                        direct=False
                 if not direct:
                     if prepare_draft is None:
                         raise WorkflowAdmissionRejected(403,"workflow_confirmation_required","Explicit workflow authority required")
@@ -977,7 +993,7 @@ def native_workflow_tools(*,owner,session_hash,conversation_id,request_id,
                         start_after_minutes=start_after_minutes,start_at=start_at,
                         conversation_id=conversation_id,request_id=request_id,
                         attachment_ids=attachment_ids,mcp_connection_ids=mcp_connection_ids,
-                        allow_computer=bool(use_computer or allow_computer),client_surface=client_surface,
+                        allow_computer=bool(use_computer or allow_computer),client_surface=client_surface,client_timezone=client_timezone,
                         allow_appearance=bool(appearance_ready and uses_appearance(phases)),
                         allow_media=bool(media_allowed and uses_media(phases)))
                     require_acceptance(draft)
@@ -1001,21 +1017,24 @@ def native_workflow_tools(*,owner,session_hash,conversation_id,request_id,
                     # never all account files or model-supplied IDs.
                     generated=await db.fetch("""SELECT id FROM dz_agent_artifacts
                         WHERE owner_id=$1 AND run_id=$2 AND direction='generated' AND storage_state='ready'
-                        ORDER BY created_at,id LIMIT 6""",owner,request_id)
+                        ORDER BY created_at,id LIMIT 6""",owner,origin_run_id or request_id)
                     selected=list(dict.fromkeys([*attachment_ids,*[item["id"] for item in generated]]))
                     if len(selected)>5:
                         raise ValueError("Origin artifact handoff exceeds bound")
-                    snapshot=await save_workspace(db,owner,request_id,runtime.state.get("files",{}))
+                    snapshot=await save_workspace(db,owner,origin_run_id or request_id,runtime.state.get("files",{}))
                 stage="plan_validation"
                 plan=WorkflowPlan(objective=objective,phases=[WorkflowPhase.model_validate(p.model_dump()) for p in phases],start_after_minutes=start_after_minutes,start_at=start_at,
                     conversation_id=conversation_id,request_id=request_id,attachment_ids=selected,
                     mcp_connection_ids=mcp_connection_ids,allow_computer=allow_computer,workspace_snapshot=snapshot,
-                    client_surface=client_surface,allow_appearance=bool(appearance_ready and uses_appearance(phases)),
+                    client_surface=client_surface,client_timezone=client_timezone,allow_appearance=bool(appearance_ready and uses_appearance(phases)),
                         allow_media=bool(media_allowed and uses_media(phases)))
                 require_acceptance(plan)
                 validate_plan(plan)
                 stage="schedule"
-                result=await schedule(owner=owner,session_hash=session_hash,plan=plan,http=http,origin_budget=origin_budget)
+                if authorize_activation is not None:
+                    await authorize_activation("finite",request_id,"create")
+                result=await schedule(owner=owner,session_hash=session_hash,plan=plan,http=http,origin_budget=origin_budget,
+                    **({"recovery_started_at":recovery_started_at} if recovery_started_at is not None else {}))
                 dispatch_closed=True
                 return result
             except WorkflowAdmissionRejected as exc:
@@ -1089,13 +1108,14 @@ def make_native_workflow_task(hatchet):
                   concurrency=2,retries=2,execution_timeout=timedelta(minutes=18))
     async def run(input:WorkflowWake,ctx)->dict:
         endpoint,token=_worker_endpoint()
+        long_compute=os.getenv('DRAGONZPYDER_COMPUTER_DURABLE_LONG_COMMANDS_ENABLED')=='1'
         async with httpx.AsyncClient(trust_env=False,follow_redirects=False) as http:
             for _ in range(MAX_STEPS+1):
                 from observability import operation_span,outbound_trace_headers
                 with operation_span("worker.workflow.wake") as span:
                     span.set_attribute("dragonzpyder.goal_id",str(input.goal_id))
                     response=await http.post(endpoint,json=input.model_dump(mode="json",exclude_defaults=True),
-                        headers={"Authorization":"Bearer "+token,**outbound_trace_headers()},timeout=220)
+                        headers={"Authorization":"Bearer "+token,**outbound_trace_headers()},timeout=660 if long_compute else 220)
                     span.set_attribute("http.response.status_code",response.status_code)
                 if response.status_code!=200 or len(response.content)>16000:
                     raise RuntimeError("Workflow wake outcome unavailable")
@@ -1114,6 +1134,15 @@ def make_native_workflow_task(hatchet):
                 if result.get("state")!="active" or result.get("reason")=="sandbox_capacity_wait":
                     # The persisted wait marker is picked up by Hatchet maintenance.
                     # Do not hold an execution slot or replay an in-flight phase.
+                    return result
+                if long_compute:
+                    # One completed phase per wake leaves room for the next
+                    # full phase within Hatchet's independent execution limit.
+                    # Maintenance recovers a lost dispatch from persisted state.
+                    try:
+                        await run.aio_schedule(run_at=datetime.now(timezone.utc)+timedelta(seconds=1),input=input)
+                    except Exception:
+                        log.warning('DZ_LONG_COMPUTE_NEXT_PHASE_DISPATCH_UNCONFIRMED')
                     return result
         raise RuntimeError("Workflow exceeded phase bound")
     return run
@@ -1208,6 +1237,34 @@ def make_sandbox_maintenance_task(hatchet):
         result["scheduled"]=scheduled
         return result
     return run
+
+
+def make_foreground_recovery_task(hatchet):
+    """Same private worker, separate bounded foreground wake, no user scheduler."""
+    @hatchet.task(name="dragonzpyder-foreground-recovery",input_validator=SandboxMaintenanceInput,
+                  on_crons=["*/2 * * * *"],concurrency=1,retries=0,
+                  execution_timeout=timedelta(minutes=12))
+    async def run(input:SandboxMaintenanceInput,ctx)->dict:
+        endpoint,token=_worker_endpoint()
+        endpoint=endpoint.removesuffix("/native-workflow/wake")+"/foreground-recovery"
+        async with httpx.AsyncClient(trust_env=False,follow_redirects=False) as http:
+            response=await http.post(endpoint,json={},headers={"Authorization":"Bearer "+token},timeout=640)
+            if response.status_code!=200 or len(response.content)>4000:
+                raise RuntimeError("Foreground recovery outcome unavailable")
+            return response.json()
+    return run
+
+
+@router.post("/internal/agents/foreground-recovery")
+async def foreground_recovery(payload:SandboxMaintenanceInput,request:Request):
+    token=os.getenv("DRAGONZPYDER_NATIVE_DURABLE_WORKER_TOKEN","")
+    if len(token)<40 or not hmac.compare_digest(request.headers.get("authorization",""),"Bearer "+token):
+        raise HTTPException(403,"Dedicated workflow worker required")
+    from .foreground_recovery import resume_one
+    try:
+        return await asyncio.wait_for(resume_one(request),timeout=630)
+    except TimeoutError:
+        raise HTTPException(503,"Foreground recovery deadline reached") from None
 
 
 @router.post("/internal/agents/sandbox-maintenance")
@@ -1524,6 +1581,7 @@ async def execute_phase(goal_id,app_state):
                 return await stop("checkpoint_service_unavailable")
             recovering=row["state"]=="inflight"
             chain_result=None
+            compute_phase_deadline=180
             phase_computer=plan.allow_computer and (phase.tool_chain is None or any(
                 workflow_plan_contracts(plan)[step.tool].requires_computer for step in phase.tool_chain.steps))
             checkpoint=None
@@ -1578,6 +1636,8 @@ async def execute_phase(goal_id,app_state):
                         from .computer_run import ComputerAdmissionDenied
                         policy=ComputerAdmissionPolicy.from_environment()
                         transport=ScopedComputerTransport.from_environment()
+                        if transport.durable_command_deadline_limit == 480:
+                            compute_phase_deadline=600
                         snapshot_mode=checkpoint is not None
                         if snapshot_mode:
                             # A deterministic phase owns its workspace, not the
@@ -1620,7 +1680,7 @@ async def execute_phase(goal_id,app_state):
                             return {"goal_id":str(goal_id),"state":"active","reason":"sandbox_capacity_wait"}
                         run=admitted_run(db_factory=_conversation_db,owner=owner,run_id=allocation_id,
                             policy=policy,transport=transport,authorize=authorize,pre_reserved=True,
-                            max_calls=64 if snapshot_mode else 16)
+                            max_calls=64 if snapshot_mode else 16, deadline_seconds=compute_phase_deadline)
                         run.telemetry=run_telemetry
                     elif not recovering:
                         claimed=await db.fetchval("""UPDATE dz_native_workflows SET state='inflight',updated_at=now()
@@ -1705,7 +1765,7 @@ async def execute_phase(goal_id,app_state):
                             chain_result=await asyncio.wait_for(execute_chain(phase.tool_chain,tools=chain_tools,
                                 dependencies=chain_dependencies,origin=origin,authorize=authorize,
                                 allow_computer=phase_computer,telemetry=run_telemetry,checkpoint=checkpoint,
-                                workspace_capture=workspace_capture,reconcilers=reconcilers),timeout=180 if run or plan.allow_media else 90)
+                                workspace_capture=workspace_capture,reconcilers=reconcilers),timeout=compute_phase_deadline if run else (180 if plan.allow_media else 90))
                             current={"messages":chain_result["messages"],"files":workspace}
                         finally:
                             if run and not await run.close():
@@ -1714,13 +1774,13 @@ async def execute_phase(goal_id,app_state):
                         agent=build_agent(model,runtime._checkpointer,parent_job_id=str(goal_id),
                             delegated_tools=delegated or None,artifact_tools=native_artifacts,
                             computer_run=run,computer_artifacts=computer_binding,telemetry=run_telemetry,
-                            client_surface=plan.client_surface)
+                            client_surface=plan.client_surface,client_timezone=plan.client_timezone)
                         graph_input={"messages":[{"role":"user","content":prompt,"id":str(run_id)}]}
                         if workspace:
                             graph_input["files"]=workspace
                         try:
                             result=await execute_once(agent.ainvoke(graph_input,config=config),
-                                timeout_seconds=180 if run else 90,check_authority=authorize,
+                                timeout_seconds=compute_phase_deadline if run else 90,check_authority=authorize,
                                 poll_seconds=.5,timeout_message="Workflow phase deadline")
                             current=exact_turn_state(result,turn_id=str(run_id),prompt=prompt,require_answer=True)
                         finally:

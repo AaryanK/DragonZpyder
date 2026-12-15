@@ -296,3 +296,13 @@ export async function parse3DXMLPackage(zip){
  if(seen.size!==refs.size||seenReps.size!==reps.size)throw Error("Unresolved or disconnected 3DXML components");
  return packPreviewMeshes(output);
 }
+
+
+// Finite camera vocabulary shared by typed and local speech input.
+// Never interpret arbitrary natural language, tool names or compound commands.
+const CAMERA_COMMANDS=Object.freeze({"rotate left":"rotate_left","rotate right":"rotate_right","rotate up":"rotate_up","rotate down":"rotate_down","pan left":"pan_left","pan right":"pan_right","pan up":"pan_up","pan down":"pan_down","zoom in":"zoom_in","zoom out":"zoom_out","reset view":"reset","toggle wireframe":"wireframe"});
+export function spatialCommand(text){
+ if(typeof text!=="string"||text.length>64)return null;
+ const normalized=text.trim().toLowerCase().replace(/[.!?]$/,"").replace(/\s+/g," ");
+ return Object.hasOwn(CAMERA_COMMANDS,normalized)?CAMERA_COMMANDS[normalized]:null;
+}

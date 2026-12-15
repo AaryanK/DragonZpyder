@@ -147,7 +147,11 @@ class NativeChatView(context: Context, private val dark: Boolean, private val ac
         setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindowOrReleasedFromPool)
         setContent { Workspace() }
     }
-    fun clearMessages() = rows.clear()
+    private data class MemorySuggestion(val content:String,val review:Runnable)
+    private var memorySuggestion by mutableStateOf<MemorySuggestion?>(null)
+    fun showMemorySuggestion(content:String,review:Runnable){memorySuggestion=MemorySuggestion(content,review)}
+    fun clearMemorySuggestion(){memorySuggestion=null}
+    fun clearMessages(){rows.clear();clearMemorySuggestion()}
     fun append(role: String, content: String) { rows.add(Message(role, content)) }
 
     @Composable private fun Workspace() {
@@ -193,6 +197,20 @@ class NativeChatView(context: Context, private val dark: Boolean, private val ac
                     ) {
                         if(rows.isEmpty())item { Welcome() }
                         items(rows){ message-> MessageRow(message) }
+                        memorySuggestion?.let { suggestion ->
+                            item {
+                                Surface(shape=RoundedCornerShape(14.dp),color=panel,border=BorderStroke(1.dp,line),modifier=Modifier.fillMaxWidth()){
+                                    Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+                                        Text("Optional memory suggestion",fontSize=14.sp,fontWeight=FontWeight.SemiBold,color=ink)
+                                        Text(suggestion.content,fontSize=13.sp,color=muted)
+                                        Row {
+                                            TextButton(onClick={suggestion.review.run()},enabled=!busy){Text("Review and remember")}
+                                            TextButton(onClick={clearMemorySuggestion()},enabled=!busy){Text("Dismiss")}
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         if(busy && rows.isNotEmpty())item {
                             Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
                                 if(executionActivity.isNotBlank())Surface(shape=RoundedCornerShape(14.dp),color=panel,border=BorderStroke(1.dp,line),modifier=Modifier.fillMaxWidth()){
@@ -250,7 +268,7 @@ class NativeChatView(context: Context, private val dark: Boolean, private val ac
                 item{DrawerRow("connections","Connections & tools",false){select(actions::connections)}}
                 if(filesAvailable)item{DrawerRow("attach","Library",false){select(actions::files)}}
                 if(goalsAvailable)item{DrawerRow("tasks","Activity",false){select(actions::tasks)}}
-                if(legacyActionsAvailable)item{DrawerRow("approvals","Approvals",false){select(actions::approvals)}}
+                item{DrawerRow("approvals","Approvals",false){select(actions::approvals)}}
                 item{DrawerSection("Conversations")}
                 if(busy)item{Text("Browse your history while a request runs. Open another chat after it settles.",color=muted,fontSize=12.sp,modifier=Modifier.padding(10.dp))}
                 if(historyError)item{Text("Could not refresh history",color=muted,fontSize=12.sp,modifier=Modifier.padding(10.dp))}

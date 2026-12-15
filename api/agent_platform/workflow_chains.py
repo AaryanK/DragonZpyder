@@ -25,6 +25,7 @@ CONTRACTS = {
     "workflow_sum": ("value (numeric sum)", "pure", ("values",)),
     "workflow_assert": ("value=true; rejects false", "pure", ("condition",)),
     "workflow_table": ("Validated shared application table from selected JSON records", "pure", ("records",)),
+    "workflow_dataset": ("Exact ordered typed worksheet values from uniquely labelled structured records", "pure", ("records",)),
     "web_search": ("Search report: results, source_reads, sources_read", "read", ("query",)),
     "web_fetch": ("Granted source read: url, text, ok, digest when present", "read", ("url",)),
     "inspect_attachment": ("Selected file metadata and text chunk, next_offset", "read", ("file_id", "offset")),
@@ -56,6 +57,7 @@ PURE_RESULT_PROPERTIES = {
     "workflow_sum": {"value": {"type": "number"}},
     "workflow_assert": {"value": {"type": "boolean", "const": True}},
     "workflow_table": {"data": {}},
+    "workflow_dataset": {"values": {"type": "array", "items": {"type": "string"}}},
 }
 STEP_ENVELOPE_FIELDS = frozenset({"ok", "result", "skipped", "error"})
 REFERENCE_HELP = (
@@ -195,6 +197,16 @@ def validate_chain(chain: ToolChain, *, dependencies, allow_computer, available=
             raise ChainRejected("chain_computer_not_authorized")
         if set(step.arguments)&set(step.bindings) or not set(step.bindings)<=set(contract.bindable_arguments):
             raise ChainRejected("chain_argument_binding_denied")
+        if step.tool=="workflow_dataset":
+            try:
+                args=step.arguments
+                if set(args)-{"records","labels","label_field","value_field","value_kind"} or ("records" not in args and "records" not in step.bindings):
+                    raise ValueError("Invalid projection arguments")
+                _validate_dataset_projection(args.get("labels"),args.get("label_field"),args.get("value_field"),args.get("value_kind","numeric"))
+                if "records" in args:
+                    _project_dataset_values(args["records"],args["labels"],args["label_field"],args["value_field"],args.get("value_kind","numeric"))
+            except (ValueError,TypeError,KeyError):
+                raise ChainRejected("chain_dataset_projection_invalid") from None
         if step.tool=="appearance_update":
             from .product_appearance import AppearancePatch, AppearanceInput
             from pydantic import ValidationError
@@ -240,24 +252,34 @@ def validate_chain(chain: ToolChain, *, dependencies, allow_computer, available=
                     if set(step.arguments)!=set(target) or step.bindings:
                         raise ValueError("Dataset identity must be literal")
                 else:
-                    if set(step.arguments)-set(target)-{"expected_revision","values","value_kind"} or ("values" not in step.arguments and "values" not in step.bindings):
+                    if set(step.arguments)-set(target)-{"expected_revision","values","value_kind","expected_labels"} or ("values" not in step.arguments and "values" not in step.bindings):
                         raise ValueError("Dataset values are required")
                     value_ref=step.bindings.get("values")
                     if value_ref is not None and (value_ref.source not in previous_steps or not value_ref.path or value_ref.path[0]!="result"):
                         raise ValueError("Dataset values must bind an earlier structured step result")
+                    labels=step.arguments.get("expected_labels")
+                    if labels is not None:
+                        if not isinstance(labels,list) or not 1<=len(labels)<=24 or any(type(label) is not str or not label.strip() or len(label)>120 for label in labels) or len(set(labels))!=len(labels):
+                            raise ValueError("Invalid expected dataset labels")
+                    if value_ref is not None and previous_steps.get(value_ref.source)=="workflow_dataset":
+                        projection=next(p for p in chain.steps if p.id==value_ref.source)
+                        if value_ref.path!=["result","values"] or labels!=projection.arguments.get("labels") or step.arguments.get("value_kind","numeric")!=projection.arguments.get("value_kind","numeric"):
+                            raise ValueError("Projected values must match literal target labels and kind")
                     revision_ref=step.bindings.get("expected_revision")
                     if revision_ref is not None:
                         prior=next((p for p in chain.steps if p.id==revision_ref.source and p.id in previous_steps),None)
                         if prior is None or prior.tool not in {"workspace_values_get","workspace_values_update"} or revision_ref.path!=["result","revision"] or any(prior.arguments.get(k)!=v for k,v in target.items()):
                             raise ValueError("Revision must refer to the same dataset")
-                    payload={k:v for k,v in step.arguments.items() if k not in target}
+                    payload={k:v for k,v in step.arguments.items() if k not in target and k!="expected_labels"}
                     if revision_ref is not None:
                         payload["expected_revision"]=1
                     if value_ref is not None:
-                        payload["values"]=["0","0"]
+                        payload["values"]=["0"]*(len(labels) if labels is not None else 2)
                     else:
                         payload["values"]=_workspace_scalar_values(payload.get("values"),payload.get("value_kind","numeric"))
                     patch=WorkspaceValuesPatch.model_validate(payload)
+                    if labels is not None and len(labels)!=len(patch.values):
+                        raise ValueError("Target labels and values must have the same length")
                     if patch.expected_revision==0:
                         raise ValueError("Only an existing saved dataset can be updated")
             except (ValueError,TypeError,KeyError,AttributeError):
@@ -318,6 +340,33 @@ def read_ref(ref: ChainRef, outputs):
         else:
             raise ChainFailure("chain_reference_path_invalid")
     return value
+
+def _validate_dataset_projection(labels,label_field,value_field,value_kind):
+    if (not isinstance(labels,list) or not 1<=len(labels)<=24 or
+        any(type(label) is not str or not label.strip() or len(label)>120 for label in labels) or len(set(labels))!=len(labels) or
+        any(type(field) is not str or not field.strip() or len(field)>120 for field in (label_field,value_field)) or
+        label_field==value_field or value_kind not in ("numeric","text","toggle","tasks")):
+        raise ValueError("Invalid literal dataset projection")
+
+def _project_dataset_values(records,labels,label_field,value_field,value_kind):
+    from .first_party_chat import WorkspaceValuesPatch, _workspace_scalar_values
+    _validate_dataset_projection(labels,label_field,value_field,value_kind)
+    if not isinstance(records,list) or len(records)!=len(labels):
+        raise ValueError("Source records must cover precisely the target labels")
+    by_label={}
+    for record in records:
+        if not isinstance(record,dict) or label_field not in record or value_field not in record:
+            raise ValueError("Source field unavailable")
+        label=record[label_field]
+        if type(label) is not str or label not in labels or label in by_label:
+            raise ValueError("Duplicate or unexpected source label")
+        by_label[label]=record[value_field]
+    if set(by_label)!=set(labels):
+        raise ValueError("Incomplete source labels")
+    values=_workspace_scalar_values([by_label[label] for label in labels],value_kind)
+    patch=WorkspaceValuesPatch.model_validate({"expected_revision":1,"values":values,"value_kind":value_kind})
+    packed(patch.values)
+    return patch.values
 
 def pure_tools():
     from langchain_core.tools import tool, ToolException
@@ -381,7 +430,14 @@ def pure_tools():
         data=SharedTable.model_validate({"columns":[{"label":c["label"],"kind":c["kind"]} for c in columns],"rows":rows})
         packed(data.model_dump(mode="json"))
         return {"data":data.model_dump(mode="json")}
-    return [workflow_clock,workflow_value,workflow_compare,workflow_sum,workflow_assert,workflow_table]
+    @tool
+    def workflow_dataset(records:list[dict[str,Any]],labels:list[str],label_field:str,value_field:str,value_kind:Literal["numeric","text","toggle","tasks"]="numeric")->dict:
+        """Map a bounded provider result to exactly the literal target worksheet labels in order. Reject missing, duplicate, unexpected or invalid typed values. Returns values; does not save data or invoke any provider."""
+        try:
+            return {"values":_project_dataset_values(records,labels,label_field,value_field,value_kind)}
+        except (ValueError,TypeError,KeyError):
+            raise ToolException("Dataset projection rejected; source labels or typed values did not match") from None
+    return [workflow_clock,workflow_value,workflow_compare,workflow_sum,workflow_assert,workflow_table,workflow_dataset]
 
 def workflow_bindings(tools):
     return resolve_workflow_bindings({"workflow_primitives": pure_tools(), "bound": tools},

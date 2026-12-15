@@ -1,5 +1,24 @@
 # Implementation and execution flows
 
+## Core harness qualification follow-up (2026-12-15, review branch)
+
+Trusted upstream summarization metadata or the bound summarizer adapter determines compaction attribution. Ordinary input cannot opt into summary transformation by copying its prompt. Numeric input size counters distinguish instructions, user, assistant, tool result and schema bytes. The active checkpoint receipt reader uses injected ToolRuntime state and never searches unrelated threads or previous user turns. The existing bounded LangGraph parallel investigation accepts optional acyclic dependencies: it dispatches independent ready waves through Send, records bounded unverified reports, blocks dependent failures and supports restart of trusted read/virtual graph waves through the existing checkpointer. The paid internal runtime still enforces its existing staging and atomic parent budget gates; this is not a new public production scheduler or automatic external-mutation retry path. API CI includes real SDK mock-transport tests and PostgreSQL restart tests. Cross-objective ancestry, authenticated production fan-out and integrated authoring/MCP replay are still qualification gates.
+
+
+## Core harness bounded inference (2026-12-15, review branch)
+
+The existing metered agent route uses `gateway_client.py` and the canonical validator via `gateway_context.py` before SDK dispatch. Scoped and expanded request envelopes and configured token limits remain unchanged. Recognized tool-free upstream summary prompts are partitioned into bounded rolling requests; unrecognized oversized inputs fail locally rather than being silently truncated. Earlier Deep Agents summary middleware continues to use the existing backend and checkpointer. Successful oversized model-facing receipts can be projected while exact content stays in the graph-local bounded paging cache; failed and uncertain receipts are not replaced. Existing output repair carries an observed budget into one subsequent invocation, within the configured ceiling. Specialist handoffs emphasize independent dependencies, scoped evidence and existing authority; no new execution engine or guaranteed parallelism. Synthetic tests are authored; full CI, durable cross-run resume and authenticated multi-objective qualification remain pending.
+
+The optional Consensus specialist preset enters the existing operator-reviewed public catalog only with its explicit flag, trusted host and egress gate. It uses the same broker search/describe/invoke contract; it does not permit research-thread creation. No deployment changes. CI separately provisions an immutable local embedding model snapshot and runs actual offline retrieval against labeled synthetic cases.
+
+Personal optional adaptive model selection uses the existing foreground request boundary and independently reviewed model tier metrics. Narrow text task signals choose a matching fast, reasoning or authoring benchmark tier; ambiguity retains the configured default. It cannot alter tools, budgets, approval, recovery or provider authorization, and does not apply to attached or media inputs. The Web and Android selector is explicit per request. No live inference evaluation is implied by policy fixtures.
+
+Android account project planning now uses the same authenticated project list, portfolio attention and plan read/write paths as Web. `ProjectPlanningContract` validates exact returned project identity, allowed values and revision; `DragonApi.saveProjectPlan` re-reads server state before UI success. Project planning never activates workflows or grants tool access. New folders are still created through Web. Native instrumentation and device acceptance pending.
+
+### Personal project attention (review branch, 2026-12-15)
+
+`project_planning.py` reads the canonical owner project graph and derives bounded priority/deadline/dependency recommendations. `first_party_chat.py` exposes an authenticated read-only portfolio endpoint and `user_context.py` exposes relevant foreground context. The Web project manager requests the same projection and refreshes after revision-checked save/readback. This is not a scheduler, notification service or objective completion receipt. Existing Hatchet activation and approval remain separate. UTC day is explicit; no local deadline inference.
+
 ## Universal adaptive computing environment — AUI00 reconciliation (2026-12-13)
 
 Baseline: develop `a28350cf64bedcbe7bc52881d3a64c0a1bb76a50`, 825 tree entries, with 50 open PRs returned on the first review page. This is a targeted architectural audit of the modules below and branch/PR metadata, not an exhaustive line-by-line audit or production certification. The four user screenshots demonstrate native layout and sample dataset rendering, separate task-state controls, and real PR data represented as text; they do not prove persistence, reactive edits, authorization, accessibility, or durable execution.

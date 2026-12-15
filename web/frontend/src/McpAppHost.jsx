@@ -2,12 +2,14 @@ import React from "react";
 import {AppBridge,PostMessageTransport} from "@modelcontextprotocol/ext-apps/app-bridge";
 import {requestJson,useWorkspaceState,workspaceState} from "./runtime.jsx";
 import {McpActionReview} from "./McpActionReview.jsx";
+import {NativeMcpWorkspace} from "./NativeMcpWorkspace.jsx";
 
 const aliasValid=v=>typeof v==="string"&&/^c[a-f0-9]{30}$/.test(v);
 const toolValid=v=>typeof v==="string"&&/^[A-Za-z0-9_.:-]{1,160}$/.test(v);
 const route=alias=>"/dz/internal/mcp/connections/"+encodeURIComponent(alias)+"/app-views";
 const errorResult=()=>({isError:true,content:[{type:"text",text:"This app operation is unavailable, denied or unconfirmed. Do not replay automatically."}]});
 const bytes=v=>new TextEncoder().encode(v).length;
+import {validExtensionTable,stageExtensionCells} from "./extension-table.js";
 
 // Trusted outer relay. Both frames have opaque origins. The outer CSP also
 // constrains nested frame navigation; provider HTML never enters host DOM.
@@ -201,16 +203,21 @@ export function McpWorkspaceApps({session,scope,visible,results=[]}){
    Promise.all([requestJson("/dz/internal/mcp/providers",{signal:c.signal}),requestJson("/dz/internal/mcp/connections",{signal:c.signal})]).then(([p,a])=>{
      if(c.signal.aborted||workspaceState.session!==session||workspaceState.conversationId!==scope)return;
      const enabled=new Set((p.providers||[]).filter(x=>x.interactive_views===true).map(x=>x.provider_id));
-     const accounts=(a.connections||[]).filter(x=>aliasValid(x.connection_id)&&x.status==="active"&&enabled.has(x.provider_id));
-     setCatalog({session,scope,accounts});if(accounts.length===1)setAlias(accounts[0].connection_id);
+     const nativeEnabled=new Set((p.providers||[]).filter(x=>x.native_tools===true).map(x=>x.provider_id));
+     const activeAccounts=(a.connections||[]).filter(x=>aliasValid(x.connection_id)&&x.status==="active");
+     const accounts=activeAccounts.filter(x=>enabled.has(x.provider_id));
+     const nativeAccounts=activeAccounts.filter(x=>nativeEnabled.has(x.provider_id));
+     setCatalog({session,scope,accounts,nativeAccounts});if(accounts.length===1)setAlias(accounts[0].connection_id);
    }).catch(()=>{if(!c.signal.aborted)setError("Connected app inventory unavailable.");});
    return()=>c.abort();
  },[visible,session,scope]);
  if(!visible||state.session!==session||state.conversationId!==scope)return null;
  const accounts=catalog?.session===session&&catalog?.scope===scope?catalog.accounts:null;
+ const nativeAccounts=accounts?catalog.nativeAccounts:[];
  return <section className="dz-desk-pane" aria-label="Interactive apps"><h2>Interactive apps</h2>
  {results.length>0&&<RecordedAppResults key={scope} results={results} session={session} scope={scope}/>}
- {error?<p role="alert">{error}</p>:!accounts?<p role="status">Checking app availability…</p>:!accounts.length?<p>No connected accounts with a configured interactive app host. Connect a compatible provider in Apps.</p>:<>
+ {nativeAccounts?.length>0&&<NativeMcpWorkspace accounts={nativeAccounts} session={session} scope={scope}/>}
+ {error?<p role="alert">{error}</p>:!accounts?<p role="status">Checking app availability…</p>:!accounts.length?<p>No provider-authored interactive views configured for these accounts. Native reviewed tools, if available, appear above.</p>:<>
  <label>Connected app<select value={alias} onChange={e=>setAlias(e.target.value)}><option value="">Choose an account</option>{accounts.map(x=><option key={x.connection_id} value={x.connection_id}>{x.label||x.provider_id}</option>)}</select></label>
  {accounts.some(x=>x.connection_id===alias)&&<McpAppPicker key={alias} alias={alias} session={session} scope={scope}/>}</>}
  </section>;
@@ -227,14 +234,15 @@ export function InstalledExtensionFrame({extension,session,boundApp,onClose}){
  const current=()=>active.current&&workspaceState.session===session&&!controller.current?.signal.aborted;
  React.useEffect(()=>{
   const node=iframe.current,c=new AbortController();controller.current=c;active.current=true;pending.current=null;applyLock.current=false;writeBlocked.current=false;setReview(null);setBusy(false);
-  let initialized=false,loaded=false,calls=0,inflight=false;
+  let initialized=false,loaded=false,calls=0,inflight=false,lastRead=null;
+  const sameMount=()=>current()&&controller.current===c;
   const bridge=new AppBridge(null,{name:"DragonZpyder extensions",version:"1.0.0"},{serverTools:{}},{hostContext:{displayMode:"inline",availableDisplayModes:["inline"]}});
-  const fail=()=>{if(current())setStatus("Extension unavailable. Close and reopen to retry.");};
-  bridge.onsandboxready=()=>{if(current()&&!loaded){loaded=true;void bridge.sendSandboxResourceReady({html:manifest.html,sandbox:"allow-scripts"}).catch(fail);}};
-  bridge.oninitialized=()=>{if(current()){initialized=true;clearTimeout(timer);setStatus("Isolated extension ready");}};
-  bridge.onsizechange=({height:h})=>{if(current()&&Number.isFinite(h))setHeight(Math.max(220,Math.min(720,Math.round(h))));};
+  const fail=()=>{if(sameMount())setStatus("Extension unavailable. Close and reopen to retry.");};
+  bridge.onsandboxready=()=>{if(sameMount()&&!loaded){loaded=true;void bridge.sendSandboxResourceReady({html:manifest.html,sandbox:"allow-scripts"}).catch(fail);}};
+  bridge.oninitialized=()=>{if(sameMount()){initialized=true;clearTimeout(timer);setStatus("Isolated extension ready");}};
+  bridge.onsizechange=({height:h})=>{if(sameMount()&&Number.isFinite(h))setHeight(Math.max(220,Math.min(720,Math.round(h))));};
   bridge.oncalltool=async params=>{
-   if(!current()||!initialized||!boundApp||++calls>40||inflight||!manifest.capabilities.includes(params.name))return errorResult();
+   if(!sameMount()||!initialized||!boundApp||++calls>40||inflight||!manifest.capabilities.includes(params.name))return errorResult();
    const args=params.arguments??{};
    if(!args||typeof args!=="object"||Array.isArray(args))return errorResult();
    if(params.name==="shared_table_read"){
@@ -242,28 +250,34 @@ export function InstalledExtensionFrame({extension,session,boundApp,onClose}){
     inflight=true;
     try{
      const r=await requestJson(route+"/read",{method:"POST",body:{extension_revision:extension.revision,app_id:boundApp.id},signal:c.signal});
-     if(!current()||r.id!==boundApp.id||!Number.isSafeInteger(r.revision)||!r.data)return errorResult();
+     if(!sameMount()||r.id!==boundApp.id||!Number.isSafeInteger(r.revision)||r.revision<1||!["owner","editor","viewer"].includes(r.role)||!validExtensionTable(r.data))return errorResult();
+     lastRead=JSON.parse(JSON.stringify(r));
      return {content:[{type:"text",text:JSON.stringify(r)}],structuredContent:r};
-    }catch{fail();return errorResult();}finally{inflight=false;}
+    }catch(e){lastRead=null;if(sameMount()&&[401,403,404,409].includes(e.status))onClose();else fail();return errorResult();}finally{inflight=false;}
    }
    if(params.name==="shared_table_stage"){
-    if(pending.current||applyLock.current||writeBlocked.current||!["owner","editor"].includes(boundApp.role)||!Number.isSafeInteger(args.expected_revision)||args.expected_revision<1||!args.data||typeof args.data!=="object"||Array.isArray(args.data)||Object.keys(args).some(k=>!["expected_revision","data"].includes(k)))return errorResult();
-    let raw;try{raw=JSON.stringify(args.data);if(bytes(raw)>131072)return errorResult();}catch{return errorResult();}
-    const staged={expected_revision:args.expected_revision,data:JSON.parse(raw)};
+    if(pending.current||applyLock.current||writeBlocked.current||!["owner","editor"].includes(boundApp.role)||!Number.isSafeInteger(args.expected_revision)||args.expected_revision<1||Object.keys(args).length!==2)return errorResult();
+    let data;
+    if(Object.hasOwn(args,"edits")){
+     if(!manifest.capabilities.includes("shared_table_read"))return errorResult();
+     data=stageExtensionCells(lastRead,args.expected_revision,args.edits);
+    }else if(Object.hasOwn(args,"data")&&validExtensionTable(args.data))data=JSON.parse(JSON.stringify(args.data));
+    if(!data)return errorResult();
+    const staged={expected_revision:args.expected_revision,data};
     pending.current=staged;setReview(staged);
     return {content:[{type:"text",text:"Draft staged only. No data was saved; the user may review and apply it in the trusted host."}]};
    }
    return errorResult();
   };
   const timer=setTimeout(fail,12000);
-  void bridge.connect(new PostMessageTransport(node.contentWindow,node.contentWindow)).then(()=>{if(current())node.srcdoc=sandboxDocument(location.origin);}).catch(fail);
+  void bridge.connect(new PostMessageTransport(node.contentWindow,node.contentWindow)).then(()=>{if(sameMount())node.srcdoc=sandboxDocument(location.origin);}).catch(fail);
   const recheck=async()=>{
-   if(!current())return;
+   if(!sameMount())return;
    try{
     const r=await requestJson(route,{signal:c.signal});
-    if(!current())return;
+    if(!sameMount())return;
     if(r.revision!==extension.revision||r.sha256!==extension.sha256||!r.enabled)onClose();
-   }catch(e){if(current()&&(e.status===404||e.status===409||e.status===403||e.status===401))onClose();}
+   }catch(e){if(sameMount()&&(e.status===404||e.status===409||e.status===403||e.status===401))onClose();}
   };
   const refresh=window.setInterval(recheck,10000);
   return()=>{active.current=false;pending.current=null;c.abort();clearTimeout(timer);window.clearInterval(refresh);void bridge.close().catch(()=>{});};

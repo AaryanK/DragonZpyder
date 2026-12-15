@@ -1,10 +1,11 @@
 name: DragonZpyder API
 on:
   push:
-    branches: [develop, codex/consolidate-dragonzpyder-web, codex/python-fastapi-migration]
+    branches: [develop, codex/consolidate-dragonzpyder-web, codex/python-fastapi-migration, feat/aui00-reconciliation-focus-contracts]
     paths: ["api/**", ".github/workflows/dragonzpyder-api.yml"]
   pull_request:
     paths: ["api/**", ".github/workflows/dragonzpyder-api.yml"]
+  workflow_dispatch:
 jobs:
   fastapi-contract:
     runs-on: ubuntu-latest
@@ -20,7 +21,66 @@ jobs:
       - name: Validate Python source
         run: python -m compileall -q api/main.py api/admin_evidence.py api/admin_hatchet.py api/provider_gateway.py api/usage_ledger.py api/observability.py api/agent_platform api/tests
       - name: Run FastAPI contract checks
-        run: pytest -q api/tests/test_fastapi_gateway.py api/tests/test_admin_evidence.py api/tests/test_usage_audit.py api/tests/test_provider_gateway.py api/tests/test_agent_platform_contract.py api/tests/test_agent_gateway_protocol.py api/tests/test_first_party_chat.py api/tests/test_first_party_request_ledger.py api/tests/test_first_party_voice.py api/tests/test_first_party_goal_management.py api/tests/test_modular_voice.py api/tests/test_openrouter_voice.py
+        run: pytest -q api/tests/test_execution_journal_revision.py api/tests/test_fastapi_gateway.py api/tests/test_admin_evidence.py api/tests/test_usage_audit.py api/tests/test_provider_gateway.py api/tests/test_agent_platform_contract.py api/tests/test_agent_gateway_protocol.py api/tests/test_first_party_chat.py api/tests/test_first_party_request_ledger.py api/tests/test_first_party_voice.py api/tests/test_first_party_goal_management.py api/tests/test_modular_voice.py api/tests/test_openrouter_voice.py
+  semantic-memory-real-model:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install CPU-only reviewed model test dependencies
+        run: |
+          python -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install sentence-transformers==3.4.1 transformers==4.49.0 pytest
+      - name: Fetch only pinned safetensors and model configuration
+        run: |
+          python -c "from huggingface_hub import snapshot_download; snapshot_download('intfloat/e5-small-v2', revision='93da57dece4e396a19773b2658fe3ffdd358e5eb', local_dir='/tmp/dz-ci-embedding', allow_patterns=['*.json','vocab.txt','model.safetensors','1_Pooling/config.json'])"
+          test -f /tmp/dz-ci-embedding/model.safetensors
+      - name: Measure real local embedding recall against lexical baseline
+        working-directory: api
+        env:
+          DZ_CI_PINNED_EMBEDDING_MODEL: /tmp/dz-ci-embedding
+          DRAGONZPYDER_LOCAL_SEMANTIC_MEMORY_PROFILE: e5-retrieval
+          HF_HUB_OFFLINE: "1"
+          TRANSFORMERS_OFFLINE: "1"
+          OMP_NUM_THREADS: "2"
+          MKL_NUM_THREADS: "2"
+        run: python -m pytest -q -s tests/test_semantic_memory.py
+  local-generative-agent-comparison:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install CPU-only local model and canonical harness dependencies
+        run: |
+          python -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -r api/requirements-agent.txt transformers==4.49.0 pytest
+      - name: Fetch two pinned reviewed safetensors models
+        run: |
+          python -c "from huggingface_hub import snapshot_download; snapshot_download('Qwen/Qwen2.5-0.5B-Instruct',revision='c89bee90d9f811437d9735454613c35b4a3c4dc8',local_dir='/tmp/dz-local-generative/qwen-0.5b',allow_patterns=['*.json','*.txt','*.safetensors'])"
+          python -c "from huggingface_hub import snapshot_download; snapshot_download('Qwen/Qwen2.5-1.5B-Instruct',revision='fb163acb387a011a0cd205b259aa1b253299a05d',local_dir='/tmp/dz-local-generative/qwen-1.5b',allow_patterns=['*.json','*.txt','*.safetensors'])"
+      - name: Run paired actual local generative-agent execution tests
+        working-directory: api
+        env:
+          DZ_CI_LOCAL_GENERATIVE_ROOT: /tmp/dz-local-generative
+          HF_HUB_OFFLINE: "1"
+          TRANSFORMERS_OFFLINE: "1"
+          OMP_NUM_THREADS: "4"
+          MKL_NUM_THREADS: "4"
+        run: python -m pytest -q -s tests/test_agent_evaluation.py -k actual_local_agent_model_comparison
   agent-stack-imports:
     runs-on: ubuntu-latest
     permissions:
@@ -32,13 +92,24 @@ jobs:
           python-version: '3.12'
       - name: Install opt-in agent dependencies
         run: pip install -r api/requirements-agent.txt pytest
+      - name: Install and verify actual media test executables
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg
+          ffmpeg -version
+          ffprobe -version
       - name: Verify SDK imports without calling paid models
         working-directory: api
         run: |
           python -c "from deepagents import create_deep_agent; from langchain_openrouter import ChatOpenRouter; from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver; from langfuse.langchain import CallbackHandler; from hatchet_sdk import Hatchet; from mem0 import Memory; from agent_platform.runtime import AgentRuntime; from agent_platform.worker import main; print('agent stack imports OK')"
+          python -c "from importlib.metadata import version; print({name: version(name) for name in ('deepagents', 'langchain', 'langchain-core', 'langchain-openai', 'langgraph', 'openai', 'httpx')})"
+          python -m pytest -q tests/test_core_harness_reliability.py tests/test_cross_capability_media.py
           python -m agent_platform.ops_benchmark
           python -m agent_platform.frontier_stress
-          pytest -q tests/test_workspace_bridge.py tests/test_memory_database_reuse.py tests/test_operly_workflow_dispatch.py tests/test_persistent_graph.py tests/test_native_canary.py tests/test_mcp_broker.py tests/test_universal_mcp_catalog.py tests/test_mcp_durable_grants.py tests/test_personal_goal_tools.py tests/test_personal_mcp_bridge.py tests/test_live_operly_mcp_smoke.py tests/test_live_platform_tool_smoke.py tests/test_operly_mcp_client.py tests/test_harness_tool_acceptance.py tests/test_harness_product_surface.py tests/test_authoring_skills.py tests/test_native_harness_extensions.py tests/test_workflow_reference_contract.py tests/test_workflow_capability_bindings.py tests/test_external_callers.py tests/test_external_workflows.py tests/test_product_appearance.py tests/test_agent_platform_contract.py tests/test_staging_lab.py tests/test_agent_stack_integration.py tests/test_harness_v2.py tests/test_agent_evaluation.py tests/test_shared_artifacts.py tests/test_agent_web_monitor.py tests/test_ops_benchmark.py tests/test_frontier_stress.py tests/test_orchestration.py tests/test_model_capabilities.py tests/test_artifact_evidence.py tests/test_budget_reservations.py tests/test_progress_guard.py tests/test_frontier_batch.py tests/test_key_budget.py tests/test_scientific_oracles.py tests/test_capability_hub.py tests/test_mcp_adapter.py tests/test_local_monitor.py tests/test_local_monitor_receipt_integrity.py tests/test_subjective_monitoring.py tests/test_local_autonomy_100.py tests/test_workflow_catalog_100.py tests/test_operly_business_canary.py tests/test_synthetic_business_cron.py tests/test_persistent_tool_canary.py tests/test_provider_pacing.py tests/test_gateway_parent_budget.py tests/test_sandbox_math.py tests/test_first_party_agent_stream.py
+          pytest -q tests/test_surface_registry.py tests/test_workspace_bridge.py tests/test_memory_database_reuse.py tests/test_operly_workflow_dispatch.py tests/test_persistent_graph.py tests/test_native_canary.py tests/test_mcp_broker.py tests/test_universal_mcp_catalog.py tests/test_mcp_durable_grants.py tests/test_personal_goal_tools.py tests/test_personal_mcp_bridge.py tests/test_live_operly_mcp_smoke.py tests/test_live_platform_tool_smoke.py tests/test_operly_mcp_client.py tests/test_harness_tool_acceptance.py tests/test_harness_product_surface.py tests/test_authoring_skills.py tests/test_native_harness_extensions.py tests/test_workflow_reference_contract.py tests/test_workflow_capability_bindings.py tests/test_external_callers.py tests/test_external_workflows.py tests/test_product_appearance.py tests/test_agent_platform_contract.py tests/test_staging_lab.py tests/test_agent_stack_integration.py tests/test_harness_v2.py tests/test_agent_evaluation.py tests/test_shared_artifacts.py tests/test_agent_web_monitor.py tests/test_ops_benchmark.py tests/test_frontier_stress.py tests/test_orchestration.py tests/test_model_capabilities.py tests/test_artifact_evidence.py tests/test_budget_reservations.py tests/test_progress_guard.py tests/test_frontier_batch.py tests/test_key_budget.py tests/test_scientific_oracles.py tests/test_capability_hub.py tests/test_mcp_adapter.py tests/test_local_monitor.py tests/test_local_monitor_receipt_integrity.py tests/test_subjective_monitoring.py tests/test_local_autonomy_100.py tests/test_workflow_catalog_100.py tests/test_operly_business_canary.py tests/test_synthetic_business_cron.py tests/test_persistent_tool_canary.py tests/test_provider_pacing.py tests/test_gateway_parent_budget.py tests/test_sandbox_math.py tests/test_first_party_agent_stream.py tests/test_personal_knowledge.py tests/test_project_planning.py tests/test_semantic_memory.py tests/test_personal_execution_strategy.py
+      - name: Cross-capability media and artifact transfer regressions
+        working-directory: api
+        run: python -m pytest -q tests/test_cross_capability_media.py tests/test_mcp_artifact_binding.py tests/test_dynamic_mcp_onboarding.py
   budget-postgres-integration:
     runs-on: ubuntu-latest
     permissions:
@@ -67,7 +138,7 @@ jobs:
       - name: Install test-only dependencies
         run: pip install -r api/requirements-agent.txt pytest
       - name: Verify real PostgreSQL concurrency, restart and isolation
-        run: pytest -q api/tests/test_admin_evidence.py api/tests/test_persistent_graph_postgres.py api/tests/test_native_canary_postgres.py api/tests/test_budget_postgres_integration.py api/tests/test_local_monitor_postgres.py api/tests/test_long_horizon_monitoring_acceptance.py api/tests/test_local_autonomy_100_postgres.py api/tests/test_persistent_tool_canary_postgres.py api/tests/test_personal_mcp_checkpoint_postgres.py api/tests/test_first_party_request_ledger_postgres.py api/tests/test_shared_artifacts_postgres.py api/tests/test_native_workflows_postgres.py api/tests/test_mcp_durable_grants.py api/tests/test_openrouter_voice.py
+        run: pytest -q api/tests/test_admin_evidence.py api/tests/test_usage_audit.py api/tests/test_persistent_graph_postgres.py api/tests/test_native_canary_postgres.py api/tests/test_budget_postgres_integration.py api/tests/test_local_monitor_postgres.py api/tests/test_long_horizon_monitoring_acceptance.py api/tests/test_local_autonomy_100_postgres.py api/tests/test_persistent_tool_canary_postgres.py api/tests/test_personal_mcp_checkpoint_postgres.py api/tests/test_core_harness_reliability_postgres.py api/tests/test_first_party_request_ledger_postgres.py api/tests/test_shared_artifacts_postgres.py api/tests/test_native_workflows_postgres.py api/tests/test_mcp_durable_grants.py api/tests/test_openrouter_voice.py api/tests/test_project_planning_postgres.py api/tests/test_personal_knowledge.py
 
 
 

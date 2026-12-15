@@ -194,3 +194,72 @@ def test_admin_source_gates_only_reports_safe_gate_names(tmp_path,monkeypatch):
     (tmp_path/"main.py").write_text('import os\na=os.getenv("DRAGONZPYDER_TEST_ENABLED")\nb=os.getenv("DRAGONZPYDER_SECRET_KEY_ENABLED")\nc=os.getenv("DRAGONZPYDER_API_TOKEN")\n')
     monkeypatch.setenv("DRAGONZPYDER_TEST_ENABLED","1")
     assert admin_source_gates(tmp_path)==[{"flag":"DRAGONZPYDER_TEST_ENABLED","references":[{"path":"api/main.py","line":2}],"runtime":"on"}]
+
+
+def test_gateway_context_numeric_projection_without_payload_or_token_guesses():
+    from usage_ledger import gateway_context_sizes
+    payload={"model":"fixture","messages":[{"role":"system","content":"private instructions"},
+        {"role":"user","content":"नेपाल \\n private user"},{"role":"assistant","content":None,
+        "tool_calls":[{"id":"private","function":{"name":"x","arguments":"{}"}}]},
+        {"role":"tool","content":"private tool result"},{"role":"other","content":"private"}],
+        "tools":[{"type":"function","function":{"name":"fixture","parameters":{}}}],
+        "max_tokens":1024}
+    def size(v):
+        return len(json.dumps(v,ensure_ascii=False,separators=(",",":")).encode("utf-8"))
+    values=gateway_context_sizes(payload)
+    assert values[0]==size(payload)
+    assert values[1:6]==tuple(size(m) for m in payload["messages"])
+    assert values[6]==size(payload["tools"])
+    assert values[0]==sum(values[1:8])
+    assert values[8]==1024
+    assert all(type(n) is int for n in values)
+    assert gateway_context_sizes(None)==(None,)*9
+    assert gateway_context_sizes({"messages":[{"role":[],"content":float("nan")}]})==(None,)*9
+    assert gateway_context_sizes({"messages":[],"max_tokens":10,"max_completion_tokens":20})[-1] is None
+
+
+def test_usage_ledger_context_revision_persistence_and_owner_scoped_projection(monkeypatch):
+    import asyncio
+    import os
+    import pytest
+    import asyncpg
+    from contextlib import asynccontextmanager
+    from uuid import uuid4
+    from usage_ledger import SCHEMA, gateway_context_sizes
+    from admin_evidence import GATEWAY_CONTEXT_SIZES
+    dsn=os.getenv("DRAGONZPYDER_BUDGET_TEST_DSN")
+    if not dsn:
+        pytest.skip("Requires disposable CI PostgreSQL")
+    async def run():
+        db=await asyncpg.connect(dsn)
+        try:
+            # Temporary tables shadow the existing public schema for this connection.
+            await db.execute(SCHEMA.replace("CREATE TABLE IF NOT EXISTS","CREATE TEMP TABLE IF NOT EXISTS"))
+            class Pool:
+                @asynccontextmanager
+                async def acquire(self):
+                    yield db
+            ledger=UsageLedger()
+            ledger.pool=Pool()
+            origin,call,deploy=uuid4(),uuid4(),uuid4()
+            monkeypatch.setenv("RAILWAY_GIT_COMMIT_SHA","a"*40)
+            monkeypatch.setenv("RAILWAY_DEPLOYMENT_ID",str(deploy))
+            payload={"model":"fixture","messages":[{"role":"user","content":"private text"}],"max_tokens":128}
+            common=dict(app_id="agent",trace_id="b"*32,requested_model="fixture",served_model="fixture",
+                        generation_id=None,status="ok",duration_ms=10,response={"usage":{"prompt_tokens":5,"completion_tokens":2}},
+                        request_payload=payload,origin_request_id=str(origin),agent_role="supervisor")
+            assert await ledger.record(request_id=str(call),origin_key="c"*64,**common)
+            assert await ledger.record(request_id=str(uuid4()),origin_key="d"*64,**common)
+            rows=await db.fetch(GATEWAY_CONTEXT_SIZES,"c"*64,origin)
+            assert len(rows)==1 and rows[0]["model_call_id"]==call
+            row=rows[0]
+            assert row["normalized_request_bytes"]==gateway_context_sizes(payload)[0]
+            assert row["provider_input_tokens"]==5 and row["reserved_output_tokens"]==128
+            assert row["deployed_sha"]=="a"*40 and row["deployment_id"]==deploy
+            assert row["measurement"]=="gateway_normalized_json"
+            assert "private" not in str(row)
+            assert not await db.fetch(GATEWAY_CONTEXT_SIZES,"c"*64,uuid4())
+            assert await db.fetchval("SELECT encrypted_payload IS NULL FROM model_usage_events WHERE request_id=$1",call)
+        finally:
+            await db.close()
+    asyncio.run(run())

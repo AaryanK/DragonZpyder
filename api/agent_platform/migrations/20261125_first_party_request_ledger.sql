@@ -70,3 +70,28 @@ CREATE INDEX IF NOT EXISTS dz_execution_journal_request
     ON dz_execution_journal(request_id,owner_id,recorded_at);
 CREATE INDEX IF NOT EXISTS dz_execution_journal_recorded
     ON dz_execution_journal(recorded_at);
+
+-- Private admission snapshot, separate from the terminal response invariant.
+ALTER TABLE dz_first_party_chat_requests ADD COLUMN IF NOT EXISTS objective_admission jsonb;
+
+-- One stable automatic foreground successor per original objective; no external replay.
+ALTER TABLE dz_first_party_chat_requests ADD COLUMN IF NOT EXISTS recovery_child_id uuid;
+ALTER TABLE dz_first_party_chat_requests ADD COLUMN IF NOT EXISTS recovery_claimed_at timestamptz;
+ALTER TABLE dz_first_party_chat_requests ADD COLUMN IF NOT EXISTS recovery_operations jsonb;
+
+ALTER TABLE dz_first_party_chat_requests ADD COLUMN IF NOT EXISTS recovery_attempts integer NOT NULL DEFAULT 0;
+
+-- NULL is legacy/unknown; false is an authoritative pre-dispatch fence.
+ALTER TABLE dz_first_party_chat_requests ADD COLUMN IF NOT EXISTS foreground_dispatch_started boolean;
+
+-- Link signed personal processes to their exact foreground request.
+ALTER TABLE IF EXISTS dz_computer_allocations ADD COLUMN IF NOT EXISTS foreground_request_id uuid;
+ALTER TABLE IF EXISTS dz_computer_allocations ADD COLUMN IF NOT EXISTS foreground_operation_sha256 text;
+ALTER TABLE IF EXISTS dz_computer_allocations ADD COLUMN IF NOT EXISTS foreground_return_sha256 text;
+
+-- Root-pinned scheduler claim and inert proposal, separate from terminal response.
+ALTER TABLE dz_first_party_chat_requests ADD COLUMN IF NOT EXISTS workflow_recovery_claim jsonb;
+ALTER TABLE dz_first_party_chat_requests ADD COLUMN IF NOT EXISTS workflow_recovery_draft jsonb;
+
+ALTER TABLE IF EXISTS dz_computer_allocations ADD COLUMN IF NOT EXISTS foreground_effect_sha256 text;
+ALTER TABLE IF EXISTS dz_computer_allocations ADD COLUMN IF NOT EXISTS foreground_readonly boolean;

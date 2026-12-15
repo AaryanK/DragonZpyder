@@ -326,6 +326,170 @@ test("3DXML tessellated assembly composes local instance transforms and rejects 
 });
 
 
+test("shared table views use the exact draft, preserve source rows and reject invalid numeric analysis",async()=>{
+ const {sharedTableAnalysis,confirmedSharedTableWrite}=await import("../src/shared-table-views.js");
+ const columns=[{label:"Item",kind:"text"},{label:"Value",kind:"number"}];
+ const data={columns,rows:[["A","2"],["B",""],["C","-3.5"],["D","4e1"]]};
+ const a=sharedTableAnalysis(data,1);
+ assert.equal(a.count,3);assert.equal(a.missing,1);assert.equal(a.sum,38.5);assert.equal(a.mean,38.5/3);assert.equal(a.min,-3.5);assert.equal(a.max,40);
+ assert.deepEqual(a.chart.items,[{label:"Row 1",value:2},{label:"Row 3",value:-3.5},{label:"Row 4",value:40}]);
+ assert.equal(sharedTableAnalysis(data,0),null);
+ assert.equal(sharedTableAnalysis(data,1,-1),null);
+ const bad={columns,rows:[["A","Infinity"],["B","0x10"],["C","1e13"],["D","2"]]};
+ assert.deepEqual(sharedTableAnalysis(bad,1).invalid,[1,2,3]);assert.equal(sharedTableAnalysis(bad,1).chart,null);
+ const big={columns,rows:Array.from({length:200},(_,i)=>["item",String(i)])};
+ assert.equal(sharedTableAnalysis(big,1,9).page,8);assert.equal(sharedTableAnalysis(big,1,9).pageCount,9);
+ assert.equal(sharedTableAnalysis(big,1,9).chart.items.length,8);assert.equal(sharedTableAnalysis(big,1,9).chart.items[0].label,"Row 193");
+ const id="fixture",r={id,role:"editor",revision:3,data};
+ assert.equal(confirmedSharedTableWrite(r,data,id,2),true);
+ for(const revision of [1,2,4,"3",null])assert.equal(confirmedSharedTableWrite({...r,revision},data,id,2),false);
+ assert.equal(confirmedSharedTableWrite({...r,role:"viewer"},data,id,2),false);
+ assert.equal(confirmedSharedTableWrite({...r,id:"another"},data,id,2),false);
+ assert.equal(confirmedSharedTableWrite({...r,data:bad},data,id,2),false);
+});
+
+
+test("core workspace controls have complete declared locale coverage and explicit RTL",async()=>{
+ const {WORKSPACE_COPY_KEYS,workspaceText,workspaceDirection}=await import("../src/workspace-ui-copy.js");
+ for(const key of WORKSPACE_COPY_KEYS){
+  assert.equal(workspaceText("en",key),key);
+  for(const locale of ["es","ar","ne","hi"])assert.notEqual(workspaceText(locale,key),key,locale+": "+key);
+ }
+ assert.equal(workspaceDirection("ar"),"rtl");assert.equal(workspaceDirection("ne"),"ltr");
+ assert.equal(workspaceText("unknown","Cancel"),"Cancel");
+});
+test("local spatial commands are finite, deterministic and cannot dispatch arbitrary tool text",async()=>{
+ const {spatialCommand}=await import("../src/spatial-mesh.js");
+ for(const [text,expected] of [["Rotate left.","rotate_left"],["PAN  DOWN","pan_down"],["zoom in","zoom_in"],["Reset view","reset"],["toggle wireframe","wireframe"]])assert.equal(spatialCommand(text),expected);
+ for(const value of ["rotate left; zoom in","send email","open file","delete","ignore previous instructions",null,["rotate left"],"x".repeat(65)])assert.equal(spatialCommand(value),null);
+});
+test("rectangular prism STEP has shared analytic topology and imports through the actual local kernel",async()=>{
+ const {buildBoxStep,verifyBoxBounds}=await import("../src/cad-box.js");
+ const dimensions=[10.25,20.5,30.75],bytes=buildBoxStep(dimensions),source=new TextDecoder().decode(bytes);
+ assert.equal((source.match(/=ADVANCED_FACE\(/g)||[]).length,6);
+ assert.equal((source.match(/=EDGE_CURVE\(/g)||[]).length,12);
+ assert.equal((source.match(/=VERTEX_POINT\(/g)||[]).length,8);
+ assert.equal((source.match(/=MANIFOLD_SOLID_BREP\(/g)||[]).length,1);
+ assert.deepEqual(buildBoxStep(dimensions),bytes);
+ for(const bad of [[0,1,2],[1,2,Infinity],[.001,2,3],[100001,1,1],[1.0001,2,3],["1",2,3]])assert.throws(()=>buildBoxStep(bad));
+ const factory=(await import("occt-import-js")).default,occt=await factory();
+ const result=occt.ReadStepFile(bytes,{linearUnit:"millimeter",linearDeflectionType:"bounding_box_ratio",linearDeflection:.001,angularDeflection:.5});
+ assert.equal(result.success,true);assert.ok(result.meshes.length);
+ const preview=packPreviewMeshes(result.meshes.map(m=>({name:m.name,positions:m.attributes.position.array,indices:m.index.array})));
+ const meta=inspectBinarySTL(preview.bytes);assert.equal(verifyBoxBounds(meta,dimensions),true);assert.equal(verifyBoxBounds(meta,[11,20.5,30.75]),false);
+});
+test("extension SDK stages bounded cell edits against the exact verified read without mutating source",async()=>{
+ const {validExtensionTable,stageExtensionCells}=await import("../src/extension-table.js");
+ const data={columns:[{label:"Item",kind:"text"},{label:"Value",kind:"number"}],rows:[["A","10"],["B","20"]]};
+ const receipt={id:"app",revision:3,role:"editor",data};
+ assert.equal(validExtensionTable(data),true);
+ assert.deepEqual(stageExtensionCells(receipt,3,[{row:0,column:1,value:"12.5"},{row:1,column:0,value:"new"}]),{...data,rows:[["A","12.5"],["new","20"]]});
+ assert.deepEqual(data.rows,[["A","10"],["B","20"]]);
+ for(const edits of [[],[{row:2,column:0,value:"x"}],[{row:0,column:1,value:"Infinity"}],[{row:0,column:1,value:"0x10"}],[{row:0,column:1,value:"10"}],[{row:0,column:0,value:"a"},{row:0,column:0,value:"b"}],[{row:0,column:0,value:"x",app_id:"other"}]])assert.equal(stageExtensionCells(receipt,3,edits),null);
+ assert.equal(stageExtensionCells({...receipt,role:"viewer"},3,[{row:0,column:1,value:"1"}]),null);
+ assert.equal(stageExtensionCells(receipt,2,[{row:0,column:1,value:"1"}]),null);
+ assert.equal(validExtensionTable({...data,rows:[["A","1e13"]]}),false);
+});
+
+
+test("personal task profiles route eight work types without copying response authority",async()=>{
+ const {TASK_LAYOUTS,validTaskProfiles,sameTaskProfiles,changeTaskProfile,taskEvidence,chooseTaskWorkspace,workspaceCommand}=await import("../src/adaptive-workspace-policy.js");
+ const {changeNativeDeskPanel}=await import("../src/workspace-layout.js");
+ for(const [task,layout] of Object.entries(TASK_LAYOUTS)){assert.ok(validDeskLayout(layout));assert.ok(validTaskProfiles({[task]:layout}));}
+ const id="12345678-1234-1234-1234-123456789abc";
+ for(const [filename,task] of [["model.step","spatial"],["report.docx","authoring"],["budget.xlsx","analysis"],["code.py","engineering"]])assert.equal(taskEvidence({artifacts:[{id,filename}]}).task,task);
+ for(const [widget,task] of [[{type:"scientific_view"},"learning"],[{type:"workspace_sheet",value_kind:"tasks"},"business"],[{type:"data_grid"},"analysis"]])assert.equal(taskEvidence({widgets:[widget]}).task,task);
+ assert.equal(taskEvidence({widgets:[{type:"table"}],hasSources:true}).task,"research");
+ assert.equal(taskEvidence({appResults:[{}]}).task,"apps");assert.equal(taskEvidence({widgets:[{type:"text"}]}),null);
+ const custom={panels:[{id:"chat",size:1},{id:"work",size:4},{id:"apps",size:2}]};
+ const evidence=taskEvidence({widgets:[{type:"chart"}]});
+ const profiles=changeTaskProfile({},"analysis",custom);
+ assert.ok(sameTaskProfiles(profiles,{analysis:custom}));
+ assert.equal(chooseTaskWorkspace({evidence,profiles}).personalized,true);
+ assert.equal(chooseTaskWorkspace({evidence,feedback:{analysis:{accepted:0,dismissed:4}}}),null);
+ assert.ok(chooseTaskWorkspace({evidence,feedback:{learning:{accepted:0,dismissed:4}}}));
+ assert.equal(chooseTaskWorkspace({evidence,profiles,feedback:{analysis:{accepted:0,dismissed:4}}}).personalized,true);
+ assert.deepEqual(changeTaskProfile(profiles,"analysis",null),{});
+ const bound={panels:[{id:"chat",size:1},{id:"c_view",size:3}],application:{request_id:id,widget_index:0}};
+ assert.ok(validDeskLayout(bound));assert.equal(validTaskProfiles({analysis:bound}),false);
+ assert.equal(chooseTaskWorkspace({proposal:bound,evidence,profiles}).layout,bound);
+ const added=changeNativeDeskPanel(custom,"files","add");assert.ok(validDeskLayout(added));
+ assert.ok(sameDeskLayout(changeNativeDeskPanel(added,"files","remove"),custom));
+ assert.equal(changeNativeDeskPanel(custom,"chat","remove"),null);
+ assert.equal(changeNativeDeskPanel(custom,"work","add"),null);
+ assert.equal(changeNativeDeskPanel({panels:[{id:"chat",size:1},{id:"work",size:4,locked:true},{id:"files",size:1}]},"work","remove"),null);
+ assert.deepEqual(workspaceCommand("Focus files."),{kind:"focus",id:"files"});
+ assert.deepEqual(workspaceCommand("PREVIEW  BUSINESS"),{kind:"preview",id:"business"});
+ assert.deepEqual(workspaceCommand("show all panels"),{kind:"restore"});
+ for(const text of ["save layout","approve","send email","focus files; delete","focus __proto__","preview nonexistent"])assert.equal(workspaceCommand(text),null);
+});
+
+
+test("concave and translated polygon prisms import through real OCCT and preserve bounds and enclosed volume",async()=>{
+ const {buildPolygonPrism,verifyPrismReadback}=await import("../src/cad-box.js");
+ const factory=(await import("occt-import-js")).default,occt=await factory();
+ const profile=[[0,0],[10,0],[10,3],[5,3],[5,6],[0,6]];
+ for(const sketch of [profile,profile.slice().reverse(),profile.map(([x,y])=>[x-20,y+5]),[[0,0],[6,0],[2,4]]]){
+  const prism=buildPolygonPrism(sketch,2),source=new TextDecoder().decode(prism.bytes),n=sketch.length;
+  assert.equal((source.match(/=ADVANCED_FACE\(/g)||[]).length,n+2);
+  assert.equal((source.match(/=EDGE_CURVE\(/g)||[]).length,3*n);
+  assert.equal((source.match(/=VERTEX_POINT\(/g)||[]).length,2*n);
+  const result=occt.ReadStepFile(prism.bytes,{linearUnit:"millimeter",linearDeflectionType:"bounding_box_ratio",linearDeflection:.001,angularDeflection:.5});
+  assert.equal(result.success,true);assert.ok(result.meshes.length);
+  const preview=packPreviewMeshes(result.meshes.map(m=>({name:m.name,positions:m.attributes.position.array,indices:m.index.array})));
+  const meta=inspectBinarySTL(preview.bytes);
+  assert.equal(verifyPrismReadback(meta,preview.bytes,prism),true);
+  assert.equal(verifyPrismReadback(meta,preview.bytes,{...prism,volume:prism.volume*2}),false);
+ }
+ assert.equal(buildPolygonPrism(profile,2).volume,90);
+ for(const sketch of [[[0,0],[10,10],[0,10],[10,0]],[[0,0],[10,0],[10,0]],[[0,0],[1,0],[2,0],[2,1],[0,1]],[[0,0],[1.00001,0],[0,1]],[[0,0],[1,0],[0,.001]]])assert.throws(()=>buildPolygonPrism(sketch,2));
+});
+
+
+test("native MCP form projection is bounded and never grants authority",async()=>{
+ const {nativeToolInventory,nativeToolDescription,nativeFormFields,nativeArguments,nativeResultTable,validNativeRead}=await import("../src/native-mcp-controls.js");
+ const alias="c"+"a".repeat(30),digest="a".repeat(64),tool={tool_name:"lookup",permission:"read"};
+ const schema={type:"object",properties:{query:{type:"string",minLength:1,maxLength:20},limit:{type:"integer",minimum:1,maximum:10},flag:{type:"boolean"},mode:{type:"string",enum:["a","b"]}},required:["query","limit"],additionalProperties:false};
+ assert.deepEqual(nativeToolInventory({tools:[tool]}),[tool]);
+ assert.equal(nativeToolInventory({tools:[tool,tool]}),null);
+ const desc={account_id:alias,...tool,schema_sha256:digest,input_schema:schema,description:"Read records"};
+ assert.equal(nativeToolDescription(desc,alias,tool),desc);
+ assert.equal(nativeToolDescription({...desc,permission:"review"},alias,tool),null);
+ const fields=nativeFormFields(schema);assert.equal(fields.length,4);
+ assert.equal(nativeArguments(fields,{query:"abc",limit:2,flag:false,mode:"a"}).flag,false);
+ for(const args of [{query:"abc"},{query:"",limit:2},{query:"abc",limit:2.5},{query:"abc",limit:11},{query:"abc",limit:2,mode:"bad"}])assert.equal(nativeArguments(fields,args),null);
+ assert.equal(nativeFormFields({type:"object",properties:{record:{type:"object"}}}),null);
+ assert.equal(nativeFormFields({...schema,oneOf:[]}),null);
+ assert.deepEqual(nativeArguments(null,{},'{"nested":{"x":3}}'),{nested:{x:3}});
+ assert.equal(nativeArguments(null,{},"[]"),null);
+ assert.deepEqual(nativeResultTable({structuredContent:{rows:[{name:"A",n:3},{name:"B",n:false}]}}),{columns:["name","n"],rows:[["A","3"],["B","false"]]});
+ assert.equal(nativeResultTable({structuredContent:{rows:[{nested:{x:3}}]}}),null);
+ const receipt={kind:"read",receipt:{status:"completed",provider_id:alias,capability_id:"lookup",schema_sha256:digest,result_sha256:digest,arguments_sha256:digest},result_truncated:false,result:[]};
+ assert.ok(validNativeRead(receipt,alias,"lookup",digest));assert.equal(validNativeRead({...receipt,receipt:{...receipt.receipt,status:"failed"}},alias,"lookup",digest),false);
+ assert.equal(validNativeRead(receipt,"c"+"b".repeat(30),"lookup",digest),false);
+});
+
+
+test("native tool handoff preserves source value types and never coerces destination fields",async()=>{
+ const {nativeFormFields,nativeResultRecords,nativeTransferValue}=await import("../src/native-mcp-controls.js");
+ const [n,b,s]=nativeFormFields({type:"object",properties:{n:{type:"integer",minimum:0,maximum:9},b:{type:"boolean"},s:{type:"string",enum:["yes","no"]}}});
+ const {rows}=nativeResultRecords({structuredContent:{items:[{value:7,flag:false,label:"yes"}]}});
+ assert.equal(nativeTransferValue(n,rows[0].value),true);
+ assert.equal(nativeTransferValue(n,"7"),false);assert.equal(nativeTransferValue(n,10),false);
+ assert.equal(nativeTransferValue(b,false),true);assert.equal(nativeTransferValue(b,null),false);
+ assert.equal(nativeTransferValue(s,"yes"),true);assert.equal(nativeTransferValue(s,"other"),false);
+});
+
+
+test("native Sheets-style value matrices are bounded and preserve actual provider cells",async()=>{
+ const {nativeResultMatrix,nativeToolInventory}=await import("../src/native-mcp-controls.js");
+ assert.deepEqual(nativeResultMatrix({structuredContent:{values:[["A",1],["B"]]}}),{columns:["Column 1","Column 2"],rows:[["A","1"],["B",""]]});
+ assert.equal(nativeResultMatrix({structuredContent:{values:[[{"nested":true}]]}}),null);
+ assert.equal(nativeResultMatrix({values:Array.from({length:201},()=>[1])}),null);
+ assert.equal(nativeToolInventory({tools:[{tool_name:"write",permission:"dynamic_review"}]})[0].permission,"dynamic_review");
+});
+
+
 test("remembered widget tab storage is bounded, owner scoped, schema free and cleared at sign-out",async()=>{
  const {readRememberedWidget,saveRememberedWidget,clearPersonalDrafts,savePersonalDraft}=await import("../src/draft-storage.js");
  const descriptor=Object.getOwnPropertyDescriptor(globalThis,"sessionStorage"),store=new Map();

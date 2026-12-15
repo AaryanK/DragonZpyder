@@ -1,7 +1,7 @@
 name: Android APK
 on:
   push:
-    branches: [develop, feat/android-apk]
+    branches: [develop, feat/android-apk, feat/aui00-reconciliation-focus-contracts]
     paths: ["android/**", ".github/workflows/android-apk.yml"]
   pull_request:
     paths: ["android/**", ".github/workflows/android-apk.yml"]

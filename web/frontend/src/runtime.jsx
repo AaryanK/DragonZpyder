@@ -43,7 +43,7 @@ export function errorDetail(payload,status){
 export async function requestJson(path,{method="GET",body,csrf=true,csrfToken=null,firstParty=true,allowMissingCsrf=false,signal}={}){
   if(typeof path!=="string"||!path.startsWith("/")||path.startsWith("//")||path.includes("\\"))throw new ApiError("Invalid same-origin API path");
   const upper=method.toUpperCase(),headers={Accept:"application/json"};
-  if(firstParty&&upper==="POST"&&path==="/dz/v2/personal/chat")headers["X-DZ-Client-Surface"]="web";
+  if(firstParty&&upper==="POST"&&path==="/dz/v2/personal/chat"){headers["X-DZ-Client-Surface"]="web";const zone=Intl.DateTimeFormat().resolvedOptions().timeZone;if(zone)headers["X-DZ-Client-Timezone"]=zone;}
   if(body!==undefined)headers["Content-Type"]="application/json";
   if(!["GET","HEAD","OPTIONS"].includes(upper)&&csrf){
     const token=csrfToken||(firstParty?getCookie("__Host-dz_csrf"):getCookie("__Host-operly_csrf")||getCookie("operly_csrf"));
@@ -117,6 +117,12 @@ export function setWorkspaceDraft(value){
   patchWorkspace({draft});
 }
 export function clearWorkspaceConsent(){patchWorkspace({consent:{computer:false,media:false,durable:false}});}
+export function setExecutionStrategy(value){
+  const s=workspaceState;
+  if(!s.firstParty||!s.session||s.archiveSelected||s.sending||s.nativeCapabilities.adaptive_model_selection_enabled!==true||!["default","economy","speed","quality","personalized","adaptive"].includes(value))return;
+  const consent={...s.consent};if(value==="default")delete consent.strategy;else consent.strategy=value;
+  patchWorkspace({consent});
+}
 export function setWorkspaceConsent(key,value){
   const capability={computer:"computer_enabled",media:"media_enabled",durable:"durable_workflows_enabled"}[key];
   const s=workspaceState;
