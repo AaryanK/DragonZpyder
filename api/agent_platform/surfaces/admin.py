@@ -64,8 +64,8 @@ def build_admin_surface_tools():
         raise PermissionError("Trusted administrator read context required")
 
     @tool
-    async def surface_admin_evidence(view: EvidenceView, request_id: str = "", start: str = "", end: str = "", conversation_id: str = "", offset: int = 0) -> dict:
-        """Read admin evidence: recent requests (UTC dates, offset pages of 100), a request by UUID, live activity, incidents, alerts, tool performance, workflows, Hatchet, product, resources, costs, capability checks, delivery, coverage, invoices, analytics (daily and retained tokens, active users and attributed per-owner token averages), errors (recent HTTP/model/request/tool/workflow failures), MCP inventory and adoption, or database catalog. For request view supply the exact UUID. Read-only; no customer content."""
+    async def surface_admin_evidence(view: EvidenceView, request_id: str = "", start: str = "", end: str = "", conversation_id: str = "", offset: int = 0, diagnostic_category: Literal["all","tool_failure_details","termination_details","context_attribution","retry_history","deployed_revisions"] = "all") -> dict:
+        """Read admin evidence: recent requests (UTC dates, offset pages of 100), a request by UUID, live activity, incidents, alerts, tool performance, workflows, Hatchet, product, resources, costs, capability checks, delivery, coverage, invoices, analytics (daily and retained tokens, active users and attributed per-owner token averages), errors (recent HTTP/model/request/tool/workflow failures), MCP inventory and adoption, or database catalog. For request view supply the exact UUID. Optionally narrow to one diagnostic_category; missing receipt coverage is unknown, not proof of no failures. Read-only; no customer content."""
         try:
             ctx.admit()
             if ADMIN_READ_CONTEXT.get() is not ctx:
@@ -81,6 +81,16 @@ def build_admin_surface_tools():
             if origin and result.get("sources",{}).get("requests",{}).get("state")=="available" and len(result["sources"]["requests"].get("rows",[]))==1:
                 ctx.inspected.add(str(origin))
             ctx.sources.append({"label":"Admin evidence: "+view,"route":route,"observed_at":result.get("observed_at")})
+            if diagnostic_category!="all":
+                if view!="request":
+                    raise ValueError("Diagnostic category requires a request UUID")
+                sources=result.get("sources",{})
+                keys={"requests","diagnostic_coverage","callback_receipts","failed_callback_receipts","failed_workflow_callback_receipts",diagnostic_category}
+                if diagnostic_category=="retry_history":
+                    keys.update(("subsystem_boundaries","failed_chat_boundaries","failed_workflow_boundaries"))
+                result={**result,"sources":{k:v for k,v in sources.items() if k in keys}}
+                result.pop("inference",None)
+                result["diagnostic_category"]=diagnostic_category
             return bounded_projection(result,record_limit=100 if view=="recent" else 30)
         except (ValueError,TypeError,OverflowError):
             return {"state":"unavailable","reason":"Invalid filter or read limit reached."}
