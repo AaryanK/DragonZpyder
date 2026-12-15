@@ -417,6 +417,21 @@ export const WIDGET_CONTRACTS=Object.freeze([
     ]
   },
   {
+    "id": "native_mcp_tool",
+    "versions": [
+      7
+    ],
+    "placement": "inline_panel",
+    "state": "view_local",
+    "source": "authenticated_source",
+    "interactions": [
+      "inspect",
+      "edit",
+      "load",
+      "review"
+    ]
+  },
+  {
     "id": "workspace_sheet",
     "versions": [
       7
