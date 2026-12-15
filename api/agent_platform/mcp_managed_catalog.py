@@ -527,11 +527,16 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
         Use native heading styles, tables, charts and diagrams when requested; inspect rendered
         output separately and validate financial/business formulas against independent expectations.
         Optional authoring compiles a native structured spec instead of raw updates (pass updates={}):
-        docs {title,subtitle,sections:[{heading,paragraphs,level}]}; slides {slides:[{title,subtitle,cards:[{heading,body}]}]};
-        sheets {sheets:[{name,rows,formats,charts}]} with formula cells {"formula":"=..."},
-        zero-based column formats and chart category/values columns. Optional template_id selects
-        a built-in profile from load_authoring_skill; slides additionally accept layout
-        cards/comparison/stack/title. Structured formulas only admit local approved functions.
+        docs {title,subtitle,sections:[{heading,paragraphs,level,list_items,list_style,page_break_before}]};
+        list_style is bullet or numbered; lists must contain single-line items.
+        slides {slides:[{title,subtitle,cards:[{heading,body}]}]}; alternatively layout=freeform
+        and elements=[{text,x,y,width,height,font_size,bold,kind}] (coordinates in points on 720×405,
+        kind=text or card; within body safe area). Use cards or elements, not both.
+        sheets {sheets:[{name,rows,formats,charts,filter,freeze_columns,column_widths}]} with
+        formula cells {"formula":"=..."}, zero-based column formats and chart category/values columns.
+        column_widths maps zero-based string column indices to integer pixels from 50–600.
+        Optional template_id selects a built-in profile from load_authoring_skill; slide layouts
+        cards/comparison/stack/title also remain supported. Structured formulas only admit local approved functions.
         Raw updates remain supported through the existing authorization path.
         For a hypothetical SaaS forecast use authoring={template:"saas_forecast",assumptions:{...}}
         with explicitly provided inputs or clearly labeled defaults. This creates three live scenarios,
@@ -670,7 +675,7 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
         if kind=="sheets" and authoring is not None and properties.get("ranges",{}).get("type")=="array" and field_argument(read_info.get("input_schema",{}),"spreadsheetId") is not None and (truncated or data is None or any(not s.get("data") for s in data.get("sheets",[]))):
             try:
                 inventory_args={id_key:ident,"fields":field_argument(read_info["input_schema"],
-                    "spreadsheetId,sheets(properties(sheetId,title),charts(chartId),conditionalFormats)")}
+                    "spreadsheetId,sheets(properties(sheetId,title,gridProperties(frozenColumnCount)),basicFilter(range),charts(chartId),conditionalFormats)")}
                 inventory_result=await catalog.invoke(editor_account,read,inventory_args,read_info["schema_sha256"],
                                                       workspace_read_context=read_context)
                 if inventory_result.get("result_truncated"):raise ValueError("Inventory truncated")
