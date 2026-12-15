@@ -43,11 +43,16 @@ async def prepare():
         async with _conversation_db() as db:
             await db.execute(SCHEMA)
 
-async def record(service,area,method,status,category):
+def log_event(service,area,method,status,category):
+    """Emit only the allowlisted error projection, independent of database availability."""
     if service not in SERVICES or area not in AREAS or method not in METHODS or category not in CATEGORIES or not should_record(status):
         return False
-    # Structured service logs remain a fallback if database writes fail.
     log.warning("admin_http_error service=%s area=%s method=%s status=%s category=%s",service,area,method,status,category)
+    return True
+
+async def record(service,area,method,status,category):
+    if not log_event(service,area,method,status,category):
+        return False
     if _write_slots.locked():
         log.warning("admin_http_error persistence_overloaded")
         return False

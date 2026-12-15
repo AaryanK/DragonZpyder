@@ -318,17 +318,24 @@ async def headers(request: Request, call_next):
             return JSONResponse({"detail":"Voice turn requires bounded Content-Length"},status_code=411,headers={"cache-control":"no-store"})
         if int(length)>7_700_000:
             return JSONResponse({"detail":"Voice utterance exceeds bound"},status_code=413,headers={"cache-control":"no-store"})
-    from admin_records import area_for,should_record,record
-    journal_ready=getattr(request.app.state,"admin_records_ready",False)
-    eligible=journal_ready and request.url.path!="/internal/admin/error-event"
+    from admin_records import area_for,should_record,record,log_event
+    eligible=request.url.path!="/internal/admin/error-event"
+    async def observe_error(status,category):
+        if not eligible or not should_record(status):
+            return
+        fields=("api",area_for(request.url.path),request.method,status,category)
+        if getattr(request.app.state,"admin_records_ready",False):
+            await record(*fields)
+        else:
+            # Preserve sanitized service-log evidence even if schema initialization
+            # failed. Never attempt a database write when the journal is not ready.
+            log_event(*fields)
     try:
         response = await call_next(request)
     except Exception:
-        if eligible:
-            await record("api",area_for(request.url.path),request.method,500,"unhandled_exception")
+        await observe_error(500,"unhandled_exception")
         raise
-    if eligible and should_record(response.status_code):
-        await record("api",area_for(request.url.path),request.method,response.status_code,"http_error")
+    await observe_error(response.status_code,"http_error")
     response.headers["x-content-type-options"] = "nosniff"
     response.headers["referrer-policy"] = "no-referrer"
     response.headers["cache-control"] = "no-store"

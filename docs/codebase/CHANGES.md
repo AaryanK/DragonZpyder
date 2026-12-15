@@ -1,5 +1,13 @@
 # Codebase change records
 
+## 2026-12-14 — Preserve sanitized error visibility when the admin journal is unavailable
+
+- `api/admin_records.py`: Separate validation and structured log emission from database persistence.
+- `api/main.py`: Emit the allowlisted fallback event when journal initialization failed; do not write to an unavailable journal or recursively journal the internal ingestion endpoint.
+- `api/tests/test_admin_evidence.py`: Cover unavailable storage, privacy of request paths/payloads, successful responses, and recursion exclusion.
+
+Qualification pending. This fallback remains service-log evidence, not a claim that an incident was persisted in the admin database.
+
 ## 2026-12-14 — Admin command-center qualification and clock scope repair
 
 - `.github/workflows/dragonzpyder-api.yml`: Include admin evidence and surface qualification in existing API jobs.

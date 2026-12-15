@@ -977,3 +977,34 @@ def test_admin_error_event_scope_and_archive_authority(monkeypatch):
     assert admin_records.area_for("/v2/personal/chat/private-id")=="chat"
     assert admin_records.area_for("/malicious/path")=="other"
     assert admin_records.should_record(503) and not admin_records.should_record(200)
+
+
+
+def test_api_error_fallback_when_journal_not_ready(monkeypatch, caplog):
+    import logging
+    from types import SimpleNamespace
+    from fastapi.responses import JSONResponse
+    import main, admin_records
+
+    async def unexpected_write(*args):
+        raise AssertionError("No database write when schema is unavailable")
+
+    monkeypatch.setattr(admin_records,"record",unexpected_write)
+    request=SimpleNamespace(method="GET",
+        url=SimpleNamespace(path="/v2/personal/chat/private-path"),
+        app=SimpleNamespace(state=SimpleNamespace(admin_records_ready=False)))
+    async def failed(_):
+        return JSONResponse({"detail":"private-payload"},status_code=503)
+    async def successful(_):
+        return JSONResponse({"ok":True})
+    with caplog.at_level(logging.WARNING,logger="dragonzpyder.admin"):
+        response=asyncio.run(main.headers(request,failed))
+        assert response.status_code==503
+        assert "admin_http_error service=api area=chat method=GET status=503 category=http_error" in caplog.text
+        assert "private-path" not in caplog.text and "private-payload" not in caplog.text
+        caplog.clear()
+        assert asyncio.run(main.headers(request,successful)).status_code==200
+        assert "admin_http_error" not in caplog.text
+        request.url.path="/internal/admin/error-event"
+        assert asyncio.run(main.headers(request,failed)).status_code==503
+        assert "admin_http_error" not in caplog.text
