@@ -169,7 +169,8 @@ def test_real_postgres_operational_projections():
         SELECTION_EVENTS, FAILED_SELECTION_EVENTS, FAILED_WORKFLOW_SELECTION_EVENTS,
         BOUNDARY_EVENTS, FAILED_BOUNDARY_EVENTS, RECEIPT_INTEGRITY,
         TOOL_FAILURE_DETAILS, CONTEXT_ATTRIBUTION, RETRY_HISTORY, DEPLOYED_REVISIONS,
-        TERMINATION_DETAILS, DIAGNOSTIC_COVERAGE)
+        TERMINATION_DETAILS, DIAGNOSTIC_COVERAGE, CALLBACK_TOOL_FAILURES,
+        RECENT_CALLBACK_FAILURE_GROUPS)
     dsn=os.getenv("DRAGONZPYDER_BUDGET_TEST_DSN")
     if not dsn:
         pytest.skip("Requires disposable CI PostgreSQL")
@@ -252,6 +253,28 @@ def test_real_postgres_operational_projections():
             assert len(observations)==2 and all(r["family"]=="other" for r in observations)
             assert all(r["delegation_sequence"]==1 and r["ancestry_observed"] is True for r in observations)
             assert all(r["callback_exposed_tool_count"]==7 and r["model_proposed_tool_count"]==2 for r in observations)
+            assert all(r["error_code"] is None for r in observations)
+            # Use the exact existing collector receipt shape, not a proposed
+            # parallel failure array. Unknown provider strings must not leak.
+            emitted={**telemetry,"call_observations":[
+                {"sequence":1,"kind":"tool","family":"prepare_mcp_action","outcome":"failed",
+                 "error_code":"http_auth_denied","arguments":"secret"},
+                {"sequence":2,"kind":"tool","family":"invoke_tool","outcome":"unknown",
+                 "error_code":"private_provider_secret"},
+                {"sequence":3,"kind":"tool","family":"invoke_tool","outcome":"returned",
+                 "error_code":"http_rate_limited"}]}
+            original=response
+            emitted_response=json.dumps({"status":"incomplete","execution_telemetry":emitted})
+            await db.execute("UPDATE dz_first_party_chat_requests SET response=$2::jsonb WHERE request_id=$1",rid,emitted_response)
+            callback_failures=await db.fetch(CALLBACK_TOOL_FAILURES,rid)
+            assert len(callback_failures)==2
+            assert {r["error_code"] for r in callback_failures}=={"http_auth_denied",None}
+            assert "secret" not in str(callback_failures)
+            groups=await db.fetch(RECENT_CALLBACK_FAILURE_GROUPS)
+            assert len(groups)==2 and all(r["affected_requests"]==1 for r in groups)
+            assert {r["error_code"] for r in groups}=={"http_auth_denied",None}
+            assert "secret" not in str(groups)
+            await db.execute("UPDATE dz_first_party_chat_requests SET response=$2::jsonb WHERE request_id=$1",rid,original)
             assert all(r["route_tier"]=="reasoning" and r["selection_events"]==1 for r in receipts)
             selections=await db.fetch(SELECTION_EVENTS,rid)
             assert len(selections)==2 and all(r["selector_exposed_count"]==4 for r in selections)
@@ -323,6 +346,7 @@ def test_real_postgres_operational_projections():
                 (owner_id,request_id,conversation_id,status) VALUES ('other',$1,$2,'accepted')""",rid,cid)
             assert not await db.fetch(CALLBACK_EVENTS,rid)
             assert not await db.fetch(TOOL_FAILURE_DETAILS,rid)
+            assert not await db.fetch(CALLBACK_TOOL_FAILURES,rid)
             assert not await db.fetch(CONTEXT_ATTRIBUTION,rid)
             assert not await db.fetch(RETRY_HISTORY,rid)
             assert not await db.fetch(DEPLOYED_REVISIONS,rid)
