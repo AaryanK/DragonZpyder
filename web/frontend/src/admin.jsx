@@ -536,12 +536,15 @@ function DiagnosticInspector({reports}){
  const coverage=reports.diagnostic_coverage?.rows?.[0], report=reports[selected], title=DETAIL_VIEWS.find(([key])=>key===selected)?.[1]||"Diagnostic evidence";
  const receipts=["callback_receipts","failed_callback_receipts","failed_workflow_callback_receipts"].flatMap(key=>reports[key]?.rows||[]);
  const boundaries=["subsystem_boundaries","failed_chat_boundaries","failed_workflow_boundaries"].flatMap(key=>reports[key]?.rows||[]).filter(r=>["model_provider_retry","model_provider_fallback"].includes(r.stage));
+ const journal=reports.durable_execution_journal;
+ const revisionRows=(journal?.rows||[]).filter(r=>r.event==="scope_started").map(r=>({attempt_id:r.attempt_id,goal_id:r.goal_id,phase:r.phase,recorded_at:r.recorded_at,deployed_sha:r.deployed_sha??null,deployment_id:r.deployment_id??null}));
  return <section className="admin-investigation" aria-label="Execution diagnostic inspector"><h3>Execution diagnostic inspector</h3>
  <p className="data-note">Observed receipts only. Missing data is unknown; a returned tool or retry is not proof of an external effect. Source token measurements may be estimated, and a deployed revision is not the repository head.</p>
  {receipts.length>0&&<div className="stats">{receipts.slice(0,5).map((r,i)=><article className="stat" key={i}><span>{String(r.source||"Receipt").replaceAll("_"," ")} · stop code</span><strong>{r.termination_reason||"Not recorded"}</strong><small>Observed input tokens: {r.callback_observed_input_tokens==null?"Unknown":formatInteger(r.callback_observed_input_tokens)} · output: {r.callback_observed_output_tokens==null?"Unknown":formatInteger(r.callback_observed_output_tokens)}</small></article>)}</div>}
  <label>Diagnostic category<select value={selected} onChange={e=>setSelected(e.target.value)}>{DETAIL_VIEWS.map(([key,label])=><option key={key} value={key}>{label}</option>)}</select></label>
  {coverage&&reports.diagnostic_coverage?.state==="available"?<p className="data-note">Receipt coverage: {coverage["with_"+selected]??"Unknown"} of {coverage.retained_receipts??"Unknown"} retained receipts have this diagnostic field.{coverage["capped_"+selected]>0?" Some receipts exceed the inspection limit.":""}</p>:<p className="data-note">Diagnostic coverage unavailable.</p>}
  {report?.state!=="available"?<p>Diagnostic source unavailable.</p>:report.rows?.length?<EvidenceTable key={selected} title={title} report={report}/>:<p>No detailed evidence was recorded for this category.</p>}
+ {selected==="deployed_revisions"&&<><p className="data-note">Execution-journal scope identities are observed process metadata, not independent image attestations.</p><EvidenceTable title="Execution attempt deployment identities" report={journal?{...journal,rows:revisionRows}:undefined}/></>}
  {selected==="retry_history"&&boundaries.length>0&&<EvidenceTable title="Observed model retry and fallback boundaries (not linked attempts)" report={{state:"available",rows:boundaries.slice(0,30),truncated:boundaries.length>30||["subsystem_boundaries","failed_chat_boundaries","failed_workflow_boundaries"].some(k=>reports[k]?.truncated)}}/>}
  </section>;
 }
