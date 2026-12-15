@@ -92,6 +92,7 @@ final class ProjectPlanningContract {
             case "target_date_approaching":return "Target date approaching";
             case "pending_dependencies":return "Pending dependencies";
             case "high_priority":return "High priority";
+            case "workflow_requires_review":return "Recorded workflow requires review";
             default:throw new JSONException("Unknown attention reason");
         }
     }

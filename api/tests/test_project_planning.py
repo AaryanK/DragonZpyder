@@ -78,3 +78,16 @@ def test_project_attention_orders_explicit_deadlines_dependencies_and_priority()
     assert project_attention(graph,today=date(2026,12,15),limit=1)["truncated"]
     graph[b]["plan"]=ProjectPlan(state="completed")
     assert project_attention(graph,today=date(2026,12,15))["items"][0]["reasons"]==["target_date_passed"]
+
+
+def test_project_attention_includes_recorded_workflow_issues_even_without_saved_plan():
+    from datetime import date
+    from agent_platform.project_planning import project_attention
+    (a,b,c),graph=fixture_graph()
+    graph[a]["plan"]=ProjectPlan(objective="Complete report",target_date="2026-12-14")
+    result=project_attention(graph,today=date(2026,12,15),workflow_issues={c:2})
+    assert result["items"][0]["project_id"]==str(c)
+    assert result["items"][0]["reasons"]==["workflow_requires_review"]
+    assert result["items"][0]["workflows_requiring_review"]==2
+    assert result["items"][0]["requires_user_action"] is True
+    assert result["items"][1]["project_id"]==str(a)

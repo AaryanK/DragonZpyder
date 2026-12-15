@@ -107,40 +107,55 @@ def project_plan_view(graph,project_id):
         "note":"User-maintained planning status. It does not verify execution or authorize any action."}
 
 
-def project_attention(graph, *, today, limit=20):
+def project_attention(graph, *, today, limit=20, workflow_issues=None):
     """Prioritize incomplete user-maintained goals without scheduling actions."""
     if not isinstance(today,date) or type(limit) is not int or not 1<=limit<=20:
         raise ValueError("Invalid attention query")
     priorities={"critical":0,"high":1,"normal":2,"low":3}
     rows=[]
+    workflow_issues=workflow_issues or {}
     for pid,entry in graph.items():
         p=entry["plan"]
-        if not entry["revision"] or p.state not in ("planned","active") or not (p.objective.strip() or p.dependencies):
+        issue_count=workflow_issues.get(pid,0)
+        if not issue_count and (not entry["revision"] or p.state not in ("planned","active") or not (p.objective.strip() or p.dependencies)):
             continue
         view=project_plan_view(graph,pid)
         target=date.fromisoformat(p.target_date) if p.target_date else None
         overdue=target is not None and target<today
         due_soon=target is not None and today<=target<=today+timedelta(days=7)
         reasons=[]
-        if overdue:reasons.append("target_date_passed")
-        elif due_soon:reasons.append("target_date_approaching")
-        if view["pending_dependencies"]:reasons.append("pending_dependencies")
-        if not reasons and p.priority in ("critical","high"):reasons.append("high_priority")
+        if issue_count:reasons.append("workflow_requires_review")
+        if entry["revision"] and p.state in ("planned","active"):
+            if overdue:reasons.append("target_date_passed")
+            elif due_soon:reasons.append("target_date_approaching")
+            if view["pending_dependencies"]:reasons.append("pending_dependencies")
+            if not reasons and p.priority in ("critical","high"):reasons.append("high_priority")
         if not reasons:continue
-        key=(0 if overdue else 1 if due_soon else 2,priorities[p.priority],target or date.max,
+        key=(0 if issue_count else 1 if overdue else 2 if due_soon else 3,priorities[p.priority],target or date.max,
              0 if view["pending_dependencies"] else 1,str(pid))
         rows.append((key,{"project_id":str(pid),"name":entry["name"],"revision":entry["revision"],
             "priority":p.priority,"state":p.state,"target_date":p.target_date,
             "objective":p.objective[:400],"reasons":reasons,
-            "pending_dependencies":view["pending_dependencies"],"requires_user_action":True}))
+            "pending_dependencies":view["pending_dependencies"],"workflows_requiring_review":issue_count,"requires_user_action":True}))
     rows.sort(key=lambda r:r[0])
     return {"as_of_utc_date":today.isoformat(),"items":[r[1] for r in rows[:limit]],
         "truncated":len(rows)>limit,
         "note":"Derived planning reminders only; no background execution, notification or verified completion is implied."}
 
 
-async def read_project_attention(db,*,owner,today):
-    return project_attention(await load_graph(db,owner),today=today)
+async def read_project_attention(db,*,owner,today,workflows_ready=False):
+    graph=await load_graph(db,owner)
+    available=workflows_ready and bool(await db.fetchval("SELECT COALESCE(has_table_privilege(current_user,to_regclass('dz_native_workflows'),'SELECT'),false)"))
+    issues={}
+    if available:
+        rows=await db.fetch("""SELECT m.project_id, count(*)::bigint AS issue_count FROM dz_native_workflows w
+            JOIN dz_personal_project_chats m ON m.owner_id=w.owner_id AND m.conversation_id::text=w.conversation_id::text
+            JOIN dz_first_party_conversations c ON c.owner_id=m.owner_id AND c.id=m.conversation_id
+            WHERE w.owner_id=$1 AND w.state IN ('blocked','uncertain') AND NOT w.cancel_requested
+            GROUP BY m.project_id ORDER BY m.project_id LIMIT 101""",owner)
+        issues={r["project_id"]:int(r["issue_count"]) for r in rows if r["project_id"] in graph}
+    return {**project_attention(graph,today=today,workflow_issues=issues),
+            "workflow_coverage":"native_durable_only" if available else "unavailable"}
 
 
 async def read_project_plan(db,*,owner,project_id):

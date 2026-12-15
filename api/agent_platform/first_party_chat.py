@@ -480,7 +480,8 @@ async def get_project_attention(request:Request):
     owner=await _owner(request,changing=False)
     _project_plans_ready(request)
     async with _conversation_db() as db:
-        result=await read_project_attention(db,owner=owner,today=datetime.now(timezone.utc).date())
+        result=await read_project_attention(db,owner=owner,today=datetime.now(timezone.utc).date(),
+            workflows_ready=os.getenv("DRAGONZPYDER_NATIVE_DURABLE_WORKFLOWS_ENABLED")=="1")
     if await _owner(request,changing=False)!=owner:
         raise HTTPException(403,"Project authority revoked")
     return result

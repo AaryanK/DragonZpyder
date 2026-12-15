@@ -667,14 +667,14 @@ function V4ProjectAttention({session,onOpen,refreshKey}){
   const c=new AbortController();setReceipt(null);setFailed(false);
   requestJson("/dz/v2/personal/projects/attention",{signal:c.signal}).then(value=>{
    if(c.signal.aborted||workspaceState.session!==session)return;
-   if(!Array.isArray(value.items)||value.items.length>20||!value.items.every(x=>typeof x.project_id==="string"&&typeof x.name==="string"&&Array.isArray(x.reasons)&&x.reasons.every(r=>["target_date_passed","target_date_approaching","pending_dependencies","high_priority"].includes(r))))throw Error("Invalid project attention");
+   if(!Array.isArray(value.items)||value.items.length>20||!value.items.every(x=>typeof x.project_id==="string"&&typeof x.name==="string"&&Array.isArray(x.reasons)&&x.reasons.every(r=>["target_date_passed","target_date_approaching","pending_dependencies","high_priority","workflow_requires_review"].includes(r))))throw Error("Invalid project attention");
    setReceipt(value);
   }).catch(()=>{if(!c.signal.aborted&&workspaceState.session===session)setFailed(true);});
   return()=>c.abort();
  },[session,refreshKey]);
- const labels={target_date_passed:"Target date passed",target_date_approaching:"Target date approaching",pending_dependencies:"Pending dependencies",high_priority:"High priority"};
+ const labels={target_date_passed:"Target date passed",target_date_approaching:"Target date approaching",pending_dependencies:"Pending dependencies",high_priority:"High priority",workflow_requires_review:"Recorded workflow requires review"};
  return <section className="v4-product-card" aria-label="Project attention"><h3>Projects needing attention</h3>
- <p>Based on saved priorities, target dates and dependencies. No work starts automatically.</p>
+ <p>Based on saved priorities, target dates, dependencies and recorded workflow status. No work starts automatically.</p>
  {failed?<p role="status">Project recommendations unavailable.</p>:!receipt?<p role="status">Loading project priorities…</p>:receipt.items.length===0?<p>No recorded project reminders.</p>:receipt.items.map(x=><div className="v4-filter-row" key={x.project_id}><span>{x.name} — {x.reasons.map(r=>labels[r]).join(", ")}</span><button type="button" onClick={()=>onOpen(x.project_id)}>Review plan</button></div>)}
  {receipt?.truncated&&<p>More projects may require review.</p>}</section>;
 }

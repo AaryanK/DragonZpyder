@@ -118,7 +118,7 @@ class UserContext:
             from datetime import datetime,timezone
             from .project_planning import read_project_attention
             async with self.conversation_db() as db:
-                result=await read_project_attention(db,owner=self.owner,today=datetime.now(timezone.utc).date())
+                result=await read_project_attention(db,owner=self.owner,today=datetime.now(timezone.utc).date(),workflows_ready=self.workflows_ready)
             await self.authorize()
             return {"status":"available",**result}
         if section == "project":
