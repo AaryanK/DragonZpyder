@@ -136,12 +136,21 @@ def _report_sections(spec):
     if not isinstance(sections,list) or len(sections)>30:
         raise ValueError("Invalid document sections")
     for section in sections:
-        if not isinstance(section,dict) or set(section)-{"heading","paragraphs","table"}:
+        if not isinstance(section,dict) or set(section)-{"heading","paragraphs","table","level","list_items","list_style","page_break_before"}:
             raise ValueError("Invalid document sections")
         heading=section.get("heading","")
         if not isinstance(heading,str) or len(heading)>160:
             raise ValueError("Invalid document sections")
         _text_blocks(section.get("paragraphs",[]),30)
+        if type(section.get("level",1)) is not int or section.get("level",1) not in (1,2,3):
+            raise ValueError("Invalid document heading level")
+        if type(section.get("page_break_before",False)) is not bool:
+            raise ValueError("Invalid document page break")
+        items=_text_blocks(section.get("list_items",[]),30,600)
+        if any(not item.strip() or "\n" in item or "\t" in item for item in items):
+            raise ValueError("List items must be nonempty single-line text")
+        if section.get("list_style","bullet") not in ("bullet","numbered") or ("list_style" in section and not items):
+            raise ValueError("Invalid document list style")
         if "table" in section:
             rows=section["table"]
             if not isinstance(rows,list) or not 2<=len(rows)<=100 or not isinstance(rows[0],list) or not 1<=len(rows[0])<=8:
@@ -239,8 +248,12 @@ def _workbook_sheets(spec):
     extra=spec.get("sheets",[])
     if not isinstance(extra,list) or len(extra)>7:
         raise ValueError("Invalid workbook sheet list")
-    result=[("Data",spec)]
-    seen={"data"}
+    primary=spec.get("sheet_name","Data")
+    if (not isinstance(primary,str) or not 1<=len(primary)<=31 or primary!=primary.strip()
+            or re.search(r"[\[\]:*?/\\\x00-\x1f]",primary) or primary.startswith("'") or primary.endswith("'")):
+        raise ValueError("Invalid primary worksheet name")
+    result=[(primary,spec)]
+    seen={primary.casefold()}
     for item in extra:
         if not isinstance(item,dict) or set(item)-{"name","rows","formulas","number_formats","expected_values","charts"}:
             raise ValueError("Invalid workbook sheet")
@@ -439,7 +452,7 @@ def render_document(kind: str, spec: dict) -> bytes:
     if kind=="pdf":
         from reportlab.lib.styles import getSampleStyleSheet
         from reportlab.lib.pagesizes import letter
-        from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, PageBreak
+        from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, PageBreak, ListFlowable, ListItem
         from reportlab.lib import colors
         from reportlab.lib.styles import ParagraphStyle
         from reportlab.lib.enums import TA_LEFT
@@ -451,12 +464,12 @@ def render_document(kind: str, spec: dict) -> bytes:
         font = _pdf_font()
         values=[title,*paragraphs]
         for section in sections:
-            values.extend([section.get("heading",""),*section.get("paragraphs",[])])
+            values.extend([section.get("heading",""),*section.get("paragraphs",[]),*section.get("list_items",[])])
             values.extend(v for row in section.get("table",[]) for v in row)
         _check_pdf_glyphs(font, values)
         navy=colors.HexColor("#"+ink_hex)
         teal=colors.HexColor("#"+accent_hex)
-        for name in ("Title","BodyText","Heading2"):
+        for name in ("Title","BodyText","Heading1","Heading2","Heading3"):
             style[name].fontName=_PDF_FONT
             style[name].textColor=navy
         style["Title"].fontSize=design["title"] if design else 26
@@ -468,6 +481,11 @@ def render_document(kind: str, spec: dict) -> bytes:
         style["Heading2"].fontSize=design["heading"] if design else 15
         style["Heading2"].leading=style["Heading2"].fontSize+5
         style["Heading2"].spaceBefore=12
+        for level,delta in ((1,2),(3,-2)):
+            heading_style=style["Heading"+str(level)]
+            heading_style.fontSize=style["Heading2"].fontSize+delta
+            heading_style.leading=heading_style.fontSize+5
+            heading_style.spaceBefore=12
         cell_style=ParagraphStyle("Cell",fontName=_PDF_FONT,fontSize=9,leading=12,textColor=navy)
         header_style=ParagraphStyle("Header",parent=cell_style,textColor=colors.white)
         def para(value,style_):
@@ -481,9 +499,18 @@ def render_document(kind: str, spec: dict) -> bytes:
                 story.extend([para(paragraph,style["BodyText"]),Spacer(1,5)])
         body(paragraphs)
         for section in sections:
+            if section.get("page_break_before"):
+                story.append(PageBreak())
             if section.get("heading"):
-                story.append(para(section["heading"],style["Heading2"]))
+                # Preserve the original default visual size for level one.
+                heading_style=style["Heading"+str(section.get("level",1))]
+                story.append(para(section["heading"],heading_style))
             body(section.get("paragraphs",[]))
+            if section.get("list_items"):
+                numbered=section.get("list_style")=="numbered"
+                story.append(ListFlowable([ListItem(para(item,style["BodyText"])) for item in section["list_items"]],
+                    bulletType="1" if numbered else "bullet",start="1" if numbered else "bullet",
+                    bulletFontName=_PDF_FONT,bulletFontSize=style["BodyText"].fontSize,leftIndent=22))
             if "table" in section:
                 rows=section["table"]
                 table=Table([[para(v,header_style if i==0 else cell_style) for v in row] for i,row in enumerate(rows)],
@@ -513,11 +540,14 @@ def render_document(kind: str, spec: dict) -> bytes:
         for page in doc.sections:
             page.top_margin=page.bottom_margin=Inches(.75)
             page.left_margin=page.right_margin=Inches(design["margin"] if design else .85)
-        for name,size in (("Normal",design["body"] if design else 11),("Title",design["title"] if design else 28),("Heading 1",design["heading"] if design else 16)):
+        heading_size=design["heading"] if design else 16
+        for name,size in (("Normal",design["body"] if design else 11),("Title",design["title"] if design else 28),
+                          ("Heading 1",heading_size),("Heading 2",max(12,heading_size-2)),
+                          ("Heading 3",max(10,heading_size-4))):
             font=doc.styles[name].font
             font.name=design["font"] if design else "Calibri"
             font.size=Pt(size)
-            font.color.rgb=RGBColor.from_string(accent_hex if design and name=="Heading 1" else ink_hex)
+            font.color.rgb=RGBColor.from_string(accent_hex if design and name.startswith("Heading ") else ink_hex)
         normal=doc.styles["Normal"].paragraph_format
         normal.space_after=Pt(8 if design else 6)
         if design:
@@ -547,11 +577,22 @@ def render_document(kind: str, spec: dict) -> bytes:
             doc.add_page_break()
         for paragraph in strings(spec.get("paragraphs",[]),100,30_000):
             doc.add_paragraph(paragraph)
+        expected_structure=[]
         for section in sections:
             if section.get("heading"):
-                doc.add_heading(section["heading"],1)
+                level=section.get("level",1)
+                heading=doc.add_heading(section["heading"],level)
+                if section.get("page_break_before"):
+                    heading.paragraph_format.page_break_before=True
+                expected_structure.append((len(doc.paragraphs)-1,section["heading"],"Heading "+str(level),section.get("page_break_before",False)))
+            elif section.get("page_break_before"):
+                doc.add_page_break()
             for paragraph in section.get("paragraphs",[]):
                 doc.add_paragraph(paragraph)
+            for item in section.get("list_items",[]):
+                style_name="List Number" if section.get("list_style")=="numbered" else "List Bullet"
+                doc.add_paragraph(item,style=style_name)
+                expected_structure.append((len(doc.paragraphs)-1,item,style_name,False))
             if "table" in section:
                 rows=section["table"]
                 table=doc.add_table(rows=len(rows),cols=len(rows[0]))
@@ -577,6 +618,10 @@ def render_document(kind: str, spec: dict) -> bytes:
         doc.save(out)
         verified=Document(BytesIO(out.getvalue()))
         _verify_word_rich_content(verified,out.getvalue(),expected_rich,expected_images)
+        for index,text,style_name,page_break in expected_structure:
+            p=verified.paragraphs[index]
+            if p.text!=text or p.style.name!=style_name or (page_break and p.paragraph_format.page_break_before is not True):
+                raise ValueError("DOCX section or list readback failed")
         if not verified.paragraphs or len(verified.tables)!=sum("table" in s for s in sections):
             raise ValueError("DOCX readback failed")
     elif kind=="xlsx":
@@ -854,7 +899,8 @@ def native_quality_evidence(kind, data, spec):
                 checked=set(sheet_spec.get("expected_values",{}))
                 count+=len(formulas)
                 confirmed+=len(checked & formulas)
-            evidence.update(rows=book["Data"].max_row,columns=book["Data"].max_column,formulas=count,
+            primary=book[_workbook_sheets(spec)[0][0]]
+            evidence.update(rows=primary.max_row,columns=primary.max_column,formulas=count,
                 expected_values_checked=confirmed,all_formula_values_checked=bool(count) and count==confirmed,
                 sheets=len(book.sheetnames),charts=sum(len(ws._charts) for ws in book.worksheets))
             if count!=confirmed:
