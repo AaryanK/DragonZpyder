@@ -10,7 +10,7 @@ import {hasUnsavedWorkspaceValues} from "./workspace-state.js";
 import {sharedTableAnalysis,confirmedSharedTableWrite} from "./shared-table-views.js";
 import {workspaceText,workspaceDirection} from "./workspace-ui-copy.js";
 import {TASK_CATEGORIES,TASK_LAYOUTS,taskEvidence,chooseTaskWorkspace,validTaskProfiles} from "./adaptive-workspace-policy.js";
-import {DEFAULT_DESK,DESK_PRESETS,DESK_COMPONENTS,DESK_IDS,validDeskLayout,deskSnapshot,editDesk,moveDesk,verifyRecordedLinks,focusDeskGrid,dockDesk,exportDeskConfiguration,importDeskConfiguration,responseBoundLayout,layoutBindings,appendRecordedApplication,removeRecordedPanel,sameDeskLayout,deskSplitters,resizeDeskPair,layoutRespectsLocks,toggleDeskPanelLock} from "./workspace-layout.js";
+import {DEFAULT_DESK,DESK_PRESETS,DESK_COMPONENTS,DESK_IDS,validDeskLayout,deskSnapshot,editDesk,moveDesk,verifyRecordedLinks,focusDeskGrid,dockDesk,exportDeskConfiguration,importDeskConfiguration,responseBoundLayout,layoutBindings,appendRecordedApplication,removeRecordedPanel,sameDeskLayout,deskSplitters,resizeDeskPair,layoutRespectsLocks,toggleDeskPanelLock,changeNativeDeskPanel} from "./workspace-layout.js";
 
 const route="/dz/v2/personal/projects";
 const uuid=v=>typeof v==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
@@ -36,6 +36,7 @@ export function useWorkspaceDesk(state,enabled,accountPreset="auto",adaptiveSugg
  const saved=chatLayout!==undefined?chatLayout:projectLayout??personal;
  const layout=preview?.layout??saved;
  const profiles=validTaskProfiles(taskProfiles)?taskProfiles:{};
+ const profileLoading=profileAccount?.loading===true;
  const autoAllowed=adaptiveSuggestions&&accountPreset==="auto"&&!(autoChoice?.session===session&&autoChoice.disabled.has(cid));
  const current=()=>Boolean(session&&workspaceState.session===session&&workspaceState.conversationId===cid&&!workspaceState.archiveSelected);
  React.useEffect(()=>{
@@ -75,7 +76,7 @@ export function useWorkspaceDesk(state,enabled,accountPreset="auto",adaptiveSugg
  // Saved project/chat choices and a manually edited draft always win.
  React.useEffect(()=>{
    if(autoSeen.current.session!==session)autoSeen.current={session,keys:new Set()};
-   if(!session||!current()||!receipt||!transcript.visible||transcript.mesh||transcript.archived)return;
+   if(!session||!current()||!receipt||profileLoading||!transcript.visible||transcript.mesh||transcript.archived)return;
    const row=transcript.rows.filter(r=>!r.workflowResultId&&!r.mcpActionId&&!r.recoveredResponse).at(-1);
    if(!row||row.role!=="assistant"||row.pending||row.error||row.plain||row.restoring||!uuid(row.widgetRequestId))return;
    const key=cid+":"+row.widgetRequestId;
@@ -94,7 +95,7 @@ export function useWorkspaceDesk(state,enabled,accountPreset="auto",adaptiveSugg
    const decision=chooseTaskWorkspace({proposal:proposed,evidence,profiles:taskProfiles,feedback});
    if(!decision||!layoutRespectsLocks(layout,decision.layout))return;
    setDraft({session,cid,layout:decision.layout,category:decision.category,task:decision.task,personalized:decision.personalized,reason:decision.reason,base:receipt.snapshot?.revision??null,projectId:receipt.project?.id??null,chatBase:receipt.chatSnapshot?.revision??null,automatic:true});
- },[session,cid,receipt,transcript,autoAllowed,saved,busy,preview,feedback,taskProfiles]);
+ },[session,cid,receipt,transcript,autoAllowed,saved,busy,preview,feedback,taskProfiles,profileLoading]);
  // A saved workspace keeps its original source conversation and revisioned
  // data. Opening it is an explicit preview, not a duplicate or implicit save.
  function openNamed(item){
@@ -120,11 +121,11 @@ export function useWorkspaceDesk(state,enabled,accountPreset="auto",adaptiveSugg
    setAutoChoice(old=>{const disabled=new Set(old?.session===session?old.disabled:[]);if(disabled.has(cid))disabled.delete(cid);else disabled.add(cid);return {session,disabled};});
    if(autoAllowed&&preview?.automatic)setDraft(null);
  }
- function propose(value,{preserveBase=false,lockChange=null}={}){
+ function propose(value,{preserveBase=false,lockChange=null,task=null}={}){
    if(!current()||busy||!validDeskLayout(value))return false;
    if(!layoutRespectsLocks(layout,value,lockChange)){setError({session,cid,message:"A locked panel would change. Unlock it explicitly before applying this layout."});return false;}
    const category=Object.keys(DESK_PRESETS).find(k=>sameDeskLayout(DESK_PRESETS[k],value))||null;
-   setDraft({session,cid,layout:value,category,base:preserveBase&&preview?preview.base:receipt?.snapshot?.revision??null,projectId:preserveBase&&preview?preview.projectId:receipt?.project?.id??null,chatBase:preserveBase&&preview?preview.chatBase:receipt?.chatSnapshot?.revision??null});
+   setDraft({session,cid,layout:value,category,task:task??(preserveBase?preview?.task??null:null),base:preserveBase&&preview?preview.base:receipt?.snapshot?.revision??null,projectId:preserveBase&&preview?preview.projectId:receipt?.project?.id??null,chatBase:preserveBase&&preview?preview.chatBase:receipt?.chatSnapshot?.revision??null});
    setError(null);return true;
  }
  function edit(id,kind,delta){
@@ -196,7 +197,7 @@ export function useWorkspaceDesk(state,enabled,accountPreset="auto",adaptiveSugg
      }
    }finally{ctx.writing=false;if(active.current===ctx)setBusy(false);}
  }
- return {session,cid,layout,preview,receipt,profiles,profileAccount,openNamed,togglePanelLock:id=>{if(layout)propose(toggleDeskPanelLock(layout,id),{preserveBase:true,lockChange:id});},autoAllowed,accountPreset,personalDefault:Boolean(!preview&&chatLayout===undefined&&!projectLayout&&personal),toggleAutomatic,dock,chatOverride:chatLayout!==undefined,busy,conflict,chatConflict,rebaseChat,error:scoped(error)?error.message:"",propose,edit,cancel,keep,resetChat,rebase,refresh:()=>setReload(n=>n+1),save:()=>{if(preview&&!responseBoundLayout(preview.layout)&&!conflict)void write(preview.layout,preview.base);},undo:()=>{if(!preview&&receipt?.snapshot?.revision>0)void write(receipt.snapshot.previous_layout,receipt.snapshot.revision);}};
+ return {session,cid,layout,preview,receipt,profiles,profileAccount,sharedApplicationsEnabled:state.nativeCapabilities?.shared_applications_enabled===true,openNamed,togglePanelLock:id=>{if(layout)propose(toggleDeskPanelLock(layout,id),{preserveBase:true,lockChange:id});},autoAllowed,accountPreset,personalDefault:Boolean(!preview&&chatLayout===undefined&&!projectLayout&&personal),toggleAutomatic,dock,chatOverride:chatLayout!==undefined,busy,conflict,chatConflict,rebaseChat,error:scoped(error)?error.message:"",propose,edit,cancel,keep,resetChat,rebase,refresh:()=>setReload(n=>n+1),save:()=>{if(preview&&!responseBoundLayout(preview.layout)&&!conflict)void write(preview.layout,preview.base);},undo:()=>{if(!preview&&receipt?.snapshot?.revision>0)void write(receipt.snapshot.previous_layout,receipt.snapshot.revision);}};
 }
 
 export function NamedWorkspaceLibrary({state,desk}){
@@ -241,7 +242,7 @@ function workLeaves(data,path){
  if(data.type==="tabs")return data.tabs.flatMap((tab,i)=>workLeaves(tab.child,path+"."+i));
  return [{data,path}];
 }
-const workVisuals=new Set(["workspace_sheet","line","bar","donut","multi_line","scatter","metrics","timeline","cards","text","progress","chart","scientific_view","artifact_preview","app_result"]);
+const workVisuals=new Set(["workspace_sheet","workspace_object","line","bar","donut","multi_line","scatter","metrics","timeline","cards","text","progress","chart","scientific_view","artifact_preview","app_result"]);
 function useDeskData(desk,visible){
  const data=React.useSyncExternalStore(subscribeTranscript,getTranscriptSnapshot,getInitialTranscriptSnapshot);
  const rows=React.useMemo(()=>visible&&data.visible&&!data.mesh&&!data.archived?data.rows.filter(r=>r.role==="assistant"&&!r.pending&&!r.error&&!r.plain&&typeof r.content==="string").slice(-30):[],[data,visible]);
@@ -278,6 +279,8 @@ function useDeskData(desk,visible){
  return {tables,visuals,providerCards,sources:sources?.session===desk.session&&sources?.cid===desk.cid?sources.items:undefined};
 }
 function WorkArea({desk,tables,visuals,providerCards}){
+ const [sharedOpen,setSharedOpen]=React.useState(null);
+ const sharedActive=sharedOpen?.session===desk.session&&sharedOpen?.cid===desk.cid;
  const [state,setState]=React.useState(null);
  const [notice,setNotice]=React.useState(null);
  const same=state?.session===desk.session&&state?.cid===desk.cid;
@@ -290,6 +293,7 @@ function WorkArea({desk,tables,visuals,providerCards}){
    return {session:desk.session,cid:desk.cid,selected:selected.key,edits:{...current,[selected.key]:{...current[selected.key],[r+":"+c]:value}}};
  });
  return <section className="dz-desk-pane" aria-label="Work Area"><h2>Work Area</h2>
+ {desk.session&&desk.sharedApplicationsEnabled&&<><button type="button" aria-expanded={sharedActive} onClick={()=>setSharedOpen(sharedActive?null:{session:desk.session,cid:desk.cid})}>{sharedActive?"Close shared applications":"Open shared applications"}</button>{sharedActive&&<SharedApplications key={desk.cid} session={desk.session}/>}</>}
  {providerCards.length>0&&<WorkspaceResultCards cards={providerCards}/>}
  {visuals.length>0&&<div className="dz-work-visuals">{visuals.map(v=><GenerativeUI key={v.key} data={v.data} path={v.path} evidence={{artifacts:v.artifacts,mcpAppResults:v.mcpAppResults,receipt:v.receipt}} origin={uuid(v.requestId)?{session:desk.session,conversationId:desk.cid,selectionVersion,requestId:v.requestId}:undefined}/>)}</div>}
  {!selected?(visuals.length===0&&providerCards.length===0?<p>No comparison table in this conversation yet. Ask DragonZpyder for a comparison.</p>:null):<>
@@ -338,12 +342,46 @@ function DeskSplitter({layout,pair,desk,panelName}){
    onPointerUp={e=>{const prior=start.current;start.current=null;if(!prior||disabled||!sameDeskLayout(prior.layout,layout))return;const moved=(axis==="horizontal"?e.clientX:e.clientY)-prior.coordinate;const delta=Math.max(-3,Math.min(3,Math.round(moved/80)));if(delta)apply(delta);}}
    onPointerCancel={()=>{start.current=null;}} title="Drag or use arrow keys to resize"/>; 
 }
+function TaskProfileControls({desk,layout,locale}){
+ const t=key=>workspaceText(locale,key);
+ const [selection,setSelection]=React.useState(null),[status,setStatus]=React.useState(null);
+ const scoped=selection?.session===desk.session&&selection?.cid===desk.cid;
+ const task=scoped?selection.task:desk.preview?.task||"research";
+ const account=desk.profileAccount;
+ const active=React.useRef(null);active.current={session:desk.session,cid:desk.cid};
+ const inScope=token=>active.current.session===token.session&&active.current.cid===token.cid;
+ const choose=task=>{setSelection({session:desk.session,cid:desk.cid,task});setStatus(null);};
+ const notice=text=>setStatus({session:desk.session,cid:desk.cid,text});
+ const stored=desk.profiles[task];
+ async function persist(value){
+  if(!account?.receipt||account.pending||desk.busy||value!==null&&responseBoundLayout(value))return;
+  if(value===null&&!stored)return;
+  const token=active.current,revision=account.receipt.revision;
+  notice(t("Saving task preference…"));
+  const ok=await account.setTaskProfile(task,value,revision);
+  if(inScope(token))notice(t(ok?value===null?"Task preference removed.":"Task preference saved.":"Task preference not confirmed. Refresh preferences."));
+ }
+ return <details className="dz-layout-portable"><summary>{t("Personal task workspaces")}</summary>
+  <p>{t("Save a reusable layout for a task type. No files, data or access permissions are saved in the template.")}</p>
+  <label>{t("Task type")}<select value={task} onChange={e=>choose(e.target.value)}>{Object.entries(TASK_CATEGORIES).map(([id,name])=><option key={id} value={id}>{t(name)}</option>)}</select></label>
+  <p>{t(stored?"Personal layout saved":"Using built-in layout")}</p>
+  <div className="dz-center-row-actions">
+   <button type="button" disabled={desk.busy} onClick={()=>{if(desk.propose(stored||TASK_LAYOUTS[task],{task}))notice(t("Layout preview · not saved"));}}>{t("Preview task workspace")}</button>
+   <button type="button" disabled={!account?.receipt||account.pending||desk.busy||responseBoundLayout(layout)} onClick={()=>void persist(layout)}>{t("Remember current layout for this task")}</button>
+   <button type="button" disabled={!account?.receipt||account.pending||desk.busy||!stored} onClick={()=>void persist(null)}>{t("Remove saved task preference")}</button>
+  </div>
+  {responseBoundLayout(layout)&&<p>{t("Recorded applications cannot be saved as account templates.")}</p>}
+  {status?.session===desk.session&&status?.cid===desk.cid&&<p role="status">{status.text}</p>}
+  {account?.error&&<p role="alert">{account.error}</p>}
+ </details>;
+}
 export function WorkspaceDesk({desk,enabled,children,activity,renderFiles,locale="en"}){
  const t=key=>workspaceText(locale,key);
  const visible=Boolean(enabled&&desk.layout),{tables,visuals,providerCards,sources}=useDeskData(desk,visible);
  const layout=visible?desk.layout:DEFAULT_DESK;
  const [tabState,setTabState]=React.useState(null),[dockFrom,setDockFrom]=React.useState(""),[dockTo,setDockTo]=React.useState(""),[dockPosition,setDockPosition]=React.useState("right");
  const [focusState,setFocusState]=React.useState(null);
+ const missingNative=DESK_IDS.filter(id=>!layout.panels.some(p=>p.id===id));
  const layoutKey=JSON.stringify(layout);
  const focusId=visible&&focusState?.session===desk.session&&focusState?.cid===desk.cid&&focusState.layoutKey===layoutKey&&layout.panels.some(p=>p.id===focusState.id)?focusState.id:null;
  const grid=focusDeskGrid(layout,tabState?.session===desk.session&&tabState?.cid===desk.cid?tabState.choices:{},focusId);
@@ -397,11 +435,14 @@ export function WorkspaceDesk({desk,enabled,children,activity,renderFiles,locale
  {desk.conflict&&<button disabled={desk.busy} onClick={desk.rebase}>Use latest revision for this draft</button>}
  {applications.length>0&&<label>Application <select aria-label={t("Switch workspace application")} disabled={desk.busy} value={applications.some(a=>a.key===selectedApp)?selectedApp:""} onChange={e=>{const app=applications.find(a=>a.key===e.target.value);if(app)desk.propose(app.layout);}}><option value="" disabled>{t("Choose an application")}</option>{applications.map(a=><option key={a.key} value={a.key}>{a.title}</option>)}</select></label>}
  <label>Focus view <select aria-label={t("Focus workspace panel")} value={focusId||""} onChange={e=>setFocus(e.target.value)}><option value="">{t("All panels")}</option>{layout.panels.map(p=><option key={p.id} value={p.id}>{panelName(p.id)}</option>)}</select></label>{focusId&&<button type="button" onClick={()=>setFocus(null)}>{t("Restore all panels")}</button>}<button disabled={desk.busy} onClick={desk.refresh}>{t("Refresh project")}</button><button type="button" disabled={desk.accountPreset!=="auto"} aria-pressed={!desk.autoAllowed} onClick={desk.toggleAutomatic}>{t(desk.autoAllowed?"Disable automatic layouts":"Enable automatic layouts")}</button></div>
+ {desk.preview?.task&&<p role="status">{t(TASK_CATEGORIES[desk.preview.task])} · {t(desk.preview.personalized?"Using your saved task layout":"Task-specific preview")}</p>}
  {desk.error&&<p role="alert">{desk.error}</p>}
+ <TaskProfileControls desk={desk} layout={layout} locale={locale}/>
  {!focusId&&<><details className="dz-layout-advanced"><summary>{t("Customize layout")}</summary><div className="dz-desk-configuration"><label>Preview a workspace <select aria-label={t("Preview a workspace preset")} value="" disabled={desk.busy} onChange={e=>{if(Object.hasOwn(DESK_PRESETS,e.target.value))desk.propose(DESK_PRESETS[e.target.value]);}}><option value="">{t("Choose a layout")}</option><option value="research">{t("Research")}</option><option value="documents">{t("Documents and files")}</option><option value="development">{t("Files and execution")}</option><option value="apps">{t("Connected apps")}</option></select></label>
  {applications.length>0&&<label>Add recorded application <select aria-label="Add recorded application" value="" disabled={desk.busy} onChange={e=>{const app=applications.find(a=>a.key===e.target.value);const next=app&&appendRecordedApplication(layout,app.layout);if(next){desk.propose(next,{preserveBase:true});editConfig(configText,"Application added to this preview.");}else editConfig(configText,"Already included or workspace capacity reached.");}}><option value="">Choose application</option>{applications.map(a=><option key={a.key} value={a.key}>{a.title}</option>)}</select></label>}
  <details className="dz-desk-docking"><summary>{t("Dock panels")}</summary><div className="dz-desk-dock-fields"><label>Move<select value={dockFrom} onChange={e=>setDockFrom(e.target.value)}><option value="">Choose panel</option>{layout.panels.map(p=><option key={p.id} value={p.id}>{panelName(p.id)}</option>)}</select></label><label>Position<select value={dockPosition} onChange={e=>setDockPosition(e.target.value)}>{["left","right","above","below","tab"].map(pos=><option key={pos}>{pos}</option>)}</select></label><label>Relative to<select value={dockTo} onChange={e=>setDockTo(e.target.value)}><option value="">Choose target</option>{layout.panels.filter(p=>p.id!==dockFrom).map(p=><option key={p.id} value={p.id}>{panelName(p.id)}</option>)}</select></label><button type="button" disabled={desk.busy||!dockFrom||!dockTo||dockFrom===dockTo} onClick={()=>desk.dock(dockFrom,dockTo,dockPosition)}>Dock</button></div><p>Or drag a panel label onto a pane edge to split, or its center to tab.</p></details></div>
- <div className="dz-desk-arrange">{layout.panels.map((p,i)=><div key={p.id} onDragOver={e=>{if(dragging.current&&!desk.busy)e.preventDefault();}} onDrop={e=>{e.preventDefault();if(dragging.current&&!desk.busy)desk.edit(dragging.current,"drag",p.id);dragging.current=null;}}><strong draggable={!desk.busy&&!p.locked} title={p.locked?"Locked panel":"Drag to rearrange"} onDragStart={e=>{dragging.current=p.id;e.dataTransfer.effectAllowed="move";e.dataTransfer.setData("text/plain",p.id);}} onDragEnd={()=>{dragging.current=null;}}>{panelName(p.id)}</strong><button aria-label={"Move "+panelName(p.id)+" earlier"} disabled={desk.busy||p.locked||i===0} onClick={()=>desk.edit(p.id,"move",-1)}>←</button><button aria-label={"Move "+panelName(p.id)+" later"} disabled={desk.busy||p.locked||i===layout.panels.length-1} onClick={()=>desk.edit(p.id,"move",1)}>→</button><button aria-label={"Resize "+panelName(p.id)+" smaller"} disabled={desk.busy||p.locked||p.size===1} onClick={()=>desk.edit(p.id,"resize",-1)}>−</button><button aria-label={"Resize "+panelName(p.id)+" larger"} disabled={desk.busy||p.locked||p.size===4} onClick={()=>desk.edit(p.id,"resize",1)}>+</button><button type="button" aria-label={(p.locked?"Unlock ":"Lock ")+panelName(p.id)} aria-pressed={!!p.locked} disabled={desk.busy} onClick={()=>desk.togglePanelLock(p.id)}>{p.locked?"Unlock":"Lock"}</button>{p.id.startsWith("c_")&&<button type="button" aria-label={"Remove "+panelName(p.id)} disabled={desk.busy||p.locked||layout.panels.length<=2} onClick={()=>{const next=removeRecordedPanel(layout,p.id);if(next)desk.propose(next,{preserveBase:true});}}>×</button>}</div>)}</div>{configNotice&&<p role="status">{configNotice}</p>}
+ {missingNative.length>0&&<label>{t("Add native panel")}<select aria-label={t("Add native panel")} value="" disabled={desk.busy} onChange={e=>{const next=changeNativeDeskPanel(layout,e.target.value,"add");if(next)desk.propose(next,{preserveBase:true});else editConfig(configText,t("Panel change unavailable while layout is locked."));}}><option value="">{t("Choose panel")}</option>{missingNative.map(id=><option key={id} value={id}>{panelName(id)}</option>)}</select></label>}
+ <div className="dz-desk-arrange">{layout.panels.map((p,i)=><div key={p.id} onDragOver={e=>{if(dragging.current&&!desk.busy)e.preventDefault();}} onDrop={e=>{e.preventDefault();if(dragging.current&&!desk.busy)desk.edit(dragging.current,"drag",p.id);dragging.current=null;}}><strong draggable={!desk.busy&&!p.locked} title={p.locked?"Locked panel":"Drag to rearrange"} onDragStart={e=>{dragging.current=p.id;e.dataTransfer.effectAllowed="move";e.dataTransfer.setData("text/plain",p.id);}} onDragEnd={()=>{dragging.current=null;}}>{panelName(p.id)}</strong><button aria-label={"Move "+panelName(p.id)+" earlier"} disabled={desk.busy||p.locked||i===0} onClick={()=>desk.edit(p.id,"move",-1)}>←</button><button aria-label={"Move "+panelName(p.id)+" later"} disabled={desk.busy||p.locked||i===layout.panels.length-1} onClick={()=>desk.edit(p.id,"move",1)}>→</button><button aria-label={"Resize "+panelName(p.id)+" smaller"} disabled={desk.busy||p.locked||p.size===1} onClick={()=>desk.edit(p.id,"resize",-1)}>−</button><button aria-label={"Resize "+panelName(p.id)+" larger"} disabled={desk.busy||p.locked||p.size===4} onClick={()=>desk.edit(p.id,"resize",1)}>+</button><button type="button" aria-label={(p.locked?"Unlock ":"Lock ")+panelName(p.id)} aria-pressed={!!p.locked} disabled={desk.busy} onClick={()=>desk.togglePanelLock(p.id)}>{p.locked?"Unlock":"Lock"}</button>{p.id!=="chat"&&<button type="button" aria-label={"Remove "+panelName(p.id)} disabled={desk.busy||p.locked||layout.panels.length<=2} onClick={()=>{const next=p.id.startsWith("c_")?removeRecordedPanel(layout,p.id):changeNativeDeskPanel(layout,p.id,"remove");if(next)desk.propose(next,{preserveBase:true});else editConfig(configText,t("Panel change unavailable while layout is locked."));}}>×</button>}</div>)}</div>{configNotice&&<p role="status">{configNotice}</p>}
  <details className="dz-layout-portable"><summary>{t("Import or export a layout")}</summary><p>Share presentation settings only. Response-bound application data and permissions are not included.</p><label>{t("Layout configuration")}<textarea dir="ltr" rows={5} maxLength={8192} value={configText} onChange={e=>editConfig(e.target.value)}/></label><div className="dz-center-row-actions"><button type="button" disabled={desk.busy||responseBoundLayout(layout)} onClick={()=>{const value=exportDeskConfiguration(layout);if(value)editConfig(value,"Configuration ready to copy.");}}>{t("Export current layout")}</button><button type="button" disabled={desk.busy||!configText.trim()} onClick={()=>{const value=importDeskConfiguration(configText);editConfig(configText,value&&desk.propose(value)?"Valid configuration previewed; save only if desired.":"Invalid or unsupported configuration; no layout changed.");}}>{t("Preview imported layout")}</button></div>{configNotice&&<p role="status">{configNotice}</p>}</details></details></>}
  {grid.tabGroups.map(group=><WorkspaceTabGroup key={group.path} group={group} panelName={panelName} chooseTab={chooseTab}/>)}
  </section>}
