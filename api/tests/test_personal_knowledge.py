@@ -66,7 +66,7 @@ class MemoryDB:
             return self.settings.get(owner)
         if "INSERT INTO dz_personal_memory_settings" in sql:
             self.writes+=1
-            self.settings[owner]={"revision":args[1],"recall_enabled":args[2],"suggestions_enabled":args[3]}
+            self.settings[owner]={"revision":args[1],"recall_enabled":args[2],"suggestions_enabled":args[3],"history_enabled":args[4]}
             return self.settings[owner]
         if "SELECT * FROM dz_personal_memory" in sql:
             assert "owner_id=$1 AND id=$2" in sql
@@ -101,7 +101,7 @@ def test_memory_settings_correction_and_recall_two_owners():
     async def run():
         db=MemoryDB();a=item("I prefer concise answers.");b=item("I prefer detailed answers.")
         db.rows[("a",a["id"])]=a;db.rows[("b",b["id"])]=b
-        assert await memory_settings(db,owner="a")=={"revision":0,"recall_enabled":True,"suggestions_enabled":False}
+        assert await memory_settings(db,owner="a")=={"revision":0,"recall_enabled":True,"suggestions_enabled":False,"history_enabled":False}
         assert (await search_native_memory(db,owner="a",query="brief responses"))[0]["id"]==str(a["id"])
         assert await search_native_memory(db,owner="b",query="brief responses")==[]
         prior=editable_record(a)
