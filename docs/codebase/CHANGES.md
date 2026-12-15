@@ -1,5 +1,28 @@
 # Codebase change records
 
+## 2026-12-14 — Scoped administrator execution diagnostic inspector
+
+- `api/admin_evidence.py`: Read optional typed diagnostic arrays from the existing execution_telemetry receipts of completed chat, uncertain chat, regular workflow phases and terminal workflow phases. Keep request uniqueness and owner/conversation fences. Project reviewed enums, bounded integers and opaque identifiers only; report omitted/absent coverage. Expose the existing root tool outcome separately from transport status.
+- `api/admin_records.py`, `api/main.py`, `web/main.py`: Extend the existing administrator HTTP journal and authenticated ingestion with observation-time Railway commit SHA/deployment UUID. API uses its own environment, Web uses its server environment; legacy records remain unknown. Invalid identity metadata is discarded. Existing authentication and error-journal scope are unchanged. Historical request/worker/image identity requires runtime receipt producers; HTTP error journal identity does not prove which instance handled an earlier request.
+- `web/frontend/src/admin.jsx`: Request diagnostic category inspector, receipt coverage, termination codes and observed token totals, and unlinked retry/fallback boundary evidence.
+- `api/agent_platform/surfaces/admin.py`: Focused diagnostic category read through the existing protected evidence tool, limiting model-visible rows without changing inference or runtime retry policy.
+- `api/tests/test_admin_evidence.py`, `web/frontend/tests/admin-usability.spec.js`: Add database, privacy, ambiguous request, mixed revision, assistant and browser regression fixtures.
+
+### Additive receipt interface for separately owned runtime instrumentation
+
+Optional arrays in existing `execution_telemetry`, with up to 256 retained entries per category. Each item is server-generated and contains a sequence. The admin API accepts only fixed enumerations, bounded non-negative integer metrics and fixed-format IDs; never copy provider messages, user content, tool inputs or outputs into the receipt. Missing fields and legacy data are unknown. The following field names are the consumer-side proposed contract; runtime owners must reconcile producers before integrated acceptance.
+
+| Array | Projected fields |
+| --- | --- |
+| tool_failure_details | call_sequence, tool_family, stage, reason_code, http_status, effect_certainty |
+| termination_details | reason_code, source, phase, limit, consumed, configured, outstanding_calls, effect_certainty |
+| context_attribution | model_call_sequence, component, bytes, tokens, context_limit, reserved_output_tokens, measurement |
+| retry_history | operation_id (opaque 32 lowercase hex), attempt, parent_attempt, backoff_ms, offset_ms, kind, outcome, reason_code, effect_certainty |
+| deployed_revisions | service, commit_sha (40 lowercase hex), image_digest (sha256: + 64 hex), deployment_id (UUID), environment |
+
+Allowed values are in the read-only projection definitions. Context components must be non-overlapping and measurement must distinguish exact/estimated/unavailable. Existing provider boundary callbacks are not linked retry attempts. Neither an external action's success nor a root cause may be inferred from absence, transport return, or a Git SHA. Producers must attach trusted revision and effect metadata, not use arbitrary error strings. The admin changes do not implement inference/context/retry middleware or worker lifecycle instrumentation. Qualification requires the exact PR head CI, disposable PostgreSQL fixtures, browser suite and authenticated integrated producer acceptance; local checkout is blocked by DNS. No merge or deployment.
+
+
 ## 2026-12-14 — Expose existing sanitized termination and callback token evidence
 
 - `api/admin_evidence.py`: Project reviewed termination codes and bounded callback token totals/completeness for regular and failed chat/workflow receipts; unknown codes become `other`, missing fields remain null.
