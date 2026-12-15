@@ -87,7 +87,11 @@ async def assess(source_sha256,render,review,*,page_limit):
                     not re.fullmatch(r"[0-9a-f]{64}",preview["image_sha256"])):
                 raise ValueError("Document review identity mismatch")
             total=preview["total_pages"]
-            observation=await review(preview)
+            observation,receipt=await review(preview)
+            if (not isinstance(receipt,dict) or
+                    any(not isinstance(receipt.get(k),str) or not 1<=len(receipt[k])<=128
+                        for k in ("gateway_request_id","trace_id","model"))):
+                raise ValueError("Visual review receipt unavailable")
             parsed=parse_observation(observation)
             # A near-uniform page is a deterministic advisory even when a
             # specialist returns a pass. Do not decide that it is unintended.
@@ -96,7 +100,8 @@ async def assess(source_sha256,render,review,*,page_limit):
             if uniform and parsed["status"]=="pass":
                 parsed={"status":"incomplete","issues":[]}
             pages.append({"page":page,"image_sha256":preview["image_sha256"],
-                          **parsed,"near_uniform_page":uniform})
+                          **parsed,"near_uniform_page":uniform,
+                          "receipt":{k:receipt[k] for k in ("gateway_request_id","trace_id","model")}})
         except Exception:
             reason="render_or_review_unconfirmed"
             break
