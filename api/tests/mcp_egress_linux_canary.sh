@@ -31,7 +31,7 @@ sudo ip netns exec "$ns" ip -6 addr add fd42:72::2/64 dev "$guestif" nodad
 sudo ip netns exec "$ns" ip link set "$guestif" up
 sudo ip netns exec "$ns" ip route add 192.0.2.72/32 via 10.231.72.1
 # No default route, no production routes or credentials.
-env -u PROBE_TOKEN python3 -u api/tests/mcp_egress_ci_fixture.py >"$RUNNER_TEMP/mcp-relay.log" 2>&1 &
+env -u PROBE_TOKEN -u PROBE_CONSENSUS_TOKEN python3 -u api/tests/mcp_egress_ci_fixture.py >"$RUNNER_TEMP/mcp-relay.log" 2>&1 &
 relay_pid=$!
 for i in $(seq 1 20); do
   if grep -q 'ready' "$RUNNER_TEMP/mcp-relay.log"; then break; fi
@@ -115,9 +115,14 @@ guest env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$fixture_dir/api" /tmp/dz-mcp-ci
 set +e
 guest env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$fixture_dir/api" /tmp/dz-mcp-ci-sdk2/bin/python "$fixture_dir/api/tests/mcp_egress_authenticated_ci.py" engineering-public </dev/null
 engineering_status=$?
-# Real public specialist search; no credentials or provider mutations.
-guest env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$fixture_dir/api" /tmp/dz-mcp-ci-sdk2/bin/python "$fixture_dir/api/tests/mcp_egress_authenticated_ci.py" specialist-public </dev/null
-
-scholarly_status=$?
+# Keep the live scholarly gate. A manually approved, disposable API key is
+# sent only to the isolated client on stdin, never to the relay or GitHub.
+if [[ -n "${PROBE_CONSENSUS_TOKEN:-}" ]]; then
+  printf "%s\n" "$PROBE_CONSENSUS_TOKEN" | guest env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$fixture_dir/api" /tmp/dz-mcp-ci-sdk2/bin/python "$fixture_dir/api/tests/mcp_egress_authenticated_ci.py" specialist-authenticated
+  scholarly_status=$?
+else
+  guest env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$fixture_dir/api" /tmp/dz-mcp-ci-sdk2/bin/python "$fixture_dir/api/tests/mcp_egress_authenticated_ci.py" specialist-public </dev/null
+  scholarly_status=$?
+fi
 set -e
 [[ "$engineering_status" == 0 && "$scholarly_status" == 0 ]]

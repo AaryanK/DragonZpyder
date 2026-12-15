@@ -659,6 +659,44 @@ class ChainCheckpoint:
         return {**self.terminal,"messages":messages_from_dict(self.terminal["messages"])}
 
 
+def verify_mcp_chain_result(tool_name,args,result):
+    """Validate a complete exact MCP read before it can become a durable input.
+
+    Never reinterpret redacted or truncated provider data as the original
+    receipt. A returned read is evidence of invocation, not objective truth.
+    """
+    if tool_name not in ("describe_tool","invoke_tool"):
+        return
+    from .mcp_broker import schema_digest,tool_alias,_json_bytes
+    import hashlib
+    import re
+    def valid_digest(value):
+        return isinstance(value,str) and re.fullmatch(r"[a-f0-9]{64}",value) is not None
+    try:
+        provider=args["provider_id"];capability=args["tool_name"]
+        alias=tool_alias(provider,capability)
+        if tool_name=="describe_tool":
+            if (result.get("provider_id")!=provider or result.get("tool_name")!=capability
+                    or result.get("permission")!="reviewed_read_only"
+                    or not isinstance(result.get("input_schema"),dict)
+                    or not valid_digest(result.get("schema_sha256"))
+                    or schema_digest(result["input_schema"])!=result["schema_sha256"]):
+                raise ValueError("Invalid schema evidence")
+            return
+        receipt=result["receipt"]
+        if (not isinstance(receipt,dict) or receipt.get("status")!="completed"
+                or receipt.get("provider_id")!=provider or receipt.get("capability_id")!=capability
+                or receipt.get("alias")!=alias or not valid_digest(args.get("schema_sha256"))
+                or receipt.get("schema_sha256")!=args["schema_sha256"]
+                or type(args.get("arguments")) is not dict
+                or receipt.get("arguments_sha256")!=hashlib.sha256(_json_bytes(args["arguments"])).hexdigest()
+                or result.get("result_truncated") is not False or "result" not in result
+                or receipt.get("result_sha256")!=hashlib.sha256(_json_bytes(result["result"])).hexdigest()):
+            raise ValueError("Invalid read evidence")
+    except (KeyError,TypeError,ValueError,AttributeError,RecursionError):
+        raise ChainFailure("chain_mcp_read_evidence_invalid") from None
+
+
 async def execute_chain(chain:ToolChain,*,tools,dependencies,origin,authorize,allow_computer,telemetry=None,checkpoint=None,workspace_capture=None,reconcilers=None):
     """Execute bound tools once, collecting real tool receipts and selected output."""
     from langchain_core.messages import AIMessage, ToolMessage
@@ -697,6 +735,10 @@ async def execute_chain(chain:ToolChain,*,tools,dependencies,origin,authorize,al
                 output=prior["output"]
                 outputs[step.id]=output
                 if output["ok"]:
+                    try:
+                        verify_mcp_chain_result(step.tool,args,output["result"])
+                    except ChainFailure as exc:
+                        raise ChainFailure(str(exc),step_id=step.id,tool_name=step.tool) from exc
                     messages.append(ToolMessage(content=packed(output["result"]),name=step.tool,tool_call_id=call["id"]))
                     successful.append(step.tool)
                     successful_steps.append(step.id)
@@ -758,6 +800,7 @@ async def execute_chain(chain:ToolChain,*,tools,dependencies,origin,authorize,al
                 if not contract.can_continue_on_error:
                     raise ChainOutcomeUnconfirmed("chain_effect_outcome_unconfirmed",step_id=step.id,tool_name=step.tool)
                 raise ChainFailure("chain_tool_rejected")
+            verify_mcp_chain_result(step.tool,args,result)
             messages.append(receipt)
             successful.append(step.tool)
             successful_steps.append(step.id)

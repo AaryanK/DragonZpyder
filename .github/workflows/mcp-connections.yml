@@ -39,6 +39,11 @@ on:
       - "api/requirements.txt"
       - ".github/workflows/mcp-connections.yml"
   workflow_dispatch:
+    inputs:
+      run_scholarly_authenticated:
+        description: "Use an explicitly provisioned disposable Consensus CI API key"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -141,4 +146,10 @@ jobs:
       - name: Real network namespace, firewall counters and authenticated GitHub read with both SDKs
         env:
           PROBE_TOKEN: ${{ github.token }}
-        run: bash api/tests/mcp_egress_linux_canary.sh
+          PROBE_CONSENSUS_TOKEN: ${{ github.event_name == 'workflow_dispatch' && inputs.run_scholarly_authenticated && secrets.DZ_CONSENSUS_CI_TOKEN || '' }}
+        run: |
+          if [[ "${{ github.event_name == 'workflow_dispatch' && inputs.run_scholarly_authenticated }}" == "true" && -z "${PROBE_CONSENSUS_TOKEN:-}" ]]; then
+            echo "Blocked: disposable Consensus CI key not provisioned"
+            exit 1
+          fi
+          bash api/tests/mcp_egress_linux_canary.sh

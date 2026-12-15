@@ -66,3 +66,9 @@ def test_task_scoped_execution_uses_confirmed_domain_not_global_defaults():
     rows=[profile(DEFAULT,.2,200,tier="reasoning"),profile(QUALITY,.4,400,.90,tier="reasoning")]
     assert choose(DEFAULT,"adaptive",rows,{DEFAULT,QUALITY},tier="reasoning",preference=conflict)["reason"]=="confirmed_preference_conflict"
     assert choose(DEFAULT,"quality",rows,{DEFAULT,QUALITY},tier="reasoning",preference=conflict)["model"]==QUALITY
+
+def test_clear_research_and_engineering_domains_use_reviewed_reasoning_tier():
+    from agent_platform.personal_execution_strategy import task_tier
+    assert task_tier("Research papers on battery lifetime")=="reasoning"
+    assert task_tier("Fix the repository bug")=="reasoning"
+    assert task_tier("Research papers then send email")=="default"

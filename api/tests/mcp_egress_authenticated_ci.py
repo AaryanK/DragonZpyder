@@ -84,7 +84,15 @@ async def main(token):
         negotiated = await probe_grant(grant)
         assert negotiated["advertised"]["tools"], "MCP tools not advertised"
         print("PASS modern SDK negotiation and tools capability", flush=True)
-    catalog = McpRunCatalog([CatalogGrant(grant, allowed, "GitHub read qualification")])
+    entries=[CatalogGrant(grant, allowed, "GitHub read qualification")]
+    if modern:
+        # Independently reviewed public engineering read in the same catalog.
+        # GitHub credentials and repository contents are never passed to it.
+        engineering_names=frozenset({"microsoft_docs_search"})
+        entries.append(CatalogGrant(McpGrant("microsoftlearn","https://learn.microsoft.com/api/mcp",
+            frozenset({"learn.microsoft.com"}),{},engineering_names,"sdk_auto"),
+            engineering_names,"Official engineering documentation"))
+    catalog = McpRunCatalog(entries)
     print("BEGIN "+grant.sdk_mode+" exact schema discovery", flush=True)
     schema = await catalog.describe("github", name)
     print("PASS "+grant.sdk_mode+" exact schema discovery", flush=True)
@@ -96,6 +104,29 @@ async def main(token):
     assert "DragonZpyder" in json.dumps(result["result"])
     print("PASS authenticated repository read via "+grant.sdk_mode+" catalog and restricted relay", flush=True)
     print("PASS receipt completed; no repository content or credential printed", flush=True)
+    if modern:
+        # Prove provider isolation and two real reads under one run catalog.
+        try:
+            await catalog.describe("microsoftlearn",name)
+        except PermissionError:
+            pass
+        else:
+            raise AssertionError("Cross-provider capability substitution accepted")
+        technical_tool="microsoft_docs_search"
+        technical_schema=await catalog.describe("microsoftlearn",technical_tool)
+        technical=await catalog.invoke("microsoftlearn",technical_tool,
+            {"query":"Azure Functions Python programming model"},technical_schema["schema_sha256"])
+        assert technical["receipt"]["status"]=="completed"
+        assert technical["receipt"]["provider_id"]=="microsoftlearn"
+        assert technical["receipt"]["schema_sha256"]==technical_schema["schema_sha256"]
+        assert result["receipt"]["provider_id"]=="github"
+        assert result["receipt"]["schema_sha256"]==schema["schema_sha256"]
+        assert technical["receipt"]["result_sha256"]!=result["receipt"]["result_sha256"]
+        data=json.dumps(technical["result"],ensure_ascii=False).lower()
+        assert "https://learn.microsoft.com/" in data and "azure functions" in data
+        assert token not in data
+        print("PASS one run catalog: authenticated GitHub and independent Microsoft Learn read; exact provider isolation",flush=True)
+        server.shutdown();server.server_close()
 
 
 async def workspace_public():
@@ -136,12 +167,12 @@ async def workspace_public():
         server.server_close()
 
 
-async def specialist_public():
-    """Execute one real anonymous scholarly read through the existing broker.
+async def specialist_public(token=None):
+    """Execute one official scholarly read through the existing broker.
 
-    Disposable CI namespace, exact reviewed host/tool, no credentials, no
-    personal query or account actions. Validate returned paper metadata
-    independently of the tool completion receipt.
+    Anonymous probe by default. An explicitly authorized disposable CI API
+    key may be passed on stdin only. No user OAuth, personal query or account
+    actions. Validate returned paper metadata independently of the receipt.
     """
     from agent_platform.mcp_adapter import reviewed_public_catalog_entries
     server=socketserver.ThreadingTCPServer(("127.0.0.1",18443),LocalProxy)
@@ -155,7 +186,17 @@ async def specialist_public():
         DRAGONZPYDER_MCP_TRUSTED_HOSTS="mcp.consensus.app",
         DRAGONZPYDER_MCP_PUBLIC_CATALOG_JSON="[]",
         HTTPS_PROXY=PROXY,HTTP_PROXY=PROXY,NO_PROXY="")
-    catalog=McpRunCatalog(reviewed_public_catalog_entries())
+    if token:
+        if not isinstance(token,str) or not 16<=len(token)<=4096 or any(c.isspace() for c in token):
+            raise ValueError("Invalid isolated specialist credential")
+        names=frozenset({"search"})
+        # Official Consensus documentation supports a Bearer API key for
+        # headless clients. Never put this key into public/production grants.
+        grant=McpGrant("consensus","https://mcp.consensus.app/mcp",
+            frozenset({"mcp.consensus.app"}),{"Authorization":"Bearer "+token},names,"sdk_auto")
+        catalog=McpRunCatalog([CatalogGrant(grant,names,"Disposable authenticated scholarly qualification")])
+    else:
+        catalog=McpRunCatalog(reviewed_public_catalog_entries())
     print("BEGIN specialist exact schema discovery",flush=True)
     try:
         schema=await catalog.describe("consensus","search")
@@ -279,9 +320,12 @@ if __name__ == "__main__":
             print("BLOCKED Microsoft Learn specialist:",type(exc).__name__,child_failure(exc),flush=True)
             raise SystemExit(1) from None
         raise SystemExit(0)
-    if len(sys.argv)>1 and sys.argv[1]=="specialist-public":
+    if len(sys.argv)>1 and sys.argv[1] in ("specialist-public","specialist-authenticated"):
         try:
-            asyncio.run(asyncio.wait_for(specialist_public(),timeout=75))
+            specialist_token=sys.stdin.readline().strip() if sys.argv[1]=="specialist-authenticated" else None
+            if sys.argv[1]=="specialist-authenticated" and not specialist_token:
+                raise ValueError("Disposable specialist credential required")
+            asyncio.run(asyncio.wait_for(specialist_public(specialist_token),timeout=75))
         except Exception as exc:
             from agent_platform.mcp_network_boundary import child_failure
             safe={"Modern MCP HTTP authorization denied":"http_auth_denied","Modern MCP HTTP rate limited":"http_rate_limited",

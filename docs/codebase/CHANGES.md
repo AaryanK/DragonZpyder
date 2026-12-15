@@ -1,5 +1,15 @@
 # Codebase change records
 
+## 2026-12-15 — Exact multi-provider handoffs and explicitly metered Luna qualification
+
+- `api/agent_platform/workflow_chains.py`, `api/tests/test_workflow_reference_contract.py`: require exact schema, account, tool, argument and full result hashes on fresh and recovered MCP reads before downstream bindings; reject truncated or modified data. Add synthetic cross-provider chain and rejection regressions. No new grant or replay authority.
+- `api/tests/mcp_egress_authenticated_ci.py`, `api/tests/mcp_egress_linux_canary.sh`, `.github/workflows/mcp-connections.yml`: independently exercise authenticated GitHub and public Microsoft Learn in one run catalog, reject capability substitution and preserve the scholarly gate; optional manually approved isolated Consensus bearer-key test through the existing relay. Official auth documented at https://docs.consensus.app/consensus-mcp. No production/user key provisioned.
+- `.github/workflows/dragonzpyder-api.yml`, `api/tests/test_agent_evaluation.py`: use Luna as primary hosted diagnostic, only on explicit workflow dispatch with dedicated protected environment, disposable DB and approved metered gateway. Extend independent synthetic task/file oracles and gateway-returned model metadata check. Qwen remains opt-in offline diagnostic, not a product release gate. Hosted acceptance remains mandatory outside ordinary CI; no claim of measured cost or production qualification.
+- `api/agent_platform/personal_execution_strategy.py`, `api/tests/test_personal_execution_strategy.py`: conservatively classify unambiguous research/engineering/analysis/learning requests into the existing reviewed reasoning tier.
+- `api/agent_platform/README.md`: operator invocation and credential-boundary documentation.
+
+No Android parity work, deployment, Railway change or paid model/provider call. Actual hosted Luna execution and authenticated Consensus acceptance still require approved test credentials and successful live evidence.
+
 ## 2026-12-15 — Reviewed task learning and actual personalized routing
 
 - `api/agent_platform/personal_knowledge.py`, `api/agent_platform/semantic_memory.py`: derive and consolidate explicit scoped preference identities without conflating domains, free-text facts or contradictions; suggest only recognized complete first-person statements.

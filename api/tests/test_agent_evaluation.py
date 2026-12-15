@@ -251,6 +251,25 @@ def test_actual_local_agent_model_comparison():
     # task per arm is required to qualify this limited diagnostic.
     assert all(any(d["model"]==arm and d["passed"] for d in details) for arm in arms)
 
+def luna_observed_model(messages,expected):
+    """Check gateway-returned model metadata, not only requested configuration.
+
+    Checkpointed AI messages may include synthetic tool descriptors. Count
+    only returned model labels and reject any conflicting observed label.
+    This is not independent gateway settlement or a complete specialist trace.
+    """
+    labels=[]
+    for message in messages:
+        if getattr(message,"type",None)!="ai":
+            continue
+        metadata=getattr(message,"response_metadata",None)
+        if isinstance(metadata,dict):
+            label=metadata.get("model_name") or metadata.get("model")
+            if isinstance(label,str) and label:
+                labels.append(label)
+    return bool(labels and all(label==expected for label in labels))
+
+
 def luna_case_verdict(report, files, *, expected, path=None):
     """Check a fixed synthetic outcome, not agent self-reported success."""
     telemetry=report.get("execution_telemetry",{})
@@ -274,6 +293,13 @@ def test_luna_independent_oracle_rejects_claims_without_inference_and_readback()
     assert not luna_case_verdict({**report,"artifact_readback_paths":[]},files,expected="Inventory total: 42",path=path)
     assert not luna_case_verdict(report,{},expected="Inventory total: 42",path=path)
     assert not luna_case_verdict({**report,"execution_telemetry":{}},files,expected="85")
+    from types import SimpleNamespace
+    model="openai/gpt-6-luna"
+    good=SimpleNamespace(type="ai",response_metadata={"model_name":model})
+    bad=SimpleNamespace(type="ai",response_metadata={"model_name":"other"})
+    assert luna_observed_model([good],model)
+    assert not luna_observed_model([],model)
+    assert not luna_observed_model([good,bad],model)
 
 
 def test_actual_gateway_luna_execution():
@@ -297,7 +323,9 @@ def test_actual_gateway_luna_execution():
         assert os.getenv("DRAGONZPYDER_AGENT_"+role+"_MODEL_ID")==model
     cases=[
         ("arithmetic","What is 37 plus 48? Reply with just the integer.",None,"85"),
+        ("extract","The order ID is A17, warehouse B4, quantity 9. Reply with the warehouse code only.",None,"B4"),
         ("artifact","Use write_file to create /workspace/luna-check.txt with exactly the text 'Inventory total: 42'. Use read_file to check it before replying.","/workspace/luna-check.txt","Inventory total: 42"),
+        ("transform","The synthetic sales values are 12, 17, and 13. Calculate their total, write a one-line file /workspace/luna-total.txt containing the word Total followed by a colon, a space, and the computed integer. Read the file back and report its path.","/workspace/luna-total.txt","Total: 42"),
     ]
     async def run():
         runtime=AgentRuntime();results=[]
@@ -305,20 +333,18 @@ def test_actual_gateway_luna_execution():
             await runtime.start()
             for case,prompt,path,expected in cases:
                 thread="luna-eval-"+uuid4().hex[:20]
-                started=time.monotonic();passed=False;failure=None;telemetry={}
+                started=time.monotonic();passed=False;failure=None;telemetry={};observed=False
                 try:
                     report=await asyncio.wait_for(runtime.run_report(service_id="agent-smoke",thread_id=thread,prompt=prompt),timeout=180)
                     telemetry=report.get("execution_telemetry",{})
-                    files={}
-                    if path:
-                        checkpoint=await asyncio.wait_for(runtime._checkpointer.aget_tuple(
-                            {"configurable":{"thread_id":thread_key("agent-smoke",thread)}}),timeout=10)
-                        if checkpoint:
-                            files=checkpoint.checkpoint.get("channel_values",{}).get("files",{})
-                    passed=luna_case_verdict(report,files,expected=expected,path=path)
+                    checkpoint=await asyncio.wait_for(runtime._checkpointer.aget_tuple(
+                        {"configurable":{"thread_id":thread_key("agent-smoke",thread)}}),timeout=10)
+                    state=checkpoint.checkpoint.get("channel_values",{}) if checkpoint else {}
+                    observed=luna_observed_model(state.get("messages",[]),model)
+                    passed=observed and luna_case_verdict(report,state.get("files",{}),expected=expected,path=path)
                 except Exception as exc:
                     failure=type(exc).__name__
-                results.append({"case_id":case,"configured_model":model,"passed":passed,
+                results.append({"case_id":case,"configured_model":model,"gateway_model_metadata_matches":observed,"passed":passed,
                     "model_returned":telemetry.get("model_returned",0),
                     "latency_ms":round((time.monotonic()-started)*1000),
                     "failure_type":failure,"cost_usd":None})

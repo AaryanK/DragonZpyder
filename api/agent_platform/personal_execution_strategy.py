@@ -33,6 +33,8 @@ def task_tier(message):
         return "reasoning"
     if len(text)<=160 and re.match(r"^(?:please )?(?:define|translate|convert|spell)\b",text):
         return "fast"
+    if task_scope(message) in ("research","analysis","engineering","learning"):
+        return "reasoning"
     return "default"
 
 

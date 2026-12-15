@@ -6,6 +6,12 @@ on:
   pull_request:
     paths: ["api/**", ".github/workflows/dragonzpyder-api.yml"]
   workflow_dispatch:
+    inputs:
+      generative_diagnostic:
+        description: "Opt-in generative diagnostic; Luna is the product benchmark"
+        type: choice
+        options: [luna, local_qwen, none]
+        default: luna
 jobs:
   fastapi-contract:
     runs-on: ubuntu-latest
@@ -52,7 +58,10 @@ jobs:
           OMP_NUM_THREADS: "2"
           MKL_NUM_THREADS: "2"
         run: python -m pytest -q -s tests/test_semantic_memory.py
+  # Local small-model experiments remain reproducible but no longer run on
+  # every product PR. They are not Luna or production qualification.
   local-generative-agent-comparison:
+    if: github.event_name == 'workflow_dispatch' && inputs.generative_diagnostic == 'local_qwen'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -81,6 +90,53 @@ jobs:
           OMP_NUM_THREADS: "4"
           MKL_NUM_THREADS: "4"
         run: python -m pytest -q -s tests/test_agent_evaluation.py -k actual_local_agent_model_comparison
+  # Hosted generative qualification is explicit and metered, not an automatic
+  # PR check. Its absence never establishes product qualification.
+  luna-gateway-diagnostic:
+    if: github.event_name == 'workflow_dispatch' && inputs.generative_diagnostic == 'luna'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    environment: luna-qualification
+    permissions:
+      contents: read
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: luna_test
+          POSTGRES_PASSWORD: disposable_ci_only
+          POSTGRES_DB: luna_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U luna_test -d luna_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install canonical harness and test dependencies
+        run: pip install -r api/requirements-agent.txt pytest
+      - name: Execute approved synthetic Luna cases through isolated metered gateway
+        env:
+          DRAGONZPYDER_AGENT_GATEWAY_BASE_URL: ${{ secrets.DZ_LUNA_EVAL_GATEWAY_URL }}
+          DRAGONZPYDER_AGENT_GATEWAY_TOKEN: ${{ secrets.DZ_LUNA_EVAL_GATEWAY_TOKEN }}
+          DRAGONZPYDER_AGENT_DATABASE_URL: postgresql://luna_test:disposable_ci_only@localhost:5432/luna_test
+          DRAGONZPYDER_AGENTS_ENABLED: "1"
+          DRAGONZPYDER_AGENT_EVAL_ALLOW_PAID: "1"
+          DRAGONZPYDER_AGENT_USE_GATEWAY: "1"
+          DRAGONZPYDER_AGENT_PRODUCTION_MODE: "1"
+          DRAGONZPYDER_AGENT_HARNESS_V2: "1"
+          DZ_LUNA_BENCHMARK: "1"
+          DZ_LUNA_DISPOSABLE_TEST_DATABASE: "1"
+        run: |
+          test -n "$DRAGONZPYDER_AGENT_GATEWAY_BASE_URL" && test -n "$DRAGONZPYDER_AGENT_GATEWAY_TOKEN" || { echo "Blocked: isolated metered Luna gateway credentials not provisioned"; exit 1; }
+          source api/agent_platform/luna_benchmark.env.sh
+          cd api
+          python -m pytest -q -s tests/test_agent_evaluation.py -k actual_gateway_luna_execution
   agent-stack-imports:
     runs-on: ubuntu-latest
     permissions:

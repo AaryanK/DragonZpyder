@@ -309,3 +309,64 @@ def test_reviewed_workspace_layout_chain_requires_literal_layout_and_local_revis
         trigger_scope(invalid)
     with pytest.raises(ChainRejected):
         validate(plan([steps[0],{**steps[1],"arguments":{},"bindings":{"expected_revision":ref("read","result","revision"),"layout":ref("read","result","layout")}}],ref("write")))
+
+def test_cross_provider_chain_requires_complete_exact_read_receipts():
+    from agent_platform.mcp_broker import schema_digest,tool_alias,_json_bytes
+    from agent_platform.mcp_managed_catalog import MCP_READ_WORKFLOW_CONTRACTS
+    from agent_platform.capability_hub import with_workflow_contract
+    from agent_platform.workflow_chains import ChainFailure,verify_mcp_chain_result
+    from langchain_core.tools import tool
+    import hashlib
+    a,b="c"+"a"*30,"c"+"b"*30
+    schema={"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}
+    digest=schema_digest(schema)
+    calls=[]
+    truncate=False
+
+    @tool("describe_tool")
+    def describe(provider_id:str,tool_name:str)->dict:
+        """Synthetic exact account schema."""
+        assert provider_id in (a,b) and tool_name=="lookup"
+        return {"provider_id":provider_id,"tool_name":tool_name,"input_schema":schema,
+                "schema_sha256":digest,"permission":"reviewed_read_only"}
+
+    @tool("invoke_tool")
+    def invoke(provider_id:str,tool_name:str,arguments:dict,schema_sha256:str)->dict:
+        """Synthetic read receipt using the actual broker hashing contract."""
+        calls.append((provider_id,arguments))
+        payload={"query":"controlled next query" if provider_id==a else arguments["query"]}
+        return {"receipt":{"status":"completed","provider_id":provider_id,"capability_id":tool_name,
+                    "alias":tool_alias(provider_id,tool_name),"schema_sha256":schema_sha256,
+                    "arguments_sha256":hashlib.sha256(_json_bytes(arguments)).hexdigest(),
+                    "result_sha256":hashlib.sha256(_json_bytes(payload)).hexdigest()},
+                "result":payload,"result_truncated":truncate and provider_id==a,
+                "objective_verified":False}
+
+    tools=[with_workflow_contract(t,MCP_READ_WORKFLOW_CONTRACTS[t.name]) for t in (describe,invoke)]
+    steps=[
+        {"id":"schema_a","tool":"describe_tool","arguments":{"provider_id":a,"tool_name":"lookup"}},
+        {"id":"read_a","tool":"invoke_tool","arguments":{"provider_id":a,"tool_name":"lookup","arguments":{"query":"start"}},
+         "bindings":{"schema_sha256":ref("schema_a","result","schema_sha256")}},
+        {"id":"schema_b","tool":"describe_tool","arguments":{"provider_id":b,"tool_name":"lookup"}},
+        {"id":"read_b","tool":"invoke_tool","arguments":{"provider_id":b,"tool_name":"lookup"},
+         "bindings":{"schema_sha256":ref("schema_b","result","schema_sha256"),"arguments":ref("read_a","result","result")}},
+    ]
+    chain=plan(steps,ref("read_b","result","result","query"))
+    async def authorize():pass
+    async def run():return await execute_chain(chain,tools=tools,dependencies={},origin={},authorize=authorize,allow_computer=False)
+    assert asyncio.run(run())["answer"]=="controlled next query"
+    assert calls==[(a,{"query":"start"}),(b,{"query":"controlled next query"})]
+    args={"provider_id":a,"tool_name":"lookup","arguments":{"query":"start"},"schema_sha256":digest}
+    result=invoke.invoke(args)
+    verify_mcp_chain_result("invoke_tool",args,result)
+    for bad in ({**result,"result":{"query":"altered"}},
+                {**result,"receipt":{**result["receipt"],"provider_id":b}},
+                {**result,"receipt":{**result["receipt"],"arguments_sha256":"f"*64}},
+                {**result,"result_truncated":True}):
+        with pytest.raises(ChainFailure,match="chain_mcp_read_evidence_invalid"):
+            verify_mcp_chain_result("invoke_tool",args,bad)
+    calls.clear();truncate=True
+    with pytest.raises(ChainFailure,match="chain_mcp_read_evidence_invalid") as failure:
+        asyncio.run(run())
+    assert failure.value.step_id=="read_a"
+    assert calls==[(a,{"query":"start"})]
