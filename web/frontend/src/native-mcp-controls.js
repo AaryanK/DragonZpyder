@@ -7,7 +7,7 @@ export const nativeAlias=v=>typeof v==="string"&&/^c[a-f0-9]{30}$/.test(v);
 export const nativeToolName=v=>typeof v==="string"&&/^[A-Za-z0-9_.:-]{1,160}$/.test(v);
 export const nativeDigest=v=>typeof v==="string"&&/^[a-f0-9]{64}$/.test(v);
 export function nativeToolInventory(v){
- if(!Array.isArray(v?.tools)||v.tools.length>200||!v.tools.every(t=>nativeToolName(t?.tool_name)&&["read","review"].includes(t.permission))||new Set(v.tools.map(t=>t.tool_name)).size!==v.tools.length)return null;
+ if(!Array.isArray(v?.tools)||v.tools.length>200||!v.tools.every(t=>nativeToolName(t?.tool_name)&&["read","review","dynamic_review"].includes(t.permission))||new Set(v.tools.map(t=>t.tool_name)).size!==v.tools.length)return null;
  return v.tools;
 }
 export function nativeToolDescription(v,alias,tool){
