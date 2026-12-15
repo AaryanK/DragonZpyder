@@ -1027,6 +1027,8 @@ Existing paths: `web/main.py`, `web/frontend/src/runtime.jsx`, `web/frontend/src
 - [`web/frontend/src/SpatialArtifactPreview.jsx`](../../web/frontend/src/SpatialArtifactPreview.jsx) — Local Three.js mesh preview, metadata fallback and accessible display controls.
 - [`web/frontend/src/WorkspaceDesk.jsx`](../../web/frontend/src/WorkspaceDesk.jsx) — Research desk presentation controller and trusted panels.
 
+- [`web/frontend/src/native-mcp-controls.js`](../../web/frontend/src/native-mcp-controls.js) — Bounded live-schema form projection, typed local cross-provider handoff and verified receipt-derived result views.
+- [`web/frontend/src/NativeMcpWorkspace.jsx`](../../web/frontend/src/NativeMcpWorkspace.jsx) — Native connected tool workbench and dockable GenUI tool components, explicit read/approval and scoped lifecycle.
 - [`web/frontend/src/McpAppHost.jsx`](../../web/frontend/src/McpAppHost.jsx) — Official MCP Apps bridge, isolated view lifecycle and reviewed browser read actions.
 
 ### Google Workspace MCP provider increment
