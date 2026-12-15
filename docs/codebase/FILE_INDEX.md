@@ -2,6 +2,8 @@
 
 | Added path | Responsibility | Evidence |
 | --- | --- | --- |
+| [`ProjectPlanningContract.java`](../../android/app/src/main/java/xyz/dragonzpyder/android/ProjectPlanningContract.java) | Native project planning and readback validation. | Android CI pending |
+| [`ProjectPlanningContractTest.java`](../../android/app/src/androidTest/java/xyz/dragonzpyder/android/ProjectPlanningContractTest.java) | Project planning revision and exact receipt regressions. | Android CI pending |
 | [`test_project_planning_postgres.py`](../../api/tests/test_project_planning_postgres.py) | Disposable PostgreSQL project-plan owner isolation, concurrency, reconnect and cascade tests. | Integrated CI pending |
 | [`personal_execution_strategy.py`](../../api/agent_platform/personal_execution_strategy.py) | Explicit product-level reviewed model selection policy. | Synthetic regressions and live qualification pending |
 | [`test_personal_execution_strategy.py`](../../api/tests/test_personal_execution_strategy.py) | Comparative evidence, opt-in and allowlist fixtures. | Regression execution pending |

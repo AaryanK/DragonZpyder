@@ -224,6 +224,24 @@ public final class DragonApi {
         if(PersonalMemoryContract.find(next.getJSONArray("memories"),id)!=null)throw new IOException("Memory still returned after deletion");
         return next;
     }
+    synchronized JSONObject projectPlanningInventory()throws Exception{
+        if(!firstParty||!authenticated)throw unsupported();
+        JSONArray projects=ProjectPlanningContract.inventory((JSONObject)call(ProjectPlanningContract.ROUTE,null));
+        JSONObject result=new JSONObject().put("projects",projects);
+        try{result.put("attention",ProjectPlanningContract.attention((JSONObject)call(ProjectPlanningContract.ROUTE+"/attention",null)));}
+        catch(ApiError failure){if(failure.status==401||failure.status==403)throw failure;result.put("attention_unavailable",true);}
+        return result;
+    }
+    synchronized JSONObject projectPlan(String project)throws Exception{
+        if(!firstParty||!authenticated)throw unsupported();
+        return ProjectPlanningContract.receipt((JSONObject)call(ProjectPlanningContract.route(project),null),project);
+    }
+    synchronized JSONObject saveProjectPlan(String project,JSONObject before,JSONObject draft)throws Exception{
+        if(!firstParty||!authenticated)throw unsupported();
+        JSONObject body=ProjectPlanningContract.request(before,project,draft);
+        JSONObject saved=(JSONObject)call(ProjectPlanningContract.route(project),"PUT",body);
+        return ProjectPlanningContract.verify(before,project,draft,saved,projectPlan(project));
+    }
     synchronized JSONArray nativeMcpReads(String alias)throws Exception{
         if(!firstParty||!authenticated)throw unsupported();
         return NativeMcpReadContract.readInventory((JSONObject)call(NativeMcpReadContract.route(alias,""),null));

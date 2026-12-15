@@ -1,5 +1,10 @@
 # Codebase change records
 
+## 2026-12-15 — PI02/PI05/PI06 Android project planning
+
+- `ApiRoutePolicy.java`, `DragonApi.java`, `MainActivity.java`: use canonical Personal project list, attention, exact plan GET/PUT and readback. Native account UI exposes objective, date, status, priority and dependencies; explicit one-operation save, no automatic replay, session binding and stale revision guards.
+- `ProjectPlanningContract.java`, `ProjectPlanningContractTest.java`, `ApiRoutePolicyTest.java`: validate bounded project IDs, revisions, fields, date, dependencies, exact write receipt and independent readback; reject cross-account route and invalid fields. Instrumentation/real device acceptance pending. Native project creation remains Web-only.
+
 ## 2026-12-15 — PI02/PI05/PI06 project attention and memory accessibility
 
 - `api/agent_platform/project_planning.py`, `first_party_chat.py`, `user_context.py`: derive bounded owner-scoped portfolio recommendations from explicit objectives, priorities, UTC target dates and dependency status. Foreground-only read, no inferred completion, notification, schedule or tool authorization. Endpoint rechecks owner before return.

@@ -430,8 +430,87 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(api.isFirstParty())sessions.addView(text("This device has a verified Personal session. Full session inventory is not yet exposed.",13,MUTED));JSONArray list=p.optJSONArray("native_sessions");if(list!=null)for(int i=0;i<list.length();i++){JSONObject item=list.optJSONObject(i);if(item==null)continue;sessions.addView(text(item.optString("device","Session")+(item.optBoolean("current")?" · This device":""),14,TEXT));sessions.addView(text(item.optString("scope",""),12,MUTED));gap(sessions,12);}
         gap(accountPage,14);LinearLayout spaces=accountCard();sectionLabel(spaces,"04 / SCOPE");spaces.addView(heading("Your workspaces",21));gap(spaces,8);
         JSONArray work=p.optJSONArray("native_workspaces");if(p.optBoolean("workspaces_unavailable"))spaces.addView(text("Workspace information is unavailable.",13,MUTED));else if(work==null||work.length()==0)spaces.addView(text("No business workspaces attached to this account.",13,MUTED));else for(int i=0;i<work.length();i++){JSONObject w=work.optJSONObject(i);if(w!=null){spaces.addView(text(w.optString("name")+" · "+w.optString("role"),14,TEXT));gap(spaces,8);}}
-        if(api.isFirstParty()){gap(accountPage,14);accountPage.addView(button("Personal task workspaces",this::showTaskWorkspaces));gap(accountPage,8);accountPage.addView(button("Personal intelligence and memory",this::showPersonalMemory));}
+        if(api.isFirstParty()){gap(accountPage,14);accountPage.addView(button("Personal task workspaces",this::showTaskWorkspaces));gap(accountPage,8);accountPage.addView(button("Personal intelligence and memory",this::showPersonalMemory));gap(accountPage,8);accountPage.addView(button("Project objectives and priorities",this::showProjectPlanning));}
         gap(accountPage,14);accountPage.addView(button("Manage connections & tools",this::showConnections));gap(accountPage,14);Button out=button("Sign out",this::confirmSignOut);out.setTextColor(dark?0xffffa59a:0xffb6382b);accountPage.addView(out);gap(accountPage,10);accountPage.addView(text("Signs out this device and clears its local conversation view. Your server conversations are retained.",12,MUTED));
+    }
+    private void showProjectPlanning(){
+        if(!signedIn||busy||!api.isFirstParty())return;
+        final String binding=api.pendingRequestBinding();
+        submit("Loading project priorities…",api::projectPlanningInventory,r->{
+            if(!signedIn||!binding.equals(api.pendingRequestBinding()))return;
+            JSONObject result=(JSONObject)r;JSONArray projects=result.getJSONArray("projects"),attention=result.optJSONArray("attention");
+            accountOpen=true;accountLayout();
+            accountPage.addView(button("‹ Back to account",this::showAccount));gap(accountPage,16);
+            accountPage.addView(heading("Project objectives",27));accountPage.addView(text("Plans are synchronized with Web. No work starts automatically.",14,MUTED));
+            status=text("",13,MUTED);accountPage.addView(status);accountPage.addView(button("Refresh",this::showProjectPlanning));
+            LinearLayout due=accountCard();due.addView(heading("Projects needing attention",19));
+            if(attention==null)due.addView(text("Project recommendations unavailable.",13,MUTED));
+            else if(attention.length()==0)due.addView(text("No recorded project reminders.",13,MUTED));
+            else for(int i=0;i<attention.length();i++){
+                JSONObject item=attention.getJSONObject(i);JSONArray reasons=item.getJSONArray("reasons");
+                ArrayList<String> why=new ArrayList<>();for(int j=0;j<reasons.length();j++)why.add(ProjectPlanningContract.reason(reasons.getString(j)));
+                due.addView(text(item.getString("name")+" · "+String.join(", ",why),14,TEXT));
+            }
+            gap(accountPage,12);
+            if(projects.length()==0)accountPage.addView(text("No personal project folders. Create a folder in the Web project manager first.",14,MUTED));
+            for(int i=0;i<projects.length();i++){
+                JSONObject p=projects.getJSONObject(i);String project=ProjectPlanningContract.id(p.get("id")),label=p.getString("name");
+                accountPage.addView(button(label,()->openProjectPlanning(project,label,projects)));
+            }
+        },true);
+    }
+    private void openProjectPlanning(String project,String label,JSONArray projects){
+        if(!signedIn||busy||!api.isFirstParty())return;
+        final String binding=api.pendingRequestBinding();
+        submit("Loading project plan…",()->api.projectPlan(project),r->{
+            if(!signedIn||!binding.equals(api.pendingRequestBinding()))return;
+            renderProjectPlanning(project,label,projects,(JSONObject)r);
+        },true);
+    }
+    private void renderProjectPlanning(String project,String label,JSONArray projects,JSONObject before)throws Exception{
+        if(!signedIn||!api.isFirstParty())return;
+        JSONObject p=ProjectPlanningContract.receipt(before,project).getJSONObject("plan");
+        accountOpen=true;accountLayout();accountPage.addView(button("‹ Back to projects",this::showProjectPlanning));gap(accountPage,12);
+        accountPage.addView(heading(label,25));accountPage.addView(text("User-maintained plan. Status does not verify execution or grant permission.",13,MUTED));
+        status=text("",13,MUTED);accountPage.addView(status);
+        LinearLayout card=accountCard();
+        EditText objective=accountField(card,"Long-term objective",p.getString("objective"),android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE,"");
+        objective.setSingleLine(false);objective.setMinLines(3);objective.setMaxLines(6);objective.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(2000)});
+        Spinner priority=projectSpinner(card,"Priority",ProjectPlanningContract.PRIORITIES,p.getString("priority"));
+        Spinner state=projectSpinner(card,"Planning status",ProjectPlanningContract.STATES,p.getString("state"));
+        EditText date=accountField(card,"Target date (YYYY-MM-DD, optional)",p.isNull("target_date")?"":p.getString("target_date"),android.text.InputType.TYPE_CLASS_DATETIME|android.text.InputType.TYPE_DATETIME_VARIATION_DATE,"");
+        date.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(10)});
+        card.addView(heading("Dependencies",18));
+        LinkedHashMap<String,CheckBox> dependencyBoxes=new LinkedHashMap<>();JSONArray old=p.getJSONArray("dependencies");
+        LinkedHashSet<String> selected=new LinkedHashSet<>();for(int i=0;i<old.length();i++)selected.add(old.getString(i));
+        for(int i=0;i<projects.length();i++){
+            JSONObject other=projects.getJSONObject(i);String pid=other.getString("id");if(project.equals(pid))continue;
+            dependencyBoxes.put(pid,memoryCheck(card,other.getString("name"),selected.contains(pid)));
+        }
+        for(String pid:selected)if(!dependencyBoxes.containsKey(pid))dependencyBoxes.put(pid,memoryCheck(card,"Unavailable dependency (uncheck to remove)",true));
+        final String binding=api.pendingRequestBinding();
+        Button save=button("Save project plan",()->{});
+        save.setOnClickListener(v->{
+            if(!signedIn||busy||!binding.equals(api.pendingRequestBinding()))return;
+            final JSONObject draft;
+            try{
+                JSONArray deps=new JSONArray();for(String id:dependencyBoxes.keySet())if(dependencyBoxes.get(id).isChecked())deps.put(id);
+                String target=value(date);
+                draft=new JSONObject().put("objective",objective.getText().toString()).put("priority",priority.getSelectedItem().toString()).put("state",state.getSelectedItem().toString()).put("target_date",target.isEmpty()?JSONObject.NULL:target).put("dependencies",deps);
+                ProjectPlanningContract.request(before,project,draft);
+            }catch(Exception invalid){setStatus(invalid.getMessage());return;}
+            save.setEnabled(false); // An ambiguous response requires explicit readback, never automatic resubmission.
+            submit("Saving project plan…",()->api.saveProjectPlan(project,before,draft),r->{
+                if(!signedIn||!binding.equals(api.pendingRequestBinding()))return;
+                renderProjectPlanning(project,label,projects,(JSONObject)r);setStatus("Project plan saved and read back.");
+            },true);
+        });
+        card.addView(save);card.addView(button("Reload plan before editing again",()->openProjectPlanning(project,label,projects)));
+    }
+    private Spinner projectSpinner(LinearLayout parent,String title,String[] options,String current){
+        TextView label=text(title,13,TEXT);parent.addView(label);Spinner field=new Spinner(this);
+        field.setId(View.generateViewId());label.setLabelFor(field.getId());field.setContentDescription(title);
+        ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,options);adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);field.setAdapter(adapter);field.setSelection(Math.max(0,Arrays.asList(options).indexOf(current)));parent.addView(field);gap(parent,12);return field;
     }
     private void showPersonalMemory(){
         if(!signedIn||busy||!api.isFirstParty())return;

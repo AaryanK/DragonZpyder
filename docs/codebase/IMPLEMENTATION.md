@@ -1,5 +1,7 @@
 # Implementation and execution flows
 
+Android account project planning now uses the same authenticated project list, portfolio attention and plan read/write paths as Web. `ProjectPlanningContract` validates exact returned project identity, allowed values and revision; `DragonApi.saveProjectPlan` re-reads server state before UI success. Project planning never activates workflows or grants tool access. New folders are still created through Web. Native instrumentation and device acceptance pending.
+
 ### Personal project attention (review branch, 2026-12-15)
 
 `project_planning.py` reads the canonical owner project graph and derives bounded priority/deadline/dependency recommendations. `first_party_chat.py` exposes an authenticated read-only portfolio endpoint and `user_context.py` exposes relevant foreground context. The Web project manager requests the same projection and refreshes after revision-checked save/readback. This is not a scheduler, notification service or objective completion receipt. Existing Hatchet activation and approval remain separate. UTC day is explicit; no local deadline inference.

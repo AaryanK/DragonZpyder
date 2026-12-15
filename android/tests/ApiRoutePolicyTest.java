@@ -59,6 +59,12 @@ public final class ApiRoutePolicyTest {
         }
         require(ApiRoutePolicy.route(true,nativeTools+"/approve")==null);
         require(ApiRoutePolicy.route(true,nativeTools+"?owner=other")==null);
+        String projects="/dz/v2/personal/projects";
+        for(String path:new String[]{projects,projects+"/attention",projects+"/00000000-0000-0000-0000-000000000001/planning"}){
+            require(path.equals(ApiRoutePolicy.route(true,path)));require(ApiRoutePolicy.route(false,path)==null);require(!ApiRoutePolicy.nativePreauth(true,path));
+        }
+        require(ApiRoutePolicy.route(true,projects+"/other/planning")==null);
+        require(ApiRoutePolicy.route(true,projects+"/attention?owner=other")==null);
         String workflows="/dz/v2/personal/workflows";
         require(workflows.equals(ApiRoutePolicy.route(true,workflows)));
         String detail=workflows+"/00000000-0000-0000-0000-000000000001";
