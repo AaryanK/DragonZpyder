@@ -1,5 +1,17 @@
 # Codebase change records
 
+## 2026-12-15 — Bounded core harness inference and context recovery
+
+- `api/agent_platform/gateway_context.py`: Reuse the canonical gateway validator for local payload preflight; partition recognized summary history without dropping characters, bound rolling requests and preserve configured output ceilings.
+- `api/agent_platform/gateway_client.py`: Use the same authenticated ChatOpenAI gateway client for supervisor, specialist and upstream summary invocations; split the recognized oversized summary envelope, with no tools in repair calls and no raw content in diagnostics.
+- `api/agent_platform/runtime.py`: Bind the shared preflight client on the existing gateway route without changing provider credentials, authority or parent-job admission.
+- `api/agent_platform/execution_contract.py`: Classify deterministic local request rejection separately from transient provider failure; do not retry unchanged invalid requests through the harness.
+- `api/agent_platform/harness.py`: Configure earlier existing Deep Agents summary middleware for gateway models, reuse bounded output-repair budgets for one following invocation, and give existing specialists scoped dependency-aware handoffs. No new scheduler, permissions or parallel spending authority.
+- `api/agent_platform/progress_guard.py`: Retain exact graph-local compacted receipts within the existing cache bound; compact medium and individually oversized successful receipts without modifying original checkpoints or failed/uncertain control messages.
+- `api/tests/test_core_harness_reliability.py`: Synthetic 556,615-character regression, Unicode byte accounting, sync/async SDK mock transport, no unchanged invalid dispatch, middleware construction, receipt paging and bounded output-repair budget tests.
+
+Observed production failure: three HTTP 413 rejections of one 556,615-character user-role message against a 256,000-character limit. The shape is consistent with upstream standalone summarization, but the exact originating stack frame is not retained in the inspected edge trace. The new client defends that boundary without asserting the historical producer is proven. Full SDK/graph CI, cross-run checkpoint resume, authenticated long-objective acceptance and measured dependency execution remain pending. No live inference or deployment was performed.
+
 ## 2026-12-13 — Scope reduction approved for workstation rollout
 
 - `apps/sandbox_runner/Dockerfile.namespace`: Exclude Blender and ManimGL until qualified; retain Manim Community, TeX, OpenSCAD and FreeCAD.
