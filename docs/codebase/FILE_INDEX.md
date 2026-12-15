@@ -2,6 +2,9 @@
 
 | Added path | Responsibility | Evidence |
 | --- | --- | --- |
+| [`semantic_memory.py`](../../api/agent_platform/semantic_memory.py) | Bounded local embedding/lexical recall over authoritative memories. | Model provisioning and qualification pending |
+| [`test_semantic_memory.py`](../../api/tests/test_semantic_memory.py) | Synthetic vector validation, consent filtering and fallback. | Regression execution pending |
+| [`requirements-semantic-memory.txt`](../../api/requirements-semantic-memory.txt) | Optional local model dependencies. | Optional image build pending |
 | [`project_planning.py`](../../api/agent_platform/project_planning.py) | Canonical project planning metadata, owner/revision and dependency graph checks. | Regression execution pending |
 | [`ProjectPlanning.jsx`](../../web/frontend/src/ProjectPlanning.jsx) | Web project planning form and revision readback. | Browser qualification pending |
 | [`test_project_planning.py`](../../api/tests/test_project_planning.py) | Synthetic cycle, ownership and revision fixtures. | Regression execution pending |

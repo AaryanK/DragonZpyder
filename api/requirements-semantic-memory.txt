@@ -1,0 +1,2 @@
+# Optional, local-only model runtime. Weights are provisioned separately.
+sentence-transformers>=3.4,<6

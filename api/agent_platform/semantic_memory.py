@@ -1,0 +1,131 @@
+"""Optional local-only semantic retrieval over existing consented memory records.
+
+The worker is bounded to one outstanding inference per process. No remote model
+download, vector database, stored embeddings, learned grants or new memory writes.
+"""
+from __future__ import annotations
+
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
+import math
+import os
+from pathlib import Path
+from threading import Lock
+
+from .personal_knowledge import normalized, preference_statement, rank_memories
+
+MAX_CANDIDATES=64
+MAX_CHARS=48000
+MAX_DIMS=4096
+MIN_SIMILARITY=0.60
+_SLOT=Lock()
+_EXECUTOR=ThreadPoolExecutor(max_workers=1,thread_name_prefix="personal-semantic")
+
+
+def group_key(row):
+    statement=preference_statement(row["content"])
+    return ("preference",*statement) if statement else ("text",normalized(row["content"]))
+
+
+def candidates(records,query):
+    """Prefer exact relevance, then recent distinct, recall-enabled source groups."""
+    eligible=[r for r in records[:200] if r.get("recall_in_chat") is True and
+              isinstance(r.get("content"),str) and 1<=len(r["content"])<=2000]
+    lexical=rank_memories(eligible,query)
+    selected=[];seen=set();chars=len(query)
+    for row in [*lexical,*eligible]:
+        key=group_key(row)
+        if key in seen or chars+len(row["content"])>MAX_CHARS:
+            continue
+        selected.append(row);seen.add(key);chars+=len(row["content"])
+        if len(selected)>=MAX_CANDIDATES:
+            break
+    return lexical,selected
+
+
+def unit(vector,dimension):
+    if not isinstance(vector,(tuple,list)) or len(vector)!=dimension:
+        raise ValueError("Invalid embedding dimensions")
+    if any(type(x) not in (int,float) or not math.isfinite(x) or abs(x)>1e6 for x in vector):
+        raise ValueError("Invalid embedding coordinates")
+    norm=math.sqrt(sum(x*x for x in vector))
+    if norm<=1e-12:
+        raise ValueError("Empty embedding")
+    return [x/norm for x in vector]
+
+
+def hybrid_rank(lexical,selected,vectors,minimum=MIN_SIMILARITY):
+    """Keep strongest lexical sources, fill from semantic neighbors, never merge facts."""
+    if len(selected)>MAX_CANDIDATES or len(vectors)!=len(selected)+1:
+        raise ValueError("Embedding result count mismatch")
+    if not isinstance(vectors[0],(list,tuple)) or not 1<=len(vectors[0])<=MAX_DIMS:
+        raise ValueError("Invalid embedding dimensions")
+    dimension=len(vectors[0]);q=unit(vectors[0],dimension)
+    scored=[]
+    for i,(row,vector) in enumerate(zip(selected,vectors[1:])):
+        if row.get("recall_in_chat") is not True:
+            continue
+        value=sum(a*b for a,b in zip(q,unit(vector,dimension)))
+        if value>=minimum:
+            scored.append((-value,i,row))
+    semantic=[r for _,_,r in sorted(scored,key=lambda item:item[:2])]
+    result=[];seen=set()
+    for row in [*lexical[:2],*semantic,*lexical[2:]]:
+        if row.get("recall_in_chat") is not True:
+            continue
+        key=group_key(row)
+        if key in seen:
+            continue
+        seen.add(key);result.append(row)
+        if len(result)>=5:
+            break
+    return result
+
+
+def local_model_path():
+    if os.getenv("DRAGONZPYDER_LOCAL_SEMANTIC_MEMORY_ENABLED")!="1":
+        return None
+    path=Path(os.getenv("DRAGONZPYDER_LOCAL_SEMANTIC_MEMORY_MODEL",""))
+    if not path.is_absolute() or not path.is_dir():
+        return None
+    return str(path.resolve())
+
+
+@lru_cache(maxsize=1)
+def _model(path):
+    from sentence_transformers import SentenceTransformer
+    model=SentenceTransformer(path,device="cpu",local_files_only=True,trust_remote_code=False,
+        model_kwargs={"use_safetensors":True})
+    model.max_seq_length=min(model.max_seq_length or 256,256)
+    return model
+
+
+def _encode(path,texts):
+    return _model(path).encode(texts,batch_size=8,show_progress_bar=False,
+        convert_to_numpy=True,normalize_embeddings=True).tolist()
+
+
+async def retrieve(records,query,*,encode=None,path=None):
+    """Fall back safely if optional local model, capacity, deadline or output fails.
+
+    The slot remains held until the worker actually exits, even if the request
+    times out or is cancelled. Nothing is persisted or sent to a provider.
+    """
+    lexical,selected=candidates(records,query)
+    model_path=path if path is not None else local_model_path()
+    if not model_path or not selected or not _SLOT.acquire(blocking=False):
+        return lexical,False
+    try:
+        job=_EXECUTOR.submit(encode or _encode,model_path,[query,*[r["content"] for r in selected]])
+    except BaseException:
+        _SLOT.release()
+        raise
+    job.add_done_callback(lambda _: _SLOT.release())
+    try:
+        vectors=await asyncio.wait_for(asyncio.wrap_future(job),timeout=5)
+        return hybrid_rank(lexical,selected,vectors),True
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        return lexical,False

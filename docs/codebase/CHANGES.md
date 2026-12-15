@@ -1,5 +1,9 @@
 # Codebase change records
 
+## 2026-12-15 — PI01 offline hybrid embedding retrieval
+
+- Add opt-in local-only model loading over existing consented native saved records. Bounded candidate grouping, semantic cosine ranking, lexical preservation, single outstanding inference and deadline/fallback; no external text transport, persistent vectors, new memory writes or durable execution grants. Reuse existing source/authorization revalidation. Optional container build dependency and operator-provisioned local weights required. Synthetic vector regressions added; actual model and integrated resource qualification pending.
+
 ## 2026-12-15 — PI02/PI05 project planning and dependency intelligence
 
 - Add separately readiness-gated, owner-scoped planning metadata attached to canonical project folders. Explicit objective, priority, planning status, target date and dependencies; owner-serialized revision writes, cycle/foreign-ID rejection, bounded readback, deleted dependency visibility. No scheduler or objective-completion authority. Existing projects remain available if migration fails.

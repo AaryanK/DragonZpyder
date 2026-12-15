@@ -3931,7 +3931,8 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                     async def authorize_memory():
                         if await _owner(request,changing=True)!=user:
                             raise PermissionError("Memory authority revoked")
-                    memory_tools=native_memory_tools(owner=user,db_factory=_conversation_db,authorize=authorize_memory,telemetry=run_telemetry)
+                    memory_tools=native_memory_tools(owner=user,db_factory=_conversation_db,authorize=authorize_memory,telemetry=run_telemetry,
+                        semantic_recall=os.getenv("DRAGONZPYDER_LOCAL_SEMANTIC_MEMORY_ENABLED")=="1")
             product_tools=[]
             if authority is None:
                 async def authorize_product_context():
