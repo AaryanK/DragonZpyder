@@ -77,13 +77,28 @@ export function chooseTaskWorkspace({proposal=null,evidence,profiles={},feedback
  if(!Object.hasOwn(TASK_CATEGORIES,task)||!Array.isArray(required))return null;
  const profile=validTaskProfiles(profiles)?profiles[task]:null;
  const category=task,history=feedback?.[task]??feedback?.[LEGACY_FEEDBACK[task]];
- const compatible=profile&&required.every(id=>profile.panels.some(p=>p.id===id))&&(task==="apps"||!profile.panels.some(p=>p.id==="apps"));
+ const compatible=profile&&required.every(id=>profile.panels.some(p=>p.id===id));
  // Explicit saved preference wins over learned suppression, but may not
- // hide required task content or add an unrelated connected-app panel.
+ // hide required task content. Connected app panels remain capability-gated.
  if(compatible)return {layout:profile,task,reason,personalized:true,category};
  if(history&&history.dismissed>=3&&history.dismissed>2*history.accepted)return null;
  const covers=layout=>validDeskLayout(layout)&&required.every(id=>layout.panels.some(p=>p.id===id));
  const layout=covers(proposal)?proposal:TASK_LAYOUTS[task];
  if(!covers(layout))return null;
  return validDeskLayout(layout)?{layout,task,reason,personalized:false,category}:null;
+}
+
+
+// Typed and on-device spoken commands are limited to presentation actions.
+// No command can save, approve, submit, run tools, or change account settings.
+const TASK_PHRASES=Object.freeze({research:"research",authoring:"authoring",analysis:"analysis",engineering:"engineering",business:"business",learning:"learning",spatial:"spatial",apps:"apps"});
+const PANEL_PHRASES=Object.freeze({chat:"chat",work:"work","work area":"work",sources:"sources",files:"files",activity:"activity",apps:"apps"});
+export function workspaceCommand(text){
+ if(typeof text!=="string"||text.length>64)return null;
+ const value=text.trim().toLowerCase().replace(/[.!?]$/,"").replace(/\s+/g," ");
+ if(value==="show all panels"||value==="restore all panels")return {kind:"restore"};
+ for(const [prefix,words,kind] of [["focus ",PANEL_PHRASES,"focus"],["preview ",TASK_PHRASES,"preview"]]){
+  if(value.startsWith(prefix)){const key=value.slice(prefix.length);if(Object.hasOwn(words,key))return {kind,id:words[key]};}
+ }
+ return null;
 }
