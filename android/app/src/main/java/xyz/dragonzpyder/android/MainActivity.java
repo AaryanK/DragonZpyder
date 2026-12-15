@@ -429,8 +429,65 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(api.isFirstParty())sessions.addView(text("This device has a verified Personal session. Full session inventory is not yet exposed.",13,MUTED));JSONArray list=p.optJSONArray("native_sessions");if(list!=null)for(int i=0;i<list.length();i++){JSONObject item=list.optJSONObject(i);if(item==null)continue;sessions.addView(text(item.optString("device","Session")+(item.optBoolean("current")?" · This device":""),14,TEXT));sessions.addView(text(item.optString("scope",""),12,MUTED));gap(sessions,12);}
         gap(accountPage,14);LinearLayout spaces=accountCard();sectionLabel(spaces,"04 / SCOPE");spaces.addView(heading("Your workspaces",21));gap(spaces,8);
         JSONArray work=p.optJSONArray("native_workspaces");if(p.optBoolean("workspaces_unavailable"))spaces.addView(text("Workspace information is unavailable.",13,MUTED));else if(work==null||work.length()==0)spaces.addView(text("No business workspaces attached to this account.",13,MUTED));else for(int i=0;i<work.length();i++){JSONObject w=work.optJSONObject(i);if(w!=null){spaces.addView(text(w.optString("name")+" · "+w.optString("role"),14,TEXT));gap(spaces,8);}}
-        if(api.isFirstParty()){gap(accountPage,14);accountPage.addView(button("Personal task workspaces",this::showTaskWorkspaces));}
+        if(api.isFirstParty()){gap(accountPage,14);accountPage.addView(button("Personal task workspaces",this::showTaskWorkspaces));gap(accountPage,8);accountPage.addView(button("Personal intelligence and memory",this::showPersonalMemory));}
         gap(accountPage,14);accountPage.addView(button("Manage connections & tools",this::showConnections));gap(accountPage,14);Button out=button("Sign out",this::confirmSignOut);out.setTextColor(dark?0xffffa59a:0xffb6382b);accountPage.addView(out);gap(accountPage,10);accountPage.addView(text("Signs out this device and clears its local conversation view. Your server conversations are retained.",12,MUTED));
+    }
+    private void showPersonalMemory(){
+        if(!signedIn||busy||!api.isFirstParty())return;
+        submit("Loading personal memory…",api::personalMemory,r->renderPersonalMemory((JSONObject)r),true);
+    }
+    private CheckBox memoryCheck(LinearLayout card,String label,boolean checked){
+        CheckBox box=new CheckBox(this);box.setText(label);box.setTextColor(TEXT);box.setChecked(checked);card.addView(box);return box;
+    }
+    private void renderPersonalMemory(JSONObject receipt) throws Exception {
+        if(!signedIn||!api.isFirstParty())return;
+        JSONObject settings=PersonalMemoryContract.settings(receipt.getJSONObject("settings"));
+        JSONArray memories=PersonalMemoryContract.memories(receipt);
+        accountOpen=true;accountLayout();
+        accountPage.addView(button("‹ Back to account",this::showAccount));gap(accountPage,16);
+        accountPage.addView(heading("Personal intelligence",28));
+        accountPage.addView(text("Saved memories and consent are shared with your Web account. No conversation is automatically saved as a memory.",14,MUTED));
+        status=text("",13,MUTED);accountPage.addView(status);accountPage.addView(button("Refresh memory",this::showPersonalMemory));
+        gap(accountPage,12);LinearLayout preferences=accountCard();preferences.addView(heading("Memory and learning",20));
+        CheckBox recall=memoryCheck(preferences,"Allow saved memories in future chats",settings.getBoolean("recall_enabled"));
+        CheckBox suggestions=memoryCheck(preferences,"Suggest remembering explicit preferences",settings.getBoolean("suggestions_enabled"));
+        CheckBox history=memoryCheck(preferences,"Allow relevant earlier conversation excerpts",settings.getBoolean("history_enabled"));
+        preferences.addView(text("History recall is separate and off by default. Pausing account recall also pauses history search. Learning suggestions appear on supported surfaces.",12,MUTED));
+        preferences.addView(primary("Save memory settings",()->{
+            if(!signedIn||busy)return;
+            boolean r=recall.isChecked(),s=suggestions.isChecked(),h=history.isChecked();
+            submit("Saving memory settings…",()->api.saveMemorySettings(settings,r,s,h),v->{renderPersonalMemory((JSONObject)v);setStatus("Memory settings saved and read back.");},true);
+        }));
+        gap(accountPage,12);accountPage.addView(button("Add memory",()->editPersonalMemory(null)));
+        gap(accountPage,12);accountPage.addView(heading("Saved memories ("+memories.length()+")",22));
+        if(memories.length()==0)accountPage.addView(text("No saved memories.",14,MUTED));
+        for(int i=0;i<memories.length();i++){
+            JSONObject item=memories.getJSONObject(i);
+            gap(accountPage,8);LinearLayout card=accountCard();
+            card.addView(text(item.getString("content"),14,TEXT));
+            card.addView(text(item.getBoolean("recall_in_chat")?"Future recall allowed":"Stored only",12,MUTED));
+            card.addView(button("Edit memory",()->editPersonalMemory(item)));
+            card.addView(button("Remove memory",()->{
+                if(!signedIn||busy)return;
+                alert().setTitle("Remove this saved memory?").setMessage("This removes the saved record across devices, not the original chat history.")
+                    .setNegativeButton("Cancel",null).setPositiveButton("Remove",(d,n)->submit("Removing memory…",()->api.removePersonalMemory(item),v->{renderPersonalMemory((JSONObject)v);setStatus("Memory deletion read back.");},true)).show();
+            }));
+        }
+    }
+    private void editPersonalMemory(JSONObject prior){
+        if(!signedIn||busy||!api.isFirstParty())return;
+        LinearLayout fields=new LinearLayout(this);fields.setOrientation(LinearLayout.VERTICAL);fields.setPadding(dp(20),dp(8),dp(20),dp(8));
+        EditText content=accountField(fields,"Memory content",prior==null?"":prior.optString("content"),4,"");
+        content.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(2000)});
+        CheckBox recall=memoryCheck(fields,"Allow future recall",prior!=null&&prior.optBoolean("recall_in_chat"));
+        fields.addView(text("Only save information you want to keep. Do not include passwords or access tokens.",12,MUTED));
+        AlertDialog dialog=alert().setTitle(prior==null?"Add a memory":"Correct saved memory").setView(fields)
+            .setNegativeButton("Cancel",null).setPositiveButton("Save",null).create();
+        dialog.setOnShowListener(d->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            String value=content.getText().toString();if(value.trim().isEmpty()){content.setError("Enter a memory");return;}
+            boolean allowed=recall.isChecked();dialog.dismiss();
+            submit("Saving memory…",()->api.savePersonalMemory(prior,value,allowed),r->{renderPersonalMemory((JSONObject)r);setStatus("Memory saved and read back.");},true);
+        }));dialog.show();
     }
     private void showTaskWorkspaces(){
         if(!signedIn||busy||!api.isFirstParty())return;
