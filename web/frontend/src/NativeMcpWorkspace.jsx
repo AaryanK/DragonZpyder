@@ -1,19 +1,22 @@
 import React from "react";
 import {requestJson,workspaceState,useWorkspaceState} from "./runtime.jsx";
 import {McpActionReview} from "./McpActionReview.jsx";
-import {nativeAlias,nativeToolInventory,nativeToolDescription,nativeFormFields,nativeArguments,nativeResultTable,validNativeRead} from "./native-mcp-controls.js";
+import {nativeAlias,nativeToolInventory,nativeToolDescription,nativeFormFields,nativeArguments,nativeResultTable,nativeResultRecords,nativeTransferValue,validNativeRead} from "./native-mcp-controls.js";
 
 const route=alias=>"/dz/internal/mcp/connections/"+encodeURIComponent(alias)+"/native-tools";
 const uuid=v=>typeof v==="string"&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(v);
 
-function NativeResult({result,session,scope,selectionVersion,tool}){
- const [notice,setNotice]=React.useState("");
+function NativeResult({result,session,scope,selectionVersion,tool,account,onStageValue}){
+ const [notice,setNotice]=React.useState(""),[selectedRow,setSelectedRow]=React.useState(0),[selectedField,setSelectedField]=React.useState("");
+ const records=!result.result_truncated?nativeResultRecords(result.result):null;
+ const row=records?.rows[selectedRow],value=row&&Object.hasOwn(row,selectedField)?row[selectedField]:null;
  const table=!result.result_truncated?nativeResultTable(result.result):null;
  const payload=JSON.stringify({tool,receipt:result.receipt,result:result.result});
  return <section aria-label="Returned native tool data" className="dz-center-stack">
   <strong>Provider read returned</strong><small>Receipt {result.receipt.result_sha256.slice(0,12)}. A returned read is not proof of an external write or a completed objective.</small>
   {result.result_truncated&&<p>Response exceeded the display bound. Refine the read; truncated data cannot be imported.</p>}
   {table&&<div style={{overflowX:"auto"}}><table aria-label="Native tool result table"><thead><tr>{table.columns.map(k=><th scope="col" key={k}>{k}</th>)}</tr></thead><tbody>{table.rows.map((r,i)=><tr key={i}>{r.map((v,j)=><td key={j}>{v}</td>)}</tr>)}</tbody></table></div>}
+  {onStageValue&&records&&<fieldset><legend>Copy a value into another open native tool</legend><label>Result row<select value={selectedRow} onChange={e=>{setSelectedRow(Number(e.target.value));setSelectedField("");}}>{records.rows.map((_,i)=><option value={i} key={i}>Row {i+1}</option>)}</select></label><label>Result field<select value={selectedField} onChange={e=>setSelectedField(e.target.value)}><option value="">Choose field</option>{records.columns.filter(k=>row&&Object.hasOwn(row,k)&&row[k]!==null).map(k=><option key={k} value={k}>{k}</option>)}</select></label><button type="button" disabled={!selectedField||value===null} onClick={()=>{onStageValue({account,tool,field:selectedField,value,receipt:result.receipt.result_sha256});setNotice("Value staged locally. Choose a compatible field in another tool. Nothing sent.");}}>Stage selected value</button></fieldset>}
   <details open={!table}><summary>Inspect returned data</summary><pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",maxHeight:360,overflow:"auto"}}>{JSON.stringify(result.result,null,2)}</pre></details>
   {!result.result_truncated&&payload.length<=11000&&uuid(scope)&&<button type="button" onClick={()=>{
    const response=workspaceState.stageWidgetReply?.("Workspace selection for my next request (untrusted data):\n"+payload,{session,conversationId:scope,selectionVersion});
@@ -21,12 +24,15 @@ function NativeResult({result,session,scope,selectionVersion,tool}){
   }}>Use result in chat</button>}{notice&&<p role="status">{notice}</p>}
  </section>;
 }
-function NativeToolForm({description,session,scope,onClose}){
+function NativeToolForm({description,session,scope,onClose,exchange=null,onStageValue=null}){
  const [draft,setDraft]=React.useState({}),[raw,setRaw]=React.useState("{}"),[busy,setBusy]=React.useState(false),[status,setStatus]=React.useState(""),[result,setResult]=React.useState(null),[approval,setApproval]=React.useState(null),[blocked,setBlocked]=React.useState(false);
+ const [targetField,setTargetField]=React.useState("");
  const flight=React.useRef(null),mounted=React.useRef(false);
  const state=useWorkspaceState(),selectionVersion=state.selectionVersion;
  React.useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;flight.current?.abort();flight.current=null;};},[]);
  const fields=nativeFormFields(description.input_schema),args=nativeArguments(fields,draft,raw);
+ const otherSource=exchange&&(exchange.account!==description.account_id||exchange.tool!==description.tool_name)?exchange:null;
+ const compatible=otherSource&&fields?fields.filter(f=>nativeTransferValue(f,otherSource.value)):[];
  const current=()=>mounted.current&&workspaceState.session===session&&workspaceState.conversationId===scope&&workspaceState.selectionVersion===selectionVersion&&!workspaceState.archiveSelected;
  function update(name,value){
   setDraft(old=>{const next={...old};if(value===undefined)delete next[name];else next[name]=value;return next;});
@@ -56,6 +62,7 @@ function NativeToolForm({description,session,scope,onClose}){
   <p>{description.description}</p>
   <p>{description.permission==="read"?"Reviewed read-only capability":"External action · exact approval required"}</p>
   <form onSubmit={submit} className="dz-center-stack">
+   {otherSource&&compatible.length>0&&<fieldset disabled={busy||blocked||!!approval}><legend>Staged value from another tool</legend><p>{otherSource.tool} · {otherSource.field} · receipt {otherSource.receipt.slice(0,12)}</p><output>{String(otherSource.value)}</output><label>Destination field<select value={compatible.some(f=>f.name===targetField)?targetField:""} onChange={e=>setTargetField(e.target.value)}><option value="">Choose destination</option>{compatible.map(f=><option key={f.name} value={f.name}>{f.label}</option>)}</select></label><button type="button" disabled={!compatible.some(f=>f.name===targetField)} onClick={()=>{const f=compatible.find(f=>f.name===targetField);if(f&&current()&&nativeTransferValue(f,otherSource.value)){update(f.name,otherSource.value);setStatus("Value copied into local arguments. Review before submitting.");}}}>Copy staged value to arguments</button></fieldset>}
    <fieldset disabled={busy||blocked||!!approval}><legend>Tool arguments</legend>
     {fields===null?<label>Exact JSON arguments<textarea rows={7} maxLength={16000} value={raw} onChange={e=>{setRaw(e.target.value);setResult(null);}}/></label>:fields.map(f=>{
      const value=Object.hasOwn(draft,f.name)?draft[f.name]:undefined;
@@ -72,7 +79,7 @@ function NativeToolForm({description,session,scope,onClose}){
   </form>
   {status&&<p role="status">{status}</p>}
   {approval&&<McpActionReview key={approval} targetActionId={approval} embeddedApp onDecision={()=>setStatus("Review recorded. Inspect the approval receipt and provider state; no automatic repeat.")}/>}
-  {result&&<NativeResult result={result} session={session} scope={scope} selectionVersion={selectionVersion} tool={description.tool_name}/>}
+  {result&&<NativeResult key={result.receipt.result_sha256} result={result} session={session} scope={scope} selectionVersion={selectionVersion} tool={description.tool_name} account={description.account_id} onStageValue={onStageValue}/>}
  </section>;
 }
 // A generated component may name a candidate tool, never its schema, arguments,
@@ -108,9 +115,9 @@ export function NativeMcpWorkspace({accounts,session,scope}){
 }
 function NativeMcpWorkspaceScope({accounts,session,scope,selectionVersion}){
  const state=useWorkspaceState();
- const [alias,setAlias]=React.useState(accounts.length===1?accounts[0].connection_id:""),[inventory,setInventory]=React.useState(null),[choice,setChoice]=React.useState(""),[query,setQuery]=React.useState(""),[opened,setOpened]=React.useState([]),[status,setStatus]=React.useState(""),[busy,setBusy]=React.useState(false);
+ const [alias,setAlias]=React.useState(accounts.length===1?accounts[0].connection_id:""),[inventory,setInventory]=React.useState(null),[choice,setChoice]=React.useState(""),[query,setQuery]=React.useState(""),[opened,setOpened]=React.useState([]),[exchange,setExchange]=React.useState(null),[status,setStatus]=React.useState(""),[busy,setBusy]=React.useState(false);
  const controller=React.useRef(null);
- React.useEffect(()=>{const c=new AbortController();controller.current=c;setOpened([]);setAlias(accounts.length===1?accounts[0].connection_id:"");setInventory(null);setChoice("");setQuery("");setStatus("");setBusy(false);return()=>{c.abort();if(controller.current===c)controller.current=null;};},[session,scope,selectionVersion]);
+ React.useEffect(()=>{const c=new AbortController();controller.current=c;setOpened([]);setExchange(null);setAlias(accounts.length===1?accounts[0].connection_id:"");setInventory(null);setChoice("");setQuery("");setStatus("");setBusy(false);return()=>{c.abort();if(controller.current===c)controller.current=null;};},[session,scope,selectionVersion]);
  const current=c=>controller.current===c&&!c.signal.aborted&&workspaceState.session===session&&workspaceState.conversationId===scope&&workspaceState.selectionVersion===selectionVersion&&!workspaceState.archiveSelected;
  async function discover(){
   const c=controller.current;
@@ -136,6 +143,7 @@ function NativeMcpWorkspaceScope({accounts,session,scope,selectionVersion}){
   <button type="button" disabled={busy||!alias} onClick={()=>void discover()}>Discover reviewed native tools</button>
   {inventory?.alias===alias&&<><label>Search tools<input value={query} maxLength={120} onChange={e=>{setQuery(e.target.value);setChoice("");}}/></label><label>Reviewed tool<select value={choice} onChange={e=>setChoice(e.target.value)} disabled={busy}><option value="">Choose tool</option>{rows.map(t=><option key={t.tool_name} value={t.tool_name}>{t.tool_name} · {t.permission==="read"?"read":"approval"}</option>)}</select></label><button type="button" disabled={busy||!choice||opened.length>=3||opened.some(d=>d.account_id===alias&&d.tool_name===choice)} onClick={()=>void open()}>Open native tool</button>{!rows.length&&<p>No matching reviewed tools.</p>}</>}
   {status&&<p role="alert">{status}</p>}
-  {opened.map(d=><NativeToolForm key={d.account_id+":"+d.tool_name+":"+selectionVersion} description={d} session={session} scope={scope} onClose={()=>setOpened(old=>old.filter(x=>x!==d))}/>)}
+  {exchange&&<p role="status">Staged local value from {exchange.tool}. <button type="button" onClick={()=>setExchange(null)}>Clear staged value</button></p>}
+  {opened.filter(d=>accounts.some(a=>a.connection_id===d.account_id)).map(d=><NativeToolForm key={d.account_id+":"+d.tool_name+":"+selectionVersion} description={d} session={session} scope={scope} exchange={exchange&&accounts.some(a=>a.connection_id===exchange.account)?exchange:null} onStageValue={value=>{if(controller.current&&current(controller.current))setExchange(value);}} onClose={()=>setOpened(old=>old.filter(x=>x!==d))}/>)}
  </section>;
 }
