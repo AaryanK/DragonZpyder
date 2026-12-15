@@ -429,7 +429,55 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         if(api.isFirstParty())sessions.addView(text("This device has a verified Personal session. Full session inventory is not yet exposed.",13,MUTED));JSONArray list=p.optJSONArray("native_sessions");if(list!=null)for(int i=0;i<list.length();i++){JSONObject item=list.optJSONObject(i);if(item==null)continue;sessions.addView(text(item.optString("device","Session")+(item.optBoolean("current")?" · This device":""),14,TEXT));sessions.addView(text(item.optString("scope",""),12,MUTED));gap(sessions,12);}
         gap(accountPage,14);LinearLayout spaces=accountCard();sectionLabel(spaces,"04 / SCOPE");spaces.addView(heading("Your workspaces",21));gap(spaces,8);
         JSONArray work=p.optJSONArray("native_workspaces");if(p.optBoolean("workspaces_unavailable"))spaces.addView(text("Workspace information is unavailable.",13,MUTED));else if(work==null||work.length()==0)spaces.addView(text("No business workspaces attached to this account.",13,MUTED));else for(int i=0;i<work.length();i++){JSONObject w=work.optJSONObject(i);if(w!=null){spaces.addView(text(w.optString("name")+" · "+w.optString("role"),14,TEXT));gap(spaces,8);}}
+        if(api.isFirstParty()){gap(accountPage,14);accountPage.addView(button("Personal task workspaces",this::showTaskWorkspaces));}
         gap(accountPage,14);accountPage.addView(button("Manage connections & tools",this::showConnections));gap(accountPage,14);Button out=button("Sign out",this::confirmSignOut);out.setTextColor(dark?0xffffa59a:0xffb6382b);accountPage.addView(out);gap(accountPage,10);accountPage.addView(text("Signs out this device and clears its local conversation view. Your server conversations are retained.",12,MUTED));
+    }
+    private void showTaskWorkspaces(){
+        if(!signedIn||busy||!api.isFirstParty())return;
+        submit("Loading task preferences…",api::taskWorkspacePreferences,r->renderTaskWorkspaces((JSONObject)r),true);
+    }
+    private void renderTaskWorkspaces(JSONObject receipt) throws Exception {
+        if(!signedIn)return;
+        JSONObject profiles=TaskWorkspaceProfiles.profiles(receipt);
+        accountOpen=true;accountLayout();
+        accountPage.addView(button("‹ Back to account",this::showAccount));gap(accountPage,16);
+        accountPage.addView(heading("Personal task workspaces",28));
+        accountPage.addView(text("Your account templates are shared with Web. Android uses its native screens; desktop panel arrangements are retained, not rendered as desktop windows.",14,MUTED));
+        gap(accountPage,8);status=text("",13,MUTED);accountPage.addView(status);
+        accountPage.addView(button("Refresh task preferences",this::showTaskWorkspaces));
+        for(int i=0;i<TaskWorkspaceProfiles.TASKS.length;i++){
+            final String task=TaskWorkspaceProfiles.TASKS[i],title=TaskWorkspaceProfiles.TITLES[i];
+            JSONObject stored=profiles.optJSONObject(task);
+            JSONObject layout=stored==null?TaskWorkspaceProfiles.builtin(task):stored;
+            gap(accountPage,12);LinearLayout card=accountCard();card.addView(heading(title,19));
+            card.addView(text(stored==null?"Built-in layout · not saved":"Saved account layout",13,MUTED));gap(card,8);
+            JSONArray panels=layout.getJSONArray("panels");
+            for(int j=0;j<panels.length();j++){
+                JSONObject panel=panels.getJSONObject(j);String id=panel.getString("id");
+                String label;
+                switch(id){case "chat":label="Chat";break;case "work":label="Interactive work area";break;case "sources":label="Recorded sources";break;case "files":label="Files";break;case "activity":label="Tasks and activity";break;default:label="Connected applications";}
+                card.addView(text(label+" · size "+panel.getInt("size")+(panel.optBoolean("locked")?" · locked":""),13,TEXT));
+            }
+            gap(card,8);
+            if(stored==null)card.addView(button("Remember built-in layout",()->confirmTaskPreference(receipt,task,title,false)));
+            else card.addView(button("Remove saved layout",()->confirmTaskPreference(receipt,task,title,true)));
+            // Launch real existing native tools only. No automatic execution.
+            for(int j=0;j<panels.length();j++){
+                String id=panels.getJSONObject(j).getString("id");
+                if("chat".equals(id))card.addView(button("Open chat",()->{accountOpen=false;chatScreen();}));
+                else if("files".equals(id)&&api.supportsFiles())card.addView(button("Open files",this::showFiles));
+                else if("activity".equals(id)&&api.supportsGoals())card.addView(button("Open tasks",this::showTasks));
+                else if("apps".equals(id))card.addView(button("Manage connected apps",this::showConnections));
+            }
+        }
+    }
+    private void confirmTaskPreference(JSONObject receipt,String task,String title,boolean remove){
+        if(!signedIn||busy||!accountOpen)return;
+        alert().setTitle(remove?"Remove saved task layout?":"Remember task layout?")
+            .setMessage(title+(remove?": remove this account template from all devices.":": save the built-in template to your account."))
+            .setNegativeButton("Cancel",null).setPositiveButton(remove?"Remove":"Remember",(d,i)->{
+                submit("Saving task preference…",()->api.saveTaskWorkspacePreference(receipt,task,remove?null:TaskWorkspaceProfiles.builtin(task)),r->{renderTaskWorkspaces((JSONObject)r);setStatus("Task preference saved and read back.");},true);
+            }).show();
     }
     private void confirmSignOut(){alert().setTitle("Sign out of DragonZpyder?").setMessage("You’ll need to sign in again to access your Personal workspace on this device.").setNegativeButton("Cancel",null).setPositiveButton("Sign out",(d,i)->signOut()).show();}
     private void showCommands(){
