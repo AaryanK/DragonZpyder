@@ -148,6 +148,7 @@ class MemorySettingsInput(BaseModel):
     expected_revision:int=Field(ge=0,lt=2147483647)
     recall_enabled:bool
     suggestions_enabled:bool
+    history_enabled:bool|None=None
 
 
 @router.get("/memory/settings")
@@ -3904,6 +3905,13 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 async def authorize_product_context():
                     if await _owner(request,changing=True)!=user:
                         raise PermissionError("Personal context authority revoked")
+                async def read_personal_history_checkpoint(cid):
+                    # The context facade has already owner-filtered this ID and
+                    # rechecks history consent before and after reading it.
+                    from .execution_contract import personal_thread
+                    config={"configurable":{"thread_id":personal_thread(user,str(cid))}}
+                    saved=await runtime._checkpointer.aget_tuple(config)
+                    return (saved.checkpoint.get("channel_values") or {}).get("messages",[]) if saved else []
                 user_context=UserContext(
                     owner=user,authorize=authorize_product_context,identity_db=_identity_db,
                     conversation_db=_conversation_db,connections=getattr(request.app.state,"mcp_connections",None),
@@ -3911,7 +3919,8 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                     interaction_modality=payload.interaction_modality,conversation_id=str(conversation_id),
                     appearance_ready=bool(getattr(request.app.state,"personal_appearance_ready",False)),
                     memory_recall_ready=bool(getattr(request.app.state,"personal_memory_ready",False)
-                        and os.getenv("DRAGONZPYDER_PERSONAL_MEMORY_RECALL_ENABLED","1")=="1"))
+                        and os.getenv("DRAGONZPYDER_PERSONAL_MEMORY_RECALL_ENABLED","1")=="1"),
+                    history_reader=read_personal_history_checkpoint if runtime._checkpointer is not None else None)
                 product_tools=user_context_tools(user_context)
                 if user_context.appearance_ready:
                     product_tools.extend(appearance_tools(owner=user,db_factory=_conversation_db,authorize=authorize_product_context,foreground_message=payload.message))
