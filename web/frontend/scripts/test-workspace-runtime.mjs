@@ -330,7 +330,7 @@ test("shared table views use the exact draft, preserve source rows and reject in
  assert.equal(sharedTableAnalysis(big,1,9).chart.items.length,8);assert.equal(sharedTableAnalysis(big,1,9).chart.items[0].label,"Row 193");
  const id="fixture",r={id,role:"editor",revision:3,data};
  assert.equal(confirmedSharedTableWrite(r,data,id,2),true);
- for(const revision of [1,3,4,"3",null])assert.equal(confirmedSharedTableWrite({...r,revision},data,id,2),false);
+ for(const revision of [1,2,4,"3",null])assert.equal(confirmedSharedTableWrite({...r,revision},data,id,2),false);
  assert.equal(confirmedSharedTableWrite({...r,role:"viewer"},data,id,2),false);
  assert.equal(confirmedSharedTableWrite({...r,id:"another"},data,id,2),false);
  assert.equal(confirmedSharedTableWrite({...r,data:bad},data,id,2),false);
