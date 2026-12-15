@@ -23,7 +23,7 @@ from urllib.parse import urlsplit
 os.environ.setdefault("LANGGRAPH_STRICT_MSGPACK", "true")
 
 from langchain_openrouter import ChatOpenRouter
-from langchain_openai import ChatOpenAI
+from .gateway_client import BoundedGatewayChatOpenAI as ChatOpenAI
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 
 _ID = re.compile(r"^[a-zA-Z0-9_.-]{1,80}$")
