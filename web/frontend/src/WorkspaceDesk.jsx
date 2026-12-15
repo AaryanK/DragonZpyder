@@ -118,7 +118,8 @@ export function useWorkspaceDesk(state,enabled,accountPreset="auto",adaptiveSugg
  function propose(value,{preserveBase=false,lockChange=null}={}){
    if(!current()||busy||!validDeskLayout(value))return false;
    if(!layoutRespectsLocks(layout,value,lockChange)){setError({session,cid,message:"A locked panel would change. Unlock it explicitly before applying this layout."});return false;}
-   setDraft({session,cid,layout:value,base:preserveBase&&preview?preview.base:receipt?.snapshot?.revision??null,projectId:preserveBase&&preview?preview.projectId:receipt?.project?.id??null,chatBase:preserveBase&&preview?preview.chatBase:receipt?.chatSnapshot?.revision??null});
+   const category=Object.keys(DESK_PRESETS).find(k=>sameDeskLayout(DESK_PRESETS[k],value))||null;
+   setDraft({session,cid,layout:value,category,base:preserveBase&&preview?preview.base:receipt?.snapshot?.revision??null,projectId:preserveBase&&preview?preview.projectId:receipt?.project?.id??null,chatBase:preserveBase&&preview?preview.chatBase:receipt?.chatSnapshot?.revision??null});
    setError(null);return true;
  }
  function edit(id,kind,delta){
@@ -135,8 +136,8 @@ export function useWorkspaceDesk(state,enabled,accountPreset="auto",adaptiveSugg
  function cancel(){if(current()&&!busy){if(preview?.automatic&&preview.category)void learnChoice?.(preview.category,"dismissed");if(preview?.automatic&&autoAllowed)toggleAutomatic();setDraft(null);setError(null);}}
  function keep(){
    if(!preview||!receipt||!current()||busy)return;
-   if(receipt.chatSnapshot){if(!chatConflict)void writeChat(preview.layout,preview.chatBase,preview.automatic?preview.category:null);return;}
-   if(preview.automatic&&preview.category)void learnChoice?.(preview.category,"accepted");
+   if(receipt.chatSnapshot){if(!chatConflict)void writeChat(preview.layout,preview.chatBase,preview.category??null);return;}
+   if(preview.category)void learnChoice?.(preview.category,"accepted");
    setLocal(old=>{const chats=new Map(old?.session===session?old.chats:[]);chats.set(cid,{layout:preview.layout,previous:chats.get(cid)?.layout});return {session,chats};});
    setDraft(null);setError(null);
  }
@@ -159,7 +160,7 @@ export function useWorkspaceDesk(state,enabled,accountPreset="auto",adaptiveSugg
    try{
      const chatSnapshot=deskSnapshot(await requestJson(chatPath(cid),{method:"PATCH",body:{expected_revision:revision,layout:value},signal:ctx.c.signal}));
      if(!current()||active.current!==ctx)return;
-     if(!sameDeskLayout(chatSnapshot.layout,value))throw Error("Conversation layout save was not confirmed.");
+     if(chatSnapshot.revision!==revision+1||!sameDeskLayout(chatSnapshot.layout,value))throw Error("Conversation layout save was not confirmed.");
      setLoaded({...receipt,chatSnapshot});setDraft(null);
      if(category)void learnChoice?.(category,"accepted");
    }catch(e){
