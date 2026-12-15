@@ -88,6 +88,8 @@ def build_admin_surface_tools():
                 keys={"requests","diagnostic_coverage","callback_receipts","failed_callback_receipts","failed_workflow_callback_receipts",diagnostic_category}
                 if diagnostic_category=="retry_history":
                     keys.update(("subsystem_boundaries","failed_chat_boundaries","failed_workflow_boundaries"))
+                if diagnostic_category=="deployed_revisions":
+                    keys.add("durable_execution_journal")
                 result={**result,"sources":{k:v for k,v in sources.items() if k in keys}}
                 result.pop("inference",None)
                 result["diagnostic_category"]=diagnostic_category
