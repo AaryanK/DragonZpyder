@@ -66,7 +66,7 @@ def preflight_structured_features(kind, spec, minima):
     Raw provider updates are not restricted by structured compiler feature limits.
     """
     if kind == "docs":
-        planned = {"headings":len(spec["sections"]), "tables":0, "images":0}
+        planned = {"headings":len(spec["sections"]), "tables":sum("table" in s or "diagram" in s for s in spec["sections"]), "images":0}
     elif kind == "sheets":
         sheets=spec["sheets"]
         planned={"sheets":len(sheets),
@@ -335,6 +335,47 @@ def off_canvas(item,page):
     return any(a<-2 or b<-2 or a>width+2 or b>height+2 for a,b in corners)
 
 
+def document_tables(data):
+    """Read first-tab native tables, including exact cell paragraph positions."""
+    if not isinstance(data,dict):raise ValueError("Document readback unavailable")
+    body=data.get("body")
+    if not isinstance(body,dict) or not isinstance(body.get("content"),list):
+        raise ValueError("Document body unavailable")
+    result=[]
+    for block in objects(body["content"]):
+        if "table" not in block:continue
+        table=block["table"]
+        rows=table.get("tableRows")
+        if not isinstance(rows,list) or not rows:raise ValueError("Document table rows unavailable")
+        positions=[]; values=[]
+        for row in rows:
+            cells=row.get("tableCells")
+            if not isinstance(cells,list) or not cells:raise ValueError("Document table cells unavailable")
+            offsets=[]; texts=[]
+            for cell in cells:
+                content=cell.get("content")
+                if not isinstance(content,list) or not content or any("paragraph" not in item for item in content):
+                    raise ValueError("Unsupported table cell structure")
+                offsets.append(content[0].get("startIndex"))
+                texts.append("".join(str(e.get("textRun",{}).get("content",""))
+                    for item in content for e in objects(item["paragraph"].get("elements"))).removesuffix("\n"))
+            positions.append(offsets); values.append(texts)
+        result.append({"start":block.get("startIndex"),"indices":positions,"values":values})
+    return result
+
+
+def verify_table_skeleton(ident,data,expected):
+    """Never write cell coordinates inferred from a mismatched provider state."""
+    if not isinstance(data,dict) or data.get("documentId")!=ident:
+        return False
+    try:actual=document_tables(data)
+    except (ValueError,TypeError,KeyError,AttributeError):return False
+    return len(actual)==len(expected) and all(
+        type(a["start"]) is int and a["start"]==e["start"] and a["indices"]==e["indices"]
+        and a["values"]==[["" for _ in row] for row in e["values"]]
+        for a,e in zip(actual,expected))
+
+
 def compare_authoring(kind,data,spec):
     """Compare structured content to the exact plan, independent of receipt state."""
     import math
@@ -426,4 +467,14 @@ def compare_authoring(kind,data,spec):
             if i>=len(actual) or actual[i][:3]!=(style,text,bullet) or (page_break and not actual[i][3]):
                 fail("planned_document_paragraph_mismatch",paragraph=i+1)
         if len(actual)!=len(wanted):fail("planned_document_paragraph_count_mismatch")
+        from .workspace_authoring import section_table
+        expected_tables=[table for s in spec["sections"] if (table:=section_table(s)) is not None]
+        try:actual_tables=document_tables(data)
+        except (ValueError,TypeError,KeyError,AttributeError):
+            return {"status":"incomplete","checked":checked,"issues":[{"code":"document_table_readback_unavailable"}]}
+        if len(actual_tables)!=len(expected_tables):fail("planned_document_table_count_mismatch")
+        for index,(actual_table,wanted_table) in enumerate(zip(actual_tables,expected_tables)):
+            checked+=sum(len(row) for row in wanted_table)
+            if actual_table["values"]!=wanted_table:
+                fail("planned_document_table_content_mismatch",table=index+1)
     return {"status":"needs_repair" if issues else "pass","checked":checked,"issues":issues}
