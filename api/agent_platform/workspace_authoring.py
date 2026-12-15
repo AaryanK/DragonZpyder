@@ -228,16 +228,16 @@ def document(spec, *, phased=False):
     for row_number,table in reversed(table_rows):
         location=ranges[row_number][1]
         skeleton.append({"insertTable":{"rows":len(table),"columns":len(table[0]),"location":{"index":location}}})
-        skeleton.append({"updateTableCellStyle":{"tableRange":{"tableCellLocation":{"tableStartLocation":{"index":location+1},"rowIndex":0,"columnIndex":0},"rowSpan":1,"columnSpan":len(table[0])},
+    fill=[]
+    for table in expected:
+        fill.append({"updateTableCellStyle":{"tableRange":{"tableCellLocation":{"tableStartLocation":{"index":table["start"]},"rowIndex":0,"columnIndex":0},"rowSpan":1,"columnSpan":len(table["values"][0])},
             "tableCellStyle":{"backgroundColor":{"color":{"rgbColor":rgb(design["paper"]) if design else {"red":.90,"green":.94,"blue":.97}}}},
             "fields":"backgroundColor"}})
-    fill=[]
     for index,value,header in sorted(cells,reverse=True):
         fill.append({"insertText":{"location":{"index":index},"text":value}})
         if header:
             fill.append({"updateTextStyle":{"range":{"startIndex":index,"endIndex":index+_utf16(value)},"textStyle":{"bold":True},"fields":"bold"}})
-    # Even an intentionally blank table has a skeleton verification stage.
-    return ([{"requests":requests},{"requests":skeleton}]+([{"requests":fill}] if fill else []),expected)
+    return ([{"requests":requests},{"requests":skeleton},{"requests":fill}],expected)
 
 
 def _rgb(r,g,b):
