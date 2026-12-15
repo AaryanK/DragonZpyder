@@ -255,7 +255,6 @@ async def _qualify_selected_document(binding,media_run,file_id,requirements,repa
         return observation,{**receipt,"operation_id":str(operation_id)}
 
     if continue_review:
-        if repair:raise ValueError("Durable review and immediate repair are separate operations")
         first=await render_original(1)
         total=first.get("total_pages")
         renderer=first.get("renderer_profile")
@@ -279,10 +278,24 @@ async def _qualify_selected_document(binding,media_run,file_id,requirements,repa
                 await save_durable_page(db,owner=binding.owner,artifact_id=fid,source=digest,
                     review_key=key,run_id=binding.run_id,row=row,receipt=receipt)
         checked=await durable_review_window(digest,renderer,total,prior,render_window,review,save)
-        return {**checked,"file_id":str(fid),"source_sha256":digest,"review_key":key,
+        result={**checked,"file_id":str(fid),"source_sha256":digest,"review_key":key,
                 "review_model":model,"original_preserved":True,"objective_verified":False,
                 "continuation":"Select the same immutable file and exact criteria in another authorized review run to review remaining pages." if checked["missing_pages"] else None,
                 "renderer":"source_pdf" if kind=="pdf" else "office_compatibility"}
+        if not repair or checked["status"]!="needs_repair":
+            return result
+        issues=sorted({i for defect in checked["defective_pages"] for i in defect["issues"]})
+        try:
+            repaired=await _durable_document_repair(binding,media_run,fid=fid,info=info,kind=kind,
+                source_review_key=key,issues=issues,prompt=prompt,model=model,review=review,
+                defer_review=bool(checked["newly_reviewed_pages"]))
+        except Exception:
+            repaired={"status":"incomplete","reason":"durable_repair_unconfirmed","repaired_artifact":None}
+        return {**result,"status":repaired["status"],"original_review":checked,
+                "visual_verified":repaired["status"]=="repaired_visual_pass",
+                "repair":repaired,"repaired_artifact":repaired.get("repaired_artifact"),
+                "continuation":("Select the original file and repeat the same authorized review criteria with continue_review and repair enabled."
+                    if repaired["status"]=="incomplete" and repaired.get("reason") in ("candidate_staged","page_review_bound") else None)}
 
     async def prepare_repair(issues):
         # Explicit repair is restricted to this run's native generated source;
@@ -347,6 +360,126 @@ async def _qualify_selected_document(binding,media_run,file_id,requirements,repa
                 "The original file is preserved; a qualified repair is a new version."]}
 
 
+async def _durable_document_repair(binding,media_run,*,fid,info,kind,source_review_key,issues,prompt,model,review,defer_review):
+    """Stage one immutable native candidate and qualify its full page coverage.
+
+    The original must still be explicitly selected or same-run authorized.
+    Staged bytes use existing encrypted storage/quota, remain intermediate,
+    and never become a final attachment. Only the verified copy is published.
+    """
+    from .workspace_document_review import (repair_spec,review_identity,durable_review_window,
+        load_durable_pages,save_durable_page,MAX_DOCUMENT_PAGES)
+    from .artifact_formats import MIME,render_document,native_quality_evidence
+    from .file_skills import pdf_page_program
+    from .office_visual_render import office_page_program
+    owner=binding.owner
+    digest=info["sha256"]
+    candidate_id=uuid5(fid,"document-visual-repair-v1:"+source_review_key)
+    final_id=uuid5(candidate_id,"qualified-document")
+    final_name=info["filename"].rsplit(".",1)[0][:145]+" - repaired."+kind
+    internal_name="_dz_review_candidate_"+str(candidate_id)+"."+kind
+    await media_run.authorize()
+    async with binding.db_factory() as db:
+        await artifacts.require_run_artifact(db,owner=owner,file_id=fid,selected_ids=binding.allowed_ids,run_id=binding.run_id)
+        source=await db.fetchrow("""SELECT editor_source,sha256 FROM dz_agent_artifacts
+            WHERE owner_id=$1 AND id=$2 AND direction='generated' AND storage_state='ready'""",owner,fid)
+        existing=await db.fetchrow("""SELECT sha256,storage_state,delivery_role,parent_artifact_id,filename,content_type
+            FROM dz_agent_artifacts WHERE owner_id=$1 AND id=$2""",owner,candidate_id)
+    if source is None or not source["editor_source"] or source["sha256"]!=digest:
+        return {"status":"needs_repair","reason":"native_source_unavailable","repaired_artifact":None}
+    editor=artifacts.open_editor_source(owner,str(fid),digest,source["editor_source"])
+    spec=repair_spec(kind,editor.get("specification"),issues) if editor.get("kind")==kind else None
+    if spec is None:return {"status":"needs_repair","reason":"unsupported_repair","repaired_artifact":None}
+    if existing is None:
+        data=await asyncio.to_thread(render_document,kind,spec)
+        structural=await asyncio.to_thread(native_quality_evidence,kind,data,spec)
+        candidate_digest=hashlib.sha256(data).hexdigest()
+        if structural["requirements_missing"] or candidate_digest==digest:
+            return {"status":"needs_repair","reason":"candidate_structural_check_failed","repaired_artifact":None}
+        await media_run.authorize()
+        async with binding.db_factory() as db:
+            await artifacts.put(db,owner=owner,name=internal_name,mime=MIME[kind],data=data,
+                direction="generated",run_id=binding.run_id,artifact_id=candidate_id,
+                internal_preview=True,review_parent=fid)
+            stored,raw=await artifacts.get(db,owner=owner,file_id=candidate_id)
+            if raw!=data or stored["sha256"]!=candidate_digest:raise ValueError("Repair staging readback mismatch")
+        # A separate authorized window can review all pages without replaying
+        # any original page observations or overrunning the current grant.
+        return {"status":"incomplete","reason":"candidate_staged","repaired_artifact":None}
+    if (existing["storage_state"]!="ready" or existing["delivery_role"]!="intermediate" or
+            existing["parent_artifact_id"]!=fid or existing["filename"]!=internal_name or existing["content_type"]!=MIME[kind]):
+        return {"status":"incomplete","reason":"candidate_staging_unconfirmed","repaired_artifact":None}
+    async with binding.db_factory() as db:
+        stored,data=await artifacts.get(db,owner=owner,file_id=candidate_id)
+    candidate_digest=hashlib.sha256(data).hexdigest()
+    if candidate_digest!=existing["sha256"] or stored["sha256"]!=candidate_digest or candidate_digest==digest:
+        raise ValueError("Repair candidate source mismatch")
+    structural=await asyncio.to_thread(native_quality_evidence,kind,data,spec)
+    if structural["requirements_missing"]:
+        return {"status":"needs_repair","reason":"candidate_structural_check_failed","repaired_artifact":None}
+    if defer_review:
+        return {"status":"incomplete","reason":"candidate_staged","repaired_artifact":None}
+    candidate_path="input-"+str(candidate_id)+"."+kind
+    packet=await binding.run.execute("artifact.import",{"path":candidate_path,
+        "content_base64":base64.b64encode(data).decode("ascii"),"content_type":MIME[kind]})
+    if (not isinstance(packet,dict) or packet.get("ok") is not True or packet.get("path")!=candidate_path or
+            packet.get("size_bytes")!=len(data) or packet.get("sha256")!=candidate_digest):
+        raise ValueError("Repair candidate import unconfirmed")
+    async def render(page):
+        code=(pdf_page_program if kind=="pdf" else office_page_program)(path=candidate_path,digest=candidate_digest,page=page)
+        result=await binding.run.execute("python.exec",{"code":code,"cwd":".","timeout_seconds":45 if kind=="pdf" else 55})
+        preview=_parser_response(result)
+        prefix="preview-" if kind=="pdf" else "office-preview-"
+        if preview.get("path")!=prefix+candidate_digest[:24]+"-"+str(page)+".jpg":
+            raise ValueError("Repair preview identity mismatch")
+        return preview
+    first=await render(1)
+    total,renderer=first.get("total_pages"),first.get("renderer_profile")
+    if type(total) is not int or not 1<=total<=MAX_DOCUMENT_PAGES:
+        return {"status":"incomplete","reason":"candidate_page_bound","repaired_artifact":None}
+    key=review_identity(candidate_digest,renderer,model,prompt)
+    async with binding.db_factory() as db:
+        prior=await load_durable_pages(db,owner=owner,artifact_id=candidate_id,source=candidate_digest,review_key=key)
+    if any(row["page"]==1 and row["image_sha256"]!=first["image_sha256"] for row in prior):
+        return {"status":"incomplete","reason":"renderer_output_changed","repaired_artifact":None}
+    async def render_window(page):
+        return first if page==1 else await render(page)
+    async def save(row,receipt):
+        if receipt.get("model")!=model:raise ValueError("Document review model changed")
+        await media_run.authorize()
+        async with binding.db_factory() as db:
+            await save_durable_page(db,owner=owner,artifact_id=candidate_id,source=candidate_digest,
+                review_key=key,run_id=binding.run_id,row=row,receipt=receipt)
+    checked=await durable_review_window(candidate_digest,renderer,total,prior,render_window,review,save)
+    if checked["status"]!="visual_pass":
+        return {**checked,"repaired_artifact":None}
+    # No publication until every candidate page has a qualifying receipt.
+    # A deterministic final ID prevents duplicate delivery across review runs.
+    await media_run.authorize()
+    async with binding.db_factory() as db:
+        existing_final=await db.fetchrow("""SELECT storage_state,parent_artifact_id,sha256,filename,content_type,direction,editor_source
+            FROM dz_agent_artifacts WHERE owner_id=$1 AND id=$2""",owner,final_id)
+        if existing_final is not None:
+            if (existing_final["storage_state"]!="ready" or existing_final["parent_artifact_id"]!=fid or
+                    existing_final["sha256"]!=candidate_digest or existing_final["filename"]!=final_name or
+                    existing_final["content_type"]!=MIME[kind] or existing_final["direction"]!="generated" or not existing_final["editor_source"]):
+                return {**checked,"status":"incomplete","reason":"candidate_publication_unconfirmed","repaired_artifact":None}
+            actual,readback=await artifacts.get(db,owner=owner,file_id=final_id)
+            if readback!=data:raise ValueError("Repair publication readback mismatch")
+            return {**checked,"status":"repaired_visual_pass","repaired_artifact":{**actual,"previously_published":True,
+                "visual_reviewed":True,"original_artifact_id":str(fid)}}
+        stored=await artifacts.put(db,owner=owner,name=final_name,mime=MIME[kind],data=data,
+            direction="generated",run_id=binding.run_id,artifact_id=final_id)
+        actual,readback=await artifacts.get(db,owner=owner,file_id=final_id)
+        if readback!=data or stored["id"]!=str(final_id) or actual["sha256"]!=candidate_digest:
+            raise ValueError("Repair publication readback mismatch")
+        await artifacts.save_editor_metadata(db,owner=owner,info=actual,kind=kind,spec=spec,parent=fid)
+    from .effect_reconciliation import record_observation
+    artifact=await record_observation({**actual,"quality_evidence":structural,
+        "visual_reviewed":True,"original_artifact_id":str(fid)},source="native_document_readback",verified=True)
+    return {**checked,"status":"repaired_visual_pass","repaired_artifact":artifact}
+
+
 def computer_visual_review_tool(binding, media_run):
     """Review a rendered image from this run without publishing previews."""
     from .media_tools import MediaRun
@@ -359,7 +492,7 @@ def computer_visual_review_tool(binding, media_run):
 
     @tool
     async def computer_review_render(path: str = "", requirements: str = "", expected_sha256: str|None=None, file_id: str|None=None, repair: bool=False, continue_review: bool=False) -> dict:
-        """Review actual PNG/JPEG images or sample video frames using path. For a selected PDF/DOCX/XLSX/PPTX or same-run generated document use file_id instead, optionally with its source expected_sha256. Document mode assesses up to four actual pages; continue_review=true accumulates source-bound review evidence for up to 100 pages across separately authorized runs with the exact same criteria (not compatible with immediate repair). repair=True explicitly permits one content-preserving layout repair of a same-run native generated document, with at most two pages per version. A candidate is published as a new file only after full re-render/review and storage readback; original is preserved. Unreviewed pages and unsupported repairs remain incomplete. Visual evidence is separate from semantic and formula validation."""
+        """Review actual PNG/JPEG images or sample video frames using path. For a selected PDF/DOCX/XLSX/PPTX or same-run generated document use file_id instead, optionally with its source expected_sha256. Document mode assesses up to four actual pages; continue_review=true accumulates source-bound review evidence for up to 100 pages across separately authorized runs with the exact same criteria. With continue_review and repair both true, it stages a private intermediate candidate and reviews all its pages across separately authorized runs before publishing a verified copy. Without continue_review, repair=True explicitly permits one content-preserving layout repair of a same-run native generated document, with at most two pages per version. A candidate is published as a new file only after full re-render/review and storage readback; original is preserved. Unreviewed pages and unsupported repairs remain incomplete. Visual evidence is separate from semantic and formula validation."""
         try:
             if file_id is not None:
                 if path:raise ValueError("Choose document ID or rendered path")
