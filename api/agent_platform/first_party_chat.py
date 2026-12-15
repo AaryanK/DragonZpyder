@@ -135,6 +135,67 @@ async def save_memory(payload:MemoryInput,request:Request):
         raise HTTPException(409,str(exc)) from None
 
 
+class MemoryRevisionInput(BaseModel):
+    model_config=ConfigDict(extra="forbid",strict=True)
+    expected_sha256:str=Field(pattern=r"^[a-f0-9]{64}$")
+    content:str=Field(min_length=1,max_length=2000)
+    consent:Literal[True]
+    recall_in_chat:bool
+
+
+class MemorySettingsInput(BaseModel):
+    model_config=ConfigDict(extra="forbid",strict=True)
+    expected_revision:int=Field(ge=0,lt=2147483647)
+    recall_enabled:bool
+    suggestions_enabled:bool
+
+
+@router.get("/memory/settings")
+async def get_memory_settings(request:Request):
+    owner=await _owner(request,changing=False)
+    _memory_ready(request)
+    from .memory import memory_settings
+    async with _conversation_db() as db:
+        return await memory_settings(db,owner=owner)
+
+
+@router.patch("/memory/settings")
+async def change_memory_settings(payload:MemorySettingsInput,request:Request):
+    owner=await _owner(request,changing=True)
+    _memory_ready(request)
+    from .memory import update_memory_settings
+    try:
+        async with _conversation_db() as db:
+            return await update_memory_settings(db,owner=owner,**payload.model_dump())
+    except ValueError as exc:
+        raise HTTPException(409,str(exc)) from None
+
+
+@router.get("/memory/profile")
+async def memory_profile(request:Request):
+    owner=await _owner(request,changing=False)
+    _memory_ready(request)
+    from .memory import read_personal_profile
+    async with _conversation_db() as db:
+        return {"preferences":await read_personal_profile(db,owner=owner),
+                "source":"explicit_recall_enabled_memories"}
+
+
+@router.patch("/memory/{memory_id}")
+async def revise_memory(memory_id:UUID,payload:MemoryRevisionInput,request:Request):
+    owner=await _owner(request,changing=True)
+    _memory_ready(request)
+    from .memory import revise_native_memory
+    try:
+        async with _conversation_db() as db:
+            item=await revise_native_memory(db,owner=owner,memory_id=memory_id,**payload.model_dump())
+        if item is None:
+            raise HTTPException(404,"Memory not found")
+        return item
+    except ValueError as exc:
+        raise HTTPException(409,str(exc)) from None
+
+
 @router.delete("/memory/{memory_id}")
 async def forget_memory(memory_id:UUID,request:Request):
     owner=await _owner(request,changing=True)
