@@ -181,3 +181,25 @@ def consolidated_knowledge(records):
     return {"source_count":sum(len(g["source_ids"]) for g in grouped.values()),
             "distinct_count":len(grouped),"equivalent_groups":duplicates,
             "policy":"non_destructive_explicit_equivalence"}
+
+TASK_PREFERENCE_SCOPES=("research","authoring","analysis","engineering","business","learning","spatial","apps")
+
+
+def scoped_preference_profile(records):
+    """Separate explicitly saved task preferences from global preferences.
+
+    Exact whole-statement scopes only. No inferred task, automatic write,
+    or expansion of the existing execution-authority contract.
+    """
+    groups={}
+    for row in records[:200]:
+        if row.get("recall_in_chat") is not True:
+            continue
+        text=row.get("content")
+        if not isinstance(text,str) or not 1<=len(text)<=240:
+            continue
+        match=re.fullmatch(r"for ("+"|".join(TASK_PREFERENCE_SCOPES)+r"),? (.+)",normalized(text))
+        if not match or not preference_statement(match[2]):
+            continue
+        groups.setdefault(match[1],[]).append({**row,"content":match[2]})
+    return {scope:preference_profile(rows) for scope,rows in groups.items()}

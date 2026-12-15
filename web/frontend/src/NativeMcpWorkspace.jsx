@@ -2,14 +2,14 @@ import React from "react";
 import {requestJson,workspaceState,useWorkspaceState} from "./runtime.jsx";
 import {McpActionReview} from "./McpActionReview.jsx";
 import {WorkspaceResultCards} from "./WorkspaceResultCards.jsx";
-import {nativeAlias,nativeToolInventory,nativeToolDescription,nativeFormFields,nativeArguments,nativeResultTable,nativeResultRecords,nativeResultMatrix,nativeTransferValue,validNativeRead} from "./native-mcp-controls.js";
+import {nativeAlias,nativeToolInventory,nativeToolDescription,nativeFormFields,nativeArguments,nativeResultTable,nativeResultTransferRecords,nativeResultMatrix,nativeTransferValue,validNativeRead} from "./native-mcp-controls.js";
 
 const route=alias=>"/dz/internal/mcp/connections/"+encodeURIComponent(alias)+"/native-tools";
 const uuid=v=>typeof v==="string"&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(v);
 
 function NativeResult({result,session,scope,selectionVersion,tool,account,onStageValue}){
  const [notice,setNotice]=React.useState(""),[selectedRow,setSelectedRow]=React.useState(0),[selectedField,setSelectedField]=React.useState("");
- const records=!result.result_truncated?nativeResultRecords(result.result):null;
+ const records=!result.result_truncated?nativeResultTransferRecords(result.result):null;
  const row=records?.rows[selectedRow],value=row&&Object.hasOwn(row,selectedField)?row[selectedField]:null;
  const table=!result.result_truncated?(nativeResultTable(result.result)||nativeResultMatrix(result.result)):null;
  const payload=JSON.stringify({tool,receipt:result.receipt,result:result.result});

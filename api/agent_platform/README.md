@@ -221,3 +221,21 @@ Reviewed app resource candidate: server-internal only, exact pre-reviewed resour
 Mixed capability concurrency: existing graph batching with managed MCP per-run semaphore/quota, not a new scheduler. The candidate graph fixture uses an event barrier to distinguish overlap from sequential calls and includes real Web Surface discovery. Production model routing, remote transport and simultaneous app rendering remain separately qualified.
 
 MCP Apps host candidate: browser-only owner-scoped routes in mcp_connection_http.py, exact reviewed UI association discovery and resource retrieval, short-lived session-bound view proof, fresh account/policy checks and app-audience reviewed read invocation through the existing broker/isolated transport. DRAGONZPYDER_MCP_APPS_ENABLED defaults off. Browser UI uses official ext-apps SDK. No provider-specific runtime, direct credentials, arbitrary writes or live release claim.
+
+### Independent Luna execution diagnostic
+
+In an isolated, approved metered-gateway shell with a disposable checkpoint database,
+source the existing Luna benchmark profile. Set the existing paid evaluation flags
+and separately opt in with `DZ_LUNA_BENCHMARK=1` and
+`DZ_LUNA_DISPOSABLE_TEST_DATABASE=1`. Run from `api`:
+
+```sh
+python -m pytest -q -s tests/test_agent_evaluation.py -k actual_gateway_luna_execution
+```
+
+The two fixed synthetic cases require actual model-return telemetry, exact answers
+or independently read checkpoint file content, and a matching artifact readback.
+The diagnostic refuses the named production environment. It does not provision
+credentials or services, settle gateway costs, qualify adaptive routing, or replace
+full personalized and authenticated specialist acceptance. The existing offline
+Qwen diagnostic remains distinct from hosted product qualification.

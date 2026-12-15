@@ -1,5 +1,18 @@
 # Codebase change records
 
+## 2026-12-15 — Prioritized personal intelligence, mixed workspaces, MCP handoff and Luna diagnostic
+
+- `api/agent_platform/personal_knowledge.py`: derive explicit task-scoped preference profiles separately from global preferences; preserve original record IDs, contradictions and existing consent.
+- `api/agent_platform/user_context.py`: project both profiles from the same owner-bound recall set; recheck exact source content and recall before disclosure.
+- `api/tests/test_personal_knowledge.py`: regression coverage for conflicting task preferences, owner isolation, opt-out and temporary-instruction exclusion.
+- `web/frontend/src/adaptive-workspace-policy.js`: combine required native panels across mixed recorded result types; extend previews using existing layout editor without modifying saved profiles or response bindings.
+- `web/frontend/src/native-mcp-controls.js`, `web/frontend/src/NativeMcpWorkspace.jsx`: stage actual typed cells from complete positional matrix results using existing reviewed cross-tool handoff; never dispatch automatically.
+- `web/frontend/scripts/test-workspace-runtime.mjs`: mixed native workspace and typed matrix handoff regression cases.
+- `api/tests/test_agent_evaluation.py`: explicit isolated Luna gateway diagnostic with real inference evidence, independent answer and checkpoint artifact readback oracles. No fabricated costs, routing approval or production qualification; existing offline diagnostic remains separate.
+- `api/agent_platform/README.md`: operator-only Luna execution instructions and limitations.
+
+No cross-device work, Railway mutation, merge, authorization expansion, inference/retry changes or paid invocation performed. Integrated tests and actual specialist/provider interoperability remain required.
+
 ## 2026-12-15 — Explicit integrated candidate change inventory
 
 - `.github/workflows/android-apk.yml`: Run Android compile, emulator and native route/presentation qualification for the adaptive branch; results apply to the tested revision.

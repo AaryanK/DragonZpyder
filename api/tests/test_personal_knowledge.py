@@ -470,3 +470,38 @@ def test_native_memory_postgres_longitudinal_recall_and_revocation(monkeypatch):
                 await db.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
             finally:await db.close()
     asyncio.run(run())
+
+def test_scoped_preferences_are_separate_conflict_aware_and_owner_bound():
+    from agent_platform.personal_knowledge import scoped_preference_profile
+    async def run():
+        db=MemoryDB()
+        texts={
+            "a":["I prefer concise answers.","For research I prefer detailed answers.",
+                 "For engineering, I prefer technical explanations.",
+                 "For research I prefer thorough responses.",
+                 "For learning I prefer concise answers for this task only."],
+            "b":["For research I prefer concise answers.","For research I prefer detailed answers."],
+        }
+        for owner,entries in texts.items():
+            for content in entries:
+                row=item(content);db.rows[(owner,row["id"])]=row
+        hidden=item("For business I prefer visual summaries.",False);db.rows[("a",hidden["id"])]=hidden
+        @asynccontextmanager
+        async def factory():yield db
+        async def auth():pass
+        async def view(owner):
+            return await UserContext(owner=owner,authorize=auth,identity_db=None,
+                conversation_db=factory,memory_recall_ready=True).get("memory")
+        a,b=await view("a"),await view("b")
+        assert a["preferences"]["answer_detail"]["value"]=="concise"
+        assert a["task_preferences"]["research"]["answer_detail"]["value"]=="detailed"
+        assert len(a["task_preferences"]["research"]["answer_detail"]["memory_ids"])==2
+        assert a["task_preferences"]["engineering"]["explanation_level"]["value"]=="technical"
+        assert set(a["task_preferences"])=={"research","engineering"}
+        assert b["task_preferences"]["research"]["answer_detail"]["status"]=="conflict"
+        assert not b["preferences"]
+        await update_memory_settings(db,owner="a",expected_revision=0,recall_enabled=False,suggestions_enabled=False)
+        assert not (await view("a"))["task_preferences"]
+        assert (await view("b"))["task_preferences"]
+        assert scoped_preference_profile([item("For research I prefer detailed answers but not for work.")])=={}
+    asyncio.run(run())

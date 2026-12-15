@@ -250,3 +250,83 @@ def test_actual_local_agent_model_comparison():
     # No fixed winner and no fake success. At least one actual successful
     # task per arm is required to qualify this limited diagnostic.
     assert all(any(d["model"]==arm and d["passed"] for d in details) for arm in arms)
+
+def luna_case_verdict(report, files, *, expected, path=None):
+    """Check a fixed synthetic outcome, not agent self-reported success."""
+    telemetry=report.get("execution_telemetry",{})
+    actual_inference=type(telemetry.get("model_returned")) is int and telemetry["model_returned"]>0
+    completed=report.get("status")=="completed" and actual_inference
+    if path is None:
+        return bool(completed and report.get("answer","").strip().rstrip(".")==expected)
+    file=files.get(path,{}) if isinstance(files,dict) else {}
+    content=file.get("content") if isinstance(file,dict) else None
+    return bool(completed and isinstance(content,list) and all(isinstance(line,str) for line in content)
+                and "\n".join(content)==expected and path in report.get("artifact_readback_paths",[]))
+
+
+def test_luna_independent_oracle_rejects_claims_without_inference_and_readback():
+    path="/workspace/luna-check.txt"
+    report={"status":"completed","answer":"85","execution_telemetry":{"model_returned":1},
+            "artifact_readback_paths":[path]}
+    files={path:{"content":["Inventory total: 42"]}}
+    assert luna_case_verdict(report,files,expected="85")
+    assert luna_case_verdict(report,files,expected="Inventory total: 42",path=path)
+    assert not luna_case_verdict({**report,"artifact_readback_paths":[]},files,expected="Inventory total: 42",path=path)
+    assert not luna_case_verdict(report,{},expected="Inventory total: 42",path=path)
+    assert not luna_case_verdict({**report,"execution_telemetry":{}},files,expected="85")
+
+
+def test_actual_gateway_luna_execution():
+    """Explicit operator-only diagnostic, never automatically spends in CI."""
+    import asyncio
+    import json
+    import os
+    import time
+    from uuid import uuid4
+    import pytest
+    if os.getenv("DZ_LUNA_BENCHMARK")!="1":
+        pytest.skip("Explicit isolated Luna benchmark opt-in")
+    from agent_platform.eval_runner import evaluation_enabled
+    from agent_platform.runtime import AgentRuntime,configured_model,thread_key
+    model="openai/gpt-6-luna"
+    if (not evaluation_enabled() or os.getenv("RAILWAY_ENVIRONMENT_NAME","").lower()=="production"
+            or os.getenv("DZ_LUNA_DISPOSABLE_TEST_DATABASE")!="1"):
+        raise RuntimeError("Isolated metered Luna evaluation and disposable checkpoint DB required")
+    assert configured_model()==model
+    for role in ("ANALYST","VERIFIER","RESEARCHER","BUILDER"):
+        assert os.getenv("DRAGONZPYDER_AGENT_"+role+"_MODEL_ID")==model
+    cases=[
+        ("arithmetic","What is 37 plus 48? Reply with just the integer.",None,"85"),
+        ("artifact","Use write_file to create /workspace/luna-check.txt with exactly the text 'Inventory total: 42'. Use read_file to check it before replying.","/workspace/luna-check.txt","Inventory total: 42"),
+    ]
+    async def run():
+        runtime=AgentRuntime();results=[]
+        try:
+            await runtime.start()
+            for case,prompt,path,expected in cases:
+                thread="luna-eval-"+uuid4().hex[:20]
+                started=time.monotonic();passed=False;failure=None;telemetry={}
+                try:
+                    report=await asyncio.wait_for(runtime.run_report(service_id="agent-smoke",thread_id=thread,prompt=prompt),timeout=180)
+                    telemetry=report.get("execution_telemetry",{})
+                    files={}
+                    if path:
+                        checkpoint=await asyncio.wait_for(runtime._checkpointer.aget_tuple(
+                            {"configurable":{"thread_id":thread_key("agent-smoke",thread)}}),timeout=10)
+                        if checkpoint:
+                            files=checkpoint.checkpoint.get("channel_values",{}).get("files",{})
+                    passed=luna_case_verdict(report,files,expected=expected,path=path)
+                except Exception as exc:
+                    failure=type(exc).__name__
+                results.append({"case_id":case,"configured_model":model,"passed":passed,
+                    "model_returned":telemetry.get("model_returned",0),
+                    "latency_ms":round((time.monotonic()-started)*1000),
+                    "failure_type":failure,"cost_usd":None})
+        finally:
+            await runtime.close()
+        return results
+    results=asyncio.run(run())
+    print("DZ_LUNA_GATEWAY_DIAGNOSTIC "+json.dumps({"results":results,
+        "production_qualification":False,"routing_profile_eligible":False,
+        "cost_scope":"gateway settlement not independently reconciled"},sort_keys=True),flush=True)
+    assert len(results)==len(cases) and all(r["passed"] for r in results)

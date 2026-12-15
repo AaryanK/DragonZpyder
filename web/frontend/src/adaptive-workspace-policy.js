@@ -1,4 +1,4 @@
-import {validDeskLayout,responseBoundLayout,DESK_PRESETS,sameDeskLayout} from "./workspace-layout.js";
+import {validDeskLayout,responseBoundLayout,DESK_PRESETS,sameDeskLayout,changeNativeDeskPanel,DESK_IDS} from "./workspace-layout.js";
 
 // Presentation-only task policy. No prompt classification, new execution,
 // provider call or persistent learning from conversation content.
@@ -46,20 +46,24 @@ export function taskEvidence({widgets=[],artifacts=[],appResults=[],hasSources=f
  const files=(Array.isArray(artifacts)?artifacts:[]).slice(0,100).filter(x=>x&&typeof x.id==="string"&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(x.id)&&typeof x.filename==="string");
  const extensions=files.map(f=>ext(f.filename));
  let task=null,required=["chat"],reason="";
- const choose=(category,panels,why)=>{task=category;required=["chat",...panels];reason=why;};
+ const choose=(category,panels,why)=>{
+  if(!task){task=category;reason=why;}
+  else if(panels.some(id=>!required.includes(id)))reason+="; "+why;
+  required=[...new Set([...required,...panels])];
+ };
  // These are recorded, validated payload types and artifact metadata, not a
  // user's identity, occupation, inferred demographics or hidden prompt text.
  if(extensions.some(x=>SPATIAL.has(x)))choose("spatial",["files"],"Recorded CAD or mesh file");
- else if(types.has("native_mcp_tool"))choose("apps",["work"],"Proposed native connected capability");
- else if(Array.isArray(appResults)&&appResults.length)choose("apps",["apps"],"Recorded connected-app view");
- else if(types.has("scientific_view"))choose("learning",["work"],"Interactive scientific model");
- else if(extensions.some(x=>ANALYSIS.has(x)))choose("analysis",["files"],"Recorded spreadsheet or data file");
- else if(extensions.some(x=>ENGINEERING.has(x)))choose("engineering",["files"],"Recorded software or engineering file");
- else if(extensions.some(x=>AUTHOR.has(x)))choose("authoring",["files"],"Recorded document or media file");
- else if(leaves.some(x=>x.type==="workspace_sheet"&&["text","toggle","tasks"].includes(x.value_kind))||types.has("workspace_object"))choose("business",["work"],"Editable business records or tasks");
- else if(["chart","data_grid","workspace_sheet","multi_line","scatter"].some(x=>types.has(x)))choose("analysis",["work"],"Structured data or interactive worksheet");
- else if(hasSources&&types.has("table"))choose("research",["sources","work"],"Recorded sources and comparison");
- else if(validDeskLayout(proposal)&&!responseBoundLayout(proposal)){
+ if(types.has("native_mcp_tool"))choose("apps",["work"],"Proposed native connected capability");
+ if(Array.isArray(appResults)&&appResults.length)choose("apps",["apps"],"Recorded connected-app view");
+ if(types.has("scientific_view"))choose("learning",["work"],"Interactive scientific model");
+ if(extensions.some(x=>ANALYSIS.has(x)))choose("analysis",["files"],"Recorded spreadsheet or data file");
+ if(extensions.some(x=>ENGINEERING.has(x)))choose("engineering",["files"],"Recorded software or engineering file");
+ if(extensions.some(x=>AUTHOR.has(x)))choose("authoring",["files"],"Recorded document or media file");
+ if(leaves.some(x=>x.type==="workspace_sheet"&&["text","toggle","tasks"].includes(x.value_kind))||types.has("workspace_object"))choose("business",["work"],"Editable business records or tasks");
+ if(["chart","data_grid","workspace_sheet","multi_line","scatter"].some(x=>types.has(x)))choose("analysis",["work"],"Structured data or interactive worksheet");
+ if(hasSources&&types.has("table"))choose("research",["sources","work"],"Recorded sources and comparison");
+ if(!task&&validDeskLayout(proposal)&&!responseBoundLayout(proposal)){
   const ids=new Set(proposal.panels.map(p=>p.id));
   if(ids.has("apps"))choose("apps",["apps"],"Proposed connected-app workspace");
   else if(ids.has("files")&&ids.has("activity"))choose("engineering",["files","activity"],"Proposed engineering workspace");
@@ -75,7 +79,7 @@ export function chooseTaskWorkspace({proposal=null,evidence,profiles={},feedback
  if(responseBoundLayout(proposal))return {layout:proposal,task:null,reason:"Recorded application composition",personalized:false,category:null};
  if(!evidence)return proposal?{layout:proposal,task:null,reason:"Suggested workspace",personalized:false,category:null}:null;
  const {task,required,reason}=evidence;
- if(!Object.hasOwn(TASK_CATEGORIES,task)||!Array.isArray(required))return null;
+ if(!Object.hasOwn(TASK_CATEGORIES,task)||!Array.isArray(required)||!required.includes("chat")||required.some(id=>!DESK_IDS.includes(id)))return null;
  const profile=validTaskProfiles(profiles)?profiles[task]:null;
  const category=task,history=feedback?.[task]??feedback?.[LEGACY_FEEDBACK[task]];
  const compatible=profile&&required.every(id=>profile.panels.some(p=>p.id===id));
@@ -86,6 +90,15 @@ export function chooseTaskWorkspace({proposal=null,evidence,profiles={},feedback
  const covers=layout=>validDeskLayout(layout)&&required.every(id=>layout.panels.some(p=>p.id===id));
  let layout=covers(proposal)?proposal:TASK_LAYOUTS[task];
  if(task==="apps"&&!covers(layout)&&required.includes("work"))layout=preset([["chat",2],["work",4],["apps",2]]);
+ // Mixed recorded artifacts/results may require additional native panels.
+ // Expand only the preview, using the canonical layout editor. Never rewrite
+ // a stored profile, response binding, locked layout, or provider authority.
+ for(const id of required){
+  if(!layout.panels.some(p=>p.id===id)){
+   layout=changeNativeDeskPanel(layout,id,"add");
+   if(!layout)return null;
+  }
+ }
  if(!covers(layout))return null;
  return validDeskLayout(layout)?{layout,task,reason,personalized:false,category}:null;
 }

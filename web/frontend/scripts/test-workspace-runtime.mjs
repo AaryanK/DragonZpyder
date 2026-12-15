@@ -476,3 +476,34 @@ test("native Sheets-style value matrices are bounded and preserve actual provide
  assert.equal(nativeResultMatrix({values:Array.from({length:201},()=>[1])}),null);
  assert.equal(nativeToolInventory({tools:[{tool_name:"write",permission:"dynamic_review"}]})[0].permission,"dynamic_review");
 });
+
+test("mixed adaptive workspaces preserve required native content without changing saved profiles",async()=>{
+ const {taskEvidence,chooseTaskWorkspace}=await import("../src/adaptive-workspace-policy.js");
+ const id="12345678-1234-1234-1234-123456789abc";
+ const evidence=taskEvidence({artifacts:[{id,filename:"report.docx"}],widgets:[{type:"native_mcp_tool"},{type:"table"}],appResults:[{}],hasSources:true});
+ assert.equal(evidence.task,"apps");
+ assert.deepEqual(new Set(evidence.required),new Set(["chat","work","apps","files","sources"]));
+ const profiles={apps:{panels:[{id:"chat",size:1},{id:"apps",size:4}]}};
+ const before=JSON.stringify(profiles);
+ const preview=chooseTaskWorkspace({evidence,profiles});
+ assert.ok(validDeskLayout(preview.layout));
+ assert.ok(evidence.required.every(id=>preview.layout.panels.some(p=>p.id===id)));
+ assert.equal(JSON.stringify(profiles),before);
+ assert.equal(chooseTaskWorkspace({evidence:{...evidence,required:["chat","unknown"]}}),null);
+ const bound={panels:[{id:"chat",size:1},{id:"c_view",size:3}],application:{request_id:id,widget_index:0}};
+ assert.equal(chooseTaskWorkspace({proposal:bound,evidence,profiles}).layout,bound);
+});
+
+test("native matrix handoffs preserve typed cells and omit missing cells",async()=>{
+ const {nativeResultTransferRecords,nativeTransferValue,nativeFormFields}=await import("../src/native-mcp-controls.js");
+ const result=nativeResultTransferRecords({structuredContent:{values:[[0,false,"x"],[null,7]]}});
+ assert.deepEqual(result.columns,["Column 1","Column 2","Column 3"]);
+ assert.equal(result.rows[0]["Column 1"],0);
+ assert.equal(result.rows[0]["Column 2"],false);
+ assert.equal(result.rows[1]["Column 1"],null);
+ assert.equal(Object.hasOwn(result.rows[1],"Column 3"),false);
+ const [field]=nativeFormFields({type:"object",properties:{amount:{type:"integer"}}});
+ assert.ok(nativeTransferValue(field,result.rows[0]["Column 1"]));
+ assert.equal(nativeTransferValue(field,result.rows[0]["Column 2"]),false);
+ assert.equal(nativeResultTransferRecords({values:[[{nested:true}]]}),null);
+});

@@ -104,14 +104,19 @@ class UserContext:
         if section == "memory":
             if not self.memory_recall_ready:
                 return {"recall_available": False}
-            from .memory import has_recall_memory,read_personal_profile
+            from .memory import recall_records
+            from .personal_knowledge import preference_profile,scoped_preference_profile
             async with self.conversation_db() as db:
-                available=await has_recall_memory(db,owner=self.owner)
-                preferences=await read_personal_profile(db,owner=self.owner) if available else {}
+                rows=[dict(row) for row in await recall_records(db,owner=self.owner)]
+                # Suppress sources that were edited, removed or disabled during
+                # projection. Never introduce a new source on the recheck.
+                current={str(row["id"]):row["content"] for row in await recall_records(db,owner=self.owner)}
+                rows=[row for row in rows if current.get(str(row["id"]))==row["content"]]
             await self.authorize()
-            return {"recall_available":available,"preferences":preferences,
+            return {"recall_available":bool(rows),"preferences":preference_profile(rows),
+                    "task_preferences":scoped_preference_profile(rows),
                     "source":"explicit_recall_enabled_memories",
-                    "note":"Only apply relevant confirmed preferences. Current user instructions override saved preferences; conflicts are unresolved. No execution permissions are implied."}
+                    "note":"Current user instructions override saved preferences. Apply task preferences only to an unambiguous matching task; otherwise use relevant global preferences. Conflicts remain unresolved. No execution permissions are implied."}
         if section == "project_attention":
             if not self.project_plans_ready:
                 return {"status":"unavailable"}
