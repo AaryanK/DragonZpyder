@@ -15,7 +15,7 @@ LIMITS = {
     "slides": {"slides", "visual_slides", "native_shapes"},
 }
 MASKS = {
-    "docs": "documentId,body(content(paragraph(elements(textRun(content),inlineObjectElement),paragraphStyle(namedStyleType,pageBreakBefore),bullet),table,tableOfContents)),inlineObjects,tabs",
+    "docs": "documentId,documentStyle(pageSize,marginTop,marginBottom,marginLeft,marginRight),body(content(startIndex,endIndex,paragraph(elements(textRun(content),inlineObjectElement),paragraphStyle(namedStyleType,pageBreakBefore),bullet),table,tableOfContents)),inlineObjects,tabs",
     "sheets": "spreadsheetId,sheets(properties(sheetId,title,gridProperties(frozenColumnCount)),basicFilter(range),charts(chartId),conditionalFormats,data(startRow,startColumn,columnMetadata(pixelSize),rowData(values(userEnteredValue,effectiveValue))))",
     "slides": "presentationId,pageSize,slides(objectId,pageElements(objectId,size,transform,shape(shapeType,text(textElements(textRun(content))),shapeProperties),image,table,line,elementGroup,video,sheetsChart))",
 }
@@ -77,7 +77,7 @@ def preflight_structured_features(kind, spec, minima):
         slides=spec["slides"]
         planned={"slides":len(slides),
                  "visual_slides":sum(bool(s.get("cards") or any(e.get("kind")=="card" for e in s.get("elements",[]))) for s in slides),
-                 "native_shapes":sum(1+bool(s.get("subtitle"))+len(s.get("cards",[]))+len(s.get("elements",[])) for s in slides)}
+                 "native_shapes":sum(1+bool(s.get("subtitle"))+len(s.get("cards",[]))+len(s.get("elements",[]))+(max(0,len(s.get("cards",[]))-1) if s.get("layout")=="process" else 0) for s in slides)}
     else:
         raise ValueError("Unknown structured authoring kind")
     return [{"feature":feature,"expected":minimum,"planned":planned.get(feature,0)}
@@ -439,6 +439,11 @@ def compare_authoring(kind,data,spec):
             if slide.get("subtitle"):wanted[page+"_sub"]=slide["subtitle"]
             for j,c in enumerate(slide.get("cards",[])):wanted[page+f"_card_{j}"]=c["heading"]+"\n"+c["body"]
             for j,e in enumerate(slide.get("elements",[])):wanted[page+f"_element_{j}"]=e["text"]
+            if slide.get("layout")=="process":
+                for j in range(len(slide.get("cards",[]))-1):
+                    checked+=1
+                    if items.get(page+f"_arrow_{j}",{}).get("shape",{}).get("shapeType")!="RIGHT_ARROW":
+                        fail("planned_slide_connector_missing",slide=i+1,connector=j+1)
             for key,value in wanted.items():
                 checked+=1
                 runs=objects(items.get(key,{}).get("shape",{}).get("text",{}).get("textElements"))
@@ -467,6 +472,21 @@ def compare_authoring(kind,data,spec):
             if i>=len(actual) or actual[i][:3]!=(style,text,bullet) or (page_break and not actual[i][3]):
                 fail("planned_document_paragraph_mismatch",paragraph=i+1)
         if len(actual)!=len(wanted):fail("planned_document_paragraph_count_mismatch")
+        if spec.get("page_layout") is not None:
+            from .workspace_authoring import document
+            phases,_=document(spec,phased=True)
+            style=next(r["updateDocumentStyle"]["documentStyle"] for r in phases[0]["requests"] if "updateDocumentStyle" in r)
+            observed=data.get("documentStyle",{})
+            def compare_dimension(a,b):
+                return isinstance(a,dict) and a.get("unit")==b["unit"] and type(a.get("magnitude")) in (int,float) and math.isclose(a["magnitude"],b["magnitude"],abs_tol=.1)
+            for key,dim in style.items():
+                if key=="pageSize":
+                    checked+=2
+                    size=observed.get(key,{})
+                    if not isinstance(size,dict) or not all(compare_dimension(size.get(axis),dim[axis]) for axis in ("width","height")):fail("planned_document_page_size_mismatch")
+                else:
+                    checked+=1
+                    if not compare_dimension(observed.get(key),dim):fail("planned_document_margin_mismatch",margin=key)
         from .workspace_authoring import section_table
         expected_tables=[table for s in spec["sections"] if (table:=section_table(s)) is not None]
         try:actual_tables=document_tables(data)
