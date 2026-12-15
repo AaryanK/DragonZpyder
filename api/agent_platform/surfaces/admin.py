@@ -65,7 +65,7 @@ def build_admin_surface_tools():
 
     @tool
     async def surface_admin_evidence(view: EvidenceView, request_id: str = "", start: str = "", end: str = "", conversation_id: str = "", offset: int = 0, diagnostic_category: Literal["all","tool_failure_details","termination_details","context_attribution","retry_history","deployed_revisions"] = "all") -> dict:
-        """Read admin evidence: recent requests (UTC dates, offset pages of 100), a request by UUID, live activity, incidents, alerts, tool performance, workflows, Hatchet, product, resources, costs, capability checks, delivery, coverage, invoices, analytics (daily and retained tokens, active users and attributed per-owner token averages), errors (recent HTTP/model/request/tool/workflow failures), MCP inventory and adoption, or database catalog. For request view supply the exact UUID. Optionally narrow to one diagnostic_category; missing receipt coverage is unknown, not proof of no failures. Read-only; no customer content."""
+        """Read admin evidence: recent requests (UTC dates, offset pages of 100), a request by UUID, live activity, incidents, alerts, tool performance, workflows, Hatchet, product, resources, costs, capability checks, delivery, coverage, invoices, analytics (daily and retained tokens, active users and attributed per-owner token averages), errors (recent HTTP/model/request/tool/workflow failures), MCP inventory and adoption, or database catalog. For request view supply the exact UUID. Optionally narrow to one diagnostic_category; missing receipt coverage is unknown, not proof of no failures. Callback codes and typed failure details may overlap; do not sum them. Journal scope events are not a verified crash cause. Read-only; no customer content."""
         try:
             ctx.admit()
             if ADMIN_READ_CONTEXT.get() is not ctx:
@@ -88,8 +88,10 @@ def build_admin_surface_tools():
                 keys={"requests","diagnostic_coverage","callback_receipts","failed_callback_receipts","failed_workflow_callback_receipts",diagnostic_category}
                 if diagnostic_category=="retry_history":
                     keys.update(("subsystem_boundaries","failed_chat_boundaries","failed_workflow_boundaries"))
-                if diagnostic_category=="deployed_revisions":
+                if diagnostic_category in ("deployed_revisions","termination_details"):
                     keys.add("durable_execution_journal")
+                if diagnostic_category=="tool_failure_details":
+                    keys.add("callback_tool_failures")
                 result={**result,"sources":{k:v for k,v in sources.items() if k in keys}}
                 result.pop("inference",None)
                 result["diagnostic_category"]=diagnostic_category
