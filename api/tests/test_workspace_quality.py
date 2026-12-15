@@ -272,3 +272,22 @@ def test_sheet_navigation_and_column_widths():
     spec["sheets"][0]["column_widths"]["0"]=999
     with pytest.raises(ValueError):
         compile_authoring("sheets",spec)
+
+
+def test_sheet_navigation_readback_detects_missing_provider_effects():
+    from agent_platform.workspace_quality import compare_authoring
+    spec={"sheets":[{"name":"Inventory","rows":[["Product","Quantity"],["A",3]],
+        "filter":True,"freeze_columns":1,"column_widths":{"0":220,"1":95}}]}
+    sheet={"properties":{"sheetId":0,"title":"Inventory","gridProperties":{"frozenColumnCount":1}},
+        "basicFilter":{"range":{"sheetId":0,"endRowIndex":2,"endColumnIndex":2}},
+        "data":[{"columnMetadata":[{"pixelSize":220},{"pixelSize":95}],
+          "rowData":[{"values":[{"userEnteredValue":{"stringValue":"Product"}},{"userEnteredValue":{"stringValue":"Quantity"}}]},
+                     {"values":[{"userEnteredValue":{"stringValue":"A"}},{"userEnteredValue":{"numberValue":3}}]}]}]}
+    data={"sheets":[sheet]}
+    assert compare_authoring("sheets",data,spec)["status"]=="pass"
+    sheet["data"][0]["columnMetadata"][0]["pixelSize"]=145
+    del sheet["basicFilter"]
+    sheet["properties"]["gridProperties"]["frozenColumnCount"]=0
+    result=compare_authoring("sheets",data,spec)
+    assert result["status"]=="needs_repair"
+    assert {x["code"] for x in result["issues"]}=={"planned_frozen_columns_mismatch","planned_filter_mismatch","planned_column_width_mismatch"}
