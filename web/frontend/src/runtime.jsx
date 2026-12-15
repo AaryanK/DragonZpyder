@@ -119,7 +119,7 @@ export function setWorkspaceDraft(value){
 export function clearWorkspaceConsent(){patchWorkspace({consent:{computer:false,media:false,durable:false}});}
 export function setExecutionStrategy(value){
   const s=workspaceState;
-  if(!s.firstParty||!s.session||s.archiveSelected||s.sending||s.nativeCapabilities.adaptive_model_selection_enabled!==true||!["default","economy","speed","quality","personalized"].includes(value))return;
+  if(!s.firstParty||!s.session||s.archiveSelected||s.sending||s.nativeCapabilities.adaptive_model_selection_enabled!==true||!["default","economy","speed","quality","personalized","adaptive"].includes(value))return;
   const consent={...s.consent};if(value==="default")delete consent.strategy;else consent.strategy=value;
   patchWorkspace({consent});
 }

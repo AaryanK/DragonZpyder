@@ -32,3 +32,19 @@ def test_weak_or_unknown_quality_never_overrides_default():
           profile(FAST,.01,20,.90,samples=10)]
     assert choose(DEFAULT,"economy",rows,{DEFAULT,CHEAP,FAST})["model"]==DEFAULT
     assert choose(DEFAULT,"default",rows,{DEFAULT,CHEAP,FAST})["reason"]=="default"
+
+
+def test_task_adaptive_routing_uses_matched_tier_and_abstains_on_unclear_requests():
+    from agent_platform.personal_execution_strategy import task_tier
+    assert task_tier("Create a presentation about the project")== "authoring"
+    assert task_tier("Prove the identity")== "reasoning"
+    assert task_tier("Convert 2 meters to centimeters")== "fast"
+    for text in ("Create a presentation and then deploy it","What should I do?","Analyze `code`","Do not create a presentation"):
+        assert task_tier(text)=="default"
+    rows=[profile(DEFAULT,.2,200,tier="authoring"),profile(QUALITY,.4,400,.9,tier="authoring"),
+          profile(CHEAP,.01,10,.95,tier="default")]
+    allowed={DEFAULT,QUALITY,CHEAP}
+    assert choose(DEFAULT,"adaptive",rows,allowed,tier="authoring")["model"]==QUALITY
+    assert choose(DEFAULT,"adaptive",rows,allowed,tier="authoring",preference={"status":"explicit","value":"economy"})["model"]==DEFAULT
+    assert choose(DEFAULT,"adaptive",rows,allowed,tier="reasoning")["model"]==DEFAULT
+    assert choose(DEFAULT,"adaptive",rows,allowed)["reason"]=="task_tier_ambiguous"

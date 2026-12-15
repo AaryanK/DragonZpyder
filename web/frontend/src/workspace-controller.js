@@ -644,7 +644,7 @@ async function submitViaClientAdapter(message,requestId,{files=[],allowComputer=
   if(conversationId)body.conversation_id=conversationId;
   if(state.firstParty){
     if(resumeRequestId)body.resume_request_id=resumeRequestId;
-    if(!resumeRequestId&&!resumeIncompleteRequestId&&!workflowConfirmation&&capabilities.adaptive_model_selection_enabled===true&&["economy","speed","quality","personalized"].includes(executionStrategy))body.execution_strategy=executionStrategy;
+    if(!resumeRequestId&&!resumeIncompleteRequestId&&!workflowConfirmation&&capabilities.adaptive_model_selection_enabled===true&&["economy","speed","quality","personalized","adaptive"].includes(executionStrategy))body.execution_strategy=executionStrategy;
     if(!resumeRequestId&&!workflowConfirmation&&state.selectedMcpConnections.length)body.mcp_connection_ids=[...state.selectedMcpConnections];
     if(capabilities.request_ledger_enabled)body.request_id=requestId;
     if(resumeIncompleteRequestId){

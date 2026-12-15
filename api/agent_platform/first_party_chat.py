@@ -44,7 +44,7 @@ class ChatInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     message: str = Field(min_length=1, max_length=12000)
     interaction_modality: Literal["text", "voice"] = "text"
-    execution_strategy: Literal["default","economy","speed","quality","personalized"] = "default"
+    execution_strategy: Literal["default","economy","speed","quality","personalized","adaptive"] = "default"
     attachment_ids: list[UUID] = Field(default_factory=list, max_length=5)
     automatic_tools: bool = Field(default=False, strict=True)
     allow_computer: bool = Field(default=False, strict=True)
@@ -3942,12 +3942,13 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                         media_allowed=media_run is not None,computer_allowed=computer_run is not None)
                     workflow_tools=bound_events if event_confirmation_id else [*workflow_tools,*bound_events]
             from .runtime import configured_model
-            from .personal_execution_strategy import decide as decide_execution_strategy, enabled as adaptive_model_enabled
+            from .personal_execution_strategy import decide as decide_execution_strategy, enabled as adaptive_model_enabled, task_tier
             preference=None
             strategy_eligible=(authority is None and payload.interaction_modality=="text" and payload.request_id is not None
                 and payload.resume_request_id is None and payload.resume_incomplete_request_id is None
-                and confirmation_id is None and event_confirmation_id is None)
-            if (payload.execution_strategy=="personalized" and strategy_eligible and adaptive_model_enabled()
+                and confirmation_id is None and event_confirmation_id is None
+                and not payload.attachment_ids and not payload.allow_media)
+            if (payload.execution_strategy in ("personalized","adaptive") and strategy_eligible and adaptive_model_enabled()
                     and getattr(request.app.state,"personal_memory_ready",False)
                     and os.getenv("DRAGONZPYDER_PERSONAL_MEMORY_RECALL_ENABLED","1")=="1"):
                 from .memory import read_personal_profile
@@ -3959,7 +3960,8 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             model_route="default"
             if payload.execution_strategy!="default" and strategy_eligible and adaptive_model_enabled():
                 default_model=configured_model()
-                strategy=decide_execution_strategy(default_model,payload.execution_strategy,preference=preference)
+                strategy=decide_execution_strategy(default_model,payload.execution_strategy,preference=preference,
+                    tier=task_tier(payload.message) if payload.execution_strategy in ("adaptive","personalized") else "default")
                 if strategy["model"]!=default_model:
                     model_route="reviewed_personal"
                 selected_model=model_client(model_override=strategy["model"]) if model_route!="default" else model_client()

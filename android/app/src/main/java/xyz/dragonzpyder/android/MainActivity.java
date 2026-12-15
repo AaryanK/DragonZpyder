@@ -644,8 +644,8 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
     private void chooseExecutionStrategy(){
         if(!signedIn||busy||!api.supportsAdaptiveStrategy())return;
-        final String[] values={"default","personalized","economy","speed","quality"};
-        final String[] labels={"Default strategy","Personalized (saved preference)","Cost efficiency","Speed","Quality first"};
+        final String[] values={"default","personalized","adaptive","economy","speed","quality"};
+        final String[] labels={"Default strategy","Personalized (saved preference)","Adaptive to task","Cost efficiency","Speed","Quality first"};
         alert().setTitle("Execution strategy for next message").setItems(labels,(d,i)->{
             executionStrategy=values[i];strategyConversation=conversation;
             setStatus(labels[i]+" selected for the next message. Only reviewed eligible models can be used.");

@@ -1,5 +1,7 @@
 # Implementation and execution flows
 
+Personal optional adaptive model selection uses the existing foreground request boundary and independently reviewed model tier metrics. Narrow text task signals choose a matching fast, reasoning or authoring benchmark tier; ambiguity retains the configured default. It cannot alter tools, budgets, approval, recovery or provider authorization, and does not apply to attached or media inputs. The Web and Android selector is explicit per request. No live inference evaluation is implied by policy fixtures.
+
 Android account project planning now uses the same authenticated project list, portfolio attention and plan read/write paths as Web. `ProjectPlanningContract` validates exact returned project identity, allowed values and revision; `DragonApi.saveProjectPlan` re-reads server state before UI success. Project planning never activates workflows or grants tool access. New folders are still created through Web. Native instrumentation and device acceptance pending.
 
 ### Personal project attention (review branch, 2026-12-15)

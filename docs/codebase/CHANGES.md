@@ -1,5 +1,10 @@
 # Codebase change records
 
+## 2026-12-15 — PI03 matched task-tier model selection
+
+- `personal_execution_strategy.py`, `first_party_chat.py`, `test_personal_execution_strategy.py`: optional explicit adaptive strategy classifies narrow unambiguous foreground text tasks into reviewed fast/reasoning/authoring tiers, compares only within matching independent evidence and preserves default quality floor. Ambiguous requests, attachments, media and continuation paths retain default; confirmed preferences can guide tradeoffs within tier. No new grants, inference middleware or retry changes. Tests added; exact CI pending.
+- `runtime.jsx`, `workspace-controller.js`, `PersonalTemplate.jsx`, `MainActivity.java`: expose explicit per-request adaptive option via existing Web and Android controls. No production configuration changes.
+
 ## 2026-12-15 — PI01 automatic non-destructive knowledge consolidation
 
 - `personal_knowledge.py`, `memory.py`, `first_party_chat.py`: derive lossless equivalent source groups from current owner recall-enabled records; exact text or explicit preference equality only. Suppress equivalent suggestions and reject racing equivalent confirmations without rewriting or deleting records. Profile response retains original fields and adds consolidation; recheck live owner before return.
