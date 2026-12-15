@@ -59,6 +59,12 @@ public final class ApiRoutePolicyTest {
         }
         require(ApiRoutePolicy.route(true,nativeTools+"/approve")==null);
         require(ApiRoutePolicy.route(true,nativeTools+"?owner=other")==null);
+        String actions="/dz/internal/mcp/actions", action=actions+"/00000000-0000-0000-0000-000000000001";
+        for(String path:new String[]{actions,action+"/approve",action+"/cancel"}){
+            require(path.equals(ApiRoutePolicy.route(true,path)));require(ApiRoutePolicy.route(false,path)==null);require(!ApiRoutePolicy.nativePreauth(true,path));
+        }
+        require(ApiRoutePolicy.route(true,action+"/execute")==null);
+        require(ApiRoutePolicy.route(true,action+"/approve?owner=other")==null);
         String projects="/dz/v2/personal/projects";
         for(String path:new String[]{projects,projects+"/attention",projects+"/00000000-0000-0000-0000-000000000001/planning"}){
             require(path.equals(ApiRoutePolicy.route(true,path)));require(ApiRoutePolicy.route(false,path)==null);require(!ApiRoutePolicy.nativePreauth(true,path));

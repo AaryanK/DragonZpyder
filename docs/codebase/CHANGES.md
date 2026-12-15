@@ -1,5 +1,10 @@
 # Codebase change records
 
+## 2026-12-15 — PI06/PI07 native Android action review
+
+- `android/app/src/main/java/xyz/dragonzpyder/android/NativeMcpReadContract.java`, `DragonApi.java`, `MainActivity.java`, `ApiRoutePolicy.java`: expand the first-party native tool browser to reviewed and dynamic-review actions. Use the existing server prepare/approve/cancel routes; show the exact server-side arguments, scopes and expiry, require independent explicit confirmation, bind reads and decisions to the active native session, re-read and compare approval identity/digest/arguments before dispatch, never replay an uncertain action, and distinguish provider response from verified external effect. Pending provider continuation questions can be rejected on Android but answering still requires Web. No legacy fallback, new authority, scheduled actions or production flags.
+- `android/tests/ApiRoutePolicyTest.java`, `android/app/src/androidTest/java/xyz/dragonzpyder/android/NativeMcpReadContractTest.java`: add route isolation, changed review, unanswered continuation, wrong account and cancellation receipt checks. Android build/instrumentation qualification pending.
+
 ## 2026-12-15 — PI04 engineering specialist qualification
 
 - `api/agent_platform/mcp_adapter.py`, `api/tests/test_mcp_adapter.py`: add separately opted-in official Microsoft Learn public MCP documentation and code sample tools using the existing reviewed modern broker, exact host and allowlist, no credentials, writes or implicit scheduling. Official endpoint/tool reference: https://learn.microsoft.com/en-us/training/support/mcp-developer-reference.

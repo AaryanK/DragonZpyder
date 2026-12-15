@@ -15,7 +15,7 @@ final class ApiRoutePolicy {
     private static final Set<String> FIRST_PARTY_ROUTES=new HashSet<>(Arrays.asList(
         "/dz/identity/v1/mobile/capabilities", "/dz/v2/personal/session", "/dz/v2/personal/files", "/dz/v2/personal/chat", "/dz/v2/personal/conversations", "/dz/v2/personal/client-activity",
         "/dz/identity/v1/me", "/dz/identity/v1/logout", "/dz/v2/personal/appearance", "/dz/v2/personal/projects", "/dz/v2/personal/projects/attention", "/dz/v2/personal/memory", "/dz/v2/personal/memory/settings", "/dz/v2/personal/memory/profile",
-        "/dz/internal/mcp/connections", "/dz/internal/mcp/providers", "/dz/v2/personal/goals", "/dz/v2/personal/workflows", "/dz/v2/personal/voice/start", "/dz/internal/mcp/connections/native/complete"));
+        "/dz/internal/mcp/connections", "/dz/internal/mcp/providers", "/dz/internal/mcp/actions", "/dz/v2/personal/goals", "/dz/v2/personal/workflows", "/dz/v2/personal/voice/start", "/dz/internal/mcp/connections/native/complete"));
     private ApiRoutePolicy(){}
     static String route(boolean firstParty,String requested){
         if(requested==null||requested.contains("..")||requested.contains("\\")||requested.contains("#"))return null;
@@ -34,6 +34,7 @@ final class ApiRoutePolicy {
         if(value.matches("/dz/v2/personal/goals/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(/cancel)?"))return value;
         if(value.matches("/dz/internal/mcp/connections/c[a-f0-9]{30}"))return value;
         if(value.matches("/dz/internal/mcp/connections/c[a-f0-9]{30}/native-tools(/describe|/submit)?"))return value;
+        if(value.matches("/dz/internal/mcp/actions/[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}/(approve|cancel)"))return value;
         if(value.matches("/dz/internal/mcp/connections/[a-z][a-z0-9_-]{1,30}/native/start"))return value;
         return null;
     }

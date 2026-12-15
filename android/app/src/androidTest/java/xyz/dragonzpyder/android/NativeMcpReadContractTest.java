@@ -33,4 +33,28 @@ public class NativeMcpReadContractTest {
         receipt.put("provider_id","c111111111111111111111111111111");
         try{NativeMcpReadContract.result(result,ACCOUNT,"read_mesh",HASH);fail("Wrong account accepted");}catch(JSONException expected){}
     }
+    private JSONObject actionFixture()throws Exception{
+        return new JSONObject().put("action_id","00000000-0000-0000-0000-000000000001").put("approval_digest",HASH)
+            .put("schema_sha256",HASH).put("provider_id","fixture").put("tool_name","edit_mesh").put("connection_id",ACCOUNT)
+            .put("account_label","Fixture").put("state","pending").put("expires_at","2099-01-01T00:00:00Z")
+            .put("arguments",new JSONObject().put("name","sample")).put("required_scopes",new JSONArray()).put("question",JSONObject.NULL);
+    }
+    @Test public void exactReviewPreparationAndDecisionFences()throws Exception{
+        JSONObject a=actionFixture(),inspected=new JSONObject().put("account_id",ACCOUNT).put("tool_name","edit_mesh")
+            .put("permission","review").put("schema_sha256",HASH).put("description","Edit mesh").put("input_schema",new JSONObject().put("type","object"));
+        JSONObject req=NativeMcpReadContract.submitRequest(inspected,ACCOUNT,"edit_mesh","review",a.getJSONObject("arguments"));
+        assertEquals("review",req.getString("permission"));
+        assertEquals(a,NativeMcpReadContract.prepared(new JSONObject().put("kind","review").put("approval",a),ACCOUNT,"edit_mesh",HASH));
+        assertTrue(NativeMcpReadContract.decisionRoute(a,true).endsWith("/approve"));
+        JSONObject changed=new JSONObject(a.toString()).put("arguments",new JSONObject().put("name","changed"));
+        try{NativeMcpReadContract.sameReview(a,changed);fail("Changed review accepted");}catch(JSONException expected){}
+        JSONObject question=new JSONObject(a.toString()).put("question",new JSONObject());
+        try{NativeMcpReadContract.decisionRoute(question,true);fail("Unanswered continuation accepted");}catch(JSONException expected){}
+        assertTrue(NativeMcpReadContract.decisionRoute(question,false).endsWith("/cancel"));
+        JSONObject completed=new JSONObject(a.toString()).put("state","completed");
+        assertEquals(completed,NativeMcpReadContract.decisionReceipt(a,completed,true));
+        try{NativeMcpReadContract.decisionReceipt(a,completed,false);fail("Wrong cancellation receipt accepted");}catch(JSONException expected){}
+        JSONObject wrong=new JSONObject(a.toString()).put("connection_id","c111111111111111111111111111111");
+        try{NativeMcpReadContract.prepared(new JSONObject().put("kind","review").put("approval",wrong),ACCOUNT,"edit_mesh",HASH);fail("Wrong account accepted");}catch(JSONException expected){}
+    }
 }

@@ -255,6 +255,39 @@ public final class DragonApi {
         JSONObject body=NativeMcpReadContract.request(description,alias,tool,arguments);
         return NativeMcpReadContract.result((JSONObject)call(NativeMcpReadContract.route(alias,"/submit"),body),alias,tool,body.getString("schema_sha256"));
     }
+    private void requireMcpSession(String binding)throws Exception{
+        if(!firstParty||!authenticated||binding==null||binding.isEmpty()||!binding.equals(requestBinding))throw new IOException("Account session changed. Reopen the tool or approval.");
+    }
+    synchronized JSONArray nativeMcpInventory(String alias,String binding)throws Exception{
+        requireMcpSession(binding);
+        return NativeMcpReadContract.inventory((JSONObject)call(NativeMcpReadContract.route(alias,""),null));
+    }
+    synchronized JSONObject nativeMcpInspect(String alias,String tool,String permission,String binding)throws Exception{
+        requireMcpSession(binding);
+        if(tool==null||!tool.matches("[A-Za-z0-9_.:-]{1,160}"))throw unsupported();
+        return NativeMcpReadContract.inspect((JSONObject)call(NativeMcpReadContract.route(alias,"/describe"),new JSONObject().put("tool_name",tool)),alias,tool,permission);
+    }
+    synchronized JSONObject nativeMcpSubmit(String alias,String tool,String permission,JSONObject inspected,JSONObject arguments,String binding)throws Exception{
+        requireMcpSession(binding);
+        JSONObject body=NativeMcpReadContract.submitRequest(inspected,alias,tool,permission,arguments);
+        JSONObject result=(JSONObject)call(NativeMcpReadContract.route(alias,"/submit"),body);
+        return "read".equals(permission)?NativeMcpReadContract.result(result,alias,tool,body.getString("schema_sha256")):
+            NativeMcpReadContract.prepared(result,alias,tool,body.getString("schema_sha256"));
+    }
+    synchronized JSONArray nativeMcpActions(String binding)throws Exception{
+        requireMcpSession(binding);
+        return NativeMcpReadContract.actions((JSONObject)call(NativeMcpReadContract.ACTIONS,null));
+    }
+    synchronized JSONObject nativeMcpDecide(JSONObject before,boolean approve,String binding)throws Exception{
+        requireMcpSession(binding);
+        JSONObject fresh=NativeMcpReadContract.findAction(nativeMcpActions(binding),before.getString("action_id"));
+        NativeMcpReadContract.sameReview(before,fresh);
+        requireMcpSession(binding);
+        String route=NativeMcpReadContract.decisionRoute(fresh,approve);
+        JSONObject body=approve?new JSONObject().put("approval_digest",fresh.getString("approval_digest")):new JSONObject();
+        JSONObject result=(JSONObject)call(route,body);
+        return NativeMcpReadContract.decisionReceipt(before,result,approve);
+    }
     public synchronized JSONObject uploadFile(String name,String mime,byte[] bytes) throws Exception {
         if(!supportsFiles()||!authenticated)throw unsupported();
         if(bytes.length<1||bytes.length>10*1024*1024)throw new IOException("File must be 1 byte to 10 MiB");

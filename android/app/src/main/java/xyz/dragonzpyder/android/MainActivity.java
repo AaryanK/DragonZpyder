@@ -1091,7 +1091,7 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         },true);
     }
     private void approvals(){
-        if(api.isFirstParty()){setStatus("Approval center is not yet exposed by the first-party API.");return;}
+        if(api.isFirstParty()){showNativeActionReviews();return;}
         submit("Loading approvals…",()->{
             LinkedHashMap<String,JSONObject> all=new LinkedHashMap<>();JSONArray unavailable=new JSONArray();
             for(String source:new String[]{"legacy","kernel"}){
@@ -1198,24 +1198,34 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             if(i==aliases.size()+1){completeMcpConnection();return;}
             if(i==aliases.size()+2){try{startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse("https://dragonzpyder.xyz/app")));}catch(Exception unavailable){setStatus("Browser unavailable.");}return;}
             String alias=aliases.get(i),label=labels.get(i);
-            alert().setTitle(label).setItems(new String[]{"Browse read-only tools","Disconnect account"},(dd,j)->{
+            alert().setTitle(label).setItems(new String[]{"Browse native tools","Disconnect account"},(dd,j)->{
                 if(j==0){showNativeMcpReads(alias,label);return;}
                 alert().setTitle("Disconnect "+label+"?").setMessage("This revokes the selected account's local agent authority.").setNegativeButton("Cancel",null).setPositiveButton("Disconnect",(confirm,k)->submit("Disconnecting MCP account…",()->api.call("/dz/internal/mcp/connections/"+alias,"DELETE",null),r->{if(!((JSONObject)r).optBoolean("disconnected"))throw new Exception("Disconnection not confirmed");selectedMcpConnections.remove(alias);showFirstPartyConnections();},true)).show();
             }).setNegativeButton("Close",null).show();
         }).setNegativeButton("Close",null).show();
     }
+    private boolean nativeReviewCurrent(String binding){
+        return signedIn&&!busy&&api.isFirstParty()&&!binding.isEmpty()&&binding.equals(api.pendingRequestBinding());
+    }
     private void showNativeMcpReads(String alias,String label){
-        if(!signedIn||busy||!api.isFirstParty())return;
-        submit("Loading reviewed read tools…",()->api.nativeMcpReads(alias),r->{
+        final String binding=api.pendingRequestBinding();
+        if(!nativeReviewCurrent(binding))return;
+        submit("Loading native tools…",()->api.nativeMcpInventory(alias,binding),r->{
+            if(!nativeReviewCurrent(binding))return;
             JSONArray tools=(JSONArray)r;String[] names=new String[tools.length()];
-            for(int i=0;i<names.length;i++)names[i]=tools.getString(i);
-            if(names.length==0){alert().setTitle(label).setMessage("No reviewed read-only tools are available. Other actions require the existing approval interface on Web.").setPositiveButton("Close",null).show();return;}
-            alert().setTitle(label+" · read tools").setItems(names,(d,i)->inspectNativeMcpRead(alias,label,names[i])).setNegativeButton("Close",null).show();
+            for(int i=0;i<names.length;i++){JSONObject t=tools.getJSONObject(i);names[i]=t.getString("tool_name")+("read".equals(t.getString("permission"))?" · read":" · approval required");}
+            if(names.length==0){alert().setTitle(label).setMessage("No authorized native tools are available.").setPositiveButton("Close",null).show();return;}
+            alert().setTitle(label+" · native tools").setItems(names,(d,i)->{
+                if(!nativeReviewCurrent(binding))return;
+                JSONObject t=tools.optJSONObject(i);if(t!=null)inspectNativeMcpTool(alias,label,t.optString("tool_name"),t.optString("permission"),binding);
+            }).setNegativeButton("Close",null).show();
         },true);
     }
-    private void inspectNativeMcpRead(String alias,String label,String tool){
-        if(!signedIn||busy||!api.isFirstParty())return;
-        submit("Inspecting exact tool schema…",()->api.nativeMcpDescribeRead(alias,tool),r->{
+    private void inspectNativeMcpTool(String alias,String label,String tool,String permission,String binding){
+        if(!nativeReviewCurrent(binding))return;
+        final boolean read="read".equals(permission);
+        submit("Inspecting exact tool schema…",()->api.nativeMcpInspect(alias,tool,permission,binding),r->{
+            if(!nativeReviewCurrent(binding))return;
             JSONObject inspected=(JSONObject)r;
             LinearLayout fields=column();fields.setPadding(dp(18),dp(8),dp(18),dp(8));
             fields.addView(text(inspected.getString("description"),14,TEXT));
@@ -1224,17 +1234,19 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             schema.setTextIsSelectable(true);fields.addView(schema);
             EditText args=accountField(fields,"JSON arguments","{}",4,"");
             args.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(16000)});
-            fields.addView(text("Read-only operation on "+label+". Do not enter credentials. The broker rechecks the exact schema and current authority.",12,MUTED));
+            fields.addView(text((read?"Read-only operation on ":"Prepare an exact action for separate approval on ")+label+". Do not enter credentials. The broker rechecks schema and authority.",12,MUTED));
             ScrollView scroll=new ScrollView(this);scroll.addView(fields);
-            AlertDialog dialog=alert().setTitle(tool).setView(scroll).setNegativeButton("Cancel",null).setPositiveButton("Run read",null).create();
+            AlertDialog dialog=alert().setTitle(tool).setView(scroll).setNegativeButton("Cancel",null).setPositiveButton(read?"Run read":"Prepare for approval",null).create();
             dialog.setOnShowListener(d->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
-                if(!signedIn||busy||!api.isFirstParty())return;
+                if(!nativeReviewCurrent(binding))return;
                 final JSONObject values;
-                try{values=new JSONObject(args.getText().toString());NativeMcpReadContract.request(inspected,alias,tool,values);}
+                try{values=new JSONObject(args.getText().toString());NativeMcpReadContract.submitRequest(inspected,alias,tool,permission,values);}
                 catch(Exception invalid){args.setError("Enter a valid bounded JSON object.");return;}
                 dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);dialog.dismiss();
-                submit("Running reviewed read…",()->api.nativeMcpRunRead(alias,tool,inspected,values),response->{
+                submit(read?"Running reviewed read…":"Preparing exact action…",()->api.nativeMcpSubmit(alias,tool,permission,inspected,values,binding),response->{
+                    if(!nativeReviewCurrent(binding))return;
                     JSONObject result=(JSONObject)response;
+                    if(!read){showNativeAction(result,binding);return;}
                     Object value=result.get("result");
                     String output=value instanceof JSONObject?((JSONObject)value).toString(2):value instanceof JSONArray?((JSONArray)value).toString(2):String.valueOf(value);
                     TextView body=text(output,13,TEXT);body.setTextIsSelectable(true);body.setPadding(dp(16),dp(8),dp(16),dp(8));
@@ -1243,6 +1255,48 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 },true);
             }));dialog.show();
         },true);
+    }
+    private void showNativeActionReviews(){
+        final String binding=api.pendingRequestBinding();
+        if(!nativeReviewCurrent(binding))return;
+        submit("Reading account action reviews…",()->api.nativeMcpActions(binding),r->{
+            if(!nativeReviewCurrent(binding))return;
+            JSONArray actions=(JSONArray)r;String[] labels=new String[actions.length()];
+            for(int i=0;i<labels.length;i++){JSONObject a=actions.getJSONObject(i);labels[i]=a.getString("tool_name")+" · "+a.getString("state");}
+            if(labels.length==0){alert().setTitle("External action reviews").setMessage("No recent action records returned.").setPositiveButton("Close",null).show();return;}
+            alert().setTitle("External action reviews").setItems(labels,(d,i)->{JSONObject a=actions.optJSONObject(i);if(a!=null&&nativeReviewCurrent(binding))showNativeAction(a,binding);}).setNegativeButton("Close",null).show();
+        },true);
+    }
+    private void showNativeAction(JSONObject value,String binding){
+        if(!nativeReviewCurrent(binding))return;
+        try{
+            JSONObject a=NativeMcpReadContract.action(value);
+            String state=a.getString("state");
+            String details=a.getString("provider_id")+" · "+a.getString("account_label")+"\nAccount: "+a.getString("connection_id")+"\nState: "+state+"\nExpires: "+a.getString("expires_at")+"\nRequired scopes: "+a.getJSONArray("required_scopes")+"\n\nExact arguments:\n"+a.getJSONObject("arguments").toString(2);
+            if("completed".equals(state))details+="\n\nProvider response received. External effect not independently verified.";
+            if("uncertain".equals(state)||"executing".equals(state))details+="\n\nInspect provider state before another action. No automatic retry.";
+            if(!a.isNull("question"))details+="\n\nProvider requires a continuation question. Use the Web approval center to answer it; Android can reject the pending action.";
+            TextView body=text(details,13,TEXT);body.setTextIsSelectable(true);body.setPadding(dp(16),dp(8),dp(16),dp(8));
+            ScrollView scroll=new ScrollView(this);scroll.addView(body);
+            AlertDialog.Builder review=alert().setTitle(a.getString("tool_name")).setView(scroll).setNegativeButton("Close",null);
+            if("pending".equals(state)){
+                review.setNeutralButton("Reject",(d,i)->confirmNativeAction(a,false,binding));
+                if(a.isNull("question")&&java.time.Instant.parse(a.getString("expires_at")).isAfter(java.time.Instant.now()))
+                    review.setPositiveButton("Approve once",(d,i)->confirmNativeAction(a,true,binding));
+            }
+            review.show();
+        }catch(Exception invalid){setStatus("Action review unavailable. Refresh before making another request.");}
+    }
+    private void confirmNativeAction(JSONObject a,boolean approve,String binding){
+        if(!nativeReviewCurrent(binding))return;
+        alert().setTitle(approve?"Execute this exact reviewed action once?":"Reject this action?")
+            .setMessage(a.optString("tool_name")+" · "+a.optString("account_label")+"\nThe server will recheck the current approval and authority. Do not repeat an uncertain action.")
+            .setNegativeButton("Back",null).setPositiveButton(approve?"Approve and execute":"Reject",(d,i)->{
+                if(!nativeReviewCurrent(binding))return;
+                submit(approve?"Executing exact approved action…":"Rejecting action…",()->api.nativeMcpDecide(a,approve,binding),r->{
+                    if(nativeReviewCurrent(binding))showNativeAction((JSONObject)r,binding);
+                },true);
+            }).show();
     }
     private void chooseMcpProvider(){
         if(mcpOAuth.peek()!=null){
