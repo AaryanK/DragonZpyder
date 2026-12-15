@@ -140,18 +140,38 @@ def test_artifact_delivery_roles_are_run_scoped(monkeypatch):
     from uuid import uuid4
     from agent_platform import artifacts
     run,fid=uuid4(),uuid4()
+    updates=[]
+    filename="report.docx"
     class DB:
         async def fetchrow(self,sql,owner,actual_run,actual_fid):
             return {"id":fid} if owner=="owner" and actual_run==run and actual_fid==fid else None
         async def fetchval(self,sql,owner,actual_run,actual_fid,role):
             assert "direction='generated'" in sql and role in ("final","intermediate")
+            assert owner=="owner" and actual_run==run and actual_fid==fid
+            updates.append(role)
             return actual_fid
     async def get(db,*,owner,file_id):
-        return {"id":str(file_id)},b"bytes"
+        assert owner=="owner" and file_id==fid
+        # Match the real get() metadata contract, including filename.
+        return {"id":str(file_id),"filename":filename},b"bytes"
     monkeypatch.setattr(artifacts,"get",get)
-    assert asyncio.run(artifacts.mark_delivery_role(DB(),owner="owner",run_id=run,file_id=fid,role="final"))["delivery_role"]=="final"
+    def mark(role,*,owner="owner",actual_run=run):
+        return asyncio.run(artifacts.mark_delivery_role(
+            DB(),owner=owner,run_id=actual_run,file_id=fid,role=role))
+    assert mark("final")["delivery_role"]=="final"
+    assert updates==["final"]
     with pytest.raises(PermissionError):
-        asyncio.run(artifacts.mark_delivery_role(DB(),owner="other",run_id=run,file_id=fid,role="intermediate"))
+        mark("intermediate",owner="other")
+    with pytest.raises(PermissionError):
+        mark("final",actual_run=uuid4())
+    # The integrated authoring restriction must never be bypassed by the
+    # objective-recovery delivery designation path.
+    filename="_dz_review_candidate_report.docx"
+    with pytest.raises(PermissionError,match="review candidate"):
+        mark("final")
+    assert updates==["final"]
+    assert mark("intermediate")["delivery_role"]=="intermediate"
+    assert updates==["final","intermediate"]
 
 
 def test_continuation_requires_observed_incomplete_result(monkeypatch):

@@ -1,5 +1,9 @@
 # Codebase change records
 
+## 2026-12-15 — Integrated artifact delivery regression fixture
+
+- `api/tests/test_cross_capability_media.py`: Match the real artifact metadata contract by including the filename in the existing delivery-role fixture. Test that wrong-owner and wrong-run requests cannot update delivery roles, and that an internal authoring review candidate cannot be designated final but remains eligible for intermediate classification. The production publication guard is unchanged; no security check is removed. Requalify the combined revision.
+
 ## 2026-12-15 — Integrated objective, professional authoring and core harness qualification
 
 Reconcile source heads #404 9c5138c0, #406 392d3106 and #409 ea066f72 on #407; preserve all source commits and unchanged develop. Their exact source revisions independently passed 6/6, 6/6 and 4/4 workflows respectively; this new combined tree requires its own CI.
