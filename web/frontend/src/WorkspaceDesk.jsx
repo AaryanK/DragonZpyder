@@ -160,7 +160,7 @@ export function useWorkspaceDesk(state,enabled,accountPreset="auto",adaptiveSugg
    try{
      const chatSnapshot=deskSnapshot(await requestJson(chatPath(cid),{method:"PATCH",body:{expected_revision:revision,layout:value},signal:ctx.c.signal}));
      if(!current()||active.current!==ctx)return;
-     if(chatSnapshot.revision!==revision+1||!sameDeskLayout(chatSnapshot.layout,value))throw Error("Conversation layout save was not confirmed.");
+     if(chatSnapshot.revision!==(sameDeskLayout(receipt.chatSnapshot.layout,value)?revision:revision+1)||!sameDeskLayout(chatSnapshot.layout,value))throw Error("Conversation layout save was not confirmed.");
      setLoaded({...receipt,chatSnapshot});setDraft(null);
      if(category)void learnChoice?.(category,"accepted");
    }catch(e){
