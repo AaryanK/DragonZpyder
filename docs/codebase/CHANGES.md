@@ -1,5 +1,14 @@
 # Codebase change records
 
+## 2026-12-14 — Verified-owner interactive tab persistence
+
+- `web/frontend/src/draft-storage.js`: Extend existing account-scoped tab draft storage for explicitly remembered non-free-text controls and bounded numeric/task worksheet drafts; digest-scoped keys, no raw response schema or server authority, clear with existing sign-out cleanup.
+- `web/frontend/src/WidgetState.jsx`: Explicitly remembered controls survive same-tab reload; synchronize mounted views, fence async restore to current authenticated origin, preserve newer user edits, keep free-text/view-only controls ephemeral.
+- `web/frontend/src/workspace-state.js`: Restore numeric/task drafts with original baseline and compare current server readback before permitting explicit saves; matching current values converge, differing baselines require conflict review. No automatic mutation or write replay.
+- `web/frontend/src/GenerativeUI.jsx`: Distinguish tab-retained drafts from committed conversation state.
+- `web/frontend/scripts/test-workspace-runtime.mjs`, `web/frontend/tests/native-routing.spec.js`: Regression coverage for storage limits, identity isolation, malformed state, forget/sign-out, reload, concurrent remote revisions and no implicit writes. Exact-source isolated storage checks passed (214 assertions); integrated browser/CI and authenticated staging qualification remain required.
+- No changes to inference, context management, retry middleware, API authority or deployment. Tab retention is not cross-device storage and does not retain free-text worksheet drafts.
+
 ## 2026-12-14 — Adaptive workspace reload recovery and acceptance
 
 - `web/frontend/src/workspace-state.js`: Wake a remounted view after an abandoned initial dataset read settles; retain the current authenticated origin fence and never replay a write.
