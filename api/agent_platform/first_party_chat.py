@@ -2280,7 +2280,8 @@ def _workflow_draft_message(record):
            "selected_attachment_ids":plan["attachment_ids"],
            "selected_mcp_connections":plan["mcp_connection_ids"],
            **({"appearance":True} if plan.get("allow_appearance") else {}),
-           **({"surface":plan["client_surface"]} if plan.get("client_surface") else {})}
+           **({"surface":plan["client_surface"]} if plan.get("client_surface") else {}),
+           **({"timezone":plan["client_timezone"]} if plan.get("client_timezone") else {})}
     trigger=(record["cron"] if record["kind"]=="cron" else
         ({"start_at":plan["start_at"]} if plan.get("start_at") else
          {"start_after_confirmation_minutes":plan["start_after_minutes"]}))
@@ -2934,6 +2935,9 @@ def reconciled_artifact_quality(files, receipts):
 
 
 async def _execute_chat(payload: ChatInput, request: Request, user: str, conversation_id: UUID, emit=None, *, authority=None, recovery_authority=None):
+    # The device timezone is optional presentation context for this execution.
+    from .client_clock import HEADER, valid_timezone
+    client_timezone = valid_timezone(getattr(request, "headers", {}).get(HEADER))
     runtime = getattr(request.app.state, "agent_runtime", None)
     if runtime is None or runtime._checkpointer is None:
         raise HTTPException(503, "Agent checkpoints unavailable")
@@ -3318,6 +3322,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                         draft_computer=computer_run is not None,
                         client_surface=(request.headers.get("x-dz-client-surface")
                             if SURFACES.recognizes("dragonzpyder",request.headers.get("x-dz-client-surface")) else None),
+                        client_timezone=client_timezone,
                         appearance_ready=bool(getattr(request.app.state,"personal_appearance_ready",False)),
                         media_allowed=media_run is not None)
                     from .hatchet_cron import ready as cron_ready, tools as cron_tools
@@ -3330,6 +3335,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                             mcp_connection_ids=payload.mcp_connection_ids,
                             client_surface=(request.headers.get("x-dz-client-surface")
                                 if SURFACES.recognizes("dragonzpyder",request.headers.get("x-dz-client-surface")) else None),
+                        client_timezone=client_timezone,
                             appearance_ready=bool(getattr(request.app.state,"personal_appearance_ready",False)),
                             media_allowed=media_run is not None,computer_allowed=computer_run is not None))
                 else:
@@ -3373,6 +3379,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                         claim=claim_workflow,mcp_connection_ids=payload.mcp_connection_ids,
                         client_surface=(request.headers.get("x-dz-client-surface")
                             if SURFACES.recognizes("dragonzpyder",request.headers.get("x-dz-client-surface")) else None),
+                        client_timezone=client_timezone,
                         appearance_ready=bool(getattr(request.app.state,"personal_appearance_ready",False)),
                         media_allowed=media_run is not None,computer_allowed=computer_run is not None)
                     workflow_tools=bound_events if event_confirmation_id else [*workflow_tools,*bound_events]
@@ -3423,6 +3430,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                         user,payload.request_id,json.dumps({"recovery_scope":frozen}))
             agent = build_agent(
                 selected_model, runtime._checkpointer, telemetry=run_telemetry,
+                **({"client_timezone":client_timezone} if client_timezone else {}),
                 **({"memory_tools":memory_tools} if memory_tools else {}),
                 **({"product_tools":product_tools} if product_tools else {}),
                 # Presentation context is not an authorization or capability grant.

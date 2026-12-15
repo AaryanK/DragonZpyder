@@ -43,7 +43,7 @@ export function errorDetail(payload,status){
 export async function requestJson(path,{method="GET",body,csrf=true,csrfToken=null,firstParty=true,allowMissingCsrf=false,signal}={}){
   if(typeof path!=="string"||!path.startsWith("/")||path.startsWith("//")||path.includes("\\"))throw new ApiError("Invalid same-origin API path");
   const upper=method.toUpperCase(),headers={Accept:"application/json"};
-  if(firstParty&&upper==="POST"&&path==="/dz/v2/personal/chat")headers["X-DZ-Client-Surface"]="web";
+  if(firstParty&&upper==="POST"&&path==="/dz/v2/personal/chat"){headers["X-DZ-Client-Surface"]="web";const zone=Intl.DateTimeFormat().resolvedOptions().timeZone;if(zone)headers["X-DZ-Client-Timezone"]=zone;}
   if(body!==undefined)headers["Content-Type"]="application/json";
   if(!["GET","HEAD","OPTIONS"].includes(upper)&&csrf){
     const token=csrfToken||(firstParty?getCookie("__Host-dz_csrf"):getCookie("__Host-operly_csrf")||getCookie("operly_csrf"));

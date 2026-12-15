@@ -127,8 +127,8 @@ from .capability_hub import model_capability_selector, collect_authorized_tools
 
 def current_research_context() -> str:
     today = datetime.now(timezone.utc).date().isoformat()
-    return (f"\nAuthoritative current UTC date: {today}. Interpret latest/recent/today "
-            "relative to this date, not your training cutoff. Never invent a date. "
+    return (f"\nAuthoritative current UTC date: {today}. For current facts use the current clock, "
+            "not your training cutoff. Use the supplied local clock for relative calendar dates. Never invent a date. "
             "For current facts, require relevant dated source evidence; a generic "
             "homepage, completed todo, or successful tool call is not evidence. "
             "If retrieval is inadequate, reformulate around named entities and "
@@ -192,7 +192,7 @@ Return actionable corrections and a clear pass/fail/unknown.
 """
 
 
-def specialist_specs(models: dict | None = None, search_tools=None, *, backend=None, default_model=None) -> list[dict]:
+def specialist_specs(models: dict | None = None, search_tools=None, client_timezone=None, *, backend=None, default_model=None) -> list[dict]:
     """Delegation profiles. Optional operator-approved model specialization."""
     models = models or {}
     # Extended reasoning budgets require explicit metered-operator opt-in.
@@ -267,7 +267,9 @@ def specialist_specs(models: dict | None = None, search_tools=None, *, backend=N
                 ),
             ],
         })
+    from .client_clock import clock_guidance
     for spec in specs:
+        spec["system_prompt"] += clock_guidance(client_timezone)
         if spec["name"] in models:
             spec["model"] = models[spec["name"]]
         if backend is not None:
@@ -457,7 +459,7 @@ def bounded_inference_recovery(telemetry=None):
     return retry_provider_failure
 
 
-def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthetic_tools=None, delegated_tools=None, computer_run=None, computer_artifacts=None, artifact_tools=None, media_run=None, workflow_tools=None, memory_tools=None, product_tools=None, product_surface="dragonzpyder", interaction_modality="text", telemetry=None, client_surface=None):
+def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthetic_tools=None, delegated_tools=None, computer_run=None, computer_artifacts=None, artifact_tools=None, media_run=None, workflow_tools=None, memory_tools=None, product_tools=None, product_surface="dragonzpyder", interaction_modality="text", telemetry=None, client_surface=None, client_timezone=None):
     """Compose real LangChain primitives without making a provider request."""
     virtual_state = StateBackend()
     # Explicit staging/test injection only. Never enable synthetic business tools
@@ -472,11 +474,16 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
     )):
         raise ValueError("Delegated tools are disabled")
     delegated_tools = list(delegated_tools or [])
-    allow_search = os.getenv("DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED") == "1"
+    allow_search = product_surface != "admin" and os.getenv("DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED") == "1"
     search_tools = []
-    if product_surface not in ("dragonzpyder", "external", "operly"):
+    if product_surface == "admin":
+        if client_surface != "admin" or interaction_modality != "text" or any((synthetic_tools, delegated_tools, computer_run, computer_artifacts, artifact_tools, media_run, workflow_tools, memory_tools, product_tools)):
+            raise ValueError("Admin surface requires an isolated read-only binding")
+        specialist_models = None
+    if product_surface not in ("dragonzpyder", "external", "operly", "admin"):
         raise ValueError("Unknown agent product surface")
-    prompt = SUPERVISOR_PROMPT + current_research_context()
+    from .client_clock import clock_guidance, clock_tools
+    prompt = SUPERVISOR_PROMPT + current_research_context() + clock_guidance(client_timezone)
     if interaction_modality not in ("text", "voice"):
         raise ValueError("Unknown interaction modality")
     surface_binding = SURFACES.bind(product=product_surface, name=client_surface, modality=interaction_modality)
@@ -739,7 +746,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
                    "to create a finite plan with clear objectives and earlier dependencies. "
                    "Natural-language timing requests are scheduling requests, even without the word workflow. "
                    f"Authoritative current UTC instant: {datetime.now(timezone.utc).isoformat()}. "
-                   "Resolve a specified timezone and date to an offset-bearing future start_at. If the time has passed, or the date/timezone is genuinely ambiguous, ask rather than silently moving it. "
+                   "Resolve the requested date using the explicit timezone or device timezone and resolve_local_time to an offset-bearing future start_at. If the time has passed, or the date/timezone is genuinely ambiguous, ask rather than silently moving it. "
                    "For a future artifact, declare it in the phase acceptance criteria and do not produce it now. "
                    "Never silently substitute a finite run for recurrence. "
                    "Prefer deterministic tool_chain phases for known executable procedures. "
@@ -926,7 +933,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
         "memory": memory_tools,
         "account": product_tools,
         "surface": surface_tools,
-        "verification": [check_quadratic_gradient_step, check_trilinear_interpolation],
+        "verification": [check_quadratic_gradient_step, check_trilinear_interpolation, *clock_tools(client_timezone)],
     })
     return create_deep_agent(
         model=model,
@@ -967,9 +974,9 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
             # This is *per agent*; global/account cost ceilings remain a
             # separate responsibility of the metered gateway.
             ModelCallLimitMiddleware(
-                run_limit=PRODUCTION_MODEL_TURNS if os.getenv("RAILWAY_ENVIRONMENT_NAME") == "production" else (24 if stress_mode else 16), exit_behavior="error"
+                run_limit=16 if product_surface=="admin" else PRODUCTION_MODEL_TURNS if os.getenv("RAILWAY_ENVIRONMENT_NAME") == "production" else (24 if stress_mode else 16), exit_behavior="error"
             ),
-            bounded_finalization(PRODUCTION_MODEL_TURNS if os.getenv("RAILWAY_ENVIRONMENT_NAME") == "production" else (24 if stress_mode else 16)),
+            bounded_finalization(16 if product_surface=="admin" else PRODUCTION_MODEL_TURNS if os.getenv("RAILWAY_ENVIRONMENT_NAME") == "production" else (24 if stress_mode else 16)),
             *([ToolCallLimitMiddleware(tool_name="memory_search",run_limit=3,exit_behavior="continue")] if memory_tools else []),
             *([ToolCallLimitMiddleware(tool_name="appearance_update",run_limit=3,exit_behavior="continue")] if any(t.name=="appearance_update" for t in product_tools) else []),
             *([ToolCallLimitMiddleware(tool_name="user_context_get",run_limit=5,exit_behavior="continue"),ToolCallLimitMiddleware(tool_name="user_chats_search",run_limit=3,exit_behavior="continue")] if any(t.name=="user_context_get" for t in product_tools) else []),
@@ -980,7 +987,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
                 )
             ] if allow_search else []),
         ],
-        subagents=specialist_specs(specialist_models, search_tools=search_tools,
-                                   backend=virtual_state, default_model=model),
+        subagents=[] if product_surface=="admin" else specialist_specs(specialist_models, search_tools=search_tools,
+                                   client_timezone=client_timezone, backend=virtual_state, default_model=model),
         system_prompt=prompt,
     )

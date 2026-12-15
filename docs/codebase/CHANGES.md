@@ -1,5 +1,14 @@
 # Codebase change records
 
+## 2026-12-15 — Admin command center integrated qualification
+
+- `api/tests/test_execution_journal_revision.py`: Document observation-time revision, lost acknowledgement and schema initialization regressions.
+- `api/tests/test_usage_audit.py`: Document gateway context accounting and owner-scoped deployment evidence regression with disposable PostgreSQL.
+- `api/tests/test_harness_product_surface.py`: Compare shared tool names and schemas, not closure identity, and verify independent timezone bindings.
+- `web/frontend/tests/admin-usability.spec.js`: Scope duplicate diagnostic labels to the intended inspector region or table without weakening assertions.
+- `api/admin_evidence.py`, `api/agent_platform/first_party_chat.py`, `api/agent_platform/harness.py`, `api/agent_platform/hatchet_cron.py`, `api/agent_platform/hatchet_library_events.py`, `api/agent_platform/native_workflows.py`: Reconcile admin and timezone contracts with the merged recovery and bounded harness baseline; preserve callback error allowlist and existing recovery authorization.
+- `.github/workflows/dragonzpyder-api.yml`, `api/tests/test_admin_evidence.py`, `docs/codebase/FILE_INDEX.md`: Preserve both test inventories, evidence tests and path inventory through integration.
+
 ## 2026-12-15 — Integrated artifact delivery regression fixture
 
 - `api/tests/test_cross_capability_media.py`: Match the real artifact metadata contract by including the filename in the existing delivery-role fixture. Test that wrong-owner and wrong-run requests cannot update delivery roles, and that an internal authoring review candidate cannot be designated final but remains eligible for intermediate classification. The production publication guard is unchanged; no security check is removed. Requalify the combined revision.
@@ -313,6 +322,97 @@ The original deployed backend is 50cfe744; retained Railway deployment build log
 - `api/tests/test_core_harness_reliability.py`: Synthetic 556,615-character regression, Unicode byte accounting, sync/async SDK mock transport, no unchanged invalid dispatch, middleware construction, receipt paging and bounded output-repair budget tests.
 
 Observed production failure: three HTTP 413 rejections of one 556,615-character user-role message against a 256,000-character limit. The shape is consistent with upstream standalone summarization, but the exact originating stack frame is not retained in the inspected edge trace. The new client defends that boundary without asserting the historical producer is proven. Full SDK/graph CI, cross-run checkpoint resume, authenticated long-objective acceptance and measured dependency execution remain pending. No live inference or deployment was performed.
+
+## 2026-12-14 — Reconcile independent admin diagnostics with runtime producers
+
+- `api/admin_evidence.py`: Read the exact reviewed callback `error_code` enum emitted by #404, across chat/uncertain chat/workflow/terminal workflow receipts. Add request-scoped unresolved and failed callback observations and bounded cross-request failure groups. The grouped callbacks are not unique incidents, and unknown codes are not exposed.
+- `api/usage_ledger.py`: Extend the existing metered gateway usage ledger with nullable numeric normalized-JSON envelope bytes by message role, tool-definition array, remainder, configured output reservation, and observing API revision. Exact compact-JSON byte partition, not network wire size or per-source token attribution; provider token totals remain separate. No payload escrow decryption or changes to inference, context, retry decisions or authorization.
+- `api/admin_evidence.py`, `api/agent_platform/surfaces/admin.py`, `web/frontend/src/admin.jsx`: Owner-derived request/gateway-call correlation, focused failure and context reads, recorded scope lifecycle, gateway invocation revisions, bounded cross-source failure search and pauseable error refresh.
+- `api/admin_metrics.py`: Match existing full pseudonymous MCP operation keys to sampled current reviewed provider connections internally; return only provider aggregates and unmatched/truncated coverage. Describe observations can be cached; this is not remote live tool enumeration. The public per-connection history retains shortened references.
+- `api/tests/test_admin_evidence.py`, `api/tests/test_usage_audit.py`, `web/frontend/tests/admin-usability.spec.js`, `.github/workflows/dragonzpyder-api.yml`: Add producer-shape, owner isolation, Unicode/context byte conservation, database readback, provider-key privacy, filter and display regressions; register usage tests in disposable PostgreSQL CI.
+
+Qualification: the extracted committed numeric context helper and its unit test body were reproduced with matching fingerprints and passed locally (1 test). Full repository checkout, database/browser tests, and latest-head CI remain unverified. #409 currently logs structural context counts and retry boundary events, but local preflight-only rejections, semantic context source/token attribution, compaction IDs, and exact retry lineage must be emitted by the core owner. No inference/compaction/retry middleware edit, merge or deployment in this pass.
+
+
+## 2026-12-14 — Harden diagnostic evidence and qualify execution revision persistence
+
+- `api/agent_platform/execution_journal.py`: Add backward-compatible nullable deployment SHA and UUID fields to the existing append-only journal; freeze process identity at scope admission, preserve it across lost acknowledgments, and migrate existing schema with bounded lock timeout.
+- `api/admin_records.py`: Reuse the deployment identity validator.
+- `api/admin_evidence.py`: Project journal revisions even on historical schemas, cap each diagnostic array scan, and exclude explicitly uncertain/approval/authorization-gated tool returns from returned-call counts.
+- `web/frontend/src/admin.jsx`, `api/agent_platform/surfaces/admin.py`: Expose journal scope revision records in the existing request inspector and focused assistant read.
+- `api/tests/test_admin_evidence.py`, `api/tests/test_execution_journal_revision.py`, `.github/workflows/dragonzpyder-api.yml`: Add readback, migration, outcome and dependency-light regression coverage.
+
+Local qualification: Python compilation and 11 focused tests passed against a byte-for-byte Git blob `5336ff64bcee2d4b41993280d3ce1019b37883af` of the journal module using simulated storage; real PostgreSQL, browser, authenticated staging, and full exact-head CI remain required. Revision metadata is process-reported, not independent image attestation. No inference/context/retry policy changes and no merge/deployment.
+
+
+## 2026-12-14 — Scoped administrator execution diagnostic inspector
+
+- `api/admin_evidence.py`: Read optional typed diagnostic arrays from the existing execution_telemetry receipts of completed chat, uncertain chat, regular workflow phases and terminal workflow phases. Keep request uniqueness and owner/conversation fences. Project reviewed enums, bounded integers and opaque identifiers only; report omitted/absent coverage. Expose the existing root tool outcome separately from transport status.
+- `api/admin_records.py`, `api/main.py`, `web/main.py`: Extend the existing administrator HTTP journal and authenticated ingestion with observation-time Railway commit SHA/deployment UUID. API uses its own environment, Web uses its server environment; legacy records remain unknown. Invalid identity metadata is discarded. Existing authentication and error-journal scope are unchanged. Historical request/worker/image identity requires runtime receipt producers; HTTP error journal identity does not prove which instance handled an earlier request.
+- `web/frontend/src/admin.jsx`: Request diagnostic category inspector, receipt coverage, termination codes and observed token totals, and unlinked retry/fallback boundary evidence.
+- `api/agent_platform/surfaces/admin.py`: Focused diagnostic category read through the existing protected evidence tool, limiting model-visible rows without changing inference or runtime retry policy.
+- `api/tests/test_admin_evidence.py`, `web/frontend/tests/admin-usability.spec.js`: Add database, privacy, ambiguous request, mixed revision, assistant and browser regression fixtures.
+
+### Additive receipt interface for separately owned runtime instrumentation
+
+Optional arrays in existing `execution_telemetry`, with up to 256 retained entries per category. Each item is server-generated and contains a sequence. The admin API accepts only fixed enumerations, bounded non-negative integer metrics and fixed-format IDs; never copy provider messages, user content, tool inputs or outputs into the receipt. Missing fields and legacy data are unknown. The following field names are the consumer-side proposed contract; runtime owners must reconcile producers before integrated acceptance.
+
+| Array | Projected fields |
+| --- | --- |
+| tool_failure_details | call_sequence, tool_family, stage, reason_code, http_status, effect_certainty |
+| termination_details | reason_code, source, phase, limit, consumed, configured, outstanding_calls, effect_certainty |
+| context_attribution | model_call_sequence, component, bytes, tokens, context_limit, reserved_output_tokens, measurement |
+| retry_history | operation_id (opaque 32 lowercase hex), attempt, parent_attempt, backoff_ms, offset_ms, kind, outcome, reason_code, effect_certainty |
+| deployed_revisions | service, commit_sha (40 lowercase hex), image_digest (sha256: + 64 hex), deployment_id (UUID), environment |
+
+Allowed values are in the read-only projection definitions. Context components must be non-overlapping and measurement must distinguish exact/estimated/unavailable. Existing provider boundary callbacks are not linked retry attempts. Neither an external action's success nor a root cause may be inferred from absence, transport return, or a Git SHA. Producers must attach trusted revision and effect metadata, not use arbitrary error strings. The admin changes do not implement inference/context/retry middleware or worker lifecycle instrumentation. Qualification requires the exact PR head CI, disposable PostgreSQL fixtures, browser suite and authenticated integrated producer acceptance; local checkout is blocked by DNS. No merge or deployment.
+
+
+## 2026-12-14 — Expose existing sanitized termination and callback token evidence
+
+- `api/admin_evidence.py`: Project reviewed termination codes and bounded callback token totals/completeness for regular and failed chat/workflow receipts; unknown codes become `other`, missing fields remain null.
+- `api/tests/test_admin_evidence.py`: Exercise known and malicious reason values, missing numeric evidence, and terminal workflow projection.
+
+Qualification pending. These are existing callback observations, not full termination root-cause capture, context-source attribution, retry lineage or deployed-revision tracking.
+
+## 2026-12-14 — Preserve sanitized error visibility when the admin journal is unavailable
+
+- `api/admin_records.py`: Separate validation and structured log emission from database persistence.
+- `api/main.py`: Emit the allowlisted fallback event when journal initialization failed; do not write to an unavailable journal or recursively journal the internal ingestion endpoint.
+- `api/tests/test_admin_evidence.py`: Cover unavailable storage, privacy of request paths/payloads, successful responses, and recursion exclusion.
+
+Qualification pending. This fallback remains service-log evidence, not a claim that an incident was persisted in the admin database.
+
+## 2026-12-14 — Admin command-center qualification and clock scope repair
+
+- `.github/workflows/dragonzpyder-api.yml`: Include admin evidence and surface qualification in existing API jobs.
+- `android/app/src/main/java/xyz/dragonzpyder/android/DragonApi.java`: Propagate device IANA timezone.
+- `api/admin_evidence.py`: Expose bounded read-only investigation projections.
+- `api/admin_metrics.py`: Bounded token attribution and MCP inventory; preserves unavailable data.
+- `api/admin_records.py`: Sanitized HTTP error journal and actor-scoped investigation archive.
+- `api/agent_platform/admin_assistant.py`: Metered read-only administrator investigations and evidence receipts.
+- `api/agent_platform/client_clock.py`: Validated device timezone and deterministic local-to-UTC resolution.
+- `api/agent_platform/surfaces/admin.py`: Privileged admin-only read capability binding and bounded evidence.
+- `api/agent_platform/first_party_chat.py`: Move validated optional timezone into the actual chat execution scope; preserve ledger reservation and legacy/mock request behavior.
+- `api/agent_platform/harness.py`: Supply validated clock guidance to the harness.
+- `api/agent_platform/hatchet_cron.py`: Carry timezone context without changing fixed UTC recurrence.
+- `api/agent_platform/hatchet_library_events.py`: Carry timezone context into event workflows.
+- `api/agent_platform/native_workflows.py`: Retain timezone context for durable execution.
+- `api/agent_platform/surfaces/__init__.py`: Register separately authorized admin surface.
+- `api/main.py`: Expose protected admin endpoints and sanitized HTTP journaling.
+- `api/tests/test_admin_evidence.py`: Cover bounded evidence, attribution, archive and local clock.
+- `api/tests/test_surface_registry.py`: Initialize the API module path before imports, consistent with standalone API tests; retain all admin authorization assertions.
+- `web/frontend/playwright.config.mjs`: Include admin usability qualification.
+- `web/frontend/src/admin.css`: Style admin command-center navigation and evidence.
+- `web/frontend/src/admin.jsx`: Render admin metrics, investigations, errors and MCP inventory.
+- `web/frontend/src/openrouter-voice.js`: Transmit device timezone in voice requests.
+- `web/frontend/src/runtime.jsx`: Transmit device timezone in text requests.
+- `web/frontend/src/workspace-controller.js`: Preserve client timezone in Workspace transport.
+- `web/frontend/tests/admin-usability.spec.js`: Admin command-center usability and authorization regressions.
+- `web/main.py`: Protect admin proxy and journal sanitized errors.
+- `web/tests/test_admin_protection.py`: Retain privileged access and proxy protection tests.
+
+Exact-head CI and authenticated acceptance remain required; no live deployment, permission expansion, or claims of complete observability.
 
 ## 2026-12-13 — Scope reduction approved for workstation rollout
 

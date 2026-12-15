@@ -1,6 +1,11 @@
 """Surface declarations bind exactly one registered client and modality."""
 import asyncio
+import sys
+from pathlib import Path
+
 import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from langchain_core.tools import tool
 from agent_platform.surfaces import SURFACES
 from agent_platform.surfaces.registry import SurfaceDefinition, SurfaceRegistry
@@ -98,3 +103,36 @@ def test_web_surface_exposes_apps_only_when_host_enabled(monkeypatch):
     value=asyncio.run(build_web_surface_tools()[0].ainvoke({}))["workspace"]
     assert value["mcp_apps_host_enabled"] is True and value["max_panels"]==6
     assert value["components"][-1]=={"id":"apps","kind":"mcp","source":"reviewed_mcp_views","requires_connected_provider":True}
+
+
+def test_admin_surface_cannot_be_selected_by_personal_or_external_client():
+    assert not SURFACES.recognizes("dragonzpyder","admin")
+    assert not SURFACES.recognizes("external","admin")
+    assert SURFACES.recognizes("admin","admin")
+    with pytest.raises(ValueError):
+        SURFACES.bind(product="dragonzpyder",name="admin",modality="text")
+    with pytest.raises(PermissionError):
+        SURFACES.bind(product="admin",name="admin",modality="text")
+
+
+def test_admin_surface_binds_only_scoped_read_tools(monkeypatch):
+    import admin_evidence
+    from agent_platform.surfaces.admin import ADMIN_READ_CONTEXT,AdminReadContext
+    async def fake(ledger,view,request_id,**options):
+        return {"view":view,"sources":{"requests":{"state":"unavailable","rows":[]}}}
+    monkeypatch.setattr(admin_evidence,"evidence",fake)
+    async def run():
+        ctx=AdminReadContext(None,None,"a"*24)
+        token=ADMIN_READ_CONTEXT.set(ctx)
+        try:
+            binding=SURFACES.bind(product="admin",name="admin",modality="text")
+            assert {t.name for t in binding.tools}=={"surface_admin_evidence","surface_admin_usage","surface_admin_model_calls","surface_admin_operations","surface_admin_saved_investigations"}
+            reader=next(t for t in binding.tools if t.name=="surface_admin_evidence")
+            result=await reader.ainvoke({"view":"live"})
+            assert result["data"]["sources"]["requests"]["state"]=="unavailable"
+            assert ctx.reads==1
+        finally:
+            ADMIN_READ_CONTEXT.reset(token)
+        result=await reader.ainvoke({"view":"live"})
+        assert result["state"]=="unavailable"
+    asyncio.run(run())
