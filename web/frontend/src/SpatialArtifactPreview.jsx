@@ -1,10 +1,11 @@
 import React from "react";
 import {inspectSTL,spatialCommand,spatialViewAction,meshDisplayTransform,meshSourcePoint,meshPointDistance,meshSection,handGestureStep,packPreviewMeshes,parse3DXMLRepresentation,parse3DXMLPackage} from "./spatial-mesh.js";
 import {zipDirectory} from "./BinaryArtifactPreview.jsx";
-import {buildBoxStep,verifyBoxBounds} from "./cad-box.js";
+import {buildBoxStep,verifyBoxBounds,buildPolygonPrism,verifyPrismReadback} from "./cad-box.js";
 
 export function CadBoxAuthor(){
  const [input,setInput]=React.useState(["100","60","30"]),[job,setJob]=React.useState(null),[preview,setPreview]=React.useState(null),[notice,setNotice]=React.useState(""),[url,setUrl]=React.useState("");
+ const [mode,setMode]=React.useState("box"),[sketch,setSketch]=React.useState("0,0\n100,0\n100,30\n50,30\n50,60\n0,60");
  const serial=React.useRef(0);
  React.useEffect(()=>{
   if(!job)return;
@@ -19,29 +20,44 @@ export function CadBoxAuthor(){
     try{
      if(e.data?.ok!==true)throw Error(e.data?.error||"Local CAD import failed");
      const converted=packPreviewMeshes(e.data.meshes),meta=inspectSTL(converted.bytes);
-     if(!verifyBoxBounds(meta,job.dimensions))throw Error("Imported dimensions do not match the authored dimensions");
+     if(job.prism?!verifyPrismReadback(meta,converted.bytes,job.prism):!verifyBoxBounds(meta,job.dimensions))throw Error("Imported geometry does not match the authored bounds or volume");
      download=URL.createObjectURL(new Blob([job.bytes],{type:"model/step"}));
-     setUrl(download);setPreview(converted);setNotice("STEP kernel import and dimension readback verified. Export the new solid below.");
+     setUrl(download);setPreview(converted);setNotice(job.prism?"STEP kernel import, bounds and tessellated volume verified.":"STEP kernel import and dimension readback verified. Export the new solid below.");
     }catch(error){fail(String(error.message||"STEP verification failed").slice(0,300));}
    };
    const copy=job.bytes.slice();worker.postMessage({bytes:copy},[copy.buffer]);
   }catch(error){fail("Could not start local CAD verification.");}
   return()=>{active=false;if(timer!==null)clearTimeout(timer);worker?.terminate();if(download)URL.revokeObjectURL(download);};
  },[job]);
- const edit=(index,value)=>{setJob(null);setPreview(null);setUrl("");setNotice("");setInput(old=>old.map((v,i)=>i===index?value:v));};
+ const clear=()=>{setJob(null);setPreview(null);setUrl("");setNotice("");};
+ const edit=(index,value)=>{clear();setInput(old=>old.map((v,i)=>i===index?value:v));};
  function generate(e){
   e.preventDefault();setPreview(null);setUrl("");setJob(null);
   try{
-   if(input.some(v=>!v.trim()))throw Error("Enter all three dimensions.");
-   const dimensions=input.map(Number),bytes=buildBoxStep(dimensions);
-   setNotice("Verifying generated STEP with the local kernel…");setJob({id:++serial.current,dimensions,bytes});
+   if(mode==="polygon"){
+    if(!input[2].trim()||sketch.length>4096)throw Error("Enter a bounded sketch and extrusion height.");
+    const profile=sketch.trim().split(/\r?\n/).map(row=>{
+     const cells=row.split(",").map(v=>v.trim());
+     if(cells.length!==2||cells.some(v=>!/^[-+]?(?:\d+(?:\.\d{1,3})?|\.\d{1,3})$/.test(v)))throw Error("Use one X,Y coordinate pair per line, in millimetres.");
+     return cells.map(Number);
+    });
+    const prism=buildPolygonPrism(profile,Number(input[2]));
+    setJob({id:++serial.current,prism,bytes:prism.bytes,filename:"polygon-prism.step"});
+   }else{
+    if(input.some(v=>!v.trim()))throw Error("Enter all three dimensions.");
+    const dimensions=input.map(Number),bytes=buildBoxStep(dimensions);
+    setJob({id:++serial.current,dimensions,bytes,filename:"rectangular-prism.step"});
+   }
+   setNotice("Verifying generated STEP with the local kernel…");
   }catch(error){setNotice(error.message);}
  }
- return <section aria-label="Rectangular solid authoring" className="dz-center-detail"><h3>Parametric rectangular solid</h3>
- <p>Create a new millimetre-scale solid with six planar faces and shared boundary edges. The original file is not changed. Only export after local Open CASCADE import verifies the dimensions.</p>
- <form onSubmit={generate}>{["X length","Y width","Z height"].map((label,i)=><label key={label}>{label} (mm)<input type="number" required min=".01" max="100000" step=".001" value={input[i]} onChange={e=>edit(i,e.target.value)}/></label>)}<button type="submit">Generate and verify STEP</button></form>
+ return <section aria-label="Rectangular solid authoring" className="dz-center-detail"><h3>Parametric solid authoring</h3>
+ <p>Author a rectangular solid or extrude a closed, simple polygon sketch. Original files remain unchanged. Export requires local Open CASCADE readback.</p>
+ <label>Solid type<select value={mode} onChange={e=>{clear();setMode(e.target.value);}}><option value="box">Rectangular prism</option><option value="polygon">Extruded polygon</option></select></label>
+ <form onSubmit={generate}>{mode==="polygon"&&<><label>Polygon sketch (X,Y in mm)<textarea rows={7} maxLength={4096} value={sketch} onChange={e=>{clear();setSketch(e.target.value);}}/></label><p>One coordinate pair per line, 3–32 vertices. The last edge closes automatically. Concave outlines are supported; self-intersections, holes and curves are not.</p></>}
+ {["X length","Y width","Z height"].map((label,i)=>(mode==="box"||i===2)&&<label key={label}>{label} (mm)<input type="number" required min=".01" max="100000" step=".001" value={input[i]} onChange={e=>edit(i,e.target.value)}/></label>)}<button type="submit">Generate and verify STEP</button></form>
  <p role="status">{notice}</p>
- {preview&&job&&url&&<><a href={url} download="rectangular-prism.step">Download verified STEP</a><SpatialArtifactPreview key={job.id} bytes={preview.bytes} source={{label:"Authored planar solid · verified STEP preview",units:"mm"}} parts={preview.parts}/></>}
+ {preview&&job&&url&&<>{job.prism&&<p>Authored volume: {Number(job.prism.volume.toPrecision(9))} mm³ · {job.prism.vertexCount} sketch vertices.</p>}<a href={url} download={job.filename}>Download verified STEP</a><SpatialArtifactPreview key={job.id} bytes={preview.bytes} source={{label:"Authored planar solid · verified STEP preview",units:"mm"}} parts={preview.parts}/></>}
  </section>;
 }
 
