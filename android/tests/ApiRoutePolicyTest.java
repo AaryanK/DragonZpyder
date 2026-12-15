@@ -40,6 +40,12 @@ public final class ApiRoutePolicyTest {
         require(ApiRoutePolicy.route(true,"/dz/identity/v1/mobile/unknown/redeem")==null);
         require(ApiRoutePolicy.route(true,"/dz/identity/v1/mobile/google/%72edeem")==null);
         require(ApiRoutePolicy.route(true,"//evil.example/dz/identity/v1/mobile/google/redeem")==null);
+        String appearance="/dz/v2/personal/appearance";
+        require(appearance.equals(ApiRoutePolicy.route(true,appearance)));
+        require(!ApiRoutePolicy.nativePreauth(true,appearance));
+        require(ApiRoutePolicy.route(false,appearance)==null);
+        require(ApiRoutePolicy.route(true,appearance+"/other-owner")==null);
+        require(ApiRoutePolicy.route(true,appearance+"?owner=other")==null);
         String workflows="/dz/v2/personal/workflows";
         require(workflows.equals(ApiRoutePolicy.route(true,workflows)));
         String detail=workflows+"/00000000-0000-0000-0000-000000000001";
