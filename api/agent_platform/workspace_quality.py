@@ -15,7 +15,7 @@ LIMITS = {
     "slides": {"slides", "visual_slides", "native_shapes"},
 }
 MASKS = {
-    "docs": "documentId,body(content(paragraph(elements(textRun(content),inlineObjectElement),paragraphStyle(namedStyleType)),table,tableOfContents)),inlineObjects,tabs",
+    "docs": "documentId,body(content(paragraph(elements(textRun(content),inlineObjectElement),paragraphStyle(namedStyleType,pageBreakBefore),bullet),table,tableOfContents)),inlineObjects,tabs",
     "sheets": "spreadsheetId,sheets(properties(sheetId,title),charts(chartId),conditionalFormats,data(startRow,startColumn,rowData(values(userEnteredValue,effectiveValue))))",
     "slides": "presentationId,pageSize,slides(objectId,pageElements(objectId,size,transform,shape(shapeType,text(textElements(textRun(content))),shapeProperties),image,table,line,elementGroup,video,sheetsChart))",
 }
@@ -324,6 +324,7 @@ def compare_authoring(kind,data,spec):
             wanted={page+"_title":slide["title"]}
             if slide.get("subtitle"):wanted[page+"_sub"]=slide["subtitle"]
             for j,c in enumerate(slide.get("cards",[])):wanted[page+f"_card_{j}"]=c["heading"]+"\n"+c["body"]
+            for j,e in enumerate(slide.get("elements",[])):wanted[page+f"_element_{j}"]=e["text"]
             for key,value in wanted.items():
                 checked+=1
                 runs=objects(items.get(key,{}).get("shape",{}).get("text",{}).get("textElements"))
@@ -337,16 +338,19 @@ def compare_authoring(kind,data,spec):
         for block in objects(body["content"]):
             p=block.get("paragraph",{})
             text="".join(str(e.get("textRun",{}).get("content","")) for e in objects(p.get("elements"))).rstrip("\n")
-            if text.strip():actual.append((p.get("paragraphStyle",{}).get("namedStyleType","NORMAL_TEXT"),text))
-        wanted=[("TITLE",spec["title"])]
-        if spec.get("subtitle"):wanted.append(("SUBTITLE",spec["subtitle"]))
+            if text.strip():actual.append((p.get("paragraphStyle",{}).get("namedStyleType","NORMAL_TEXT"),text,bool(p.get("bullet")),bool(p.get("paragraphStyle",{}).get("pageBreakBefore"))))
+        wanted=[("TITLE",spec["title"],False,False)]
+        if spec.get("subtitle"):wanted.append(("SUBTITLE",spec["subtitle"],False,False))
         for section in spec["sections"]:
-            wanted.append(("HEADING_"+str(section.get("level",1)),section["heading"]))
-            for text in section["paragraphs"]:
-                wanted.extend(("NORMAL_TEXT",p) for p in text.split("\n") if p.strip())
-        for i,(style,text) in enumerate(wanted):
+            wanted.append(("HEADING_"+str(section.get("level",1)),section["heading"],False,section.get("page_break_before",False)))
+            for text in section.get("paragraphs",[]):
+                wanted.extend(("NORMAL_TEXT",p,False,False) for p in text.split("\n") if p.strip())
+            wanted.extend(("NORMAL_TEXT",item,True,False) for item in section.get("list_items",[]))
+        for i,(style,text,bullet,page_break) in enumerate(wanted):
             checked+=1
-            if i>=len(actual) or actual[i]!=(style,text):
+            # A default heading style can itself include pageBreakBefore;
+            # only assert the explicit page break when it was requested.
+            if i>=len(actual) or actual[i][:3]!=(style,text,bullet) or (page_break and not actual[i][3]):
                 fail("planned_document_paragraph_mismatch",paragraph=i+1)
         if len(actual)!=len(wanted):fail("planned_document_paragraph_count_mismatch")
     return {"status":"needs_repair" if issues else "pass","checked":checked,"issues":issues}
