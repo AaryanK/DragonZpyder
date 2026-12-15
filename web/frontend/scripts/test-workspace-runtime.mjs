@@ -362,3 +362,38 @@ test("remembered widget tab storage is bounded, owner scoped, schema free and cl
   if(descriptor)Object.defineProperty(globalThis,"sessionStorage",descriptor);else delete globalThis.sessionStorage;
  }
 });
+
+
+test("numeric worksheet tab drafts retain baseline and values without storing text or server authority",async()=>{
+ const {readWorksheetDraft,saveWorksheetDraft,clearPersonalDrafts}=await import("../src/draft-storage.js");
+ const descriptor=Object.getOwnPropertyDescriptor(globalThis,"sessionStorage"),store=new Map();
+ const storage={getItem:k=>store.get(k)??null,setItem:(k,v)=>store.set(k,String(v)),removeItem:k=>store.delete(k)};
+ Object.defineProperty(globalThis,"sessionStorage",{configurable:true,value:storage});
+ const key="dz.personal.worksheet-drafts.v1",a="a".repeat(64),b="b".repeat(64);
+ const draft={baseline:["12","18"],values:["35",""]};
+ try{
+  assert.equal(saveWorksheetDraft("owner-a",a,draft),true);
+  assert.deepEqual(readWorksheetDraft("owner-a",a),draft);
+  assert.equal(readWorksheetDraft("owner-a",b),undefined);
+  assert.equal(saveWorksheetDraft("owner-a",b,{...draft,revision:1}),false);
+  assert.equal(saveWorksheetDraft("owner-a",b,{baseline:["12"],values:["private text"]}),false);
+  assert.equal(saveWorksheetDraft("owner-a",b,{baseline:["12"],values:["1","2"]}),false);
+  assert.equal(saveWorksheetDraft("owner-a","raw schema",draft),false);
+  assert.equal(readWorksheetDraft("owner-b",a),undefined);
+  assert.equal(store.has(key),false);
+  for(let i=0;i<66;i++)assert.equal(saveWorksheetDraft("owner-a",i.toString(16).padStart(64,"0"),draft),true);
+  assert.equal(JSON.parse(store.get(key)).entries.length,64);
+  assert.equal(readWorksheetDraft("owner-a","0".repeat(64)),undefined);
+  assert.equal(saveWorksheetDraft("owner-a",a,draft),true);
+  assert.equal(saveWorksheetDraft("owner-a",a,undefined),true);
+  assert.equal(readWorksheetDraft("owner-a",a),undefined);
+  store.set(key,JSON.stringify({owner:"owner-a",entries:[[a,{...draft,revision:1}],[b,draft]]}));
+  assert.equal(readWorksheetDraft("owner-a",a),undefined);
+  assert.deepEqual(readWorksheetDraft("owner-a",b),draft);
+  clearPersonalDrafts();assert.equal(store.size,0);
+  storage.setItem=()=>{throw Error("quota");};
+  assert.equal(saveWorksheetDraft("owner-a",a,draft),false);
+ }finally{
+  if(descriptor)Object.defineProperty(globalThis,"sessionStorage",descriptor);else delete globalThis.sessionStorage;
+ }
+});
