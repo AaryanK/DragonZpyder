@@ -46,6 +46,13 @@ public final class ApiRoutePolicyTest {
         require(ApiRoutePolicy.route(false,appearance)==null);
         require(ApiRoutePolicy.route(true,appearance+"/other-owner")==null);
         require(ApiRoutePolicy.route(true,appearance+"?owner=other")==null);
+        String memory="/dz/v2/personal/memory";
+        for(String path:new String[]{memory,memory+"/settings",memory+"/profile",memory+"/00000000-0000-0000-0000-000000000001"}){
+            require(path.equals(ApiRoutePolicy.route(true,path)));require(ApiRoutePolicy.route(false,path)==null);require(!ApiRoutePolicy.nativePreauth(true,path));
+        }
+        require(ApiRoutePolicy.route(true,memory+"?owner=other")==null);
+        require(ApiRoutePolicy.route(true,memory+"/other-owner")==null);
+        require(ApiRoutePolicy.route(true,memory+"/settings/extra")==null);
         String workflows="/dz/v2/personal/workflows";
         require(workflows.equals(ApiRoutePolicy.route(true,workflows)));
         String detail=workflows+"/00000000-0000-0000-0000-000000000001";
