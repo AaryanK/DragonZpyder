@@ -1,5 +1,13 @@
 # Codebase change records
 
+## 2026-12-14 — Authoring capability preflight and bounded visual repair
+
+- `api/agent_platform/workspace_authoring.py`, `api/agent_platform/workspace_formula_security.py`, `api/agent_platform/workspace_quality.py`, `api/agent_platform/mcp_managed_catalog.py`: Preflight compiler features, readable geometry and actual provider schemas; strengthen local formula admission.
+- `api/agent_platform/artifact_formats.py`, `api/agent_platform/artifacts.py`, `api/agent_platform/file_skills.py`: Preserve absolute/mixed spreadsheet references; independently calculate admitted formulas, reject known calculation failures, expose compact layout repair without changing content.
+- `api/agent_platform/office_visual_render.py`, `api/agent_platform/computer_artifacts.py`, `api/agent_platform/workspace_document_review.py`: Source-bound document raster assessment, persisted vision receipts, one safe same-run native repair, candidate re-render and verified version publication. Existing authorization, media budgets and computer grants are unchanged.
+- `api/tests/test_workspace_quality.py`, `api/tests/test_shared_artifacts.py`, `api/tests/test_office_visual_render.py`: Cover strict verdict and identity, repair and partial/unknown outcomes, format content preservation, formula errors and real Office rasterization.
+- `docs/workspace-authoring-qualification.md`, `docs/codebase/FILE_INDEX.md`: Record scope, exact limitations and qualification gates. No shared inference/context/retry changes; no merge/deployment.
+
 ## 2026-12-14 — Everyday authoring primitives and readback
 
 - `api/agent_platform/workspace_authoring.py`: Compile native flat lists, section page breaks, bounded freeform slides, and sheet navigation controls without changing authorization or batch limits.
