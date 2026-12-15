@@ -1,5 +1,10 @@
 # Codebase change records
 
+## 2026-12-15 — PI03 / PI08 real local generative-agent comparison
+
+- `api/tests/test_agent_evaluation.py`: add opt-in actual offline Qwen 0.5B/1.5B inference using the canonical Deep Agents/LangGraph harness, paired synthetic arithmetic, extraction and virtual-artifact objectives, independent content/readback oracles, exact revisions, measured wall times and bounded tool/model calls. Local CPU adapter is test-only and does not touch gateway routing, middleware, hosted credentials or user data. No inferred memory correctness, hosted cost, deployment qualification or routing profile eligibility.
+- `.github/workflows/dragonzpyder-api.yml`: dedicated local generative comparison job downloads only two pinned safetensors/tokenizer snapshots, runs offline and prints per-case and paired evidence. Actual results pending; this diagnostic is not the required 30-case production model profile or end-to-end deployed qualification.
+
 ## 2026-12-15 — PI01 / PI02 / PI05 longitudinal qualification and deeper retrieval
 
 - `api/agent_platform/semantic_memory.py`: expand local semantic retrieval from 64 to the full 200-record native store when the unchanged 48k character and five-second limits permit; age-stratified candidate selection prevents long recent entries consuming the entire bounded sample. Exact lexical and recall-consent rules remain intact; no new persistence or inference transport.

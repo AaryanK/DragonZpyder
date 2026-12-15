@@ -108,3 +108,145 @@ def test_runner_closes_runtime_after_startup_failure(monkeypatch):
     with pytest.raises(RuntimeError, match="synthetic startup failure"):
         asyncio.run(eval_runner.evaluate(["virtual-workspace"]))
     assert events == ["start", "close"]
+
+
+# Local generative qualification is deliberately test-only. It compares
+# actual pinned model inference on the canonical harness; never register
+# these measurements as hosted gateway routing profiles.
+def test_actual_local_agent_model_comparison():
+    import asyncio
+    import hashlib
+    import json
+    import os
+    import re
+    import time
+    from typing import Any
+    from uuid import uuid4
+    import pytest
+    root=os.getenv("DZ_CI_LOCAL_GENERATIVE_ROOT")
+    if not root:
+        pytest.skip("Dedicated real local generative model CI job")
+    revision=os.environ["GITHUB_SHA"]
+    from transformers import AutoTokenizer,AutoModelForCausalLM
+    import torch
+    from langchain_core.language_models.chat_models import BaseChatModel
+    from langchain_core.messages import AIMessage
+    from langchain_core.outputs import ChatResult,ChatGeneration
+    from langchain_core.utils.function_calling import convert_to_openai_tool
+    from pydantic import PrivateAttr
+    from langgraph.checkpoint.memory import MemorySaver
+    from agent_platform.harness import build_frontier_agent
+    from agent_platform.runtime import summarize_agent_result
+    from agent_platform.evaluation import compare_personal_execution
+
+    class LocalChat(BaseChatModel):
+        """Disposable adapter for actual offline Qwen chat-template inference."""
+        _tokenizer: Any=PrivateAttr()
+        _model: Any=PrivateAttr()
+        _calls: int=PrivateAttr(default=0)
+        def __init__(self,path):
+            super().__init__()
+            self._tokenizer=AutoTokenizer.from_pretrained(path,local_files_only=True,trust_remote_code=False)
+            self._model=AutoModelForCausalLM.from_pretrained(path,local_files_only=True,trust_remote_code=False,
+                use_safetensors=True,torch_dtype=torch.float32).eval()
+        @property
+        def _llm_type(self):return "isolated-local-qwen-evaluation"
+        def bind_tools(self,tools,**kwargs):
+            return self.bind(tools=[convert_to_openai_tool(t) for t in tools])
+        def get_num_tokens(self,text):
+            return len(self._tokenizer.encode(text,add_special_tokens=False))
+        def get_num_tokens_from_messages(self,messages,tools=None):
+            return sum(self.get_num_tokens(str(m.content))+16 for m in messages)
+        def _generate(self,messages,stop=None,run_manager=None,**kwargs):
+            self._calls+=1
+            if self._calls>8:raise RuntimeError("Local evaluation call budget exhausted")
+            converted=[]
+            for m in messages:
+                role={"human":"user","ai":"assistant","system":"system","tool":"tool"}.get(m.type)
+                if role is None:raise ValueError("Unsupported evaluation message role")
+                content=m.content if isinstance(m.content,str) else json.dumps(m.content,ensure_ascii=False)
+                entry={"role":role,"content":content}
+                if role=="assistant" and getattr(m,"tool_calls",None):
+                    entry["tool_calls"]=[{"type":"function","function":{"name":t["name"],"arguments":t["args"]}} for t in m.tool_calls]
+                converted.append(entry)
+            prompt=self._tokenizer.apply_chat_template(converted,tools=kwargs.get("tools") or None,
+                tokenize=False,add_generation_prompt=True)
+            data=self._tokenizer(prompt,return_tensors="pt")
+            if data.input_ids.shape[-1]>16000:raise RuntimeError("Local evaluation context bound")
+            with torch.inference_mode():
+                output=self._model.generate(**data,max_new_tokens=180,do_sample=False,
+                    pad_token_id=self._tokenizer.eos_token_id)
+            body=self._tokenizer.decode(output[0,data.input_ids.shape[-1]:],skip_special_tokens=True).strip()
+            calls=[]
+            for match in re.finditer(r"<tool_call>\s*(.*?)\s*</tool_call>",body,re.S):
+                item=json.loads(match.group(1))
+                if not isinstance(item,dict) or not isinstance(item.get("name"),str) or not isinstance(item.get("arguments"),dict):
+                    raise ValueError("Invalid model-produced tool call")
+                calls.append({"name":item["name"],"args":item["arguments"],"id":uuid4().hex,"type":"tool_call"})
+            if len(calls)>4:raise ValueError("Local evaluation tool batch bound")
+            text=re.sub(r"<tool_call>.*?</tool_call>","",body,flags=re.S).strip()
+            return ChatResult(generations=[ChatGeneration(message=AIMessage(content=text,tool_calls=calls))])
+
+    # Fixed paired cases and independent outcome checks, not self-reported
+    # success. These are synthetic objectives, not production credentials.
+    # Two model arms receive the same canonical harness and the same cases.
+    cases=[
+        ("arithmetic","What is 37 plus 48? Reply with just the integer.",None,"85"),
+        ("extract","The order ID is A17, warehouse B4, quantity 9. Reply with the warehouse code only.",None,"B4"),
+        ("artifact","Use write_file to create /workspace/result.txt with exactly the text 'Inventory total: 42'. Then use read_file to check it. Finally report the path.","/workspace/result.txt","Inventory total: 42"),
+        ("artifact2","Create /workspace/plan.txt containing exactly 'Review before release'. Read it back using read_file before replying.","/workspace/plan.txt","Review before release"),
+    ]
+    arms={"qwen-0.5b":"c89bee90d9f811437d9735454613c35b4a3c4dc8",
+          "qwen-1.5b":"fb163acb387a011a0cd205b259aa1b253299a05d"}
+    torch.set_num_threads(4)
+    records=[];details=[]
+    async def invoke(model,case):
+        model._calls=0
+        graph=build_frontier_agent(model,MemorySaver())
+        return await asyncio.wait_for(graph.ainvoke({"messages":[{"role":"user","content":case[1]}]},
+            config={"configurable":{"thread_id":uuid4().hex},"recursion_limit":18}),timeout=150)
+    for arm,model_revision in arms.items():
+        model=LocalChat(str(Path(root)/arm))
+        for case in cases:
+            case_id,_,path,expected=case
+            started=time.monotonic();passed=False;execution=False;artifact=False;failure=None
+            try:
+                result=asyncio.run(invoke(model,case))
+                report=summarize_agent_result(result)
+                if path:
+                    file=result.get("files",{}).get(path,{})
+                    content=file.get("content",[])
+                    actual="\n".join(content) if isinstance(content,list) and all(isinstance(v,str) for v in content) else None
+                    artifact=actual==expected
+                    execution=path in report["artifact_readback_paths"]
+                    passed=artifact and execution and report["status"]=="completed"
+                else:
+                    passed=report["answer"].strip().rstrip(".")==expected and report["status"]=="completed"
+                    execution=passed
+            except Exception as exc:
+                failure=type(exc).__name__
+            elapsed=(time.monotonic()-started)*1000
+            evidence=hashlib.sha256((revision+":"+model_revision+":"+case_id+":"+str(uuid4())).encode()).hexdigest()
+            # A zero USD inference API cost is measured by the absence of any
+            # external model calls; runner compute costs are not represented.
+            records.append({"strategy":arm,"case_id":case_id,"suite":"local-canonical-harness",
+                "revision":revision,"evaluation_class":"independent-oracle","evidence_id":evidence,
+                "passed":passed,"memory_correct":False,"execution_verified":execution,
+                "artifact_verified":artifact,"cost_usd":0,"latency_ms":elapsed})
+            details.append({"model":arm,"model_revision":model_revision,"case_id":case_id,
+                "passed":passed,"artifact_verified":artifact,"execution_verified":execution,
+                "duration_ms":round(elapsed),"actual_model_calls":model._calls,"failure_type":failure})
+            print("DZ_LOCAL_AGENT_CASE "+json.dumps(details[-1],sort_keys=True),flush=True)
+        del model
+        import gc
+        gc.collect()
+    comparison=compare_personal_execution(records,baseline="qwen-0.5b",candidate="qwen-1.5b",
+        suite="local-canonical-harness",revision=revision,expected_cases=[c[0] for c in cases])
+    comparison.update({"model_revisions":arms,"case_results":details,"memory_evaluated":False,
+        "cost_scope":"provider API only; excludes runner compute","routing_profile_eligible":False,
+        "production_qualification":False,"user_data_used":False})
+    print("DZ_REAL_LOCAL_AGENT_COMPARISON "+json.dumps(comparison,sort_keys=True),flush=True)
+    assert comparison["complete"] and all(d["actual_model_calls"]>0 for d in details)
+    # No fixed winner and no fake success. At least one actual successful
+    # task per arm is required to qualify this limited diagnostic.
+    assert all(any(d["model"]==arm and d["passed"] for d in details) for arm in arms)

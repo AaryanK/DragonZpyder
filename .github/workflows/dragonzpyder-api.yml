@@ -52,6 +52,35 @@ jobs:
           OMP_NUM_THREADS: "2"
           MKL_NUM_THREADS: "2"
         run: python -m pytest -q -s tests/test_semantic_memory.py
+  local-generative-agent-comparison:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install CPU-only local model and canonical harness dependencies
+        run: |
+          python -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -r api/requirements-agent.txt transformers==4.49.0 pytest
+      - name: Fetch two pinned reviewed safetensors models
+        run: |
+          python -c "from huggingface_hub import snapshot_download; snapshot_download('Qwen/Qwen2.5-0.5B-Instruct',revision='c89bee90d9f811437d9735454613c35b4a3c4dc8',local_dir='/tmp/dz-local-generative/qwen-0.5b',allow_patterns=['*.json','*.txt','*.safetensors'])"
+          python -c "from huggingface_hub import snapshot_download; snapshot_download('Qwen/Qwen2.5-1.5B-Instruct',revision='fb163acb387a011a0cd205b259aa1b253299a05d',local_dir='/tmp/dz-local-generative/qwen-1.5b',allow_patterns=['*.json','*.txt','*.safetensors'])"
+      - name: Run paired actual local generative-agent execution tests
+        working-directory: api
+        env:
+          DZ_CI_LOCAL_GENERATIVE_ROOT: /tmp/dz-local-generative
+          HF_HUB_OFFLINE: "1"
+          TRANSFORMERS_OFFLINE: "1"
+          OMP_NUM_THREADS: "4"
+          MKL_NUM_THREADS: "4"
+        run: python -m pytest -q -s tests/test_agent_evaluation.py -k actual_local_agent_model_comparison
   agent-stack-imports:
     runs-on: ubuntu-latest
     permissions:
