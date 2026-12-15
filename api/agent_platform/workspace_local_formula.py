@@ -32,6 +32,10 @@ FUNCTIONS={
 PRECEDENCE={"=":10,"<>":10,"<":10,"<=":10,">":10,">=":10,"&":20,"+":30,"-":30,"*":40,"/":40,"^":50}
 
 
+class UnsupportedFormula(ValueError):
+    """Outside the independently verified evaluator semantics."""
+
+
 class CalculationError(ValueError):
     def __init__(self,code="VALUE"):
         self.code=code
@@ -407,7 +411,7 @@ def calc_function(name,args):
         keys=matrix(args[1])
         if len(keys)!=1 and len(keys[0])!=1:raise CalculationError()
         keys=args[1].flat()
-        if name=="MATCH" and numeric(args[2])!=0:raise CalculationError()
+        if name=="MATCH" and numeric(args[2])!=0:raise UnsupportedFormula("Approximate lookups are unsupported")
         if name=="XLOOKUP" and len(matrix(args[2]))!=len(matrix(args[1])):raise CalculationError()
         if name=="XLOOKUP" and (len(matrix(args[2])[0])!=len(matrix(args[1])[0]) or len(args[2].flat())!=len(keys)):raise CalculationError()
         for index,key in enumerate(keys):
@@ -417,7 +421,7 @@ def calc_function(name,args):
         raise CalculationError("NA")
     if name in ("VLOOKUP","HLOOKUP"):
         rows=matrix(args[1]);index=integer(args[2]);exact=not truth(args[3])
-        if not exact:raise CalculationError()
+        if not exact:raise UnsupportedFormula("Approximate lookups are unsupported")
         if name=="VLOOKUP":
             if not 1<=index<=len(rows[0]):raise CalculationError("REF")
             for row in rows:
@@ -500,7 +504,7 @@ def evaluate_workbook(book,expected_by_sheet):
         except (ZeroDivisionError,OverflowError,ArithmeticError) as error:
             raise CalculationError("DIV0" if isinstance(error,ZeroDivisionError) else "NUM") from None
         except ValueError as error:
-            if isinstance(error,CalculationError) or str(error)=="Formula calculation budget exceeded":raise
+            if isinstance(error,(CalculationError,UnsupportedFormula)) or str(error)=="Formula calculation budget exceeded":raise
             raise CalculationError("NUM") from None
 
     for key in plans:read(key)
