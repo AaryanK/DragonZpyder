@@ -1,5 +1,53 @@
 # Codebase change records
 
+## 2026-12-15 — Explicit integrated candidate change inventory
+
+- `.github/workflows/android-apk.yml`: Run Android compile, emulator and native route/presentation qualification for the adaptive branch; results apply to the tested revision.
+- `.github/workflows/mcp-connections.yml`: Include public specialist probe in the isolated MCP security qualification; authentication failures remain visible.
+- `android/app/src/androidTest/java/xyz/dragonzpyder/android/NativeMcpReadContractTest.java`: Exercise exact native MCP read/action/continuation and review validation.
+- `android/app/src/androidTest/java/xyz/dragonzpyder/android/PersonalMemoryContractTest.java`: Test explicit memory consent, source validation, correction and stale confirmation.
+- `android/app/src/androidTest/java/xyz/dragonzpyder/android/ProjectPlanningContractTest.java`: Verify project planning and revision-bound readback.
+- `android/app/src/androidTest/java/xyz/dragonzpyder/android/TaskWorkspaceProfilesTest.java`: Test native task-profile choice and preference validation.
+- `android/app/src/main/java/xyz/dragonzpyder/android/ApiRoutePolicy.java`: Allow only exact first-party adaptive and memory review routes with the existing native realm boundary.
+- `android/app/src/main/java/xyz/dragonzpyder/android/DragonApi.java`: Use existing authenticated request routes, exact plan/action/memory identities and post-write readback; reconcile upstream recovery/authoring client changes.
+- `android/app/src/main/java/xyz/dragonzpyder/android/MainActivity.java`: Expose native project planning, task profiles, MCP action review/continuation, memory controls and explicit learning suggestions.
+- `android/app/src/main/java/xyz/dragonzpyder/android/NativeChatView.kt`: Present native task-specific controls, reachable approvals and optional memory suggestions without automatic execution.
+- `android/app/src/main/java/xyz/dragonzpyder/android/NativeMcpReadContract.java`: Validate native MCP tool input, exact action schema and reviewed provider response/continuation.
+- `android/app/src/main/java/xyz/dragonzpyder/android/PersonalMemoryContract.java`: Validate explicit recall settings, memory records, preference suggestions and consolidated source identities.
+- `android/app/src/main/java/xyz/dragonzpyder/android/ProjectPlanningContract.java`: Validate bounded project-plan fields, dependency identifiers and returned revision.
+- `android/app/src/main/java/xyz/dragonzpyder/android/TaskWorkspaceProfiles.java`: Validate native adaptive task/workspace preferences.
+- `android/tests/ApiRoutePolicyTest.java`: Test route allowlist and cross-realm rejection for new native controls.
+- `api/Dockerfile`: Optional local semantic-memory provisioning using reviewed dependencies; no deployed activation is implied.
+- `api/agent_platform/evaluation.py`: Compare paired independently verified task outcomes, memory correctness, cost and latency without claiming deployment qualification.
+- `api/agent_platform/mcp_actions.py`: Enforce expected schema digest and current account action authority before preparation; preserve integrated recovery and operation bindings.
+- `api/agent_platform/mcp_connection_http.py`: Expose bounded native schema/read/action controls through existing authenticated and isolated MCP authority.
+- `api/agent_platform/mcp_managed_catalog.py`: Preserve explicit specialist read-only grants and native tool discovery restrictions together with upstream authoring and recovery.
+- `api/agent_platform/memory.py`: Owner-scoped persistent memory, correction, explicit consent, source recheck and derived consolidation.
+- `api/agent_platform/personal_execution_strategy.py`: Select eligible request-level model only using independently reviewed comparable evidence; no default change without opt-in.
+- `api/agent_platform/personal_knowledge.py`: Derive explicit preferences, conflicts and conservative equivalence without destructive memory merging.
+- `api/agent_platform/project_planning.py`: Persist owner-scoped project plans and derive transitive priority/deadline attention from explicit relationships.
+- `api/agent_platform/user_context.py`: Retrieve bounded consented historical excerpts, project state and relevant approved memory through existing context interfaces.
+- `api/requirements-semantic-memory.txt`: Declare optional local embedding dependencies, separate from default model inference.
+- `api/tests/mcp_egress_ci_fixture.py`: Permit exact reviewed test destinations in the isolated synthetic MCP security fixture.
+- `api/tests/mcp_egress_linux_canary.sh`: Exercise real namespace isolation and reviewed specialist access with existing egress rules.
+- `api/tests/test_mcp_adapter.py`: Regression tests for opt-in exact specialist endpoints and fail-closed capability discovery.
+- `api/tests/test_memory_database_reuse.py`: Verify reuse of existing personal memory storage and authoritative owner boundaries.
+- `api/tests/test_personal_execution_strategy.py`: Validate paired benchmark gating, allowlist, explicit consent and safe default routing.
+- `api/tests/test_project_planning_postgres.py`: Test real PostgreSQL project revisions, concurrency, owner isolation and persistent goal attention.
+- `web/frontend/src/NativeMcpCenter.jsx`: Expose reviewed native connected-app tools and existing action-review controls.
+- `web/frontend/src/NativeMcpWorkspace.jsx`: Render dockable native tool panels and explicit typed handoff without inventing provider grants.
+- `web/frontend/src/PersonalMemoryControls.jsx`: Offer explicit account memory control, correction and reviewed preference suggestions.
+- `web/frontend/src/ProjectPlanning.jsx`: Edit owner-scoped objectives, priorities, deadlines and dependencies with readback.
+- `web/frontend/src/adaptive-workspace-policy.js`: Choose bounded task-native presentation using confirmed preferences and current source/lock constraints.
+- `web/frontend/src/cad-box.js`: Author bounded analytic rectangular-prism STEP source and verify supported round-trip geometry.
+- `web/frontend/src/extension-table.js`: Stage bounded shared-table changes with exact revision and authorization boundaries.
+- `web/frontend/src/native-mcp-controls.js`: Validate native tool schema input and typed result/handoff presentation.
+- `web/frontend/src/runtime.jsx`: Retain the integrated runtime while connecting adaptive presentation and persistent workspace controls.
+- `web/frontend/src/shared-table-views.js`: Project the same validated shared application draft into records and numeric analysis with confirmed revision writes.
+- `web/frontend/src/workspace-controller.js`: Reconcile adaptive workspace behavior with current controller and explicit save/readback contract.
+
+Integrated CI is required at the reconciled revision. The local-model diagnostic failed its acceptance gate and the authenticated scholarly provider remains blocked; neither is certified by these records. No deployment or Railway configuration changes.
+
 ## 2026-12-15 — Integrated adaptive guidance and inventory correction
 
 - `api/agent_platform/surfaces/web.py`: retain task-adaptive composition guidance at the initial bound Web surface, not only in the richer schema-discovery tool. Preserve explicit choices and the memory, source and authority boundaries.
