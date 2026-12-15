@@ -50,6 +50,7 @@ export function taskEvidence({widgets=[],artifacts=[],appResults=[],hasSources=f
  // These are recorded, validated payload types and artifact metadata, not a
  // user's identity, occupation, inferred demographics or hidden prompt text.
  if(extensions.some(x=>SPATIAL.has(x)))choose("spatial",["files"],"Recorded CAD or mesh file");
+ else if(types.has("native_mcp_tool"))choose("apps",["work"],"Proposed native connected capability");
  else if(Array.isArray(appResults)&&appResults.length)choose("apps",["apps"],"Recorded connected-app view");
  else if(types.has("scientific_view"))choose("learning",["work"],"Interactive scientific model");
  else if(extensions.some(x=>ANALYSIS.has(x)))choose("analysis",["files"],"Recorded spreadsheet or data file");
@@ -83,7 +84,8 @@ export function chooseTaskWorkspace({proposal=null,evidence,profiles={},feedback
  if(compatible)return {layout:profile,task,reason,personalized:true,category};
  if(history&&history.dismissed>=3&&history.dismissed>2*history.accepted)return null;
  const covers=layout=>validDeskLayout(layout)&&required.every(id=>layout.panels.some(p=>p.id===id));
- const layout=covers(proposal)?proposal:TASK_LAYOUTS[task];
+ let layout=covers(proposal)?proposal:TASK_LAYOUTS[task];
+ if(task==="apps"&&!covers(layout)&&required.includes("work"))layout=preset([["chat",2],["work",4],["apps",2]]);
  if(!covers(layout))return null;
  return validDeskLayout(layout)?{layout,task,reason,personalized:false,category}:null;
 }
