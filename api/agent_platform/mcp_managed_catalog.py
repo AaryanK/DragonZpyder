@@ -52,6 +52,7 @@ class ManagedMcpRunCatalog(McpRunCatalog):
             raise ConnectionDenied("Public MCP is restricted to authorized foreground chat")
         self._routine_request = routine_request if not scheduled and authorize is not None else None
         self._origin_request_id = origin_request_id
+        self._recovery_scope=None
         self._workspace_cards=workspace_cards if not scheduled and authorize is not None else None
         self._app_results = app_results if not scheduled and authorize is not None else None
         self._app_policies = app_policies or {}
@@ -234,7 +235,8 @@ class ManagedMcpRunCatalog(McpRunCatalog):
                 draft=await mcp_actions.prepare(self.manager,owner=self.owner,alias=provider_id,
                     capability=tool_name,arguments=arguments,conversation_id=self.conversation_id,
                     automatic_chat=provider_id in self._automatic_accounts,
-                    routine_request=self._routine_request,provider_read=True,origin_request_id=self._origin_request_id)
+                    routine_request=self._routine_request,provider_read=True,origin_request_id=self._origin_request_id,
+                    **({"recovery_scope":self._recovery_scope} if self._recovery_scope is not None else {}))
                 return await _dispatch_foreground_draft(self,draft,self._routine_request)
 
         started = monotonic()
@@ -388,6 +390,10 @@ async def _dispatch_foreground_draft(catalog,draft,routine):
     from uuid import UUID
     aid=UUID(draft["action_id"])
     provider_result={}
+    if draft.get("recovery_requires_review") is True:
+        return {"action_id":str(aid),"state":"pending_user_approval","status":"approval_required",
+                "tool_name":draft["tool_name"],"executed":False,"expires_at":draft["expires_at"],
+                "review_location":"Connected Apps > Pending actions"}
     if draft["state"]=="pending" and not draft.get("question"):
         draft=await mcp_actions.approve(catalog.manager,owner=catalog.owner,aid=aid,
             approval_digest=draft["approval_digest"],authorize=catalog._authorize,
@@ -528,9 +534,12 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
                     **({"routine_request":routine} if routine else {}),
                     **({"origin_request_id":catalog._origin_request_id} if getattr(catalog,"_origin_request_id",None) else {}),
                     **({"dynamic":True} if dynamic_pair(provider_id,tool_name) else {}),
-                    **({"automatic_chat":True} if provider_id in getattr(catalog,"_automatic_accounts",()) else {}))
+                    **({"automatic_chat":True} if provider_id in getattr(catalog,"_automatic_accounts",()) else {}),
+                    **({"recovery_scope":catalog._recovery_scope} if getattr(catalog,"_recovery_scope",None) is not None else {}))
                 if draft.get("state")=="connection_authorization_required":
                     return draft
+                if draft.get("recovery_reused") is True and draft.get("state")=="completed":
+                    return await _dispatch_foreground_draft(catalog,draft,routine)
                 if routine and draft.get("routine_request_id")==str(routine[0]):
                     action_id=draft["action_id"]
                     dispatch_attempted=True
@@ -597,7 +606,8 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
                     capability=name,arguments=args,conversation_id=catalog.conversation_id,
                     routine_request=catalog._routine_request,dynamic=True,
                     automatic_chat=account in catalog._automatic_accounts,
-                    origin_request_id=catalog._origin_request_id,operation_key=key)
+                    origin_request_id=catalog._origin_request_id,operation_key=key,
+                    **({"recovery_scope":catalog._recovery_scope} if getattr(catalog,"_recovery_scope",None) is not None else {}))
                 if draft.get("state")=="connection_authorization_required":return draft
                 return await _dispatch_foreground_draft(catalog,draft,catalog._routine_request)
         try:
@@ -801,7 +811,7 @@ async def managed_catalog_tools(
     selected_account_ids: list[str], scheduled: bool = False,
     objective: str | None = None, authorize=None,durable_grant=None,conversation_id=None,telemetry=None,
     automatic_account_ids=(),routine_request=None,live_actions=None,app_results=None,public_entries=(),
-    action_only_account_ids=(),origin_request_id=None,workspace_cards=None,artifact_context=None,
+    action_only_account_ids=(),origin_request_id=None,workspace_cards=None,artifact_context=None,recovery_scope=None,
 ) -> list:
     started=monotonic()
     outcome="unknown"
@@ -811,7 +821,7 @@ async def managed_catalog_tools(
             selected_account_ids=selected_account_ids,scheduled=scheduled,objective=objective,
             authorize=authorize,durable_grant=durable_grant,conversation_id=conversation_id,telemetry=telemetry,
             automatic_account_ids=automatic_account_ids,routine_request=routine_request,live_actions=live_actions,app_results=app_results,public_entries=public_entries,
-            action_only_account_ids=action_only_account_ids,origin_request_id=origin_request_id,workspace_cards=workspace_cards,artifact_context=artifact_context)
+            action_only_account_ids=action_only_account_ids,origin_request_id=origin_request_id,workspace_cards=workspace_cards,artifact_context=artifact_context,recovery_scope=recovery_scope)
         count=len(tools)
         outcome="returned"
         return tools
@@ -834,7 +844,7 @@ async def _managed_catalog_tools(
     selected_account_ids: list[str], scheduled: bool = False,
     objective: str | None = None, authorize=None,durable_grant=None,conversation_id=None,telemetry=None,
     automatic_account_ids=(),routine_request=None,live_actions=None,app_results=None,public_entries=(),
-    action_only_account_ids=(),origin_request_id=None,workspace_cards=None,artifact_context=None,
+    action_only_account_ids=(),origin_request_id=None,workspace_cards=None,artifact_context=None,recovery_scope=None,
 ) -> list:
     """Only a trusted, authenticated caller may choose account IDs.
 
@@ -914,6 +924,7 @@ async def _managed_catalog_tools(
         automatic_account_ids=automatic,routine_request=routine_request,app_results=app_results,app_policies=app_policies,public_entries=public_entries,origin_request_id=origin_request_id,workspace_cards=workspace_cards,
     )
     catalog._artifact_context = artifact_context if not scheduled and authorize is not None and routine_request is not None else None
+    catalog._recovery_scope=recovery_scope
     bound = catalog_tools(catalog)
     # No live action or automatic foreground account receives durable authority.
     if scheduled or (selected_account_ids and not automatic and not public_entries):

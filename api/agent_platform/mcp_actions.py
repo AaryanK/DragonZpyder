@@ -149,7 +149,7 @@ def _approval_arguments(payload):
     return preview_arguments(payload["arguments"],payload["artifact_binding"])
 
 
-async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=None,automatic_chat=False,routine_request=None,dynamic=False,app_view=None,provider_read=False,origin_request_id=None,operation_key=None,artifact_ids=None,artifact_context=None,artifact_bindings=None):
+async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=None,automatic_chat=False,routine_request=None,dynamic=False,app_view=None,provider_read=False,origin_request_id=None,operation_key=None,artifact_ids=None,artifact_context=None,artifact_bindings=None,recovery_scope=None):
     require_action_gate()
     if type(arguments) is not dict or len(canonical(arguments))>16000:
         raise ConnectionDenied("Action arguments exceed bound")
@@ -229,11 +229,39 @@ async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=Non
             aid=uuid5(NAMESPACE_URL,digest({"owner":owner,"request":payload["routine_request_id"],"stage":operation_key}))
         else:
             aid=uuid5(NAMESPACE_URL,digest({"owner":owner,"payload":stable}))
-    fingerprint=digest(payload)
-    sealed=manager.cipher.seal(owner,"action:"+str(aid),payload)
     async with manager.pool.acquire() as db:
         async with db.transaction():
             await db.execute("SELECT pg_advisory_xact_lock(hashtextextended($1,0))","dz-mcp-action:"+owner)
+            needs_review=False
+            if recovery_scope is not None:
+                from .foreground_recovery import prior_action_decision
+                rows=await db.fetch("""SELECT * FROM dz_mcp_action_approvals WHERE owner_id=$1
+                    AND created_at>=now()-interval '7 days' ORDER BY created_at DESC LIMIT 512""",owner)
+                if len(rows)>=512:
+                    raise ConnectionDenied("Recovery action history exceeds safe reconciliation bound")
+                priors=[]
+                for row in rows:
+                    prior=manager.cipher.open(owner,"action:"+str(row["id"]),row["encrypted_payload"])
+                    if digest(prior)!=row["approval_digest"]:
+                        raise ConnectionDenied("Recovery action receipt integrity mismatch")
+                    if (prior.get("conversation_id")==payload.get("conversation_id") and
+                        (prior.get("origin_request_id") in recovery_scope["origins"]
+                         or prior.get("routine_request_id")==recovery_scope["root"]
+                         or prior.get("recovery_root_request_id")==recovery_scope["root"])):
+                        priors.append((row,prior))
+                decision,existing=prior_action_decision(payload,priors,provider_read=provider_read)
+                if decision=="reuse":
+                    return {**approval_view(manager,owner,existing),"recovery_reused":True}
+                if decision=="blocked":
+                    raise ConnectionDenied("Prior external operation remains uncertain; reconcile before dispatch")
+                if decision=="review":
+                    needs_review=True
+                    payload.pop("routine_request_id",None)
+                    payload.pop("routine_automatic_chat",None)
+                    aid=uuid4()
+                payload["recovery_root_request_id"]=recovery_scope["root"]
+            fingerprint=digest(payload)
+            sealed=manager.cipher.seal(owner,"action:"+str(aid),payload)
             if "routine_request_id" in payload:
                 existing=await db.fetchrow("SELECT * FROM dz_mcp_action_approvals WHERE owner_id=$1 AND id=$2",owner,aid)
                 if existing is not None:
@@ -252,7 +280,7 @@ async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=Non
                 (id,owner_id,approval_digest,encrypted_payload,expires_at,state,receipt)
                 VALUES($1,$2,$3,$4,now()+interval '15 minutes','pending',$5::jsonb) RETURNING *""",aid,owner,fingerprint,sealed,
                 json.dumps({"provider_read":True}) if provider_read else None)
-    return approval_view(manager,owner,row)
+    return {**approval_view(manager,owner,row),**({"recovery_requires_review":True} if needs_review else {})}
 
 
 async def list_pending(manager,owner):
