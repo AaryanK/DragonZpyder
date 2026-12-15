@@ -3,7 +3,7 @@ import { UiIcon } from "./UiIcon.jsx";
 import DOMPurify from "dompurify";
 import { marked } from "marked";
 import { BinaryArtifactPreview } from "./BinaryArtifactPreview.jsx";
-import { SpatialArtifactPreview,CadArtifactPreview } from "./SpatialArtifactPreview.jsx";
+import { SpatialArtifactPreview,CadArtifactPreview,CadBoxAuthor } from "./SpatialArtifactPreview.jsx";
 import {evaluateWorkbook,workbookAddress} from "./workbook-calc.js";
 import { useWorkspaceState,workspaceState,requestJson } from "./runtime.jsx";
 
@@ -489,6 +489,7 @@ function LibrarySession({onClose,dashboard=false,session,workspaceScope=null,wor
   const current=()=>workspaceState.firstParty&&workspaceState.session===session&&(!workspaceScope||workspaceState.conversationId===workspaceScope&&!workspaceState.archiveSelected);
   const saveLock=useRef(false);
   const canAttach=workspace.firstParty&&workspace.session&&workspace.nativeCapabilities.artifacts_enabled===true&&!workspace.archiveSelected&&!workspace.sending&&typeof window!=="undefined"&&location.pathname==="/app";
+  const [cadAuthorOpen,setCadAuthorOpen]=useState(false);
   const [files,setFiles]=useState([]),[query,setQuery]=useState(""),[filter,setFilter]=useState("all"),[loading,setLoading]=useState(true),[error,setError]=useState("");
   const request=useRef(null);
   const [truncated,setTruncated]=useState(false);
@@ -581,6 +582,7 @@ function LibrarySession({onClose,dashboard=false,session,workspaceScope=null,wor
   const pageSize=25,lastPage=Math.max(0,Math.ceil(shown.length/pageSize)-1),currentPage=Math.min(pageIndex,lastPage);
   const size=n=>!Number.isSafeInteger(n)||n<0?"Size unavailable":n<1024?n+" B":n<1048576?(n/1024).toFixed(1)+" KB":(n/1048576).toFixed(1)+" MB";
   return <div className={"dz-center-stack"+(dashboard?" v4-files-page":"")}><div className="dz-center-intro"><h2>{workspaceScope?"Workspace file editor":dashboard?"Files":"Library"}</h2><p>{workspaceScope?"Recorded conversation files and their saved revisions.":"Files you've uploaded and work DragonZpyder has produced."}</p></div>
+    {dashboard&&<details className="dz-center-info" open={cadAuthorOpen} onToggle={e=>setCadAuthorOpen(e.currentTarget.open)}><summary>Create CAD solid</summary>{cadAuthorOpen&&<CadBoxAuthor/>}</details>}
     {dashboard&&<div className="v4-filter-row"><div role="group" aria-label="File category">{categories.map(([value,title])=><button type="button" key={value} aria-pressed={category===value} onClick={()=>setCategory(value)}>{title}</button>)}</div><div role="group" aria-label="File layout">{["grid","list"].map(value=><button type="button" key={value} aria-pressed={layout===value} onClick={()=>setLayout(value)}>{value==="grid"?"Grid":"List"}</button>)}</div></div>}
     <div className="dz-center-search"><UiIcon name="search"/><input type="search" aria-label="Search files" placeholder="Search files" value={query} onChange={e=>setQuery(e.target.value)}/></div>
     <div className="dz-library-toolbar"><div className="dz-library-filters" role="group" aria-label="File type">{[["all","All files"],["generated","Generated"],["upload","Uploaded"]].map(([value,title])=><button type="button" key={value} aria-pressed={filter===value} onClick={()=>setFilter(value)}>{title}</button>)}</div><label className="dz-library-sort">Sort <select aria-label="Sort files" value={sort} onChange={e=>setSort(e.target.value)}><option value="newest">Newest first</option><option value="name">Name A–Z</option><option value="reverse">Name Z–A</option><option value="size">Largest first</option></select></label><button type="button" className="dz-center-small-button" disabled={loading} onClick={()=>void refresh()}>Refresh files</button></div><p role="status">{!loading&&!error?`${shown.length} of ${files.length} files${truncated?" (listing limit reached)":""}`:""}</p>
