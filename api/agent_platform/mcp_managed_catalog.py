@@ -537,6 +537,7 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
         column_widths maps zero-based string column indices to integer pixels from 50–600.
         Optional template_id selects a built-in profile from load_authoring_skill; slide layouts
         cards/comparison/stack/title also remain supported. Structured formulas only admit local approved functions.
+        Structured plans that cannot meet requested feature minima or readable slide layouts fail before creation.
         Raw updates remain supported through the existing authorization path.
         For a hypothetical SaaS forecast use authoring={template:"saas_forecast",assumptions:{...}}
         with explicitly provided inputs or clearly labeled defaults. This creates three live scenarios,
@@ -547,7 +548,7 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
         Preserve existing file IDs on partial failure; never replay uncertain writes.
         """
         from .workspace_results import result_object,failure
-        from .workspace_quality import inspect, requirements, read_arguments, authoring_ranges, merge_sheet_readbacks, compare_authoring, field_argument, resource
+        from .workspace_quality import inspect, requirements, read_arguments, merge_sheet_readbacks, compare_authoring, field_argument, resource, preflight_structured_features, preflight_read_schema
         from .workspace_authoring import compile_authoring, partition, plan_digest
         from .workspace_cell_checks import validate_checks, compare_checks
         from .google_workspace_mcp import endpoint
@@ -584,6 +585,11 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
                 minima["slides"]=max(minima.get("slides",0),len(authoring["slides"]))
             if authoring is not None and kind=="docs":
                 minima["headings"]=max(minima.get("headings",0),len(authoring["sections"]))
+            if authoring is not None:
+                missing=preflight_structured_features(kind,authoring,minima)
+                if missing:
+                    return {"status":"failed","stage":"preflight","error_code":"workspace_structured_feature_unavailable",
+                            "missing_features":missing,"message":"The structured plan cannot satisfy requested features; no file was created."}
             if creation.get("contentMimeType")!=expected:
                 raise ValueError("Workspace creation MIME type mismatch")
             # Match the actual action admission bound before creating an empty file.
@@ -613,6 +619,7 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
                         validate_arguments(remote,{**batch,id_key:"pending_document_id"})
             # Read capability must also be present before creation.
             read_info=await catalog.describe(editor_account,read)
+            verification_spans=preflight_read_schema(kind,read_info.get("input_schema"),authoring)
         except Exception as exc:
             return {**failure(exc,read=True),"stage":"preflight","retryable":False}
         async def stage(account,name,args,key):
@@ -681,7 +688,7 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
                 if inventory_result.get("result_truncated"):raise ValueError("Inventory truncated")
                 inventory=resource(kind,inventory_result.get("result"))
                 parts=[]
-                for span in authoring_ranges(authoring):
+                for span in verification_spans:
                     args={**read_arguments(kind,ident,read_info["input_schema"]),"ranges":[span]}
                     part=await catalog.invoke(editor_account,read,args,read_info["schema_sha256"],
                                               workspace_read_context=read_context)
