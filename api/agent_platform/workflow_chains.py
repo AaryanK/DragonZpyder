@@ -252,24 +252,34 @@ def validate_chain(chain: ToolChain, *, dependencies, allow_computer, available=
                     if set(step.arguments)!=set(target) or step.bindings:
                         raise ValueError("Dataset identity must be literal")
                 else:
-                    if set(step.arguments)-set(target)-{"expected_revision","values","value_kind"} or ("values" not in step.arguments and "values" not in step.bindings):
+                    if set(step.arguments)-set(target)-{"expected_revision","values","value_kind","expected_labels"} or ("values" not in step.arguments and "values" not in step.bindings):
                         raise ValueError("Dataset values are required")
                     value_ref=step.bindings.get("values")
                     if value_ref is not None and (value_ref.source not in previous_steps or not value_ref.path or value_ref.path[0]!="result"):
                         raise ValueError("Dataset values must bind an earlier structured step result")
+                    labels=step.arguments.get("expected_labels")
+                    if labels is not None:
+                        if not isinstance(labels,list) or not 1<=len(labels)<=24 or any(type(label) is not str or not label.strip() or len(label)>120 for label in labels) or len(set(labels))!=len(labels):
+                            raise ValueError("Invalid expected dataset labels")
+                    if value_ref is not None and previous_steps.get(value_ref.source)=="workflow_dataset":
+                        projection=next(p for p in chain.steps if p.id==value_ref.source)
+                        if value_ref.path!=["result","values"] or labels!=projection.arguments.get("labels") or step.arguments.get("value_kind","numeric")!=projection.arguments.get("value_kind","numeric"):
+                            raise ValueError("Projected values must match literal target labels and kind")
                     revision_ref=step.bindings.get("expected_revision")
                     if revision_ref is not None:
                         prior=next((p for p in chain.steps if p.id==revision_ref.source and p.id in previous_steps),None)
                         if prior is None or prior.tool not in {"workspace_values_get","workspace_values_update"} or revision_ref.path!=["result","revision"] or any(prior.arguments.get(k)!=v for k,v in target.items()):
                             raise ValueError("Revision must refer to the same dataset")
-                    payload={k:v for k,v in step.arguments.items() if k not in target}
+                    payload={k:v for k,v in step.arguments.items() if k not in target and k!="expected_labels"}
                     if revision_ref is not None:
                         payload["expected_revision"]=1
                     if value_ref is not None:
-                        payload["values"]=["0","0"]
+                        payload["values"]=["0"]*(len(labels) if labels is not None else 2)
                     else:
                         payload["values"]=_workspace_scalar_values(payload.get("values"),payload.get("value_kind","numeric"))
                     patch=WorkspaceValuesPatch.model_validate(payload)
+                    if labels is not None and len(labels)!=len(patch.values):
+                        raise ValueError("Target labels and values must have the same length")
                     if patch.expected_revision==0:
                         raise ValueError("Only an existing saved dataset can be updated")
             except (ValueError,TypeError,KeyError,AttributeError):
