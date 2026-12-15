@@ -154,7 +154,7 @@ function PersonalMemoryPanel({compact=false,embedded=false,onClose}={}) {
   React.useEffect(()=>{if(embedded||new URLSearchParams(location.search).get("panel")==="memory"){setOpen(true);load();}},[embedded]);
   const trigger=<button id="personal-memory-open" aria-label="Personal memory" type="button" className="nav-link dz-center-nav-link" onClick={()=>{setOpen(true);load();}}><span className="nav-glyph"><UiIcon name="idea"/></span><span>{compact?"Memory":"Personal memory"}</span></button>;
   const content=<section ref={dialogRef} className={embedded?"v4-product-body v4-memory-page":"camera-capture-panel dz-memory-panel"} role={embedded?"region":"dialog"} aria-modal={embedded?undefined:true} aria-label="Personal memory">
-      <div className="camera-capture-header"><h2>Personal memory</h2><button type="button" aria-label="Close memory" disabled={busy} onClick={embedded?onClose:close}>{embedded?"Back to chat":"×"}</button></div>
+      <div className="camera-capture-header"><h2>Personal memory</h2><button type="button" aria-label={embedded?"Back to chat":"Close memory"} disabled={busy} onClick={embedded?onClose:close}>{embedded?"Back to chat":"×"}</button></div>
       {embedded&&<><div className="v4-memory-hero"><span className="v4-memory-symbol"><UiIcon name="idea" size={34}/></span><div><h3>Make it personal.</h3><p>Choose what DragonZpyder can remember and recall in future conversations.</p></div></div>{loaded&&<div className="v4-stat-grid"><article><small>Saved memories</small><strong>{items.length}</strong></article><article><small>Chat recall allowed</small><strong>{items.filter(item=>item.recall_in_chat===true).length}</strong></article><article><small>Stored only</small><strong>{items.filter(item=>item.recall_in_chat!==true).length}</strong></article></div>}<h3 className="v4-section-title">Add a memory</h3></>}
       {firstParty&&session&&<PersonalMemoryControls key={String(session)} session={session} refreshKey={refreshKey}/>}
       <p>Save only information you choose. Memories allowed in chat may be sent to the model. Removing a memory does not remove older chat history.</p>
@@ -661,8 +661,25 @@ function V4SidebarProjects({state,onManage}){
     <button type="button" className="v4-project-link" onClick={onManage}><UiIcon name="folder" size={17}/><span>Project folders</span><span aria-hidden="true">›</span></button>
   </div>;
 }
+function V4ProjectAttention({session,onOpen,refreshKey}){
+ const [receipt,setReceipt]=React.useState(null),[failed,setFailed]=React.useState(false);
+ React.useEffect(()=>{
+  const c=new AbortController();setReceipt(null);setFailed(false);
+  requestJson("/dz/v2/personal/projects/attention",{signal:c.signal}).then(value=>{
+   if(c.signal.aborted||workspaceState.session!==session)return;
+   if(!Array.isArray(value.items)||value.items.length>20||!value.items.every(x=>typeof x.project_id==="string"&&typeof x.name==="string"&&Array.isArray(x.reasons)&&x.reasons.every(r=>["target_date_passed","target_date_approaching","pending_dependencies","high_priority"].includes(r))))throw Error("Invalid project attention");
+   setReceipt(value);
+  }).catch(()=>{if(!c.signal.aborted&&workspaceState.session===session)setFailed(true);});
+  return()=>c.abort();
+ },[session,refreshKey]);
+ const labels={target_date_passed:"Target date passed",target_date_approaching:"Target date approaching",pending_dependencies:"Pending dependencies",high_priority:"High priority"};
+ return <section className="v4-product-card" aria-label="Project attention"><h3>Projects needing attention</h3>
+ <p>Based on saved priorities, target dates and dependencies. No work starts automatically.</p>
+ {failed?<p role="status">Project recommendations unavailable.</p>:!receipt?<p role="status">Loading project priorities…</p>:receipt.items.length===0?<p>No recorded project reminders.</p>:receipt.items.map(x=><div className="v4-filter-row" key={x.project_id}><span>{x.name} — {x.reasons.map(r=>labels[r]).join(", ")}</span><button type="button" onClick={()=>onOpen(x.project_id)}>Review plan</button></div>)}
+ {receipt?.truncated&&<p>More projects may require review.</p>}</section>;
+}
 function V4Projects({state,onClose}){
- const [plansEnabled,setPlansEnabled]=React.useState(false);
+ const [plansEnabled,setPlansEnabled]=React.useState(false),[attentionRefresh,setAttentionRefresh]=React.useState(0);
  const [data,setData]=React.useState(null),[error,setError]=React.useState(""),[busy,setBusy]=React.useState(false),[name,setName]=React.useState(""),[selected,setSelected]=React.useState(null),[rename,setRename]=React.useState(""),[conversation,setConversation]=React.useState("");
  const controller=React.useRef(null);
  const route="/dz/v2/personal/projects";
@@ -674,9 +691,10 @@ function V4Projects({state,onClose}){
  return <section className="v4-product-body" aria-label="Project folders"><header className="v4-page-heading"><div><h2>Projects</h2><p>Organize your conversations into personal project folders. Folders do not change memory or tool permissions.</p></div><button type="button" onClick={onClose}>Back to chat</button></header>
  <form className="v4-filter-row" onSubmit={async e=>{e.preventDefault();if(await mutate("","POST",{id:crypto.randomUUID(),name:name.trim()}))setName("");}}><input aria-label="Project name" maxLength={80} required value={name} onChange={e=>setName(e.target.value)} placeholder="New project name"/><button disabled={busy||!data||!name.trim()} type="submit">Create project</button></form>
  {error&&<p role="alert">{error}</p>}{!data&&!error&&<p role="status">Loading projects…</p>}{data?.length===0&&<p>No projects yet.</p>}
+ {plansEnabled&&<V4ProjectAttention session={state.session} refreshKey={attentionRefresh+":"+JSON.stringify(data?.map(p=>[p.id,p.name]))} onOpen={id=>{const p=data?.find(x=>x.id===id);if(p){setSelected(id);setRename(p.name);setConversation("");}}}/>}
  <div className="v4-product-grid">{data?.map(x=><article className="v4-product-card" key={x.id}><UiIcon name="folder"/><h3>{x.name}</h3><p>{x.conversations.length} chats</p><button type="button" aria-pressed={selected===x.id} onClick={()=>{setSelected(x.id);setRename(x.name);setConversation("");}}>Open project</button></article>)}</div>
  {active&&<article className="v4-product-card"><h3>{active.name}</h3><form className="v4-filter-row" onSubmit={async e=>{e.preventDefault();await mutate("/"+active.id,"PATCH",{name:rename.trim()});}}><input aria-label="Rename project" maxLength={80} required value={rename} onChange={e=>setRename(e.target.value)}/><button type="submit" disabled={busy||!rename.trim()||rename.trim()===active.name}>Rename</button></form>
- {plansEnabled&&<ProjectPlanning key={active.id} project={active} projects={data} session={state.session}/>}
+ {plansEnabled&&<ProjectPlanning key={active.id} project={active} projects={data} session={state.session} onSaved={()=>setAttentionRefresh(n=>n+1)}/>}
  <form className="v4-filter-row" onSubmit={async e=>{e.preventDefault();if(await mutate("/"+active.id+"/conversations/"+conversation,"PUT"))setConversation("");}}><select aria-label="Add conversation" value={conversation} onChange={e=>setConversation(e.target.value)}><option value="">Select a conversation</option>{native.filter(x=>!active.conversations.some(y=>y.id===x.id)).map(x=><option key={x.id} value={x.id}>{x.title||"Conversation"}</option>)}</select><button type="submit" disabled={busy||!conversation}>Move to project</button></form>
  {active.conversations.map(x=><div className="v4-filter-row" key={x.id}><button type="button" onClick={()=>{onClose();void state.openConversation?.(x.id,{archived:false});}}>{x.title||"Conversation"}</button><button disabled={busy} type="button" onClick={()=>void mutate("/"+active.id+"/conversations/"+x.id,"DELETE")}>Remove from folder</button></div>)}
  <button type="button" disabled={busy} onClick={async()=>{if(window.confirm("Delete this folder? Its conversations will be kept.")&&await mutate("/"+active.id,"DELETE"))setSelected(null);}}>Delete folder</button></article>}{state.nativeCapabilities.shared_applications_enabled===true&&<SharedApplications key={state.session.accountId||state.profile?.id} session={state.session}/>} {state.nativeCapabilities.extensions_enabled===true&&<ExtensionLibrary key={"extensions:"+(state.session.accountId||state.profile?.id)} session={state.session}/>}</section>;

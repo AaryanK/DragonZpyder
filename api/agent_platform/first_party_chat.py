@@ -35,7 +35,7 @@ from .surfaces import SURFACES
 from .gateway_protocol import MAX_AGENT_RESPONSE_TEXT
 from .product_appearance import AppearanceInput, get_appearance, update_appearance, appearance_tools, LayoutFeedback, record_layout_feedback
 from .user_context import UserContext, user_context_tools, ConversationTitleInput, rename_conversation
-from .project_planning import ProjectPlanUpdate, read_project_plan, update_project_plan
+from .project_planning import ProjectPlanUpdate, read_project_plan, update_project_plan, read_project_attention
 
 router = APIRouter(prefix="/v2/personal", tags=["first-party-personal"])
 
@@ -469,6 +469,17 @@ def _project_plans_ready(request):
     _projects_ready(request)
     if not getattr(request.app.state,"personal_project_plans_ready",False):
         raise HTTPException(503,"Project planning unavailable")
+
+
+@router.get("/projects/attention")
+async def get_project_attention(request:Request):
+    owner=await _owner(request,changing=False)
+    _project_plans_ready(request)
+    async with _conversation_db() as db:
+        result=await read_project_attention(db,owner=owner,today=datetime.now(timezone.utc).date())
+    if await _owner(request,changing=False)!=owner:
+        raise HTTPException(403,"Project authority revoked")
+    return result
 
 
 @router.get("/projects/{project_id}/planning")

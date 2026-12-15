@@ -60,3 +60,21 @@ def test_project_plan_revision_fence_and_readback():
             await update_project_plan(db,owner="owner",project_id=uuid4(),payload=payload)
         assert e.value.status_code==404 and db.writes==1
     asyncio.run(run())
+
+
+def test_project_attention_orders_explicit_deadlines_dependencies_and_priority():
+    from datetime import date
+    from agent_platform.project_planning import project_attention
+    (a,b,c),graph=fixture_graph()
+    graph[a]["plan"]=ProjectPlan(objective="Complete report",priority="high",target_date="2026-12-14",dependencies=[b])
+    graph[b]["plan"]=ProjectPlan(objective="Check data",priority="critical",target_date="2026-12-18")
+    graph[c]["plan"]=ProjectPlan(objective="Paused",priority="critical",target_date="2026-01-01",state="paused")
+    graph[c]["revision"]=1
+    result=project_attention(graph,today=date(2026,12,15))
+    assert [r["project_id"] for r in result["items"]]==[str(a),str(b)]
+    assert result["items"][0]["reasons"]==["target_date_passed","pending_dependencies"]
+    assert result["items"][1]["reasons"]==["target_date_approaching"]
+    assert all(r["requires_user_action"] for r in result["items"])
+    assert project_attention(graph,today=date(2026,12,15),limit=1)["truncated"]
+    graph[b]["plan"]=ProjectPlan(state="completed")
+    assert project_attention(graph,today=date(2026,12,15))["items"][0]["reasons"]==["target_date_passed"]

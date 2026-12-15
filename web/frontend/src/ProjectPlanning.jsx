@@ -7,7 +7,7 @@ const valid=(v,id)=>v?.project_id===id&&Number.isSafeInteger(v.revision)&&v.revi
  (v.plan.target_date===null||typeof v.plan.target_date==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(v.plan.target_date))&&
  Array.isArray(v.plan.dependencies)&&v.plan.dependencies.length<=20&&v.plan.dependencies.every(d=>typeof d==="string"&&/^[a-f0-9-]{36}$/i.test(d))&&Array.isArray(v.pending_dependencies);
 
-export function ProjectPlanning({project,projects,session}){
+export function ProjectPlanning({project,projects,session,onSaved}){
  const [snapshot,setSnapshot]=React.useState(null),[draft,setDraft]=React.useState(null),[notice,setNotice]=React.useState(""),[busy,setBusy]=React.useState(false);
  const controller=React.useRef(null),flight=React.useRef(false);
  const route="/dz/v2/personal/projects/"+encodeURIComponent(project.id)+"/planning";
@@ -29,7 +29,7 @@ export function ProjectPlanning({project,projects,session}){
    if(!valid(value,project.id)||value.revision!==snapshot.revision+1||!same(value.plan,draft))throw Error("Unconfirmed plan");
    const readback=await requestJson(route,{signal:c.signal});
    if(!valid(readback,project.id)||readback.revision!==value.revision||!same(readback.plan,value.plan))throw Error("Plan changed");
-   if(live(c)){setSnapshot(readback);setDraft(readback.plan);setNotice("Project plan saved and read back.");}
+   if(live(c)){setSnapshot(readback);setDraft(readback.plan);setNotice("Project plan saved and read back.");onSaved?.();}
   }catch{if(live(c)){setSnapshot(null);setDraft(null);setNotice("Plan save unconfirmed. Refresh before editing again.");}}
   finally{if(live(c)){flight.current=false;setBusy(false);}}
  }

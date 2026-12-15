@@ -1,5 +1,9 @@
 # Implementation and execution flows
 
+### Personal project attention (review branch, 2026-12-15)
+
+`project_planning.py` reads the canonical owner project graph and derives bounded priority/deadline/dependency recommendations. `first_party_chat.py` exposes an authenticated read-only portfolio endpoint and `user_context.py` exposes relevant foreground context. The Web project manager requests the same projection and refreshes after revision-checked save/readback. This is not a scheduler, notification service or objective completion receipt. Existing Hatchet activation and approval remain separate. UTC day is explicit; no local deadline inference.
+
 ## Universal adaptive computing environment — AUI00 reconciliation (2026-12-13)
 
 Baseline: develop `a28350cf64bedcbe7bc52881d3a64c0a1bb76a50`, 825 tree entries, with 50 open PRs returned on the first review page. This is a targeted architectural audit of the modules below and branch/PR metadata, not an exhaustive line-by-line audit or production certification. The four user screenshots demonstrate native layout and sample dataset rendering, separate task-state controls, and real PR data represented as text; they do not prove persistence, reactive edits, authorization, accessibility, or durable execution.

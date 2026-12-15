@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import json
-from datetime import date
+from datetime import date, timedelta
 from typing import Literal
 from uuid import UUID
 
@@ -105,6 +105,42 @@ def project_plan_view(graph,project_id):
     return {"project_id":str(project_id),"revision":entry["revision"],"plan":plan.model_dump(mode="json"),
         "dependencies":deps,"pending_dependencies":pending,
         "note":"User-maintained planning status. It does not verify execution or authorize any action."}
+
+
+def project_attention(graph, *, today, limit=20):
+    """Prioritize incomplete user-maintained goals without scheduling actions."""
+    if not isinstance(today,date) or type(limit) is not int or not 1<=limit<=20:
+        raise ValueError("Invalid attention query")
+    priorities={"critical":0,"high":1,"normal":2,"low":3}
+    rows=[]
+    for pid,entry in graph.items():
+        p=entry["plan"]
+        if not entry["revision"] or p.state not in ("planned","active") or not (p.objective.strip() or p.dependencies):
+            continue
+        view=project_plan_view(graph,pid)
+        target=date.fromisoformat(p.target_date) if p.target_date else None
+        overdue=target is not None and target<today
+        due_soon=target is not None and today<=target<=today+timedelta(days=7)
+        reasons=[]
+        if overdue:reasons.append("target_date_passed")
+        elif due_soon:reasons.append("target_date_approaching")
+        if view["pending_dependencies"]:reasons.append("pending_dependencies")
+        if not reasons and p.priority in ("critical","high"):reasons.append("high_priority")
+        if not reasons:continue
+        key=(0 if overdue else 1 if due_soon else 2,priorities[p.priority],target or date.max,
+             0 if view["pending_dependencies"] else 1,str(pid))
+        rows.append((key,{"project_id":str(pid),"name":entry["name"],"revision":entry["revision"],
+            "priority":p.priority,"state":p.state,"target_date":p.target_date,
+            "objective":p.objective[:400],"reasons":reasons,
+            "pending_dependencies":view["pending_dependencies"],"requires_user_action":True}))
+    rows.sort(key=lambda r:r[0])
+    return {"as_of_utc_date":today.isoformat(),"items":[r[1] for r in rows[:limit]],
+        "truncated":len(rows)>limit,
+        "note":"Derived planning reminders only; no background execution, notification or verified completion is implied."}
+
+
+async def read_project_attention(db,*,owner,today):
+    return project_attention(await load_graph(db,owner),today=today)
 
 
 async def read_project_plan(db,*,owner,project_id):

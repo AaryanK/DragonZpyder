@@ -1,5 +1,11 @@
 # Codebase change records
 
+## 2026-12-15 — PI02/PI05/PI06 project attention and memory accessibility
+
+- `api/agent_platform/project_planning.py`, `first_party_chat.py`, `user_context.py`: derive bounded owner-scoped portfolio recommendations from explicit objectives, priorities, UTC target dates and dependency status. Foreground-only read, no inferred completion, notification, schedule or tool authorization. Endpoint rechecks owner before return.
+- `web/frontend/src/PersonalTemplate.jsx`, `ProjectPlanning.jsx`: display current project attention and refresh after confirmed planning changes; correct embedded memory navigation accessible name to match visible text, addressing both prior browser failures. No test weakening.
+- `api/tests/test_project_planning.py`: date, dependency, paused/completed exclusion and bounded ordering fixtures. Prior API run 49477225130 passed all five jobs; Web run 49477008020 had two accessible-name failures; new exact revision validation pending.
+
 ## 2026-12-15 — PI07 project and intelligence CI gates
 
 - Include new Personal intelligence, project planning, embedding ranking and execution strategy tests in the existing agent-stack CI job. Extend API push qualification to the parent PR branch and allow manual CI dispatch (no deployment).
