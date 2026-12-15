@@ -23,6 +23,11 @@ MIN_SIMILARITY=0.60
 # Its profile is explicit; unknown profiles never silently change scoring.
 E5_MIN_SIMILARITY=0.80
 E5_MIN_MARGIN=0.025
+# A uniquely strong relative neighbor may be useful even when its absolute
+# cosine is just below the main threshold. Admit at most that single source
+# and only with a stricter margin; the actual model negative gate remains.
+E5_RELATIVE_MIN_SIMILARITY=0.78
+E5_RELATIVE_MIN_MARGIN=0.045
 _SLOT=Lock()
 _EXECUTOR=ThreadPoolExecutor(max_workers=1,thread_name_prefix="personal-semantic")
 
@@ -64,7 +69,7 @@ def unit(vector,dimension):
     return [x/norm for x in vector]
 
 
-def hybrid_rank(lexical,selected,vectors,minimum=MIN_SIMILARITY,margin=0):
+def hybrid_rank(lexical,selected,vectors,minimum=MIN_SIMILARITY,margin=0,*,relative_minimum=None,relative_margin=None):
     """Keep strongest lexical sources, fill from semantic neighbors, never merge facts."""
     if len(selected)>MAX_CANDIDATES or len(vectors)!=len(selected)+1:
         raise ValueError("Embedding result count mismatch")
@@ -82,6 +87,11 @@ def hybrid_rank(lexical,selected,vectors,minimum=MIN_SIMILARITY,margin=0):
     if margin and not lexical and len(ranked)>1 and ranked[1][0]-ranked[0][0]<margin:
         # A weakly distinguished best neighbor is not reliable personal context.
         semantic=[]
+    if (not semantic and not lexical and len(ranked)>1
+            and relative_minimum is not None and relative_margin is not None
+            and -ranked[0][0]>=relative_minimum
+            and ranked[1][0]-ranked[0][0]>=relative_margin):
+        semantic=[ranked[0][2]]
     result=[];seen=set()
     for row in [*lexical[:2],*semantic,*lexical[2:]]:
         if row.get("recall_in_chat") is not True:
@@ -147,7 +157,9 @@ async def retrieve(records,query,*,encode=None,path=None):
         vectors=await asyncio.wait_for(asyncio.wrap_future(job),timeout=5)
         profile=embedding_profile() if encode is None else "sentence-similarity"
         return hybrid_rank(lexical,selected,vectors,minimum=E5_MIN_SIMILARITY if profile=="e5-retrieval" else MIN_SIMILARITY,
-            margin=E5_MIN_MARGIN if profile=="e5-retrieval" else 0),True
+            margin=E5_MIN_MARGIN if profile=="e5-retrieval" else 0,
+            relative_minimum=E5_RELATIVE_MIN_SIMILARITY if profile=="e5-retrieval" else None,
+            relative_margin=E5_RELATIVE_MIN_MARGIN if profile=="e5-retrieval" else None),True
     except asyncio.CancelledError:
         raise
     except Exception:

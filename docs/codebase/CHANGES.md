@@ -1,5 +1,10 @@
 # Codebase change records
 
+## 2026-12-15 — PI01 full-capacity retrieval quality repair
+
+- `api/agent_platform/semantic_memory.py`: the real E5 full-capacity test exposed the preexisting piano/instrument paraphrase miss (prior measured cosine .7848). Retain the primary threshold and ambiguity gate; allow one uniquely separated fallback neighbor only above .78 absolute similarity with at least .045 relative margin, and never when lexical evidence or fewer than two neighbors exists. No change to time/character budget, privacy, persistence or authorization.
+- `api/tests/test_semantic_memory.py`: preserve the failed old-source and unrelated-negative cases, add precise weak/ambiguous/single-neighbor rejection tests and report actual full-capacity target/distractor similarities. Revised real-model qualification pending.
+
 ## 2026-12-15 — PI04 authenticated scholarly specialist onboarding
 
 - `api/agent_platform/mcp_connections.py`: add optional operator-reviewed Consensus OAuth configuration (`DRAGONZPYDER_CONSENSUS_OAUTH_JSON`) with the official resource endpoint and exact foreground search grant. Issuer, scopes and registration must be reviewed, not guessed. Use existing PKCE, encrypted account store and live grant checks; deny all dynamic actions, scheduled reads, primitive grants and automatic write consent.

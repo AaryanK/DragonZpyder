@@ -119,6 +119,13 @@ def test_real_local_embedding_comparison():
     t=time.perf_counter()
     found,used=asyncio.run(retrieve(full,"Which musical instrument do I practice?",path=path))
     full_ms=(time.perf_counter()-t)*1000
+    _,full_selected=candidates(full,"Which musical instrument do I practice?")
+    full_vectors=_encode(path,["Which musical instrument do I practice?",*[r["content"] for r in full_selected]])
+    fq=unit(full_vectors[0],len(full_vectors[0]))
+    scores=[sum(a*b for a,b in zip(fq,unit(v,len(fq)))) for v in full_vectors[1:]]
+    print("DZ_FULL_CAPACITY_SCORES "+json.dumps({"target":scores[full_selected.index(old)],
+        "max_other":max(v for r,v in zip(full_selected,scores) if r!=old),"candidate_count":len(full_selected),
+        "latency_ms":full_ms}),flush=True)
     assert used and old in found and private not in found
     found,used=asyncio.run(retrieve([private,*full[1:]],"Which musical instrument do I practice?",path=path))
     assert used and old in found and private not in found
@@ -129,3 +136,15 @@ def test_real_local_embedding_comparison():
         "user_data_used":False,"paid_inference_calls":0,"case_results":details}
     print("DZ_EMBEDDING_COMPARISON "+json.dumps(report,sort_keys=True))
     assert hybrid>=baseline and hybrid>=5
+
+
+
+def test_relative_semantic_recovery_requires_both_absolute_floor_and_strict_margin():
+    import math
+    target,other=row("Piano"),row("Warehouse")
+    def vector(score):return [score,math.sqrt(1-score*score)]
+    kwargs=dict(minimum=.80,margin=.025,relative_minimum=.78,relative_margin=.045)
+    assert hybrid_rank([], [target,other],[[1.,0.],vector(.785),vector(.73)],**kwargs)==[target]
+    assert hybrid_rank([], [target,other],[[1.,0.],vector(.785),vector(.76)],**kwargs)==[]
+    assert hybrid_rank([], [target,other],[[1.,0.],vector(.77),vector(.68)],**kwargs)==[]
+    assert hybrid_rank([], [target],[[1.,0.],vector(.785)],**kwargs)==[]
