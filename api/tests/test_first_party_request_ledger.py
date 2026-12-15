@@ -609,3 +609,29 @@ def test_interrupted_checkpoint_video_receipt_requires_exact_returned_and_readba
     assert recovered(receipt,name="computer_python")==[]
     assert recovered(receipt,status="error")==[]
     assert recovered({**receipt,"media_validation":{**receipt["media_validation"],"audio_signal":"true"}})==[]
+
+
+@pytest.mark.parametrize("reason,control",[
+    ("external_approval_required",{"mcp_approval_request":{"action_id":"test"}}),
+    ("external_connection_required",{"mcp_connection_request":{"provider_id":"test"}}),
+])
+def test_ordinary_continuation_cannot_bypass_provider_control(reason,control):
+    from agent_platform.first_party_chat import _continuation_context
+    owner="owner"; cid=uuid4(); parent=uuid4()
+    db=AsyncMock()
+    db.fetchrow.return_value={"status":"completed","cancel_requested":False,
+        "response":{"status":"incomplete","termination_reason":reason,**control}}
+    with pytest.raises(HTTPException) as blocked:
+        asyncio.run(_continuation_context(db,owner=owner,conversation_id=cid,previous_id=parent,selected=[]))
+    assert blocked.value.status_code==409
+    db.fetch.assert_not_awaited()
+
+
+def test_recovered_artifact_quality_survives_delivery_only_continuation():
+    from agent_platform.first_party_chat import reconciled_artifact_quality
+    fid=str(uuid4()); digest="a"*64
+    recovered={"id":fid,"sha256":digest}
+    quality={fid:{"sha256":digest,"decode_checked":True,"video_frames":100}}
+    assert reconciled_artifact_quality([recovered,recovered],quality)==[{"id":fid,**quality[fid]}]
+    assert reconciled_artifact_quality([{**recovered,"sha256":"b"*64}],quality)==[]
+    assert reconciled_artifact_quality([],quality)==[]

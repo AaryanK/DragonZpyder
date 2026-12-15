@@ -206,7 +206,7 @@ async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=Non
     if conversation_id is not None:
         # Bound by the authenticated first-party chat caller, not model arguments.
         payload["conversation_id"]=str(UUID(str(conversation_id)))
-    if routine_request is not None:
+    if origin_request_id is not None or routine_request is not None:
         payload["origin_request_id"]=str(UUID(str(origin_request_id or routine_request[0])))
     if routine_request is not None and routine_request_matches(policy,arguments,routine_request[1]):
         if not provider_read and record.get("automatic_actions") is not True:
@@ -266,7 +266,7 @@ async def list_pending(manager,owner):
     return [approval_view(manager,owner,row) for row in rows]
 
 
-async def _bound_receipt(manager,*,owner,conversation_id,aid,allowed_actions=None,resolve_allowed=None):
+async def _bound_receipt(manager,*,owner,conversation_id,aid,allowed_actions=None,resolve_allowed=None,expected_origin_request_id=None):
     """Read only the originating chat's exact approval state; never dispatch."""
     require_action_gate()
     try:
@@ -284,6 +284,8 @@ async def _bound_receipt(manager,*,owner,conversation_id,aid,allowed_actions=Non
         raise ConnectionDenied("Action receipt unavailable")
     payload=manager.cipher.open(owner,"action:"+str(aid),row["encrypted_payload"])
     if digest(payload)!=row["approval_digest"] or payload.get("conversation_id")!=cid:
+        raise ConnectionDenied("Action receipt unavailable")
+    if expected_origin_request_id is not None and payload.get("origin_request_id")!=str(expected_origin_request_id):
         raise ConnectionDenied("Action receipt unavailable")
     pair=(payload["connection_id"],payload["policy"]["tool"])
     # Rebuild run-local dynamic discovery only after owner, conversation and

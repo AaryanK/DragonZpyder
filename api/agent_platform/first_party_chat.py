@@ -2252,7 +2252,7 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
             from .mcp_actions import _bound_receipt
             try:
                 receipt=await _bound_receipt(manager,owner=user,conversation_id=payload.conversation_id,
-                    aid=saved["mcp_approval_request"]["action_id"])
+                    aid=saved["mcp_approval_request"]["action_id"],expected_origin_request_id=payload.resume_request_id)
             except Exception:
                 raise HTTPException(409,"Provider approval not confirmed") from None
             if receipt.get("state")!="completed":
@@ -2642,7 +2642,7 @@ async def _run_checkpointed_turn(agent, prompt, config, db, user, request_id, em
     return report
 
 
-async def _continuation_context(db, *, owner, conversation_id, previous_id, selected):
+async def _continuation_context(db, *, owner, conversation_id, previous_id, selected, authorization_resume=False):
     """Explicit new turn from an observed incomplete response, never replay a crash."""
     row=await db.fetchrow("""SELECT status,response,cancel_requested FROM dz_first_party_chat_requests
         WHERE owner_id=$1 AND conversation_id=$2 AND request_id=$3""",owner,conversation_id,previous_id)
@@ -2654,6 +2654,10 @@ async def _continuation_context(db, *, owner, conversation_id, previous_id, sele
     report=json.loads(raw) if isinstance(raw,str) else raw
     if not isinstance(report,dict) or report.get("status")!="incomplete":
         raise HTTPException(409,"Previous request is not a recorded incomplete execution")
+    if not authorization_resume and (report.get("termination_reason") in
+            ("external_approval_required","external_connection_required") or
+            report.get("mcp_approval_request") or report.get("mcp_connection_request")):
+        raise HTTPException(409,"Complete the original provider authorization before continuing")
     from . import artifacts
     # Follow only server-recorded continuation links in this owner's conversation.
     # An email-only continuation may have no artifacts of its own; the PDF and
@@ -2734,6 +2738,18 @@ async def _continuation_context(db, *, owner, conversation_id, previous_id, sele
     return ids,info
 
 
+def reconciled_artifact_quality(files, receipts):
+    """Carry only digest-bound quality evidence, including read-back recovered outputs."""
+    result={}
+    for file in files:
+        fid=file.get("id")
+        receipt=receipts.get(fid)
+        if (isinstance(fid,str) and isinstance(receipt,dict) and file.get("sha256")
+                and receipt.get("sha256")==file["sha256"]):
+            result[fid]={**receipt,"id":fid}
+    return list(result.values())
+
+
 async def _execute_chat(payload: ChatInput, request: Request, user: str, conversation_id: UUID, emit=None, *, authority=None):
     runtime = getattr(request.app.state, "agent_runtime", None)
     if runtime is None or runtime._checkpointer is None:
@@ -2771,7 +2787,8 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             raise HTTPException(403,"Continuation outside granted scope")
         async with _conversation_db() as db:
             selected,context=await _continuation_context(db,owner=user,conversation_id=conversation_id,
-                previous_id=continuation_parent,selected=payload.attachment_ids)
+                previous_id=continuation_parent,selected=payload.attachment_ids,
+                authorization_resume=payload.resume_request_id is not None)
         payload=payload.model_copy(update={"attachment_ids":selected})
         for item in context.get("recovered_quality",[]):
             quality_receipts[item["id"]]={k:v for k,v in item.items() if k!="id"}
@@ -3428,12 +3445,12 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         **({"incomplete_resume":{"root_request_id":str(objective_root),"message":objective_message}}
            if report["status"]=="incomplete" and authority is None and objective_root is not None and original_objective_available else {}),
         **({"intermediate_artifacts":intermediate_artifacts} if intermediate_artifacts else {}),
-        **({"resumed_from_request_id":str(payload.resume_incomplete_request_id)} if payload.resume_incomplete_request_id else {}),
+        **({"resumed_from_request_id":str(continuation_parent)} if continuation_parent else {}),
         **({"mcp_app_results":app_results} if app_results else {}),
         **({"workspace_cards":workspace_cards} if workspace_cards else {}),
         "capability_selection":{"automatic":automatic,"computer_bound":computer_run is not None,"media_bound":media_run is not None,"durable_bound":bool(workflow_tools)},
         "artifact_delivery": delivery,
-        "artifact_quality":[{"id":f["id"],**quality_receipts[f["id"]]} for f in generated if f["id"] in quality_receipts],
+        "artifact_quality":reconciled_artifact_quality(generated+verified_outputs,quality_receipts),
         "provider_usage_evidence": usage_evidence,
         "execution_methods": methods,
         "research_evidence": research,

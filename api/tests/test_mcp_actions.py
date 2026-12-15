@@ -95,8 +95,13 @@ def test_postgres_exact_approval_and_no_duplicate_dispatch(monkeypatch):
                       "approval_digest":draft["approval_digest"],"authorize":AsyncMock()}
                 args.update(overrides)
                 return await actions.approve(manager,**args)
-            draft=await prepare()
+            origin=uuid4()
+            draft=await actions.prepare(manager,owner=owner,alias=alias,capability="update",arguments={"value":42},conversation_id=conversation_id,origin_request_id=origin)
             assert draft["state"]=="pending"
+            exact={"owner":owner,"conversation_id":conversation_id,"aid":draft["action_id"]}
+            assert (await actions._bound_receipt(manager,**exact,expected_origin_request_id=origin))["state"]=="pending"
+            with pytest.raises(connections.ConnectionDenied):
+                await actions._bound_receipt(manager,**exact,expected_origin_request_id=uuid4())
             assert tool.ainvoke.await_count==0
             receipt_args={"owner":owner,"conversation_id":conversation_id,"aid":draft["action_id"],"allowed_actions":frozenset({(alias,"update")})}
             wait_args={k:v for k,v in receipt_args.items() if k!="allowed_actions"}
