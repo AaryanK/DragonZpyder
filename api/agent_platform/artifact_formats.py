@@ -390,7 +390,7 @@ def _verify_word_rich_content(doc,data,expected,images):
             raise ValueError("Word image readback failed")
 
 
-def _slide_elements(slide, elements, slide_width, slide_height):
+def _slide_elements(slide, elements, slide_width, slide_height, *, compact=False):
     from pptx.util import Inches,Pt
     from pptx.dml.color import RGBColor
     from pptx.enum.shapes import MSO_SHAPE
@@ -427,8 +427,9 @@ def _slide_elements(slide, elements, slide_width, slide_height):
         tf.word_wrap=True
         tf.text=entry["text"]
         from .workspace_authoring import fit_slide_text
+        requested=max(min(12,entry["size"]),entry["size"]-2) if compact else entry["size"]
         size=fit_slide_text(entry["text"],entry["w"]*72,entry["h"]*72,
-                            entry["size"],minimum=min(12,entry["size"])) if entry["text"] else entry["size"]
+                            requested,minimum=min(12,requested)) if entry["text"] else requested
         for paragraph in tf.paragraphs:
             paragraph.font.size=Pt(size)
             paragraph.font.bold=entry["bold"]
@@ -454,6 +455,10 @@ def render_document(kind: str, spec: dict) -> bytes:
         raise ValueError("Document specification exceeds 100 KB")
     from .document_templates import profile
     design=profile(kind,spec.get("template_id"))
+    repair=spec.get("layout_repair")
+    if repair not in (None,"compact"):
+        raise ValueError("Invalid renderer layout repair")
+    compact=repair=="compact"
     ink_hex=design["ink"] if design else "17354A"
     accent_hex=design["accent"] if design else "166B72"
     paper_hex=design["paper"] if design else "EFF4F6"
@@ -495,7 +500,7 @@ def render_document(kind: str, spec: dict) -> bytes:
         style["Title"].alignment=TA_LEFT
         style["Title"].spaceAfter=18
         style["BodyText"].fontSize=design["body"] if design else 10
-        style["BodyText"].leading=style["BodyText"].fontSize+5
+        style["BodyText"].leading=style["BodyText"].fontSize+(3 if compact else 5)
         style["Heading2"].fontSize=design["heading"] if design else 15
         style["Heading2"].leading=style["Heading2"].fontSize+5
         style["Heading2"].spaceBefore=12
@@ -505,10 +510,12 @@ def render_document(kind: str, spec: dict) -> bytes:
             heading_style.fontSize=max(10,base_heading_size+delta)
             heading_style.leading=heading_style.fontSize+5
             heading_style.spaceBefore=12
-        cell_style=ParagraphStyle("Cell",fontName=_PDF_FONT,fontSize=9,leading=12,textColor=navy)
+        cell_style=ParagraphStyle("Cell",fontName=_PDF_FONT,fontSize=9,leading=11 if compact else 12,textColor=navy)
         header_style=ParagraphStyle("Header",parent=cell_style,textColor=colors.white)
         def para(value,style_):
             return Paragraph(escape(value).replace("\n","<br/>"),style_)
+        margin=72*design["margin"] if design else 64
+        if compact:margin=max(40,margin-12)
         story=[para(title,style["Title"])]
         if design and design["cover"]:
             story=[Spacer(1,100),para(title,style["Title"]),Spacer(1,12),
@@ -533,11 +540,11 @@ def render_document(kind: str, spec: dict) -> bytes:
             if "table" in section:
                 rows=section["table"]
                 table=Table([[para(v,header_style if i==0 else cell_style) for v in row] for i,row in enumerate(rows)],
-                    colWidths=[(612-2*72*design["margin"]-12 if design else 468)/len(rows[0])]*len(rows[0]),repeatRows=1,hAlign="LEFT")
+                    colWidths=[(612-2*margin-12 if design or compact else 468)/len(rows[0])]*len(rows[0]),repeatRows=1,hAlign="LEFT")
                 table.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,0),navy),
                     ("ROWBACKGROUNDS",(0,1),(-1,-1),[colors.HexColor("#"+paper_hex),colors.white]),
-                    ("VALIGN",(0,0),(-1,-1),"TOP"),("TOPPADDING",(0,0),(-1,-1),6),
-                    ("BOTTOMPADDING",(0,0),(-1,-1),6),("LINEBELOW",(0,-1),(-1,-1),.5,teal)]))
+                    ("VALIGN",(0,0),(-1,-1),"TOP"),("TOPPADDING",(0,0),(-1,-1),4 if compact else 6),
+                    ("BOTTOMPADDING",(0,0),(-1,-1),4 if compact else 6),("LINEBELOW",(0,-1),(-1,-1),.5,teal)]))
                 story.extend([table,Spacer(1,10)])
         def footer(canvas,doc):
             w,h=doc.pagesize
@@ -546,7 +553,7 @@ def render_document(kind: str, spec: dict) -> bytes:
             canvas.setFont(_PDF_FONT,8)
             canvas.setFillColor(navy)
             canvas.drawRightString(w-doc.rightMargin,30,str(doc.page))
-        SimpleDocTemplate(out,title=title,pagesize=letter,leftMargin=72*design["margin"] if design else 64,rightMargin=72*design["margin"] if design else 64,topMargin=58,bottomMargin=52).build(story,onFirstPage=footer,onLaterPages=footer)
+        SimpleDocTemplate(out,title=title,pagesize=letter,leftMargin=margin,rightMargin=margin,topMargin=58,bottomMargin=52).build(story,onFirstPage=footer,onLaterPages=footer)
         if not len(PdfReader(BytesIO(out.getvalue())).pages):
             raise ValueError("PDF readback failed")
     elif kind=="docx":
@@ -558,7 +565,8 @@ def render_document(kind: str, spec: dict) -> bytes:
         sections=_report_sections(spec)
         for page in doc.sections:
             page.top_margin=page.bottom_margin=Inches(.75)
-            page.left_margin=page.right_margin=Inches(design["margin"] if design else .85)
+            margin=design["margin"] if design else .85
+            page.left_margin=page.right_margin=Inches(max(.55,margin-.15) if compact else margin)
         heading_size=design["heading"] if design else 16
         for name,size in (("Normal",design["body"] if design else 11),("Title",design["title"] if design else 28),
                           ("Heading 1",heading_size),("Heading 2",max(12,heading_size-2)),
@@ -568,9 +576,9 @@ def render_document(kind: str, spec: dict) -> bytes:
             font.size=Pt(size)
             font.color.rgb=RGBColor.from_string(accent_hex if design and name.startswith("Heading ") else ink_hex)
         normal=doc.styles["Normal"].paragraph_format
-        normal.space_after=Pt(8 if design else 6)
+        normal.space_after=Pt(4 if compact else 8 if design else 6)
         if design:
-            normal.line_spacing=1.16
+            normal.line_spacing=1.08 if compact else 1.16
             doc.styles["Heading 1"].paragraph_format.keep_with_next=True
             doc.core_properties.title=title
             doc.core_properties.subject=design["label"]
@@ -697,8 +705,24 @@ def render_document(kind: str, spec: dict) -> bytes:
                     cell.alignment=Alignment(vertical="center",wrap_text=True)
                     if i>1 and i%2==0:
                         cell.fill=PatternFill("solid",fgColor=paper_hex)
+            if compact:
+                # Preserve values/formulas. Improve wrapping and page fit for
+                # ordinary-width tables; do not squeeze wide workbooks.
+                for i,row in enumerate(ws.iter_rows(),1):
+                    lines=1
+                    for cell in row:
+                        if isinstance(cell.value,str) and cell.data_type!="f":
+                            width=ws.column_dimensions[get_column_letter(cell.column)].width
+                            lines=max(lines,sum(max(1,math.ceil(len(line)/max(1,width-3))) for line in cell.value.split("\n")))
+                    ws.row_dimensions[i].height=min(360,max(24 if i==1 else 15,15*lines+5))
+                if ws.max_column<=8:
+                    ws.sheet_properties.pageSetUpPr.fitToPage=True
+                    ws.page_setup.orientation="landscape"
+                    ws.page_setup.fitToWidth=1
+                    ws.page_setup.fitToHeight=0
+                    ws.print_title_rows="1:1"
             ws.freeze_panes="A2"
-            ws.row_dimensions[1].height=24
+            if not compact:ws.row_dimensions[1].height=24
             ws.sheet_view.showGridLines=False
             _add_workbook_charts(ws,sheet_spec.get("charts",[]))
         book.save(out)
@@ -752,14 +776,18 @@ def render_document(kind: str, spec: dict) -> bytes:
                 raise ValueError("Invalid slide layout")
             if layout=="blank":
                 slide=deck.slides.add_slide(deck.slide_layouts[6])
-                expected_elements.append(_slide_elements(slide,entry.get("elements",[]),deck.slide_width,deck.slide_height))
+                expected_elements.append(_slide_elements(slide,entry.get("elements",[]),deck.slide_width,deck.slide_height,compact=compact))
                 continue
             slide=deck.slides.add_slide(deck.slide_layouts[1])
             heading=slide.shapes.title
             heading.left,heading.top,heading.width,heading.height=Inches(.65),Inches(.55),Inches(12),Inches(1.0)
             heading.text=entry["title"]
+            from .workspace_authoring import fit_slide_text
+            title_size=design["title"] if design else 30
+            if compact:title_size=max(20,title_size-3)
+            title_size=fit_slide_text(entry["title"],12*72,72,title_size,minimum=20)
             for p in heading.text_frame.paragraphs:
-                p.font.size=Pt(design["title"] if design else 30)
+                p.font.size=Pt(title_size)
                 p.font.bold=True
                 p.font.color.rgb=RGBColor.from_string(ink_hex)
                 if design:p.font.name=design["font"]
@@ -774,13 +802,19 @@ def render_document(kind: str, spec: dict) -> bytes:
             tf.word_wrap=True
             if "chart" in entry and (len(bullets)>4 or any(len(b)>110 for b in bullets)):
                 raise ValueError("Slide chart layout requires concise bullets")
+            bullet_size=20 if len(bullets)>4 or "chart" in entry else 23
+            bullet_spacing=6 if compact else 12
+            if compact:bullet_size=max(14,bullet_size-2)
+            if bullets:
+                bullet_size=fit_slide_text("\n".join(bullets),(5.1 if "chart" in entry else 11.7)*72-24,
+                    4.85*72-len(bullets)*bullet_spacing,bullet_size,minimum=14)
             for i,bullet in enumerate(bullets):
                 p=tf.paragraphs[0] if i==0 else tf.add_paragraph()
                 p.text=bullet
-                p.font.size=Pt(20 if len(bullets)>4 or "chart" in entry else 23)
+                p.font.size=Pt(bullet_size)
                 p.font.color.rgb=RGBColor.from_string(ink_hex if design else "253B4A")
                 if design:p.font.name=design["font"]
-                p.space_after=Pt(12)
+                p.space_after=Pt(bullet_spacing)
             if "chart" in entry:
                 categories,series,chart_title=_chart_data(entry["chart"])
                 data=CategoryChartData()
@@ -803,7 +837,7 @@ def render_document(kind: str, spec: dict) -> bytes:
             p.text=str(len(deck.slides))
             p.font.size=Pt(10)
             p.font.color.rgb=RGBColor.from_string("64748B")
-            expected_elements.append(_slide_elements(slide,entry.get("elements",[]),deck.slide_width,deck.slide_height))
+            expected_elements.append(_slide_elements(slide,entry.get("elements",[]),deck.slide_width,deck.slide_height,compact=compact))
         deck.save(out)
         checked=Presentation(BytesIO(out.getvalue()))
         if len(checked.slides)!=len(slides) or sum(s.has_chart for sl in checked.slides for s in sl.shapes)!=sum("chart" in s for s in slides):
