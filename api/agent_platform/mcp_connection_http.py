@@ -13,6 +13,7 @@ import hmac
 import json
 import time
 from uuid import UUID
+from typing import Literal
 from urllib.parse import parse_qs, urlsplit
 from fastapi import APIRouter, Header, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
@@ -275,6 +276,7 @@ class NativeToolDescribe(OpenAppView):
 
 
 class NativeToolSubmit(NativeToolDescribe):
+    permission:Literal["read","review"]
     schema_sha256:str=Field(pattern=r"^[a-f0-9]{64}$")
     arguments:dict=Field(default_factory=dict)
     conversation_id:UUID|None=None
@@ -345,7 +347,7 @@ async def native_tool_submit(alias:str,payload:NativeToolSubmit,request:Request)
     from dataclasses import asdict
     try:
         permission=(await _native_tool_policy(manager,owner,alias)).get(payload.tool_name)
-        if not permission:raise ConnectionDenied("Unreviewed tool")
+        if not permission or permission!=payload.permission:raise ConnectionDenied("Unreviewed or changed tool policy")
         if len(json.dumps(payload.arguments,allow_nan=False).encode())>16000:
             raise ValueError("Arguments exceed bound")
         if payload.conversation_id is not None:
