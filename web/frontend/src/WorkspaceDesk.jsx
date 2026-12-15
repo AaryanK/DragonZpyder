@@ -9,7 +9,8 @@ import {WorkspaceResultCards,validWorkspaceCards} from "./WorkspaceResultCards.j
 import {hasUnsavedWorkspaceValues} from "./workspace-state.js";
 import {sharedTableAnalysis,confirmedSharedTableWrite} from "./shared-table-views.js";
 import {workspaceText,workspaceDirection} from "./workspace-ui-copy.js";
-import {TASK_CATEGORIES,TASK_LAYOUTS,taskEvidence,chooseTaskWorkspace,validTaskProfiles} from "./adaptive-workspace-policy.js";
+import {TASK_CATEGORIES,TASK_LAYOUTS,taskEvidence,chooseTaskWorkspace,validTaskProfiles,workspaceCommand} from "./adaptive-workspace-policy.js";
+import {CadBoxAuthor,LocalCommandControls} from "./SpatialArtifactPreview.jsx";
 import {DEFAULT_DESK,DESK_PRESETS,DESK_COMPONENTS,DESK_IDS,validDeskLayout,deskSnapshot,editDesk,moveDesk,verifyRecordedLinks,focusDeskGrid,dockDesk,exportDeskConfiguration,importDeskConfiguration,responseBoundLayout,layoutBindings,appendRecordedApplication,removeRecordedPanel,sameDeskLayout,deskSplitters,resizeDeskPair,layoutRespectsLocks,toggleDeskPanelLock,changeNativeDeskPanel} from "./workspace-layout.js";
 
 const route="/dz/v2/personal/projects";
@@ -199,7 +200,7 @@ export function useWorkspaceDesk(state,enabled,accountPreset="auto",adaptiveSugg
      }
    }finally{ctx.writing=false;if(active.current===ctx)setBusy(false);}
  }
- return {session,cid,layout,preview,receipt,profiles,profileAccount,sharedApplicationsEnabled:state.nativeCapabilities?.shared_applications_enabled===true,openNamed,togglePanelLock:id=>{if(layout)propose(toggleDeskPanelLock(layout,id),{preserveBase:true,lockChange:id});},autoAllowed,accountPreset,personalDefault:Boolean(!preview&&chatLayout===undefined&&!projectLayout&&personal),toggleAutomatic,dock,chatOverride:chatLayout!==undefined,busy,conflict,chatConflict,rebaseChat,error:scoped(error)?error.message:"",propose,edit,cancel,keep,resetChat,rebase,refresh:()=>setReload(n=>n+1),save:()=>{if(preview&&!responseBoundLayout(preview.layout)&&!conflict)void write(preview.layout,preview.base);},undo:()=>{if(!preview&&receipt?.snapshot?.revision>0)void write(receipt.snapshot.previous_layout,receipt.snapshot.revision);}};
+ return {session,cid,layout,preview,receipt,profiles,profileAccount,sharedApplicationsEnabled:state.nativeCapabilities?.shared_applications_enabled===true,extensionsEnabled:state.nativeCapabilities?.extensions_enabled===true,openNamed,togglePanelLock:id=>{if(layout)propose(toggleDeskPanelLock(layout,id),{preserveBase:true,lockChange:id});},autoAllowed,accountPreset,personalDefault:Boolean(!preview&&chatLayout===undefined&&!projectLayout&&personal),toggleAutomatic,dock,chatOverride:chatLayout!==undefined,busy,conflict,chatConflict,rebaseChat,error:scoped(error)?error.message:"",propose,edit,cancel,keep,resetChat,rebase,refresh:()=>setReload(n=>n+1),save:()=>{if(preview&&!responseBoundLayout(preview.layout)&&!conflict)void write(preview.layout,preview.base);},undo:()=>{if(!preview&&receipt?.snapshot?.revision>0)void write(receipt.snapshot.previous_layout,receipt.snapshot.revision);}};
 }
 
 export function NamedWorkspaceLibrary({state,desk}){
@@ -280,7 +281,7 @@ function useDeskData(desk,visible){
  const providerCards=rows.slice().reverse().flatMap(row=>validWorkspaceCards(row.workspaceCards)).slice(0,24);
  return {tables,visuals,providerCards,sources:sources?.session===desk.session&&sources?.cid===desk.cid?sources.items:undefined};
 }
-function WorkArea({desk,tables,visuals,providerCards}){
+function WorkArea({desk,tables,visuals,providerCards,locale,visible}){
  const [sharedOpen,setSharedOpen]=React.useState(null);
  const sharedActive=sharedOpen?.session===desk.session&&sharedOpen?.cid===desk.cid;
  const [state,setState]=React.useState(null);
@@ -295,7 +296,7 @@ function WorkArea({desk,tables,visuals,providerCards}){
    return {session:desk.session,cid:desk.cid,selected:selected.key,edits:{...current,[selected.key]:{...current[selected.key],[r+":"+c]:value}}};
  });
  return <section className="dz-desk-pane" aria-label="Work Area"><h2>Work Area</h2>
- {desk.session&&desk.sharedApplicationsEnabled&&<><button type="button" aria-expanded={sharedActive} onClick={()=>setSharedOpen(sharedActive?null:{session:desk.session,cid:desk.cid})}>{sharedActive?"Close shared applications":"Open shared applications"}</button>{sharedActive&&<SharedApplications key={desk.cid} session={desk.session}/>}</>}
+ {desk.session&&desk.sharedApplicationsEnabled&&<><button type="button" aria-expanded={sharedActive} onClick={()=>setSharedOpen(sharedActive?null:{session:desk.session,cid:desk.cid})}>{workspaceText(locale,sharedActive?"Close shared applications":"Open shared applications")}</button>{sharedActive&&<SharedApplications key={desk.cid} session={desk.session} visible={visible}/>}</>}
  {providerCards.length>0&&<WorkspaceResultCards cards={providerCards}/>}
  {visuals.length>0&&<div className="dz-work-visuals">{visuals.map(v=><GenerativeUI key={v.key} data={v.data} path={v.path} evidence={{artifacts:v.artifacts,mcpAppResults:v.mcpAppResults,receipt:v.receipt}} origin={uuid(v.requestId)?{session:desk.session,conversationId:desk.cid,selectionVersion,requestId:v.requestId}:undefined}/>)}</div>}
  {!selected?(visuals.length===0&&providerCards.length===0?<p>No comparison table in this conversation yet. Ask DragonZpyder for a comparison.</p>:null):<>
@@ -310,14 +311,21 @@ function WorkArea({desk,tables,visuals,providerCards}){
  <div className="dz-desk-table"><table><thead><tr>{selected.data.columns.map((col,i)=><th scope="col" key={i}>{col}</th>)}</tr></thead><tbody>{selected.data.rows.map((row,r)=><tr key={r}>{row.map((cell,c)=><td key={c}><input maxLength={240} aria-label={selected.data.columns[c]+" row "+(r+1)} value={edits[selected.key]?.[r+":"+c]??String(cell)} onChange={e=>change(r,c,e.target.value)}/></td>)}</tr>)}</tbody></table></div>
  </>}</section>;
 }
-function WorkspaceFiles({desk,files,renderFiles}){
- const [opened,setOpened]=React.useState(null);
+function WorkspaceFiles({desk,files,renderFiles,visible}){
+ const [opened,setOpened]=React.useState(null),[cad,setCad]=React.useState(null);
+ const cadOpen=cad?.session===desk.session&&cad?.cid===desk.cid;
  const active=opened?.session===desk.session&&opened?.cid===desk.cid;
  return <section className="dz-desk-pane" aria-label="Files"><h2>Files</h2>
  {files.length?renderFiles(files):<p>No recorded conversation files yet.</p>}
  {files.length>0&&!active&&<button type="button" onClick={()=>setOpened({session:desk.session,cid:desk.cid,ids:files.map(f=>f.id)})}>Open workspace file editor</button>}
  {active&&<NativeFileLibrary key={desk.cid} workspaceScope={desk.cid} workspaceFileIds={opened.ids}/>}
+ {desk.session&&<details open={cadOpen} onToggle={e=>setCad(e.currentTarget.open?{session:desk.session,cid:desk.cid}:null)}><summary>Create CAD solid</summary>{cadOpen&&visible&&<CadBoxAuthor/>}</details>}
  </section>;
+}
+function WorkspaceApps({desk,visible,results}){
+ const [open,setOpen]=React.useState(null),active=open?.session===desk.session&&open?.cid===desk.cid;
+ React.useEffect(()=>{if(!visible)setOpen(null);},[visible]);
+ return <div><McpWorkspaceApps session={desk.session} scope={desk.cid} visible={visible} results={results}/>{visible&&desk.session&&desk.extensionsEnabled&&<details open={active} onToggle={e=>setOpen(e.currentTarget.open?{session:desk.session,cid:desk.cid}:null)}><summary>Reviewed extensions</summary>{active&&<ExtensionLibrary key={desk.cid} session={desk.session}/>}</details>}</div>;
 }
 
 function WorkspaceTabGroup({group,panelName,chooseTab}){
@@ -423,7 +431,7 @@ export function WorkspaceDesk({desk,enabled,children,activity,renderFiles,locale
  const componentIds=layout.panels.map(p=>p.id).filter(id=>id.startsWith("c_"));
  const singleComplete=!binding||bindings.length===resolved.get(bindings[0]?.id)?.app.components.length;
  const panelName=id=>names[id]||(singleComplete?resolved.get(id)?.component.title:null)||"Unavailable component";
- const panels={chat:React.cloneElement(children,{key:"chat"}),work:<WorkArea key="work" desk={desk} tables={tables} visuals={visuals} providerCards={providerCards}/>,sources:<section key="sources" className="dz-desk-pane" aria-label="Sources"><h2>Sources</h2>{sources===undefined?<p role="status">Checking recorded sources…</p>:sources===null?<p role="alert">Recorded sources unavailable.</p>:sources.length===0?<p>No recorded sources in this conversation.</p>:<ul>{sources.map(s=><li key={s.url}><a href={s.url} target="_blank" rel="noopener noreferrer nofollow">{s.title}</a><small>{s.host} · {s.evidence==="direct_read"?"Page read":"Search result"}</small></li>)}</ul>}</section>,files:<WorkspaceFiles desk={desk} files={files} renderFiles={renderFiles}/>,activity:<section className="dz-desk-pane" aria-label="Activity"><h2>Activity</h2>{activity}</section>,apps:<McpWorkspaceApps session={desk.session} scope={desk.cid} visible={visible&&grid.visible.has("apps")} results={appResults}/>};
+ const panels={chat:React.cloneElement(children,{key:"chat"}),work:<WorkArea key="work" desk={desk} tables={tables} visuals={visuals} providerCards={providerCards} locale={locale} visible={visible&&grid.visible.has("work")}/>,sources:<section key="sources" className="dz-desk-pane" aria-label="Sources"><h2>Sources</h2>{sources===undefined?<p role="status">Checking recorded sources…</p>:sources===null?<p role="alert">Recorded sources unavailable.</p>:sources.length===0?<p>No recorded sources in this conversation.</p>:<ul>{sources.map(s=><li key={s.url}><a href={s.url} target="_blank" rel="noopener noreferrer nofollow">{s.title}</a><small>{s.host} · {s.evidence==="direct_read"?"Page read":"Search result"}</small></li>)}</ul>}</section>,files:<WorkspaceFiles desk={desk} files={files} renderFiles={renderFiles} visible={visible&&grid.visible.has("files")}/>,activity:<section className="dz-desk-pane" aria-label="Activity"><h2>Activity</h2>{activity}</section>,apps:<WorkspaceApps desk={desk} visible={visible&&grid.visible.has("apps")} results={appResults}/>};
  for(const id of componentIds){
    const source=singleComplete?resolved.get(id):null;
    panels[id]=source?<ApplicationPane key={source.row.widgetRequestId+":"+source.index+":"+source.component.id} application={source.app} component={source.component} index={source.index} origin={{session:desk.session,conversationId:desk.cid,selectionVersion:workspaceState.selectionVersion,requestId:source.row.widgetRequestId}} evidence={{artifacts:source.row.artifacts,mcpAppResults:source.row.mcpAppResults,receipt:source.row.receipts}}/>:<p role="status">The original application response is not available in this conversation.</p>;
@@ -440,6 +448,7 @@ export function WorkspaceDesk({desk,enabled,children,activity,renderFiles,locale
  {desk.preview?.task&&<p role="status">{t(TASK_CATEGORIES[desk.preview.task])} · {t(desk.preview.personalized?"Using your saved task layout":"Task-specific preview")}</p>}
  {desk.error&&<p role="alert">{desk.error}</p>}
  <TaskProfileControls desk={desk} layout={layout} locale={locale}/>
+ <details className="dz-layout-portable"><summary>{t("Local workspace commands")}</summary><LocalCommandControls key={desk.cid} scope={desk.session} ready={visible&&!desk.busy} parse={workspaceCommand} dispatch={action=>{if(action.kind==="restore"){setFocus(null);return true;}if(action.kind==="focus"){if(!layout.panels.some(p=>p.id===action.id))return false;setFocus(action.id);return true;}if(action.kind==="preview")return desk.propose(desk.profiles[action.id]||TASK_LAYOUTS[action.id],{task:action.id});return false;}} labels={{legend:t("Local workspace commands"),input:t("Workspace command"),placeholder:"Focus files",apply:t("Apply workspace command"),speak:t("Speak workspace command"),help:t("Focus a named panel, show all panels, or preview a task type. Commands are in English and cannot save or execute."),status:t("Workspace command status"),unsupported:t("Unsupported workspace command."),unavailable:t("Requested view is unavailable."),applied:t("Applied local workspace action.")}}/></details>
  {!focusId&&<><details className="dz-layout-advanced"><summary>{t("Customize layout")}</summary><div className="dz-desk-configuration"><label>Preview a workspace <select aria-label={t("Preview a workspace preset")} value="" disabled={desk.busy} onChange={e=>{if(Object.hasOwn(DESK_PRESETS,e.target.value))desk.propose(DESK_PRESETS[e.target.value]);}}><option value="">{t("Choose a layout")}</option><option value="research">{t("Research")}</option><option value="documents">{t("Documents and files")}</option><option value="development">{t("Files and execution")}</option><option value="apps">{t("Connected apps")}</option></select></label>
  {applications.length>0&&<label>Add recorded application <select aria-label="Add recorded application" value="" disabled={desk.busy} onChange={e=>{const app=applications.find(a=>a.key===e.target.value);const next=app&&appendRecordedApplication(layout,app.layout);if(next){desk.propose(next,{preserveBase:true});editConfig(configText,"Application added to this preview.");}else editConfig(configText,"Already included or workspace capacity reached.");}}><option value="">Choose application</option>{applications.map(a=><option key={a.key} value={a.key}>{a.title}</option>)}</select></label>}
  <details className="dz-desk-docking"><summary>{t("Dock panels")}</summary><div className="dz-desk-dock-fields"><label>Move<select value={dockFrom} onChange={e=>setDockFrom(e.target.value)}><option value="">Choose panel</option>{layout.panels.map(p=><option key={p.id} value={p.id}>{panelName(p.id)}</option>)}</select></label><label>Position<select value={dockPosition} onChange={e=>setDockPosition(e.target.value)}>{["left","right","above","below","tab"].map(pos=><option key={pos}>{pos}</option>)}</select></label><label>Relative to<select value={dockTo} onChange={e=>setDockTo(e.target.value)}><option value="">Choose target</option>{layout.panels.filter(p=>p.id!==dockFrom).map(p=><option key={p.id} value={p.id}>{panelName(p.id)}</option>)}</select></label><button type="button" disabled={desk.busy||!dockFrom||!dockTo||dockFrom===dockTo} onClick={()=>desk.dock(dockFrom,dockTo,dockPosition)}>Dock</button></div><p>Or drag a panel label onto a pane edge to split, or its center to tab.</p></details></div>
@@ -484,7 +493,7 @@ function SharedTableViews({draft,editable,busy,setCell}){
   </div>}
  </section>;
 }
-export function SharedApplications({session}){
+export function SharedApplications({session,visible=true}){
  const base="/dz/v2/personal/applications";
  const [items,setItems]=React.useState([]),[selected,setSelected]=React.useState(null),[receipt,setReceipt]=React.useState(null),[draft,setDraft]=React.useState(null);
  const [title,setTitle]=React.useState(""),[token,setToken]=React.useState(""),[label,setLabel]=React.useState(""),[role,setRole]=React.useState("viewer");
@@ -526,7 +535,7 @@ export function SharedApplications({session}){
  React.useEffect(()=>{
   if(!selected)return;
   const refresh=()=>{
-   if(document.visibilityState!=="visible"||!current()||locked.current||refreshing.current)return;
+   if(!visible||document.visibilityState!=="visible"||!current()||locked.current||refreshing.current)return;
    const c=controller.current,e=epoch.current,flight={};refreshing.current=flight;
    void (async()=>{try{await read(selected,{replace:false});}
    catch(error){if(readStillCurrent(c,e,selected,true)){if([401,403,404].includes(error.status))clearSelection();setNotice(error.message);}}
@@ -534,7 +543,7 @@ export function SharedApplications({session}){
   };
   const timer=window.setInterval(refresh,10000);window.addEventListener("focus",refresh);document.addEventListener("visibilitychange",refresh);
   return()=>{window.clearInterval(timer);window.removeEventListener("focus",refresh);document.removeEventListener("visibilitychange",refresh);};
- },[selected,session]);
+ },[selected,session,visible]);
  async function act(fn){
    if(!current()||locked.current)return;
    const c=controller.current;epoch.current++;locked.current=true;setBusy(true);setNotice("");
