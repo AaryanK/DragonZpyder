@@ -1,5 +1,9 @@
 # Codebase change records
 
+## 2026-12-15 — PI06 Files mobile visual repair
+
+- `web/frontend/src/NativeFileLibrary.jsx`: move optional local CAD authoring after ordinary library records instead of ahead of filters and results. The verified STEP authoring control remains available and retains its existing behavior; ordinary file navigation stays first on mobile. Visual inspection of run 49478193667 confirmed the prior control displaced the first file tile. Keep all screenshot thresholds intact; new screenshot review required. Appearance settings controls are not removed to match the old baseline.
+
 ## 2026-12-15 — PI04 real specialist provider read qualification
 
 - `mcp_egress_ci_fixture.py`, `mcp_egress_authenticated_ci.py`, `mcp_egress_linux_canary.sh`, `.github/workflows/mcp-connections.yml`: add exact official `mcp.consensus.app` to the disposable CI relay only and invoke one free anonymous scholarly search via the actual reviewed broker preset, through the existing kernel namespace firewall. Verify exact live schema, deny `create_thread`, check completed receipt and independently parse returned paper titles/links. No credentials, user data, paid inference or production policy changes. Trigger existing MCP security CI on the parent branch for these changes. Provider protocol and result qualification pending; no authenticated private account or CAD engine test implied.
