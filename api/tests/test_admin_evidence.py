@@ -1064,3 +1064,73 @@ def test_api_error_fallback_when_journal_not_ready(monkeypatch, caplog):
         request.url.path="/internal/admin/error-event"
         assert asyncio.run(main.headers(request,failed)).status_code==503
         assert "admin_http_error" not in caplog.text
+
+
+def test_admin_http_revision_journal_readback(monkeypatch):
+    import os
+    import asyncpg
+    import pytest
+    import admin_records
+    from agent_platform import first_party_chat
+    dsn=os.getenv("DRAGONZPYDER_BUDGET_TEST_DSN")
+    if not dsn:
+        pytest.skip("Requires disposable CI PostgreSQL")
+    async def scenario():
+        db=await asyncpg.connect(dsn)
+        try:
+            await db.execute("""CREATE TEMP TABLE dz_admin_error_events (
+                id uuid PRIMARY KEY, occurred_at timestamptz DEFAULT now(),
+                service text,area text,method text,status integer,category text,
+                deployed_sha text,deployment_id uuid)""")
+            @asynccontextmanager
+            async def connect():
+                yield db
+            monkeypatch.setattr(first_party_chat,"_conversation_db",connect)
+            monkeypatch.setattr(admin_records,"_write_slots",asyncio.Semaphore(8))
+            api_id,web_id=uuid4(),uuid4()
+            monkeypatch.setenv("RAILWAY_GIT_COMMIT_SHA","a"*40)
+            monkeypatch.setenv("RAILWAY_DEPLOYMENT_ID",str(api_id))
+            assert await admin_records.record("api","chat","POST",503,"http_error",
+                                              deployed_sha="c"*40,deployment_id=str(web_id))
+            assert await admin_records.record("web","chat","POST",429,"http_error",
+                                              deployed_sha="b"*40,deployment_id=str(web_id))
+            assert await admin_records.record("web","chat","POST",429,"http_error",
+                                              deployed_sha="private_secret",deployment_id="private")
+            rows=await db.fetch(admin_records.HTTP_ERRORS)
+            assert len(rows)==3
+            assert {(r["service"],r["deployed_sha"],r["deployment_id"]) for r in rows}=={
+                ("api","a"*40,api_id),("web","b"*40,web_id),("web",None,None)}
+            assert len(await db.fetch(admin_records.HTTP_ERROR_GROUPS))==3
+            assert "private" not in str(rows)
+        finally:
+            await db.close()
+    asyncio.run(scenario())
+
+
+def test_focused_admin_diagnostic_read_has_no_write_authority(monkeypatch):
+    import admin_evidence
+    from agent_platform.surfaces.admin import ADMIN_READ_CONTEXT,AdminReadContext,build_admin_surface_tools
+    rid=uuid4()
+    async def fake(ledger,view,request_id,**options):
+        assert view=="request" and request_id==rid
+        return {"sources":{"requests":{"state":"available","rows":[{"request_id":str(rid)}]},
+                "diagnostic_coverage":{"state":"available","rows":[{"retained_receipts":1}]},
+                "context_attribution":{"state":"available","rows":[]},
+                "retry_history":{"state":"available","rows":[{"attempt":1}]}},
+                "inference":{"observations":[]}}
+    monkeypatch.setattr(admin_evidence,"evidence",fake)
+    async def scenario():
+        ctx=AdminReadContext(None,None,"a"*24)
+        token=ADMIN_READ_CONTEXT.set(ctx)
+        try:
+            tools=build_admin_surface_tools()
+            tool=next(t for t in tools if t.name=="surface_admin_evidence")
+            result=await tool.ainvoke({"view":"request","request_id":str(rid),
+                                      "diagnostic_category":"context_attribution"})
+            assert result["data"]["sources"]["context_attribution"]["rows"]==[]
+            assert "retry_history" not in result["data"]["sources"]
+            assert "inference" not in result["data"]
+            assert str(rid) in ctx.inspected
+        finally:
+            ADMIN_READ_CONTEXT.reset(token)
+    asyncio.run(scenario())
