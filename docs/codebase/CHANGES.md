@@ -1,5 +1,10 @@
 # Codebase change records
 
+## 2026-12-15 — PI07 project and intelligence CI gates
+
+- Include new Personal intelligence, project planning, embedding ranking and execution strategy tests in the existing agent-stack CI job. Extend API push qualification to the parent PR branch and allow manual CI dispatch (no deployment).
+- Add disposable PostgreSQL project plan integration covering cross-owner identity, invalid foreign dependencies, cycle rejection, concurrent exact-revision updates, reconnect readback and cascade deletion. The test uses a temporary schema and no external calls. Seven isolated exact-source fixture tests passed locally; real PostgreSQL and full CI have not executed here.
+
 ## 2026-12-15 — PI03/PI06 strategy compatibility and native Android selection
 
 - Preserve the original default model construction path even when the reviewed selection policy is unavailable; add Web actual applied-strategy receipt metadata and native Android explicit one-message selection via the existing command menu. Clear Android selection across conversation changes and account clearing. No new inference authority; integrated browser/device qualification pending.

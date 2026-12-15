@@ -2,6 +2,7 @@
 
 | Added path | Responsibility | Evidence |
 | --- | --- | --- |
+| [`test_project_planning_postgres.py`](../../api/tests/test_project_planning_postgres.py) | Disposable PostgreSQL project-plan owner isolation, concurrency, reconnect and cascade tests. | Integrated CI pending |
 | [`personal_execution_strategy.py`](../../api/agent_platform/personal_execution_strategy.py) | Explicit product-level reviewed model selection policy. | Synthetic regressions and live qualification pending |
 | [`test_personal_execution_strategy.py`](../../api/tests/test_personal_execution_strategy.py) | Comparative evidence, opt-in and allowlist fixtures. | Regression execution pending |
 | [`semantic_memory.py`](../../api/agent_platform/semantic_memory.py) | Bounded local embedding/lexical recall over authoritative memories. | Model provisioning and qualification pending |
