@@ -1289,7 +1289,7 @@ async def _read_workspace_object(db,owner,cid,object_id):
     raise HTTPException(404,"Saved workspace object not found")
 
 
-async def _write_workspace_values(db,owner,cid,rid,path,digest,payload,*,require_existing_kind=False):
+async def _write_workspace_values(db,owner,cid,rid,path,digest,payload,*,require_existing_kind=False,expected_labels=None):
     async with db.transaction():
         await _project_lock(db,owner)
         key=await _workspace_value_key(db,owner,cid,rid,path,digest)
@@ -1302,6 +1302,14 @@ async def _write_workspace_values(db,owner,cid,rid,path,digest,payload,*,require
             raise HTTPException(409,"Dataset type does not match; review and save from the original editor")
         if prior["revision"] and len(prior["values"])!=len(payload.values):
             raise HTTPException(409,"Saved dataset length does not match")
+        if expected_labels is not None:
+            schema=await db.fetchval("""SELECT schema_json FROM dz_personal_workspace_values
+                WHERE owner_id=$1 AND conversation_id=$2 AND request_id=$3 AND widget_path=$4 AND schema_hash=$5""",*key)
+            if not schema:
+                raise HTTPException(409,"A verified saved worksheet schema is required for labelled projection")
+            verified=_workspace_object_schema(schema,digest,payload.value_kind,len(payload.values))
+            if [item["label"] for item in verified["items"]]!=expected_labels:
+                raise HTTPException(409,"Projected labels do not match the saved worksheet")
         if payload.schema_json is not None:
             _workspace_object_schema(payload.schema_json,digest,payload.value_kind,len(payload.values))
         if prior["values"]==payload.values and kind is not None:
@@ -1422,8 +1430,8 @@ def workspace_value_tools(*,owner,conversation_id,db_factory,authorize,durable=F
         return {"request_id":str(request_id),"path":path,"digest":digest,**receipt}
 
     @tool
-    async def workspace_values_update(request_id:UUID,path:str,digest:str,expected_revision:int,values:list[str|int|float|bool],value_kind:Literal["numeric","text","toggle","tasks"]="numeric")->dict:
-        """For a confirmed workflow only: replace the exact saved dataset values with literal or earlier bound typed scalar values. Preserve its length and revision. Never create a dataset or mutate an external app."""
+    async def workspace_values_update(request_id:UUID,path:str,digest:str,expected_revision:int,values:list[str|int|float|bool],value_kind:Literal["numeric","text","toggle","tasks"]="numeric",expected_labels:list[str]|None=None)->dict:
+        """For a confirmed workflow only: replace the exact saved dataset values with literal or earlier bound typed scalar values. Preserve its length and revision. For workflow_dataset results, supply identical literal expected_labels; the saved schema is rechecked under the write lock. Never create a dataset or mutate an external app."""
         if not durable:
             raise ToolException("Use an explicitly confirmed workflow for unattended dataset updates; the foreground editor is unchanged")
         await authorize()
@@ -1435,7 +1443,7 @@ def workspace_value_tools(*,owner,conversation_id,db_factory,authorize,durable=F
                 raise ToolException("Saved dataset missing, changed or incompatible; no update")
             # Existing values must also satisfy the same bounded scalar contract.
             WorkspaceValuesPatch(expected_revision=expected_revision,values=prior["values"],value_kind=value_kind)
-            receipt=await _write_workspace_values(db,owner,conversation_id,request_id,path,digest,payload,require_existing_kind=True)
+            receipt=await _write_workspace_values(db,owner,conversation_id,request_id,path,digest,payload,require_existing_kind=True,expected_labels=expected_labels)
             checked=await _read_workspace_values(db,key)
             if checked!=receipt or checked["values"]!=payload.values:
                 raise ToolException("Dataset write outcome unconfirmed; do not replay")
