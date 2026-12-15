@@ -223,10 +223,11 @@ def test_saved_dataset_workflow_commits_exact_values_and_rejects_stale_and_other
     async def read(db,identity):
         row=rows[identity]
         return {"revision":row["revision"],"values":list(row["values"])}
-    async def write(db,owner,conversation_id,request_id,path,digest,payload,*,require_existing_kind=False):
+    async def write(db,owner,conversation_id,request_id,path,digest,payload,*,require_existing_kind=False,expected_labels=None):
         identity=(owner,conversation_id,request_id,path,digest)
         row=rows[identity]
         assert require_existing_kind
+        assert expected_labels is None, "This legacy literal-value fixture has no labelled projection"
         if row["revision"]!=payload.expected_revision or row["kind"]!=payload.value_kind:
             raise HTTPException(409,"Conflict")
         row.update(revision=row["revision"]+1,values=list(payload.values))
