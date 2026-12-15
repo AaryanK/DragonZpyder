@@ -171,9 +171,9 @@ async def save_durable_page(db,*,owner,artifact_id,source,review_key,run_id,row,
     inserted=await db.fetchval("""INSERT INTO dz_agent_document_visual_pages
         (owner_id,artifact_id,source_sha256,review_key,page,total_pages,image_sha256,status,issues,
          near_uniform,run_id,media_operation_id,gateway_request_id,trace_id,model)
-        SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,$11,$12,$13,$14,$15
+        SELECT $1,$2,($3::text)::char(64),$4,$5,$6,$7,$8,$9::jsonb,$10,$11,$12,$13,$14,$15
         WHERE EXISTS (SELECT 1 FROM dz_agent_artifacts WHERE owner_id=$1 AND id=$2
-                      AND sha256=$3 AND storage_state='ready')
+                      AND sha256=$3::text AND storage_state='ready')
           AND EXISTS (SELECT 1 FROM dz_agent_media_attempts WHERE owner_id=$1 AND run_id=$11
                       AND operation_id=$12 AND kind='vision' AND state='returned'
                       AND gateway_request_id=$13 AND trace_id=$14)
