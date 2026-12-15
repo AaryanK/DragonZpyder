@@ -8,6 +8,21 @@ const toolValid=v=>typeof v==="string"&&/^[A-Za-z0-9_.:-]{1,160}$/.test(v);
 const route=alias=>"/dz/internal/mcp/connections/"+encodeURIComponent(alias)+"/app-views";
 const errorResult=()=>({isError:true,content:[{type:"text",text:"This app operation is unavailable, denied or unconfirmed. Do not replay automatically."}]});
 const bytes=v=>new TextEncoder().encode(v).length;
+// Same bounded table contract as the server; validation is UX defense, not authority.
+export function validExtensionTable(data){
+ return !!data&&typeof data==="object"&&!Array.isArray(data)&&Object.keys(data).length===2&&Array.isArray(data.columns)&&data.columns.length>=1&&data.columns.length<=12&&data.columns.every(c=>c&&Object.keys(c).length===2&&typeof c.label==="string"&&c.label.length>=1&&c.label.length<=80&&["text","number"].includes(c.kind))&&Array.isArray(data.rows)&&data.rows.length<=200&&data.rows.every(row=>Array.isArray(row)&&row.length===data.columns.length&&row.every((v,i)=>typeof v==="string"&&v.length<=500&&!/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(v)&&(data.columns[i].kind==="text"||v===""||v.length<=32&&/^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/.test(v)&&Number.isFinite(Number(v))&&Math.abs(Number(v))<=1e12)))&&bytes(JSON.stringify(data))<=131072;
+}
+export function stageExtensionCells(receipt,revision,edits){
+ if(!receipt||!Number.isSafeInteger(revision)||revision<1||receipt.revision!==revision||!["owner","editor"].includes(receipt.role)||!validExtensionTable(receipt.data)||!Array.isArray(edits)||!edits.length||edits.length>200)return null;
+ const data=JSON.parse(JSON.stringify(receipt.data)),seen=new Set();
+ for(const edit of edits){
+  if(!edit||Object.keys(edit).length!==3||!Number.isInteger(edit.row)||!Number.isInteger(edit.column)||edit.row<0||edit.row>=data.rows.length||edit.column<0||edit.column>=data.columns.length||typeof edit.value!=="string")return null;
+  const key=edit.row+":"+edit.column;if(seen.has(key))return null;seen.add(key);
+  data.rows[edit.row][edit.column]=edit.value;
+ }
+ return validExtensionTable(data)&&JSON.stringify(data)!==JSON.stringify(receipt.data)?data:null;
+}
+
 
 // Trusted outer relay. Both frames have opaque origins. The outer CSP also
 // constrains nested frame navigation; provider HTML never enters host DOM.
@@ -227,14 +242,15 @@ export function InstalledExtensionFrame({extension,session,boundApp,onClose}){
  const current=()=>active.current&&workspaceState.session===session&&!controller.current?.signal.aborted;
  React.useEffect(()=>{
   const node=iframe.current,c=new AbortController();controller.current=c;active.current=true;pending.current=null;applyLock.current=false;writeBlocked.current=false;setReview(null);setBusy(false);
-  let initialized=false,loaded=false,calls=0,inflight=false;
+  let initialized=false,loaded=false,calls=0,inflight=false,lastRead=null;
+  const sameMount=()=>current()&&controller.current===c;
   const bridge=new AppBridge(null,{name:"DragonZpyder extensions",version:"1.0.0"},{serverTools:{}},{hostContext:{displayMode:"inline",availableDisplayModes:["inline"]}});
-  const fail=()=>{if(current())setStatus("Extension unavailable. Close and reopen to retry.");};
-  bridge.onsandboxready=()=>{if(current()&&!loaded){loaded=true;void bridge.sendSandboxResourceReady({html:manifest.html,sandbox:"allow-scripts"}).catch(fail);}};
-  bridge.oninitialized=()=>{if(current()){initialized=true;clearTimeout(timer);setStatus("Isolated extension ready");}};
-  bridge.onsizechange=({height:h})=>{if(current()&&Number.isFinite(h))setHeight(Math.max(220,Math.min(720,Math.round(h))));};
+  const fail=()=>{if(sameMount())setStatus("Extension unavailable. Close and reopen to retry.");};
+  bridge.onsandboxready=()=>{if(sameMount()&&!loaded){loaded=true;void bridge.sendSandboxResourceReady({html:manifest.html,sandbox:"allow-scripts"}).catch(fail);}};
+  bridge.oninitialized=()=>{if(sameMount()){initialized=true;clearTimeout(timer);setStatus("Isolated extension ready");}};
+  bridge.onsizechange=({height:h})=>{if(sameMount()&&Number.isFinite(h))setHeight(Math.max(220,Math.min(720,Math.round(h))));};
   bridge.oncalltool=async params=>{
-   if(!current()||!initialized||!boundApp||++calls>40||inflight||!manifest.capabilities.includes(params.name))return errorResult();
+   if(!sameMount()||!initialized||!boundApp||++calls>40||inflight||!manifest.capabilities.includes(params.name))return errorResult();
    const args=params.arguments??{};
    if(!args||typeof args!=="object"||Array.isArray(args))return errorResult();
    if(params.name==="shared_table_read"){
@@ -242,28 +258,34 @@ export function InstalledExtensionFrame({extension,session,boundApp,onClose}){
     inflight=true;
     try{
      const r=await requestJson(route+"/read",{method:"POST",body:{extension_revision:extension.revision,app_id:boundApp.id},signal:c.signal});
-     if(!current()||r.id!==boundApp.id||!Number.isSafeInteger(r.revision)||!r.data)return errorResult();
+     if(!sameMount()||r.id!==boundApp.id||!Number.isSafeInteger(r.revision)||r.revision<1||!["owner","editor","viewer"].includes(r.role)||!validExtensionTable(r.data))return errorResult();
+     lastRead=JSON.parse(JSON.stringify(r));
      return {content:[{type:"text",text:JSON.stringify(r)}],structuredContent:r};
-    }catch{fail();return errorResult();}finally{inflight=false;}
+    }catch(e){lastRead=null;if(sameMount()&&[401,403,404,409].includes(e.status))onClose();else fail();return errorResult();}finally{inflight=false;}
    }
    if(params.name==="shared_table_stage"){
-    if(pending.current||applyLock.current||writeBlocked.current||!["owner","editor"].includes(boundApp.role)||!Number.isSafeInteger(args.expected_revision)||args.expected_revision<1||!args.data||typeof args.data!=="object"||Array.isArray(args.data)||Object.keys(args).some(k=>!["expected_revision","data"].includes(k)))return errorResult();
-    let raw;try{raw=JSON.stringify(args.data);if(bytes(raw)>131072)return errorResult();}catch{return errorResult();}
-    const staged={expected_revision:args.expected_revision,data:JSON.parse(raw)};
+    if(pending.current||applyLock.current||writeBlocked.current||!["owner","editor"].includes(boundApp.role)||!Number.isSafeInteger(args.expected_revision)||args.expected_revision<1||Object.keys(args).length!==2)return errorResult();
+    let data;
+    if(Object.hasOwn(args,"edits")){
+     if(!manifest.capabilities.includes("shared_table_read"))return errorResult();
+     data=stageExtensionCells(lastRead,args.expected_revision,args.edits);
+    }else if(Object.hasOwn(args,"data")&&validExtensionTable(args.data))data=JSON.parse(JSON.stringify(args.data));
+    if(!data)return errorResult();
+    const staged={expected_revision:args.expected_revision,data};
     pending.current=staged;setReview(staged);
     return {content:[{type:"text",text:"Draft staged only. No data was saved; the user may review and apply it in the trusted host."}]};
    }
    return errorResult();
   };
   const timer=setTimeout(fail,12000);
-  void bridge.connect(new PostMessageTransport(node.contentWindow,node.contentWindow)).then(()=>{if(current())node.srcdoc=sandboxDocument(location.origin);}).catch(fail);
+  void bridge.connect(new PostMessageTransport(node.contentWindow,node.contentWindow)).then(()=>{if(sameMount())node.srcdoc=sandboxDocument(location.origin);}).catch(fail);
   const recheck=async()=>{
-   if(!current())return;
+   if(!sameMount())return;
    try{
     const r=await requestJson(route,{signal:c.signal});
-    if(!current())return;
+    if(!sameMount())return;
     if(r.revision!==extension.revision||r.sha256!==extension.sha256||!r.enabled)onClose();
-   }catch(e){if(current()&&(e.status===404||e.status===409||e.status===403||e.status===401))onClose();}
+   }catch(e){if(sameMount()&&(e.status===404||e.status===409||e.status===403||e.status===401))onClose();}
   };
   const refresh=window.setInterval(recheck,10000);
   return()=>{active.current=false;pending.current=null;c.abort();clearTimeout(timer);window.clearInterval(refresh);void bridge.close().catch(()=>{});};
