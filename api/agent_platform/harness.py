@@ -394,12 +394,18 @@ def bounded_inference_recovery(telemetry=None):
 
     transport_retried = False
     remaining_repairs = 3
+    next_output_budget = None
 
     @wrap_model_call
     async def retry_provider_failure(request, handler):
-        nonlocal transport_retried, remaining_repairs
+        nonlocal transport_retried, remaining_repairs, next_output_budget
         schedule=adaptive_output_schedule(request)
         output_limit=schedule[0] if schedule else None
+        # Carry an observed output repair forward for one invocation only.
+        # A new graph or an explicitly smaller request cap cannot inherit it.
+        if schedule and next_output_budget is not None:
+            output_limit=min(schedule[1], max(output_limit, next_output_budget))
+        next_output_budget = None
         def with_budget(candidate):
             if schedule is None:
                 return candidate
@@ -434,6 +440,7 @@ def bounded_inference_recovery(telemetry=None):
                     ))
                     if schedule and code=="INFERENCE_OUTPUT_LIMIT_REACHED":
                         output_limit=min(schedule[1],max(output_limit*2,output_limit+1024))
+                        next_output_budget = output_limit
                     attempt = with_budget(request.override(messages=[instruction, *request.messages]))
                 elif code == "INFERENCE_PROVIDER_UNAVAILABLE" and not transport_retried:
                     transport_retried = True
