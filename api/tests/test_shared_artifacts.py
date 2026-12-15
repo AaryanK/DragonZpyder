@@ -489,3 +489,42 @@ def test_template_native_workspace_style_and_card_grid():
     cards=[r["createShape"] for r in slide["requests"] if "createShape" in r and "_card_" in r["createShape"]["objectId"]]
     assert len(cards)==4
     assert cards[0]["elementProperties"]["transform"]["translateY"]<cards[2]["elementProperties"]["transform"]["translateY"]
+
+
+def test_downloadable_sections_lists_and_page_breaks():
+    from docx import Document
+    from pypdf import PdfReader
+    spec={"title":"Work plan","sections":[
+        {"heading":"Overview","paragraphs":["Scope"]},
+        {"heading":"Actions","level":2,"page_break_before":True,
+         "list_style":"numbered","list_items":["Prepare evidence","Review findings"]},
+        {"heading":"Notes","level":3,"list_items":["Retain original"]}]}
+    doc=Document(BytesIO(render_document("docx",spec)))
+    by_text={p.text:p for p in doc.paragraphs}
+    assert by_text["Actions"].style.name=="Heading 2"
+    assert by_text["Actions"].paragraph_format.page_break_before is True
+    assert by_text["Prepare evidence"].style.name=="List Number"
+    assert by_text["Retain original"].style.name=="List Bullet"
+    pdf=PdfReader(BytesIO(render_document("pdf",spec)))
+    assert len(pdf.pages)>=2
+    assert "Prepare evidence" in pdf.pages[1].extract_text()
+    with pytest.raises(ValueError):
+        render_document("docx",{"sections":[{"heading":"Bad","list_items":["A"],"level":9}]})
+
+
+def test_primary_worksheet_name_and_quality_readback():
+    from openpyxl import load_workbook
+    from agent_platform.artifact_formats import native_quality_evidence
+    spec={"sheet_name":"Inventory","rows":[["Product","Quantity"],["A",3]],
+        "sheets":[{"name":"Notes","rows":[["Note"],["Sample"]]}]}
+    raw=render_document("xlsx",spec)
+    book=load_workbook(BytesIO(raw))
+    try:
+        assert book.sheetnames==["Inventory","Notes"]
+        assert book["Inventory"]["B2"].value==3
+    finally:
+        book.close()
+    evidence=native_quality_evidence("xlsx",raw,spec)
+    assert evidence["rows"]==2 and evidence["sheets"]==2
+    with pytest.raises(ValueError):
+        render_document("xlsx",{**spec,"sheet_name":"notes"})
