@@ -177,7 +177,7 @@ class MemoryPreferenceProposal(BaseModel):
 
 
 class MemoryPreferenceConfirmation(MemoryPreferenceProposal):
-    id:UUID
+    id:UUID=Field(strict=False)
     expected_revision:int=Field(ge=0,lt=2147483647)
     consent:Literal[True]
     recall_in_chat:bool
