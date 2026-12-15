@@ -83,3 +83,8 @@ ALTER TABLE dz_first_party_chat_requests ADD COLUMN IF NOT EXISTS recovery_attem
 
 -- NULL is legacy/unknown; false is an authoritative pre-dispatch fence.
 ALTER TABLE dz_first_party_chat_requests ADD COLUMN IF NOT EXISTS foreground_dispatch_started boolean;
+
+-- Link signed personal processes to their exact foreground request.
+ALTER TABLE IF EXISTS dz_computer_allocations ADD COLUMN IF NOT EXISTS foreground_request_id uuid;
+ALTER TABLE IF EXISTS dz_computer_allocations ADD COLUMN IF NOT EXISTS foreground_operation_sha256 text;
+ALTER TABLE IF EXISTS dz_computer_allocations ADD COLUMN IF NOT EXISTS foreground_return_sha256 text;

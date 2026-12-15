@@ -211,7 +211,7 @@ async def reconcile_stale_allocations(db_factory, transport, *, owner_id=None, r
 
 
 class ComputerAdmission:
-    def __init__(self, db_factory, *, scope, run_id, policy):
+    def __init__(self, db_factory, *, scope, run_id, policy, foreground_request_id=None, recovery_origins=()):
         if (not isinstance(scope,ComputerScope) or scope.kind!="personal"
                 or not isinstance(run_id,UUID) or not isinstance(policy,ComputerAdmissionPolicy)):
             raise ValueError("Trusted Personal computer admission required")
@@ -219,6 +219,28 @@ class ComputerAdmission:
         self.scope=scope
         self.run_id=run_id
         self.policy=policy
+        self.foreground_request_id=foreground_request_id
+        self.recovery_origins=tuple(recovery_origins)
+        self.foreground_operation=None
+
+    def bind_foreground_operation(self, tool_id,args):
+        if self.foreground_request_id is not None:
+            from .effect_reconciliation import digest
+            self.foreground_operation=digest({"tool":tool_id,"arguments":args})
+            self.foreground_readonly=tool_id in ("files.read","files.list","files.search","artifact.export")
+
+    async def record_foreground_return(self,output):
+        if self.foreground_request_id is None:
+            return
+        from .effect_reconciliation import digest
+        async with self.db_factory() as db:
+            updated=await db.fetchval("""UPDATE dz_computer_allocations
+                SET foreground_return_sha256=$4,updated_at=now()
+                WHERE owner_id=$1 AND run_id=$2 AND foreground_request_id=$3
+                AND foreground_return_sha256 IS NULL AND dispatch_started
+                RETURNING run_id""",self.scope.principal_id,self.run_id,self.foreground_request_id,digest(output))
+            if updated!=self.run_id:
+                raise RuntimeError("Personal process durable receipt unavailable")
 
     async def reconcile_known_stale(self, transport):
         """Recover old allocations for this trusted principal, including lost IDs."""
@@ -272,10 +294,34 @@ class ComputerAdmission:
                         reason,totals["owner_active"],totals["active"],totals["owner_uncertain"],totals["owner_unknown_id"])
                     log.info('DZ_COMPUTER_EXPOSURE owner_held_usd=%s global_held_usd=%s session_hold_usd=%s owner_cap_usd=%s global_cap_usd=%s',totals['owner_exposure'],totals['exposure'],hold,self.policy.owner_daily_usd,self.policy.global_daily_usd)
                     raise ComputerAdmissionDenied(reason)
-                await db.execute("""INSERT INTO dz_computer_allocations
-                    (run_id,owner_id,client_session_id,held_usd,state,dispatch_started,runtime_backend)
-                    VALUES($1,$2,$3,$4,'reserved',false,$5)""",
-                    self.run_id,self.scope.principal_id,self.scope.client_session_id,hold,self.policy.runtime_backend)
+                if self.foreground_request_id is not None:
+                    if not self.foreground_operation:
+                        raise RuntimeError("Foreground personal process identity unavailable")
+                    if self.recovery_origins:
+                        unresolved=await db.fetchval("""SELECT EXISTS(SELECT 1 FROM dz_computer_allocations
+                            WHERE owner_id=$1 AND foreground_request_id=ANY($2::uuid[])
+                            AND (state<>'destroyed' OR (dispatch_started AND foreground_return_sha256 IS NULL)))""",
+                            self.scope.principal_id,list(self.recovery_origins))
+                        if unresolved:
+                            raise ComputerAdmissionDenied("prior_personal_process_unconfirmed")
+                        if not self.foreground_readonly:
+                            duplicate=await db.fetchval("""SELECT EXISTS(SELECT 1 FROM dz_computer_allocations
+                                WHERE owner_id=$1 AND foreground_request_id=ANY($2::uuid[])
+                                AND foreground_operation_sha256=$3 AND dispatch_started)""",
+                                self.scope.principal_id,list(self.recovery_origins),self.foreground_operation)
+                            if duplicate:
+                                raise ComputerAdmissionDenied("prior_personal_process_already_dispatched")
+                    await db.execute("""INSERT INTO dz_computer_allocations
+                        (run_id,owner_id,client_session_id,held_usd,state,dispatch_started,runtime_backend,
+                         foreground_request_id,foreground_operation_sha256)
+                        VALUES($1,$2,$3,$4,'reserved',false,$5,$6,$7)""",
+                        self.run_id,self.scope.principal_id,self.scope.client_session_id,hold,self.policy.runtime_backend,
+                        self.foreground_request_id,self.foreground_operation)
+                else:
+                    await db.execute("""INSERT INTO dz_computer_allocations
+                        (run_id,owner_id,client_session_id,held_usd,state,dispatch_started,runtime_backend)
+                        VALUES($1,$2,$3,$4,'reserved',false,$5)""",
+                        self.run_id,self.scope.principal_id,self.scope.client_session_id,hold,self.policy.runtime_backend)
 
     async def mark_dispatched(self):
         """Persist dispatch fence and deterministic namespace identity before provider I/O."""
@@ -411,7 +457,8 @@ class WarmComputerPool:
 
 
 def admitted_run(*, db_factory, owner, run_id, policy, transport,
-                 deadline_seconds=180, max_calls=16, authorize=None, pre_reserved=False, warm_pool=None):
+                 deadline_seconds=180, max_calls=16, authorize=None, pre_reserved=False, warm_pool=None,
+                 foreground_journal=False,recovery_origins=()):
     scope=ComputerScope("personal",owner,str(run_id))
     admission=ComputerAdmission(db_factory,scope=scope,run_id=run_id,policy=policy)
     operation_factory=None
@@ -419,7 +466,8 @@ def admitted_run(*, db_factory, owner, run_id, policy, transport,
         warm_pool=None
         if not pre_reserved:
             operation_factory=lambda operation_scope,operation_id: ComputerAdmission(
-                db_factory,scope=operation_scope,run_id=operation_id,policy=policy)
+                db_factory,scope=operation_scope,run_id=operation_id,policy=policy,
+                foreground_request_id=run_id if foreground_journal else None,recovery_origins=recovery_origins)
     return ComputerRun(transport,ComputerRunGrant(scope,max_calls=max_calls,
                        deadline_seconds=deadline_seconds),admission=admission,authorize=authorize,pre_reserved=pre_reserved,warm_pool=warm_pool,
                        operation_admission_factory=operation_factory)
