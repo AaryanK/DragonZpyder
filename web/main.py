@@ -88,9 +88,13 @@ async def admin_web_error(request,status,category):
     secret=os.getenv("DRAGONZPYDER_ADMIN_TOKEN","")
     if len(secret)<40:
         return
+    sha=os.getenv("RAILWAY_GIT_COMMIT_SHA","")
+    deployment=os.getenv("RAILWAY_DEPLOYMENT_ID","")
     try:
         response=await request.app.state.http.post(API+"/internal/admin/error-event",
-            json={"area":area,"method":request.method,"status":status,"category":category},
+            json={"area":area,"method":request.method,"status":status,"category":category,
+                  "deployed_sha":sha if re.fullmatch(r"[0-9a-f]{40}",sha) else None,
+                  "deployment_id":deployment if re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",deployment) else None},
             headers={"authorization":"Bearer "+secret,"cookie":""},timeout=1,follow_redirects=False)
         if response.status_code!=200: logger.warning("admin_http_error forwarding_unconfirmed")
     except Exception:
