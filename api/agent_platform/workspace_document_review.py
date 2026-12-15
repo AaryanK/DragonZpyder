@@ -149,9 +149,15 @@ async def durable_review_window(source,renderer,total,prior,render,review,save,*
 
 
 async def load_durable_pages(db,*,owner,artifact_id,source,review_key):
-    rows=await db.fetch("""SELECT page,total_pages,status,issues,near_uniform,image_sha256
-        FROM dz_agent_document_visual_pages WHERE owner_id=$1 AND artifact_id=$2
-        AND source_sha256=$3 AND review_key=$4 ORDER BY page""",owner,artifact_id,source,review_key)
+    rows=await db.fetch("""SELECT p.page,p.total_pages,p.status,p.issues,p.near_uniform,p.image_sha256
+        FROM dz_agent_document_visual_pages p
+        JOIN dz_agent_artifacts a ON a.owner_id=p.owner_id AND a.id=p.artifact_id
+            AND a.sha256=p.source_sha256 AND a.storage_state='ready'
+        JOIN dz_agent_media_attempts m ON m.owner_id=p.owner_id AND m.run_id=p.run_id
+            AND m.operation_id=p.media_operation_id AND m.kind='vision' AND m.state='returned'
+            AND m.gateway_request_id=p.gateway_request_id AND m.trace_id=p.trace_id
+        WHERE p.owner_id=$1 AND p.artifact_id=$2
+        AND p.source_sha256=$3 AND p.review_key=$4 ORDER BY p.page""",owner,artifact_id,source,review_key)
     return [{**dict(row),"issues":json.loads(row["issues"]) if isinstance(row["issues"],str) else row["issues"]} for row in rows]
 
 
