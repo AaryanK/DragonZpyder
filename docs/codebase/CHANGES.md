@@ -1,5 +1,16 @@
 # Codebase change records
 
+## 2026-12-14 — Harden diagnostic evidence and qualify execution revision persistence
+
+- `api/agent_platform/execution_journal.py`: Add backward-compatible nullable deployment SHA and UUID fields to the existing append-only journal; freeze process identity at scope admission, preserve it across lost acknowledgments, and migrate existing schema with bounded lock timeout.
+- `api/admin_records.py`: Reuse the deployment identity validator.
+- `api/admin_evidence.py`: Project journal revisions even on historical schemas, cap each diagnostic array scan, and exclude explicitly uncertain/approval/authorization-gated tool returns from returned-call counts.
+- `web/frontend/src/admin.jsx`, `api/agent_platform/surfaces/admin.py`: Expose journal scope revision records in the existing request inspector and focused assistant read.
+- `api/tests/test_admin_evidence.py`, `api/tests/test_execution_journal_revision.py`, `.github/workflows/dragonzpyder-api.yml`: Add readback, migration, outcome and dependency-light regression coverage.
+
+Local qualification: Python compilation and 11 focused tests passed against a byte-for-byte Git blob `5336ff64bcee2d4b41993280d3ce1019b37883af` of the journal module using simulated storage; real PostgreSQL, browser, authenticated staging, and full exact-head CI remain required. Revision metadata is process-reported, not independent image attestation. No inference/context/retry policy changes and no merge/deployment.
+
+
 ## 2026-12-14 — Scoped administrator execution diagnostic inspector
 
 - `api/admin_evidence.py`: Read optional typed diagnostic arrays from the existing execution_telemetry receipts of completed chat, uncertain chat, regular workflow phases and terminal workflow phases. Keep request uniqueness and owner/conversation fences. Project reviewed enums, bounded integers and opaque identifiers only; report omitted/absent coverage. Expose the existing root tool outcome separately from transport status.
