@@ -527,7 +527,9 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
         Use native heading styles, tables, charts and diagrams when requested; inspect rendered
         output separately and validate financial/business formulas against independent expectations.
         Optional authoring compiles a native structured spec instead of raw updates (pass updates={}):
-        docs {title,subtitle,sections:[{heading,paragraphs,level,list_items,list_style,page_break_before}]};
+        docs {title,subtitle,page_layout:{size,orientation,margin_pt},sections:[{heading,paragraphs,level,list_items,list_style,page_break_before,table,diagram}]};
+        table is rectangular single-line string cells; diagram is two to four editable linear process steps.
+        Native tables/diagrams require allow_multiple_batches=true and an exact skeleton read before cell writes.
         list_style is bullet or numbered; lists must contain single-line items.
         slides {slides:[{title,subtitle,cards:[{heading,body}]}]}; alternatively layout=freeform
         and elements=[{text,x,y,width,height,font_size,bold,kind}] (coordinates in points on 720×405,
@@ -548,8 +550,8 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
         Preserve existing file IDs on partial failure; never replay uncertain writes.
         """
         from .workspace_results import result_object,failure
-        from .workspace_quality import inspect, requirements, read_arguments, merge_sheet_readbacks, compare_authoring, field_argument, resource, preflight_structured_features, preflight_read_schema
-        from .workspace_authoring import compile_authoring, partition, plan_digest
+        from .workspace_quality import inspect, requirements, read_arguments, merge_sheet_readbacks, compare_authoring, field_argument, resource, preflight_structured_features, preflight_read_schema, verify_table_skeleton
+        from .workspace_authoring import compile_authoring, partition, plan_digest, document
         from .workspace_cell_checks import validate_checks, compare_checks
         from .google_workspace_mcp import endpoint
         editors={"docs":("update_doc","read_doc","documentId","document"),
@@ -559,6 +561,8 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
             return {"status":"failed","error_code":"workspace_plan_invalid","message":"An authenticated foreground creation plan is required."}
         write,read,id_key,mime=editors[kind]
         expected="application/vnd.google-apps."+mime
+        table_plan=None
+        table_guard_index=None
         try:
             if authoring is not None:
                 if updates:raise ValueError("Choose authoring or raw updates")
@@ -567,7 +571,11 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
                     if expected_cells:raise ValueError("Forecast template has its own independent checks")
                     authoring,expected_cells=build(authoring)
                     allow_multiple_batches=True
-                updates=compile_authoring(kind,authoring)
+                if kind=="docs":
+                    phases,table_plan=document(authoring,phased=True)
+                    updates={"requests":[request for phase in phases for request in phase["requests"]]}
+                else:
+                    updates=compile_authoring(kind,authoring)
             checks=validate_checks(expected_cells)
             if checks and kind!="sheets":raise ValueError("Cell checks require a spreadsheet")
             if (type(creation) is not dict or type(updates) is not dict or id_key in updates
@@ -585,6 +593,7 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
                 minima["slides"]=max(minima.get("slides",0),len(authoring["slides"]))
             if authoring is not None and kind=="docs":
                 minima["headings"]=max(minima.get("headings",0),len(authoring["sections"]))
+                if table_plan:minima["tables"]=max(minima.get("tables",0),len(table_plan))
             if authoring is not None:
                 missing=preflight_structured_features(kind,authoring,minima)
                 if missing:
@@ -596,7 +605,15 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
             if len(mcp_actions.canonical(creation))>16000:
                 return {"status":"failed","stage":"preflight","error_code":"workspace_plan_exceeds_action_bound",
                         "message":"Use a bounded creation plan; no file was created.","do_not_retry":False}
-            batches=partition(updates,id_key,allow_multiple=allow_multiple_batches)
+            if table_plan:
+                if not allow_multiple_batches:raise ValueError("Native tables require explicit ordered batches")
+                # The skeleton and its cell writes must never share a batch.
+                # The fill stays atomic and is bounded to one provider action.
+                batches=partition(phases[0],id_key,allow_multiple=True)+partition(phases[1],id_key)+partition(phases[2],id_key)
+                if len(batches)>16:raise ValueError("Workspace batch count exceeds bound")
+                table_guard_index=len(batches)-1
+            else:
+                batches=partition(updates,id_key,allow_multiple=allow_multiple_batches)
             fingerprint=plan_digest(kind,drive_account,editor_account,creation,batches,minima,checks)
             if not dynamic_pair(drive_account,"create_file") or not dynamic_pair(editor_account,write):
                 return {"status":"failed","error_code":"workspace_catalog_missing","message":"Discover the live Drive and editor actions before creating a file."}
@@ -649,6 +666,14 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
         for index,batch in enumerate(batches):
             key="workspace-populate" if index==0 else "workspace-populate-"+str(index)
             try:
+                if index==table_guard_index:
+                    guard_args=read_arguments(kind,ident,read_info["input_schema"])
+                    guard=await catalog.invoke(editor_account,read,guard_args,read_info["schema_sha256"],
+                        workspace_read_context=mcp_actions.digest([fingerprint,ident,"table-skeleton",completed_batches]))
+                    if guard.get("status") in ("approval_required","unknown","failed"):
+                        return {**guard,"stage":"table_skeleton_readback","file_id":ident,"view_url":file.get("viewUrl"),"completed_batches":completed_batches,"do_not_retry":True}
+                    if guard.get("result_truncated") or not verify_table_skeleton(ident,resource(kind,guard.get("result")),table_plan):
+                        return {"status":"failed","stage":"table_skeleton_readback","file_id":ident,"view_url":file.get("viewUrl"),"completed_batches":completed_batches,"error_code":"workspace_table_skeleton_unconfirmed","do_not_retry":True}
                 edited=await stage(editor_account,write,{**batch,id_key:ident},key)
             except Exception as exc:
                 return {**failure(exc),"stage":"populate","file_id":ident,"completed_batches":completed_batches,
