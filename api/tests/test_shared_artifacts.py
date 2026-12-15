@@ -695,3 +695,89 @@ def test_unsupported_lookup_cannot_be_hidden_by_iferror(formula):
     from agent_platform.artifact_formats import render_document
     with pytest.raises(ValueError,match="Approximate lookups"):
         render_document("xlsx",{"rows":[[1,2],[3,4]],"formulas":{"C1":formula}})
+
+
+def test_durable_repair_stages_and_qualifies_all_candidate_pages(monkeypatch):
+    import ast,asyncio,hashlib,json
+    from contextlib import asynccontextmanager
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from uuid import uuid4
+    from agent_platform.computer_artifacts import _durable_document_repair
+    from agent_platform import workspace_document_review as review_module
+    from agent_platform.artifact_formats import MIME
+
+    source_id=uuid4()
+    source_spec={"title":"Report","paragraphs":["Preserve the original content."]}
+    source_data=render_document("docx",source_spec)
+    source_digest=hashlib.sha256(source_data).hexdigest()
+    source_info={"id":str(source_id),"filename":"report.docx","sha256":source_digest,"content_type":MIME["docx"]}
+    rows={source_id:{"editor_source":b"sealed","sha256":source_digest}}
+    payloads={}
+    pages={}
+    publications=[]
+    class DB:
+        async def fetchrow(self,query,owner,file_id):
+            return rows.get(file_id)
+    @asynccontextmanager
+    async def database():
+        yield DB()
+    async def put(db,**kwargs):
+        fid=kwargs["artifact_id"];data=kwargs["data"]
+        assert fid not in rows
+        digest=hashlib.sha256(data).hexdigest()
+        metadata={"id":str(fid),"filename":kwargs["name"],"sha256":digest,"content_type":kwargs["mime"],"direction":"generated"}
+        payloads[fid]=(metadata,data)
+        rows[fid]={**metadata,"storage_state":"ready","delivery_role":"intermediate" if kwargs.get("internal_preview") else "final",
+                   "parent_artifact_id":kwargs.get("review_parent"),"editor_source":None}
+        publications.append(kwargs)
+        return metadata
+    async def get(db,*,owner,file_id):
+        return payloads[file_id]
+    async def save_editor(db,*,owner,info,kind,spec,parent):
+        from uuid import UUID
+        rows[UUID(info["id"])].update(editor_source=b"sealed",parent_artifact_id=parent)
+        assert spec["paragraphs"]==source_spec["paragraphs"]
+    async def load(db,*,owner,artifact_id,source,review_key):
+        return list(pages.get((owner,artifact_id,source,review_key),[]))
+    async def save(db,*,owner,artifact_id,source,review_key,run_id,row,receipt):
+        pages.setdefault((owner,artifact_id,source,review_key),[]).append(row)
+    async def execute(operation,args):
+        if operation=="artifact.import":
+            data=base64.b64decode(args["content_base64"])
+            return {"ok":True,"path":args["path"],"size_bytes":len(data),"sha256":hashlib.sha256(data).hexdigest()}
+        assert operation=="python.exec"
+        path,digest,page=ast.literal_eval(args["code"].splitlines()[0].split("=",1)[1])
+        preview={"path":"office-preview-"+digest[:24]+"-"+str(page)+".jpg","source_sha256":digest,
+                 "page":page,"total_pages":5,"renderer_profile":"a"*64,"image_sha256":format(page,"064x")}
+        return {"exit_code":0,"stdout":json.dumps(preview)}
+    async def review(preview):
+        return '{"status":"pass","issues":[]}',{"model":"vision"}
+    monkeypatch.setattr(artifacts,"require_run_artifact",AsyncMock())
+    monkeypatch.setattr(artifacts,"open_editor_source",lambda *args:{"kind":"docx","specification":source_spec})
+    monkeypatch.setattr(artifacts,"put",put)
+    monkeypatch.setattr(artifacts,"get",get)
+    monkeypatch.setattr(artifacts,"save_editor_metadata",save_editor)
+    monkeypatch.setattr(review_module,"load_durable_pages",load)
+    monkeypatch.setattr(review_module,"save_durable_page",save)
+    binding=SimpleNamespace(owner="owner",run_id=uuid4(),allowed_ids={source_id},db_factory=database,
+                            run=SimpleNamespace(execute=execute))
+    media=SimpleNamespace(authorize=AsyncMock())
+    def run():
+        binding.run_id=uuid4()
+        return asyncio.run(_durable_document_repair(binding,media,fid=source_id,info=source_info,kind="docx",
+            source_review_key="b"*64,issues=["clipped_text"],prompt="criteria",model="vision",
+            review=review,defer_review=False))
+    first=run()
+    assert first["reason"]=="candidate_staged" and first["repaired_artifact"] is None
+    assert len(publications)==1 and publications[0]["internal_preview"] is True
+    assert publications[0]["review_parent"]==source_id
+    second=run()
+    assert second["status"]=="incomplete" and second["reviewed_pages"]==4
+    assert len(publications)==1
+    third=run()
+    assert third["status"]=="repaired_visual_pass" and third["reviewed_pages"]==5
+    assert len(publications)==2 and not publications[1].get("internal_preview")
+    fourth=run()
+    assert fourth["repaired_artifact"]["previously_published"] is True
+    assert len(publications)==2
