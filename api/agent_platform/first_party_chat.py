@@ -1530,7 +1530,7 @@ async def prepare_execution_progress():
         "ALTER TABLE IF EXISTS dz_first_party_chat_requests ADD COLUMN IF NOT EXISTS objective_admission jsonb",
         "ALTER TABLE IF EXISTS dz_first_party_chat_requests ADD COLUMN IF NOT EXISTS recovery_child_id uuid, ADD COLUMN IF NOT EXISTS recovery_claimed_at timestamptz, ADD COLUMN IF NOT EXISTS recovery_operations jsonb, ADD COLUMN IF NOT EXISTS recovery_attempts integer NOT NULL DEFAULT 0, ADD COLUMN IF NOT EXISTS foreground_dispatch_started boolean",
         "ALTER TABLE IF EXISTS dz_first_party_chat_requests ADD COLUMN IF NOT EXISTS workflow_recovery_claim jsonb, ADD COLUMN IF NOT EXISTS workflow_recovery_draft jsonb",
-        "ALTER TABLE IF EXISTS dz_computer_allocations ADD COLUMN IF NOT EXISTS foreground_request_id uuid, ADD COLUMN IF NOT EXISTS foreground_operation_sha256 text, ADD COLUMN IF NOT EXISTS foreground_return_sha256 text",
+        "ALTER TABLE IF EXISTS dz_computer_allocations ADD COLUMN IF NOT EXISTS foreground_request_id uuid, ADD COLUMN IF NOT EXISTS foreground_operation_sha256 text, ADD COLUMN IF NOT EXISTS foreground_return_sha256 text, ADD COLUMN IF NOT EXISTS foreground_effect_sha256 text, ADD COLUMN IF NOT EXISTS foreground_readonly boolean",
         "ALTER TABLE IF EXISTS dz_openrouter_voice_speech ADD COLUMN IF NOT EXISTS playback_ended_at timestamptz",
         "ALTER TABLE IF EXISTS dz_native_workflows ADD COLUMN IF NOT EXISTS scheduled_wake_at timestamptz",
         "ALTER TABLE IF EXISTS dz_native_workflows ADD COLUMN IF NOT EXISTS failure_report jsonb",
@@ -3360,7 +3360,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                                     expression=params["expression_utc"],max_runs=params["max_runs"],days=params["days"])
                             return await native.schedule(owner=user,session_hash=session_hash,plan=plan,
                                 http=request.app.state.http,
-                                recovery_started_at=recovery_scope.get("admitted_at") if recovery_scope else None)
+                                **({"recovery_started_at":recovery_scope["admitted_at"]} if recovery_scope else {}))
                         except Exception:
                             raise ToolException("Workflow confirmation rejected or outcome unconfirmed; inspect before retrying") from None
                     confirm_workflow.handle_tool_error=True

@@ -1013,7 +1013,8 @@ def native_workflow_tools(*,owner,session_hash,conversation_id,request_id,
                 stage="schedule"
                 if authorize_activation is not None:
                     await authorize_activation("finite",request_id,"create")
-                result=await schedule(owner=owner,session_hash=session_hash,plan=plan,http=http,origin_budget=origin_budget,recovery_started_at=recovery_started_at)
+                result=await schedule(owner=owner,session_hash=session_hash,plan=plan,http=http,origin_budget=origin_budget,
+                    **({"recovery_started_at":recovery_started_at} if recovery_started_at is not None else {}))
                 dispatch_closed=True
                 return result
             except WorkflowAdmissionRejected as exc:

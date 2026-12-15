@@ -300,7 +300,8 @@ class ComputerAdmission:
                     if self.recovery_origins:
                         unresolved=await db.fetchval("""SELECT EXISTS(SELECT 1 FROM dz_computer_allocations
                             WHERE owner_id=$1 AND foreground_request_id=ANY($2::uuid[])
-                            AND (state<>'destroyed' OR (dispatch_started AND foreground_return_sha256 IS NULL)))""",
+                            AND (state<>'destroyed' OR (dispatch_started AND foreground_return_sha256 IS NULL
+                                AND foreground_effect_sha256 IS NULL AND foreground_readonly IS NOT TRUE)))""",
                             self.scope.principal_id,list(self.recovery_origins))
                         if unresolved:
                             raise ComputerAdmissionDenied("prior_personal_process_unconfirmed")
@@ -313,10 +314,10 @@ class ComputerAdmission:
                                 raise ComputerAdmissionDenied("prior_personal_process_already_dispatched")
                     await db.execute("""INSERT INTO dz_computer_allocations
                         (run_id,owner_id,client_session_id,held_usd,state,dispatch_started,runtime_backend,
-                         foreground_request_id,foreground_operation_sha256)
-                        VALUES($1,$2,$3,$4,'reserved',false,$5,$6,$7)""",
+                         foreground_request_id,foreground_operation_sha256,foreground_readonly)
+                        VALUES($1,$2,$3,$4,'reserved',false,$5,$6,$7,$8)""",
                         self.run_id,self.scope.principal_id,self.scope.client_session_id,hold,self.policy.runtime_backend,
-                        self.foreground_request_id,self.foreground_operation)
+                        self.foreground_request_id,self.foreground_operation,self.foreground_readonly)
                 else:
                     await db.execute("""INSERT INTO dz_computer_allocations
                         (run_id,owner_id,client_session_id,held_usd,state,dispatch_started,runtime_backend)

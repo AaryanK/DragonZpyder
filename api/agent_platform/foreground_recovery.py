@@ -263,9 +263,46 @@ def personal_process_state(rows,backend):
         return "blocked"
     if any(r["state"]!="destroyed" for r in rows):
         return "waiting"
-    if any(r["dispatch_started"] and not r["foreground_return_sha256"] for r in rows):
+    if any(r["dispatch_started"] and not r["foreground_return_sha256"] and not r.get("foreground_effect_sha256") and r.get("foreground_readonly") is not True for r in rows):
         return "blocked"
     return "safe"
+
+async def reconcile_personal_write(db,*,owner,parent,row,args,authorize,transport):
+    """Read exactly the previously requested file; never replay its mutation."""
+    import hashlib
+    from .computer_run import _path
+    from .computer_admission import admitted_run,ComputerAdmissionPolicy
+    from .computer_artifacts import verify_bytes
+    from .first_party_chat import _conversation_db
+    try:
+        raw=args["content"].encode("utf-8")
+        if len(raw)>200000 or row["foreground_request_id"]!=parent or row["state"]!="destroyed":
+            return None
+        if row["foreground_operation_sha256"]!=personal_process_identity("computer_write_file",args):
+            return None
+        await authorize()
+        run=admitted_run(db_factory=_conversation_db,owner=owner,run_id=uuid5(row["run_id"],"foreground-file-readback"),
+            policy=ComputerAdmissionPolicy.from_environment(),transport=transport,
+            authorize=authorize,deadline_seconds=180,max_calls=1)
+        try:
+            path=_path(args["path"])
+            packet=await run.execute("artifact.export",{"path":path,"max_bytes":max(1,len(raw))})
+            stored=verify_bytes(packet,path=path,maximum=max(1,len(raw)))
+        finally:
+            await run.close()
+        if stored!=raw or not run.cleanup_confirmed:
+            return None
+        await authorize()
+        sha=hashlib.sha256(raw).hexdigest()
+        result=await db.fetchval("""UPDATE dz_computer_allocations SET foreground_effect_sha256=$5
+            WHERE owner_id=$1 AND run_id=$2 AND foreground_request_id=$3
+              AND foreground_operation_sha256=$4 AND state='destroyed' AND dispatch_started
+              AND foreground_return_sha256 IS NULL
+              AND (foreground_effect_sha256 IS NULL OR foreground_effect_sha256=$5)
+            RETURNING foreground_effect_sha256""",owner,row["run_id"],parent,row["foreground_operation_sha256"],sha)
+        return sha if result==sha else None
+    except Exception:
+        return None
 
 async def claim_workflow_activation(db,*,owner,cid,root,kind,target,mode):
     if kind not in ("finite","cron","event") or mode not in ("create","confirm","draft"):
@@ -348,10 +385,10 @@ async def reconcile_operations(db,*,owner,parent,root,cid,current,authorize,mana
     personal_rows=[]
     personal_state=None
     if scope and scope["computer"] and scope.get("computer_persistent"):
-        personal_rows=await db.fetch("""SELECT foreground_request_id,foreground_operation_sha256,
-            foreground_return_sha256,dispatch_started,state,runtime_backend
+        personal_rows=[dict(r) for r in await db.fetch("""SELECT run_id,foreground_request_id,foreground_operation_sha256,
+            foreground_return_sha256,foreground_effect_sha256,foreground_readonly,dispatch_started,state,runtime_backend
             FROM dz_computer_allocations WHERE owner_id=$1 AND foreground_request_id=ANY($2::uuid[])""",
-            owner,[UUID(x) for x in scope["origins"]])
+            owner,[UUID(x) for x in scope["origins"]])]
         personal_state=personal_process_state(personal_rows,scope.get("computer_backend"))
         # The disk itself persists; only reopen its original signed backend.
         # Unknown processes, including any still executing, are never replayed.
@@ -360,6 +397,19 @@ async def reconcile_operations(db,*,owner,parent,root,cid,current,authorize,mana
             transport=ScopedComputerTransport.from_environment()
             if not transport.personal_files or transport.backend!=scope.get("computer_backend"):
                 personal_state="blocked"
+            elif all(r["state"]=="destroyed" and r["runtime_backend"]==transport.backend for r in personal_rows):
+                # Only an exact file write has authoritative effect readback.
+                # Unknown shell/Python side effects remain blocked.
+                for r in personal_rows:
+                    if (r["foreground_request_id"]==parent and r["dispatch_started"]
+                            and not r["foreground_return_sha256"] and not r["foreground_effect_sha256"]
+                            and r["foreground_readonly"] is not True):
+                        matches=[args for _,name,args,_ in operations if name=="computer_write_file"
+                            and personal_process_identity(name,args)==r["foreground_operation_sha256"]]
+                        if len(matches)==1:
+                            r["foreground_effect_sha256"]=await reconcile_personal_write(db,owner=owner,
+                                parent=parent,row=r,args=matches[0],authorize=authorize,transport=transport)
+                personal_state=personal_process_state(personal_rows,transport.backend)
         except (KeyError,ValueError,RuntimeError):
             personal_state="blocked"
         if personal_state!="safe":
@@ -417,17 +467,29 @@ async def reconcile_operations(db,*,owner,parent,root,cid,current,authorize,mana
                             "content":{"status":"interrupted","message":"No scheduler dispatch was recorded; resume within original grant."}})
         elif name in COMPUTER_LOCAL and personal_state=="safe":
             ident=personal_process_identity(name,args)
-            exact=[r for r in personal_rows if r["foreground_request_id"]==parent
-                and r["foreground_operation_sha256"]==ident and r["foreground_return_sha256"]]
+            exact=[r for r in personal_rows if r["foreground_request_id"]==parent and ident
+                and r["foreground_operation_sha256"]==ident and r["dispatch_started"]]
+            returned=[r for r in exact if r["foreground_return_sha256"]]
+            verified=[r for r in exact if r.get("foreground_effect_sha256")]
+            reads=[r for r in exact if r.get("foreground_readonly") is True]
             # Composite tool receipts must already exist in the graph. A
             # missing direct result can be settled by a unique signed process
             # receipt, but never invent its stdout or replay its side effect.
-            if (receipt is not None and personal_rows and any(r["foreground_request_id"]==parent and r["foreground_return_sha256"] for r in personal_rows)) or (ident and len(exact)==1):
+            if (receipt is not None and any(r["foreground_request_id"]==parent and r["foreground_return_sha256"] for r in personal_rows)) or len(returned)==1:
                 item["disposition"]="returned"
                 if receipt is None:
                     pending.append({"call_id":call_id,"name":name,"status":"success",
-                        "content":{"status":"process_returned","receipt_sha256":exact[0]["foreground_return_sha256"],
+                        "content":{"status":"process_returned","receipt_sha256":returned[0]["foreground_return_sha256"],
                                    "message":"Original personal process returned; inspect live files, do not replay."}})
+            elif len(verified)==1:
+                item["disposition"]="verified_applied"
+                item["sha256"]=verified[0]["foreground_effect_sha256"]
+                if receipt is None:
+                    pending.append({"call_id":call_id,"name":name,"status":"success",
+                        "content":{"status":"verified_applied","sha256":item["sha256"],
+                                   "message":"Exact file bytes independently verified; do not replay the write."}})
+            elif reads and name in ("computer_read_file","computer_list_files","computer_search_files"):
+                item["disposition"]="safe_local_or_read_retry"
         elif name in COMPUTER_LOCAL and computer_safe:
             item["disposition"]="safe_local_or_read_retry"
         elif name in ("inspect_image","transcribe_audio","computer_review_render","computer_inspect_pdf_visual") and outcome=="returned":
