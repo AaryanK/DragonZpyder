@@ -1,5 +1,13 @@
 # Codebase change records
 
+## 2026-12-14 — Personal intelligence and cross-conversation tailoring
+
+- Preserve native memory storage and existing user-context/appearance contracts. Add owner-scoped memory consent settings, exact content/recall correction, relevance-ranked recall, conflict-aware explicit preference profile and opt-in reviewed preference confirmation. No new model calls or implicit memory writes.
+- Interactive-only prior-user-message recall over existing owner-bound checkpoints; separate default-off consent, bounded recent native conversations and excerpts, synthetic/known augmented messages excluded, live consent and ownership rechecked. No archive/tool/assistant transcript search or new background authority.
+- Web existing memory and conversation surfaces add explicit settings, correction and short preference review; Android native account memory controls share the same service, verify successor and record readback. Add native route and instrumentation fixtures.
+- Backend contract run [49468128561](https://github.com/AaryanK/DragonZpyder/actions/runs/49468128561) on `1be8cb4`: 162 passed, 3 skipped, 2 deselected; React, FastAPI Web, boundary and Docker builds passed. Prior native MCP locator correction `8bd9acc`: all 132 functional Linux browser tests and Windows browser job passed; four Files/Settings visual comparisons still fail. Newer Web/Android exact revisions require qualification.
+- Authenticated `personal-memory` staging case added, syntax checked only. Separate model-response tailoring and semantic embedding, broad automatic memory consolidation/proactive intelligence, full specialist integration, authenticated staging and release benchmarks remain open. No merge/deploy or core inference/retry middleware changes.
+
 ## 2026-12-14 — Native MCP-backed adaptive workspaces
 
 - `api/agent_platform/mcp_connection_http.py`, `mcp_actions.py`: same authenticated connection service exposes bounded native tool inventory, exact live schema description, reviewed read execution through existing broker and exact approval preparation for configured/live-discovered actions. Recheck owner, active account, current permission, isolation and schema; redact bearer echo; use existing provider-specific result projection. No routine automatic dispatch, arbitrary endpoints or additional background grants.
