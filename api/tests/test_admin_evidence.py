@@ -1205,3 +1205,46 @@ def test_execution_journal_revision_migration_and_unknown_metadata(monkeypatch):
         assert scope.revision==(None,None)
     monkeypatch.setattr(journal,"_ready",False)
     asyncio.run(exercise())
+
+
+def test_mcp_observed_provider_operations_private_bounded_and_read_only():
+    import hashlib
+    from types import SimpleNamespace
+    from admin_metrics import MCP_PROVIDER_KEYS, mcp_observed_providers
+    def key(owner,alias):
+        return hashlib.sha256(("dz-mcp-ops-v1\0"+owner+"\0"+alias).encode()).hexdigest()
+    a,b,c=("c"+"a"*30,"c"+"b"*30,"c"+"c"*30)
+    connections=[{"owner_id":"owner-a","public_alias":a,"provider_id":"fixture"},
+                 {"owner_id":"owner-b","public_alias":b,"provider_id":"fixture"},
+                 {"owner_id":"owner-c","public_alias":c,"provider_id":"removed"}]
+    class DB:
+        @asynccontextmanager
+        async def transaction(self,*,readonly):
+            assert readonly is True
+            yield
+        async def fetch(self,sql):
+            assert sql==MCP_PROVIDER_KEYS
+            return connections
+    class Pool:
+        @asynccontextmanager
+        async def acquire(self):
+            yield DB()
+    request=SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(mcp_connections=SimpleNamespace(pool=Pool()))))
+    def event(ref,n,returned,failed,denied):
+        return {"connection_reference":ref,"stage":"mcp_describe","observed_operations":n,
+                "returned":returned,"failed":failed,"denied":denied,"other_outcomes":n-returned-failed-denied}
+    registry={"state":"available","rows":[{"provider":"fixture"}]}
+    rows=[event(key("owner-a",a),3,1,1,1),event(key("owner-b",b),2,1,0,0),
+          event(key("owner-c",c),1,1,0,0),event("e"*64,1,0,1,0)]
+    result=asyncio.run(mcp_observed_providers(request,{"state":"available","rows":rows,"truncated":False},registry))
+    assert result["state"]=="available" and result["truncated"] is True
+    assert result["unmatched_history_groups"]==2
+    assert result["rows"]==[{"provider":"fixture","stage":"mcp_describe","observed_operations":5,
+        "returned":2,"failed":1,"denied":1,"other_outcomes":1,"matched_connection_groups":2}]
+    assert all(secret not in str(result) for secret in ("owner-a","owner-b","owner-c",a,b,c,key("owner-a",a)))
+    unavailable=asyncio.run(mcp_observed_providers(None,{"state":"available","rows":rows},registry))
+    assert unavailable["state"]=="unavailable"
+    connections.append(dict(connections[0]))
+    ambiguous=asyncio.run(mcp_observed_providers(request,{"state":"available","rows":rows},registry))
+    assert ambiguous["unmatched_history_groups"]==3
+    assert ambiguous["rows"][0]["observed_operations"]==2
