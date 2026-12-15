@@ -1,5 +1,13 @@
 # Codebase change records
 
+## 2026-12-15 — Isolated MCP repeatability and failure classification
+
+- `api/tests/mcp_egress_authenticated_ci.py`: distinguish exact local pre-dispatch schema drift from argument/schema-bound and unknown failures, with sanitized stage diagnostics. A fixed, reviewed Microsoft Learn read may rediscover its exact schema once only after the broker or SDK proves the previous read was not dispatched. Require complete payload and matching account, capability, arguments, schema and result receipt hashes. No runtime retry or authorization change.
+- `api/tests/mcp_egress_linux_canary.sh`: after kernel isolation succeeds, run every independent provider probe and retain all exit codes; every original qualification gate must still pass.
+- `api/tests/test_universal_mcp_catalog.py`: regression coverage of broker/SDK schema drift, no repeat on invalid arguments or unknown outcomes, and sanitized logging.
+
+The previous exact revision d175edf passed API, Web, documentation, general CI, CPU and Android benchmark contracts. Its original combined GitHub/Microsoft Learn probe passed; rerun failed with an unclassified ValueError after GitHub completed, before Microsoft Learn evidence. Exact original cause is unknown; this patch addresses a plausible pre-dispatch drift condition and improves repeatability diagnostics, not a declaration that the old failure was definitively schema drift. Anonymous Consensus remains HTTP 401; no credentials or Railway changes, no merge, no hosted Luna invocation, no Android parity change.
+
 ## 2026-12-15 — Exact multi-provider handoffs and explicitly metered Luna qualification
 
 - `api/agent_platform/workflow_chains.py`, `api/tests/test_workflow_reference_contract.py`: require exact schema, account, tool, argument and full result hashes on fresh and recovered MCP reads before downstream bindings; reject truncated or modified data. Add synthetic cross-provider chain and rejection regressions. No new grant or replay authority.

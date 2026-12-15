@@ -1,6 +1,7 @@
 """Real GitHub MCP read from the restricted CI namespace.
 
-The only credential is a short-lived, read-only GitHub Actions token, supplied
+Credentials are either a short-lived GitHub Actions token or an explicitly
+approved disposable scholarly API key, each supplied only to its own probe
 via stdin. This does not test user OAuth or activate any application gate.
 """
 import asyncio
@@ -27,6 +28,72 @@ class LocalProxy(socketserver.BaseRequestHandler):
             self.request.settimeout(8)
             upstream.settimeout(8)
             _pipe(self.request,upstream)
+
+
+# Exact authored local error messages only; never print provider error text.
+VALUE_FAILURES={
+    "MCP tool schema changed; describe again before invocation":"schema_changed_before_dispatch",
+    "MCP arguments do not satisfy the advertised schema":"arguments_invalid",
+    "MCP input schema exceeds description bound":"description_schema_bound",
+    "MCP tool input schema unavailable":"schema_unavailable",
+    "Authorized MCP tool not discovered uniquely":"tool_not_unique",
+    "Exact schema hash from describe_tool is required":"schema_digest_invalid",
+    "MCP tool arguments exceed execution bound":"argument_bound",
+}
+def failure_code(exc):
+    from agent_platform.mcp_network_boundary import child_failure
+    if isinstance(exc,ValueError):
+        return VALUE_FAILURES.get(str(exc),"unclassified_value_error")
+    if isinstance(exc,McpHostUnavailable) and str(exc)=="MCP schema changed before invocation":
+        return "schema_changed_before_dispatch"
+    return child_failure(exc)
+
+
+async def reviewed_engineering_read(catalog):
+    """Fixed synthetic read only; one fresh description after proven pre-dispatch drift.
+
+    The broker and SDK each check the complete exact schema before invoking.
+    A generic ValueError, provider exception, timeout or failed result cannot
+    be retried here. This is not a production retry policy.
+    """
+    provider="microsoftlearn"
+    tool="microsoft_docs_search"
+    arguments={"query":"Azure Functions Python programming model"}
+    for attempt in range(2):
+        print("BEGIN Microsoft Learn exact schema discovery",flush=True)
+        try:
+            schema=await catalog.describe(provider,tool)
+            assert schema["provider_id"]==provider and schema["tool_name"]==tool
+            assert schema["permission"]=="reviewed_read_only"
+            assert "query" in schema["input_schema"].get("properties",{})
+            print("PASS Microsoft Learn exact live schema",flush=True)
+        except Exception as exc:
+            print("BLOCKED Microsoft Learn discovery:",failure_code(exc),flush=True)
+            raise
+        print("BEGIN Microsoft Learn exact read invocation",flush=True)
+        try:
+            result=await catalog.invoke(provider,tool,arguments,schema["schema_sha256"])
+        except Exception as exc:
+            reason=failure_code(exc)
+            print("BLOCKED Microsoft Learn invocation:",reason,flush=True)
+            if attempt==0 and reason=="schema_changed_before_dispatch":
+                print("RECHECK Microsoft Learn schema; previous read not dispatched",flush=True)
+                continue
+            raise
+        assert result["receipt"]["status"]=="completed"
+        assert result["receipt"]["provider_id"]==provider
+        assert result["receipt"]["capability_id"]==tool
+        assert result["receipt"]["schema_sha256"]==schema["schema_sha256"]
+        assert result["result_truncated"] is False
+        from agent_platform.mcp_broker import _json_bytes
+        import hashlib
+        assert result["receipt"]["arguments_sha256"]==hashlib.sha256(_json_bytes(arguments)).hexdigest()
+        assert result["receipt"]["result_sha256"]==hashlib.sha256(_json_bytes(result["result"])).hexdigest()
+        serialized=json.dumps(result["result"],ensure_ascii=False).lower()
+        assert "https://learn.microsoft.com/" in serialized and "azure functions" in serialized
+        print("PASS Microsoft Learn official engineering read and documentation evidence",flush=True)
+        return schema,result
+    raise AssertionError("Unreachable engineering qualification state")
 
 
 async def main(token):
@@ -112,13 +179,7 @@ async def main(token):
             pass
         else:
             raise AssertionError("Cross-provider capability substitution accepted")
-        technical_tool="microsoft_docs_search"
-        technical_schema=await catalog.describe("microsoftlearn",technical_tool)
-        technical=await catalog.invoke("microsoftlearn",technical_tool,
-            {"query":"Azure Functions Python programming model"},technical_schema["schema_sha256"])
-        assert technical["receipt"]["status"]=="completed"
-        assert technical["receipt"]["provider_id"]=="microsoftlearn"
-        assert technical["receipt"]["schema_sha256"]==technical_schema["schema_sha256"]
+        technical_schema,technical=await reviewed_engineering_read(catalog)
         assert result["receipt"]["provider_id"]=="github"
         assert result["receipt"]["schema_sha256"]==schema["schema_sha256"]
         assert technical["receipt"]["result_sha256"]!=result["receipt"]["result_sha256"]
@@ -292,21 +353,13 @@ async def engineering_public():
         catalog=McpRunCatalog(reviewed_public_catalog_entries())
         provider="microsoftlearn"
         tool="microsoft_docs_search"
-        schema=await catalog.describe(provider,tool)
-        assert "query" in schema["input_schema"].get("properties",{})
-        print("PASS Microsoft Learn exact live schema",flush=True)
         try:
             await catalog.describe(provider,"write_file")
         except PermissionError:
             pass
         else:
             raise AssertionError("Unreviewed engineering mutation was admitted")
-        result=await catalog.invoke(provider,tool,{"query":"Azure Functions Python programming model"},schema["schema_sha256"])
-        assert result["receipt"]["status"]=="completed"
-        serialized=json.dumps(result["result"],ensure_ascii=False).lower()
-        # A receipt alone cannot prove useful technical documentation.
-        assert "https://learn.microsoft.com/" in serialized and "azure functions" in serialized
-        print("PASS Microsoft Learn official engineering read and documentation evidence",flush=True)
+        await reviewed_engineering_read(catalog)
     finally:
         server.shutdown();server.server_close()
 
@@ -317,7 +370,7 @@ if __name__ == "__main__":
             asyncio.run(asyncio.wait_for(engineering_public(),timeout=75))
         except Exception as exc:
             from agent_platform.mcp_network_boundary import child_failure
-            print("BLOCKED Microsoft Learn specialist:",type(exc).__name__,child_failure(exc),flush=True)
+            print("BLOCKED Microsoft Learn specialist:",type(exc).__name__,failure_code(exc),flush=True)
             raise SystemExit(1) from None
         raise SystemExit(0)
     if len(sys.argv)>1 and sys.argv[1] in ("specialist-public","specialist-authenticated"):
@@ -368,6 +421,6 @@ if __name__ == "__main__":
             "Modern MCP tool call timed out": "tool_call_timeout",
             "Modern MCP tool call unsuccessful": "tool_call_unclassified",
         }
-        reason = reasons.get(str(exc), "unclassified_host_failure") if isinstance(exc, McpHostUnavailable) else "unclassified"
+        reason = reasons.get(str(exc), failure_code(exc)) if isinstance(exc, McpHostUnavailable) else failure_code(exc)
         print("BLOCKED:", type(exc).__name__, reason, flush=True)
         raise SystemExit(1) from None

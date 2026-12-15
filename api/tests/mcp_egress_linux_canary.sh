@@ -104,15 +104,19 @@ find "$fixture_dir" -type d -exec chmod 0555 {} +
 # The copied source is read-only to the unprivileged isolated client.
 # Token only via stdin, never a command-line argument or relay environment.
 [[ -n "${PROBE_TOKEN:-}" ]]
+# Collect all provider outcomes independently after the mandatory kernel
+# boundary passed. No failure is ignored; later probes provide diagnostics.
+set +e
 printf "%s\n" "$PROBE_TOKEN" | guest env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$fixture_dir/api" /tmp/dz-mcp-ci-venv/bin/python "$fixture_dir/api/tests/mcp_egress_authenticated_ci.py"
+legacy_status=$?
 printf "%s\n" "$PROBE_TOKEN" | guest env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$fixture_dir/api" /tmp/dz-mcp-ci-sdk2/bin/python "$fixture_dir/api/tests/mcp_egress_authenticated_ci.py" modern
+modern_status=$?
 
 # Public Google metadata only: no GitHub or Google credential in stdin/environment.
 guest env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$fixture_dir/api" /tmp/dz-mcp-ci-sdk2/bin/python "$fixture_dir/api/tests/mcp_egress_authenticated_ci.py" workspace-public </dev/null
+workspace_status=$?
 
 # Official public engineering documentation, independent of scholarly provider.
-# Run both and preserve each failure rather than masking either provider gate.
-set +e
 guest env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$fixture_dir/api" /tmp/dz-mcp-ci-sdk2/bin/python "$fixture_dir/api/tests/mcp_egress_authenticated_ci.py" engineering-public </dev/null
 engineering_status=$?
 # Keep the live scholarly gate. A manually approved, disposable API key is
@@ -125,4 +129,5 @@ else
   scholarly_status=$?
 fi
 set -e
-[[ "$engineering_status" == 0 && "$scholarly_status" == 0 ]]
+printf 'Qualification exit codes: legacy=%s modern_multi_provider=%s workspace=%s engineering=%s scholarly=%s\n' "$legacy_status" "$modern_status" "$workspace_status" "$engineering_status" "$scholarly_status"
+[[ "$legacy_status" == 0 && "$modern_status" == 0 && "$workspace_status" == 0 && "$engineering_status" == 0 && "$scholarly_status" == 0 ]]
