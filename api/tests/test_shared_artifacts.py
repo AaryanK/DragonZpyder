@@ -645,3 +645,52 @@ def test_workbook_cross_sheet_cycle_and_quoted_names():
     assert render_document("xlsx",spec)
     with pytest.raises(ValueError,match="Circular spreadsheet formula"):
         render_document("xlsx",{**spec,"formulas":{"A1":"=Model!A1"}})
+
+
+@pytest.mark.parametrize("kind",["docx","pdf","xlsx"])
+def test_wide_repair_preserves_table_content_and_formulas(kind):
+    from io import BytesIO
+    from agent_platform.artifact_formats import render_document,native_quality_evidence
+    spec={"title":"Wide","sections":[{"heading":"Data","table":[["A","B","C"],["1","2","3"]]}]}
+    if kind=="xlsx":
+        spec={"rows":[["A","B","C"],[1,2,None]],"formulas":{"C2":"=SUM(A2:B2)"},"expected_values":{"C2":3}}
+    revised={**spec,"layout_repair":"wide"}
+    raw=render_document(kind,revised)
+    assert not native_quality_evidence(kind,raw,revised)["requirements_missing"]
+    if kind=="docx":
+        from docx import Document
+        doc=Document(BytesIO(raw))
+        assert doc.sections[0].page_width>doc.sections[0].page_height
+        assert [[c.text for c in row.cells] for row in doc.tables[0].rows]==spec["sections"][0]["table"]
+    elif kind=="pdf":
+        from pypdf import PdfReader
+        page=PdfReader(BytesIO(raw)).pages[0]
+        assert page.mediabox.width>page.mediabox.height
+        assert "Data" in page.extract_text()
+    else:
+        from openpyxl import load_workbook
+        wb=load_workbook(BytesIO(raw))
+        assert wb.active["C2"].value=="=SUM(A2:B2)"
+        assert wb.active.page_setup.orientation=="landscape"
+        wb.close()
+
+
+def test_slide_reflow_preserves_text_and_corrects_overlap():
+    from io import BytesIO
+    from pptx import Presentation
+    from agent_platform.artifact_formats import render_document
+    element={"type":"rectangle","text":"First","x":1,"y":2,"w":3,"h":1,
+             "fill":"#FFFFFF","color":"#FFFFFF","size":20,"bold":False}
+    spec={"layout_repair":"reflow","slides":[{"title":"Workflow","elements":[element,{**element,"text":"Second"}]}]}
+    deck=Presentation(BytesIO(render_document("pptx",spec)))
+    shapes=[s for s in deck.slides[0].shapes if s.name.startswith("DZ authored element ")]
+    assert [s.text for s in shapes]==["First","Second"]
+    a,b=shapes
+    assert a.left+a.width<=b.left or b.left+b.width<=a.left or a.top+a.height<=b.top or b.top+b.height<=a.top
+    assert str(a.text_frame.paragraphs[0].font.color.rgb)=="000000"
+
+
+def test_unsupported_lookup_cannot_be_hidden_by_iferror():
+    from agent_platform.artifact_formats import render_document
+    with pytest.raises(ValueError,match="Approximate lookups"):
+        render_document("xlsx",{"rows":[[1,2],[3,4]],"formulas":{"C1":"=IFERROR(VLOOKUP(2,A1:B2,2,TRUE),0)"}})
