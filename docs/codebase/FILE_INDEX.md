@@ -109,6 +109,8 @@ Shared harness, runtime, capabilities, MCP, bridges, scheduling, budgets, memory
 | [`frontier_batch.py`](../../api/agent_platform/frontier_batch.py) | Navigation hint: frontier batch; source behavior not independently reviewed. | Indexed |
 | [`frontier_stress.py`](../../api/agent_platform/frontier_stress.py) | Navigation hint: frontier stress; source behavior not independently reviewed. | Indexed |
 | [`gateway_parent_budget.py`](../../api/agent_platform/gateway_parent_budget.py) | ParentBudgetGateway reserves a conservative ceiling before dispatch; ambiguous costs retain their hold. | Reviewed |
+| [`gateway_context.py`](../../api/agent_platform/gateway_context.py) | Local canonical gateway preflight and bounded exact summary-history partitioning. | CI pending |
+| [`gateway_client.py`](../../api/agent_platform/gateway_client.py) | Shared metered SDK client; bounded upstream summary invocation and deterministic local rejection. | CI pending |
 | [`gateway_protocol.py`](../../api/agent_platform/gateway_protocol.py) | Validates bounded internal OpenAI-compatible tool-call request and response schemas; never executes tools. | Reviewed |
 | [`voice_presentation.py`](../../api/agent_platform/voice_presentation.py) | Speech projection, phrase buffer and conservative conversational preview eligibility. | Implemented; verification pending |
 | [`gateway_stream.py`](../../api/agent_platform/gateway_stream.py) | Assemble bounded upstream SSE, deliver provisional SDK text and withhold terminal tool calls/receipt until validated accounting. | Implemented; verification pending |
@@ -289,6 +291,7 @@ Backend contracts, regressions, PostgreSQL integration, and explicitly gated liv
 | [`acceptance_subjective_monitoring.py`](../../api/tests/acceptance_subjective_monitoring.py) | Evidence-bound subjective recommendation contract exercised by offline tests; not a product execution path. | Test support; CI pending |
 | [`test_admin_evidence.py`](../../api/tests/test_admin_evidence.py) | Read-only evidence projection, unavailable-state, serialization and tool bounds regression contracts. | Tests added; CI pending |
 | [`test_agent_evaluation.py`](../../api/tests/test_agent_evaluation.py) | Test target: agent evaluation; inspect assertions and fixtures for the exact contract. | Indexed |
+| [`test_core_harness_reliability.py`](../../api/tests/test_core_harness_reliability.py) | Synthetic oversized inference, actual SDK mock transport, context and retry regression tests. | CI pending |
 | [`test_agent_gateway_protocol.py`](../../api/tests/test_agent_gateway_protocol.py) | Test target: agent gateway protocol; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_voice_presentation.py`](../../api/tests/test_voice_presentation.py) | Offline speech projection, modality fingerprint, phrase buffer and context preservation regression contracts. | Implemented; verification pending |
 | [`test_gateway_stream.py`](../../api/tests/test_gateway_stream.py) | Offline fragmented-tool, usage, malformed/truncated SSE regression contracts. | Implemented; verification pending |
