@@ -1,5 +1,10 @@
 # Codebase change records
 
+## 2026-12-14 — PI01/PI08 bounded recall consolidation
+
+- Consolidate normalized duplicates and equivalent explicitly recognized saved preferences at retrieval, without mutating sources or combining contradictory values. Rank the strongest matching source per group; calculate token frequency across groups. Preserve existing owner/consent filters and source IDs.
+- Add deterministic regression fixtures for alias crowding, source selection, conflicting preferences, disabled recall and repeatability. This is a local retrieval improvement, not embedding-based search, automatic long-term storage consolidation or integrated production qualification.
+
 ## 2026-12-14 — Personal intelligence and cross-conversation tailoring
 
 - Preserve native memory storage and existing user-context/appearance contracts. Add owner-scoped memory consent settings, exact content/recall correction, relevance-ranked recall, conflict-aware explicit preference profile and opt-in reviewed preference confirmation. No new model calls or implicit memory writes.

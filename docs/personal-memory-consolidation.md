@@ -26,7 +26,11 @@ without deleting user-owned records. The optional Mem0 database and
 embedding transport are unchanged; no native records are exported there.
 
 Native retrieval ranks at most 200 permitted memories using exact phrase,
-token and reviewed concept matches; up to five records are returned.
+token and reviewed concept matches; up to five distinct recall groups are returned.
+Equivalent complete saved preference statements and normalized exact copies
+are consolidated on read, with the best matching source returned per group.
+Original records and contradiction/provenance inspection remain intact;
+no automatic deletion or background memory write occurs.
 This is not embedding-based semantic search. The lazy user-context memory
 section exposes a bounded explicit preference profile and contradictory
 statements instead of inferring a single preference. Current task

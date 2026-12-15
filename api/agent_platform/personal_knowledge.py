@@ -76,11 +76,13 @@ def concepts(value):
     return {i for i,group in enumerate(GROUPS) if ts.intersection(group)}
 
 def rank_memories(records,query,limit=5):
-    """Exact phrase plus discriminative token and curated concept matches.
+    """Rank up to 200 permitted records, consolidating equivalent recall views.
 
-    At most 200 owner-filtered records, no remote service and no history scan.
-    Stable input order (newest first) resolves score ties. Never return a
-    stored-only record, even if a caller accidentally supplies one.
+    Only identical normalized text or complete, explicitly recognized
+    preference statements share a group. Contradictory preferences and
+    arbitrary free-text facts remain distinct. Select the best matching
+    source within each group, preserving stable input order for ties.
+    Consolidation is derived on read; no source records are changed.
     """
     if not isinstance(query,str) or not 1<=len(query.strip())<=200:
         raise ValueError("Use a specific memory search term")
@@ -89,22 +91,34 @@ def rank_memories(records,query,limit=5):
     q=normalized(query)
     qt=set(tokens(query))
     qc=concepts(query)
-    eligible=[r for r in records[:200] if r.get("recall_in_chat") is True and isinstance(r.get("content"),str)]
-    docs=[set(tokens(r["content"])) for r in eligible]
-    frequency=Counter(t for doc in docs for t in doc)
+    groups={}
+    for i,row in enumerate(records[:200]):
+        if row.get("recall_in_chat") is not True or not isinstance(row.get("content"),str):
+            continue
+        content=row["content"]
+        body=normalized(content)
+        preference=preference_statement(content)
+        key=("preference",*preference) if preference else ("text",body)
+        groups.setdefault(key,[]).append((i,row,body,set(tokens(content)),concepts(content)))
+    # Repeated equivalent memories must not inflate document frequency.
+    frequency=Counter(t for group in groups.values() for t in set().union(*(x[3] for x in group)))
     scored=[]
-    seen=set()
-    for i,(row,doc) in enumerate(zip(eligible,docs)):
-        body=normalized(row["content"])
-        if body in seen:continue
-        seen.add(body)
-        exact=bool(q and q in body)
-        overlap=qt&doc
-        shared=qc&concepts(row["content"])
-        if not exact and not overlap and not shared:continue
-        score=(8 if exact else 0)+sum(2/(1+frequency[t]/max(1,len(docs))) for t in overlap)+1.5*len(shared)
-        if qt:score+=2*len(overlap)/len(qt)
-        scored.append((-score,i,row))
+    for group in groups.values():
+        best=None
+        for i,row,body,doc,concept in group:
+            exact=bool(q and q in body)
+            overlap=qt&doc
+            shared=qc&concept
+            if not exact and not overlap and not shared:
+                continue
+            score=(8 if exact else 0)+sum(2/(1+frequency[t]/max(1,len(groups))) for t in sorted(overlap))+1.5*len(shared)
+            if qt:
+                score+=2*len(overlap)/len(qt)
+            candidate=(-score,i,row)
+            if best is None or candidate[:2]<best[:2]:
+                best=candidate
+        if best is not None:
+            scored.append(best)
     return [row for _,_,row in sorted(scored,key=lambda x:(x[0],x[1]))[:limit]]
 
 def preference_profile(records):

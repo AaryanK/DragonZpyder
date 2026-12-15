@@ -206,3 +206,44 @@ def test_prior_history_requires_independent_consent_filters_owner_and_augmented_
             memory_recall_ready=True,history_reader=revoke_during_read,conversation_id=str(current))
         assert await ctx.search_history("project")=={"status":"disabled","matches":[]}
     asyncio.run(run())
+
+
+def test_recall_consolidates_only_equivalent_confirmed_preferences():
+    alias_a=item("I prefer concise answers.")
+    alias_b=item("I prefer brief responses.")
+    alias_c=item("I prefer succinct answers.")
+    contradiction=item("I prefer detailed answers.")
+    scoped=item("For research I prefer brief responses.")
+    stored=item("I prefer short answers.",False)
+    rows=[alias_a,alias_b,alias_c,contradiction,scoped,stored]
+    before=[dict(row) for row in rows]
+    ranked=rank_memories(rows,"brief responses")
+    assert ranked[0]["id"]==alias_b["id"]
+    assert {row["id"] for row in ranked}=={alias_b["id"],scoped["id"]}
+    assert rows==before
+    profile=preference_profile(rows)
+    assert profile["answer_detail"]["status"]=="conflict"
+    choices={entry["value"]:set(entry["memory_ids"]) for entry in profile["answer_detail"]["choices"]}
+    assert choices["concise"]=={str(row["id"]) for row in (alias_a,alias_b,alias_c)}
+    assert choices["detailed"]=={str(contradiction["id"])}
+    assert {row["id"] for row in rank_memories(rows,"answers")}=={alias_a["id"],contradiction["id"]}
+    # Removing or suppressing the exact source must change the next derived view.
+    remaining=[{**row,"recall_in_chat":False} if row["id"]==alias_b["id"] else row for row in rows]
+    assert alias_b["id"] not in {row["id"] for row in rank_memories(remaining,"brief responses")}
+    assert alias_a["id"] in {row["id"] for row in rank_memories(remaining,"brief responses")}
+
+
+def test_recall_quality_fixture_equivalent_records_do_not_exhaust_top_five():
+    aliases=[item("I prefer "+word+" "+noun+".") for word in ("brief","concise","short","succinct")
+             for noun in ("answers","responses","explanations")]
+    facts=[item("Brief responses help during on-call incident triage."),
+           item("Concise answers help during project planning."),
+           item("My research workspace has a paper reader."),
+           item("I prefer detailed answers.")]
+    rows=aliases+facts
+    result=rank_memories(rows,"brief responses concise answers")
+    ids={r["id"] for r in result}
+    assert len(ids.intersection({r["id"] for r in aliases}))==1
+    assert {facts[0]["id"],facts[1]["id"],facts[3]["id"]}<=ids
+    assert facts[2]["id"] not in ids
+    assert rank_memories(rows,"brief responses concise answers")==result
