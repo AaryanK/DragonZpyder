@@ -1,5 +1,19 @@
 # Codebase change records
 
+## 2026-12-15 — Core harness qualification and dependency-wave recovery
+
+- `api/agent_platform/gateway_client.py`: Attribute summary invocations to trusted upstream runtime metadata or the server-owned summarizer adapter; do not interpret user imitation as an internal summary. Log structural sizes by role/schema only, not payloads. Exercise actual SDK tool binding and upstream summary adapter.
+- `api/agent_platform/progress_guard.py`: Read exact successful active-turn evidence from trusted injected ToolRuntime checkpoint state after graph reconstruction; never look up another turn/thread or replace failed/uncertain evidence with a projection.
+- `api/agent_platform/orchestration.py`: Extend the existing bounded LangGraph Send graph with validated optional dependencies, deterministic ready waves, failure propagation and checkpoint support for trusted read/virtual investigations. No second scheduler or new external-action authority.
+- `api/agent_platform/runtime.py`: Preserve existing atomic paid-parent and staging gates; pass bounded unverified prerequisite reports to the existing child runner. Fail explicitly rather than silently discard over-budget prerequisite context.
+- `api/tests/test_core_harness_reliability.py`: Add real SDK tool calls, summary attribution/impersonation regression, exact receipt scope and integrated oversized-history Deep Agents virtual draft creation/readback with mocked HTTP only.
+- `api/tests/test_orchestration.py`: Assert measured concurrent independent waves, prerequisite completion ordering, blocked dependents and cyclic/unknown dependency rejection.
+- `api/tests/test_core_harness_reliability_postgres.py`: Exercise real PostgreSQL saver restart with a fresh graph and empty receipt cache; verify active receipt paging, thread isolation and dependency-wave resume without redispatching completed tracks.
+- `.github/workflows/dragonzpyder-api.yml`: Explicitly include the new SDK/long-objective and PostgreSQL suites in the existing CI jobs and record the installed SDK versions.
+
+The original deployed backend is 50cfe744; retained Railway deployment build logs show healthcheck completion but not exact installed dependency versions or the historical caller stack. Tests are authored and wired, not yet demonstrated passing. The dependency graph remains subject to existing internal/staging admission; ordinary foreground task delegation and #404 objective-ancestry recovery still need combined qualification with #407. No production deployment, live provider spending, scheduler replacement or permission widening.
+
+
 ## 2026-12-15 — Bounded core harness inference and context recovery
 
 - `api/agent_platform/gateway_context.py`: Reuse the canonical gateway validator for local payload preflight; partition recognized summary history without dropping characters, bound rolling requests and preserve configured output ceilings.
