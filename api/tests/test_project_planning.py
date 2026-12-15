@@ -1,0 +1,62 @@
+from uuid import uuid4
+import asyncio
+from contextlib import asynccontextmanager
+import pytest
+
+from agent_platform.project_planning import ProjectPlan, ProjectPlanUpdate, validate_dependencies, project_plan_view, update_project_plan
+from fastapi import HTTPException
+
+
+def fixture_graph():
+    a,b,c=uuid4(),uuid4(),uuid4()
+    return (a,b,c),{
+        a:{"name":"A","revision":1,"plan":ProjectPlan(dependencies=[b])},
+        b:{"name":"B","revision":1,"plan":ProjectPlan(state="active")},
+        c:{"name":"C","revision":0,"plan":ProjectPlan()},
+    }
+
+
+def test_project_dependency_owner_scope_and_cycles():
+    (a,b,c),graph=fixture_graph()
+    assert project_plan_view(graph,a)["pending_dependencies"][0]["project_id"]==str(b)
+    validate_dependencies(graph,c,ProjectPlan(dependencies=[a]))
+    for p in (ProjectPlan(dependencies=[uuid4()]),ProjectPlan(dependencies=[b]),ProjectPlan(dependencies=[a])):
+        with pytest.raises(ValueError):
+            validate_dependencies(graph,b,p)
+    graph[b]["plan"]=ProjectPlan(state="completed")
+    assert project_plan_view(graph,a)["pending_dependencies"]==[]
+    del graph[b]
+    assert project_plan_view(graph,a)["pending_dependencies"][0]["state"]=="unavailable"
+
+
+def test_project_plan_revision_fence_and_readback():
+    (a,b,c),graph=fixture_graph()
+    class DB:
+        writes=0
+        @asynccontextmanager
+        async def transaction(self):yield
+        async def execute(self,sql,*args):
+            assert "pg_advisory_xact_lock" in sql and args==("dz-personal-projects:owner",)
+        async def fetch(self,sql,*args):
+            assert "p.owner_id=$1" in sql and "b.owner_id=p.owner_id" in sql and args==("owner",)
+            return [{"id":pid,"name":v["name"],"revision":v["revision"],"plan":v["plan"].model_dump_json() if v["revision"] else None} for pid,v in graph.items()]
+        async def fetchrow(self,sql,*args):
+            import json
+            owner,pid,rev,plan=args
+            assert owner=="owner" and pid==a
+            self.writes+=1
+            graph[pid]={**graph[pid],"revision":rev,"plan":ProjectPlan.model_validate(json.loads(plan))}
+            return {"revision":rev,"plan":plan}
+    async def run():
+        db=DB()
+        payload=ProjectPlanUpdate(expected_revision=1,objective="Build verified output",priority="high",dependencies=[b])
+        result=await update_project_plan(db,owner="owner",project_id=a,payload=payload)
+        assert result["revision"]==2 and result["plan"]["priority"]=="high"
+        assert db.writes==1
+        with pytest.raises(HTTPException) as e:
+            await update_project_plan(db,owner="owner",project_id=a,payload=payload)
+        assert e.value.status_code==409 and db.writes==1
+        with pytest.raises(HTTPException) as e:
+            await update_project_plan(db,owner="owner",project_id=uuid4(),payload=payload)
+        assert e.value.status_code==404 and db.writes==1
+    asyncio.run(run())

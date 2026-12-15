@@ -35,6 +35,7 @@ from .surfaces import SURFACES
 from .gateway_protocol import MAX_AGENT_RESPONSE_TEXT
 from .product_appearance import AppearanceInput, get_appearance, update_appearance, appearance_tools, LayoutFeedback, record_layout_feedback
 from .user_context import UserContext, user_context_tools, ConversationTitleInput, rename_conversation
+from .project_planning import ProjectPlanUpdate, read_project_plan, update_project_plan
 
 router = APIRouter(prefix="/v2/personal", tags=["first-party-personal"])
 
@@ -461,7 +462,32 @@ async def list_projects(request: Request):
     groups={}
     for row in chats:
         groups.setdefault(row["project_id"],[]).append({"id":str(row["id"]),"title":row["title"]})
-    return {"projects":[{"id":str(row["id"]),"name":row["name"],"conversations":groups.get(row["id"],[])} for row in rows], "conversation_layouts_enabled":bool(getattr(request.app.state,"personal_conversation_layouts_ready",False))}
+    return {"projects":[{"id":str(row["id"]),"name":row["name"],"conversations":groups.get(row["id"],[])} for row in rows], "conversation_layouts_enabled":bool(getattr(request.app.state,"personal_conversation_layouts_ready",False)), "project_plans_enabled":bool(getattr(request.app.state,"personal_project_plans_ready",False))}
+
+def _project_plans_ready(request):
+    _projects_ready(request)
+    if not getattr(request.app.state,"personal_project_plans_ready",False):
+        raise HTTPException(503,"Project planning unavailable")
+
+
+@router.get("/projects/{project_id}/planning")
+async def get_project_planning(project_id:UUID,request:Request):
+    owner=await _owner(request,changing=False)
+    _project_plans_ready(request)
+    async with _conversation_db() as db:
+        return await read_project_plan(db,owner=owner,project_id=project_id)
+
+
+@router.put("/projects/{project_id}/planning")
+async def put_project_planning(project_id:UUID,payload:ProjectPlanUpdate,request:Request):
+    owner=await _owner(request,changing=True)
+    _project_plans_ready(request)
+    try:
+        async with _conversation_db() as db:
+            return await update_project_plan(db,owner=owner,project_id=project_id,payload=payload)
+    except ValueError as exc:
+        raise HTTPException(422,str(exc)) from None
+
 
 @router.post("/projects")
 async def create_project(payload:ProjectCreate,request:Request):
@@ -3929,6 +3955,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                     memory_recall_ready=bool(getattr(request.app.state,"personal_memory_ready",False)
                         and os.getenv("DRAGONZPYDER_PERSONAL_MEMORY_RECALL_ENABLED","1")=="1"),
                     projects_ready=bool(getattr(request.app.state,"personal_projects_ready",False)),
+                    project_plans_ready=bool(getattr(request.app.state,"personal_project_plans_ready",False)),
                     workflows_ready=os.getenv("DRAGONZPYDER_NATIVE_DURABLE_WORKFLOWS_ENABLED")=="1",
                     history_reader=read_personal_history_checkpoint if history_opted_in and runtime._checkpointer is not None else None)
                 product_tools=user_context_tools(user_context)

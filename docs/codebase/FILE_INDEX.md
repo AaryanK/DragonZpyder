@@ -2,6 +2,9 @@
 
 | Added path | Responsibility | Evidence |
 | --- | --- | --- |
+| [`project_planning.py`](../../api/agent_platform/project_planning.py) | Canonical project planning metadata, owner/revision and dependency graph checks. | Regression execution pending |
+| [`ProjectPlanning.jsx`](../../web/frontend/src/ProjectPlanning.jsx) | Web project planning form and revision readback. | Browser qualification pending |
+| [`test_project_planning.py`](../../api/tests/test_project_planning.py) | Synthetic cycle, ownership and revision fixtures. | Regression execution pending |
 | [`NativeMcpReadContract.java`](../../android/app/src/main/java/xyz/dragonzpyder/android/NativeMcpReadContract.java) | Android bounded reviewed MCP read inventory, schema and receipt validation. | Instrumentation pending |
 | [`NativeMcpReadContractTest.java`](../../android/app/src/androidTest/java/xyz/dragonzpyder/android/NativeMcpReadContractTest.java) | Read-only policy, duplicate rejection and exact receipt tests. | Instrumentation pending |
 | [`MCP_EGRESS_QUALIFICATION.md`](../../api/agent_platform/MCP_EGRESS_QUALIFICATION.md) | External MCP network boundary design and independent staging acceptance criteria. | Design only |

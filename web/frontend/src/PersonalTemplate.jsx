@@ -20,6 +20,7 @@ import {WorkspaceResultCards} from "./WorkspaceResultCards.jsx";
 import {validArtifact,subscribeTranscript,getTranscriptSnapshot,getInitialTranscriptSnapshot,summarizeExecutionSteps,executionStepPresentation,executionStepStatus,validWorkflowReview} from "./transcript-store.js";
 import {requestJson} from "./runtime.jsx";
 import {PersonalMemoryControls,EditMemory,MemoryPreferenceSuggestion,possiblePreference} from "./PersonalMemoryControls.jsx";
+import {ProjectPlanning} from "./ProjectPlanning.jsx";
 import {useWorkspaceDesk,WorkspaceDesk,NamedWorkspaceLibrary,SharedApplications,ExtensionLibrary} from "./WorkspaceDesk.jsx";
 import {DEFAULT_DESK,verifyRecordedLinks} from "./workspace-layout.js";
 
@@ -660,10 +661,11 @@ function V4SidebarProjects({state,onManage}){
   </div>;
 }
 function V4Projects({state,onClose}){
+ const [plansEnabled,setPlansEnabled]=React.useState(false);
  const [data,setData]=React.useState(null),[error,setError]=React.useState(""),[busy,setBusy]=React.useState(false),[name,setName]=React.useState(""),[selected,setSelected]=React.useState(null),[rename,setRename]=React.useState(""),[conversation,setConversation]=React.useState("");
  const controller=React.useRef(null);
  const route="/dz/v2/personal/projects";
- const refresh=async(signal)=>{const r=await requestJson(route,{signal});if(!Array.isArray(r.projects))throw Error("Invalid project response");if(!signal?.aborted)setData(r.projects);};
+ const refresh=async(signal)=>{const r=await requestJson(route,{signal});if(!Array.isArray(r.projects))throw Error("Invalid project response");if(!signal?.aborted){setData(r.projects);setPlansEnabled(r.project_plans_enabled===true);}};
  React.useEffect(()=>{const c=new AbortController();controller.current=c;refresh(c.signal).catch(e=>{if(!c.signal.aborted)setError(e.message);});return()=>c.abort();},[]);
  const mutate=async(path,method,body)=>{const c=controller.current;if(!c||c.signal.aborted||busy)return false;setBusy(true);setError("");try{await requestJson(route+path,{method,body,signal:c.signal});await refresh(c.signal);return !c.signal.aborted;}catch(e){if(!c.signal.aborted)setError(e.message);return false;}finally{if(!c.signal.aborted)setBusy(false);}};
  const active=data?.find(x=>x.id===selected);
@@ -673,6 +675,7 @@ function V4Projects({state,onClose}){
  {error&&<p role="alert">{error}</p>}{!data&&!error&&<p role="status">Loading projects…</p>}{data?.length===0&&<p>No projects yet.</p>}
  <div className="v4-product-grid">{data?.map(x=><article className="v4-product-card" key={x.id}><UiIcon name="folder"/><h3>{x.name}</h3><p>{x.conversations.length} chats</p><button type="button" aria-pressed={selected===x.id} onClick={()=>{setSelected(x.id);setRename(x.name);setConversation("");}}>Open project</button></article>)}</div>
  {active&&<article className="v4-product-card"><h3>{active.name}</h3><form className="v4-filter-row" onSubmit={async e=>{e.preventDefault();await mutate("/"+active.id,"PATCH",{name:rename.trim()});}}><input aria-label="Rename project" maxLength={80} required value={rename} onChange={e=>setRename(e.target.value)}/><button type="submit" disabled={busy||!rename.trim()||rename.trim()===active.name}>Rename</button></form>
+ {plansEnabled&&<ProjectPlanning key={active.id} project={active} projects={data} session={state.session}/>}
  <form className="v4-filter-row" onSubmit={async e=>{e.preventDefault();if(await mutate("/"+active.id+"/conversations/"+conversation,"PUT"))setConversation("");}}><select aria-label="Add conversation" value={conversation} onChange={e=>setConversation(e.target.value)}><option value="">Select a conversation</option>{native.filter(x=>!active.conversations.some(y=>y.id===x.id)).map(x=><option key={x.id} value={x.id}>{x.title||"Conversation"}</option>)}</select><button type="submit" disabled={busy||!conversation}>Move to project</button></form>
  {active.conversations.map(x=><div className="v4-filter-row" key={x.id}><button type="button" onClick={()=>{onClose();void state.openConversation?.(x.id,{archived:false});}}>{x.title||"Conversation"}</button><button disabled={busy} type="button" onClick={()=>void mutate("/"+active.id+"/conversations/"+x.id,"DELETE")}>Remove from folder</button></div>)}
  <button type="button" disabled={busy} onClick={async()=>{if(window.confirm("Delete this folder? Its conversations will be kept.")&&await mutate("/"+active.id,"DELETE"))setSelected(null);}}>Delete folder</button></article>}{state.nativeCapabilities.shared_applications_enabled===true&&<SharedApplications key={state.session.accountId||state.profile?.id} session={state.session}/>} {state.nativeCapabilities.extensions_enabled===true&&<ExtensionLibrary key={"extensions:"+(state.session.accountId||state.profile?.id)} session={state.session}/>}</section>;

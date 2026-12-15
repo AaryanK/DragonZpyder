@@ -201,6 +201,17 @@ async def lifespan(app: FastAPI):
                 app.state.personal_projects_ready=True
             except Exception:
                 log.warning("Personal project storage unavailable; ordinary chat unaffected")
+        app.state.personal_project_plans_ready=False
+        if app.state.personal_projects_ready:
+            try:
+                from agent_platform.first_party_chat import _conversation_db
+                from agent_platform.project_planning import prepare_project_plans
+                async with asyncio.timeout(10):
+                    async with _conversation_db() as db:
+                        await prepare_project_plans(db)
+                app.state.personal_project_plans_ready=True
+            except Exception:
+                log.warning("Project planning storage unavailable; existing projects unaffected")
         app.state.personal_conversation_layouts_ready=False
         if app.state.personal_projects_ready:
             try:

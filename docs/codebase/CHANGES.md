@@ -1,5 +1,10 @@
 # Codebase change records
 
+## 2026-12-15 — PI02/PI05 project planning and dependency intelligence
+
+- Add separately readiness-gated, owner-scoped planning metadata attached to canonical project folders. Explicit objective, priority, planning status, target date and dependencies; owner-serialized revision writes, cycle/foreign-ID rejection, bounded readback, deleted dependency visibility. No scheduler or objective-completion authority. Existing projects remain available if migration fails.
+- Existing Web project manager edits plans and verifies readback; foreground Personal context reads the plan and suggests reviewing outstanding dependencies. Add synthetic graph and revision tests. Integrated database, browser and authenticated staging qualification pending.
+
 ## 2026-12-14 — PI01/PI07 final recall-source and authorization checks
 
 - Before returning native memory tool results, recheck live session authority and exact selected source records using owner/account/per-record consent filters. Suppress corrected/deleted/disabled results rather than replay stale text. Recheck authorization for app, appearance and memory context projections before return. Add synthetic revocation and source-mutation regressions; full integrated test execution pending.
