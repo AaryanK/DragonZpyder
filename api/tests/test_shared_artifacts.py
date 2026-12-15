@@ -609,7 +609,7 @@ def test_general_workbook_formula_compiler_and_independent_results():
     from io import BytesIO
     spec={"sheet_name":"Inputs","rows":[["Item","Units","Price"],["Alpha",2,10],["Beta",3,20],["Alpha",4,15]],
           "sheets":[{"name":"Model","rows":[["Metric","Result"]],
-              "formulas":{"B2":"=SUMPRODUCT_PLACEHOLDER","B3":"=SUMIF(Inputs!A2:A4,\"Alpha\",Inputs!B2:B4)",
+              "formulas":{"B2":"=SUMPRODUCT(Inputs!B2:B4,Inputs!C2:C4)","B3":"=SUMIF(Inputs!A2:A4,\"Alpha\",Inputs!B2:B4)",
                           "B4":"=SUMIFS(Inputs!C2:C4,Inputs!A2:A4,\"Alpha\",Inputs!B2:B4,\">2\")",
                           "B5":"=IF(B3>5,ROUND(B4/2,0),0)",
                           "B6":"=IFERROR(1/0,7)",
@@ -620,7 +620,6 @@ def test_general_workbook_formula_compiler_and_independent_results():
                           "B11":"=Inputs!$B$2^2+50%",
                           "B12":"=IF(B3=6,\"OK\",\"FAIL\")"},
               "expected_values":{"B2":140,"B3":6,"B4":15,"B5":8,"B6":7,"B7":20,"B8":10,"B9":-100,"B10":2,"B11":4.5}}]}
-    spec["sheets"][0]["formulas"]["B2"]="=Inputs!B2*Inputs!C2+Inputs!B3*Inputs!C3+Inputs!B4*Inputs!C4"
     data=render_document("xlsx",spec)
     wb=load_workbook(BytesIO(data))
     try:
