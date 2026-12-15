@@ -575,7 +575,7 @@ async def modern_invoke(grant, *, name, arguments, expected_schema_sha256,audien
     Preserve the broker's grant, digest, argument, failure and receipt checks.
     No retry, direct transport fallback or reuse across users/operations.
     """
-    from .mcp_broker import invoke_granted_mcp_tool, tool_alias
+    from .mcp_broker import invoke_granted_mcp_tool, tool_alias, schema_digest
     if name not in grant.capability_ids:
         raise McpHostUnavailable("MCP tool outside signed grant")
     async with asyncio.timeout(MAX_OPERATION_SECONDS):
@@ -584,6 +584,12 @@ async def modern_invoke(grant, *, name, arguments, expected_schema_sha256,audien
             if name not in selected:
                 raise McpHostUnavailable("MCP tool not advertised")
             schema,description=selected[name]
+            # Compare the original digest before entering the broker. A plain
+            # ValueError raised inside the real SDK context can be wrapped by
+            # its task group and misclassified as a transport failure. Preserve
+            # the existing typed pre-dispatch rejection; never adopt drift.
+            if expected_schema_sha256 is not None and schema_digest(schema)!=expected_schema_sha256:
+                raise McpHostUnavailable("MCP schema changed before invocation")
             tool=ModernTool(grant,name,schema,description,verified_client=client,audience=audience)
             tool.name=tool_alias(grant.provider_id,name)
             return await invoke_granted_mcp_tool(

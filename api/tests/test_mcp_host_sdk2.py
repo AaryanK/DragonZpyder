@@ -66,6 +66,17 @@ def test_modern_sdk_real_http_negotiation_and_broker(monkeypatch):
             assert outcome.result["structuredContent"]=={"value":42}
             assert outcome.receipt.capability_id=="lookup"
             assert effects==[42]
+            # The real SDK context must preserve pre-dispatch rejection, not
+            # turn the local digest mismatch into a generic connection error.
+            catalog=broker.McpRunCatalog([broker.CatalogGrant(grant,grant.capability_ids)])
+            described=await catalog.describe("example","lookup")
+            assert described["schema_sha256"]==broker.schema_digest(schema)
+            with pytest.raises(host.McpHostUnavailable,match="schema changed before invocation"):
+                await catalog.invoke("example","lookup",{"x":43},"0"*64)
+            assert effects==[42]
+            accepted=await catalog.invoke("example","lookup",{"x":44},described["schema_sha256"])
+            assert accepted["result"]["structuredContent"]=={"value":44}
+            assert effects==[42,44]
             resource=broker.McpGrant("example","https://localhost/mcp",frozenset({"localhost"}),
                 {},frozenset(),host.MODERN,"resource","catalog://manual")
             assert (await host.read_granted_primitive(resource))["result"]=={"texts":["Reviewed manual"]}
@@ -159,7 +170,7 @@ def test_modern_catalog_uses_one_live_session_after_description_and_rejects_real
         assert state["sessions"]==state["reads"]==2
         assert calls==[("lookup",{"query":"hello"})]
         state["schema"]={**schema,"properties":{"query":{"type":"integer"}}}
-        with pytest.raises(ValueError,match="schema changed"):
+        with pytest.raises(host.McpHostUnavailable,match="schema changed before invocation"):
             await catalog.invoke("example","lookup",{"query":"hello"},described["schema_sha256"])
         assert state["sessions"]==state["reads"]==3
         assert len(calls)==1

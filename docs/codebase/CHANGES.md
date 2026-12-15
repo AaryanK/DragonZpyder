@@ -1,5 +1,12 @@
 # Codebase change records
 
+## 2026-12-15 — Preserve typed modern MCP pre-dispatch schema rejection
+
+- `api/agent_platform/mcp_host.py`: explicitly compare the caller's original schema digest inside the single-session modern invocation before entering the broker, raising the existing typed pre-dispatch error. This prevents an ordinary schema mismatch ValueError from being converted by the real SDK context into a generic transport failure; the broker still independently checks the digest and arguments. No replay, grant expansion or altered hash policy.
+- `api/tests/test_mcp_host_sdk2.py`: cover wrong digest through the actual in-process official SDK HTTP transport, prove no invocation, then prove a matching digest succeeds. Update the session-count regression to require the typed rejection.
+
+The preceding live revision a369f39 reported Microsoft Learn connection_failure after exact discovery in both combined and standalone probes. This change repairs a concrete classification defect that could cause that symptom; it does not establish that schema drift was the cause of every live failure. Consensus still requires approved credentials. No staging, merge or deployment.
+
 ## 2026-12-15 — Remove redundant live MCP schema discovery session
 
 - `api/agent_platform/mcp_broker.py`: direct modern read catalog invokes the existing one-session SDK path after checking the exact read-only singleton grant. The original caller digest is still compared to the live input schema before dispatch; invalid arguments and true drift still fail. No new permissions, retry policy or isolated transport bypass. Legacy and namespace-isolated routing is unchanged.
