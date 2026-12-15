@@ -1,5 +1,16 @@
 # Codebase change records
 
+## 2026-12-15 — Foreground recovery admission and activation evidence
+
+- `api/agent_platform/computer_admission.py`: Bind foreground process admission to original request and operation digest; persist return evidence and fence unresolved or already-dispatched prior non-read operations.
+- `api/agent_platform/computer_run.py`: Bind per-operation Personal process admission before dispatch and persist the returned operation evidence before treating it as returned.
+- `api/agent_platform/hatchet_cron.py`: Invoke the supplied foreground activation authorization hook before direct cron creation; leave draft preparation and existing grants in place.
+- `api/agent_platform/hatchet_library_events.py`: Invoke the supplied activation authorization hook for event draft creation and exact subscription confirmation, preserving the existing confirmation path.
+- `api/agent_platform/migrations/20261126_computer_admission.sql`: Add nullable foreground request, operation, return and effect digest fields and read-only classification to the existing allocation ledger.
+
+Documentation reconciles the existing code on 3e9dd41e; no runtime or migration behavior changed. Fresh exact-head CI and authenticated recovery acceptance remain required.
+
+
 ## 2026-12-14 — Persistent Personal disk and workflow activation recovery
 
 - `api/agent_platform/computer_admission.py`, `api/agent_platform/computer_run.py`: Persist request-linked, signed Personal process return digests; reject ambiguous or repeated mutations while allowing proven read-only operations.
