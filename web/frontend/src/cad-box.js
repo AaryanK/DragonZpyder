@@ -30,7 +30,7 @@ function planarSolidStep(vertices,faces,normals,name,identifier,filename){
   return add("ORIENTED_EDGE('',*,*,"+edgeMap.get(key)+","+(a===lo?".T.":".F.")+")");
  };
  const faceIds=faces.map((f,i)=>{
-  const loop=add("EDGE_LOOP('',"+refList(f.map((a,j)=>edge(a,f[(j+1)%4])))+")");
+  const loop=add("EDGE_LOOP('',"+refList(f.map((a,j)=>edge(a,f[(j+1)%f.length])))+")");
   const bound=add("FACE_OUTER_BOUND('',"+loop+",.T.)");
   const delta=vertices[f[1]].map((v,j)=>v-vertices[f[0]][j]),length=Math.hypot(...delta);
   const axis=add("AXIS2_PLACEMENT_3D('',"+points[f[0]]+","+dir(normals[i])+","+dir(delta.map(v=>v/length))+")");
