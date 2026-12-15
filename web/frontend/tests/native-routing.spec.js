@@ -3924,3 +3924,71 @@ test("native MCP workbench composes two reviewed accounts, copies typed read dat
  await expect.poll(()=>writes).toBe(1);
  await expect(b.getByRole("button",{name:"Prepare action for approval"})).toBeDisabled();
 });
+
+
+test("personal intelligence controls require explicit preference confirmation, persist account consent and expose corrections",async({page})=>{
+ const cid="00000000-0000-4000-8000-000000000731",text="I prefer concise answers.",digest="a".repeat(64),correctedDigest="b".repeat(64);
+ let settings={revision:0,recall_enabled:true,suggestions_enabled:false,history_enabled:false},memories=[],confirmed=0,settingsWrites=0,corrections=0,suggestions=0;
+ const profile=()=>({source:"explicit_recall_enabled_memories",preferences:settings.recall_enabled&&memories.some(m=>m.recall_in_chat)?{answer_detail:{status:"explicit",value:memories[0].content===text?"concise":"detailed",memory_ids:[memories[0].id]}}:{}});
+ await page.context().addCookies([{name:"__Host-dz_csrf",value:"memory-test",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
+ await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+ await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+ await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{id:"memory-owner",display_name:"Memory fixture"}}));
+ await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id:cid,title:"Response preference",updated_at:"2026-12-12T00:00:00Z"}]}}));
+ await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+ await page.route("**/dz/v2/personal/conversations/"+cid+"/messages",r=>r.fulfill({json:{messages:[{role:"user",content:text},{role:"assistant",content:"Understood."}]}}));
+ await page.route("**/dz/v2/personal/memory",r=>{expect(r.request().method()).toBe("GET");return r.fulfill({json:{memories}});});
+ await page.route("**/dz/v2/personal/memory/profile",r=>r.fulfill({json:profile()}));
+ await page.route("**/dz/v2/personal/memory/settings",r=>{
+  if(r.request().method()==="PATCH"){
+   const body=r.request().postDataJSON();
+   expect(body.expected_revision).toBe(settings.revision);expect(r.request().headers()["x-dz-csrf"]).toBe("memory-test");
+   const {expected_revision,...rest}=body;settings={revision:expected_revision+1,...rest};settingsWrites++;
+  }
+  return r.fulfill({json:settings});
+ });
+ await page.route("**/dz/v2/personal/memory/suggest",r=>{
+  suggestions++;expect(settings.suggestions_enabled).toBe(true);expect(r.request().postDataJSON()).toEqual({content:text});
+  return r.fulfill({json:{candidate:memories.length?null:{content:text,category:"answer_detail",value:"concise",requires_confirmation:true},settings_revision:settings.revision,recall_enabled:settings.recall_enabled}});
+ });
+ await page.route("**/dz/v2/personal/memory/confirm-preference",r=>{
+  confirmed++;const body=r.request().postDataJSON();
+  expect(body.expected_revision).toBe(settings.revision);expect(body.content).toBe(text);expect(body.recall_in_chat).toBe(true);expect(body.consent).toBe(true);
+  const m={id:body.id,content:body.content,recall_in_chat:true,sha256:digest};memories=[m];
+  return r.fulfill({json:{memory:m,already_saved:false}});
+ });
+ await page.route("**/dz/v2/personal/memory/*",r=>{
+  // Specific routes are registered after this catch-all below.
+  if(r.request().method()==="PATCH"&&memories.some(m=>r.request().url().endsWith("/"+m.id))){
+   corrections++;const body=r.request().postDataJSON();expect(body.expected_sha256).toBe(digest);expect(body.consent).toBe(true);
+   memories=[{...memories[0],content:body.content,recall_in_chat:body.recall_in_chat,sha256:correctedDigest}];
+   return r.fulfill({json:memories[0]});
+  }
+  return r.fallback();
+ });
+ await page.goto("/app");
+ await expect(page.getByText(text,{exact:true})).toBeVisible();
+ await expect(page.getByRole("button",{name:"Remember this preference?"})).toHaveCount(0);
+ const nav=page.getByRole("navigation",{name:"Main navigation"});
+ await nav.getByRole("button",{name:"Personal memory"}).click();
+ const panel=page.getByRole("region",{name:"Personal memory",exact:true}),controls=panel.getByRole("region",{name:"Personal intelligence settings"});
+ await controls.getByLabel("Suggest remembering explicit preferences").check();
+ await controls.getByLabel("Allow relevant excerpts from earlier conversations").check();
+ expect(settingsWrites).toBe(0);expect(confirmed).toBe(0);
+ await controls.getByRole("button",{name:"Save memory settings"}).click();
+ await expect(controls.getByText("Memory settings saved and read back.")).toBeVisible();
+ expect(settingsWrites).toBe(1);expect(settings.history_enabled).toBe(true);
+ await panel.getByRole("button",{name:"Back to chat"}).click();
+ const suggestion=page.getByRole("region",{name:"Optional memory suggestion"});
+ await suggestion.getByRole("button",{name:"Remember this preference?"}).click();
+ expect(confirmed).toBe(0);await expect(suggestion.getByText(text,{exact:true})).toBeVisible();
+ await suggestion.getByRole("button",{name:"Confirm and remember"}).click();
+ await expect(suggestion.getByText("Preference saved for future conversations.")).toBeVisible();expect(confirmed).toBe(1);
+ await nav.getByRole("button",{name:"Personal memory"}).click();
+ await expect(panel.getByRole("region",{name:"Confirmed personal preferences"}).getByText("Concise",{exact:true})).toBeVisible();
+ await panel.getByRole("button",{name:"Edit memory",exact:true}).click();
+ await panel.getByLabel("Memory content").fill("I prefer detailed answers.");
+ await panel.getByRole("button",{name:"Save correction"}).click();
+ await expect(panel.getByRole("region",{name:"Confirmed personal preferences"}).getByText("Detailed",{exact:true})).toBeVisible();
+ expect(corrections).toBe(1);expect(memories).toHaveLength(1);expect(confirmed).toBe(1);expect(suggestions).toBeGreaterThanOrEqual(1);
+});
