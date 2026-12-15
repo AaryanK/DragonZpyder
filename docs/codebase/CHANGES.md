@@ -1,5 +1,13 @@
 # Codebase change records
 
+## 2026-12-14 — Native MCP-backed adaptive workspaces
+
+- `api/agent_platform/mcp_connection_http.py`, `mcp_actions.py`: same authenticated connection service exposes bounded native tool inventory, exact live schema description, reviewed read execution through existing broker and exact approval preparation for configured/live-discovered actions. Recheck owner, active account, current permission, isolation and schema; redact bearer echo; use existing provider-specific result projection. No routine automatic dispatch, arbitrary endpoints or additional background grants.
+- `web/frontend/src/native-mcp-controls.js`, `NativeMcpWorkspace.jsx`, `NativeMcpCenter.jsx`, `McpAppHost.jsx`: bounded native primitive forms and explicit JSON fallback, receipt-derived records and value matrices, existing Workspace cards, three independently opened tools, local typed cross-provider argument handoff; no auto-submit, schema or credential persistence. Keep sandboxed provider-authored MCP Apps available.
+- `web/frontend/src/component-contracts.js`, `GenerativeUI.jsx`, `WorkspaceDesk.jsx`, `adaptive-workspace-policy.js`, `api/agent_platform/surfaces/web.py`: matched dockable native_mcp_tool component; explicit open only, current account discovery and scope fencing, integrated adaptive task selection. No inference/context/retry middleware edits.
+- `api/tests/test_mcp_connections.py`, `web/frontend/scripts/test-workspace-runtime.mjs`, `web/frontend/tests/native-routing.spec.js`, `.github/workflows/web.yml`: native schema, receipt, redaction, owner/CSRF, dynamic review, revoked account, typed cross-provider and explicit approval regression coverage. 26 isolated checks against exact native projection source before the final matrix additions passed; full CI pending. Staging runner `web/frontend/scripts/live-acceptance.mjs` adds real authenticated reviewed read qualification, not run. No new third-party provider configured or live mutation executed.
+- Existing dedicated staging is unprovisioned; new engine onboarding, specialized domain editing adapters, durable live workflows, Android native tool rendering, combined branch/visual/security/performance acceptance remain open. No merge or deployment.
+
 ## 2026-12-14 — Personalized task-native adaptive workspace
 
 - `api/agent_platform/product_appearance.py`, `web/frontend/src/ProductAppearance.jsx`, `AppearanceSettings.jsx`: owner-scoped reusable layouts by eight task categories, revision-checked save/readback, individual removal, independent opt-in feedback and optional structured-result discovery. Existing global preference and explicit saved chat/project layouts take precedence. Templates carry native presentation only, no response identifiers, data or permission grants.
