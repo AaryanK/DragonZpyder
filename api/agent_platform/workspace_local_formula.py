@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import math
 import re
+from fnmatch import fnmatchcase
 from decimal import Decimal, ROUND_HALF_UP, ROUND_UP, ROUND_DOWN, localcontext
 from dataclasses import dataclass
 
@@ -121,7 +122,7 @@ class Parser:
             node=self.expression(0,depth+1)
             self.closing("PAREN")
         elif token.type=="FUNC" and token.subtype=="OPEN":
-            name=token.value[:-1].upper()
+            name=token.value[:-1].upper().removeprefix("_XLFN.")
             if name not in FUNCTIONS:raise ValueError("Unsupported spreadsheet function")
             args=[]
             if not (self.peek() and self.peek().type=="FUNC" and self.peek().subtype=="CLOSE"):
@@ -215,12 +216,12 @@ def numeric(value):
         try:value=float(value.strip())
         except ValueError:raise CalculationError() from None
     if type(value) not in (int,float) or not math.isfinite(value):raise CalculationError()
-    return value
+    return float(value)
 
 
 def finite(value):
     if type(value) not in (int,float) or not math.isfinite(value):raise CalculationError("NUM")
-    return value
+    return float(value)
 
 
 def integer(value):
@@ -294,12 +295,13 @@ def criterion(value,condition):
         while i<len(operand):
             ch=operand[i]
             if ch=="~" and i+1<len(operand) and operand[i+1] in "*?~":
-                i+=1;pieces.append(re.escape(operand[i]))
-            elif ch=="*":pieces.append(".*")
-            elif ch=="?":pieces.append(".")
-            else:pieces.append(re.escape(ch))
+                i+=1
+                pieces.append("["+operand[i]+"]" if operand[i] in "*?" else operand[i])
+            elif ch=="[":pieces.append("[[]")
+            elif ch=="]":pieces.append("[]]")
+            else:pieces.append(ch)
             i+=1
-        matched=isinstance(value,str) and bool(re.fullmatch("".join(pieces),value,re.I|re.S))
+        matched=isinstance(value,str) and fnmatchcase(value.casefold(),"".join(pieces).casefold())
         return matched if op=="=" else not matched
     if operand=="":
         matched=value is None or value==""
@@ -349,7 +351,7 @@ def calc_function(name,args):
         if len(result)>3000:raise CalculationError()
         return result
     if name=="LEN":return len(text(args[0]))
-    if name=="TRIM":return " ".join(text(args[0]).strip(" ").split(" ")) if "  " not in text(args[0]) else re.sub(r" +"," ",text(args[0]).strip(" "))
+    if name=="TRIM":return re.sub(r" +"," ",text(args[0]).strip(" "))
     if name=="LOWER":return text(args[0]).lower()
     if name=="UPPER":return text(args[0]).upper()
     if name=="EXACT":return text(args[0])==text(args[1])
@@ -377,7 +379,7 @@ def calc_function(name,args):
             if (len(grid),len(grid[0]))!=dims:raise CalculationError()
             masks=[m and criterion(v,cond) for m,v in zip(masks,ref.flat())]
         if name.startswith("COUNT"):return sum(masks)
-        nums=[v for m,v in zip(masks,values) if m and type(v) in (int,float)]
+        nums=[finite(v) for m,v in zip(masks,values) if m and type(v) in (int,float)]
         if name.startswith("AVERAGE"):
             if not nums:raise CalculationError("DIV0")
             return finite(sum(nums)/len(nums))
@@ -457,6 +459,7 @@ def evaluate_workbook(book,expected_by_sheet):
             if kind=="error":raise CalculationError(node[1])
             if kind=="ref":
                 ref=node[1]
+                tick(ref.size)
                 return RefValue([[read((ref.sheet,r,c)) for c in range(ref.left,ref.right+1)] for r in range(ref.top,ref.bottom+1)])
             if kind=="unary":
                 value=numeric(eval_node(node[2]))
