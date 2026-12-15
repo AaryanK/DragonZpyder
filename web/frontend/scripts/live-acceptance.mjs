@@ -360,7 +360,35 @@ async function adaptiveCase(cfg){
     await mobile.waitFor({state:"visible",timeout:30000});
     await secondDevice.page.waitForFunction(()=>Array.from(document.querySelectorAll('output[aria-label="Margin aggregate"]')).some(n=>n.textContent==="54%"),null,{timeout:30000});
     check(await secondDevice.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),"Mobile workspace overflow");
-    report("adaptive_workspace",{native_model_response:true,atomic_save:true,full_browser_reload:true,reload_did_not_mutate:true,stale_rollback:true,other_owner_denied:true,other_owner_batch_and_layout_write_denied:true,second_session:true,mobile_emulated:true,physical_device_verified:false});
+    const mobileRevenue=mobile.getByRole("spinbutton",{name:"January Revenue"});
+    check(await mobileRevenue.inputValue()==="200","Mobile did not restore committed worksheet input");
+    const mobileLayout=await json(await req(secondDevice.ctx,layoutRoute),"Mobile layout receipt");
+    check(mobileLayout.revision===canonical.revision&&JSON.stringify(mobileLayout.layout)===JSON.stringify(canonical.layout),"Mobile layout differs from canonical layout");
+    // A local draft is private to the browser tab and must not appear in the
+    // separately authenticated desktop session or advance the server revision.
+    await mobileRevenue.fill("225");
+    await secondDevice.page.reload({waitUntil:"domcontentloaded"});
+    const mobileSidebar=secondDevice.page.getByRole("button",{name:"Open sidebar",exact:true});
+    if(await mobileSidebar.isVisible())await mobileSidebar.click();
+    await secondDevice.page.locator("#sidebar").getByRole("button",{name:fixture.title,exact:true}).click({timeout:30000});
+    await mobileRevenue.waitFor({state:"visible",timeout:30000});
+    await secondDevice.page.waitForFunction(()=>Array.from(document.querySelectorAll('input[aria-label="January Revenue"]')).some(n=>n.value==="225"),null,{timeout:30000});
+    check(await restoredPane.getByRole("spinbutton",{name:"January Revenue"}).inputValue()==="200","Unsaved mobile draft leaked to desktop");
+    const beforeMobileSave=await Promise.all(targets.map(t=>req(owner.ctx,endpoint(t)).then(r=>json(r,"Pre-mobile-save readback"))));
+    check(beforeMobileSave.every((r,i)=>r.revision===receipts[i].revision&&JSON.stringify(r.values)===JSON.stringify(receipts[i].values)),"Mobile draft modified committed state");
+    const mobileSaved=secondDevice.page.waitForResponse(r=>new URL(r.url()).pathname===endpoint(targets[0])&&r.request().method()==="PATCH",{timeout:30000});
+    await mobile.getByRole("button",{name:"Save all changes",exact:true}).click();
+    check((await mobileSaved).ok(),"Mobile explicit save failed");
+    const afterMobile=await Promise.all(targets.map(t=>req(owner.ctx,endpoint(t)).then(r=>json(r,"Mobile write readback"))));
+    check(afterMobile[0].revision===2&&JSON.stringify(afterMobile[0].values)===JSON.stringify(["225","300"])&&afterMobile[1].revision===1&&JSON.stringify(afterMobile[1].values)===JSON.stringify(["80","150"]),"Mobile save did not update exactly one dataset");
+    await owner.page.reload({waitUntil:"domcontentloaded"});
+    await owner.page.locator("#sidebar").getByRole("button",{name:fixture.title,exact:true}).click({timeout:30000});
+    await owner.page.waitForFunction(()=>Array.from(document.querySelectorAll('input[aria-label="January Revenue"]')).some(n=>n.value==="225"),null,{timeout:30000});
+    await deny(other,endpoint(targets[0]));await deny(other,endpoint(targets[1]));
+    const anonymous=await browser.newContext();contexts.push(anonymous);
+    await deny({ctx:anonymous},endpoint(targets[0]));
+    await deny({ctx:anonymous},layoutRoute);
+    report("adaptive_workspace",{native_model_response:true,atomic_save:true,full_browser_reload:true,reload_did_not_mutate:true,stale_rollback:true,other_owner_denied:true,other_owner_batch_and_layout_write_denied:true,anonymous_denied:true,second_session:true,tab_draft_isolation:true,mobile_draft_reload:true,mobile_to_desktop_commit:true,mobile_emulated:true,physical_device_verified:false});
     if(env.DZ_ACCEPTANCE_DURABLE==="1"){
       stage="adaptive_durable";
       // An explicitly enabled operator test submits a finite reviewed-equivalent
