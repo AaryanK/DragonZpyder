@@ -49,14 +49,23 @@ export function nativeArguments(fields,draft,raw){
  if(!object(args))return null;
  try{return new TextEncoder().encode(JSON.stringify(args)).length<=16000?args:null;}catch{return null;}
 }
-export function nativeResultTable(value){
+export function nativeResultRecords(value){
  const structured=object(value?.structuredContent)?value.structuredContent:value;
  const items=Array.isArray(structured)?structured:object(structured)?Object.values(structured).filter(Array.isArray):[];
  const rows=Array.isArray(structured)?structured:items.length===1?items[0]:null;
  if(!rows||!rows.length||rows.length>200||!rows.every(object))return null;
  const columns=[...new Set(rows.flatMap(r=>Object.keys(r)))];
  if(!columns.length||columns.length>16||!columns.every(k=>k.length<=120)||!rows.every(r=>Object.values(r).every(v=>scalar(v)&&String(v).length<=2000)))return null;
- return {columns,rows:rows.map(r=>columns.map(k=>Object.hasOwn(r,k)&&r[k]!==null?String(r[k]):""))};
+ return {columns,rows};
+}
+export function nativeResultTable(value){
+ const records=nativeResultRecords(value);if(!records)return null;
+ return {columns:records.columns,rows:records.rows.map(r=>records.columns.map(k=>Object.hasOwn(r,k)&&r[k]!==null?String(r[k]):""))};
+}
+export function nativeTransferValue(field,value){
+ if(!field||value===null||!scalar(value))return false;
+ const args=nativeArguments([field],{[field.name]:value},null);
+ return !!args&&Object.hasOwn(args,field.name);
 }
 export function validNativeRead(v,alias,tool,digest){
  const r=v?.receipt;
