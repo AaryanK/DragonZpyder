@@ -290,6 +290,27 @@ def fit_slide_text(text, width, height, requested_size, *, minimum=12):
     raise ValueError("Slide text exceeds readable layout capacity; split or enlarge the element")
 
 
+def readable_grid(texts,sizes,*,x,y,width,height,gap=12,max_columns=4,minimum=12):
+    """Choose non-overlapping point geometry while preserving text and font floor."""
+    if not texts or len(texts)!=len(sizes):raise ValueError("Invalid slide grid")
+    candidates=[]
+    n=len(texts)
+    for columns in range(1,min(n,max_columns)+1):
+        rows=math.ceil(n/columns)
+        w=(width-gap*(columns-1))/columns
+        h=(height-gap*(rows-1))/rows
+        if w<40 or h<30:continue
+        try:
+            fitted=[fit_slide_text(t,w,h,s,minimum=minimum) for t,s in zip(texts,sizes)]
+        except ValueError:
+            continue
+        boxes=[(x+(i%columns)*(w+gap),y+(i//columns)*(h+gap),w,h,fitted[i]) for i in range(n)]
+        # Prefer readability, then fewer unused cells and balanced geometry.
+        candidates.append(((min(fitted),sum(fitted),-(columns*rows-n),-abs(columns-rows)),boxes))
+    if not candidates:raise ValueError("Slide text exceeds readable layout capacity; split or enlarge the element")
+    return max(candidates,key=lambda item:item[0])[1]
+
+
 def presentation(spec):
     """Native 16:9 text and diagram-card layouts with distinct hierarchy."""
     if not isinstance(spec,dict) or set(spec)-{"slides","template_id"} or "slides" not in spec:
@@ -326,7 +347,7 @@ def presentation(spec):
                      "foregroundColor":{"opaqueColor":{"rgbColor":color}},"bold":bold},
                      "fields":"fontFamily,fontSize,foregroundColor,bold"}}])
     for i,slide in enumerate(slides):
-        if not isinstance(slide,dict) or set(slide)-{"title","subtitle","cards","layout","elements"}:
+        if not isinstance(slide,dict) or set(slide)-{"title","subtitle","cards","layout","elements","auto_reflow"}:
             raise ValueError("Invalid slide")
         page=f"dz_slide_{i:03d}"
         title=_text(slide.get("title"),70)
@@ -344,11 +365,14 @@ def presentation(spec):
         if not isinstance(elements,list) or len(elements)>8 or (n and elements):
             raise ValueError("Invalid freeform slide elements")
         layout=slide.get("layout","freeform" if elements else "cards")
-        if layout not in ("cards","comparison","stack","title","freeform"):
+        if layout not in ("cards","comparison","stack","title","freeform","auto","process"):
             raise ValueError("Invalid slide layout")
         if layout=="title" and (n or elements):raise ValueError("Title layout cannot contain body objects")
         if (layout=="freeform") != bool(elements):raise ValueError("Freeform layout requires elements")
+        reflow=slide.get("auto_reflow",False)
+        if type(reflow) is not bool or (reflow and not elements):raise ValueError("Invalid slide reflow setting")
         occupied=[]
+        prepared=[]
         for j,element in enumerate(elements):
             if not isinstance(element,dict) or set(element)-{"text","x","y","width","height","font_size","bold","kind"}:
                 raise ValueError("Invalid freeform element")
@@ -357,22 +381,51 @@ def presentation(spec):
             if any(type(v) not in (int,float) or not math.isfinite(v) for v in (x,y,w,h,size)):
                 raise ValueError("Invalid freeform geometry")
             top=177 if slide.get("subtitle") else 108
-            if x<20 or y<top or w<40 or h<30 or x+w>700 or y+h>385 or not 12<=size<=36:
+            if not 12<=size<=36 or (not reflow and (x<20 or y<top or w<40 or h<30 or x+w>700 or y+h>385)):
                 raise ValueError("Freeform element exceeds safe slide area")
-            if any(x<ox+ow and ox<x+w and y<oy+oh and oy<y+h for ox,oy,ow,oh in occupied):
+            if not reflow and any(x<ox+ow and ox<x+w and y<oy+oh and oy<y+h for ox,oy,ow,oh in occupied):
                 raise ValueError("Overlapping freeform elements")
             occupied.append((x,y,w,h))
             kind=element.get("kind","text")
             bold=element.get("bold",False)
             if kind not in ("text","card") or type(bold) is not bool:
                 raise ValueError("Invalid freeform element style")
-            box(page,page+f"_element_{j}",_text(element.get("text"),350),x,y,w,h,size,ink,bold,kind=="card")
+            prepared.append((_text(element.get("text"),350),x,y,w,h,size,bold,kind))
+        if reflow:
+            geometry=readable_grid([e[0] for e in prepared],[e[5] for e in prepared],
+                x=35,y=top,width=650,height=377-top)
+        else:
+            geometry=[e[1:6] for e in prepared]
+        for j,(e,g) in enumerate(zip(prepared,geometry)):
+            x,y,w,h,size=g
+            box(page,page+f"_element_{j}",e[0],x,y,w,h,size,ink,e[6],e[7]=="card")
         if layout=="comparison" and n!=2:raise ValueError("Comparison requires two cards")
-        for j,card in enumerate(cards):
+        card_texts=[]
+        for card in cards:
             if not isinstance(card,dict) or set(card)!={"heading","body"}:
                 raise ValueError("Invalid slide card")
-            text=_text(card["heading"],30)+"\n"+_text(card["body"],75)
-            if layout=="stack":
+            card_texts.append(_text(card["heading"],60 if layout=="auto" else 30)+"\n"+_text(card["body"],240 if layout=="auto" else 75))
+        if layout in ("auto","process") and not n:raise ValueError("Layout requires cards")
+        if layout=="auto":
+            top=177 if slide.get("subtitle") else 118
+            auto=readable_grid(card_texts,[20]*n,x=35,y=top,width=650,height=377-top,max_columns=3)
+        if layout=="process" and n<2:raise ValueError("Process layout requires at least two cards")
+        for j,text in enumerate(card_texts):
+            if layout=="auto":
+                x,y,w,h,size=auto[j]
+                box(page,page+f"_card_{j}",text,x,y,w,h,size,ink,filled=True)
+            elif layout=="process":
+                top=177 if slide.get("subtitle") else 118
+                gap=28;w=(650-gap*(n-1))/n;h=377-top
+                x=35+j*(w+gap)
+                box(page,page+f"_card_{j}",text,x,top,w,h,17,ink,filled=True)
+                if j<n-1:
+                    arrow=page+f"_arrow_{j}"
+                    req.extend([{"createShape":{"objectId":arrow,"shapeType":"RIGHT_ARROW","elementProperties":{"pageObjectId":page,
+                        "size":{"width":{"magnitude":20,"unit":"PT"},"height":{"magnitude":18,"unit":"PT"}},
+                        "transform":{"scaleX":1,"scaleY":1,"translateX":x+w+4,"translateY":top+(h-18)/2,"unit":"PT"}}}},
+                        {"updateShapeProperties":{"objectId":arrow,"shapeProperties":{"shapeBackgroundFill":{"solidFill":{"color":{"rgbColor":teal}}},"outline":{"propertyState":"NOT_RENDERED"}},"fields":"shapeBackgroundFill,outline"}}])
+            elif layout=="stack":
                 h=(178-8*(n-1))/n
                 box(page,page+f"_card_{j}",text,35,177+j*(h+8),650,h,15,ink,filled=True)
             else:
