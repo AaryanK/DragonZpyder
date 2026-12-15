@@ -141,7 +141,7 @@ async def durable_review_window(source,renderer,total,prior,render,review,save,*
 
 
 async def load_durable_pages(db,*,owner,artifact_id,source,review_key):
-    rows=await db.fetch("""SELECT page,total_pages,status,issues,near_uniform
+    rows=await db.fetch("""SELECT page,total_pages,status,issues,near_uniform,image_sha256
         FROM dz_agent_document_visual_pages WHERE owner_id=$1 AND artifact_id=$2
         AND source_sha256=$3 AND review_key=$4 ORDER BY page""",owner,artifact_id,source,review_key)
     return [{**dict(row),"issues":json.loads(row["issues"]) if isinstance(row["issues"],str) else row["issues"]} for row in rows]
