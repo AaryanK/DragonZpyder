@@ -291,6 +291,7 @@ Backend contracts, regressions, PostgreSQL integration, and explicitly gated liv
 | [`acceptance_subjective_monitoring.py`](../../api/tests/acceptance_subjective_monitoring.py) | Evidence-bound subjective recommendation contract exercised by offline tests; not a product execution path. | Test support; CI pending |
 | [`test_admin_evidence.py`](../../api/tests/test_admin_evidence.py) | Read-only evidence projection, unavailable-state, serialization and tool bounds regression contracts. | Tests added; CI pending |
 | [`test_agent_evaluation.py`](../../api/tests/test_agent_evaluation.py) | Test target: agent evaluation; inspect assertions and fixtures for the exact contract. | Indexed |
+| [`test_core_harness_reliability_postgres.py`](../../api/tests/test_core_harness_reliability_postgres.py) | Real PostgreSQL saver restart, active receipt paging, isolation and dependency-wave continuation. | CI pending |
 | [`test_core_harness_reliability.py`](../../api/tests/test_core_harness_reliability.py) | Synthetic oversized inference, actual SDK mock transport, context and retry regression tests. | CI pending |
 | [`test_agent_gateway_protocol.py`](../../api/tests/test_agent_gateway_protocol.py) | Test target: agent gateway protocol; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_voice_presentation.py`](../../api/tests/test_voice_presentation.py) | Offline speech projection, modality fingerprint, phrase buffer and context preservation regression contracts. | Implemented; verification pending |
