@@ -543,3 +543,48 @@ def test_local_xlsx_absolute_references_and_aggregate_oracle():
         assert wb.active["B3"].value=="=$A2+A$3"
     finally:
         wb.close()
+
+
+@pytest.mark.parametrize("kind",["pdf","docx","pptx","xlsx"])
+def test_compact_layout_repair_preserves_native_content(kind):
+    from io import BytesIO
+    from agent_platform.artifact_formats import render_document,native_quality_evidence
+    if kind in ("pdf","docx"):
+        spec={"title":"Original evidence","sections":[{"heading":"Results",
+              "paragraphs":["Revenue was 250."],"table":[["Metric","Value"],["Revenue","250"]]}]}
+    elif kind=="pptx":
+        spec={"slides":[{"title":"Original evidence","bullets":["Revenue was 250.","Source is preserved."]}]}
+    else:
+        spec={"rows":[["Metric","Value"],["Revenue",250],[None,None]],
+              "formulas":{"B3":"=B2*2"},"expected_values":{"B3":500}}
+    original=render_document(kind,spec)
+    revised_spec={**spec,"layout_repair":"compact"}
+    revised=render_document(kind,revised_spec)
+    assert original!=revised
+    first=native_quality_evidence(kind,original,spec)
+    second=native_quality_evidence(kind,revised,revised_spec)
+    assert second["requirements_missing"]==[]
+    if kind=="docx":
+        from docx import Document
+        def read(raw):
+            doc=Document(BytesIO(raw))
+            return [p.text for p in doc.paragraphs],[[[c.text for c in r.cells] for r in t.rows] for t in doc.tables]
+        assert read(original)==read(revised)
+    elif kind=="pdf":
+        from pypdf import PdfReader
+        def read(raw):
+            return " ".join(" ".join(p.extract_text().split()) for p in PdfReader(BytesIO(raw)).pages)
+        assert read(original)==read(revised)
+    elif kind=="pptx":
+        from pptx import Presentation
+        def read(raw):
+            return [shape.text for slide in Presentation(BytesIO(raw)).slides for shape in slide.shapes if shape.has_text_frame]
+        assert read(original)==read(revised)
+    else:
+        from openpyxl import load_workbook
+        def read(raw):
+            book=load_workbook(BytesIO(raw))
+            try:return list(book.active.values)
+            finally:book.close()
+        assert read(original)==read(revised)
+        assert first["expected_values_checked"]==second["expected_values_checked"]==1
