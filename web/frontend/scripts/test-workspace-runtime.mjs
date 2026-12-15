@@ -312,3 +312,26 @@ test("3DXML tessellated assembly composes local instance transforms and rejects 
  assert.throws(()=>parse3DXMLRepresentation(parse(rep.replace('triangles="0 1 2"','triangles="0 1 99"'))),/Invalid 3DXML face index/);
  dom.window.close();
 });
+
+
+test("shared table views use the exact draft, preserve source rows and reject invalid numeric analysis",async()=>{
+ const {sharedTableAnalysis,confirmedSharedTableWrite}=await import("../src/shared-table-views.js");
+ const columns=[{label:"Item",kind:"text"},{label:"Value",kind:"number"}];
+ const data={columns,rows:[["A","2"],["B",""],["C","-3.5"],["D","4e1"]]};
+ const a=sharedTableAnalysis(data,1);
+ assert.equal(a.count,3);assert.equal(a.missing,1);assert.equal(a.sum,38.5);assert.equal(a.mean,38.5/3);assert.equal(a.min,-3.5);assert.equal(a.max,40);
+ assert.deepEqual(a.chart.items,[{label:"Row 1",value:2},{label:"Row 3",value:-3.5},{label:"Row 4",value:40}]);
+ assert.equal(sharedTableAnalysis(data,0),null);
+ assert.equal(sharedTableAnalysis(data,1,-1),null);
+ const bad={columns,rows:[["A","Infinity"],["B","0x10"],["C","1e13"],["D","2"]]};
+ assert.deepEqual(sharedTableAnalysis(bad,1).invalid,[1,2,3]);assert.equal(sharedTableAnalysis(bad,1).chart,null);
+ const big={columns,rows:Array.from({length:200},(_,i)=>["item",String(i)])};
+ assert.equal(sharedTableAnalysis(big,1,9).page,8);assert.equal(sharedTableAnalysis(big,1,9).pageCount,9);
+ assert.equal(sharedTableAnalysis(big,1,9).chart.items.length,8);assert.equal(sharedTableAnalysis(big,1,9).chart.items[0].label,"Row 193");
+ const id="fixture",r={id,role:"editor",revision:3,data};
+ assert.equal(confirmedSharedTableWrite(r,data,id,2),true);
+ for(const revision of [1,3,4,"3",null])assert.equal(confirmedSharedTableWrite({...r,revision},data,id,2),false);
+ assert.equal(confirmedSharedTableWrite({...r,role:"viewer"},data,id,2),false);
+ assert.equal(confirmedSharedTableWrite({...r,id:"another"},data,id,2),false);
+ assert.equal(confirmedSharedTableWrite({...r,data:bad},data,id,2),false);
+});
