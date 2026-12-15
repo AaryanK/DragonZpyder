@@ -122,3 +122,30 @@ def test_authenticated_recovery_worker_reserves_exactly_one_successor(monkeypatc
             await db.execute("DELETE FROM dz_first_party_chat_requests WHERE owner_id=$1",owner)
             await db.close()
     asyncio.run(scenario())
+
+
+def test_postgres_recovery_workflow_claim_is_idempotent(monkeypatch):
+    import json
+    from agent_platform.foreground_recovery import claim_workflow_activation
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_DATABASE_URL",DSN)
+    async def scenario():
+        db=await asyncpg.connect(DSN)
+        owner="workflow-recovery-"+str(uuid4()); root=uuid4(); cid=uuid4()
+        migration=Path(__file__).resolve().parents[1]/"agent_platform/migrations/20261125_first_party_request_ledger.sql"
+        await db.execute(migration.read_text())
+        try:
+            await db.execute("""INSERT INTO dz_first_party_chat_requests(owner_id,request_id,fingerprint,
+                conversation_id,status) VALUES($1,$2,$3,$4,'accepted')""",owner,root,"a"*64,cid)
+            kwargs={"owner":owner,"cid":cid,"root":root,"kind":"finite","target":root,"mode":"create"}
+            await claim_workflow_activation(db,**kwargs)
+            await claim_workflow_activation(db,**kwargs)
+            with pytest.raises(PermissionError):
+                await claim_workflow_activation(db,**{**kwargs,"kind":"cron"})
+            with pytest.raises(PermissionError):
+                await claim_workflow_activation(db,**{**kwargs,"target":uuid4()})
+            row=await db.fetchrow("SELECT workflow_recovery_claim FROM dz_first_party_chat_requests WHERE owner_id=$1 AND request_id=$2",owner,root)
+            assert json.loads(row["workflow_recovery_claim"])=={"kind":"finite","target":str(root),"mode":"create"}
+        finally:
+            await db.execute("DELETE FROM dz_first_party_chat_requests WHERE owner_id=$1",owner)
+            await db.close()
+    asyncio.run(scenario())

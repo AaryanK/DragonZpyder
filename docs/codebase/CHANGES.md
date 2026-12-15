@@ -1,5 +1,16 @@
 # Codebase change records
 
+## 2026-12-14 — Persistent Personal disk and workflow activation recovery
+
+- `api/agent_platform/computer_admission.py`, `api/agent_platform/computer_run.py`: Persist request-linked, signed Personal process return digests; reject ambiguous or repeated mutations while allowing proven read-only operations.
+- `api/agent_platform/foreground_recovery.py`: Reopen only the original authenticated Personal filesystem backend; reconcile exact file writes by signed byte readback and reconcile durable finite, cron and event identities against their existing scheduler ledgers.
+- `api/agent_platform/first_party_chat.py`: Pin the actual Personal backend and workflow capability; persist immutable root activation claims and exact drafts; restore original workflow authority and project existing scheduler receipts.
+- `api/agent_platform/native_workflows.py`, `api/agent_platform/hatchet_cron.py`, `api/agent_platform/hatchet_library_events.py`: Integrate the original activation grant into existing tool adapters, retaining explicit confirmation and original relative scheduling time.
+- `api/agent_platform/migrations/20261125_first_party_request_ledger.sql`, `api/agent_platform/migrations/20261126_computer_admission.sql`: Add private request and process reconciliation columns.
+- `api/tests/test_first_party_request_ledger.py`, `api/tests/test_first_party_request_ledger_postgres.py`: Exercise disk/backend proof, exact scheduler receipt and root claim isolation.
+- `docs/codebase/UNIVERSAL_ARTIFACT_MEDIA_RECOVERY.md`: Document Personal disk and scheduler recovery boundaries.
+
+
 ## 2026-12-14 — Recovery admission ceiling and completion projection
 
 - `api/agent_platform/first_party_chat.py`: Record the initial consent ceiling and narrow it to actual bound capabilities; preserve digest-bound native quality; distinguish completed execution from unverified semantics and scheduling.

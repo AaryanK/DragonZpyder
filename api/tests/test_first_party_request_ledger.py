@@ -796,3 +796,81 @@ def test_interrupted_native_quality_is_digest_bound():
     recovered=checkpoint_video_quality({"messages":[message]},[{"id":fid,"sha256":sha}])
     assert recovered[0]["words"]==300 and recovered[0]["tables"]==2 and recovered[0]["semantic_verified"] is False
     assert checkpoint_video_quality({"messages":[message]},[{"id":fid,"sha256":"b"*64}])==[]
+
+
+def test_personal_filesystem_recovery_distinguishes_cleanup_return_and_effect():
+    from agent_platform.foreground_recovery import personal_process_identity,personal_process_state
+    backend="namespace:"+"a"*32
+    args={"path":"report.txt","content":"hello"}
+    identity=personal_process_identity("computer_write_file",args)
+    assert identity and identity!=personal_process_identity("computer_write_file",{**args,"content":"changed"})
+    assert personal_process_identity("computer_shell",{"command":"pwd"}) is not None
+    assert personal_process_identity("computer_publish_file",{}) is None
+    row={"runtime_backend":backend,"state":"destroyed","dispatch_started":True,
+        "foreground_return_sha256":None,"foreground_effect_sha256":None,"foreground_readonly":False}
+    assert personal_process_state([row],backend)=="blocked"
+    assert personal_process_state([{**row,"state":"uncertain"}],backend)=="waiting"
+    assert personal_process_state([{**row,"foreground_readonly":True}],backend)=="safe"
+    assert personal_process_state([{**row,"foreground_effect_sha256":"a"*64}],backend)=="safe"
+    assert personal_process_state([{**row,"foreground_return_sha256":"b"*64}],backend)=="safe"
+    assert personal_process_state([{**row,"foreground_return_sha256":"b"*64}],"other")=="blocked"
+
+
+def test_personal_filesystem_scope_never_inferred_from_client_flags():
+    from agent_platform.foreground_recovery import frozen_scope
+    root=uuid4()
+    scope=frozen_scope({"payload":{"allow_computer":True,"allow_durable":True}},root,[root])
+    assert not scope["computer_persistent"] and not scope["durable"]
+    scope=frozen_scope({"recovery_scope":{"computer":True,"computer_persistent":True,
+        "computer_backend":"namespace:"+"a"*32,"durable":True}},root,[root])
+    assert scope["computer_persistent"] and scope["durable"]
+    assert scope["computer_backend"]=="namespace:"+"a"*32
+
+
+def test_recovery_workflow_claim_is_exact_and_single_kind():
+    from agent_platform.foreground_recovery import claim_workflow_activation
+    import json
+    root,cid=uuid4(),uuid4()
+    db=AsyncMock()
+    db.fetchval.return_value=root
+    async def run():
+        await claim_workflow_activation(db,owner="owner",cid=cid,root=root,
+            kind="finite",target=root,mode="create")
+        args=db.fetchval.await_args.args
+        assert args[1:4]==("owner",root,cid)
+        assert json.loads(args[4])=={"kind":"finite","target":str(root),"mode":"create"}
+        db.fetchval.return_value=None
+        with pytest.raises(PermissionError):
+            await claim_workflow_activation(db,owner="owner",cid=cid,root=root,
+                kind="cron",target=root,mode="create")
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("kind,observed,expected",[
+    ("finite","active","settled"),("cron","active","settled"),("event","draft","settled"),
+    ("finite","uncertain","blocked"),("cron","preparing","blocked"),("event","revoked","blocked"),
+    ("finite",None,"not_dispatched"),("cron",None,"not_dispatched")])
+def test_recovery_reads_scheduler_ledger_without_redispatch(kind,observed,expected):
+    from agent_platform.foreground_recovery import workflow_recovery_state
+    from agent_platform.native_workflows import objective_id
+    root,cid=uuid4(),uuid4()
+    db=AsyncMock()
+    claim={"kind":kind,"target":str(root),"mode":"draft" if kind=="event" else "create"}
+    db.fetch.return_value=[{"workflow_recovery_claim":claim,"workflow_recovery_draft":None}]
+    db.fetchval.return_value=True
+    db.fetchrow.return_value={"state":observed,"plan":{"conversation_id":str(cid)}} if observed else None
+    result=asyncio.run(workflow_recovery_state(db,owner="owner",cid=cid,root=root,origins=[root]))
+    assert result["state"]==expected
+    assert db.fetchrow.await_args.args[1:]==("owner",objective_id("owner",root))
+    db.execute.assert_not_awaited()
+
+
+def test_recovery_workflow_requires_original_conversation():
+    from agent_platform.foreground_recovery import workflow_recovery_state
+    root,cid=uuid4(),uuid4()
+    db=AsyncMock()
+    db.fetch.return_value=[{"workflow_recovery_claim":{"kind":"event","target":str(root),"mode":"draft"},
+        "workflow_recovery_draft":None}]
+    db.fetchval.return_value=True
+    db.fetchrow.return_value={"state":"active","plan":{"conversation_id":str(uuid4())}}
+    assert asyncio.run(workflow_recovery_state(db,owner="owner",cid=cid,root=root,origins=[root]))["state"]=="blocked"
