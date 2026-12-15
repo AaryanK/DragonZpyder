@@ -1184,6 +1184,13 @@ FROM timings GROUP BY connection_key,stage
 ORDER BY observed_operations DESC,connection_reference,stage LIMIT 101
 """
 
+# Full keys are internal only for provider matching. Public history continues
+# to expose only the existing shortened pseudonymous connection reference.
+MCP_CONNECTION_HISTORY_INTERNAL = MCP_CONNECTION_HISTORY.replace(
+    "left(connection_key,20) AS connection_reference",
+    "connection_key AS connection_reference"
+)
+
 TRACE_EXPORT_SAMPLE = """
 SELECT trace_id,max(occurred_at) AS latest_event
 FROM model_usage_events WHERE occurred_at>=now()-interval '24 hours'
@@ -1489,14 +1496,18 @@ async def evidence(ledger, view, request_id=None, *, filters=None, request=None)
             "They can overlap; do not sum them into a unique incident count. HTTP history begins with journal deployment; "
             "handled logical failures may not have HTTP error status. Callback failure groups sample at most 1,000 recent chat receipts and 256 callbacks per receipt; workflow phases are excluded. Missing records do not establish success.")
     elif view == "mcp":
-        from admin_metrics import mcp_inventory,mcp_accounts
-        registry,connections,history=await asyncio.gather(mcp_inventory(),
+        from admin_metrics import mcp_inventory,mcp_accounts,mcp_observed_providers
+        registry,connections,internal_history=await asyncio.gather(mcp_inventory(),
             mcp_accounts(request) if request is not None else asyncio.sleep(0,result={"state":"unavailable","rows":[],"truncated":False}),
-            _read(_conversation_db,MCP_CONNECTION_HISTORY))
-        result["sources"].update({"reviewed_provider_catalog":registry,"connection_counts":connections,"recent_connection_operations":history})
+            _read(_conversation_db,MCP_CONNECTION_HISTORY_INTERNAL))
+        provider_operations=await mcp_observed_providers(request,internal_history,registry)
+        history={**internal_history,"rows":[{**r,"connection_reference":r["connection_reference"][:20]}
+                                            for r in internal_history["rows"]]}
+        result["sources"].update({"reviewed_provider_catalog":registry,"connection_counts":connections,
+            "recent_connection_operations":history,"observed_provider_operations":provider_operations})
         result["note"]=("Reviewed registry capabilities are not a live remote tool list or proof of account authorization. "
             "Connection state is persisted; an expired access token may be refreshable. Counts are grouped by provider and state; "
-            "owners can appear in several groups. History is pseudonymous and sampled; no account secrets are returned.")
+            "owners can appear in several groups. History is pseudonymous and bounded. Provider aggregates match retained describe/invoke observations to the current reviewed catalog and sampled connection inventory; describe may use a cache. Unmatched or omitted groups are unknown, not zero. No account secrets are returned.")
     elif view == "product":
         names = ("engagement", "daily_activity", "first_observed_retention")
         queries = ((PRODUCT_ACTIVITY, 1), (PRODUCT_DAILY, 30), (PRODUCT_RETENTION, 60))
