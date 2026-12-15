@@ -1,5 +1,10 @@
 # Codebase change records
 
+## 2026-12-15 — Integrated adaptive guidance and inventory correction
+
+- `api/agent_platform/surfaces/web.py`: retain task-adaptive composition guidance at the initial bound Web surface, not only in the richer schema-discovery tool. Preserve explicit choices and the memory, source and authority boundaries.
+- `docs/codebase/FILE_INDEX.md`: restore three missing Android source/test inventory links identified by integrated documentation CI. Verification pending.
+
 ## 2026-12-15 — Reconcile adaptive workspace with integrated develop
 
 - `.github/workflows/dragonzpyder-api.yml`, `.github/workflows/mcp-connections.yml`, `android/app/src/main/java/xyz/dragonzpyder/android/DragonApi.java`, `api/agent_platform/file_skills.py`, `api/agent_platform/first_party_chat.py`, `api/agent_platform/harness.py`, `api/agent_platform/mcp_actions.py`, `api/agent_platform/mcp_managed_catalog.py`, `api/agent_platform/native_workflows.py`, `api/agent_platform/runtime.py`, `api/main.py`, `api/tests/test_native_harness_extensions.py`, `api/tests/test_surface_registry.py`, `docs/codebase/FILE_INDEX.md`, `docs/codebase/IMPLEMENTATION.md`, `web/frontend/src/runtime.jsx`, `web/frontend/src/workspace-controller.js`: three-way reconciliation preserves both parent changes, including combined API test coverage, recovery-authority memory boundary, exact MCP schema fencing, durable write restrictions, and authoring/runtime contracts. Both parents retained; integrated validation required. Prior Android parity limitations and provider qualification gaps are not waived.
