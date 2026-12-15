@@ -1,5 +1,5 @@
 // Native workspace controls only. Recorded content and user names are never translated.
-export const WORKSPACE_COPY_KEYS=Object.freeze(["Workspace layout controls","Automatic task layout · not saved","Layout preview · not saved","This chat layout","Account default layout","Project layout","Keep for this chat","Save to this project","Cancel","Undo chat layout","Undo project layout","Switch workspace application","Focus workspace panel","All panels","Restore all panels","Refresh project","Disable automatic layouts","Enable automatic layouts","Customize layout","Preview a workspace preset","Choose a layout","Research","Documents and files","Files and execution","Connected apps","Dock panels","Import or export a layout","Layout configuration","Export current layout","Preview imported layout","Choose an application","Research and reading","Document and media authoring","Data analysis","Software and engineering","Business and no-code operations","Learning and simulation","Spatial design and CAD","Connected applications","Personal task workspaces","Save a reusable layout for a task type. No files, data or access permissions are saved in the template.","Task type","Personal layout saved","Using built-in layout","Preview task workspace","Remember current layout for this task","Remove saved task preference","Recorded applications cannot be saved as account templates.","Saving task preference…","Task preference removed.","Task preference saved.","Task preference not confirmed. Refresh preferences.","Using your saved task layout","Task-specific preview","Add native panel","Choose panel","Panel change unavailable while layout is locked.","Open shared applications","Close shared applications"]);
+export const WORKSPACE_COPY_KEYS=Object.freeze(["Workspace layout controls","Automatic task layout · not saved","Layout preview · not saved","This chat layout","Account default layout","Project layout","Keep for this chat","Save to this project","Cancel","Undo chat layout","Undo project layout","Switch workspace application","Focus workspace panel","All panels","Restore all panels","Refresh project","Disable automatic layouts","Enable automatic layouts","Customize layout","Preview a workspace preset","Choose a layout","Research","Documents and files","Files and execution","Connected apps","Dock panels","Import or export a layout","Layout configuration","Export current layout","Preview imported layout","Choose an application","Research and reading","Document and media authoring","Data analysis","Software and engineering","Business and no-code operations","Learning and simulation","Spatial design and CAD","Connected applications","Personal task workspaces","Save a reusable layout for a task type. No files, data or access permissions are saved in the template.","Task type","Personal layout saved","Using built-in layout","Preview task workspace","Remember current layout for this task","Remove saved task preference","Recorded applications cannot be saved as account templates.","Saving task preference…","Task preference removed.","Task preference saved.","Task preference not confirmed. Refresh preferences.","Using your saved task layout","Task-specific preview","Add native panel","Choose panel","Panel change unavailable while layout is locked.","Open shared applications","Close shared applications","Local workspace commands","Workspace command","Apply workspace command","Speak workspace command","Focus a named panel, show all panels, or preview a task type. Commands are in English and cannot save or execute.","Workspace command status","Unsupported workspace command.","Requested view is unavailable.","Applied local workspace action."]);
 const COPY={
   "es": {
     "Workspace layout controls": "Controles del diseño del espacio de trabajo",
@@ -60,7 +60,16 @@ const COPY={
     "Choose panel": "Elegir panel",
     "Panel change unavailable while layout is locked.": "No se puede cambiar el panel mientras el diseño está bloqueado.",
     "Open shared applications": "Abrir aplicaciones compartidas",
-    "Close shared applications": "Cerrar aplicaciones compartidas"
+    "Close shared applications": "Cerrar aplicaciones compartidas",
+    "Local workspace commands": "Comandos locales del espacio de trabajo",
+    "Workspace command": "Comando del espacio de trabajo",
+    "Apply workspace command": "Aplicar comando",
+    "Speak workspace command": "Dictar comando",
+    "Focus a named panel, show all panels, or preview a task type. Commands are in English and cannot save or execute.": "Enfoca un panel, muestra todos los paneles o previsualiza un tipo de tarea. Los comandos están en inglés y no pueden guardar ni ejecutar.",
+    "Workspace command status": "Estado del comando",
+    "Unsupported workspace command.": "Comando no compatible.",
+    "Requested view is unavailable.": "Vista solicitada no disponible.",
+    "Applied local workspace action.": "Acción local aplicada."
   },
   "ar": {
     "Workspace layout controls": "عناصر التحكم في تخطيط مساحة العمل",
@@ -121,7 +130,16 @@ const COPY={
     "Choose panel": "اختر لوحة",
     "Panel change unavailable while layout is locked.": "لا يمكن تغيير اللوحة أثناء قفل التخطيط.",
     "Open shared applications": "فتح التطبيقات المشتركة",
-    "Close shared applications": "إغلاق التطبيقات المشتركة"
+    "Close shared applications": "إغلاق التطبيقات المشتركة",
+    "Local workspace commands": "أوامر مساحة العمل المحلية",
+    "Workspace command": "أمر مساحة العمل",
+    "Apply workspace command": "تطبيق الأمر",
+    "Speak workspace command": "انطق أمر مساحة العمل",
+    "Focus a named panel, show all panels, or preview a task type. Commands are in English and cannot save or execute.": "ركّز على لوحة مسماة أو اعرض كل اللوحات أو عاين نوع مهمة. الأوامر بالإنجليزية ولا تحفظ أو تنفّذ.",
+    "Workspace command status": "حالة أمر مساحة العمل",
+    "Unsupported workspace command.": "أمر مساحة عمل غير مدعوم.",
+    "Requested view is unavailable.": "العرض المطلوب غير متاح.",
+    "Applied local workspace action.": "تم تطبيق إجراء مساحة العمل المحلي."
   },
   "ne": {
     "Workspace layout controls": "कार्यक्षेत्रको लेआउट नियन्त्रण",
@@ -182,7 +200,16 @@ const COPY={
     "Choose panel": "प्यानल छान्नुहोस्",
     "Panel change unavailable while layout is locked.": "लेआउट लक हुँदा प्यानल परिवर्तन उपलब्ध छैन।",
     "Open shared applications": "साझा एप्लिकेसन खोल्नुहोस्",
-    "Close shared applications": "साझा एप्लिकेसन बन्द गर्नुहोस्"
+    "Close shared applications": "साझा एप्लिकेसन बन्द गर्नुहोस्",
+    "Local workspace commands": "स्थानीय कार्यक्षेत्र आदेशहरू",
+    "Workspace command": "कार्यक्षेत्र आदेश",
+    "Apply workspace command": "कार्यक्षेत्र आदेश लागू गर्नुहोस्",
+    "Speak workspace command": "कार्यक्षेत्र आदेश बोल्नुहोस्",
+    "Focus a named panel, show all panels, or preview a task type. Commands are in English and cannot save or execute.": "प्यानलमा फोकस गर्नुहोस्, सबै प्यानल देखाउनुहोस् वा कार्य प्रकारको पूर्वावलोकन गर्नुहोस्। आदेश अंग्रेजीमा छन् र सुरक्षित वा कार्यान्वयन गर्न सक्दैनन्।",
+    "Workspace command status": "कार्यक्षेत्र आदेश स्थिति",
+    "Unsupported workspace command.": "असमर्थित कार्यक्षेत्र आदेश।",
+    "Requested view is unavailable.": "अनुरोध गरिएको दृश्य उपलब्ध छैन।",
+    "Applied local workspace action.": "स्थानीय कार्यक्षेत्र कार्य लागू भयो।"
   },
   "hi": {
     "Workspace layout controls": "कार्यक्षेत्र लेआउट नियंत्रण",
@@ -243,7 +270,16 @@ const COPY={
     "Choose panel": "पैनल चुनें",
     "Panel change unavailable while layout is locked.": "लेआउट लॉक होने पर पैनल नहीं बदला जा सकता।",
     "Open shared applications": "साझा ऐप खोलें",
-    "Close shared applications": "साझा ऐप बंद करें"
+    "Close shared applications": "साझा ऐप बंद करें",
+    "Local workspace commands": "स्थानीय कार्यक्षेत्र कमांड",
+    "Workspace command": "कार्यक्षेत्र कमांड",
+    "Apply workspace command": "कार्यक्षेत्र कमांड लागू करें",
+    "Speak workspace command": "कार्यक्षेत्र कमांड बोलें",
+    "Focus a named panel, show all panels, or preview a task type. Commands are in English and cannot save or execute.": "किसी पैनल पर फ़ोकस करें, सभी पैनल दिखाएँ या कार्य प्रकार का पूर्वावलोकन करें। कमांड अंग्रेज़ी में हैं और सहेज या चला नहीं सकते।",
+    "Workspace command status": "कार्यक्षेत्र कमांड स्थिति",
+    "Unsupported workspace command.": "असमर्थित कार्यक्षेत्र कमांड।",
+    "Requested view is unavailable.": "अनुरोधित दृश्य उपलब्ध नहीं है।",
+    "Applied local workspace action.": "स्थानीय कार्यक्षेत्र कार्रवाई लागू हुई।"
   }
 };
 export function workspaceText(locale,key){return COPY[locale]?.[key]||key;}
