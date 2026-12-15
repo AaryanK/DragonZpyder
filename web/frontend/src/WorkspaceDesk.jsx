@@ -9,6 +9,7 @@ import {WorkspaceResultCards,validWorkspaceCards} from "./WorkspaceResultCards.j
 import {hasUnsavedWorkspaceValues} from "./workspace-state.js";
 import {sharedTableAnalysis,confirmedSharedTableWrite} from "./shared-table-views.js";
 import {workspaceText,workspaceDirection} from "./workspace-ui-copy.js";
+import {TASK_CATEGORIES,TASK_LAYOUTS,taskEvidence,chooseTaskWorkspace,validTaskProfiles} from "./adaptive-workspace-policy.js";
 import {DEFAULT_DESK,DESK_PRESETS,DESK_COMPONENTS,DESK_IDS,validDeskLayout,deskSnapshot,editDesk,moveDesk,verifyRecordedLinks,focusDeskGrid,dockDesk,exportDeskConfiguration,importDeskConfiguration,responseBoundLayout,layoutBindings,appendRecordedApplication,removeRecordedPanel,sameDeskLayout,deskSplitters,resizeDeskPair,layoutRespectsLocks,toggleDeskPanelLock} from "./workspace-layout.js";
 
 const route="/dz/v2/personal/projects";
@@ -16,7 +17,7 @@ const uuid=v=>typeof v==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
 const names=Object.fromEntries(DESK_IDS.map(id=>[id,DESK_COMPONENTS[id].title]));
 const projectPath=id=>route+"/"+encodeURIComponent(id)+"/layout";
 const chatPath=id=>"/dz/v2/personal/conversations/"+encodeURIComponent(id)+"/layout";
-export function useWorkspaceDesk(state,enabled,accountPreset="auto",adaptiveSuggestions=true,feedback={},learnChoice=null){
+export function useWorkspaceDesk(state,enabled,accountPreset="auto",adaptiveSuggestions=true,feedback={},learnChoice=null,taskProfiles={},profileAccount=null){
  const session=enabled&&state.firstParty&&!state.archiveSelected&&uuid(state.conversationId)?state.session:null;
  const cid=session?state.conversationId:null;
  const [loaded,setLoaded]=React.useState(null),[draft,setDraft]=React.useState(null),[local,setLocal]=React.useState(null),[error,setError]=React.useState(null),[busy,setBusy]=React.useState(false),[reload,setReload]=React.useState(0);
@@ -34,6 +35,7 @@ export function useWorkspaceDesk(state,enabled,accountPreset="auto",adaptiveSugg
  const projectLayout=receipt?.snapshot?.layout??null;
  const saved=chatLayout!==undefined?chatLayout:projectLayout??personal;
  const layout=preview?.layout??saved;
+ const profiles=validTaskProfiles(taskProfiles)?taskProfiles:{};
  const autoAllowed=adaptiveSuggestions&&accountPreset==="auto"&&!(autoChoice?.session===session&&autoChoice.disabled.has(cid));
  const current=()=>Boolean(session&&workspaceState.session===session&&workspaceState.conversationId===cid&&!workspaceState.archiveSelected);
  React.useEffect(()=>{
@@ -81,16 +83,18 @@ export function useWorkspaceDesk(state,enabled,accountPreset="auto",adaptiveSugg
    autoSeen.current.keys.add(key);
    if(autoSeen.current.keys.size>256)autoSeen.current.keys.delete(autoSeen.current.keys.values().next().value);
    if(!autoAllowed||saved||busy||preview&&!preview.automatic||hasUnsavedWorkspaceValues(session,cid))return;
-   const proposals=extractGenerativeUI(row.content).parts.filter(p=>p.kind==="widget"&&["workspace_layout_auto","workspace_application_auto"].includes(p.data.type));
+   const widgets=extractGenerativeUI(row.content).parts.filter(p=>p.kind==="widget");
+   const proposals=widgets.filter(p=>["workspace_layout_auto","workspace_application_auto"].includes(p.data.type));
    const appResults=validMcpAppResults(row.mcpAppResults);
-   const proposal=proposals.length===1?proposals[0]:null;
-   const next=proposal?(proposal.data.type==="workspace_application_auto"?bindApplicationLayout(proposal.data,proposal.index,row.widgetRequestId):proposal.data.layout):appResults.length?DESK_PRESETS.apps:null;
-   if(!next)return;
-   const category=Object.keys(DESK_PRESETS).find(k=>sameDeskLayout(DESK_PRESETS[k],next))||null;
-   const history=category?feedback[category]:null;
-   if(history&&history.dismissed>=3&&history.dismissed>2*history.accepted)return;
-   setDraft({session,cid,layout:next,category,base:receipt.snapshot?.revision??null,projectId:receipt.project?.id??null,chatBase:receipt.chatSnapshot?.revision??null,automatic:true});
- },[session,cid,receipt,transcript,autoAllowed,saved,busy,preview,feedback]);
+   if(proposals.length>1||widgets.some(p=>["workspace_layout","workspace_layout_rearrange","workspace_application"].includes(p.data.type)))return;
+   const proposal=proposals[0]||null;
+   const proposed=proposal?(proposal.data.type==="workspace_application_auto"?bindApplicationLayout(proposal.data,proposal.index,row.widgetRequestId):proposal.data.layout):null;
+   if(proposal&&!proposed)return;
+   const evidence=taskEvidence({widgets:widgets.map(p=>p.data),artifacts:row.artifacts,appResults,hasSources:!!row.sourceHashes&&Object.values(row.sourceHashes).some(x=>["direct_read","search_result"].includes(x)),proposal:proposed});
+   const decision=chooseTaskWorkspace({proposal:proposed,evidence,profiles:taskProfiles,feedback});
+   if(!decision||!layoutRespectsLocks(layout,decision.layout))return;
+   setDraft({session,cid,layout:decision.layout,category:decision.category,task:decision.task,personalized:decision.personalized,reason:decision.reason,base:receipt.snapshot?.revision??null,projectId:receipt.project?.id??null,chatBase:receipt.chatSnapshot?.revision??null,automatic:true});
+ },[session,cid,receipt,transcript,autoAllowed,saved,busy,preview,feedback,taskProfiles]);
  // A saved workspace keeps its original source conversation and revisioned
  // data. Opening it is an explicit preview, not a duplicate or implicit save.
  function openNamed(item){
@@ -192,7 +196,7 @@ export function useWorkspaceDesk(state,enabled,accountPreset="auto",adaptiveSugg
      }
    }finally{ctx.writing=false;if(active.current===ctx)setBusy(false);}
  }
- return {session,cid,layout,preview,receipt,openNamed,togglePanelLock:id=>{if(layout)propose(toggleDeskPanelLock(layout,id),{preserveBase:true,lockChange:id});},autoAllowed,accountPreset,personalDefault:Boolean(!preview&&chatLayout===undefined&&!projectLayout&&personal),toggleAutomatic,dock,chatOverride:chatLayout!==undefined,busy,conflict,chatConflict,rebaseChat,error:scoped(error)?error.message:"",propose,edit,cancel,keep,resetChat,rebase,refresh:()=>setReload(n=>n+1),save:()=>{if(preview&&!responseBoundLayout(preview.layout)&&!conflict)void write(preview.layout,preview.base);},undo:()=>{if(!preview&&receipt?.snapshot?.revision>0)void write(receipt.snapshot.previous_layout,receipt.snapshot.revision);}};
+ return {session,cid,layout,preview,receipt,profiles,profileAccount,openNamed,togglePanelLock:id=>{if(layout)propose(toggleDeskPanelLock(layout,id),{preserveBase:true,lockChange:id});},autoAllowed,accountPreset,personalDefault:Boolean(!preview&&chatLayout===undefined&&!projectLayout&&personal),toggleAutomatic,dock,chatOverride:chatLayout!==undefined,busy,conflict,chatConflict,rebaseChat,error:scoped(error)?error.message:"",propose,edit,cancel,keep,resetChat,rebase,refresh:()=>setReload(n=>n+1),save:()=>{if(preview&&!responseBoundLayout(preview.layout)&&!conflict)void write(preview.layout,preview.base);},undo:()=>{if(!preview&&receipt?.snapshot?.revision>0)void write(receipt.snapshot.previous_layout,receipt.snapshot.revision);}};
 }
 
 export function NamedWorkspaceLibrary({state,desk}){
