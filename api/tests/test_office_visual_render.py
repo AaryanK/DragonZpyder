@@ -65,3 +65,17 @@ def test_real_native_office_raster(tmp_path,kind):
     image=(tmp_path/info["path"]).read_bytes()
     assert image.startswith(b"\xff\xd8") and hashlib.sha256(image).hexdigest()==info["image_sha256"]
     assert info["total_pages"]>=1 and info["width"]>0
+
+
+@pytest.mark.skipif(not shutil.which("soffice"),reason="requires LibreOffice")
+def test_blank_slide_raster_has_advisory_not_visual_approval(tmp_path):
+    from pptx import Presentation
+    deck=Presentation()
+    deck.slides.add_slide(deck.slide_layouts[6])
+    out=io.BytesIO()
+    deck.save(out)
+    result=execute(tmp_path,out.getvalue(),"pptx")
+    assert result.returncode==0,result.stderr
+    receipt=json.loads(result.stdout)
+    assert receipt["visual_verified"] is False
+    assert "near_uniform_page" in receipt["raster_diagnostics"]["findings"]
