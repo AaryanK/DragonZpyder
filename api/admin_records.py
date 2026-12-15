@@ -3,8 +3,8 @@ import asyncio
 import json
 import logging
 import os
-import re
 from uuid import UUID, uuid4
+from agent_platform.execution_journal import revision_identity
 
 log=logging.getLogger("dragonzpyder.admin")
 SCHEMA="""
@@ -46,14 +46,6 @@ async def prepare():
     async with asyncio.timeout(10):
         async with _conversation_db() as db:
             await db.execute(SCHEMA)
-
-def revision_identity(sha, deployment):
-    """Accept only fixed-format platform identifiers, never environment dumps."""
-    safe_sha=sha if isinstance(sha,str) and re.fullmatch(r"[0-9a-f]{40}",sha) else None
-    safe_id=None
-    if isinstance(deployment,str) and re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",deployment):
-        safe_id=UUID(deployment)
-    return safe_sha,safe_id
 
 def log_event(service,area,method,status,category):
     """Emit only the allowlisted error projection, independent of database availability."""
