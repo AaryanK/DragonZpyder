@@ -378,3 +378,36 @@ test("extension SDK stages bounded cell edits against the exact verified read wi
  assert.equal(stageExtensionCells(receipt,2,[{row:0,column:1,value:"1"}]),null);
  assert.equal(validExtensionTable({...data,rows:[["A","1e13"]]}),false);
 });
+
+
+test("personal task profiles route eight work types without copying response authority",async()=>{
+ const {TASK_LAYOUTS,validTaskProfiles,sameTaskProfiles,changeTaskProfile,taskEvidence,chooseTaskWorkspace,workspaceCommand}=await import("../src/adaptive-workspace-policy.js");
+ const {changeNativeDeskPanel}=await import("../src/workspace-layout.js");
+ for(const [task,layout] of Object.entries(TASK_LAYOUTS)){assert.ok(validDeskLayout(layout));assert.ok(validTaskProfiles({[task]:layout}));}
+ const id="12345678-1234-1234-1234-123456789abc";
+ for(const [filename,task] of [["model.step","spatial"],["report.docx","authoring"],["budget.xlsx","analysis"],["code.py","engineering"]])assert.equal(taskEvidence({artifacts:[{id,filename}]}).task,task);
+ for(const [widget,task] of [[{type:"scientific_view"},"learning"],[{type:"workspace_sheet",value_kind:"tasks"},"business"],[{type:"data_grid"},"analysis"]])assert.equal(taskEvidence({widgets:[widget]}).task,task);
+ assert.equal(taskEvidence({widgets:[{type:"table"}],hasSources:true}).task,"research");
+ assert.equal(taskEvidence({appResults:[{}]}).task,"apps");assert.equal(taskEvidence({widgets:[{type:"text"}]}),null);
+ const custom={panels:[{id:"chat",size:1},{id:"work",size:4},{id:"apps",size:2}]};
+ const evidence=taskEvidence({widgets:[{type:"chart"}]});
+ const profiles=changeTaskProfile({},"analysis",custom);
+ assert.ok(sameTaskProfiles(profiles,{analysis:custom}));
+ assert.equal(chooseTaskWorkspace({evidence,profiles}).personalized,true);
+ assert.equal(chooseTaskWorkspace({evidence,feedback:{analysis:{accepted:0,dismissed:4}}}),null);
+ assert.ok(chooseTaskWorkspace({evidence,feedback:{learning:{accepted:0,dismissed:4}}}));
+ assert.equal(chooseTaskWorkspace({evidence,profiles,feedback:{analysis:{accepted:0,dismissed:4}}}).personalized,true);
+ assert.deepEqual(changeTaskProfile(profiles,"analysis",null),{});
+ const bound={panels:[{id:"chat",size:1},{id:"c_view",size:3}],application:{request_id:id,widget_index:0}};
+ assert.ok(validDeskLayout(bound));assert.equal(validTaskProfiles({analysis:bound}),false);
+ assert.equal(chooseTaskWorkspace({proposal:bound,evidence,profiles}).layout,bound);
+ const added=changeNativeDeskPanel(custom,"files","add");assert.ok(validDeskLayout(added));
+ assert.ok(sameDeskLayout(changeNativeDeskPanel(added,"files","remove"),custom));
+ assert.equal(changeNativeDeskPanel(custom,"chat","remove"),null);
+ assert.equal(changeNativeDeskPanel(custom,"work","add"),null);
+ assert.equal(changeNativeDeskPanel({panels:[{id:"chat",size:1},{id:"work",size:4,locked:true},{id:"files",size:1}]},"work","remove"),null);
+ assert.deepEqual(workspaceCommand("Focus files."),{kind:"focus",id:"files"});
+ assert.deepEqual(workspaceCommand("PREVIEW  BUSINESS"),{kind:"preview",id:"business"});
+ assert.deepEqual(workspaceCommand("show all panels"),{kind:"restore"});
+ for(const text of ["save layout","approve","send email","focus files; delete","focus __proto__","preview nonexistent"])assert.equal(workspaceCommand(text),null);
+});
