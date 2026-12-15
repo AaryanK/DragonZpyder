@@ -4,7 +4,19 @@ import {readFileSync,existsSync} from "node:fs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {inspectBinarySTL,inspectASCIISTL,inspectSTL,spatialViewAction,meshDisplayTransform,meshSourcePoint,meshPointDistance,meshSection,handGestureStep,packPreviewMeshes,parse3DXMLRepresentation,parse3DXMLPackage} from "../src/spatial-mesh.js";
-import {sameDeskLayout,deskSplitters,resizeDeskPair,layoutBindings,appendRecordedApplication,removeRecordedPanel,exportDeskConfiguration,importDeskConfiguration,datasetMatrix,aggregateDatasetComparison,datasetHistoryChange,datasetHistoryMove,focusDeskGrid,normalizeProposalLayout,buildDatasetArguments,deriveNumericDataset,projectRecordedDataset,validDeskLayout,deskGrid,dockDesk,editDesk,moveDesk,DEFAULT_DESK,reconcileInitialDraftRevision,mergeDatasetDraft,layoutRespectsLocks,toggleDeskPanelLock} from "../src/workspace-layout.js";
+import {sameDeskLayout,deskSplitters,resizeDeskPair,layoutBindings,appendRecordedApplication,removeRecordedPanel,exportDeskConfiguration,importDeskConfiguration,datasetMatrix,aggregateDatasetComparison,datasetHistoryChange,datasetHistoryMove,focusDeskGrid,normalizeProposalLayout,buildDatasetArguments,deriveNumericDataset,projectRecordedDataset,validDeskLayout,deskGrid,dockDesk,editDesk,moveDesk,DEFAULT_DESK,reconcileInitialDraftRevision,mergeDatasetDraft,confirmedDatasetWrite,layoutRespectsLocks,toggleDeskPanelLock} from "../src/workspace-layout.js";
+test("dataset write receipts must confirm exactly the submitted successor revision",()=>{
+ const values=["12","0"];
+ assert.equal(confirmedDatasetWrite({revision:1,values},0,values),true);
+ assert.equal(confirmedDatasetWrite({revision:8,values},7,values),true);
+ for(const revision of [0,6,7,9,NaN,Infinity,"8"])assert.equal(confirmedDatasetWrite({revision,values},7,values),false);
+ assert.equal(confirmedDatasetWrite({revision:8,values:["12","1"]},7,values),false);
+ assert.equal(confirmedDatasetWrite({revision:8,values:[12,0]},7,values),false);
+ assert.equal(confirmedDatasetWrite({revision:8,values:null},7,values),false);
+ assert.equal(confirmedDatasetWrite(null,7,values),false);
+ assert.equal(confirmedDatasetWrite({revision:1,values},-1,values),false);
+});
+
 test("recursive layouts, tabs, docking and legacy compatibility",()=>{
  const tree={panels:DEFAULT_DESK.panels,tree:{type:"split",axis:"horizontal",children:[{type:"split",axis:"vertical",children:[{type:"panel",id:"work"},{type:"panel",id:"sources"}]},{type:"panel",id:"chat"}]}};
  assert.ok(validDeskLayout(DEFAULT_DESK));assert.ok(validDeskLayout(tree));
@@ -475,4 +487,77 @@ test("native Sheets-style value matrices are bounded and preserve actual provide
  assert.equal(nativeResultMatrix({structuredContent:{values:[[{"nested":true}]]}}),null);
  assert.equal(nativeResultMatrix({values:Array.from({length:201},()=>[1])}),null);
  assert.equal(nativeToolInventory({tools:[{tool_name:"write",permission:"dynamic_review"}]})[0].permission,"dynamic_review");
+});
+
+
+test("remembered widget tab storage is bounded, owner scoped, schema free and cleared at sign-out",async()=>{
+ const {readRememberedWidget,saveRememberedWidget,clearPersonalDrafts,savePersonalDraft}=await import("../src/draft-storage.js");
+ const descriptor=Object.getOwnPropertyDescriptor(globalThis,"sessionStorage"),store=new Map();
+ const storage={getItem:k=>store.get(k)??null,setItem:(k,v)=>store.set(k,String(v)),removeItem:k=>store.delete(k)};
+ Object.defineProperty(globalThis,"sessionStorage",{configurable:true,value:storage});
+ const key="dz.personal.widget-values.v1",a="a".repeat(64),b="b".repeat(64);
+ try{
+  assert.equal(saveRememberedWidget("owner-a",a,["5",true]),true);
+  assert.deepEqual(readRememberedWidget("owner-a",a),["5",true]);
+  assert.equal(readRememberedWidget("owner-a",b),undefined);
+  assert.equal(saveRememberedWidget("owner-a","raw schema",true),false);
+  assert.equal(saveRememberedWidget("owner-a",b,{freeText:"blocked"}),false);
+  assert.equal(saveRememberedWidget("owner-a",b,["x".repeat(257)]),false);
+  assert.equal(saveRememberedWidget("owner-a",a,undefined),true);
+  assert.equal(readRememberedWidget("owner-a",a),undefined);
+  assert.equal(saveRememberedWidget("owner-a",a,[1,2]),true);
+  assert.equal(readRememberedWidget("owner-b",a),undefined);
+  assert.equal(store.has(key),false);
+  for(let i=0;i<130;i++)assert.equal(saveRememberedWidget("owner-a",i.toString(16).padStart(64,"0"),i),true);
+  assert.equal(JSON.parse(store.get(key)).entries.length,128);
+  assert.equal(readRememberedWidget("owner-a","0".repeat(64)),undefined);
+  store.set(key,JSON.stringify({owner:"owner-a",entries:[[a,{bad:true}],[b,[false]]]}));
+  assert.equal(readRememberedWidget("owner-a",a),undefined);
+  assert.deepEqual(readRememberedWidget("owner-a",b),[false]);
+  store.set(key,"x".repeat(131073));
+  assert.equal(readRememberedWidget("owner-a",b),undefined);
+  assert.equal(store.has(key),false);
+  assert.equal(savePersonalDraft("owner-a","new","test draft"),true);
+  assert.equal(saveRememberedWidget("owner-a",a,[true]),true);
+  clearPersonalDrafts();assert.equal(store.size,0);
+  storage.setItem=()=>{throw Error("quota");};
+  assert.equal(saveRememberedWidget("owner-a",a,true),false);
+ }finally{
+  if(descriptor)Object.defineProperty(globalThis,"sessionStorage",descriptor);else delete globalThis.sessionStorage;
+ }
+});
+
+
+test("numeric worksheet tab drafts retain baseline and values without storing text or server authority",async()=>{
+ const {readWorksheetDraft,saveWorksheetDraft,clearPersonalDrafts}=await import("../src/draft-storage.js");
+ const descriptor=Object.getOwnPropertyDescriptor(globalThis,"sessionStorage"),store=new Map();
+ const storage={getItem:k=>store.get(k)??null,setItem:(k,v)=>store.set(k,String(v)),removeItem:k=>store.delete(k)};
+ Object.defineProperty(globalThis,"sessionStorage",{configurable:true,value:storage});
+ const key="dz.personal.worksheet-drafts.v1",a="a".repeat(64),b="b".repeat(64);
+ const draft={baseline:["12","18"],values:["35",""]};
+ try{
+  assert.equal(saveWorksheetDraft("owner-a",a,draft),true);
+  assert.deepEqual(readWorksheetDraft("owner-a",a),draft);
+  assert.equal(readWorksheetDraft("owner-a",b),undefined);
+  assert.equal(saveWorksheetDraft("owner-a",b,{...draft,revision:1}),false);
+  assert.equal(saveWorksheetDraft("owner-a",b,{baseline:["12"],values:["private text"]}),false);
+  assert.equal(saveWorksheetDraft("owner-a",b,{baseline:["12"],values:["1","2"]}),false);
+  assert.equal(saveWorksheetDraft("owner-a","raw schema",draft),false);
+  assert.equal(readWorksheetDraft("owner-b",a),undefined);
+  assert.equal(store.has(key),false);
+  for(let i=0;i<66;i++)assert.equal(saveWorksheetDraft("owner-a",i.toString(16).padStart(64,"0"),draft),true);
+  assert.equal(JSON.parse(store.get(key)).entries.length,64);
+  assert.equal(readWorksheetDraft("owner-a","0".repeat(64)),undefined);
+  assert.equal(saveWorksheetDraft("owner-a",a,draft),true);
+  assert.equal(saveWorksheetDraft("owner-a",a,undefined),true);
+  assert.equal(readWorksheetDraft("owner-a",a),undefined);
+  store.set(key,JSON.stringify({owner:"owner-a",entries:[[a,{...draft,revision:1}],[b,draft]]}));
+  assert.equal(readWorksheetDraft("owner-a",a),undefined);
+  assert.deepEqual(readWorksheetDraft("owner-a",b),draft);
+  clearPersonalDrafts();assert.equal(store.size,0);
+  storage.setItem=()=>{throw Error("quota");};
+  assert.equal(saveWorksheetDraft("owner-a",a,draft),false);
+ }finally{
+  if(descriptor)Object.defineProperty(globalThis,"sessionStorage",descriptor);else delete globalThis.sessionStorage;
+ }
 });

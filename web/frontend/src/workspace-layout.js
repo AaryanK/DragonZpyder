@@ -374,6 +374,15 @@ export function resizeDeskPair(layout,splitter,delta){
 // Adopt a first read revision for an already edited draft only when no saved
 // data exists or the server values exactly equal the user's original baseline.
 // Never rebase a draft silently onto a different set of saved values.
+// A changed or initial dataset write must advance exactly one revision.
+// A receipt with matching values alone does not prove that write committed.
+export function confirmedDatasetWrite(receipt,expectedRevision,submittedValues){
+ return Number.isSafeInteger(expectedRevision)&&expectedRevision>=0&&expectedRevision<Number.MAX_SAFE_INTEGER&&
+  Number.isSafeInteger(receipt?.revision)&&receipt.revision===expectedRevision+1&&
+  Array.isArray(submittedValues)&&Array.isArray(receipt.values)&&receipt.values.length===submittedValues.length&&
+  submittedValues.every((value,i)=>typeof value==="string"&&receipt.values[i]===value);
+}
+
 export function reconcileInitialDraftRevision(baseline,receipt){
  if(!Array.isArray(baseline)||!receipt||!Number.isSafeInteger(receipt.revision)||receipt.revision<0)return null;
  if(receipt.revision===0)return receipt.values===null?0:null;

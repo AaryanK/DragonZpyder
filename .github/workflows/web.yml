@@ -164,6 +164,39 @@ jobs:
           run-id: ${{ vars.DZ_VISUAL_BASELINE_RUN_ID || '49481435232' }}
           github-token: ${{ github.token }}
           path: web/frontend/visual-reference
+      # AUI settings-only review: run 49447811138 (d78151c). Navigation
+      # language, preview-only suggestions and opt-in learning intentionally
+      # increase the settings page height. Preserve the other 14 references.
+      - name: Download reviewed AUI settings reference
+        uses: actions/download-artifact@v4
+        with:
+          name: dragonzpyder-fe15-visual-review
+          run-id: '49447811138'
+          github-token: ${{ github.token }}
+          path: web/frontend/visual-settings-reference
+      - name: Verify and apply only the two reviewed settings references
+        working-directory: web/frontend
+        run: |
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import path from 'node:path';
+          import {createHash} from 'node:crypto';
+          const approved={
+            'fe15-1440-settings.png':'d70a8027d6e2315da4cfeb3d8aadfe5fbeca578e7503edd6ec84277a71db8d10',
+            'fe15-390-settings.png':'e646a9ccaa9d3691203508250ed7be42c5e9cc1a705657e6398cdafff7dd9ee9'
+          };
+          const find=(dir,name)=>{
+            const matches=fs.readdirSync(dir,{recursive:true,withFileTypes:true}).filter(e=>e.isFile()&&e.name===name);
+            if(matches.length!==1)throw Error('Missing or ambiguous reference: '+name);
+            return path.join(matches[0].parentPath||matches[0].path,name);
+          };
+          for(const [name,digest] of Object.entries(approved)){
+            const source=find('visual-settings-reference',name);
+            const bytes=fs.readFileSync(source);
+            if(createHash('sha256').update(bytes).digest('hex')!==digest)throw Error('Unreviewed settings reference: '+name);
+            fs.writeFileSync(find('visual-reference',name),bytes);
+          }
+          JS
       - name: Compare all sixteen desktop and mobile screenshots
         working-directory: web/frontend
         run: |

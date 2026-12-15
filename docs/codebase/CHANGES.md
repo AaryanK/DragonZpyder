@@ -53,6 +53,31 @@ Integrated CI is required at the reconciled revision. The local-model diagnostic
 - `api/agent_platform/surfaces/web.py`: retain task-adaptive composition guidance at the initial bound Web surface, not only in the richer schema-discovery tool. Preserve explicit choices and the memory, source and authority boundaries.
 - `docs/codebase/FILE_INDEX.md`: restore three missing Android source/test inventory links identified by integrated documentation CI. Verification pending.
 
+## 2026-12-15 — Reconcile stacked workspace continuity
+
+- `.github/workflows/web.yml`, `web/frontend/scripts/live-acceptance.mjs`, `web/frontend/scripts/test-workspace-runtime.mjs`, `web/frontend/src/GenerativeUI.jsx`, `web/frontend/src/workspace-layout.js`, `web/frontend/tests/native-routing.spec.js`: preserve the combined parent and stacked changes, including actual SDK packed fixture read control and explicit load failure diagnostics, exact write confirmation and both regression suites. Integrated testing remains required.
+
+## 2026-12-14 — Verified-owner interactive tab persistence
+
+- `web/frontend/src/draft-storage.js`: Extend existing account-scoped tab draft storage for explicitly remembered non-free-text controls and bounded numeric/task worksheet drafts; digest-scoped keys, no raw response schema or server authority, clear with existing sign-out cleanup.
+- `web/frontend/src/WidgetState.jsx`: Explicitly remembered controls survive same-tab reload; synchronize mounted views, fence async restore to current authenticated origin, preserve newer user edits, keep free-text/view-only controls ephemeral.
+- `web/frontend/src/workspace-state.js`: Restore numeric/task drafts with original baseline and compare current server readback before permitting explicit saves; matching current values converge, differing baselines require conflict review. No automatic mutation or write replay.
+- `web/frontend/src/GenerativeUI.jsx`: Distinguish tab-retained drafts from committed conversation state.
+- `web/frontend/scripts/test-workspace-runtime.mjs`, `web/frontend/tests/native-routing.spec.js`: Regression coverage for storage limits, identity isolation, malformed state, forget/sign-out, reload, concurrent remote revisions and no implicit writes. Exact-source isolated storage checks passed (214 assertions); integrated browser/CI and authenticated staging qualification remain required.
+- No changes to inference, context management, retry middleware, API authority or deployment. Tab retention is not cross-device storage and does not retain free-text worksheet drafts.
+
+## 2026-12-14 — Adaptive workspace reload recovery and acceptance
+
+- `web/frontend/src/workspace-state.js`: Wake a remounted view after an abandoned initial dataset read settles; retain the current authenticated origin fence and never replay a write.
+- `web/frontend/tests/native-routing.spec.js`: Hold an initial dataset read across navigation and require a fresh read after return, with unchanged saved revision. Compress the official SDK security fixture to fit the existing 262144-byte extension manifest quota; retain sandbox and replay assertions.
+- `web/frontend/scripts/live-acceptance.mjs`: Require exact values for both datasets, full browser reload with unchanged revisions and layout, cross-owner single/batch/layout write denial, atomic rollback and guarded layout cleanup/readback. Disposable staging fixture and exact release attestation still required. No live acceptance or production deployment claimed.
+
+## 2026-12-14 — Adaptive workspace write continuity
+
+- `web/frontend/src/workspace-layout.js`: Require exact successor revision and submitted values for changed/initial dataset write receipts.
+- `web/frontend/src/workspace-state.js`: Single writes settle only their original session-scoped entry across navigation; batch and single receipts reject stale or mismatched revisions. Preserve new edits made during an explicit reload rather than silently replacing them. No new authority or retry.
+- `web/frontend/scripts/test-workspace-runtime.mjs`: Positive and malformed receipt regression coverage. Integrated browser and exact-head CI qualification remain required.
+
 ## 2026-12-15 — Reconcile adaptive workspace with integrated develop
 
 - `.github/workflows/dragonzpyder-api.yml`, `.github/workflows/mcp-connections.yml`, `android/app/src/main/java/xyz/dragonzpyder/android/DragonApi.java`, `api/agent_platform/file_skills.py`, `api/agent_platform/first_party_chat.py`, `api/agent_platform/harness.py`, `api/agent_platform/mcp_actions.py`, `api/agent_platform/mcp_managed_catalog.py`, `api/agent_platform/native_workflows.py`, `api/agent_platform/runtime.py`, `api/main.py`, `api/tests/test_native_harness_extensions.py`, `api/tests/test_surface_registry.py`, `docs/codebase/FILE_INDEX.md`, `docs/codebase/IMPLEMENTATION.md`, `web/frontend/src/runtime.jsx`, `web/frontend/src/workspace-controller.js`: three-way reconciliation preserves both parent changes, including combined API test coverage, recovery-authority memory boundary, exact MCP schema fencing, durable write restrictions, and authoring/runtime contracts. Both parents retained; integrated validation required. Prior Android parity limitations and provider qualification gaps are not waived.

@@ -1230,7 +1230,8 @@ test("Widget values are explicitly remembered per receipt and conversation, not 
   ].join("\n\n");
   await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
   await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
-  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"State test"}}));
+  let owner="widget-owner-a";
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{id:owner,display_name:"State test"}}));
   await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id,title:"First state chat"},{id:second,title:"Second state chat"}]}}));
   await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
   await page.route("**/dz/v2/personal/conversations/"+id+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",content,widget_request_id:receipt}]}}));
@@ -1247,6 +1248,7 @@ test("Widget values are explicitly remembered per receipt and conversation, not 
   await list.getByRole("button",{name:"Remember values for this session"}).click();
   await calc.getByRole("spinbutton",{name:"Units"}).fill("5");
   await calc.getByRole("button",{name:"Remember values for this session"}).click();
+  await expect(calc.getByRole("status")).toContainText("including reloads");
   await notes.getByRole("textbox",{name:"Note"}).fill("Not remembered");
   await expect(notes.getByRole("button",{name:"Remember values for this session"})).toHaveCount(0);
   await select("Second state chat");
@@ -1263,7 +1265,24 @@ test("Widget values are explicitly remembered per receipt and conversation, not 
   expect(sends).toBe(0);
   await page.reload();
   await select("First state chat");
+  await expect(calc.locator("output")).toHaveText("50");
+  await expect(list.getByRole("checkbox",{name:"Verify values"})).not.toBeChecked();
+  await expect(notes.getByRole("textbox",{name:"Note"})).toHaveValue("");
+  await expect(calc.getByRole("button",{name:"Forget remembered values"})).toBeVisible();
+  const stored=await page.evaluate(()=>JSON.parse(sessionStorage.getItem("dz.personal.widget-values.v1")));
+  expect(stored.owner).toBe(owner);expect(stored.entries).toHaveLength(1);
+  expect(stored.entries[0][0]).toMatch(/^[a-f0-9]{64}$/);
+  expect(JSON.stringify(stored)).not.toContain("Budget");
+  expect(JSON.stringify(stored)).not.toContain("Not remembered");
+  // The next verified identity cannot read the previous account's values.
+  owner="widget-owner-b";
+  await page.reload();
+  await select("First state chat");
+  await expect(calc.getByRole("button",{name:"Remember values for this session"})).toBeEnabled();
   await expect(calc.locator("output")).toHaveText("20");
+  await expect(calc.getByRole("button",{name:"Forget remembered values"})).toHaveCount(0);
+  expect(await page.evaluate(()=>sessionStorage.getItem("dz.personal.widget-values.v1"))).toBeNull();
+  expect(sends).toBe(0);
 });
 
 test("Generated action review uses real approval records and exact one-shot provider continuation",async({page})=>{
@@ -2847,7 +2866,7 @@ test("nested worksheet shares working state between chat and work area without a
  const proposal={version:7,type:"workspace_layout",title:"Worksheet layout",layout:{panels:[{id:"work",size:3},{id:"chat",size:2}]}};
  const fence=d=>["\x60\x60\x60dz-ui",JSON.stringify(d),"\x60\x60\x60"].join("\n");
  await page.context().addCookies([{name:"__Host-dz_csrf",value:"test",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
- let writes=0,chatWrites=0;
+ let writes=0,chatWrites=0,reads=0,holdRead=null,readStarted=null;
  let snapshot={revision:0,layout:null,previous_layout:null},widget={revision:0,values:null};
  await page.setViewportSize({width:1560,height:900});
  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
@@ -2866,7 +2885,11 @@ test("nested worksheet shares working state between chat and work area without a
    return r.fulfill({json:snapshot});
  });
  await page.route("**/dz/v2/personal/conversations/"+other+"/layout",r=>r.fulfill({json:{revision:0,layout:null,previous_layout:null}}));
- await page.route("**/dz/v2/personal/conversations/"+cid+"/widgets/"+rid+"/**",r=>{if(r.request().method()==="PATCH"){const body=r.request().postDataJSON();expect(body.expected_revision).toBe(widget.revision);widget={revision:widget.revision+1,values:body.values};}return r.fulfill({json:widget});});
+ await page.route("**/dz/v2/personal/conversations/"+cid+"/widgets/"+rid+"/**",async r=>{
+   if(r.request().method()==="PATCH"){const body=r.request().postDataJSON();expect(body.expected_revision).toBe(widget.revision);widget={revision:widget.revision+1,values:body.values};}
+   else {reads++;if(holdRead){const wait=holdRead;holdRead=null;readStarted?.();await wait;}}
+   return r.fulfill({json:widget});
+ });
  await page.route("**/dz/v2/personal/conversations/"+cid+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",widget_request_id:rid,content:fence(proposal)+"\n\n"+fence(nested)}]}}));
  await page.route("**/dz/v2/personal/conversations/"+other+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",content:"Unrelated chat."}]}}));
  await page.route("**/dz/v2/personal/workflows",r=>r.fulfill({json:{workflows:[]}}));
@@ -2897,6 +2920,48 @@ test("nested worksheet shares working state between chat and work area without a
  await page.reload();
  await expect(work.getByRole("spinbutton",{name:"January value"})).toHaveValue("30");
  await expect(page.getByRole("region",{name:"Workspace layout controls"})).toContainText("This chat layout");
+ // A fresh page has no in-memory entry. Hold the initial read, navigate away
+ // and return before it settles, then require a fresh read for the new origin.
+ let release;
+ holdRead=new Promise(resolve=>{release=resolve;});
+ const started=new Promise(resolve=>{readStarted=resolve;});
+ try{
+   await page.reload();
+   await started;
+   const before=reads;
+   await page.locator("#sidebar").getByRole("button",{name:"Unrelated conversation",exact:true}).click();
+   await expect(page.getByText("Unrelated chat.",{exact:true})).toBeVisible();
+   await page.locator("#sidebar").getByRole("button",{name:"Worksheet conversation",exact:true}).click();
+   await expect(work.getByRole("spinbutton",{name:"January value"})).toBeVisible();
+   release();
+   await expect.poll(()=>reads,{timeout:5000}).toBeGreaterThan(before);
+   await expect(work.getByRole("spinbutton",{name:"January value"})).toHaveValue("30");
+   expect(widget.revision).toBe(1);
+ }finally{release();}
+ // Unsaved numeric values survive a full reload without advancing the
+ // server revision, and a newer remote revision cannot be silently rebased.
+ await expect(work.getByRole("button",{name:"Save worksheet values"})).toBeDisabled();
+ await work.getByRole("spinbutton",{name:"January value"}).fill("35");
+ await expect(work.getByRole("status").filter({hasText:"draft retained in this tab"})).toBeVisible();
+ expect(widget).toEqual({revision:1,values:["30","18","15"]});
+ await page.reload();
+ await expect(work.getByRole("spinbutton",{name:"January value"})).toHaveValue("35");
+ await expect(work.getByRole("button",{name:"Save worksheet values"})).toBeEnabled();
+ expect(widget.revision).toBe(1);
+ widget={revision:2,values:["40","18","15"]};
+ await page.reload();
+ await expect(work.getByRole("spinbutton",{name:"January value"})).toHaveValue("35");
+ await expect(work.getByRole("button",{name:"Review and merge saved values"})).toBeEnabled();
+ await expect(work.getByRole("button",{name:"Save worksheet values"})).toBeDisabled();
+ await work.getByRole("button",{name:"Review and merge saved values"}).click();
+ await expect(work.getByRole("table",{name:"Conflicting dataset values"})).toBeVisible();
+ await work.getByRole("button",{name:"Use saved conflicting values"}).click();
+ await expect(work.getByRole("spinbutton",{name:"January value"})).toHaveValue("40");
+ expect(widget.revision).toBe(2);
+ await page.reload();
+ await expect(work.getByRole("spinbutton",{name:"January value"})).toHaveValue("40");
+ await expect(work.getByRole("button",{name:"Save worksheet values"})).toBeDisabled();
+ expect(await page.evaluate(()=>sessionStorage.getItem("dz.personal.worksheet-drafts.v1"))).toBeNull();
  expect(writes).toBe(0);expect(chatWrites).toBe(1);
 });
 
@@ -3752,9 +3817,11 @@ test("Reviewed extensions isolate hostile content and do not replay an unconfirm
  document.querySelector("#denied").onclick=()=>call("provider_write",{value:"forbidden"});
  document.querySelector("#egress").onclick=async()=>{let isolated=false;try{void parent.document.body;}catch{isolated=true;}const result=await fetch("https://extension-egress-fixture.invalid/leak",{method:"POST",body:"synthetic"}).then(()=>"allowed",()=>"blocked");out.textContent=(isolated?"isolated":"not isolated")+", "+result;};
  `,resolveDir:process.cwd(),loader:"js"},bundle:true,write:false,format:"iife",platform:"browser",minify:true});
+ // Keep the actual SDK fixture below the installed manifest limit without
+ // changing the runtime sandbox, manifest quota, or protocol assertions.
  const packed=gzipSync(bundle.outputFiles[0].contents,{level:9}).toString("base64");
- const boot='(async()=>{const raw=Uint8Array.from(atob('+JSON.stringify(packed)+'),c=>c.charCodeAt(0));const source=await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream("gzip"))).text();const url=URL.createObjectURL(new Blob([source],{type:"text/javascript"}));const el=document.createElement("script");el.src=url;el.onload=()=>URL.revokeObjectURL(url);document.body.append(el);})()';
- const html='<div id="ready">starting</div><button id="read">Read table</button><button id="stage">Stage change</button><button id="denied">Forbidden provider write</button><button id="egress">Test isolation</button><div id="result"></div><script>'+boot+'</'+'script>';
+ const bootstrap='(async()=>{const bytes=Uint8Array.from(atob('+JSON.stringify(packed)+'),c=>c.charCodeAt(0));const source=await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"))).blob();const url=URL.createObjectURL(new Blob([source],{type:"text/javascript"}));const script=document.createElement("script");script.src=url;script.onload=()=>URL.revokeObjectURL(url);script.onerror=()=>{URL.revokeObjectURL(url);document.querySelector("#ready").textContent="SDK load failed";};document.body.append(script);})().catch(()=>{document.querySelector("#ready").textContent="SDK unpack failed";});';
+ const html='<div id="ready">starting</div><button id="read">Read table</button><button id="stage">Stage change</button><button id="denied">Forbidden provider write</button><button id="egress">Test isolation</button><div id="result"></div><script>'+bootstrap+'</'+'script>';
  expect(Buffer.byteLength(html)).toBeLessThanOrEqual(262144);
  const manifest={sdk_version:1,identifier,version:"1.0.0",title:"Reviewed fixture",description:"Synthetic extension",capabilities:["shared_table_read","shared_table_stage"],html};
  const extension={manifest,revision:2,enabled:true,sha256:createHash("sha256").update(html).digest("hex")};
