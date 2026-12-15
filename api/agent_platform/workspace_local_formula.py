@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import math
 import re
+import statistics
 from fnmatch import fnmatchcase
 from decimal import Decimal, ROUND_HALF_UP, ROUND_UP, ROUND_DOWN, localcontext
 from dataclasses import dataclass
@@ -20,9 +21,9 @@ MAX_DEPENDENCIES=300_000
 MAX_OPERATIONS=600_000
 # (minimum, maximum) argument counts, checked even in unevaluated branches.
 FUNCTIONS={
-    **{name:(1,32) for name in ("SUM","AVERAGE","MIN","MAX","COUNT","COUNTA","PRODUCT","SUMSQ","AND","OR","CONCAT","CONCATENATE")},
-    **{name:(1,1) for name in ("ABS","INT","SQRT","NOT","LEN","TRIM","LOWER","UPPER","ISNUMBER","ISTEXT","ISBLANK")},
-    **{name:(2,2) for name in ("ROUND","ROUNDUP","ROUNDDOWN","MOD","POWER","IFERROR","IFNA","COUNTIF","EXACT")},
+    **{name:(1,32) for name in ("SUM","AVERAGE","MIN","MAX","COUNT","COUNTA","PRODUCT","SUMSQ","SUMPRODUCT","MEDIAN","STDEV.S","STDEV.P","VAR.S","VAR.P","AND","OR","CONCAT","CONCATENATE")},
+    **{name:(1,1) for name in ("ABS","INT","SQRT","NOT","LEN","TRIM","LOWER","UPPER","ISNUMBER","ISTEXT","ISBLANK","COUNTBLANK")},
+    **{name:(2,2) for name in ("ROUND","ROUNDUP","ROUNDDOWN","MOD","POWER","IFERROR","IFNA","COUNTIF","EXACT","CEILING","FLOOR")},
     "IF":(2,3),"SUMIF":(2,3),"AVERAGEIF":(2,3),"COUNTIFS":(2,16),"SUMIFS":(3,17),"AVERAGEIFS":(3,17),
     "LEFT":(1,2),"RIGHT":(1,2),"MID":(3,3),"INDEX":(2,3),"MATCH":(3,3),
     "VLOOKUP":(4,4),"HLOOKUP":(4,4),"XLOOKUP":(3,4),
@@ -310,7 +311,13 @@ def criterion(value,condition):
 
 
 def calc_function(name,args):
-    if name in ("SUM","AVERAGE","MIN","MAX","COUNT","COUNTA","PRODUCT","SUMSQ","NPV"):
+    if name=="SUMPRODUCT":
+        grids=[matrix(arg) for arg in args]
+        dims=(len(grids[0]),len(grids[0][0]))
+        if any((len(g),len(g[0]))!=dims for g in grids):raise CalculationError()
+        return finite(sum(math.prod(float(v) if type(v) in (int,float) else 0 for v in values) for values in zip(*(arg.flat() for arg in args))))
+    if name=="COUNTBLANK":return sum(v is None or v=="" for v in flat(args[0]))
+    if name in ("SUM","AVERAGE","MIN","MAX","COUNT","COUNTA","PRODUCT","SUMSQ","MEDIAN","STDEV.S","STDEV.P","VAR.S","VAR.P","NPV"):
         if name=="COUNTA":return sum(v is not None for a in args for v in flat(a))
         if name=="NPV":
             rate=numeric(args[0])
@@ -325,6 +332,10 @@ def calc_function(name,args):
         if name=="MIN":return min(nums,default=0)
         if name=="MAX":return max(nums,default=0)
         if name=="PRODUCT":return finite(math.prod(nums)) if nums else 0
+        if name in ("MEDIAN","STDEV.S","STDEV.P","VAR.S","VAR.P"):
+            function={"MEDIAN":statistics.median,"STDEV.S":statistics.stdev,"STDEV.P":statistics.pstdev,"VAR.S":statistics.variance,"VAR.P":statistics.pvariance}[name]
+            if len(nums)<(2 if name.endswith(".S") else 1):raise CalculationError("DIV0")
+            return finite(function(nums))
         return finite(sum(v*v for v in nums))
     if name in ("AND","OR"):
         values=[truth(v) for arg in args for v in flat(arg) if not isinstance(arg,RefValue) or type(v) in (int,float,bool)]
@@ -344,6 +355,10 @@ def calc_function(name,args):
     if name=="ABS":return abs(numeric(args[0]))
     if name=="INT":return math.floor(numeric(args[0]))
     if name=="SQRT":return finite(math.sqrt(numeric(args[0])))
+    if name in ("CEILING","FLOOR"):
+        value,step=map(numeric,args)
+        if step<=0:raise CalculationError()
+        return finite((math.ceil(value/step) if name=="CEILING" else math.floor(value/step))*step)
     if name=="MOD":return finite(numeric(args[0])%numeric(args[1]))
     if name=="POWER":return finite(numeric(args[0])**numeric(args[1]))
     if name in ("CONCAT","CONCATENATE"):
