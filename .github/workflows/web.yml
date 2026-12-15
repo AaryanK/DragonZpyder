@@ -6,7 +6,7 @@ on:
       - "web/**"
       - ".github/workflows/web.yml"
   push:
-    branches: [develop, master, main, codex/consolidate-dragonzpyder-web, codex/react-vite-web-frontend]
+    branches: [develop, master, main, codex/consolidate-dragonzpyder-web, codex/react-vite-web-frontend, feat/aui00-reconciliation-focus-contracts]
     paths:
       - "web/**"
       - ".github/workflows/web.yml"
@@ -227,6 +227,27 @@ jobs:
           path: |
             web/frontend/test-results/
           retention-days: 7
+
+  adaptive-api-contracts:
+    name: Adaptive workspace backend contracts
+    if: github.head_ref == 'feat/aui00-reconciliation-focus-contracts' || github.ref == 'refs/heads/feat/aui00-reconciliation-focus-contracts'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install the production API dependencies
+        run: python -m pip install -r api/requirements.txt pytest pytest-asyncio
+      - name: Compile API and exercise adaptive persistence contracts
+        working-directory: api
+        env:
+          PYTHONPATH: .
+        run: |
+          python -m compileall -q agent_platform tests
+          python -m pytest -q tests/test_product_appearance.py tests/test_workflow_capability_bindings.py tests/test_workflow_reference_contract.py
 
   production-web-image:
     name: Production Web Docker context build
