@@ -1,5 +1,13 @@
 # Codebase change records
 
+## 2026-12-14 — Recovery connection and native document receipts
+
+- `api/agent_platform/foreground_recovery.py`: Recognize exact prior connection controls after the original account is explicitly authorized; reconcile known external completion receipts without re-dispatch.
+- `api/agent_platform/effect_reconciliation.py`: Recover native document and spreadsheet publications from exact encrypted source specifications and matching immutable artifact readback.
+- `api/tests/test_first_party_request_ledger.py`: Reject unrelated account expansion during recovery.
+- `docs/codebase/UNIVERSAL_ARTIFACT_MEDIA_RECOVERY.md`: Document exact connection and native source proofs.
+
+
 ## 2026-12-14 — Foreground pre-dispatch fence
 
 - `api/agent_platform/first_party_chat.py`: Atomically claim first graph dispatch and recover a server-reserved conversation before its first checkpoint only when no dispatch was possible.

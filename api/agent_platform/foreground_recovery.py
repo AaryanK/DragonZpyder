@@ -171,6 +171,27 @@ async def exact_external_action(manager,*,owner,parent,cid,args,receipt):
     return await _bound_receipt(manager,owner=owner,conversation_id=cid,aid=matches[0],expected_origin_request_id=parent)
 
 
+async def verify_connection_control(manager,owner,control,scope):
+    """Honor only the exact previously requested and now explicitly authorized connection."""
+    if manager is None or not isinstance(control,dict):
+        return False
+    matches=[row for row in await manager.list_connections(owner)
+        if row.get("provider_id")==control.get("provider_id") and row.get("status")=="active"
+        and row.get("automatic_chat") is True
+        and (control.get("mode")!="enable" or row.get("connection_id")==control.get("connection_id"))]
+    if control.get("mode") not in ("connect","enable") or len(matches)!=1:
+        return False
+    alias=matches[0].get("connection_id")
+    if not isinstance(alias,str) or not alias:
+        return False
+    if alias not in scope["selected"] and alias not in scope["automatic"]:
+        if len(scope["automatic"])>=100:
+            return False
+        scope["automatic"].append(alias)
+    scope["settled_connection"]=control
+    return True
+
+
 async def reconcile_operations(db,*,owner,parent,root,cid,current,authorize,manager=None,scope=None):
     """Persist only proof identities/status; no raw arguments or provider data."""
     from . import artifacts
@@ -193,7 +214,11 @@ async def reconcile_operations(db,*,owner,parent,root,cid,current,authorize,mana
         attempt=EffectAttempt(owner,parent,digest({"root":str(root)}),str(ordinal),name,call_id,args)
         item={"identity":attempt.identity,"tool":name,"disposition":"unknown"}
         outcome=tool_outcome(receipt) if receipt is not None else "unknown"
-        if name in SAFE or name in MCP_READS or (name.startswith("mcp_read_") and outcome=="returned"):
+        from .tool_outcomes import mcp_connection_request
+        connection=mcp_connection_request([receipt]) if receipt is not None else None
+        if connection is not None and scope and connection==scope.get("settled_connection"):
+            item["disposition"]="verified_not_dispatched"
+        elif name in SAFE or name in MCP_READS or (name.startswith("mcp_read_") and outcome=="returned"):
             item["disposition"]="returned" if outcome=="returned" else "safe_local_or_read_retry"
         elif name=="invoke_tool" and outcome=="returned":
             value=decoded(getattr(receipt,"content",None)) or {}
@@ -265,7 +290,7 @@ async def reconcile_operations(db,*,owner,parent,root,cid,current,authorize,mana
                                 "content":{**observed,"effect_verified":False}})
                 except Exception:
                     pass
-        if item["disposition"] not in ("returned","safe_local_or_read_retry","verified_applied","external_returned"):
+        if item["disposition"] not in ("returned","safe_local_or_read_retry","verified_applied","external_returned","verified_not_dispatched"):
             safe=False
         if receipt is None and item["disposition"]=="safe_local_or_read_retry":
             pending.append({"call_id":call_id,"name":name,"status":"error",
@@ -339,6 +364,15 @@ async def resume_one(request, *, db_factory=None):
             saved=await asyncio.wait_for(runtime._checkpointer.aget_tuple({"configurable":{
                 "thread_id":personal_thread(owner,str(cid))}}),timeout=5)
             current=chat.recoverable_checkpoint_turn(saved.checkpoint.get("channel_values"),parent) if saved is not None else None
+            response=decoded(row["response"]) or {}
+            manager=getattr(request.app.state,"mcp_connections",None)
+            connected=False
+            if row["termination_reason"]=="external_connection_required":
+                from .tool_outcomes import mcp_connection_request
+                control=response.get("mcp_connection_request")
+                exact=mcp_connection_request(current["messages"]) if current is not None else None
+                if isinstance(control,dict) and exact=={k:v for k,v in control.items() if k!="resume_id"}:
+                    connected=await verify_connection_control(manager,owner,exact,scope)
             if (current is None and row["foreground_dispatch_started"] is False and
                     (decoded(row["response"]) or {}).get("pre_dispatch_recovered") is True):
                 proof={"state":"safe","reason":"authoritative_never_dispatched","operations":[]}
@@ -346,12 +380,15 @@ async def resume_one(request, *, db_factory=None):
                 proof={"state":"blocked","reason":"checkpoint_mismatch","operations":[]}
             else:
                 proof=await reconcile_operations(db,owner=owner,parent=parent,root=root,cid=cid,current=current,
-                    authorize=verify,manager=getattr(request.app.state,"mcp_connections",None),scope=scope)
-            response=decoded(row["response"]) or {}
+                    authorize=verify,manager=manager,scope=scope)
             control=response.get("mcp_approval_request")
             exact_approval=bool(isinstance(control,dict) and any(item.get("action_id")==control.get("action_id")
                 and item.get("disposition")=="external_returned" for item in proof.get("operations",[])))
-            scope["control_reconciled"]=exact_approval and row["termination_reason"]=="external_approval_required"
+            scope["control_reconciled"]=bool(connected or (exact_approval and row["termination_reason"]=="external_approval_required")
+                or (row["termination_reason"]=="external_outcome_unconfirmed" and proof["state"]=="safe"
+                    and any(item["disposition"]=="external_returned" for item in proof.get("operations",[]))))
+            if row["termination_reason"]=="external_connection_required" and not connected:
+                proof={**proof,"state":"waiting","reason":"connection_authorization_pending"}
             if (row["termination_reason"] not in ("interrupted_execution_recovered","execution_deadline") or row["recovery_blocked"]=="true") and not scope["control_reconciled"]:
                 proof={**proof,"state":"waiting" if proof["state"]=="waiting" else "blocked","reason":"original_control_unsettled"}
             if scope["computer"] and not scope["computer_isolated"]:

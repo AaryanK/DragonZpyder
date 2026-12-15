@@ -771,3 +771,15 @@ def test_recovery_artifact_access_is_exact_owner_run_and_lineage():
                 await artifacts.require_run_artifact(db,owner=owner,file_id=fid,selected_ids=[],run_id=uuid4())
         finally:active_scope.reset(token)
     asyncio.run(exercise())
+
+
+def test_recovery_connection_control_only_adds_exact_authorized_account():
+    from agent_platform.foreground_recovery import verify_connection_control,frozen_scope
+    root=uuid4(); scope=frozen_scope({},root,[root])
+    manager=AsyncMock()
+    manager.list_connections.return_value=[{"provider_id":"gmail","connection_id":"a","status":"active","automatic_chat":True},
+        {"provider_id":"github","connection_id":"b","status":"active","automatic_chat":True}]
+    assert asyncio.run(verify_connection_control(manager,"owner",{"provider_id":"gmail","mode":"connect"},scope))
+    assert scope["automatic"]==["a"]
+    assert not asyncio.run(verify_connection_control(manager,"owner",{"provider_id":"github","mode":"enable","connection_id":"wrong"},scope))
+    assert scope["automatic"]==["a"]
