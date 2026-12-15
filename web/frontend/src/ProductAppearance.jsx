@@ -2,10 +2,11 @@ import React,{useEffect,useRef,useState} from "react";
 import {requestJson} from "./runtime.jsx";
 import {applyUiPreferences,readUiPreferences} from "./ui-preferences.js";
 import {fontIds,fontChoice} from "./FontCatalog.js";
+import {validTaskProfiles,sameTaskProfiles,changeTaskProfile} from "./adaptive-workspace-policy.js";
 
 // Authoritative account snapshots are never stored in the device-wide localStorage.
 // The only style values accepted here are enumerations, bounded numbers and hex colors.
-export const defaultAppearance=Object.freeze({theme:"light",accent:null,ambient:null,glow:100,font:"system",fontScale:100,density:"comfortable",navPosition:"auto",sidebarWidth:265,cornerRadius:20,glassBlur:18,messageWidth:800,navLabels:true,workspacePreset:"auto",locale:"en",adaptiveSuggestions:true,adaptiveLearning:false});
+export const defaultAppearance=Object.freeze({theme:"light",accent:null,ambient:null,glow:100,font:"system",fontScale:100,density:"comfortable",navPosition:"auto",sidebarWidth:265,cornerRadius:20,glassBlur:18,messageWidth:800,navLabels:true,workspacePreset:"auto",locale:"en",adaptiveSuggestions:true,adaptiveLearning:false,taskWorkspaceProfiles:Object.freeze({})});
 const enums={theme:["light","dark","system"],font:fontIds,density:["comfortable","compact","spacious"],navPosition:["auto","left","top","bottom"],workspacePreset:["auto","chat","research","documents","development","apps"],locale:["en","es","ar","ne","hi"]};
 const limits={glow:[0,150],fontScale:[85,125],sidebarWidth:[210,340],cornerRadius:[12,32],glassBlur:[0,32],messageWidth:[600,1100]};
 export function validateSnapshot(raw){
@@ -17,6 +18,7 @@ export function validateSnapshot(raw){
   if(limits[key]&&(!Number.isInteger(v)||v<limits[key][0]||v>limits[key][1]))throw Error("Invalid "+key);
   if(["accent","ambient"].includes(key)&&v!==null&&(typeof v!=="string"||!/^#[0-9a-f]{6}$/i.test(v)))throw Error("Invalid color");
   if(["navLabels","adaptiveSuggestions","adaptiveLearning"].includes(key)&&typeof v!=="boolean")throw Error("Invalid navigation labels");
+  if(key==="taskWorkspaceProfiles"&&!validTaskProfiles(v))throw Error("Invalid task workspace profiles");
   out[key]=v;
  }
  const feedback={};
@@ -70,8 +72,17 @@ export function useProductAppearance(sessionKey){
   if(!ctx?.current||ctx.writing)return false;
   if(expectedRevision!==undefined&&expectedRevision!==ctx.current.revision){setError("Appearance changed. Load latest preferences.");return false;}
   ctx.writing=true;setPending(true);setError("");
-  try{const raw=await requestJson(route,{method:"PATCH",body:{expected_revision:expectedRevision??ctx.current.revision,patch},signal:ctx.c.signal});if(ctx.c.signal.aborted||active.current!==ctx)return false;ctx.accept(raw);return true;}
-  catch(e){if(!ctx.c.signal.aborted&&active.current===ctx){setError(e.message);if(e.status===409){ctx.writing=false;void ctx.refresh();}}return false;}
+  try{
+   const prior=ctx.current;
+   const raw=await requestJson(route,{method:"PATCH",body:{expected_revision:expectedRevision??prior.revision,patch},signal:ctx.c.signal});
+   if(ctx.c.signal.aborted||active.current!==ctx)return false;
+   const next=validateSnapshot(raw);
+   if(Object.hasOwn(patch,"taskWorkspaceProfiles")){
+    if(!sameTaskProfiles(next.preferences.taskWorkspaceProfiles,patch.taskWorkspaceProfiles)||next.revision<prior.revision||(!sameTaskProfiles(prior.preferences.taskWorkspaceProfiles,patch.taskWorkspaceProfiles)&&next.revision!==prior.revision+1))throw Error("Task workspace profile save not confirmed; reload preferences.");
+   }
+   ctx.accept(raw);return true;
+  }
+  catch(e){if(!ctx.c.signal.aborted&&active.current===ctx){setError(e.message);if(e.status===409||Object.hasOwn(patch,"taskWorkspaceProfiles")){ctx.writing=false;void ctx.refresh();}}return false;}
   finally{if(active.current===ctx&&!ctx.c.signal.aborted){ctx.writing=false;setPending(false);}}
  }
  async function feedback(preset,choice){
@@ -97,6 +108,13 @@ export function useProductAppearance(sessionKey){
   }catch(e){if(active.current===ctx&&!ctx.c.signal.aborted)setError(e.message||"Layout feedback not confirmed; refresh account preferences.");return false;}
   finally{if(active.current===ctx&&!ctx.c.signal.aborted){ctx.writing=false;setPending(false);void ctx.refresh();}}
  }
+ async function setTaskProfile(task,layout,expectedRevision){
+  const ctx=active.current;
+  if(!ctx?.current||ctx.writing||expectedRevision!==ctx.current.revision)return false;
+  const next=changeTaskProfile(ctx.current.preferences.taskWorkspaceProfiles,task,layout);
+  if(!next)return false;
+  return update({taskWorkspaceProfiles:next},expectedRevision);
+ }
  function reapply(){const ctx=active.current;if(ctx?.current)setEffectiveTheme(apply(ctx.current.preferences));}
- return {receipt:active.current?.sessionKey===sessionKey?receipt:null,error,pending,update,effectiveTheme,reapply,feedback};
+ return {receipt:active.current?.sessionKey===sessionKey?receipt:null,error,pending,update,effectiveTheme,reapply,feedback,setTaskProfile};
 }
