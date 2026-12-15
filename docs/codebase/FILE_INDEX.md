@@ -130,7 +130,8 @@ Shared harness, runtime, capabilities, MCP, bridges, scheduling, budgets, memory
 | [`mcp_connection_http.py`](../../api/agent_platform/mcp_connection_http.py) | Browser/native connection start, callback, completion, listing and disconnect routes; session/CSRF boundary. | Reviewed |
 | [`mcp_connections.py`](../../api/agent_platform/mcp_connections.py) | Reviewed provider OAuth discovery and encrypted user-scoped connection lifecycle; not MCP protocol transport. | Reviewed |
 | [`mcp_managed_catalog.py`](../../api/agent_platform/mcp_managed_catalog.py) | ManagedMcpRunCatalog rechecks account authorization and token freshness on describe/invoke without checkpoint credentials. | Reviewed |
-| [`memory.py`](../../api/agent_platform/memory.py) | PersonalMemory and Mem0 configuration for separately provisioned or explicitly approved shared pgvector; caller owns consent. | Reviewed |
+| [`memory.py`](../../api/agent_platform/memory.py) | Native saved memory, consent settings, exact corrections, reviewed preference confirmation, bounded recall and optional Mem0 configuration; caller owns consent. | Implemented; live qualification pending |
+| [`personal_knowledge.py`](../../api/agent_platform/personal_knowledge.py) | Bounded lexical/concept ranking, reviewed explicit preference candidates and conflict-aware preference projection. No external embeddings or transcript ingestion. | Implemented; live qualification pending |
 | [`model_capabilities.py`](../../api/agent_platform/model_capabilities.py) | Fixed OpenRouter catalog preflight for advertised tool support and context size; live smoke still required. | Reviewed |
 | [`monitor.py`](../../api/agent_platform/monitor.py) | Deterministic staging web monitor: normalize snapshots, compare sources, fingerprint and persist state across wakes. | Reviewed |
 | [`native_canary.py`](../../api/agent_platform/native_canary.py) | Finite native-only scheduled LangChain tool canary with signed Personal scope and persisted receipts. | Reviewed |
@@ -1077,3 +1078,7 @@ Existing paths: `web/main.py`, `web/frontend/src/runtime.jsx`, `web/frontend/src
 - [`api/agent_platform/computer_workspace_recovery.py`](../../api/agent_platform/computer_workspace_recovery.py) — Private isolated workspace archive capture, validation and reconstruction.
 
 - [`api/agent_platform/effect_reconciliation.py`](../../api/agent_platform/effect_reconciliation.py) — Exact-attempt proof registry, durable observations and native readback reconciliation.
+
+- [`web/frontend/src/PersonalMemoryControls.jsx`](../../web/frontend/src/PersonalMemoryControls.jsx) — Account memory consent controls, digest-bound correction, explicit preference review; no silent storage or automatic execution.
+- [`api/tests/test_personal_knowledge.py`](../../api/tests/test_personal_knowledge.py) — Two-owner memory, correction, consent, conflict and bounded history search fixtures.
+- [`android/app/src/main/java/xyz/dragonzpyder/android/PersonalMemoryContract.java`](../../android/app/src/main/java/xyz/dragonzpyder/android/PersonalMemoryContract.java) — Native account memory settings, exact correction and readback receipt validation.
