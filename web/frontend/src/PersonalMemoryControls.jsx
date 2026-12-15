@@ -2,13 +2,13 @@ import React from "react";
 import {requestJson,workspaceState,useWorkspaceState} from "./runtime.jsx";
 
 const route="/dz/v2/personal/memory";
-export const validMemorySettings=v=>v&&Number.isSafeInteger(v.revision)&&v.revision>=0&&typeof v.recall_enabled==="boolean"&&typeof v.suggestions_enabled==="boolean";
+export const validMemorySettings=v=>v&&Number.isSafeInteger(v.revision)&&v.revision>=0&&typeof v.recall_enabled==="boolean"&&typeof v.suggestions_enabled==="boolean"&&typeof v.history_enabled==="boolean";
 export const validMemoryItem=v=>v&&typeof v.id==="string"&&/^[a-f0-9-]{36}$/i.test(v.id)&&typeof v.content==="string"&&v.content.length<=2000&&typeof v.recall_in_chat==="boolean"&&/^[a-f0-9]{64}$/.test(v.sha256);
 const categories={answer_detail:"Answer detail",explanation_level:"Explanation level",presentation:"Presentation",interaction:"Interaction"};
 const choices={concise:"Concise",detailed:"Detailed",introductory:"Introductory",technical:"Technical",visual:"Visual",text:"Text only",guided:"Guided",direct:"Direct"};
 const live=session=>session&&workspaceState.firstParty&&workspaceState.session===session;
 const validProfile=v=>v?.source==="explicit_recall_enabled_memories"&&v.preferences&&typeof v.preferences==="object"&&!Array.isArray(v.preferences);
-const revisionMatches=(before,next,values)=>validMemorySettings(next)&&next.recall_enabled===values.recall_enabled&&next.suggestions_enabled===values.suggestions_enabled&&next.revision===before.revision+Number(before.recall_enabled!==values.recall_enabled||before.suggestions_enabled!==values.suggestions_enabled);
+const revisionMatches=(before,next,values)=>validMemorySettings(next)&&next.recall_enabled===values.recall_enabled&&next.suggestions_enabled===values.suggestions_enabled&&next.history_enabled===values.history_enabled&&next.revision===before.revision+Number(before.recall_enabled!==values.recall_enabled||before.suggestions_enabled!==values.suggestions_enabled||before.history_enabled!==values.history_enabled);
 
 export function PersonalMemoryControls({session,refreshKey=0}){
  const [snapshot,setSnapshot]=React.useState(null),[draft,setDraft]=React.useState(null),[profile,setProfile]=React.useState(null),[busy,setBusy]=React.useState(false),[notice,setNotice]=React.useState("");
@@ -33,7 +33,7 @@ export function PersonalMemoryControls({session,refreshKey=0}){
  },[session,refreshKey]);
  async function save(){
   const c=active.current;if(!c||!current(c)||!snapshot||!draft||flight.current)return;
-  const before=snapshot,values={recall_enabled:draft.recall_enabled,suggestions_enabled:draft.suggestions_enabled};
+  const before=snapshot,values={recall_enabled:draft.recall_enabled,suggestions_enabled:draft.suggestions_enabled,history_enabled:draft.history_enabled};
   flight.current=true;setBusy(true);setNotice("");
   try{
    const next=await requestJson(route+"/settings",{method:"PATCH",body:{expected_revision:before.revision,...values},signal:c.signal});
@@ -47,13 +47,14 @@ export function PersonalMemoryControls({session,refreshKey=0}){
   finally{if(current(c)){flight.current=false;setBusy(false);}}
  }
  if(!live(session))return null;
- const dirty=snapshot&&draft&&(snapshot.recall_enabled!==draft.recall_enabled||snapshot.suggestions_enabled!==draft.suggestions_enabled);
+ const dirty=snapshot&&draft&&(snapshot.recall_enabled!==draft.recall_enabled||snapshot.suggestions_enabled!==draft.suggestions_enabled||snapshot.history_enabled!==draft.history_enabled);
  return <section className="dz-center-stack" aria-label="Personal intelligence settings">
   <h3>Personal intelligence</h3>
   <p>Choose whether saved memories may inform new conversations and whether DragonZpyder can suggest remembering explicit preferences. Nothing is saved from a conversation without your confirmation.</p>
   {snapshot&&draft?<fieldset disabled={busy}><legend>Memory and learning</legend>
    <label className="dz-memory-recall"><input type="checkbox" checked={draft.recall_enabled} onChange={e=>setDraft(old=>({...old,recall_enabled:e.target.checked}))}/> Allow saved memories in future chats</label>
    <label className="dz-memory-recall"><input type="checkbox" checked={draft.suggestions_enabled} onChange={e=>setDraft(old=>({...old,suggestions_enabled:e.target.checked}))}/> Suggest remembering explicit preferences</label>
+   <label className="dz-memory-recall"><input type="checkbox" checked={draft.history_enabled} onChange={e=>setDraft(old=>({...old,history_enabled:e.target.checked}))}/> Allow relevant excerpts from earlier conversations</label><small>History recall is separate and off by default. Pausing account recall also pauses this search. No transcript is copied into saved memory.</small>
    <button type="button" disabled={!dirty||busy} onClick={()=>void save()}>Save memory settings</button>
   </fieldset>:<button type="button" disabled={busy} onClick={()=>void load(active.current)}>Refresh memory settings</button>}
   {notice&&<p role="status">{notice}</p>}
