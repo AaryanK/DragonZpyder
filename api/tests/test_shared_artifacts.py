@@ -588,3 +588,16 @@ def test_compact_layout_repair_preserves_native_content(kind):
             finally:book.close()
         assert read(original)==read(revised)
         assert first["expected_values_checked"]==second["expected_values_checked"]==1
+
+
+def test_workbook_rejects_calculation_errors_without_declared_oracle():
+    from agent_platform.artifact_formats import render_document,native_quality_evidence
+    for formula in ("=1/0","=AVERAGE(A2:A3)","=A1/0"):
+        with pytest.raises(ValueError,match="Formula calculation failed"):
+            render_document("xlsx",{"rows":[[2]],"formulas":{"B1":formula}})
+    spec={"rows":[[2],[3]],"formulas":{"A3":"=SUM(A1:A2)"}}
+    evidence=native_quality_evidence("xlsx",render_document("xlsx",spec),spec)
+    assert evidence["formula_results_calculated"]==1
+    assert evidence["all_formula_results_calculated"] is True
+    assert evidence["expected_values_checked"]==0
+    assert evidence["all_formula_values_checked"] is False
