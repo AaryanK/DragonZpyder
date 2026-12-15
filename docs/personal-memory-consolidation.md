@@ -73,3 +73,5 @@ The existing user context can return the current assigned project's conversation
 Explicit execution preferences may now express economy, speed or quality-first trade-offs and visible-progress or final-result updates. They remain user-reviewed, conflict-aware advisory context, not changes to gateway routes, budgets, verification or execution authority. Opt-in prior history search also uses the existing reviewed concept vocabulary; this is not general embedding retrieval.
 
 The Web memory review and profile display recognize both execution preference categories, validate the category/value pair and retain explicit save/correction controls. Android's existing saved-memory editing can manage these records; a native structured profile/inline suggestion interface is not yet implemented.
+
+Android also reads the existing confirmed-preference projection with source/choice validation and a consent revision recheck. It displays explicit values and conflicts in the existing account memory screen; it does not infer preferences locally or render the Web workspace.

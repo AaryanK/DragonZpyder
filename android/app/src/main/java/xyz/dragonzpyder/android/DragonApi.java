@@ -177,7 +177,20 @@ public final class DragonApi {
         JSONObject settings=PersonalMemoryContract.settings((JSONObject)call(PersonalMemoryContract.ROUTE+"/settings",null));
         JSONObject listing=(JSONObject)call(PersonalMemoryContract.ROUTE,null);
         JSONArray memories=PersonalMemoryContract.memories(listing);
-        return new JSONObject().put("settings",settings).put("memories",memories);
+        JSONObject result=new JSONObject().put("settings",settings).put("memories",memories);
+        if(settings.getBoolean("recall_enabled")){
+            try{
+                JSONObject profile=PersonalMemoryContract.profile((JSONObject)call(PersonalMemoryContract.ROUTE+"/profile",null),memories);
+                JSONObject latest=PersonalMemoryContract.settings((JSONObject)call(PersonalMemoryContract.ROUTE+"/settings",null));
+                if(!TaskWorkspaceProfiles.equivalent(settings,latest))throw new IOException("Memory consent changed. Refresh.");
+                result.put("profile",profile);
+            }catch(Exception unavailable){
+                // A missing or changed optional projection must not make existing memory CRUD unavailable.
+                if(!authenticated)throw unavailable;
+                result.put("profile_unavailable",true);
+            }
+        }
+        return result;
     }
     synchronized JSONObject saveMemorySettings(JSONObject before,boolean recall,boolean suggestions,boolean history) throws Exception {
         if(!firstParty||!authenticated)throw unsupported();

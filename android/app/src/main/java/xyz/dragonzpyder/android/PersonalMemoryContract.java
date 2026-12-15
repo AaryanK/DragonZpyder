@@ -12,6 +12,50 @@ final class PersonalMemoryContract {
     static final String ROUTE="/dz/v2/personal/memory";
     static final String[] FLAGS={"recall_enabled","suggestions_enabled","history_enabled"};
     private PersonalMemoryContract(){}
+    static final String[] CATEGORIES={"answer_detail","explanation_level","presentation","interaction","execution_tradeoff","execution_visibility"};
+    private static final String[][] VALUES={{"concise","detailed"},{"introductory","technical"},{"visual","text"},{"guided","direct"},{"economy","speed","quality"},{"progress","results"}};
+    private static final String[] CATEGORY_LABELS={"Answer detail","Explanation level","Presentation","Interaction","Execution priorities","Execution updates"};
+    private static final String[][] VALUE_LABELS={{"Concise","Detailed"},{"Introductory","Technical"},{"Visual","Text only"},{"Guided","Direct"},{"Cost efficiency","Speed","Quality first"},{"Visible progress","Final results"}};
+    static String categoryLabel(String category)throws JSONException{
+        for(int i=0;i<CATEGORIES.length;i++)if(CATEGORIES[i].equals(category))return CATEGORY_LABELS[i];
+        throw new JSONException("Unknown preference category");
+    }
+    static String valueLabel(String category,String value)throws JSONException{
+        for(int i=0;i<CATEGORIES.length;i++)if(CATEGORIES[i].equals(category))
+            for(int j=0;j<VALUES[i].length;j++)if(VALUES[i][j].equals(value))return VALUE_LABELS[i][j];
+        throw new JSONException("Invalid preference choice");
+    }
+    private static void checkSources(JSONObject choice,JSONArray records)throws JSONException{
+        JSONArray ids=choice.getJSONArray("memory_ids");
+        if(ids.length()<1||ids.length()>5)throw new JSONException("Invalid memory provenance");
+        Set<String> unique=new HashSet<>();
+        for(int i=0;i<ids.length();i++){
+            String key=id(ids.getString(i));JSONObject row=find(records,key);
+            if(!unique.add(key)||row==null||!row.getBoolean("recall_in_chat"))throw new JSONException("Preference source changed");
+        }
+    }
+    static JSONObject profile(JSONObject receipt,JSONArray records)throws JSONException{
+        if(!"explicit_recall_enabled_memories".equals(receipt.getString("source")))throw new JSONException("Invalid preference source");
+        JSONObject p=receipt.getJSONObject("preferences"),result=new JSONObject();
+        for(String category:CATEGORIES){
+            if(!p.has(category))continue;
+            JSONObject item=p.getJSONObject(category);String status=item.getString("status");
+            if("explicit".equals(status)){
+                valueLabel(category,item.getString("value"));checkSources(item,records);
+            }else if("conflict".equals(status)){
+                JSONArray choices=item.getJSONArray("choices");Set<String> unique=new HashSet<>();
+                if(choices.length()<2||choices.length()>3)throw new JSONException("Invalid preference conflict");
+                for(int i=0;i<choices.length();i++){
+                    JSONObject choice=choices.getJSONObject(i);String value=choice.getString("value");
+                    valueLabel(category,value);checkSources(choice,records);
+                    if(!unique.add(value))throw new JSONException("Duplicate conflict choice");
+                }
+            }else throw new JSONException("Invalid preference status");
+            result.put(category,item);
+        }
+        return result;
+    }
+
     static JSONObject settings(JSONObject value) throws JSONException {
         Object revision=value.get("revision");
         if(!(revision instanceof Integer)||((Integer)revision)<0||((Integer)revision)==Integer.MAX_VALUE)

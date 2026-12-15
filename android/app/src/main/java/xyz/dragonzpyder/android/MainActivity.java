@@ -458,6 +458,19 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             boolean r=recall.isChecked(),s=suggestions.isChecked(),h=history.isChecked();
             submit("Saving memory settings…",()->api.saveMemorySettings(settings,r,s,h),v->{renderPersonalMemory((JSONObject)v);setStatus("Memory settings saved and read back.");},true);
         }));
+        JSONObject profile=receipt.optJSONObject("profile");
+        if(settings.getBoolean("recall_enabled")&&profile!=null){
+            gap(accountPage,12);LinearLayout confirmed=accountCard();confirmed.addView(heading("Confirmed preferences",20));
+            if(profile.length()==0)confirmed.addView(text("No recognized saved preferences yet.",13,MUTED));
+            for(String category:PersonalMemoryContract.CATEGORIES){
+                JSONObject entry=profile.optJSONObject(category);if(entry==null)continue;
+                String value="conflict".equals(entry.getString("status"))?"Conflicting saved preferences — edit or disable the outdated record below.":PersonalMemoryContract.valueLabel(category,entry.getString("value"));
+                confirmed.addView(text(PersonalMemoryContract.categoryLabel(category)+": "+value,14,TEXT));
+            }
+            confirmed.addView(text("These are explicit saved preferences, not new execution permissions. Current task instructions take precedence.",12,MUTED));
+        }else if(settings.getBoolean("recall_enabled")&&receipt.optBoolean("profile_unavailable")){
+            accountPage.addView(text("Confirmed preference profile unavailable. Saved memories remain editable.",13,MUTED));
+        }
         gap(accountPage,12);accountPage.addView(button("Add memory",()->editPersonalMemory(null)));
         gap(accountPage,12);accountPage.addView(heading("Saved memories ("+memories.length()+")",22));
         if(memories.length()==0)accountPage.addView(text("No saved memories.",14,MUTED));

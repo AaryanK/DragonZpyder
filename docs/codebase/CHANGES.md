@@ -1,5 +1,9 @@
 # Codebase change records
 
+## 2026-12-14 — PI06 Android confirmed preference presentation
+
+- Reuse the existing authenticated memory profile route in native Android; validate category/value, source IDs, source recall flags and current consent revision. Show confirmed choices and conflicts, including execution priorities; optional projection failure does not block saved-memory management. Add instrumentation coverage. Not general Android workspace parity or a physical-device qualification.
+
 ## 2026-12-14 — PI03/PI06 reviewable execution preferences in Web
 
 - Display and review the new execution priority and update preferences in the existing Personal memory interface. Validate category/value combinations and preserve the same explicit confirmation/correction flow. Parameterize the existing browser regression for both answer detail and execution priority; browser run pending.

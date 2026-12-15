@@ -26,6 +26,18 @@ public class PersonalMemoryContractTest {
         JSONObject noChange=PersonalMemoryContract.changeSettings(before,true,false,false);
         PersonalMemoryContract.verifySettings(before,noChange,before);
     }
+    @Test public void confirmedProfileValidatesExecutionValuesAndRecallSources()throws Exception{
+        String id="00000000-0000-4000-8000-000000000001",digest="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        JSONArray records=new JSONArray().put(memory(id,"I prefer low-cost execution.",true,digest));
+        JSONObject entry=new JSONObject().put("status","explicit").put("value","economy").put("memory_ids",new JSONArray().put(id));
+        JSONObject receipt=new JSONObject().put("source","explicit_recall_enabled_memories").put("preferences",new JSONObject().put("execution_tradeoff",entry));
+        assertEquals("Cost efficiency",PersonalMemoryContract.valueLabel("execution_tradeoff",PersonalMemoryContract.profile(receipt,records).getJSONObject("execution_tradeoff").getString("value")));
+        entry.put("value","concise");
+        try{PersonalMemoryContract.profile(receipt,records);fail("Cross-category choice accepted");}catch(JSONException expected){}
+        entry.put("value","economy");
+        records=new JSONArray().put(memory(id,"I prefer low-cost execution.",false,digest));
+        try{PersonalMemoryContract.profile(receipt,records);fail("Disabled recall source accepted");}catch(JSONException expected){}
+    }
     @Test public void correctionsBindExactRecordAndDigestWithoutCoercion()throws Exception{
         String id="00000000-0000-4000-8000-000000000001",digest="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
         JSONObject prior=memory(id,"I prefer concise answers.",true,digest);
