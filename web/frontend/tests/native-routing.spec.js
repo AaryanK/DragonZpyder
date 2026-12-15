@@ -2925,6 +2925,30 @@ test("nested worksheet shares working state between chat and work area without a
    await expect(work.getByRole("spinbutton",{name:"January value"})).toHaveValue("30");
    expect(widget.revision).toBe(1);
  }finally{release();}
+ // Unsaved numeric values survive a full reload without advancing the
+ // server revision, and a newer remote revision cannot be silently rebased.
+ await expect(work.getByRole("button",{name:"Save worksheet values"})).toBeDisabled();
+ await work.getByRole("spinbutton",{name:"January value"}).fill("35");
+ await expect(work.getByRole("status").filter({hasText:"draft retained in this tab"})).toBeVisible();
+ expect(widget).toEqual({revision:1,values:["30","18","15"]});
+ await page.reload();
+ await expect(work.getByRole("spinbutton",{name:"January value"})).toHaveValue("35");
+ await expect(work.getByRole("button",{name:"Save worksheet values"})).toBeEnabled();
+ expect(widget.revision).toBe(1);
+ widget={revision:2,values:["40","18","15"]};
+ await page.reload();
+ await expect(work.getByRole("spinbutton",{name:"January value"})).toHaveValue("35");
+ await expect(work.getByRole("button",{name:"Review and merge saved values"})).toBeEnabled();
+ await expect(work.getByRole("button",{name:"Save worksheet values"})).toBeDisabled();
+ await work.getByRole("button",{name:"Review and merge saved values"}).click();
+ await expect(work.getByRole("table",{name:"Conflicting dataset values"})).toBeVisible();
+ await work.getByRole("button",{name:"Use saved conflicting values"}).click();
+ await expect(work.getByRole("spinbutton",{name:"January value"})).toHaveValue("40");
+ expect(widget.revision).toBe(2);
+ await page.reload();
+ await expect(work.getByRole("spinbutton",{name:"January value"})).toHaveValue("40");
+ await expect(work.getByRole("button",{name:"Save worksheet values"})).toBeDisabled();
+ expect(await page.evaluate(()=>sessionStorage.getItem("dz.personal.worksheet-drafts.v1"))).toBeNull();
  expect(writes).toBe(0);expect(chatWrites).toBe(1);
 });
 
