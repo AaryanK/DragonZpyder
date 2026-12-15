@@ -246,8 +246,11 @@ async def _qualify_selected_document(binding,media_run,file_id,requirements,repa
         if hashlib.sha256(raw).hexdigest()!=preview["image_sha256"]:
             raise ValueError("Rendered document page changed")
         mime=image_mime(raw)
+        # Identical pages still require independent page-specific observations.
+        # Bind the page and immutable source to the existing media request ID.
+        page_prompt=prompt+"\nReview page "+str(preview["page"])+" of "+str(preview["total_pages"])+"; source SHA-256 "+preview["source_sha256"]+"."
         operation_id,observation,receipt=await media_run.invoke("vision",{"messages":[{"role":"user","content":[
-            {"type":"text","text":prompt},
+            {"type":"text","text":page_prompt},
             {"type":"image_url","image_url":{"url":"data:"+mime+";base64,"+base64.b64encode(raw).decode()}}]}],"max_tokens":768})
         return observation,{**receipt,"operation_id":str(operation_id)}
 
