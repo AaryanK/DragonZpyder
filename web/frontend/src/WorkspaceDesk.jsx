@@ -245,7 +245,7 @@ function workLeaves(data,path){
  if(data.type==="tabs")return data.tabs.flatMap((tab,i)=>workLeaves(tab.child,path+"."+i));
  return [{data,path}];
 }
-const workVisuals=new Set(["workspace_sheet","workspace_object","line","bar","donut","multi_line","scatter","metrics","timeline","cards","text","progress","chart","scientific_view","artifact_preview","app_result"]);
+const workVisuals=new Set(["native_mcp_tool","workspace_sheet","workspace_object","line","bar","donut","multi_line","scatter","metrics","timeline","cards","text","progress","chart","scientific_view","artifact_preview","app_result"]);
 function useDeskData(desk,visible){
  const data=React.useSyncExternalStore(subscribeTranscript,getTranscriptSnapshot,getInitialTranscriptSnapshot);
  const rows=React.useMemo(()=>visible&&data.visible&&!data.mesh&&!data.archived?data.rows.filter(r=>r.role==="assistant"&&!r.pending&&!r.error&&!r.plain&&typeof r.content==="string").slice(-30):[],[data,visible]);
