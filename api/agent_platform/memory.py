@@ -307,6 +307,27 @@ async def recall_records(db,*,owner):
         ORDER BY created_at DESC,id LIMIT 200""",owner)
 
 
+async def recheck_memory_results(db,*,owner,records):
+    """Suppress recalled sources deleted, edited or disabled since ranking.
+
+    Only re-read the already selected IDs, using the current account and
+    per-record recall controls. No new records or stale replacements enter
+    the model response. A database failure must fail the disclosure.
+    """
+    from uuid import UUID
+    if not records:
+        return []
+    if len(records)>5:
+        raise ValueError("Memory result exceeds bound")
+    ids=[UUID(item["id"]) for item in records]
+    rows=await db.fetch("""SELECT * FROM dz_personal_memory
+        WHERE owner_id=$1 AND id=ANY($2::uuid[]) AND recall_in_chat
+        AND NOT EXISTS(SELECT 1 FROM dz_personal_memory_settings WHERE owner_id=$1 AND NOT recall_enabled)""",
+        owner,ids)
+    current={str(row["id"]):record(row) for row in rows}
+    return [item for item in records if current.get(item["id"])==item]
+
+
 async def read_personal_profile(db,*,owner):
     from .personal_knowledge import preference_profile
     return preference_profile([dict(row) for row in await recall_records(db,owner=owner)])
@@ -334,6 +355,9 @@ def native_memory_tools(*, owner, db_factory, authorize, telemetry=None):
             await authorize()
             async with db_factory() as db:
                 records=await search_native_memory(db,owner=owner,query=query)
+                await authorize()
+                records=await recheck_memory_results(db,owner=owner,records=records)
+            await authorize()
             count=len(records)
             outcome="returned"
         except asyncio.CancelledError:

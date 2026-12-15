@@ -83,6 +83,7 @@ class UserContext:
                 rows = await self.connections.list_connections(self.owner)
             except Exception:
                 return {"status": "unavailable", "apps": []}
+            await self.authorize()
             selected = set(self.selected_connections)
             return {"status": "available", "apps": [
                 {"provider": str(row["provider_id"])[:80],
@@ -95,7 +96,9 @@ class UserContext:
                 return {"status": "unavailable"}
             from .product_appearance import get_appearance
             async with self.conversation_db() as db:
-                return await get_appearance(db, owner=self.owner)
+                appearance=await get_appearance(db, owner=self.owner)
+            await self.authorize()
+            return appearance
         if section == "memory":
             if not self.memory_recall_ready:
                 return {"recall_available": False}
@@ -103,6 +106,7 @@ class UserContext:
             async with self.conversation_db() as db:
                 available=await has_recall_memory(db,owner=self.owner)
                 preferences=await read_personal_profile(db,owner=self.owner) if available else {}
+            await self.authorize()
             return {"recall_available":available,"preferences":preferences,
                     "source":"explicit_recall_enabled_memories",
                     "note":"Only apply relevant confirmed preferences. Current user instructions override saved preferences; conflicts are unresolved. No execution permissions are implied."}

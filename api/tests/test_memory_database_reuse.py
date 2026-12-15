@@ -81,3 +81,52 @@ def test_native_memory_tool_requires_live_authority_before_read():
     events=telemetry.snapshot(status="failed")["boundary_events"]
     assert len(events)==1 and events[0]["stage"]=="memory_retrieval" and events[0]["outcome"]=="denied"
     assert events[0]["result_count"] is None and "example" not in str(events)
+
+
+def test_recall_delivery_rechecks_exact_sources_and_owner():
+    import asyncio
+    from uuid import uuid4
+    from datetime import datetime,timezone
+    from agent_platform.memory import record,recheck_memory_results
+    one={"id":uuid4(),"content":"sample memory","recall_in_chat":True,"created_at":datetime.now(timezone.utc)}
+    two={**one,"id":uuid4(),"content":"another memory"}
+    class Db:
+        async def fetch(self,sql,*args):
+            assert "owner_id=$1" in sql and "id=ANY($2::uuid[])" in sql
+            assert "AND recall_in_chat" in sql and "NOT recall_enabled" in sql
+            assert args==("owner-a",[one["id"],two["id"]])
+            return self.rows
+        rows=[one,two]
+    async def run():
+        db=Db();before=[record(one),record(two)]
+        assert await recheck_memory_results(db,owner="owner-a",records=before)==before
+        db.rows=[{**one,"content":"corrected"}]
+        assert await recheck_memory_results(db,owner="owner-a",records=before)==[]
+        db.rows=[two]
+        assert await recheck_memory_results(db,owner="owner-a",records=before)==[record(two)]
+        db.rows=[]
+        assert await recheck_memory_results(db,owner="owner-a",records=before)==[]
+    asyncio.run(run())
+
+
+def test_native_memory_tool_denies_revocation_during_read():
+    import asyncio
+    from contextlib import asynccontextmanager
+    from agent_platform.memory import native_memory_tools
+    calls=[]
+    class Db:
+        async def fetch(self,sql,*args):
+            assert args==("owner-a",)
+            calls.append("read")
+            return []
+    @asynccontextmanager
+    async def factory():
+        yield Db()
+    async def authorize():
+        calls.append("authorize")
+        if calls.count("authorize")>1:
+            raise PermissionError("revoked")
+    tool=native_memory_tools(owner="owner-a",db_factory=factory,authorize=authorize)[0]
+    with pytest.raises(PermissionError):
+        asyncio.run(tool.ainvoke({"query":"example"}))
+    assert calls==["authorize","read","authorize"]

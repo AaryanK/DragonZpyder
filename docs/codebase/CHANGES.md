@@ -1,5 +1,9 @@
 # Codebase change records
 
+## 2026-12-14 — PI01/PI07 final recall-source and authorization checks
+
+- Before returning native memory tool results, recheck live session authority and exact selected source records using owner/account/per-record consent filters. Suppress corrected/deleted/disabled results rather than replay stale text. Recheck authorization for app, appearance and memory context projections before return. Add synthetic revocation and source-mutation regressions; full integrated test execution pending.
+
 ## 2026-12-14 — PI08 paired personal execution evaluation
 
 - Extend the existing offline evaluation module with a strict paired comparison of baseline and candidate on a declared identical case manifest at one exact revision. Require independent evaluator provenance, verdicts for task, memory, execution and artifact evidence, measured cost/latency, and unique case results. Missing cases suppress comparison metrics instead of producing a biased subset. No runtime routing or live benchmark results claimed. Isolated synthetic comparator fixture passed; integrated and independently evaluated actual model/provider runs pending.
