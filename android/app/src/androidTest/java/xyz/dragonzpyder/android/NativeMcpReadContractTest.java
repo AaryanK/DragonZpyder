@@ -57,4 +57,21 @@ public class NativeMcpReadContractTest {
         JSONObject wrong=new JSONObject(a.toString()).put("connection_id","c111111111111111111111111111111");
         try{NativeMcpReadContract.prepared(new JSONObject().put("kind","review").put("approval",wrong),ACCOUNT,"edit_mesh",HASH);fail("Wrong account accepted");}catch(JSONException expected){}
     }
+    @Test public void providerAnswersAreBoundedAndQuestionCannotChange()throws Exception{
+        JSONObject props=new JSONObject().put("ok",new JSONObject().put("type","boolean"))
+            .put("count",new JSONObject().put("type","integer").put("minimum",1).put("maximum",4))
+            .put("choice",new JSONObject().put("type","string").put("enum",new JSONArray().put("once").put("never")));
+        JSONObject q=new JSONObject().put("round",1).put("message","Choose")
+            .put("schema",new JSONObject().put("type","object").put("additionalProperties",false).put("properties",props)
+                .put("required",new JSONArray().put("ok").put("count").put("choice")));
+        JSONObject a=actionFixture().put("question",q),answers=new JSONObject().put("ok",true).put("count",2).put("choice","once");
+        assertTrue(NativeMcpReadContract.decisionRoute(a,true,answers).endsWith("/approve"));
+        for(JSONObject bad:new JSONObject[]{new JSONObject(),new JSONObject(answers.toString()).put("count",5),
+            new JSONObject(answers.toString()).put("ok","true"),new JSONObject(answers.toString()).put("choice","other"),
+            new JSONObject(answers.toString()).put("extra",false)}){
+            try{NativeMcpReadContract.decisionRoute(a,true,bad);fail("Invalid answers accepted");}catch(JSONException expected){}
+        }
+        JSONObject fresh=new JSONObject(a.toString());fresh.getJSONObject("question").put("round",2);
+        try{NativeMcpReadContract.sameReview(a,fresh);fail("Changed question accepted");}catch(JSONException expected){}
+    }
 }

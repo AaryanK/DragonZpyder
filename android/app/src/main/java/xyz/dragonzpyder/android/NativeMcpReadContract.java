@@ -103,17 +103,78 @@ final class NativeMcpReadContract {
             throw new JSONException("Action preparation not confirmed");
         return a;
     }
-    static String decisionRoute(JSONObject before,boolean approve)throws JSONException{
+    private static boolean boundedText(Object v){return v instanceof String&&((String)v).length()<=1024;}
+    private static long integer(Object v)throws JSONException{
+        if(!(v instanceof Integer)&&!(v instanceof Long))throw new JSONException("Expected integer");
+        return ((Number)v).longValue();
+    }
+    static JSONObject questionProperties(JSONObject q)throws JSONException{
+        long round=integer(q.get("round"));JSONObject schema=q.getJSONObject("schema"),props=schema.getJSONObject("properties");
+        JSONArray required=schema.getJSONArray("required");
+        if(round<1||round>3||!boundedText(q.get("message"))||!"object".equals(schema.get("type"))||
+            !Boolean.FALSE.equals(schema.get("additionalProperties"))||props.length()<1||props.length()>8||required.length()>8)
+            throw new JSONException("Unsupported provider question");
+        Set<String> seen=new HashSet<>();
+        for(int i=0;i<required.length();i++){
+            Object key=required.get(i);
+            if(!(key instanceof String)||!props.has((String)key)||!seen.add((String)key))throw new JSONException("Invalid required field");
+        }
+        for(java.util.Iterator<String> it=props.keys();it.hasNext();){
+            String name=it.next();JSONObject spec=props.getJSONObject(name);
+            if(!name.matches("[A-Za-z][A-Za-z0-9_.-]{0,63}"))throw new JSONException("Invalid question field");
+            for(String k:new String[]{"title","description"})if(spec.has(k)&&!boundedText(spec.get(k)))throw new JSONException("Invalid question label");
+            String type=spec.getString("type");
+            if("integer".equals(type)){
+                long min=integer(spec.get("minimum")),max=integer(spec.get("maximum"));
+                if(min< -1000000||max>1000000||min>max)throw new JSONException("Invalid integer bounds");
+            }else if("string".equals(type)){
+                JSONArray values=spec.getJSONArray("enum");Set<String> unique=new HashSet<>();
+                if(values.length()<1||values.length()>20)throw new JSONException("Invalid choices");
+                for(int j=0;j<values.length();j++)if(!boundedText(values.get(j))||!unique.add(values.getString(j)))throw new JSONException("Invalid choice");
+                if(spec.has("enumNames")){
+                    JSONArray labels=spec.getJSONArray("enumNames");
+                    if(labels.length()!=values.length())throw new JSONException("Invalid choice labels");
+                    for(int j=0;j<labels.length();j++)if(!boundedText(labels.get(j)))throw new JSONException("Invalid choice label");
+                }
+            }else if(!"boolean".equals(type))throw new JSONException("Unsupported question field");
+        }
+        return props;
+    }
+    static void validateAnswers(JSONObject before,JSONObject answers)throws JSONException{
+        JSONObject q=before.getJSONObject("question"),props=questionProperties(q);
+        if(answers==null||answers.length()>8)throw new JSONException("Answers required");
+        JSONArray required=q.getJSONObject("schema").getJSONArray("required");
+        for(int i=0;i<required.length();i++)if(!answers.has(required.getString(i)))throw new JSONException("Complete required fields");
+        for(java.util.Iterator<String> it=answers.keys();it.hasNext();){
+            String name=it.next();JSONObject spec=props.getJSONObject(name);Object value=answers.get(name);
+            switch(spec.getString("type")){
+                case "boolean":if(!(value instanceof Boolean))throw new JSONException("Choose yes or no");break;
+                case "integer":long n=integer(value);if(n<integer(spec.get("minimum"))||n>integer(spec.get("maximum")))throw new JSONException("Number outside bounds");break;
+                case "string":boolean match=false;JSONArray choices=spec.getJSONArray("enum");
+                    for(int i=0;i<choices.length();i++)if(choices.get(i).equals(value))match=true;
+                    if(!match)throw new JSONException("Choose a listed option");break;
+                default:throw new JSONException("Unsupported answer");
+            }
+        }
+    }
+    static String decisionRoute(JSONObject before,boolean approve)throws JSONException{return decisionRoute(before,approve,null);}
+    static String decisionRoute(JSONObject before,boolean approve,JSONObject answers)throws JSONException{
         action(before);
         if(!"pending".equals(before.getString("state")))throw new JSONException("Action is no longer pending");
-        if(approve&&(!before.isNull("question")||!java.time.Instant.parse(before.getString("expires_at")).isAfter(java.time.Instant.now())))
-            throw new JSONException("Provider question or expired action requires fresh review");
+        if(approve){
+            if(!java.time.Instant.parse(before.getString("expires_at")).isAfter(java.time.Instant.now()))throw new JSONException("Action expired");
+            if(!before.isNull("question"))validateAnswers(before,answers);
+            else if(answers!=null)throw new JSONException("Unexpected answers");
+        }else if(answers!=null)throw new JSONException("Unexpected answers");
         return ACTIONS+"/"+actionId(before)+(approve?"/approve":"/cancel");
     }
     static void sameReview(JSONObject before,JSONObject fresh)throws JSONException{
         action(before);action(fresh);
         if(!actionId(before).equals(actionId(fresh))||!digest(before,"approval_digest").equals(digest(fresh,"approval_digest"))||
-            !"pending".equals(fresh.getString("state"))||!TaskWorkspaceProfiles.equivalent(before.getJSONObject("arguments"),fresh.getJSONObject("arguments")))
+            !"pending".equals(fresh.getString("state"))||!before.getString("connection_id").equals(fresh.getString("connection_id"))||
+            !name(before).equals(name(fresh))||!digest(before,"schema_sha256").equals(digest(fresh,"schema_sha256"))||
+            !TaskWorkspaceProfiles.equivalent(before.getJSONObject("arguments"),fresh.getJSONObject("arguments"))||
+            !(before.isNull("question")&&fresh.isNull("question")||!before.isNull("question")&&!fresh.isNull("question")&&TaskWorkspaceProfiles.equivalent(before.getJSONObject("question"),fresh.getJSONObject("question"))))
             throw new JSONException("Action changed; reopen the review");
     }
     static JSONObject decisionReceipt(JSONObject before,JSONObject result,boolean approve)throws JSONException{

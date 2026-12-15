@@ -4610,3 +4610,6 @@ Production acceptance after PR #387 showed repeated schema failures, including p
 - `web/frontend/tests/native-routing.spec.js`: verify account locale refresh, Arabic navigation direction and bidirectional composer.
 
 - `web/frontend/scripts/live-acceptance.mjs`: add optional actual reviewed MCP read, deterministic projection and scheduled application write acceptance using a disposable operator-supplied staging fixture.
+
+### PI06 / PI07 — native Android provider continuation review
+- Android now presents bounded boolean, integer and enumerated provider questions (maximum eight fields, three rounds), reviews exact answers separately, and rechecks account, schema, question and approval digest before submission through the canonical broker. Unknown fields, arbitrary text, stale questions and out-of-range answers fail closed. Rejection remains available. Instrumentation covers answer and stale-question validation. Android and integrated release qualification remain required.

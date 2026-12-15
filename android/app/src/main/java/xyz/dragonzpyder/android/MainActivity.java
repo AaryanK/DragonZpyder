@@ -1275,25 +1275,76 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
             String details=a.getString("provider_id")+" · "+a.getString("account_label")+"\nAccount: "+a.getString("connection_id")+"\nState: "+state+"\nExpires: "+a.getString("expires_at")+"\nRequired scopes: "+a.getJSONArray("required_scopes")+"\n\nExact arguments:\n"+a.getJSONObject("arguments").toString(2);
             if("completed".equals(state))details+="\n\nProvider response received. External effect not independently verified.";
             if("uncertain".equals(state)||"executing".equals(state))details+="\n\nInspect provider state before another action. No automatic retry.";
-            if(!a.isNull("question"))details+="\n\nProvider requires a continuation question. Use the Web approval center to answer it; Android can reject the pending action.";
+            if(!a.isNull("question"))details+="\n\nProvider requires a continuation question. Review the options separately before continuing.";
             TextView body=text(details,13,TEXT);body.setTextIsSelectable(true);body.setPadding(dp(16),dp(8),dp(16),dp(8));
             ScrollView scroll=new ScrollView(this);scroll.addView(body);
             AlertDialog.Builder review=alert().setTitle(a.getString("tool_name")).setView(scroll).setNegativeButton("Close",null);
             if("pending".equals(state)){
                 review.setNeutralButton("Reject",(d,i)->confirmNativeAction(a,false,binding));
-                if(a.isNull("question")&&java.time.Instant.parse(a.getString("expires_at")).isAfter(java.time.Instant.now()))
-                    review.setPositiveButton("Approve once",(d,i)->confirmNativeAction(a,true,binding));
+                if(java.time.Instant.parse(a.getString("expires_at")).isAfter(java.time.Instant.now())){
+                    if(a.isNull("question"))review.setPositiveButton("Approve once",(d,i)->confirmNativeAction(a,true,binding));
+                    else review.setPositiveButton("Review question",(d,i)->showNativeQuestion(a,binding));
+                }
             }
             review.show();
         }catch(Exception invalid){setStatus("Action review unavailable. Refresh before making another request.");}
     }
-    private void confirmNativeAction(JSONObject a,boolean approve,String binding){
+    private void showNativeQuestion(JSONObject a,String binding){
+        if(!nativeReviewCurrent(binding))return;
+        try{
+            JSONObject q=a.getJSONObject("question"),props=NativeMcpReadContract.questionProperties(q);
+            LinearLayout form=new LinearLayout(this);form.setOrientation(LinearLayout.VERTICAL);form.setPadding(dp(16),dp(8),dp(16),dp(8));
+            form.addView(text(q.getString("message"),14,TEXT));
+            form.addView(text("Choose only the listed answers. Never enter credentials or verification codes. Some approval choices may change future permissions.",13,TEXT));
+            java.util.Map<String,Spinner> selects=new java.util.LinkedHashMap<>();
+            java.util.Map<String,EditText> numbers=new java.util.LinkedHashMap<>();
+            for(java.util.Iterator<String> it=props.keys();it.hasNext();){
+                String name=it.next();JSONObject spec=props.getJSONObject(name);String label=spec.optString("title",name);
+                form.addView(text(label+" ("+name+")",14,TEXT));
+                if(spec.has("description"))form.addView(text(spec.getString("description"),13,TEXT));
+                if("integer".equals(spec.getString("type"))){
+                    EditText field=new EditText(this);field.setTextColor(TEXT);field.setContentDescription(label);
+                    field.setInputType(android.text.InputType.TYPE_CLASS_NUMBER|android.text.InputType.TYPE_NUMBER_FLAG_SIGNED);
+                    field.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(8)});
+                    field.setHint(spec.getInt("minimum")+" to "+spec.getInt("maximum"));form.addView(field);numbers.put(name,field);
+                }else{
+                    ArrayList<String> labels=new ArrayList<>();labels.add("Choose…");
+                    if("boolean".equals(spec.getString("type"))){labels.add("Yes");labels.add("No");}
+                    else{JSONArray values=spec.getJSONArray("enum"),names=spec.optJSONArray("enumNames");
+                        for(int i=0;i<values.length();i++)labels.add(names==null?values.getString(i):names.getString(i)+" ("+values.getString(i)+")");}
+                    Spinner field=new Spinner(this);field.setContentDescription(label);
+                    android.widget.ArrayAdapter<String> adapter=new android.widget.ArrayAdapter<>(this,android.R.layout.simple_spinner_item,labels);
+                    adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);field.setAdapter(adapter);form.addView(field);selects.put(name,field);
+                }
+            }
+            ScrollView scroll=new ScrollView(this);scroll.addView(form);
+            AlertDialog dialog=alert().setTitle("Provider question · Round "+q.getInt("round")).setView(scroll)
+                .setNegativeButton("Back",(d,i)->showNativeAction(a,binding)).setPositiveButton("Review answers",null).create();
+            dialog.setOnShowListener(d->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+                if(!nativeReviewCurrent(binding)){dialog.dismiss();return;}
+                try{
+                    JSONObject answers=new JSONObject();
+                    for(java.util.Map.Entry<String,EditText> e:numbers.entrySet()){
+                        String value=e.getValue().getText().toString().trim();if(!value.isEmpty())answers.put(e.getKey(),Long.parseLong(value));
+                    }
+                    for(java.util.Map.Entry<String,Spinner> e:selects.entrySet()){
+                        int index=e.getValue().getSelectedItemPosition();if(index<=0)continue;
+                        JSONObject spec=props.getJSONObject(e.getKey());answers.put(e.getKey(),"boolean".equals(spec.getString("type"))?Boolean.valueOf(index==1):spec.getJSONArray("enum").getString(index-1));
+                    }
+                    NativeMcpReadContract.decisionRoute(a,true,answers);dialog.dismiss();confirmNativeAction(a,true,answers,binding);
+                }catch(Exception invalid){setStatus("Complete required choices and check number bounds.");android.widget.Toast.makeText(this,"Complete required choices and check number bounds.",android.widget.Toast.LENGTH_LONG).show();}
+            }));
+            dialog.show();
+        }catch(Exception invalid){alert().setTitle("Unsupported provider question").setMessage("This question cannot be safely answered. You can reject the action.").setNegativeButton("Back",null).setPositiveButton("Reject",(d,i)->confirmNativeAction(a,false,binding)).show();}
+    }
+    private void confirmNativeAction(JSONObject a,boolean approve,String binding){confirmNativeAction(a,approve,null,binding);}
+    private void confirmNativeAction(JSONObject a,boolean approve,JSONObject answers,String binding){
         if(!nativeReviewCurrent(binding))return;
         alert().setTitle(approve?"Execute this exact reviewed action once?":"Reject this action?")
-            .setMessage(a.optString("tool_name")+" · "+a.optString("account_label")+"\nThe server will recheck the current approval and authority. Do not repeat an uncertain action.")
+            .setMessage(a.optString("tool_name")+" · "+a.optString("account_label")+(answers==null?"":"\nExact provider answers:\n"+answers.toString())+"\nThe server will recheck the current approval and authority. Do not repeat an uncertain action.")
             .setNegativeButton("Back",null).setPositiveButton(approve?"Approve and execute":"Reject",(d,i)->{
                 if(!nativeReviewCurrent(binding))return;
-                submit(approve?"Executing exact approved action…":"Rejecting action…",()->api.nativeMcpDecide(a,approve,binding),r->{
+                submit(approve?"Executing exact approved action…":"Rejecting action…",()->api.nativeMcpDecide(a,approve,answers,binding),r->{
                     if(nativeReviewCurrent(binding))showNativeAction((JSONObject)r,binding);
                 },true);
             }).show();

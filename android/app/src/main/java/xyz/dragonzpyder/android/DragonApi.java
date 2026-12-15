@@ -278,13 +278,14 @@ public final class DragonApi {
         requireMcpSession(binding);
         return NativeMcpReadContract.actions((JSONObject)call(NativeMcpReadContract.ACTIONS,null));
     }
-    synchronized JSONObject nativeMcpDecide(JSONObject before,boolean approve,String binding)throws Exception{
+    synchronized JSONObject nativeMcpDecide(JSONObject before,boolean approve,JSONObject answers,String binding)throws Exception{
         requireMcpSession(binding);
         JSONObject fresh=NativeMcpReadContract.findAction(nativeMcpActions(binding),before.getString("action_id"));
         NativeMcpReadContract.sameReview(before,fresh);
         requireMcpSession(binding);
-        String route=NativeMcpReadContract.decisionRoute(fresh,approve);
+        String route=NativeMcpReadContract.decisionRoute(fresh,approve,answers);
         JSONObject body=approve?new JSONObject().put("approval_digest",fresh.getString("approval_digest")):new JSONObject();
+        if(answers!=null)body.put("answers",answers);
         JSONObject result=(JSONObject)call(route,body);
         return NativeMcpReadContract.decisionReceipt(before,result,approve);
     }
