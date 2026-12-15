@@ -440,7 +440,7 @@ export function SharedApplications({session}){
  const [title,setTitle]=React.useState(""),[token,setToken]=React.useState(""),[label,setLabel]=React.useState(""),[role,setRole]=React.useState("viewer");
  const [invite,setInvite]=React.useState(""),[members,setMembers]=React.useState([]),[notice,setNotice]=React.useState(""),[busy,setBusy]=React.useState(false);
  const controller=React.useRef(null),locked=React.useRef(false),latest=React.useRef(null),epoch=React.useRef(0),refreshing=React.useRef(null);
- const [conflict,setConflict]=React.useState(null);
+ const [conflict,setConflict]=React.useState(null),[writeUnconfirmed,setWriteUnconfirmed]=React.useState(false);
  const dirty=!!receipt&&!!draft&&JSON.stringify(receipt.data)!==JSON.stringify(draft);
  latest.current={selected,dirty,receipt,draft};
  const current=()=>controller.current&&!controller.current.signal.aborted&&workspaceState.session===session;
@@ -450,8 +450,8 @@ export function SharedApplications({session}){
  function readStillCurrent(c,e,id,background=false){
    return current()&&controller.current===c&&epoch.current===e&&(!background||!locked.current&&latest.current.selected===id);
  }
- function clearSelection(){setReceipt(null);setDraft(null);setSelected(null);setMembers([]);setInvite("");setConflict(null);}
- function adopt(r){setReceipt(r);setDraft(r.data);setSelected(r.id);setConflict(null);if(r.role!=="owner"){setMembers([]);setInvite("");}}
+ function clearSelection(){setReceipt(null);setDraft(null);setSelected(null);setMembers([]);setInvite("");setConflict(null);setWriteUnconfirmed(false);}
+ function adopt(r){setReceipt(r);setDraft(r.data);setSelected(r.id);setConflict(null);setWriteUnconfirmed(false);if(r.role!=="owner"){setMembers([]);setInvite("");}}
  async function read(id,{replace=true}={}){
    const c=controller.current,e=epoch.current;
    const r=await requestJson(base+"/"+id,{signal:c.signal});
@@ -498,14 +498,15 @@ export function SharedApplications({session}){
    if(!valid(r)||r.id!==id||r.revision<receipt.revision)throw Error("Invalid latest application receipt");
    if(!readStillCurrent(c,e,id))return;
    if(r.role==="viewer"){adopt(r);setNotice("Edit access changed. The current shared data is read-only.");return;}
-   if(r.revision===receipt.revision){setConflict(null);setNotice("No newer revision. Your draft remains unsaved.");return;}
+   if(r.revision===receipt.revision){if(JSON.stringify(r.data)!==JSON.stringify(receipt.data))throw Error("Inconsistent same-revision readback");setConflict(null);setWriteUnconfirmed(false);setNotice("No newer revision. Your draft remains unsaved.");return;}
+   if(JSON.stringify(r.data)===JSON.stringify(draft)){adopt(r);setNotice("Current shared values match your draft. Readback verified; no additional write sent.");return;}
    setConflict(r);setNotice("Review both tables before choosing how to resolve the conflict. No data has been saved.");
  }
  function resolveConflict(keepDraft){
    if(!conflict||busy||!current()||conflict.id!==selected||conflict.revision<=receipt.revision)return;
    if(keepDraft&&!window.confirm("Keep the entire local draft over the reviewed shared revision? This can replace other editors’ changes when you explicitly save."))return;
    epoch.current++;
-   if(keepDraft){setReceipt(conflict);setConflict(null);setNotice("Draft retained against reviewed revision. Review and explicitly save; newer edits will still be rejected.");}
+   if(keepDraft){setReceipt(conflict);setConflict(null);setWriteUnconfirmed(false);setNotice("Draft retained against reviewed revision. Review and explicitly save; newer edits will still be rejected.");}
    else{adopt(conflict);setNotice("Latest reviewed data loaded. Your draft was discarded.");}
  }
  function comparisonTable(data,name){
@@ -521,8 +522,9 @@ export function SharedApplications({session}){
  {receipt&&draft&&<article><h3>{receipt.title}</h3><p>Revision {receipt.revision} · {receipt.role}{dirty?" · Unsaved changes":""}</p>
  <SharedTableViews key={receipt.id} draft={draft} editable={editable} busy={busy} setCell={setCell}/>
  <div style={{overflowX:"auto"}}><table aria-label="Shared data table"><thead><tr>{draft.columns.map((c,j)=><th key={j} scope="col">{editable?<><input aria-label={"Column "+(j+1)+" label"} maxLength={80} value={c.label} disabled={busy} onChange={e=>setDraft(old=>({...old,columns:old.columns.map((v,k)=>k===j?{...v,label:e.target.value}:v)}))}/><select aria-label={"Column "+(j+1)+" type"} disabled={busy} value={c.kind} onChange={e=>setDraft(old=>({...old,columns:old.columns.map((v,k)=>k===j?{...v,kind:e.target.value}:v)}))}><option value="text">Text</option><option value="number">Number</option></select></>:c.label}</th>)}{editable&&<th scope="col">Row actions</th>}</tr></thead><tbody>{draft.rows.map((row,i)=><tr key={i}>{row.map((v,j)=><td key={j}>{editable?<input disabled={busy} type={draft.columns[j].kind==="number"?"number":"text"} step="any" maxLength={500} aria-label={"Row "+(i+1)+" column "+(j+1)} value={v} onChange={e=>setCell(i,j,e.target.value.slice(0,500))}/>:v}</td>)}{editable&&<td><button type="button" disabled={busy} aria-label={"Remove row "+(i+1)} onClick={()=>setDraft(old=>({...old,rows:old.rows.filter((_,k)=>k!==i)}))}>Remove</button></td>}</tr>)}</tbody></table></div>
- {editable&&<div className="dz-center-row-actions"><button type="button" disabled={busy||draft.rows.length>=200} onClick={()=>setDraft(old=>({...old,rows:[...old.rows,old.columns.map(()=>"")]}))}>Add row</button><button type="button" disabled={busy||draft.columns.length>=12} onClick={()=>setDraft(old=>({columns:[...old.columns,{label:"Column "+(old.columns.length+1),kind:"text"}],rows:old.rows.map(row=>[...row,""])}))}>Add column</button><button type="button" disabled={busy||draft.columns.length<=1} onClick={()=>{if(window.confirm("Remove the final column from your draft?"))setDraft(old=>({columns:old.columns.slice(0,-1),rows:old.rows.map(row=>row.slice(0,-1))}));}}>Remove last column</button><button type="button" disabled={busy||!dirty||!!conflict} onClick={()=>void act(async()=>{const r=await requestJson(base+"/"+selected,{method:"PATCH",body:{expected_revision:receipt.revision,data:draft},signal:controller.current.signal});if(!valid(r)||!confirmedSharedTableWrite(r,draft,selected,receipt.revision))throw Error("Save outcome unconfirmed. Review latest shared data before another save.");adopt(r);setNotice("Shared application saved.");})}>Save shared data</button></div>}
+ {editable&&<div className="dz-center-row-actions"><button type="button" disabled={busy||draft.rows.length>=200} onClick={()=>setDraft(old=>({...old,rows:[...old.rows,old.columns.map(()=>"")]}))}>Add row</button><button type="button" disabled={busy||draft.columns.length>=12} onClick={()=>setDraft(old=>({columns:[...old.columns,{label:"Column "+(old.columns.length+1),kind:"text"}],rows:old.rows.map(row=>[...row,""])}))}>Add column</button><button type="button" disabled={busy||draft.columns.length<=1} onClick={()=>{if(window.confirm("Remove the final column from your draft?"))setDraft(old=>({columns:old.columns.slice(0,-1),rows:old.rows.map(row=>row.slice(0,-1))}));}}>Remove last column</button><button type="button" disabled={busy||!dirty||!!conflict||writeUnconfirmed} onClick={()=>void act(async()=>{setWriteUnconfirmed(true);const r=await requestJson(base+"/"+selected,{method:"PATCH",body:{expected_revision:receipt.revision,data:draft},signal:controller.current.signal});if(!current())return;if(!valid(r)||!confirmedSharedTableWrite(r,draft,selected,receipt.revision))throw Error("Save outcome unconfirmed. Review latest shared data before another save.");adopt(r);setNotice("Shared application saved.");})}>Save shared data</button></div>}
  {editable&&dirty&&<button type="button" disabled={busy} onClick={()=>void act(reviewLatest)}>Review latest shared data</button>}
+ {writeUnconfirmed&&dirty&&<p role="note">Read the latest shared data before submitting another write.</p>}
  {conflict&&dirty&&<section aria-label="Shared data conflict review"><h4>Concurrent edit review</h4><p>Latest reviewed revision {conflict.revision}. Rows are positional, so no automatic merge is attempted. Compare the complete tables.</p><h5>Your unsaved draft</h5>{comparisonTable(draft,"Your unsaved draft")}<h5>Latest shared data</h5>{comparisonTable(conflict.data,"Latest shared data")}<button type="button" disabled={busy} onClick={()=>resolveConflict(true)}>Keep entire draft for explicit save</button><button type="button" disabled={busy} onClick={()=>resolveConflict(false)}>Use latest shared data and discard draft</button><button type="button" disabled={busy} onClick={()=>setConflict(null)}>Close review without saving</button></section>}
  <button type="button" disabled={busy} onClick={()=>{if(!dirty||window.confirm("Discard unsaved draft and reload latest shared data?"))void act(()=>read(selected));}}>Reload shared data</button>
  {owner&&<details><summary>Manage access</summary><label>Invitation role<select value={role} onChange={e=>setRole(e.target.value)}><option value="viewer">Viewer</option><option value="editor">Editor</option></select></label><button type="button" disabled={busy} onClick={()=>void act(async()=>{const r=await requestJson(base+"/"+selected+"/invites",{method:"POST",body:{role},signal:controller.current.signal});if(typeof r.token!=="string"||r.token.length!==43)throw Error("Invitation not confirmed");setInvite(r.token);})}>Create one-use invitation</button>
