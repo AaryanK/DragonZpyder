@@ -214,3 +214,27 @@ vocabulary through text and optional browser on-device English speech.
 Speech is user-started, requires installed local support, never falls back to
 cloud speech, and stops on visibility loss or close. Real microphone/camera
 and assistive technology qualification remain necessary.
+
+
+### Personalized task-native workspace
+
+The existing Web workspace can use eight task categories: research, authoring,
+analysis, engineering, business/no-code, learning, spatial and connected apps.
+In a workspace, open **Personal task workspaces**, select a task type, preview
+a layout, customize its native panels, and explicitly remember it. Preferences
+are stored under the authenticated account's existing appearance revision.
+Remove individual templates in the same control. Resetting appearance does not
+erase the templates.
+
+An explicit compatible saved task template can shape a fresh validated
+structured result; optional structured-result discovery enables suggestions
+without a saved template. Explicit chat/project layouts, user locks and
+recorded application bindings take precedence. Templates contain layout only,
+not response IDs, source data, credentials or execution grants. Feedback is
+opt-in and category-specific. Local typed or optional on-device English voice
+commands focus panels, restore all panels or preview task types, but never
+save, submit, approve or execute. Native panels expose existing editors,
+shared apps, reviewed extensions and bounded STEP authoring under their
+existing authorization and integrity contracts. Full Android parity, broad
+CAD authoring, physical assistive-device and real provider acceptance remain
+release gates.
