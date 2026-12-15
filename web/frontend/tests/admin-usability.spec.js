@@ -7,7 +7,13 @@ async function mockAdmin(page){
   await page.route("**/admin/api/operations?**",route=>route.fulfill({json:{retrieved_at:"2026-12-13T10:01:00Z",checks:[]}}));
   await page.route("**/admin/api/evidence?**",route=>{
     const params=new URL(route.request().url()).searchParams,view=params.get("view"),request_id=params.get("request_id");
-    const sources=view==="request"?{requests:available([record]),tool_events:available([{sequence:1,tool:"computer_python",status:"failed"}]),browser_delivery:available([]),failure_diagnostic:available([{failure_code:"computer_operation_unconfirmed"}]),workflows:available([]),callback_receipts:available([{source:"chat"}])}:view==="recent"?{requests:available([record])}:{};
+    const sources=view==="request"?{requests:available([record]),tool_events:available([{sequence:1,tool:"computer_python",status:"failed"}]),browser_delivery:available([]),failure_diagnostic:available([{failure_code:"computer_operation_unconfirmed"}]),workflows:available([]),callback_receipts:available([{source:"chat",termination_reason:"tool_call_limit",callback_observed_input_tokens:1234}]),
+      diagnostic_coverage:available([{retained_receipts:1,with_tool_failure_details:1,with_termination_details:1,with_context_attribution:0,with_retry_history:1,with_deployed_revisions:1}]),
+      tool_failure_details:available([{reason_code:"rate_limited",http_status:429,effect_certainty:"not_dispatched"}]),
+      termination_details:available([{reason_code:"context_limit",configured:128000}]),
+      context_attribution:available([]),
+      retry_history:available([{attempt:2,kind:"reconciliation",effect_certainty:"unconfirmed"}]),
+      deployed_revisions:available([{service:"api",commit_sha:"b".repeat(40)}])}:view==="recent"?{requests:available([record])}:{};
     return route.fulfill({json:{view,request_id,observed_at:"2026-12-13T10:01:00Z",sources,note:"Recorded data only.",inference:view==="request"?{recorded_calls:0,observations:[]}:undefined}});
   });
 }
@@ -116,4 +122,22 @@ test("saved admin investigations can be reopened after page navigation",async({p
  await expect(page.getByText(/Historical answer, not refreshed evidence/)).toBeVisible();
  await page.getByRole("button",{name:"Request evidence ↗"}).click();
  await expect(page.getByRole("heading",{name:"Request at a glance"})).toBeVisible();
+});
+
+test("execution inspector displays exact safe evidence and missing coverage without guessing",async({page})=>{
+ await mockAdmin(page);
+ await page.goto("/admin.html#evidence/request/"+id);
+ await expect(page.getByRole("heading",{name:"Execution diagnostic inspector"})).toBeVisible();
+ await expect(page.getByText("tool_call_limit",{exact:true})).toBeVisible();
+ await expect(page.getByText("rate_limited",{exact:true})).toBeVisible();
+ const category=page.getByLabel("Diagnostic category");
+ await category.selectOption("context_attribution");
+ await expect(page.getByText(/Receipt coverage: 0 of 1/)).toBeVisible();
+ await expect(page.getByText("No detailed evidence was recorded for this category.")).toBeVisible();
+ await category.selectOption("retry_history");
+ await expect(page.getByText("reconciliation",{exact:true})).toBeVisible();
+ await category.selectOption("deployed_revisions");
+ await expect(page.getByText("b".repeat(40),{exact:true})).toBeVisible();
+ await category.selectOption("termination_details");
+ await expect(page.getByText("context_limit",{exact:true})).toBeVisible();
 });
