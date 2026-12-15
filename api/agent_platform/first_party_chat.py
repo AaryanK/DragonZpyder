@@ -1836,18 +1836,42 @@ async def recover_interrupted_request(db, *, owner, request_id, row, runtime):
                     verified.append({**info,"integrity_verified":True})
                 except Exception:
                     continue
+        fields=durable_fields or checkpoint_fields
+        quality=checkpoint_video_quality(current,verified) if current is not None else []
+        from .execution_contract import explicit_artifact_requirements,artifact_delivery_evidence,native_structure_evidence,objective_checks
+        original=fields.get("incomplete_resume",{}).get("message","")
+        requirements=explicit_artifact_requirements(original)
+        delivery=artifact_delivery_evidence(requirements,verified)
+        delivery["structure"]=native_structure_evidence(original,requirements,verified,
+            {q["id"]:q for q in quality})
+        report["objective_checks"]=objective_checks(delivery,{})
+        controls={}
+        blocked=current is None
+        if current is not None:
+            from .tool_outcomes import unresolved_external_control,mcp_approval_request,mcp_connection_request
+            messages=current["messages"]
+            control=unresolved_external_control(messages)
+            if control in ("external_approval_required","external_connection_required"):
+                blocked=True
+                item=mcp_approval_request(messages) if control=="external_approval_required" else mcp_connection_request(messages)
+                if isinstance(item,dict) and isinstance(admission,dict) and isinstance(admission.get("payload"),dict):
+                    key="mcp_approval_request" if control=="external_approval_required" else "mcp_connection_request"
+                    controls={"termination_reason":control,key:{**item,"resume_id":str(_connection_resume_id(request_id))},
+                              "connection_resume":{"root_request_id":admission["root_request_id"],
+                                                   "payload":{**admission["payload"],"message":original}}}
         response={"conversation_id":str(cid),"request_id":str(request_id),
                   "message":"Execution was interrupted. Recovered the persisted checkpoint and available files. "
                             "External effects may be unconfirmed; reconcile them before continuing. No action was replayed.",
                   "dispatch":"dragonzpyder_first_party","status":"incomplete",
                   "termination_reason":"interrupted_execution_recovered",
                   "history_turn_id":current["messages"][0].id if current is not None else None,"artifacts":verified,
-                  "artifact_quality":checkpoint_video_quality(current,verified) if current is not None else [],
-                  **(durable_fields or checkpoint_fields),
+                  "artifact_quality":quality,"artifact_delivery":delivery,
+                  **fields,
                   **({"objective_admission":admission} if durable_fields else {}),
                   "execution_receipts":execution_receipt_report(report),
                   "thread_checkpointed":current is not None,"objective_verified":False,
-                  "recovery_requires_reconciliation":True,"continuation_available":bool(durable_fields or checkpoint_fields)}
+                  "recovery_requires_reconciliation":True,"continuation_available":bool(fields) and not blocked,
+                  "recovery_blocked":blocked,**controls}
         committed=await db.fetchval("""UPDATE dz_first_party_chat_requests SET status='completed',
             response=$4::jsonb,updated_at=now() WHERE owner_id=$1 AND request_id=$2 AND conversation_id=$3
             AND status IN ('accepted','uncertain') AND NOT cancel_requested RETURNING request_id""",
@@ -2377,6 +2401,8 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
                 previous_objective=json.loads(prior["response"]) if isinstance(prior["response"],str) else prior["response"]
         admission=(admitted_objective(request_id,payload.message,parent=parent_request,previous=previous_objective)
                    if authority is None and payload.interaction_modality=="text" else None)
+        if admission is not None:
+            admission["payload"]=payload.model_dump(mode="json",exclude={"resume_request_id","resume_incomplete_request_id"})
         inserted = await db.fetchval(
             """INSERT INTO dz_first_party_chat_requests
                (owner_id, request_id, fingerprint, conversation_id, status,response)
@@ -2717,6 +2743,8 @@ async def _continuation_context(db, *, owner, conversation_id, previous_id, sele
     report=json.loads(raw) if isinstance(raw,str) else raw
     if not isinstance(report,dict) or report.get("status")!="incomplete":
         raise HTTPException(409,"Previous request is not a recorded incomplete execution")
+    if report.get("recovery_blocked") and not authorization_resume:
+        raise HTTPException(409,"Interrupted execution requires reconciliation before continuation")
     if not authorization_resume and (report.get("termination_reason") in
             ("external_approval_required","external_connection_required") or
             report.get("mcp_approval_request") or report.get("mcp_connection_request")):

@@ -493,6 +493,7 @@ def native_tools(db_factory, *, owner, allowed_ids, run_id, authorize=None, qual
                 # Older deployments may not yet have the additive editor schema.
                 # The independently verified file still exists.
                 pass
+        quality={**quality,"sha256":info["sha256"]}
         if quality_receipts is not None:
             quality_receipts[info["id"]]=quality
         from .effect_reconciliation import record_observation

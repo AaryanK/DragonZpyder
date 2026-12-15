@@ -454,7 +454,7 @@ def test_failed_request_preserves_safe_diagnostics_and_replay_fence(ledger,monke
         with pytest.raises(TimeoutError,match="private upstream message"):
             await native.chat(payload,object())
         row=ledger.rows["owner-a",rid]
-        assert row["status"]=="uncertain" and row["response"] is None
+        assert row["status"]=="uncertain" and "objective_admission" in row["response"]
         evidence=json.loads(row["failure_evidence"])
         assert evidence["category"]=="timeout" and evidence["stage"]=="execution"
         assert evidence["execution_telemetry"]["tool_started"]==1
@@ -648,3 +648,23 @@ def test_objective_admission_is_original_and_private():
     assert admitted_objective(child,"Continue",parent=root,previous={}) is None
     ledger={"request_id":child,"conversation_id":uuid4(),"status":"completed","response":{"message":"ok","objective_admission":next_objective}}
     assert _ledger_response(ledger)["response"]=={"message":"ok"}
+
+
+def test_missing_checkpoint_recovery_is_not_permission_to_dispatch():
+    from agent_platform.first_party_chat import _continuation_context
+    db=AsyncMock()
+    db.fetchrow.return_value={"status":"completed","cancel_requested":False,
+        "response":{"status":"incomplete","recovery_blocked":True}}
+    with pytest.raises(HTTPException) as blocked:
+        asyncio.run(_continuation_context(db,owner="owner",conversation_id=uuid4(),previous_id=uuid4(),selected=[]))
+    assert blocked.value.status_code==409
+    db.fetch.assert_not_awaited()
+
+
+def test_artifact_delivery_links_exact_readback_digests():
+    from agent_platform.execution_contract import artifact_delivery_evidence
+    req={"format":"pdf"}
+    file={"id":str(uuid4()),"filename":"report.pdf","sha256":"a"*64}
+    report=artifact_delivery_evidence([req],[file,file,{"id":"bad","filename":"draft.pdf","sha256":"bad"}])
+    assert report["bindings"]==[{"requirement":req,"artifacts":[{"id":file["id"],"sha256":file["sha256"]}]}]
+    assert artifact_delivery_evidence([req],[])["missing"]==[req]
