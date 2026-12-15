@@ -1,5 +1,24 @@
 # Codebase change records
 
+## 2026-12-14 — Expanded authoring qualification and defect-specific repairs
+
+- `api/agent_platform/workspace_authoring.py`: Add phased native Docs tables and linear diagrams, page setup, adaptive slide grids and editable process connectors.
+- `api/agent_platform/workspace_quality.py`: Verify native table skeletons, exact content, page layout and process connectors.
+- `api/agent_platform/mcp_managed_catalog.py`: Guard native table fill behind exact provider skeleton readback.
+- `api/agent_platform/workspace_local_formula.py`: Independently calculate bounded cross-sheet formulas, exact lookups, conditional aggregations and common finance functions; reject cycles and unverified semantics.
+- `api/agent_platform/artifact_formats.py`: Use the workbook oracle and defect-specific wide-page and slide-reflow repairs.
+- `api/agent_platform/workspace_document_review.py`: Track source-bound full-page coverage across authorized runs; choose safe repair strategies.
+- `api/agent_platform/office_visual_render.py`: Include exact renderer profile in page evidence.
+- `api/agent_platform/file_skills.py`: Include PDF renderer profile and deterministic raster diagnostics.
+- `api/agent_platform/computer_artifacts.py`: Persist and resume bounded document review windows without changing grants.
+- `api/agent_platform/migrations/20261214_document_visual_pages.sql`: Add isolated authoring page evidence table; migration not applied.
+- `api/tests/test_workspace_quality.py`: Exercise table placement, adaptive layouts, defect classification and multi-window review.
+- `api/tests/test_shared_artifacts.py`: Exercise expanded workbook formulas, wide repair and slide reflow.
+- `docs/workspace-authoring-qualification.md`: Specify supported capabilities, migration and qualification blockers.
+- `docs/codebase/FILE_INDEX.md`: Index the new evaluator and authoring ledger.
+
+No merge, deployment, migration application, shared inference, context or retry middleware changes. Exact-head CI and authenticated provider qualification remain mandatory.
+
 ## 2026-12-14 — Authoring capability preflight and bounded visual repair
 
 - `api/agent_platform/workspace_authoring.py`, `api/agent_platform/workspace_formula_security.py`, `api/agent_platform/workspace_quality.py`, `api/agent_platform/mcp_managed_catalog.py`: Preflight compiler features, readable geometry and actual provider schemas; strengthen local formula admission.
