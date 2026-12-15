@@ -19,7 +19,7 @@ export const TASK_LAYOUTS=Object.freeze({
  spatial:preset([["chat",1],["files",4],["work",2]]),
  apps:DESK_PRESETS.apps
 });
-const FEEDBACK_CATEGORY=Object.freeze({research:"research",authoring:"documents",analysis:"research",engineering:"development",business:"apps",learning:"research",spatial:"documents",apps:"apps"});
+const LEGACY_FEEDBACK=Object.freeze({authoring:"documents",engineering:"development"});
 export function validTaskProfiles(value){
  return !!value&&typeof value==="object"&&!Array.isArray(value)&&Object.keys(value).length<=8&&Object.entries(value).every(([task,layout])=>Object.hasOwn(TASK_CATEGORIES,task)&&validDeskLayout(layout)&&!responseBoundLayout(layout)&&JSON.stringify(layout).length<=8192);
 }
@@ -76,12 +76,14 @@ export function chooseTaskWorkspace({proposal=null,evidence,profiles={},feedback
  const {task,required,reason}=evidence;
  if(!Object.hasOwn(TASK_CATEGORIES,task)||!Array.isArray(required))return null;
  const profile=validTaskProfiles(profiles)?profiles[task]:null;
- const category=FEEDBACK_CATEGORY[task],history=feedback?.[category];
+ const category=task,history=feedback?.[task]??feedback?.[LEGACY_FEEDBACK[task]];
  const compatible=profile&&required.every(id=>profile.panels.some(p=>p.id===id))&&(task==="apps"||!profile.panels.some(p=>p.id==="apps"));
  // Explicit saved preference wins over learned suppression, but may not
  // hide required task content or add an unrelated connected-app panel.
  if(compatible)return {layout:profile,task,reason,personalized:true,category};
  if(history&&history.dismissed>=3&&history.dismissed>2*history.accepted)return null;
- const layout=proposal||TASK_LAYOUTS[task];
+ const covers=layout=>validDeskLayout(layout)&&required.every(id=>layout.panels.some(p=>p.id===id));
+ const layout=covers(proposal)?proposal:TASK_LAYOUTS[task];
+ if(!covers(layout))return null;
  return validDeskLayout(layout)?{layout,task,reason,personalized:false,category}:null;
 }
