@@ -1,9 +1,10 @@
 import React from "react";
 import {workspaceState,requestJson} from "./runtime.jsx";
+import {readWorksheetDraft,saveWorksheetDraft} from "./draft-storage.js";
 import {datasetHistoryChange,datasetHistoryMove,reconcileInitialDraftRevision,mergeDatasetDraft,confirmedDatasetWrite} from "./workspace-layout.js";
 
-// Bounded shared working data; persistence is an explicit owner-scoped numeric
-// save. Neither a file mutation nor a model/tool dispatch.
+// Bounded shared working data. Only explicit saves commit to the server.
+// Eligible unsaved numeric/task values may recover from verified-owner tab storage.
 const sessions=new WeakMap();
 const uuid=v=>typeof v==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
 const numeric=v=>typeof v==="string"&&v.length<=32&&/^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/.test(v)&&Number.isFinite(Number(v))&&Math.abs(Number(v))<=1e12;
@@ -29,7 +30,17 @@ function entryFor(data,origin,path){
   const e={conversationId:origin.conversationId,state:{values:data.items.map(i=>String(i.value)),revision:null,dirty:false,status:"Checking saved values…"},listeners:new Set(),busy:false,loaded:false,history:{past:[],future:[]},baseline:data.items.map(i=>String(i.value))};
   e.subscribe=fn=>{e.listeners.add(fn);return()=>e.listeners.delete(fn);};
   e.snapshot=()=>e.state;
-  e.update=patch=>{e.state={...e.state,...patch};for(const notify of e.listeners)notify();};
+  e.update=patch=>{
+   e.state={...e.state,...patch};
+   // A receipt may settle after conversation navigation, but must never write
+   // browser storage under a different or signed-out identity.
+   if(e.draftKey&&workspaceState.session===origin.session&&workspaceState.firstParty&&!e.state.clockOwner&&
+      ("values" in patch||"dirty" in patch||"clockOwner" in patch)){
+    const draft=e.state.dirty?{baseline:e.baseline,values:e.state.values}:undefined;
+    e.draftStored=saveWorksheetDraft(origin.session.accountId,e.draftKey,draft);
+   }
+   for(const notify of e.listeners)notify();
+  };
   store.set(key,e);
  }
  return store.get(key);
@@ -39,9 +50,12 @@ export function hasUnsavedWorkspaceValues(session,cid){
  return !!store&&[...store.values()].some(e=>e.conversationId===cid&&(e.state.dirty||e.busy&&!e.background));
 }
 const idle=()=>()=>{};
+async function digestText(text){
+ const bytes=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(text));
+ return Array.from(new Uint8Array(bytes),x=>x.toString(16).padStart(2,"0")).join("");
+}
 async function endpoint(data,origin,path){
- const bytes=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify(data)));
- const hash=Array.from(new Uint8Array(bytes),x=>x.toString(16).padStart(2,"0")).join("");
+ const hash=await digestText(JSON.stringify(data));
  return "/dz/v2/personal/conversations/"+origin.conversationId+"/widgets/"+origin.requestId+"/"+path+"/"+hash;
 }
 function validReceipt(r,n,data,validateValues){
@@ -102,6 +116,21 @@ export function useSharedWorksheet(data,origin,path,{validateValues}={}){
   try{
    const url=await endpoint(data,origin,path);
    if(!current(origin))return;
+   if(!entry.draftChecked){
+    if(kindOf(data)!=="text"&&origin.session.accountId){
+     const digest=await digestText(url);
+     if(!current(origin))return;
+     entry.draftKey=digest;
+     const draft=readWorksheetDraft(origin.session.accountId,digest);
+     if(!entry.state.dirty&&draft&&draft.baseline.length===data.items.length&&
+        draft.baseline.every(v=>validValue(data,v))&&(!validateValues||validateValues(draft.baseline)&&validateValues(draft.values))&&
+        JSON.stringify(draft.values)!==JSON.stringify(draft.baseline)){
+      entry.baseline=draft.baseline.slice();
+      entry.update({values:draft.values.slice(),dirty:true,revision:null,status:"Tab draft restored; checking saved values…"});
+     }else if(entry.state.dirty)entry.update({dirty:true});
+    }
+    entry.draftChecked=true;
+   }
    const r=await requestJson(url);
    if(!current(origin))return;
    if(!validReceipt(r,data.items.length,data,validateValues))throw Error("Invalid workspace receipt");
@@ -109,8 +138,13 @@ export function useSharedWorksheet(data,origin,path,{validateValues}={}){
    if(background&&entry.state.dirty)return;
    if(background&&entry.state.revision!==null&&r.revision<entry.state.revision)return;
    if(background&&r.revision===entry.state.revision&&JSON.stringify(r.values)===JSON.stringify(entry.state.revision?entry.state.values:null))return;
-   if(entry.state.dirty&&(!force||entry.state.values!==valuesAtReadStart)){const revision=reconcileInitialDraftRevision(entry.baseline,r);entry.update({revision,status:revision!==null?"Unsaved changes":"Saved values differ from your draft baseline; reload to review before saving"});return;}
    const restored=r.values||data.items.map(i=>String(i.value));
+   if(entry.state.dirty&&(!force||entry.state.values!==valuesAtReadStart)&&JSON.stringify(entry.state.values)!==JSON.stringify(restored)){
+    // A restored tab draft is not a receipt. Use only the current readback
+    // to establish a revision, and never silently rebase onto changed values.
+    const revision=JSON.stringify(entry.baseline)===JSON.stringify(restored)?reconcileInitialDraftRevision(entry.baseline,r):null;
+    entry.update({revision,status:revision!==null?"Unsaved changes":"Saved values differ from your draft baseline; review before saving"});return;
+   }
    entry.baseline=restored.slice();entry.history={past:[],future:[]};
    entry.update({revision:r.revision,values:restored,dirty:false,mergeReview:null,status:r.revision?"Saved values restored":"Not saved"});
   }catch{if(current(origin)&&!background){entry.loaded=true;entry.update({status:"Saved values unavailable; local edits only"});}}
@@ -198,5 +232,5 @@ export function useSharedWorksheet(data,origin,path,{validateValues}={}){
   const dirty=JSON.stringify(next.values)!==JSON.stringify(entry.baseline);
   entry.update({values:next.values,dirty,status:dirty?"Unsaved changes":entry.state.revision?"Saved values restored":"Not saved"});
  }
- return {values:state.values,setValues,status:state.status,clockActive,clockOwned,toggleClock,stopClock,canReconcile:!!entry&&state.dirty&&state.revision===null&&!entry.busy&&!clockActive,reconcile,mergeReview:state.mergeReview,resolveMerge:choice=>{if(!entry?.busy&&["local","remote"].includes(choice))applyMerge(state.mergeReview,choice);},needsSave:!!entry&&(state.dirty||state.revision===0),batchTarget:()=>entry&&current(origin)&&!entry.busy&&entry.state.revision!==null&&(entry.state.dirty||entry.state.revision===0)&&entry.state.values.every(v=>validValue(data,v))&&(!validateValues||validateValues(entry.state.values))&&!entry.state.clockOwner&&data.type==="workspace_sheet"?{entry,data,origin,path}:null,canUndo:!!entry&&!entry.busy&&state.revision!==null&&entry.history.past.length>0,canRedo:!!entry&&!entry.busy&&state.revision!==null&&entry.history.future.length>0,undo:()=>historyMove("undo"),redo:()=>historyMove("redo"),canSave:!!entry&&state.revision!==null&&(state.dirty||state.revision===0)&&state.values.every(v=>validValue(data,v))&&(!validateValues||validateValues(state.values))&&!entry.busy&&!clockActive,save,canReload:!!entry&&!entry.busy,reload:()=>{if(!entry?.state.dirty||window.confirm("Discard unsaved values and reload the saved worksheet?"))void load(true);}};
+ return {values:state.values,setValues,status:state.status,draftStored:!!entry&&state.dirty&&entry.draftStored===true,clockActive,clockOwned,toggleClock,stopClock,canReconcile:!!entry&&state.dirty&&state.revision===null&&!entry.busy&&!clockActive,reconcile,mergeReview:state.mergeReview,resolveMerge:choice=>{if(!entry?.busy&&["local","remote"].includes(choice))applyMerge(state.mergeReview,choice);},needsSave:!!entry&&(state.dirty||state.revision===0),batchTarget:()=>entry&&current(origin)&&!entry.busy&&entry.state.revision!==null&&(entry.state.dirty||entry.state.revision===0)&&entry.state.values.every(v=>validValue(data,v))&&(!validateValues||validateValues(entry.state.values))&&!entry.state.clockOwner&&data.type==="workspace_sheet"?{entry,data,origin,path}:null,canUndo:!!entry&&!entry.busy&&state.revision!==null&&entry.history.past.length>0,canRedo:!!entry&&!entry.busy&&state.revision!==null&&entry.history.future.length>0,undo:()=>historyMove("undo"),redo:()=>historyMove("redo"),canSave:!!entry&&state.revision!==null&&(state.dirty||state.revision===0)&&state.values.every(v=>validValue(data,v))&&(!validateValues||validateValues(state.values))&&!entry.busy&&!clockActive,save,canReload:!!entry&&!entry.busy,reload:()=>{if(!entry?.state.dirty||window.confirm("Discard unsaved values and reload the saved worksheet?"))void load(true);}};
 }
