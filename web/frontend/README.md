@@ -148,6 +148,7 @@ only if declared and an application was explicitly selected when opening:
 | --- | --- | --- |
 | shared_table_read | empty object | Current bound table, role, revision |
 | shared_table_stage | expected_revision, data | Staged replacement only; the trusted host reviews and applies separately |
+| shared_table_stage | expected_revision, edits | Bounded zero-based cell edits against the last verified read; same explicit host review and apply |
 
 Table data consists of columns with label and kind (text or number), and
 rows of strings conforming to that schema. The server rechecks the current
@@ -177,3 +178,39 @@ schema, invokes the reviewed read, projects exact structured records, and
 writes the disposable application with revision readback. This test must not
 use customer data or production credentials. It is not evidence until executed
 on the exact staging release.
+
+
+### Cell edits and durable worksheet projection
+
+An extension that declares both table capabilities may read its bound table,
+then stage `{"expected_revision":3,"edits":[{"row":0,"column":1,"value":"12.5"}]}`.
+Duplicate or out-of-range cells, invalid typed values, extra fields, no-op
+patches, stale reads and viewer-role edits are rejected. The host materializes
+the complete proposed replacement for explicit review. It neither expands
+authority nor bypasses the existing server-side revision and membership checks.
+
+For a reviewed durable chain, bind the exact structured record array from
+an earlier read step into `workflow_dataset.records`. Supply literal
+`labels`, `label_field`, `value_field` and `value_kind`. The pure tool
+returns `{"values":[...]}` in the supplied order, rejecting incomplete,
+duplicate or unexpected labels and invalid typed values. Bind
+`["result","values"]` into an existing `workspace_values_update` with
+the identical literal `expected_labels` and kind; bind the revision from
+the same target's `workspace_values_get`. Under the existing write lock
+the server verifies the actual saved worksheet schema digest and label
+order. No provider is granted authority by projection. Existing provider
+grants and explicit workflow confirmation remain mandatory.
+
+### Spatial authoring and controls
+
+Files → Create CAD solid generates a bounded rectangular prism in millimetres
+using analytic planar STEP B-rep topology. Before enabling a local download,
+the existing local Open CASCADE worker must import the STEP and return the
+requested bounds. The source candidate is not a general-purpose parametric
+CAD kernel, does not support arbitrary Boolean operations, and does not
+overwrite or upload the original file. Kernel round-trip qualification is
+required. Spatial inspection also accepts a finite local camera command
+vocabulary through text and optional browser on-device English speech.
+Speech is user-started, requires installed local support, never falls back to
+cloud speech, and stops on visibility loss or close. Real microphone/camera
+and assistive technology qualification remain necessary.
