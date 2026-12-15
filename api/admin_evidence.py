@@ -145,6 +145,8 @@ WITH sampled AS MATERIALIZED (
 ), events AS (
     SELECT s.owner_id, s.request_id, e.event->>'id' AS call_id,
            """ + TOOL_FAMILY + """ AS tool, e.event->>'status' AS status,
+           CASE WHEN e.event->>'outcome' IN ('returned','failed','uncertain','approval_required',
+                'authorization_required','provider_response') THEN e.event->>'outcome' END AS reported_outcome,
            CASE WHEN e.event->>'elapsed_ms' ~ '^[0-9]{1,10}$'
                 THEN (e.event->>'elapsed_ms')::bigint END AS elapsed_ms
     FROM sampled s CROSS JOIN LATERAL jsonb_array_elements(
@@ -154,16 +156,17 @@ WITH sampled AS MATERIALIZED (
 ), calls AS (
     SELECT owner_id, request_id, call_id, tool,
            bool_or(status='dispatched') AS dispatched,
-           bool_or(status='returned') AS returned,
-           bool_or(status='failed') AS failed,
+           bool_or(status='returned' AND coalesce(reported_outcome,'returned') IN ('returned','provider_response')) AS returned,
+           bool_or(status='failed' OR coalesce(reported_outcome,'')='failed') AS failed,
+           bool_or(status='unconfirmed' OR coalesce(reported_outcome,'') IN ('uncertain','approval_required','authorization_required')) AS unresolved,
            max(elapsed_ms) FILTER (WHERE status IN ('returned','failed')) AS elapsed_ms
     FROM events GROUP BY owner_id, request_id, call_id, tool
 )
 SELECT tool, count(*) AS observed_calls,
        count(*) FILTER (WHERE dispatched) AS dispatch_observed,
-       count(*) FILTER (WHERE returned AND NOT failed) AS returned,
+       count(*) FILTER (WHERE returned AND NOT failed AND NOT unresolved) AS returned,
        count(*) FILTER (WHERE failed) AS reported_failed,
-       count(*) FILTER (WHERE NOT returned AND NOT failed) AS outcome_unconfirmed,
+       count(*) FILTER (WHERE NOT failed AND (NOT returned OR unresolved)) AS outcome_unconfirmed,
        count(elapsed_ms) AS timed_calls,
        round(percentile_cont(0.95) WITHIN GROUP (ORDER BY elapsed_ms))::bigint AS p95_observed_ms
 FROM calls GROUP BY tool ORDER BY observed_calls DESC,tool LIMIT 101
