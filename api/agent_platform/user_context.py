@@ -144,7 +144,8 @@ class UserContext:
             for message in messages[-60:]:
                 if getattr(message,"type",None)!="human":continue
                 mid=str(getattr(message,"id","") or "")
-                if not mid or mid.startswith(("connection-resume:","workflow-result:","mcp-action-status:")):continue
+                try:UUID(mid)
+                except (ValueError,TypeError):continue
                 content=getattr(message,"content",None)
                 if not isinstance(content,str) or not content.strip() or len(content)>16000:continue
                 # The native turn may append server-generated metadata or
@@ -172,7 +173,7 @@ class UserContext:
             seen.add(key);matches.append(match)
             if len(matches)>=limit:break
         return {"status":"available","matches":matches,"conversations_scanned":scanned,
-                "unavailable":unavailable,"coverage":"Up to eight prior native conversations, last 60 checkpoint messages each, six-second checkpoint-read budget; user text only, excludes augmented and synthetic turns. Not exhaustive. Historical statements may be outdated."}
+                "unavailable":unavailable,"truncated":scanned+unavailable<len(rows),"coverage":"Up to eight prior native conversations, last 60 checkpoint messages each, six-second checkpoint-read budget; user text only, excludes augmented and synthetic turns. Not exhaustive. Historical statements may be outdated."}
 
     async def search_chats(self, query: str, limit: int = 10) -> dict:
         await self.authorize()
