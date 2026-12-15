@@ -539,11 +539,14 @@ def _diagnostic_query(field, columns, limit=257):
     return _DIAGNOSTIC_RECEIPTS + """
 SELECT r.source,r.goal_id,r.phase,r.recorded_at,
 """ + columns + """
-FROM combined r CROSS JOIN LATERAL jsonb_array_elements(
+FROM combined r
+CROSS JOIN LATERAL generate_series(0,
     CASE WHEN jsonb_typeof(r.telemetry->'""" + field + """')='array'
-         THEN r.telemetry->'""" + field + """' ELSE '[]'::jsonb END
-) WITH ORDINALITY AS e(event,ordinal)
-WHERE jsonb_typeof(e.event)='object' AND e.ordinal<=257
+         THEN least(jsonb_array_length(r.telemetry->'""" + field + """'),257)-1
+         ELSE -1 END) AS i(idx)
+CROSS JOIN LATERAL (SELECT (r.telemetry->'""" + field + """')->i.idx AS event,
+                          i.idx+1 AS ordinal) AS e
+WHERE jsonb_typeof(e.event)='object'
 ORDER BY r.recorded_at,r.source,r.goal_id,r.phase,e.ordinal LIMIT """ + str(limit)
 
 # All strings below are reviewed enums or fixed-format opaque identifiers.
@@ -1169,8 +1172,10 @@ GROUP BY day,surface,event ORDER BY day DESC,surface,event LIMIT 241
 JOURNAL_EVENTS = """
 SELECT j.attempt_id,j.goal_id,j.phase,j.ordinal,j.event,j.kind,j.family,
        j.offset_ms,j.duration_ms,j.outcome,j.omitted,j.recorded_at,
-       CASE WHEN j.deployed_sha ~ '^[0-9a-f]{40}$' THEN j.deployed_sha END AS deployed_sha,
-       j.deployment_id
+       CASE WHEN to_jsonb(j)->>'deployed_sha' ~ '^[0-9a-f]{40}$'
+            THEN to_jsonb(j)->>'deployed_sha' END AS deployed_sha,
+       CASE WHEN to_jsonb(j)->>'deployment_id' ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+            THEN (to_jsonb(j)->>'deployment_id')::uuid END AS deployment_id
 FROM dz_execution_journal j
 JOIN dz_first_party_chat_requests r ON r.owner_id=j.owner_id AND r.request_id=j.request_id
 WHERE j.request_id=$1
