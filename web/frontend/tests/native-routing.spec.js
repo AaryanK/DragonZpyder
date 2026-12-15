@@ -3810,3 +3810,54 @@ test("Reviewed extensions isolate hostile content and do not replay an unconfirm
  await expect(view.getByRole("status")).toHaveText("Reviewed application data saved.");
  expect(applies).toBe(2);
 });
+
+
+test("explicit task template customizes fresh structured results and persists without copying response data",async({page})=>{
+ const cid="00000000-0000-4000-8000-000000000951";
+ const analysis={panels:[{id:"chat",size:1},{id:"work",size:4},{id:"files",size:1}]};
+ let appearance={revision:1,preferences:{adaptiveSuggestions:true,adaptiveTaskDiscovery:false,taskWorkspaceProfiles:{analysis}}};
+ const mutations=[];let dispatches=0;
+ const widget={version:7,type:"data_grid",title:"Task data",columns:["Item","Value"],rows:[["A",12],["B",24]]};
+ const fence=["\x60\x60\x60dz-ui",JSON.stringify(widget),"\x60\x60\x60"].join("\n");
+ await page.setViewportSize({width:1560,height:900});
+ await page.context().addCookies([{name:"__Host-dz_csrf",value:"profile-test",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
+ await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+ await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{request_ledger_enabled:true,agent_stream_enabled:true,automatic_tools_enabled:true}}));
+ await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+ await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{id:"task-template-owner",display_name:"Task profile fixture"}}));
+ await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id:cid,title:"Task profiles"}]}}));
+ await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+ await page.route("**/dz/v2/personal/projects",r=>r.fulfill({json:{projects:[]}}));
+ await page.route("**/dz/v2/personal/conversations/"+cid+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",content:"Initial conversation"}]}}));
+ await page.route("**/dz/v2/personal/workflows",r=>r.fulfill({json:{workflows:[]}}));
+ await page.route("**/dz/v2/personal/goals",r=>r.fulfill({json:{goals:[]}}));
+ await page.route("**/dz/v2/personal/appearance",r=>{
+  if(r.request().method()==="PATCH"){const body=r.request().postDataJSON();mutations.push(body);expect(body.expected_revision).toBe(appearance.revision);appearance={revision:appearance.revision+1,preferences:{...appearance.preferences,...body.patch}};}
+  return r.fulfill({json:appearance});
+ });
+ await page.route("**/dz/v2/personal/chat/stream",r=>{
+  const body=r.request().postDataJSON();dispatches++;
+  return r.fulfill({contentType:"text/event-stream",body:"data: "+JSON.stringify({type:"done",response:{dispatch:"dragonzpyder_first_party",conversation_id:cid,request_id:body.request_id,status:"completed",message:"Task result "+dispatches+"\n\n"+fence}})+"\n\n"});
+ });
+ await page.goto("/app");
+ await expect(page.getByText("Initial conversation",{exact:true})).toBeVisible();
+ const controls=page.getByRole("region",{name:"Workspace layout controls"});
+ const send=async()=>{await page.locator("#message-input").fill("Analyze my records");await page.locator("#composer").evaluate(form=>form.requestSubmit());};
+ await send();await expect(controls).toContainText("Using your saved task layout");
+ await expect(page.getByRole("region",{name:"Files",exact:true})).toBeVisible();expect(mutations).toHaveLength(0);
+ await controls.getByText("Customize layout",{exact:true}).click();
+ await controls.getByRole("combobox",{name:"Add native panel"}).selectOption("activity");
+ await expect(page.getByRole("region",{name:"Activity",exact:true})).toBeVisible();
+ await controls.getByText("Personal task workspaces",{exact:true}).click();
+ await controls.getByRole("combobox",{name:"Task type"}).selectOption("analysis");
+ await controls.getByRole("button",{name:"Remember current layout for this task",exact:true}).click();
+ await expect(controls.getByText("Task preference saved.",{exact:true})).toBeVisible();
+ expect(mutations).toHaveLength(1);
+ expect(Object.keys(mutations[0].patch)).toEqual(["taskWorkspaceProfiles"]);
+ expect(mutations[0].patch.taskWorkspaceProfiles.analysis.panels.map(p=>p.id)).toEqual(["chat","work","files","activity"]);
+ await page.reload();await expect(page.getByText("Initial conversation",{exact:true})).toBeVisible();
+ await expect(controls).toHaveCount(0);
+ await send();await expect(controls).toContainText("Using your saved task layout");
+ await expect(page.getByRole("region",{name:"Activity",exact:true})).toBeVisible();
+ expect(dispatches).toBe(2);expect(mutations).toHaveLength(1);
+});
