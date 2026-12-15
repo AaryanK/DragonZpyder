@@ -46,7 +46,7 @@ export function CadBoxAuthor(){
 }
 
 
-function SpatialCommandControls({ready,dispatch}){
+export function LocalCommandControls({ready,dispatch,parse,labels,scope=null}){
  const [text,setText]=React.useState(""),[status,setStatus]=React.useState(""),[listening,setListening]=React.useState(false);
  const active=React.useRef(null),mounted=React.useRef(false),readyRef=React.useRef(ready),send=React.useRef(dispatch);
  readyRef.current=ready;send.current=dispatch;
@@ -57,12 +57,12 @@ function SpatialCommandControls({ready,dispatch}){
   document.addEventListener("visibilitychange",hidden);
   return()=>{mounted.current=false;document.removeEventListener("visibilitychange",hidden);stop();};
  },[]);
- React.useEffect(()=>{if(!ready)stop();},[ready]);
+ React.useEffect(()=>{if(!ready)stop();return()=>stop();},[ready,scope]);
  function run(value){
-  const action=spatialCommand(value);
+  const action=parse(value);
   if(!readyRef.current||!mounted.current||document.visibilityState!=="visible")return;
-  if(!action){setStatus("Unsupported camera command. Use one of the listed phrases.");return;}
-  send.current(action);setStatus("Applied local camera action: "+action.replaceAll("_"," ")+".");
+  if(!action){setStatus(labels.unsupported);return;}
+  const applied=send.current(action);setStatus(applied===false?labels.unavailable:labels.applied);
  }
  async function listen(){
   if(!readyRef.current||active.current||document.visibilityState!=="visible")return;
@@ -78,15 +78,19 @@ function SpatialCommandControls({ready,dispatch}){
    recognizer.onresult=e=>{if(current()&&e.results?.[e.resultIndex]?.isFinal)run(e.results[e.resultIndex][0].transcript);};
    recognizer.onerror=()=>{if(current())setStatus("Local speech was unavailable or permission was denied. No cloud fallback.");};
    recognizer.onend=()=>{if(active.current===flight){active.current=null;if(mounted.current)setListening(false);}};
-   if(current()){setStatus("Listening on this device for one camera command…");recognizer.start();}
+   if(current()){setStatus("Listening on this device for one local command…");recognizer.start();}
   }catch(error){if(active.current===flight){stop();setStatus(String(error.message||"Local speech unavailable."));}}
  }
- return <fieldset disabled={!ready}><legend>Local camera commands</legend>
+ return <fieldset disabled={!ready}><legend>{labels.legend}</legend>
  <p>Use a typed command or optional on-device English speech. No transcript is sent to the agent. Speech starts only when requested, never falls back to cloud recognition, and stops when hidden.</p>
- <form onSubmit={e=>{e.preventDefault();run(text);}}><label>Camera command<input value={text} maxLength={64} onChange={e=>setText(e.target.value)} placeholder="Rotate left"/></label><button type="submit">Apply camera command</button></form>
- <button type="button" onClick={()=>{if(listening){stop();setStatus("Local speech stopped.");}else void listen();}}>{listening?"Stop local speech":"Speak camera command"}</button>
- <small>Rotate or pan left/right/up/down; zoom in/out; reset view; toggle wireframe.</small><p role="status" aria-label="Camera command status">{status}</p>
+ <form onSubmit={e=>{e.preventDefault();run(text);}}><label>{labels.input}<input value={text} maxLength={64} onChange={e=>setText(e.target.value)} placeholder={labels.placeholder}/></label><button type="submit">{labels.apply}</button></form>
+ <button type="button" onClick={()=>{if(listening){stop();setStatus("Local speech stopped.");}else void listen();}}>{listening?"Stop local speech":labels.speak}</button>
+ <small>{labels.help}</small><p role="status" aria-label={labels.status}>{status}</p>
  </fieldset>;
+}
+
+function SpatialCommandControls({ready,dispatch}){
+ return <LocalCommandControls ready={ready} dispatch={dispatch} parse={spatialCommand} labels={{legend:"Local camera commands",input:"Camera command",placeholder:"Rotate left",apply:"Apply camera command",speak:"Speak camera command",help:"Rotate or pan left/right/up/down; zoom in/out; reset view; toggle wireframe.",status:"Camera command status",unsupported:"Unsupported camera command. Use one of the listed phrases.",unavailable:"Camera action unavailable.",applied:"Applied local camera action."}}/>;
 }
 
 function HandGestureControls({ready,dispatch}){
