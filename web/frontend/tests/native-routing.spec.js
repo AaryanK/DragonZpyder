@@ -3702,7 +3702,7 @@ test("Shared table conflict review retains drafts and ignores stale background r
 
 
 test("Reviewed extensions isolate hostile content and do not replay an unconfirmed write",async({page})=>{
- const {build}=await import("esbuild");
+ const {build}=await import("esbuild"),{gzipSync}=await import("node:zlib");
  const id="00000000-0000-4000-8000-000000000982",identifier="fixture.reviewed";
  const data={columns:[{label:"Item",kind:"text"}],rows:[["Proposed"]]};
  const bundle=await build({stdin:{contents:`
@@ -3715,7 +3715,11 @@ test("Reviewed extensions isolate hostile content and do not replay an unconfirm
  document.querySelector("#denied").onclick=()=>call("provider_write",{value:"forbidden"});
  document.querySelector("#egress").onclick=async()=>{let isolated=false;try{void parent.document.body;}catch{isolated=true;}const result=await fetch("https://extension-egress-fixture.invalid/leak",{method:"POST",body:"synthetic"}).then(()=>"allowed",()=>"blocked");out.textContent=(isolated?"isolated":"not isolated")+", "+result;};
  `,resolveDir:process.cwd(),loader:"js"},bundle:true,write:false,format:"iife",platform:"browser",minify:true});
- const html='<div id="ready">starting</div><button id="stage">Stage change</button><button id="denied">Forbidden provider write</button><button id="egress">Test isolation</button><div id="result"></div><script>'+bundle.outputFiles[0].text.replace(/<\/script/gi,"<\\/script")+'</'+'script>';
+ // Keep the actual SDK fixture below the installed manifest limit without
+ // changing the runtime sandbox, manifest quota, or protocol assertions.
+ const packed=gzipSync(bundle.outputFiles[0].contents,{level:9}).toString("base64");
+ const bootstrap='(async()=>{const bytes=Uint8Array.from(atob('+JSON.stringify(packed)+'),c=>c.charCodeAt(0));const source=await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"))).blob();const url=URL.createObjectURL(new Blob([source],{type:"text/javascript"}));const script=document.createElement("script");script.src=url;script.onload=()=>URL.revokeObjectURL(url);script.onerror=()=>{URL.revokeObjectURL(url);document.querySelector("#ready").textContent="SDK load failed";};document.body.append(script);})().catch(()=>{document.querySelector("#ready").textContent="SDK unpack failed";});';
+ const html='<div id="ready">starting</div><button id="stage">Stage change</button><button id="denied">Forbidden provider write</button><button id="egress">Test isolation</button><div id="result"></div><script>'+bootstrap+'</'+'script>';
  expect(Buffer.byteLength(html)).toBeLessThanOrEqual(262144);
  const manifest={sdk_version:1,identifier,version:"1.0.0",title:"Reviewed fixture",description:"Synthetic extension",capabilities:["shared_table_stage"],html};
  const extension={manifest,revision:2,enabled:true,sha256:createHash("sha256").update(html).digest("hex")};
