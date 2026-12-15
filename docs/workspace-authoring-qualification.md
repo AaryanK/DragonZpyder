@@ -44,3 +44,13 @@ The structured `saas_forecast` template generates shared editable assumptions, t
 ## Native Google PDF rendering adapter
 
 Google documents the reviewed Drive read `download_file_content` with fileId and exportMimeType and a base64 FileContent response (https://developers.google.com/workspace/drive/api/reference/mcp/tools_list/download_file_content). A dedicated foreground preview tool uses the selected Drive account and original approval ledger, verifies exact ID and PDF MIME, and stores bounded decoded bytes as an intermediate same-run artifact; binary content is not presented to the model. The 170 KB decoded cap conservatively respects existing namespace transport limits. Actual export/render and provider approval continuation must be qualified with live authorized accounts. Larger exports remain explicitly unsupported by this adapter; no broader network allowance or response limit increase is introduced.
+
+
+## General-purpose everyday authoring expansion (2026-12-14)
+
+- Structured native Google Docs sections now accept level 1–3, flat list_items, optional list_style (bullet or numbered), and page_break_before. Apply list requests after all text insertion with exact UTF-16 ranges; reject tabs/newlines that would shift the plan. Verify list membership, requested heading styles, page breaks and content on readback.
+- Native Google Slides accept freeform editable text/card elements with explicit bounded point geometry, font size, boldness and non-overlap checks. Cards remain available. Read back exact element text; geometry checks do not establish visual approval, arbitrary image/diagram support or exact typography.
+- Native Google Sheets support custom pixel column widths, frozen columns and a basic filter on the data range. Read back filter, width and frozen-column metadata, including inventory/striped reads for large grids.
+- Downloadable PDF/DOCX use heading levels, list items, and explicit section page breaks. DOCX independently reopens and checks native list styles and requested section breaks. XLSX may name the primary worksheet rather than requiring Data; quality evidence follows the actual primary sheet. Existing format schemas and publication remain intact.
+- Agent skill and tool descriptions expose these features. Regression cases cover correct and missing readback, invalid inputs, actual PDF/DOCX rendering and named worksheet evidence.
+- Live Google tables and diagrams, richer Office block ordering and editing, custom media, automatic bounded visual repair, large export transport, authenticated approvals/delivery and reconciliation with #407 remain release gates. New tests have been added; no claim of success before exact-head CI. Do not merge or deploy.
