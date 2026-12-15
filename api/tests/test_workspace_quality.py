@@ -428,3 +428,79 @@ def test_document_visual_unknown_publication_does_not_retry():
     assert result["status"]=="incomplete"
     assert result["repair_reason"]=="candidate_publication_unconfirmed"
     assert calls==["publish"] and result["repaired_artifact"] is None
+
+
+def test_native_document_phased_tables_and_diagram():
+    from agent_platform.workspace_authoring import document
+    from agent_platform.workspace_quality import verify_table_skeleton,preflight_structured_features
+    spec={"title":"Evidence 😀","page_layout":{"size":"a4","orientation":"landscape","margin_pt":48},
+          "sections":[{"heading":"Results","table":[["Metric","Value"],["Revenue","250"]]},
+                      {"heading":"Workflow","diagram":["Collect","Verify","Publish"],"page_break_before":True}]}
+    phases,tables=document(spec,phased=True)
+    assert len(phases)==3 and len(tables)==2
+    assert preflight_structured_features("docs",spec,{"tables":2})==[]
+    style=phases[0]["requests"][0]["updateDocumentStyle"]["documentStyle"]
+    assert style["pageSize"]["width"]["magnitude"]>style["pageSize"]["height"]["magnitude"]
+    assert all("insertTable" in r for r in phases[1]["requests"])
+    positions=[r["insertText"]["location"]["index"] for r in phases[2]["requests"] if "insertText" in r]
+    assert positions==sorted(positions,reverse=True)
+    assert tables[1]["values"]==[["Collect","→","Verify","→","Publish"]]
+    data={"documentId":"doc1","body":{"content":[
+        {"startIndex":t["start"],"table":{"tableRows":[
+            {"tableCells":[{"content":[{"startIndex":i,"paragraph":{"elements":[{"textRun":{"content":"\n"}}]}}]}
+                            for i in row]} for row in t["indices"]]}} for t in tables]}}
+    assert verify_table_skeleton("doc1",data,tables)
+    data["body"]["content"][1]["table"]["tableRows"][0]["tableCells"][0]["content"][0]["startIndex"]+=1
+    assert not verify_table_skeleton("doc1",data,tables)
+    with pytest.raises(ValueError,match="phased"):
+        document(spec)
+
+
+def test_editable_process_layout_and_adaptive_grid():
+    from agent_platform.workspace_authoring import presentation,readable_grid
+    from agent_platform.workspace_quality import preflight_structured_features
+    spec={"slides":[{"title":"Workflow","layout":"process","cards":[{"heading":"Collect","body":"Inputs"},{"heading":"Verify","body":"Evidence"},{"heading":"Publish","body":"Output"}]}]}
+    requests=presentation(spec)["requests"]
+    assert sum(r.get("createShape",{}).get("shapeType")=="RIGHT_ARROW" for r in requests)==2
+    assert preflight_structured_features("slides",spec,{"native_shapes":6})==[]
+    boxes=readable_grid(["A","B","C"],[24,24,24],x=35,y=118,width=650,height=259)
+    for i,(x,y,w,h,size) in enumerate(boxes):
+        assert size>=12 and x>=35 and y>=118 and x+w<=685.01 and y+h<=377.01
+        for xx,yy,ww,hh,_ in boxes[:i]:
+            assert x>=xx+ww or xx>=x+w or y>=yy+hh or yy>=y+h
+
+
+def test_large_document_visual_coverage_across_windows():
+    import asyncio
+    from agent_platform.workspace_document_review import durable_review_window,coverage_summary
+    persisted=[]
+    async def render(page):
+        return {"page":page,"total_pages":9,"source_sha256":"a"*64,
+                "renderer_profile":"office-v1","image_sha256":format(page,"064x")}
+    async def review(preview):
+        return '{"status":"pass","issues":[]}',{"operation_id":"receipt"}
+    async def save(row,receipt):
+        assert receipt["operation_id"]=="receipt"
+        persisted.append(row)
+    for expected in (4,8,9):
+        result=asyncio.run(durable_review_window("a"*64,"office-v1",9,persisted,render,review,save))
+        assert result["reviewed_pages"]==expected
+        assert result["visual_verified"]==(expected==9)
+    assert coverage_summary(9,persisted)["coverage_complete"]
+    async def bad_save(row,receipt):
+        raise RuntimeError("receipt unavailable")
+    result=asyncio.run(durable_review_window("a"*64,"office-v1",9,[],render,review,bad_save))
+    assert result["reviewed_pages"]==0 and not result["visual_verified"]
+    result=asyncio.run(durable_review_window("b"*64,"office-v1",9,[],render,review,save))
+    assert result["reviewed_pages"]==0 and not result["visual_verified"]
+    with pytest.raises(ValueError):
+        coverage_summary(9,[persisted[0],persisted[0]])
+
+
+def test_defect_specific_repair_profile():
+    from agent_platform.workspace_document_review import repair_spec
+    original={"sections":[{"heading":"Data","table":[["A","B"],["1","2"]]}]}
+    assert repair_spec("docx",original,["table_clipping"])=={**original,"layout_repair":"wide"}
+    deck={"slides":[{"title":"Data","elements":[{"text":"Preserve"}]}]}
+    assert repair_spec("pptx",deck,["overlap","contrast"])=={**deck,"layout_repair":"reflow"}
+    assert repair_spec("pptx",deck,["blank_page"]) is None
