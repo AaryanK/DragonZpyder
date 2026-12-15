@@ -528,3 +528,18 @@ def test_primary_worksheet_name_and_quality_readback():
     assert evidence["rows"]==2 and evidence["sheets"]==2
     with pytest.raises(ValueError):
         render_document("xlsx",{**spec,"sheet_name":"notes"})
+
+
+def test_local_xlsx_absolute_references_and_aggregate_oracle():
+    from io import BytesIO
+    from openpyxl import load_workbook
+    from agent_platform.artifact_formats import render_document
+    spec={"rows":[["Input","Result"],[3,None],[4,None]],
+          "formulas":{"B2":"=PRODUCT($A$2:$A$3)","B3":"=$A2+A$3"},
+          "expected_values":{"B2":12,"B3":7}}
+    wb=load_workbook(BytesIO(render_document("xlsx",spec)))
+    try:
+        assert wb.active["B2"].value=="=PRODUCT($A$2:$A$3)"
+        assert wb.active["B3"].value=="=$A2+A$3"
+    finally:
+        wb.close()
