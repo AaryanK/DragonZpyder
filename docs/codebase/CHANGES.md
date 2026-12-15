@@ -1,5 +1,10 @@
 # Codebase change records
 
+## 2026-12-15 — Authoring ledger PostgreSQL regression fix
+
+- `api/agent_platform/workspace_document_review.py`: Explicitly bind the source SHA-256 SQL parameter as text and cast to the ledger column type for insertion, preserving exact artifact identity and receipt predicates. Fixes the real PostgreSQL regression on head a25dd56c; no security checks removed.
+
+
 ## 2026-12-14 — Durable native document repair and integration regression
 
 - `api/agent_platform/artifacts.py`: Reserve internal repair-candidate names, bind staging to a native source and deny final designation of unqualified intermediate candidates. Existing quota and encrypted storage remain in use.
