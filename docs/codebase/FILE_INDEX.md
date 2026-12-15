@@ -2,6 +2,12 @@
 
 | Added path | Responsibility | Evidence |
 | --- | --- | --- |
+| [`api/admin_metrics.py`](../../api/admin_metrics.py) | Bounded token attribution and MCP inventory; preserves unavailable data. | Qualification pending |
+| [`api/admin_records.py`](../../api/admin_records.py) | Sanitized HTTP error journal and actor-scoped investigation archive. | Qualification pending |
+| [`api/agent_platform/admin_assistant.py`](../../api/agent_platform/admin_assistant.py) | Metered read-only administrator investigations and evidence receipts. | Qualification pending |
+| [`api/agent_platform/client_clock.py`](../../api/agent_platform/client_clock.py) | Validated device timezone and deterministic local-to-UTC resolution. | Qualification pending |
+| [`api/agent_platform/surfaces/admin.py`](../../api/agent_platform/surfaces/admin.py) | Privileged admin-only read capability binding and bounded evidence. | Qualification pending |
+| [`web/frontend/tests/admin-usability.spec.js`](../../web/frontend/tests/admin-usability.spec.js) | Admin command-center usability and authorization regressions. | Qualification pending |
 | [`MCP_EGRESS_QUALIFICATION.md`](../../api/agent_platform/MCP_EGRESS_QUALIFICATION.md) | External MCP network boundary design and independent staging acceptance criteria. | Design only |
 | [`mcp_network_boundary.py`](../../api/agent_platform/mcp_network_boundary.py) | Single opt-in provider-independent namespace boundary; exact OAuth and signed grants, both SDK generations. | CI/live qualification pending |
 | [`test_mcp_github_boundary.py`](../../api/tests/test_mcp_github_boundary.py) | Offline DNS, grant, transport and gate regressions. | CI pending |

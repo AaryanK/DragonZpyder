@@ -2155,8 +2155,6 @@ def _resume_payload(incoming: ChatInput, saved: dict) -> tuple[ChatInput, UUID]:
 
 
 async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None, *, authority=None):
-    from .client_clock import HEADER, valid_timezone
-    client_timezone=valid_timezone(request.headers.get(HEADER))
     if authority is not None:
         await authority()
         if payload.request_id is None or payload.resume_request_id is not None or payload.resume_incomplete_request_id is not None or payload.automatic_tools or payload.allow_computer or payload.allow_media or payload.allow_durable:
@@ -2601,6 +2599,9 @@ async def _continuation_context(db, *, owner, conversation_id, previous_id, sele
 
 
 async def _execute_chat(payload: ChatInput, request: Request, user: str, conversation_id: UUID, emit=None, *, authority=None):
+    # The device timezone is optional presentation context for this execution.
+    from .client_clock import HEADER, valid_timezone
+    client_timezone = valid_timezone(getattr(request, "headers", {}).get(HEADER))
     runtime = getattr(request.app.state, "agent_runtime", None)
     if runtime is None or runtime._checkpointer is None:
         raise HTTPException(503, "Agent checkpoints unavailable")

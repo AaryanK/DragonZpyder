@@ -1,5 +1,36 @@
 # Codebase change records
 
+## 2026-12-14 — Admin command-center qualification and clock scope repair
+
+- `.github/workflows/dragonzpyder-api.yml`: Include admin evidence and surface qualification in existing API jobs.
+- `android/app/src/main/java/xyz/dragonzpyder/android/DragonApi.java`: Propagate device IANA timezone.
+- `api/admin_evidence.py`: Expose bounded read-only investigation projections.
+- `api/admin_metrics.py`: Bounded token attribution and MCP inventory; preserves unavailable data.
+- `api/admin_records.py`: Sanitized HTTP error journal and actor-scoped investigation archive.
+- `api/agent_platform/admin_assistant.py`: Metered read-only administrator investigations and evidence receipts.
+- `api/agent_platform/client_clock.py`: Validated device timezone and deterministic local-to-UTC resolution.
+- `api/agent_platform/surfaces/admin.py`: Privileged admin-only read capability binding and bounded evidence.
+- `api/agent_platform/first_party_chat.py`: Move validated optional timezone into the actual chat execution scope; preserve ledger reservation and legacy/mock request behavior.
+- `api/agent_platform/harness.py`: Supply validated clock guidance to the harness.
+- `api/agent_platform/hatchet_cron.py`: Carry timezone context without changing fixed UTC recurrence.
+- `api/agent_platform/hatchet_library_events.py`: Carry timezone context into event workflows.
+- `api/agent_platform/native_workflows.py`: Retain timezone context for durable execution.
+- `api/agent_platform/surfaces/__init__.py`: Register separately authorized admin surface.
+- `api/main.py`: Expose protected admin endpoints and sanitized HTTP journaling.
+- `api/tests/test_admin_evidence.py`: Cover bounded evidence, attribution, archive and local clock.
+- `api/tests/test_surface_registry.py`: Initialize the API module path before imports, consistent with standalone API tests; retain all admin authorization assertions.
+- `web/frontend/playwright.config.mjs`: Include admin usability qualification.
+- `web/frontend/src/admin.css`: Style admin command-center navigation and evidence.
+- `web/frontend/src/admin.jsx`: Render admin metrics, investigations, errors and MCP inventory.
+- `web/frontend/src/openrouter-voice.js`: Transmit device timezone in voice requests.
+- `web/frontend/src/runtime.jsx`: Transmit device timezone in text requests.
+- `web/frontend/src/workspace-controller.js`: Preserve client timezone in Workspace transport.
+- `web/frontend/tests/admin-usability.spec.js`: Admin command-center usability and authorization regressions.
+- `web/main.py`: Protect admin proxy and journal sanitized errors.
+- `web/tests/test_admin_protection.py`: Retain privileged access and proxy protection tests.
+
+Exact-head CI and authenticated acceptance remain required; no live deployment, permission expansion, or claims of complete observability.
+
 ## 2026-12-13 — Google Workspace reconnect recovery
 
 - `web/frontend/src/NativeMcpCenter.jsx`: Expose reconnect on inactive Google accounts when no active connection exists for that service; focus its explicit scope chooser and reset the authorization selection to that service only. Do not start OAuth or grant scopes until the user confirms.

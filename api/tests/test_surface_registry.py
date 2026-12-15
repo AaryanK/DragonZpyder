@@ -1,6 +1,11 @@
 """Surface declarations bind exactly one registered client and modality."""
 import asyncio
+import sys
+from pathlib import Path
+
 import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from langchain_core.tools import tool
 from agent_platform.surfaces import SURFACES
 from agent_platform.surfaces.registry import SurfaceDefinition, SurfaceRegistry
