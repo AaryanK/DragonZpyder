@@ -588,7 +588,7 @@ function EvidencePanel({route,choose,askAboutRequest}){
     return ()=>controller.abort();
   },[view,requestId,revision,recentFilter,offset]);
   useEffect(()=>{
-    if(!["live","alerts","errors"].includes(view)||busy||pauseEvidence)return;
+    if(!["live","alerts","errors"].includes(view)||busy||(view==="errors"&&pauseEvidence))return;
     const timer=setTimeout(()=>setRevision(v=>v+1),15000);
     return ()=>clearTimeout(timer);
   },[view,busy,revision,pauseEvidence]);
