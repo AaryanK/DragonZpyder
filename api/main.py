@@ -781,11 +781,16 @@ async def _inference(prefix: str, request: Request, stream_sink=None):
                 raw.extend(chunk)
                 if len(raw)>1024: return denied(413,"Error event too large")
             item=json.loads(raw)
-            if not isinstance(item,dict) or set(item)!={"area","method","status","category"}:
+            required={"area","method","status","category"}
+            optional={"deployed_sha","deployment_id"}
+            if not isinstance(item,dict) or not required<=set(item) or set(item)-required-optional:
                 raise ValueError()
             if any(not isinstance(item[k],str) for k in ("area","method","category")) or type(item["status"]) is not int:
                 raise ValueError()
-            saved=await record("web",item["area"],item["method"],item["status"],item["category"])
+            revision={k:item[k] for k in optional if k in item}
+            if any(v is not None and not isinstance(v,str) for v in revision.values()):
+                raise ValueError()
+            saved=await record("web",item["area"],item["method"],item["status"],item["category"],**revision)
         except (ValueError,TypeError):
             return denied(400,"Invalid error event")
         return JSONResponse({"recorded":saved},status_code=200 if saved else 503)
