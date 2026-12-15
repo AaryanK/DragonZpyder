@@ -1,7 +1,8 @@
 import React from "react";
 import {requestJson,workspaceState,useWorkspaceState} from "./runtime.jsx";
 import {McpActionReview} from "./McpActionReview.jsx";
-import {nativeAlias,nativeToolInventory,nativeToolDescription,nativeFormFields,nativeArguments,nativeResultTable,nativeResultRecords,nativeTransferValue,validNativeRead} from "./native-mcp-controls.js";
+import {WorkspaceResultCards} from "./WorkspaceResultCards.jsx";
+import {nativeAlias,nativeToolInventory,nativeToolDescription,nativeFormFields,nativeArguments,nativeResultTable,nativeResultRecords,nativeResultMatrix,nativeTransferValue,validNativeRead} from "./native-mcp-controls.js";
 
 const route=alias=>"/dz/internal/mcp/connections/"+encodeURIComponent(alias)+"/native-tools";
 const uuid=v=>typeof v==="string"&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(v);
@@ -10,11 +11,12 @@ function NativeResult({result,session,scope,selectionVersion,tool,account,onStag
  const [notice,setNotice]=React.useState(""),[selectedRow,setSelectedRow]=React.useState(0),[selectedField,setSelectedField]=React.useState("");
  const records=!result.result_truncated?nativeResultRecords(result.result):null;
  const row=records?.rows[selectedRow],value=row&&Object.hasOwn(row,selectedField)?row[selectedField]:null;
- const table=!result.result_truncated?nativeResultTable(result.result):null;
+ const table=!result.result_truncated?(nativeResultTable(result.result)||nativeResultMatrix(result.result)):null;
  const payload=JSON.stringify({tool,receipt:result.receipt,result:result.result});
  return <section aria-label="Returned native tool data" className="dz-center-stack">
   <strong>Provider read returned</strong><small>Receipt {result.receipt.result_sha256.slice(0,12)}. A returned read is not proof of an external write or a completed objective.</small>
   {result.result_truncated&&<p>Response exceeded the display bound. Refine the read; truncated data cannot be imported.</p>}
+  {!result.result_truncated&&<WorkspaceResultCards cards={result.workspace_cards}/>}
   {table&&<div style={{overflowX:"auto"}}><table aria-label="Native tool result table"><thead><tr>{table.columns.map(k=><th scope="col" key={k}>{k}</th>)}</tr></thead><tbody>{table.rows.map((r,i)=><tr key={i}>{r.map((v,j)=><td key={j}>{v}</td>)}</tr>)}</tbody></table></div>}
   {onStageValue&&records&&<fieldset><legend>Copy a value into another open native tool</legend><label>Result row<select value={selectedRow} onChange={e=>{setSelectedRow(Number(e.target.value));setSelectedField("");}}>{records.rows.map((_,i)=><option value={i} key={i}>Row {i+1}</option>)}</select></label><label>Result field<select value={selectedField} onChange={e=>setSelectedField(e.target.value)}><option value="">Choose field</option>{records.columns.filter(k=>row&&Object.hasOwn(row,k)&&row[k]!==null).map(k=><option key={k} value={k}>{k}</option>)}</select></label><button type="button" disabled={!selectedField||value===null} onClick={()=>{onStageValue({account,tool,field:selectedField,value,receipt:result.receipt.result_sha256});setNotice("Value staged locally. Choose a compatible field in another tool. Nothing sent.");}}>Stage selected value</button></fieldset>}
   <details open={!table}><summary>Inspect returned data</summary><pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere",maxHeight:360,overflow:"auto"}}>{JSON.stringify(result.result,null,2)}</pre></details>
