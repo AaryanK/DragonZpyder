@@ -6,7 +6,7 @@ import {validTaskProfiles,sameTaskProfiles,changeTaskProfile} from "./adaptive-w
 
 // Authoritative account snapshots are never stored in the device-wide localStorage.
 // The only style values accepted here are enumerations, bounded numbers and hex colors.
-export const defaultAppearance=Object.freeze({theme:"light",accent:null,ambient:null,glow:100,font:"system",fontScale:100,density:"comfortable",navPosition:"auto",sidebarWidth:265,cornerRadius:20,glassBlur:18,messageWidth:800,navLabels:true,workspacePreset:"auto",locale:"en",adaptiveSuggestions:true,adaptiveLearning:false,taskWorkspaceProfiles:Object.freeze({})});
+export const defaultAppearance=Object.freeze({theme:"light",accent:null,ambient:null,glow:100,font:"system",fontScale:100,density:"comfortable",navPosition:"auto",sidebarWidth:265,cornerRadius:20,glassBlur:18,messageWidth:800,navLabels:true,workspacePreset:"auto",locale:"en",adaptiveSuggestions:true,adaptiveLearning:false,adaptiveTaskDiscovery:false,taskWorkspaceProfiles:Object.freeze({})});
 const enums={theme:["light","dark","system"],font:fontIds,density:["comfortable","compact","spacious"],navPosition:["auto","left","top","bottom"],workspacePreset:["auto","chat","research","documents","development","apps"],locale:["en","es","ar","ne","hi"]};
 const feedbackCategories=["research","documents","development","apps","authoring","analysis","engineering","business","learning","spatial"];
 const limits={glow:[0,150],fontScale:[85,125],sidebarWidth:[210,340],cornerRadius:[12,32],glassBlur:[0,32],messageWidth:[600,1100]};
@@ -18,7 +18,7 @@ export function validateSnapshot(raw){
   if(enums[key]&&!enums[key].includes(v))throw Error("Invalid "+key);
   if(limits[key]&&(!Number.isInteger(v)||v<limits[key][0]||v>limits[key][1]))throw Error("Invalid "+key);
   if(["accent","ambient"].includes(key)&&v!==null&&(typeof v!=="string"||!/^#[0-9a-f]{6}$/i.test(v)))throw Error("Invalid color");
-  if(["navLabels","adaptiveSuggestions","adaptiveLearning"].includes(key)&&typeof v!=="boolean")throw Error("Invalid navigation labels");
+  if(["navLabels","adaptiveSuggestions","adaptiveLearning","adaptiveTaskDiscovery"].includes(key)&&typeof v!=="boolean")throw Error("Invalid navigation labels");
   if(key==="taskWorkspaceProfiles"&&!validTaskProfiles(v))throw Error("Invalid task workspace profiles");
   out[key]=v;
  }
