@@ -1,5 +1,11 @@
 # Codebase change records
 
+## 2026-12-14 — Adaptive workspace write continuity
+
+- `web/frontend/src/workspace-layout.js`: Require exact successor revision and submitted values for changed/initial dataset write receipts.
+- `web/frontend/src/workspace-state.js`: Single writes settle only their original session-scoped entry across navigation; batch and single receipts reject stale or mismatched revisions. Preserve new edits made during an explicit reload rather than silently replacing them. No new authority or retry.
+- `web/frontend/scripts/test-workspace-runtime.mjs`: Positive and malformed receipt regression coverage. Integrated browser and exact-head CI qualification remain required.
+
 ## 2026-12-13 — Reviewed executable extension SDK v1 lifecycle
 
 - `api/agent_platform/first_party_chat.py`: Owner-scoped manifest registry with strict versions, reviewed SHA-256, revision checks, enable/disable, update, uninstall and per-operation declared capability enforcement. Version changes disable execution until explicitly enabled. Shared application data remains separately role-authorized.
