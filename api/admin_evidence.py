@@ -629,6 +629,29 @@ SELECT count(*) AS retained_receipts,
 # Query only the already retained callback observations. A reported failure
 # does not establish dispatch or effect certainty; old or unclassified codes
 # stay null. Reuse the owner/phase fences of the existing callback queries.
+# Numeric gateway attribution uses the existing owner-derived origin key and
+# gateway invocation identity. No payload escrow decryption, guessed tokenizer
+# split, or association based merely on time/model similarity.
+GATEWAY_CONTEXT_SIZES = """
+SELECT request_id AS model_call_id,occurred_at,workflow_phase,agent_role,requested_model,
+       status,input_tokens AS provider_input_tokens,output_tokens AS provider_output_tokens,
+       context_request_bytes AS normalized_request_bytes,
+       context_instruction_bytes AS instruction_message_bytes,
+       context_user_bytes AS user_role_message_bytes,
+       context_assistant_bytes AS assistant_role_message_bytes,
+       context_tool_result_bytes AS tool_result_message_bytes,
+       context_other_message_bytes AS other_message_bytes,
+       context_schema_bytes AS tool_definition_array_bytes,
+       context_overhead_bytes AS envelope_other_bytes,
+       context_reserved_output_tokens AS reserved_output_tokens,
+       CASE WHEN context_request_bytes IS NOT NULL THEN 'gateway_normalized_json' END AS measurement,
+       CASE WHEN deployed_sha ~ '^[0-9a-f]{40}$' THEN deployed_sha END AS deployed_sha,
+       deployment_id
+FROM model_usage_events
+WHERE origin_key=$1 AND origin_request_id=$2
+ORDER BY occurred_at DESC,request_id DESC LIMIT 101
+"""
+
 CALLBACK_TOOL_FAILURES = """
 WITH calls AS (
 """ + " UNION ALL ".join("(" + sql + ")" for sql in (
@@ -1396,12 +1419,16 @@ async def evidence(ledger, view, request_id=None, *, filters=None, request=None)
                     (TOOL_FAILURE_DETAILS,256),(CONTEXT_ATTRIBUTION,256),(RETRY_HISTORY,256),
                     (DEPLOYED_REVISIONS,256),(TERMINATION_DETAILS,256),(DIAGNOSTIC_COVERAGE,1),(CALLBACK_TOOL_FAILURES,512))))
             result["sources"].update(zip(diagnostic_names,diagnostic_reports))
+            result["sources"]["gateway_context_sizes"]={"state":"unavailable","rows":[],"truncated":False}
             try:
                 key = await _origin_key(_conversation_db, request_id)
-                async with asyncio.timeout(5):
-                    result["inference"] = (
-                        await ledger.observations(origin_key=key, request_id=request_id, limit=100)
-                        if key else None)
+                if key:
+                    result["sources"]["gateway_context_sizes"] = await _read(
+                        usage_db,GATEWAY_CONTEXT_SIZES,key,request_id)
+                    async with asyncio.timeout(5):
+                        result["inference"] = await ledger.observations(origin_key=key,request_id=request_id,limit=100)
+                else:
+                    result["inference"] = None
             except Exception:
                 result["inference"] = None
             result["note"] = ("Inference correlation is owner-derived; older unlinked calls are excluded. "
@@ -1411,7 +1438,7 @@ async def evidence(ledger, view, request_id=None, *, filters=None, request=None)
                               "Root stream tool events overlap callback observations; do not sum them. "
                               "Selection counts describe the harness boundary, not verified provider acceptance. "
                               "Callback ancestry links only within each collector, not a complete distributed trace. "
-                              "Termination codes are allowlisted observations, not inferred root causes; callback token totals are not per-source attribution or billing. Detailed diagnostics depend on producer receipt coverage; missing fields are unknown. "
+                              "Termination codes are allowlisted observations, not inferred root causes; callback token totals are not per-source attribution or billing. Detailed diagnostics depend on producer receipt coverage; missing fields are unknown. Gateway context sizes partition normalized JSON bytes, not tokenizer counts or exact outbound provider wire bytes. User/assistant roles may include history. "
                               "Journal records are best-effort writer commits, not dispatch or external-effect receipts; "
                               "the most recent batch can be lost on a crash. Journal deployment identity is recorded by the process that observed the execution; missing identity is unknown.")
         else:
