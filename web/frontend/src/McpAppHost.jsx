@@ -2,6 +2,7 @@ import React from "react";
 import {AppBridge,PostMessageTransport} from "@modelcontextprotocol/ext-apps/app-bridge";
 import {requestJson,useWorkspaceState,workspaceState} from "./runtime.jsx";
 import {McpActionReview} from "./McpActionReview.jsx";
+import {NativeMcpWorkspace} from "./NativeMcpWorkspace.jsx";
 
 const aliasValid=v=>typeof v==="string"&&/^c[a-f0-9]{30}$/.test(v);
 const toolValid=v=>typeof v==="string"&&/^[A-Za-z0-9_.:-]{1,160}$/.test(v);
@@ -202,16 +203,21 @@ export function McpWorkspaceApps({session,scope,visible,results=[]}){
    Promise.all([requestJson("/dz/internal/mcp/providers",{signal:c.signal}),requestJson("/dz/internal/mcp/connections",{signal:c.signal})]).then(([p,a])=>{
      if(c.signal.aborted||workspaceState.session!==session||workspaceState.conversationId!==scope)return;
      const enabled=new Set((p.providers||[]).filter(x=>x.interactive_views===true).map(x=>x.provider_id));
-     const accounts=(a.connections||[]).filter(x=>aliasValid(x.connection_id)&&x.status==="active"&&enabled.has(x.provider_id));
-     setCatalog({session,scope,accounts});if(accounts.length===1)setAlias(accounts[0].connection_id);
+     const nativeEnabled=new Set((p.providers||[]).filter(x=>x.native_tools===true).map(x=>x.provider_id));
+     const activeAccounts=(a.connections||[]).filter(x=>aliasValid(x.connection_id)&&x.status==="active");
+     const accounts=activeAccounts.filter(x=>enabled.has(x.provider_id));
+     const nativeAccounts=activeAccounts.filter(x=>nativeEnabled.has(x.provider_id));
+     setCatalog({session,scope,accounts,nativeAccounts});if(accounts.length===1)setAlias(accounts[0].connection_id);
    }).catch(()=>{if(!c.signal.aborted)setError("Connected app inventory unavailable.");});
    return()=>c.abort();
  },[visible,session,scope]);
  if(!visible||state.session!==session||state.conversationId!==scope)return null;
  const accounts=catalog?.session===session&&catalog?.scope===scope?catalog.accounts:null;
+ const nativeAccounts=accounts?catalog.nativeAccounts:[];
  return <section className="dz-desk-pane" aria-label="Interactive apps"><h2>Interactive apps</h2>
  {results.length>0&&<RecordedAppResults key={scope} results={results} session={session} scope={scope}/>}
- {error?<p role="alert">{error}</p>:!accounts?<p role="status">Checking app availability…</p>:!accounts.length?<p>No connected accounts with a configured interactive app host. Connect a compatible provider in Apps.</p>:<>
+ {nativeAccounts?.length>0&&<NativeMcpWorkspace accounts={nativeAccounts} session={session} scope={scope}/>}
+ {error?<p role="alert">{error}</p>:!accounts?<p role="status">Checking app availability…</p>:!accounts.length?<p>No provider-authored interactive views configured for these accounts. Native reviewed tools, if available, appear above.</p>:<>
  <label>Connected app<select value={alias} onChange={e=>setAlias(e.target.value)}><option value="">Choose an account</option>{accounts.map(x=><option key={x.connection_id} value={x.connection_id}>{x.label||x.provider_id}</option>)}</select></label>
  {accounts.some(x=>x.connection_id===alias)&&<McpAppPicker key={alias} alias={alias} session={session} scope={scope}/>}</>}
  </section>;
