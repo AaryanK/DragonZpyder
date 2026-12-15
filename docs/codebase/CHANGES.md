@@ -1,5 +1,13 @@
 # Codebase change records
 
+## 2026-12-15 — PI04 authenticated scholarly specialist onboarding
+
+- `api/agent_platform/mcp_connections.py`: add optional operator-reviewed Consensus OAuth configuration (`DRAGONZPYDER_CONSENSUS_OAUTH_JSON`) with the official resource endpoint and exact foreground search grant. Issuer, scopes and registration must be reviewed, not guessed. Use existing PKCE, encrypted account store and live grant checks; deny all dynamic actions, scheduled reads, primitive grants and automatic write consent.
+- `api/agent_platform/mcp_actions.py`, `api/agent_platform/mcp_connection_http.py`, `api/agent_platform/mcp_managed_catalog.py`: preserve search-only policy across native and chat discovery, preparation and execution. Do not expose unknown scholarly tools as actions.
+- `api/agent_platform/mcp_adapter.py`: reject conflicting anonymous and authenticated presets instead of silently choosing one.
+- `api/tests/test_mcp_connections.py`: regression coverage for exact endpoint, reviewed search, no write/schedule and mutually exclusive modes. Offline issuer is synthetic; not provider qualification.
+- `api/tests/mcp_egress_authenticated_ci.py`: when anonymous initialization fails, probe only official same-origin protected-resource metadata and print validated public issuer/scope fields. No issuer navigation, authorization, API keys, new provider calls or production configuration changes. Preserve failed scholarly execution gate until actual authenticated read qualifies.
+
 ## 2026-12-15 — PI03 / PI08 real local generative-agent comparison
 
 - `api/tests/test_agent_evaluation.py`: add opt-in actual offline Qwen 0.5B/1.5B inference using the canonical Deep Agents/LangGraph harness, paired synthetic arithmetic, extraction and virtual-artifact objectives, independent content/readback oracles, exact revisions, measured wall times and bounded tool/model calls. Local CPU adapter is test-only and does not touch gateway routing, middleware, hosted credentials or user data. No inferred memory correctness, hosted cost, deployment qualification or routing profile eligibility.

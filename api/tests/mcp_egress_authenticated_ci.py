@@ -175,6 +175,23 @@ async def specialist_public():
                     mime=response.headers.get("content-type","").split(";",1)[0].strip().lower()
                     kind={"application/json":"json","text/event-stream":"sse"}.get(mime,"other")
                     print("SPECIALIST initialize HTTP status:",response.status_code,"content:",kind,flush=True)
+                # Public OAuth resource metadata only. Do not follow an issuer
+                # or register a client until an operator reviews its identity.
+                from agent_platform.mcp_connections import _json_get,_safe_https,_scopes,_resource_metadata_urls,ConnectionDenied
+                for metadata_url in _resource_metadata_urls("https://mcp.consensus.app/mcp"):
+                    try:
+                        metadata=await _json_get(http,metadata_url)
+                        if metadata.get("resource")!="https://mcp.consensus.app/mcp":continue
+                        issuers=metadata.get("authorization_servers",[])
+                        if not isinstance(issuers,list) or not 1<=len(issuers)<=5:continue
+                        pinned=[_safe_https(issuer) for issuer in issuers]
+                        scopes=_scopes(metadata.get("scopes_supported",[]))
+                        print("SPECIALIST protected-resource metadata:",json.dumps({"issuers":pinned,"scopes":scopes}),flush=True)
+                        break
+                    except (ConnectionDenied,ValueError,TypeError,httpx.HTTPError):
+                        continue
+                else:
+                    print("SPECIALIST protected-resource metadata not verified",flush=True)
         except httpx.HTTPError as exc:
             from agent_platform.mcp_network_boundary import child_failure
             print("SPECIALIST initialize transport:",child_failure(exc),flush=True)

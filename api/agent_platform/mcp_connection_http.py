@@ -269,7 +269,7 @@ async def _native_tool_policy(manager,owner,alias,*,include_live=False,strict_li
     reads=set(provider.readonly_tools)
     actions=set(dict(provider.approval_tools))-reads-set(provider.interactive_action_tools) if action_enabled() else set()
     policy={name:"read" for name in reads}|{name:"review" for name in actions}
-    if include_live and action_enabled():
+    if include_live and action_enabled() and provider.provider_id!="consensus":
         # Same owner-bound, isolated metadata discovery as foreground chat.
         # Unknown names are never inferred to be reads. They can only be
         # prepared for exact review after live rediscovery and schema checks.

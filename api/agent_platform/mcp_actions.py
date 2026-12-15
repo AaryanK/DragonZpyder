@@ -44,6 +44,8 @@ def digest(value):
 
 
 def policy_identity(provider,capability,*,dynamic=False,provider_read=False):
+    if provider.provider_id=="consensus":
+        raise ConnectionDenied("Consensus is reviewed for foreground search only")
     scopes=dict(provider.approval_tools).get(capability)
     app_permissions=dict(provider.app_permissions).get(capability)
     from .google_workspace_mcp import provider_is_google

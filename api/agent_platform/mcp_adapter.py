@@ -131,6 +131,8 @@ def reviewed_public_catalog_entries(*, enabled_flag="DRAGONZPYDER_MCP_PERSONAL_P
         # Explicit operator opt-in still requires the same trusted host, egress,
         # exact schema and broker boundaries. Thread creation is NOT admitted.
         if os.getenv("DRAGONZPYDER_MCP_CONSENSUS_PUBLIC_SEARCH_ENABLED")=="1":
+            if os.getenv("DRAGONZPYDER_CONSENSUS_OAUTH_JSON"):
+                raise ValueError("Authenticated Consensus must not also be registered as public")
             rows.append({"provider_id":"consensus","url":"https://mcp.consensus.app/mcp",
                 "readonly_tools":["search"],"description":"Scholarly literature research: semantic search of peer-reviewed papers, citations and evidence."})
         # Official public engineering documentation, separately enabled.

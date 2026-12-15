@@ -1256,3 +1256,29 @@ def test_native_workspace_tools_use_live_schema_exact_owner_and_approval_boundar
     assert client.post(base+"/submit",headers=headers,json=action).status_code==403
     assert client.post(base+"/submit",headers=headers,json=payload).status_code==403
     assert prepare.await_count==2 and lookup.ainvoke.await_count==1
+
+
+def test_consensus_oauth_preset_pins_resource_and_rejects_all_action_paths(monkeypatch):
+    import json
+    from agent_platform.mcp_actions import policy_identity
+    monkeypatch.setenv("DRAGONZPYDER_MCP_OAUTH_PROVIDERS_JSON","[]")
+    monkeypatch.delenv("DRAGONZPYDER_MCP_CONSENSUS_PUBLIC_SEARCH_ENABLED",raising=False)
+    monkeypatch.setenv("DRAGONZPYDER_CONSENSUS_OAUTH_JSON",json.dumps({
+        "issuer":"https://login.example.com","registration":"dynamic","requested_scopes":["research.read"]}))
+    # Issuer is an offline fixture, not a claim about the live provider.
+    p=m.reviewed_providers()["consensus"]
+    assert p.mcp_url=="https://mcp.consensus.app/mcp" and p.sdk_mode=="sdk_auto"
+    assert p.readonly_tools==frozenset({"search"}) and not p.scheduled_tools and not p.approval_tools
+    for tool in ("search","create_thread","delete_library"):
+        with pytest.raises(m.ConnectionDenied):
+            policy_identity(p,tool,dynamic=True)
+    raw={"provider_id":"consensus","mcp_url":p.mcp_url,"issuer":p.issuer,
+         "readonly_tools":["search"],"registration":"dynamic","requested_scopes":["research.read"],"sdk_mode":"sdk_auto"}
+    for changed in ({"mcp_url":"https://attacker.example/mcp"},{"readonly_tools":["search","create_thread"]},
+                    {"scheduled_tools":["search"]},{"approval_tools":{"create_thread":["research.read"]}},
+                    {"sdk_mode":"legacy_adapter"}):
+        with pytest.raises(m.ConnectionDenied,match="Consensus"):
+            m.ReviewedProvider.parse({**raw,**changed})
+    monkeypatch.setenv("DRAGONZPYDER_MCP_CONSENSUS_PUBLIC_SEARCH_ENABLED","1")
+    with pytest.raises(m.ConnectionDenied,match="not both"):
+        m.reviewed_providers()
