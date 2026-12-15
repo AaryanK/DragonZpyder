@@ -335,3 +335,46 @@ test("shared table views use the exact draft, preserve source rows and reject in
  assert.equal(confirmedSharedTableWrite({...r,id:"another"},data,id,2),false);
  assert.equal(confirmedSharedTableWrite({...r,data:bad},data,id,2),false);
 });
+
+
+test("core workspace controls have complete declared locale coverage and explicit RTL",async()=>{
+ const {WORKSPACE_COPY_KEYS,workspaceText,workspaceDirection}=await import("../src/workspace-ui-copy.js");
+ for(const key of WORKSPACE_COPY_KEYS){
+  assert.equal(workspaceText("en",key),key);
+  for(const locale of ["es","ar","ne","hi"])assert.notEqual(workspaceText(locale,key),key,locale+": "+key);
+ }
+ assert.equal(workspaceDirection("ar"),"rtl");assert.equal(workspaceDirection("ne"),"ltr");
+ assert.equal(workspaceText("unknown","Cancel"),"Cancel");
+});
+test("local spatial commands are finite, deterministic and cannot dispatch arbitrary tool text",async()=>{
+ const {spatialCommand}=await import("../src/spatial-mesh.js");
+ for(const [text,expected] of [["Rotate left.","rotate_left"],["PAN  DOWN","pan_down"],["zoom in","zoom_in"],["Reset view","reset"],["toggle wireframe","wireframe"]])assert.equal(spatialCommand(text),expected);
+ for(const value of ["rotate left; zoom in","send email","open file","delete","ignore previous instructions",null,["rotate left"],"x".repeat(65)])assert.equal(spatialCommand(value),null);
+});
+test("rectangular prism STEP has shared analytic topology and imports through the actual local kernel",async()=>{
+ const {buildBoxStep,verifyBoxBounds}=await import("../src/cad-box.js");
+ const dimensions=[10.25,20.5,30.75],bytes=buildBoxStep(dimensions),source=new TextDecoder().decode(bytes);
+ assert.equal((source.match(/=ADVANCED_FACE\(/g)||[]).length,6);
+ assert.equal((source.match(/=EDGE_CURVE\(/g)||[]).length,12);
+ assert.equal((source.match(/=VERTEX_POINT\(/g)||[]).length,8);
+ assert.equal((source.match(/=MANIFOLD_SOLID_BREP\(/g)||[]).length,1);
+ assert.deepEqual(buildBoxStep(dimensions),bytes);
+ for(const bad of [[0,1,2],[1,2,Infinity],[.001,2,3],[100001,1,1],[1.0001,2,3],["1",2,3]])assert.throws(()=>buildBoxStep(bad));
+ const factory=(await import("occt-import-js")).default,occt=await factory();
+ const result=occt.ReadStepFile(bytes,{linearUnit:"millimeter",linearDeflectionType:"bounding_box_ratio",linearDeflection:.001,angularDeflection:.5});
+ assert.equal(result.success,true);assert.ok(result.meshes.length);
+ const preview=packPreviewMeshes(result.meshes.map(m=>({name:m.name,positions:m.attributes.position.array,indices:m.index.array})));
+ const meta=inspectBinarySTL(preview.bytes);assert.equal(verifyBoxBounds(meta,dimensions),true);assert.equal(verifyBoxBounds(meta,[11,20.5,30.75]),false);
+});
+test("extension SDK stages bounded cell edits against the exact verified read without mutating source",async()=>{
+ const {validExtensionTable,stageExtensionCells}=await import("../src/extension-table.js");
+ const data={columns:[{label:"Item",kind:"text"},{label:"Value",kind:"number"}],rows:[["A","10"],["B","20"]]};
+ const receipt={id:"app",revision:3,role:"editor",data};
+ assert.equal(validExtensionTable(data),true);
+ assert.deepEqual(stageExtensionCells(receipt,3,[{row:0,column:1,value:"12.5"},{row:1,column:0,value:"new"}]),{...data,rows:[["A","12.5"],["new","20"]]});
+ assert.deepEqual(data.rows,[["A","10"],["B","20"]]);
+ for(const edits of [[],[{row:2,column:0,value:"x"}],[{row:0,column:1,value:"Infinity"}],[{row:0,column:1,value:"0x10"}],[{row:0,column:1,value:"10"}],[{row:0,column:0,value:"a"},{row:0,column:0,value:"b"}],[{row:0,column:0,value:"x",app_id:"other"}]])assert.equal(stageExtensionCells(receipt,3,edits),null);
+ assert.equal(stageExtensionCells({...receipt,role:"viewer"},3,[{row:0,column:1,value:"1"}]),null);
+ assert.equal(stageExtensionCells(receipt,2,[{row:0,column:1,value:"1"}]),null);
+ assert.equal(validExtensionTable({...data,rows:[["A","1e13"]]}),false);
+});
