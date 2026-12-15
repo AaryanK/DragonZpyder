@@ -2,6 +2,7 @@
 
 | Added path | Responsibility | Evidence |
 | --- | --- | --- |
+| [`api/tests/test_execution_journal_revision.py`](../../api/tests/test_execution_journal_revision.py) | Dependency-light revision validation, migration and lost-ack regression. | Local focused checks; full CI pending |
 | [`api/admin_metrics.py`](../../api/admin_metrics.py) | Bounded token attribution and MCP inventory; preserves unavailable data. | Qualification pending |
 | [`api/admin_records.py`](../../api/admin_records.py) | Sanitized HTTP error journal and actor-scoped investigation archive. | Qualification pending |
 | [`api/agent_platform/admin_assistant.py`](../../api/agent_platform/admin_assistant.py) | Metered read-only administrator investigations and evidence receipts. | Qualification pending |
