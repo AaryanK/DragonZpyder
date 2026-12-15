@@ -1165,7 +1165,9 @@ GROUP BY day,surface,event ORDER BY day DESC,surface,event LIMIT 241
 # Append-only callback journal is independent of completion receipts.
 JOURNAL_EVENTS = """
 SELECT j.attempt_id,j.goal_id,j.phase,j.ordinal,j.event,j.kind,j.family,
-       j.offset_ms,j.duration_ms,j.outcome,j.omitted,j.recorded_at
+       j.offset_ms,j.duration_ms,j.outcome,j.omitted,j.recorded_at,
+       CASE WHEN j.deployed_sha ~ '^[0-9a-f]{40}$' THEN j.deployed_sha END AS deployed_sha,
+       j.deployment_id
 FROM dz_execution_journal j
 JOIN dz_first_party_chat_requests r ON r.owner_id=j.owner_id AND r.request_id=j.request_id
 WHERE j.request_id=$1
@@ -1344,7 +1346,7 @@ async def evidence(ledger, view, request_id=None, *, filters=None, request=None)
                               "Callback ancestry links only within each collector, not a complete distributed trace. "
                               "Termination codes are allowlisted observations, not inferred root causes; callback token totals are not per-source attribution or billing. Detailed diagnostics depend on producer receipt coverage; missing fields are unknown. "
                               "Journal records are best-effort writer commits, not dispatch or external-effect receipts; "
-                              "the most recent batch can be lost on a crash.")
+                              "the most recent batch can be lost on a crash. Journal deployment identity is recorded by the process that observed the execution; missing identity is unknown.")
         else:
             result["note"] = "Correlation withheld: exactly one matching persisted chat request is required."
         result["request_id"] = str(request_id)
