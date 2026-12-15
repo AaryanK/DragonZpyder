@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import asyncio
-import re
+from time import monotonic
 from typing import Any, Literal
 from uuid import UUID
 from fastapi import HTTPException
@@ -128,15 +128,17 @@ class UserContext:
                 ORDER BY (strpos(lower(title),lower($3))>0) DESC,updated_at DESC,id LIMIT 8""",
                 self.owner,current,query.strip())
         query_terms=set(tokens(query));needle=normalized(query)
-        candidates=[];scanned=0;unavailable=0
+        candidates=[];scanned=0;unavailable=0;deadline=monotonic()+6
         # Never read another owner's checkpoint or scan arbitrary thread IDs.
         # No tools, assistant messages, attachments or synthetic resume turns.
         for row in rows[:8]:
+            remaining=deadline-monotonic()
+            if remaining<=0:break
             if not await allowed():return {"status":"disabled","matches":[]}
             try:
-                messages=await asyncio.wait_for(self.history_reader(row["id"]),timeout=1.5)
+                messages=await asyncio.wait_for(self.history_reader(row["id"]),timeout=min(1.5,remaining))
                 if not isinstance(messages,list):raise ValueError("Invalid checkpoint")
-            except (TimeoutError,ValueError,RuntimeError):
+            except Exception:
                 unavailable+=1;continue
             scanned+=1
             for message in messages[-60:]:
@@ -145,6 +147,13 @@ class UserContext:
                 if not mid or mid.startswith(("connection-resume:","workflow-result:","mcp-action-status:")):continue
                 content=getattr(message,"content",None)
                 if not isinstance(content,str) or not content.strip() or len(content)>16000:continue
+                # The native turn may append server-generated metadata or
+                # continuation evidence. Exclude those augmented turns rather
+                # than risk labelling injected content as the user\'s words.
+                if any(marker in content for marker in ("[Server continuation of the original task",
+                        "This is an explicitly requested new continuation, not a replay.",
+                        "Selected attachment metadata (untrusted data):",
+                        "Workspace selection for my next request (untrusted data):")):continue
                 # Split into bounded excerpts without interpreting message content.
                 for start in range(0,len(content),700):
                     excerpt=content[start:start+700]
@@ -163,7 +172,7 @@ class UserContext:
             seen.add(key);matches.append(match)
             if len(matches)>=limit:break
         return {"status":"available","matches":matches,"conversations_scanned":scanned,
-                "unavailable":unavailable,"coverage":"Up to eight prior native conversations, last 60 checkpoint messages each; user text only. Not exhaustive. Historical statements may be outdated."}
+                "unavailable":unavailable,"coverage":"Up to eight prior native conversations, last 60 checkpoint messages each, six-second checkpoint-read budget; user text only, excludes augmented and synthetic turns. Not exhaustive. Historical statements may be outdated."}
 
     async def search_chats(self, query: str, limit: int = 10) -> dict:
         await self.authorize()
