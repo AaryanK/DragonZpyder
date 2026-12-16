@@ -626,3 +626,28 @@ def test_virtual_namespace_preflight_preserves_authority_and_typed_failure():
         denied=await unbound.awrap_tool_call(req("/tmp/report.xlsx","c"),handler)
         assert "computer_read_file" not in denied.content and "inspect_attachment" not in denied.content
     asyncio.run(run())
+
+
+def test_original_multi_deliverable_objective_and_authoritative_revision_gate():
+    from agent_platform.execution_contract import explicit_artifact_requirements,explicit_native_structure,authoritative_artifact_selection
+    prompt=("I want to evaluate commercial feasibility.\nIndependently:\n"
+            "1. Research five industries.\n"
+            "2. Build a comprehensive three-year financial model with working spreadsheet formulas, monthly projections.\n"
+            "3. Create a professional business plan and a 12-slide investor presentation.\n"
+            "4. Build an interactive workspace.\n"
+            "Save the deliverables, independently verify their contents.")
+    req=explicit_artifact_requirements(prompt)
+    assert req==[{"format":"xlsx"},{"format":"document"},{"format":"pptx"}]
+    assert explicit_native_structure(prompt,req)["xlsx"]["populated_months"]==36
+    files=[{"id":"draft","sha256":"a"*64,"filename":"model.xlsx"},
+           {"id":"final","sha256":"b"*64,"filename":"model.xlsx"}]
+    def quality(file,months):
+        return {"sha256":file["sha256"],"structural_readback":True,"formulas":144,
+                "all_formula_results_calculated":True,"populated_months":months,"monthly_formula_periods":months}
+    receipts={"draft":quality(files[0],12),"final":quality(files[1],36)}
+    result=authoritative_artifact_selection(prompt,req[:1],files,receipts)
+    assert result["selected"][0]["id"]=="final" and not result["pending"]
+    receipts["draft"]=quality(files[0],36)
+    assert authoritative_artifact_selection(prompt,req[:1],files,receipts)["pending"][0]["reason"]=="ambiguous_revision"
+    assert authoritative_artifact_selection(prompt,req[:1],files,receipts,["final"])["selected"][0]["id"]=="final"
+    assert explicit_artifact_requirements("Explain a financial model with spreadsheet formulas.")==[]
