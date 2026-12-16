@@ -288,7 +288,7 @@ async def recognition_proxy(ws:WebSocket,session_id:str):
     tasks=[]
     await ws.accept()
     try:
-        async with asyncio.timeout(70):
+        async with asyncio.timeout(310):
             async with connect(target,additional_headers={"cookie":cookie},
                 origin=IDENTITY_PUBLIC_ORIGIN,open_timeout=5,close_timeout=2,
                 max_size=1024*1024,max_queue=8,compression=None,proxy=None) as upstream:
