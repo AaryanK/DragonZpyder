@@ -498,3 +498,36 @@ def test_parallel_explicit_selection_and_no_fallback(monkeypatch):
     assert report["evidence_status"] == "insufficient"
     monkeypatch.setenv("DRAGONZPYDER_AGENT_SEARCH_PROVIDER", "ollama")
     assert w.interactive_search_provider() == "ollama"
+
+
+def test_shared_research_budget_preserves_explicit_reads_and_rate_limit_repair(monkeypatch):
+    from agent_platform import web_research as w
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED","1")
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_WEB_FETCH_ENABLED","1")
+    queries, reads, sleeps = [], [], []
+    urls = [f"https://example.org/source{i}" for i in range(5)]
+    async def research(query, **kwargs):
+        queries.append(query)
+        if len(queries) == 1:
+            return {"results": [], "search_attempts":[{"error_code":"http_rate_limited","retry_after_seconds":1.0}]}
+        return {"results":[{"url":url,"title":"Source"} for url in urls]}
+    async def fetch(url):
+        reads.append(url)
+        return {"ok":True,"url":url,"text":"verified source"}
+    async def sleep(seconds):
+        sleeps.append(seconds)
+    monkeypatch.setattr(w,"research_sources",research)
+    monkeypatch.setattr(w,"fetch_source",fetch)
+    monkeypatch.setattr(w.asyncio,"sleep",sleep)
+    async def run():
+        search, read = w.scoped_research_tools()
+        report=json.loads(await search.ainvoke({"query":"first research"}))
+        assert report["search_retry_count"]==1 and report["source_reads_remaining"]==6
+        assert len(reads)==2 and sleeps==[1.0]
+        assert json.loads(await read.ainvoke({"url":urls[4]}))["ok"]
+        for index in range(w.MAX_SEARCHES_PER_RUN-2):
+            await search.ainvoke({"query":f"new research {index}"})
+        denied=json.loads(await search.ainvoke({"query":"over budget"}))
+        assert denied["error_code"]=="research_search_quota_exhausted"
+        assert len(queries)==w.MAX_SEARCHES_PER_RUN and len(reads)==3
+    asyncio.run(run())
