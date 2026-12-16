@@ -19,7 +19,7 @@ import os
 import re
 import socket
 from datetime import datetime, timezone
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 
 import httpx
 from langchain_core.tools import tool
@@ -655,6 +655,47 @@ async def public_addresses(host: str) -> list[str]:
     return list(dict.fromkeys(item[4][0] for item in records))
 
 
+def normalized_doi(value):
+    if not isinstance(value,str):return None
+    value=value.strip().lower()
+    for prefix in ("https://doi.org/","http://doi.org/","doi:"):
+        if value.startswith(prefix):value=value[len(prefix):].strip()
+    return value if len(value)<=200 and re.fullmatch(r"10\.\d{4,9}/[a-z0-9][a-z0-9._;()/:-]{0,180}",value) else None
+
+
+def registry_doi(url):
+    if not safe_source_url(url):return None
+    parsed=urlsplit(url)
+    if parsed.hostname!="api.crossref.org" or parsed.query or not parsed.path.startswith("/works/"):
+        return None
+    return normalized_doi(unquote(parsed.path[len("/works/"):]))
+
+
+def crossref_record(raw,expected):
+    """Interpret only an exact work record from the registered API origin."""
+    try:
+        value=json.loads(raw)
+        item=value.get("message")
+        if (value.get("status")!="ok" or value.get("message-type")!="work" or not isinstance(item,dict)
+                or normalized_doi(item.get("DOI"))!=expected):
+            raise ValueError("Registry identity mismatch")
+        publisher=normalize_excerpt(item.get("publisher"),160)
+        resource=item.get("resource") or {}
+        primary=resource.get("primary") or {}
+        url=primary.get("URL")
+        if not publisher or not safe_source_url(url):
+            raise ValueError("Registry publisher destination missing")
+        host=urlsplit(url).hostname.lower().rstrip(".")
+        title=item.get("title")
+        title=normalize_excerpt(title[0],300) if isinstance(title,list) and title else ""
+        return {"doi":expected,"registry_record":True,"publisher_assertion":publisher,
+            "linked_hosts":[host],"authority_links":[{"host":host,"label":publisher}]},(
+            "DOI: "+expected+" Publisher: "+publisher+" Registered primary resource: "+url+" Title: "+title)
+    except (TypeError,AttributeError,KeyError,ValueError,RecursionError):
+        raise SourceReadUnavailable("Registry work identity or publisher destination not established",
+                                    code="source_authority_unconfirmed") from None
+
+
 class SourceText(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True)
@@ -668,6 +709,7 @@ class SourceText(HTMLParser):
         self.canonical = None
         self.linked_hosts = set()
         self.authority_links=[]
+        self.doi=None
         self._anchor=None
 
     def handle_starttag(self, tag, attrs):
@@ -691,6 +733,9 @@ class SourceText(HTMLParser):
                 self.publisher=normalize_excerpt(attributes.get("content"),160) or self.publisher
             if key in {"author","citation_author","article:author"}:
                 self.author=normalize_excerpt(attributes.get("content"),160) or self.author
+            if key in {"citation_doi","dc.identifier","dc.identifier.doi","prism.doi"}:
+                observed=normalized_doi(attributes.get("content"))
+                if observed:self.doi=observed
         if tag in {"script","style","template","noscript","svg"}:
             self.hidden += 1
 
@@ -731,6 +776,7 @@ async def fetch_source(url: str, *, resolver=None, client=None) -> dict:
     if not safe_source_url(url):
         raise SourceReadUnavailable("Unsafe source URL")
     host = urlsplit(url).hostname.lower().rstrip(".")
+    registered_doi=registry_doi(url)
     try:
         ipaddress.ip_address(host)
     except ValueError:
@@ -749,7 +795,7 @@ async def fetch_source(url: str, *, resolver=None, client=None) -> dict:
                         follow_redirects=False, verify=True, http2=False)
         async def read():
             async with client.stream("GET",target,headers={
-                "Host":host,"User-Agent":USER_AGENT,"Accept":"text/html, text/plain",
+                "Host":host,"User-Agent":USER_AGENT,"Accept":"application/json" if registered_doi else "text/html, text/plain",
                 "Accept-Encoding":"identity","Connection":"close",
             },extensions={"sni_hostname":host}) as response:
                 if response.status_code == 429:
@@ -763,7 +809,8 @@ async def fetch_source(url: str, *, resolver=None, client=None) -> dict:
                 if response.headers.get("content-encoding","identity").lower() not in {"","identity"}:
                     raise SourceReadUnavailable("Compressed response not accepted")
                 mime=response.headers.get("content-type","").split(";",1)[0].strip().lower()
-                if mime not in {"text/html","text/plain"}:
+                allowed_mime={"application/json"} if registered_doi else {"text/html","text/plain"}
+                if mime not in allowed_mime:
                     raise SourceReadUnavailable("Unsupported source media type")
                 length=response.headers.get("content-length")
                 if length is not None and (not length.isdecimal() or int(length)>MAX_SOURCE_BYTES):
@@ -778,10 +825,14 @@ async def fetch_source(url: str, *, resolver=None, client=None) -> dict:
         text=raw.decode("utf-8",errors="replace")
         published_at = None
         origin={"host":host,"transport":"public_https","publisher_assertion":None,"author_assertion":None,"canonical_url":None,"linked_hosts":[]}
-        if mime=="text/html":
+        if registered_doi:
+            registry,text=crossref_record(raw,registered_doi)
+            origin.update(registry)
+            truncated=False
+        elif mime=="text/html":
             parser=SourceText();parser.feed(text);parser.close()
             published_at = parser.published_at
-            origin.update(publisher_assertion=parser.publisher,author_assertion=parser.author,linked_hosts=sorted(parser.linked_hosts),authority_links=parser.authority_links)
+            origin.update(publisher_assertion=parser.publisher,author_assertion=parser.author,linked_hosts=sorted(parser.linked_hosts),authority_links=parser.authority_links,doi=parser.doi)
             if safe_source_url(parser.canonical) and urlsplit(parser.canonical).hostname.lower().rstrip(".")==host:
                 origin["canonical_url"]=parser.canonical
             text=" ".join(parser.parts)[:MAX_SOURCE_TEXT]
@@ -872,6 +923,7 @@ def observed_authority_binding(records,record,item):
         and source_origin.get("host")!=host
         and authority_origin_kind(source_origin.get("host"))
         and issuer_link_observed(source_origin,host,issuer)
+        and (not source_origin.get("registry_record") or (origin.get("doi") and origin["doi"]==source_origin.get("doi")))
         and issuer.casefold() in binding["authority_excerpt"].casefold())
 
 
@@ -944,6 +996,8 @@ def retained_source_record(value):
             "publisher_assertion":normalize_excerpt(origin.get("publisher_assertion"),160) or None,
             "author_assertion":normalize_excerpt(origin.get("author_assertion"),160) or None,
             "canonical_url":canonical if safe_source_url(canonical) and urlsplit(canonical).hostname.lower().rstrip(".")==host else None,
+            "doi":normalized_doi(origin.get("doi")),
+            "registry_record":origin.get("registry_record") is True and registry_doi(value["url"])==normalized_doi(origin.get("doi")) and bool(registry_doi(value["url"])),
             "linked_hosts":list(dict.fromkeys(linked)),
             "authority_links":[{"host":x["host"],"label":normalize_excerpt(x.get("label"),160)}
                 for x in (origin.get("authority_links") or [])[:32] if isinstance(x,dict) and x.get("host") in linked and isinstance(x.get("label"),str)] if isinstance(origin.get("authority_links"),list) else []}
@@ -1193,8 +1247,17 @@ def scoped_research_tools(source_records=None, *, persist_source=None, telemetry
         return json.dumps(report,ensure_ascii=False,separators=(",",":"))
 
     @tool("web_fetch")
-    async def fetch(url: str) -> str:
-        """Read an exact search-returned source or previously retained objective source. Recovered excerpts are explicitly marked and never trigger a network request. Reuse cached bytes and digest; transient failures may be repaired once."""
+    async def fetch(url: str, registry_for_source:bool=False) -> str:
+        """Read an exact search-returned or retained source. With registry_for_source=true, url must be an already read scholarly source whose actual metadata contains a DOI; read its exact Crossref work registration within the existing shared quota. No arbitrary registry URL grant. Recovered excerpts are not fresh requests."""
+        if registry_for_source:
+            async with lock:
+                source=records.get(url) or {}
+                doi=normalized_doi((source.get("source_origin") or {}).get("doi"))
+                if not doi:return json.dumps({"status":"failed","error_code":"source_authority_unconfirmed"})
+                url="https://api.crossref.org/works/"+quote(doi,safe="/")
+                if url not in allowed and len(allowed)>=40:
+                    return json.dumps({"status":"failed","error_code":"source_read_quota_exhausted"})
+                allowed.add(url)
         report=await read_granted(url)
         return json.dumps(report,ensure_ascii=False,separators=(",",":"))
     @tool("verify_source_excerpt")
@@ -1333,7 +1396,8 @@ def scoped_research_tools(source_records=None, *, persist_source=None, telemetry
                             or issuer.casefold() not in quote.casefold()
                             or source_origin.get("host")==origin.get("host")
                             or not authority_origin_kind(source_origin.get("host"))
-                            or not issuer_link_observed(source_origin,origin.get("host"),issuer)):
+                            or not issuer_link_observed(source_origin,origin.get("host"),issuer)
+                            or (source_origin.get("registry_record") and (not origin.get("doi") or origin["doi"]!=source_origin.get("doi")))):
                         return json.dumps({"status":"failed","error_code":"source_authority_unconfirmed"})
                     binding={"kind":"registry_link","issuer":issuer,"authority_url":authority_url,
                         "authority_sha256":authority_source_sha256,"authority_excerpt":quote}
