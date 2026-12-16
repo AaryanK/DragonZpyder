@@ -592,11 +592,28 @@ def native_tools(db_factory, *, owner, allowed_ids, run_id, authorize=None, qual
     if delivery_roles:
         from langchain.tools import ToolRuntime
 
-        async def create_document_from_workspace(name:str,kind:str,specification_path:str,runtime)->str:
-            """Render and independently read back a document from a JSON specification in the authorized virtual /workspace. Write/edit the JSON incrementally using existing virtual filesystem tools, then pass only its path here. The exact same native renderer, quality, storage and authorization checks apply. No real disk paths or remote URLs."""
+        async def inspect_workspace_document(specification_path:str,runtime)->dict:
+            """Read a completed virtual JSON draft and return its immutable canonical digest, for native rendering."""
+            from .effect_reconciliation import digest
             try:
                 await check_authority()
                 spec=workspace_document_spec(runtime.state,specification_path)
+                return {"specification_sha256":digest(spec),"specification_path":specification_path}
+            except (ValueError,TypeError,UnicodeError,RecursionError,AttributeError):
+                raise ToolException("Invalid or missing workspace JSON specification") from None
+        inspect_workspace_document.__annotations__["runtime"]=ToolRuntime
+        inspect_workspace_document=tool(inspect_workspace_document)
+        inspect_workspace_document.handle_tool_error=True
+        result.append(inspect_workspace_document)
+
+        async def create_document_from_workspace(name:str,kind:str,specification_path:str,specification_sha256:str,runtime)->str:
+            """Render and independently read back a document from a JSON specification in the authorized virtual /workspace. Write/edit the JSON incrementally using existing virtual filesystem tools, then call inspect_workspace_document and pass its path and exact digest here. The exact same native renderer, quality, storage and authorization checks apply. No real disk paths or remote URLs."""
+            try:
+                await check_authority()
+                spec=workspace_document_spec(runtime.state,specification_path)
+                from .effect_reconciliation import digest
+                if digest(spec)!=specification_sha256:
+                    raise ValueError("Workspace specification changed")
             except (ValueError,TypeError,UnicodeError,RecursionError,AttributeError):
                 raise ToolException("Invalid or missing workspace JSON specification; correct the draft before publication") from None
             return await create_document_artifact.coroutine(name=name,kind=kind,specification=spec)
