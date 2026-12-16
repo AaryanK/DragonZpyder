@@ -823,6 +823,91 @@ def monthly_workbook_evidence(book):
     return {"populated_months":populated,"monthly_formula_periods":formula_periods}
 
 
+def assumption_sensitivity_evidence(book,baseline=None):
+    """Recalculate a bounded perturbation of identifiable editable model inputs.
+
+    The evidence describes observed dependency behavior, not economic validity.
+    Inputs and formula values are never included in the public quality receipt.
+    """
+    from .workspace_local_formula import evaluate_workbook
+    if len(book.worksheets)>20 or sum(w.max_row*w.max_column for w in book.worksheets)>100000:
+        return {"assumptions_tested":0,"assumptions_affecting_formulas":0,"assumption_sensitivity_verified":False}
+    tested=responsive=0
+    try:
+        baseline=baseline if baseline is not None else evaluate_workbook(book,{},return_values=True)
+    except (ValueError,ArithmeticError,RecursionError):
+        return {"assumptions_tested":0,"assumptions_affecting_formulas":0,"assumption_sensitivity_verified":False}
+    candidates=[]
+    for ws in book.worksheets:
+        if len(candidates)>=4: break
+        # Explicit assumptions/inputs/drivers sheets. Don't perturb month axes,
+        # formula outputs, unrelated historical data or strings.
+        if not re.search(r"\b(?:assumptions?|inputs?|drivers?|parameters?)\b",ws.title.replace("_"," "),re.I):
+            continue
+        for row in ws.iter_rows(max_row=min(ws.max_row,60),max_col=min(ws.max_column,12)):
+            for j,cell in enumerate(row):
+                if len(candidates)>=4: break
+                if j==0 or cell.data_type=="f" or type(cell.value) not in (float,int) or not math.isfinite(cell.value):
+                    continue
+                label=row[j-1].value
+                if isinstance(label,str) and label.strip() and not re.fullmatch(r"(?:month|period|year|m)\s*\d*",label.strip(),re.I):
+                    candidates.append((ws,cell))
+            if len(candidates)>=4: break
+    for ws,cell in candidates:
+        old=cell.value
+        delta=(max(abs(old)*0.05,0.01) if "%" in cell.number_format else max(abs(old)*0.05,1))
+        if not math.isfinite(old+delta):
+            continue
+        tested+=1
+        try:
+            cell.value=old+delta
+            changed=evaluate_workbook(book,{},return_values=True)
+            # At least one calculated output beyond the assumption sheet must
+            # respond. A disconnected assumption or =0*input cannot pass.
+            if any(key[0]!=ws.title and type(value) in (int,float)
+                   and type(changed.get(key)) in (int,float)
+                   and not math.isclose(value,changed[key],rel_tol=1e-10,abs_tol=1e-10)
+                   for key,value in baseline.items()):
+                responsive+=1
+        except (ValueError,ArithmeticError,RecursionError):
+            pass
+        finally:
+            cell.value=old
+    return {"assumptions_tested":tested,"assumptions_affecting_formulas":responsive,
+            "assumption_sensitivity_verified":responsive>0}
+
+
+def financial_label_evidence(book):
+    """Find formula-backed cash-flow series and explicit break-even calculations.
+
+    Recognize common labels across horizontal and vertical layouts. No label
+    alone is credited: the associated cells must contain actual formulas.
+    """
+    cash=0; breakeven=False
+    for ws in book.worksheets:
+        if ws.max_row>500 or ws.max_column>500:
+            continue
+        grid=list(ws.iter_rows())
+        for axis in (grid,list(zip(*grid))):
+            if not axis: continue
+            for line in axis[:min(len(axis),500)]:
+                for j,cell in enumerate(line):
+                    if not isinstance(cell.value,str) or cell.data_type=="f": continue
+                    label=" ".join(re.sub(r"[^a-z0-9]+"," ",cell.value.casefold()).split())
+                    if re.search(r"\b(?:cash flow|cashflow|ending cash|closing cash|cash balance|net cash)\b",label):
+                        # Support series to the right or below the metric heading.
+                        tail=line[j+1:]
+                        contiguous=longest=0
+                        for value in tail:
+                            contiguous=contiguous+1 if value.data_type=="f" else 0
+                            longest=max(longest,contiguous)
+                        cash=max(cash,longest)
+                    if re.search(r"\bbreak even\b|\bbreakeven\b",label):
+                        if any(value.data_type=="f" for value in line[j+1:j+5]):
+                            breakeven=True
+    return {"cash_flow_formula_periods":cash,"break_even_formula_present":breakeven}
+
+
 def computer_workbook_evidence(data):
     """Bounded readback of generated workbooks; do not execute Office code."""
     with zipfile.ZipFile(BytesIO(data)) as archive:
@@ -853,7 +938,8 @@ def computer_workbook_evidence(data):
             calculated=0
         return {"format":"xlsx","structural_readback":True,"semantic_verified":False,"visual_reviewed":False,
                 "formulas":count,"formula_results_calculated":calculated,
-                "all_formula_results_calculated":bool(count) and count==calculated,**monthly_workbook_evidence(book)}
+                "all_formula_results_calculated":bool(count) and count==calculated,**monthly_workbook_evidence(book),
+                **(assumption_sensitivity_evidence(book) if count==calculated and count else {}),**financial_label_evidence(book)}
     finally:
         book.close()
 
@@ -916,6 +1002,8 @@ def native_quality_evidence(kind, data, spec):
                 formula_results_calculated=calculated,all_formula_results_calculated=bool(count) and count==calculated,
                 sheets=len(book.sheetnames),charts=sum(len(ws._charts) for ws in book.worksheets))
             evidence.update(monthly_workbook_evidence(book))
+            evidence.update(assumption_sensitivity_evidence(book))
+            evidence.update(financial_label_evidence(book))
             if count!=confirmed:
                 warnings.append("formula_values_not_all_checked")
         finally:
