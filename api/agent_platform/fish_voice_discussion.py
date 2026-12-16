@@ -59,14 +59,19 @@ class DiscussionSpeech:
         self.invalid=False;self.ended=False
         self.cancelled=asyncio.Event()
         self.text=""
+        self.audio_available=True
+    def disable_audio(self):
+        self.audio_available=False
+        while not self.phrases.empty():self.phrases.get_nowait()
     def cancel(self):
         self.invalid=True;self.cancelled.set()
     async def put(self,part):
-        if self.invalid:return
-        # Bounded queue and bounded timeout: no unbounded model/audio buffering.
-        await asyncio.wait_for(self.phrases.put(part),3)
+        if self.invalid or not self.audio_available:return
+        # A failed speech provider must not discard an otherwise valid text reply.
+        try:await asyncio.wait_for(self.phrases.put(part),3)
+        except asyncio.TimeoutError:self.disable_audio()
     async def input(self):
-        while not self.invalid:
+        while not self.invalid and self.audio_available:
             if self.ended and self.phrases.empty():return
             try:part=await asyncio.wait_for(self.phrases.get(),.1)
             except asyncio.TimeoutError:continue
@@ -117,6 +122,9 @@ async def generate(*,owner,event_id,question,history,progress,speech,authorize,o
             if tail.strip():await speech.put(tail)
         if speech.invalid or not speech.text.strip():return None
         return speech.text
+    except BaseException:
+        speech.cancel()
+        raise
     finally:
         speech.ended=True
         modality_context.reset(modality);origin_context.reset(origin)
