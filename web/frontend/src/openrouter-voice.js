@@ -317,6 +317,12 @@ export async function connectOpenRouterVoice({stream,sessionId,csrf,onData,onSta
             if(!muted)onDraft(String(event.text||"").slice(0,12000));
           }else if(event.kind==="resume"){
             onDraft("");
+          }else if(event.kind==="recognition_retry"){
+            onDraft("");awaitingVoiceTurn=false;
+            onState("Recognition recovering — please repeat if needed","listening");
+          }else if(event.kind==="idle_timeout"){
+            failed=true;stopSpeech();onDraft("");recognition.close();
+            onState("Voice paused after inactivity to save usage. Return to chat and restart voice.","error");
           }else if(event.kind==="user_turn"){
             if(!muted){awaitingVoiceTurn=true;for(const id of activeTurns)interruptedTurns.add(id);interruptPreview();stopSpeech();onState("Listening…","listening");}
           }else if(event.kind==="ignored"){
