@@ -4735,7 +4735,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         if emit is not None:
             emit({"type":"reset"})
     from .execution_contract import (
-        explicit_artifact_requirements, artifact_matches, artifact_delivery_evidence, native_structure_evidence, objective_checks,
+        explicit_artifact_requirements, artifact_matches, artifact_delivery_evidence, native_structure_evidence, objective_checks, authoritative_artifact_selection,
     )
     deferred_request = bool(workflow_draft or workflow or cron or event_subscription or event_requested or event_confirmation_id or confirmation_id or
                             _automatic_durable_requested(payload,authority))
@@ -4744,6 +4744,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     verified_outputs = []
     generated = []
     intermediate_artifacts=[]
+    preferred_ids=set()
     if artifact_tools:
         async with _conversation_db() as db:
             # to_jsonb permits older deployments without the additive role column.
@@ -4752,6 +4753,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 (to_jsonb(a)->>'editor_source') IS NOT NULL AS editable_source
                 FROM dz_agent_artifacts a WHERE owner_id=$1 AND run_id=$2 AND direction='generated'
                 AND storage_state='ready' ORDER BY created_at""",user,artifact_run)
+            preferred_ids={str(row["id"]) for row in files if row["delivery_role"]=="final"}
             generated = [{**artifacts.metadata(row),"editable_source":bool(row.get("editable_source"))} for row in files if row["delivery_role"]!="intermediate"]
             intermediate_artifacts=[{**artifacts.metadata(row),"delivery_role":"intermediate"}
                                     for row in files if row["delivery_role"]=="intermediate"]
@@ -4799,12 +4801,19 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                     pass
     delivery = artifact_delivery_evidence(requirements, verified_outputs)
     delivery["structure"] = native_structure_evidence(objective_message, requirements, verified_outputs, quality_receipts)
-    if delivery["missing"] or delivery["structure"]["missing"]:
+    revisions=authoritative_artifact_selection(objective_message,requirements,verified_outputs,quality_receipts,preferred_ids)
+    delivery["authoritative_revisions"]=revisions
+    authoritative_ids={entry["id"] for entry in revisions["selected"]}
+    for info in generated:
+        if any(artifact_matches(req,info) for req in requirements):
+            info["delivery_state"]="verified_revision" if info["id"] in authoritative_ids else "draft_or_unconfirmed"
+    if delivery["missing"] or delivery["structure"]["missing"] or revisions["pending"]:
         from .runtime import reconcile_failure_response
         missing = ", ".join(req.get("filename", req.get("format", "file"))
                             for req in delivery["missing"])
         structure = ", ".join(f"{item['output']}: {item['metric']} {'<=' if item['metric']=='max_duration_ms' else '>='} {item['minimum']}" for item in delivery["structure"]["missing"])
-        missing = "; ".join(part for part in (missing, structure) if part)
+        revision_missing=", ".join(item["requirement"].get("filename",item["requirement"].get("format","file"))+": "+item["reason"] for item in revisions["pending"])
+        missing = "; ".join(part for part in (missing, structure, revision_missing) if part)
         reconcile_failure_response(report, report.get("termination_reason") or "artifact_requirements_unmet",
                                    "Requested downloadable output was not fully verified. Missing or unconfirmed: " + missing +
                                    ". Any published files are listed separately.")
