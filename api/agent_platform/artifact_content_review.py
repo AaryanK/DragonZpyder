@@ -59,6 +59,32 @@ def generated_text(kind,data):
     finally:
         book.close()
 
+def qualified_review(quality,fid,sha,objective):
+    review=quality.get("content_review",{})
+    expected={c["criterion_id"] for c in criteria_for(objective)}
+    criteria=review.get("criteria")
+    return bool(expected and quality.get("structural_readback") is True
+        and quality.get("sha256")==sha and review.get("source_sha256")==sha
+        and review.get("artifact_id")==fid
+        and review.get("objective_sha256")==hashlib.sha256(objective.encode()).hexdigest()
+        and review.get("reviewer")=="verifier_specialist" and review.get("text_truncated") is False
+        and isinstance(criteria,list) and len(criteria)==len(expected)
+        and all(isinstance(c,dict) for c in criteria)
+        and {c.get("criterion_id") for c in criteria}==expected
+        and any(c.get("status")=="supported" for c in criteria)
+        and all(c.get("status") in ("supported","not_applicable") for c in criteria)
+        and all(c.get("status")!="supported" or isinstance(c.get("excerpt_sha256"),str)
+                and re.fullmatch(r"[a-f0-9]{64}",c["excerpt_sha256"]) for c in criteria))
+
+
+def qualified_visual(quality,sha):
+    pages=quality.get("visual_total_pages")
+    return (quality.get("sha256")==sha and quality.get("visual_reviewed") is True
+        and quality.get("visual_coverage_complete") is True
+        and type(pages) is int and 1<=pages<=100
+        and quality.get("visual_reviewed_pages")==pages)
+
+
 def bound_review_tools(db_factory,*,owner,allowed,run_id,conversation_id,authorize,objective,quality_receipts):
     from langchain_core.tools import tool,ToolException
     from .artifacts import get_for_run
@@ -152,34 +178,94 @@ def bound_review_tools(db_factory,*,owner,allowed,run_id,conversation_id,authori
             return {"status":"returned","review":review,"review_observed":True,"semantic_verified":False}
         except (ValueError,TypeError,KeyError,AttributeError,UnicodeError,RecursionError,PermissionError):
             raise ToolException("Content review rejected; exact criteria, verified revision and supporting excerpts required.") from None
+    @tool
+    async def reconcile_generated_revision(parent_id:str,parent_sha256:str,candidate_id:str,candidate_sha256:str)->dict:
+        """Verifier only. After the root regenerates a defective PDF, DOCX, PPTX or XLSX with the same requested filename, independently review the candidate's full rendered pages and original criteria, then bind it to the exact previous generated revision. This does not delete or overwrite either file. Numeric and external claim checks remain separate and must be repeated for changed bytes."""
+        try:
+            parent_uuid,candidate_uuid=UUID(parent_id),UUID(candidate_id)
+            if parent_uuid==candidate_uuid or parent_sha256==candidate_sha256:
+                raise ValueError("Distinct immutable revisions required")
+            await authorize()
+            async with db_factory() as db:
+                parent,_=await get_for_run(db,owner=owner,file_id=parent_uuid,selected_ids=allowed,
+                    run_id=run_id,conversation_id=conversation_id)
+                candidate,_=await get_for_run(db,owner=owner,file_id=candidate_uuid,selected_ids=allowed,
+                    run_id=run_id,conversation_id=conversation_id)
+                if (parent.get("direction")!="generated" or candidate.get("direction")!="generated"
+                        or parent["filename"]!=candidate["filename"] or parent["content_type"]!=candidate["content_type"]
+                        or parent["sha256"]!=parent_sha256 or candidate["sha256"]!=candidate_sha256):
+                    raise ValueError("Revision identity or format mismatch")
+                prior=quality_receipts.get(candidate_id,{})
+                if not qualified_review(prior,candidate_id,candidate_sha256,objective) or not qualified_visual(prior,candidate_sha256):
+                    raise ValueError("Full independent content and visual review required")
+                review=prior["content_review"]
+                binding={"parent_id":parent_id,"parent_sha256":parent_sha256,"candidate_id":candidate_id,
+                    "candidate_sha256":candidate_sha256,"visual_total_pages":prior["visual_total_pages"],
+                    "visual_reviewed_pages":prior["visual_reviewed_pages"],"reviewer":"verifier_specialist"}
+                await authorize()
+                async with db.transaction():
+                    await db.execute("SELECT pg_advisory_xact_lock(hashtextextended($1,0))","dz-artifacts:"+owner)
+                    # All lineage mutations use the same owner lock as publication.
+                    current=await db.fetchrow("""SELECT parent_artifact_id,sha256 FROM dz_agent_artifacts
+                        WHERE owner_id=$1 AND id=$2 AND run_id=$3 AND direction='generated'
+                        AND storage_state='ready' AND COALESCE(delivery_role,'unclassified')<>'intermediate' FOR UPDATE""",
+                        owner,candidate_uuid,run_id)
+                    if current is None or current["sha256"]!=candidate_sha256 or current["parent_artifact_id"] not in (None,parent_uuid):
+                        raise ValueError("Candidate publication changed")
+                    seen={candidate_uuid}
+                    node=parent_uuid
+                    for _ in range(64):
+                        if node in seen:raise ValueError("Revision cycle")
+                        seen.add(node)
+                        row=await db.fetchrow("""SELECT parent_artifact_id,sha256 FROM dz_agent_artifacts
+                            WHERE owner_id=$1 AND id=$2 AND direction='generated' AND storage_state='ready'
+                            AND COALESCE(delivery_role,'unclassified')<>'intermediate'""",owner,node)
+                        if row is None or (node==parent_uuid and row["sha256"]!=parent_sha256):
+                            raise ValueError("Parent revision unavailable")
+                        node=row["parent_artifact_id"]
+                        if node is None:break
+                    else:raise ValueError("Revision lineage bound exceeded")
+                    competing=await db.fetchval("""SELECT EXISTS(SELECT 1 FROM dz_agent_artifacts
+                        WHERE owner_id=$1 AND parent_artifact_id=$2 AND id<>$3
+                        AND direction='generated' AND storage_state='ready'
+                        AND COALESCE(delivery_role,'unclassified')<>'intermediate')""",owner,parent_uuid,candidate_uuid)
+                    if competing:raise ValueError("Competing qualified revision")
+                    updated=await db.fetchval("""UPDATE dz_agent_artifact_content_reviews
+                        SET review=review || $6::jsonb,updated_at=now()
+                        WHERE owner_id=$1 AND artifact_id=$2 AND source_sha256=$3 AND objective_sha256=$4 AND run_id=$5
+                        AND review=$7::jsonb RETURNING artifact_id""",owner,candidate_uuid,candidate_sha256,
+                        objective_digest,run_id,json.dumps({"revision_reconciliation":binding}),json.dumps(review))
+                    if updated!=candidate_uuid:raise ValueError("Independent review changed")
+                    changed=await db.fetchval("""UPDATE dz_agent_artifacts SET parent_artifact_id=$4
+                        WHERE owner_id=$1 AND id=$2 AND run_id=$3 AND storage_state='ready'
+                        RETURNING id""",owner,candidate_uuid,run_id,parent_uuid)
+                    if changed!=candidate_uuid:raise ValueError("Revision lineage unconfirmed")
+                quality_receipts[candidate_id]={**prior,"repair_parent_id":parent_id,
+                    "repair_parent_sha256":parent_sha256,
+                    "content_review":{**review,"revision_reconciliation":binding}}
+                return {"status":"returned","candidate_id":candidate_id,"candidate_sha256":candidate_sha256,
+                    "parent_id":parent_id,"parent_sha256":parent_sha256,
+                    "revision_reconciled":True,"semantic_verified":False}
+        except Exception:
+            raise ToolException("Revision reconciliation denied or unconfirmed; exact authorized bytes, independent full visual/content review and unambiguous lineage required.") from None
+
     inspect_generated_artifact_for_review.handle_tool_error=True
     record_generated_artifact_review.handle_tool_error=True
-    return [inspect_generated_artifact_for_review,record_generated_artifact_review]
+    reconcile_generated_revision.handle_tool_error=True
+    return [inspect_generated_artifact_for_review,record_generated_artifact_review,reconcile_generated_revision]
 
 def required_content_review(prompt,revisions,quality_receipts):
     """Acknowledge observed specialist review, not universal semantic truth."""
     required=isinstance(prompt,str) and bool(re.search(
         r"\b(?:independently\s+verify|independent\s+verification|verify\s+(?:all|every)\s+(?:deliverables?|artifacts?|outputs?|files?)|semantic\s+verification|review\s+(?:the\s+)?(?:content|deliverables?))\b",prompt,re.I))
     if not required:return {"required":False,"missing":[],"reviewed":[],"semantic_verified":False}
-    expected={c["criterion_id"] for c in criteria_for(prompt)}
-    objective_digest=hashlib.sha256(prompt.encode()).hexdigest()
     missing=[]; reviewed=[]
     for item in revisions.get("selected",[]):
         req=item.get("requirement",{})
         kind=req.get("format") or req.get("filename","").rsplit(".",1)[-1].lower()
         if kind not in ("document","pdf","docx","pptx","xlsx"):continue
         fid=item.get("id")
-        quality=quality_receipts.get(fid,{})
-        review=quality.get("content_review",{})
-        criteria=review.get("criteria")
-        if (quality.get("sha256")==item.get("sha256") and review.get("source_sha256")==item.get("sha256")
-            and review.get("artifact_id")==fid and review.get("objective_sha256")==objective_digest
-            and review.get("reviewer")=="verifier_specialist" and review.get("text_truncated") is False and isinstance(criteria,list)
-            and len(criteria)==len(expected) and all(isinstance(c,dict) for c in criteria)
-            and {c.get("criterion_id") for c in criteria}==expected
-            and any(c.get("status")=="supported" for c in criteria)
-            and all(c.get("status") in ("supported","not_applicable") for c in criteria)
-            and all(c.get("status")!="supported" or isinstance(c.get("excerpt_sha256"),str) and re.fullmatch(r"[a-f0-9]{64}",c["excerpt_sha256"]) for c in criteria)):
+        if qualified_review(quality_receipts.get(fid,{}),fid,item.get("sha256"),prompt):
             reviewed.append(fid)
         else:missing.append(fid)
     return {"required":True,"missing":missing,"reviewed":reviewed,"semantic_verified":False}
@@ -206,4 +292,27 @@ async def restore_content_reviews(db,*,owner,run_id,objective,verified,quality_r
         try:review=json.loads(value) if isinstance(value,str) else value
         except (TypeError,ValueError):continue
         if isinstance(review,dict) and review.get("artifact_id")==fid and review.get("source_sha256")==sha and review.get("objective_sha256")==digest:
-            quality_receipts[fid]={**prior,"content_review":review}
+            updated={**prior,"content_review":review}
+            binding=review.get("revision_reconciliation")
+            if (isinstance(binding,dict) and binding.get("candidate_id")==fid
+                    and binding.get("candidate_sha256")==sha and binding.get("reviewer")=="verifier_specialist"
+                    and qualified_review(updated,fid,sha,objective)
+                    and type(binding.get("visual_total_pages")) is int
+                    and 1<=binding["visual_total_pages"]<=100
+                    and binding.get("visual_reviewed_pages")==binding["visual_total_pages"]):
+                try:
+                    parent_id=UUID(binding["parent_id"])
+                    parent_sha=binding["parent_sha256"]
+                    matched=await db.fetchval("""SELECT EXISTS(SELECT 1 FROM dz_agent_artifacts c
+                        JOIN dz_agent_artifacts p ON p.owner_id=c.owner_id AND p.id=c.parent_artifact_id
+                        WHERE c.owner_id=$1 AND c.id=$2 AND c.sha256=$3 AND c.parent_artifact_id=$4
+                        AND p.sha256=$5 AND c.storage_state='ready' AND p.storage_state='ready'
+                        AND c.direction='generated' AND p.direction='generated')""",
+                        owner,UUID(fid),sha,parent_id,parent_sha)
+                    if matched is True:
+                        updated.update(repair_parent_id=str(parent_id),repair_parent_sha256=parent_sha,
+                            visual_reviewed=True,visual_coverage_complete=True,
+                            visual_total_pages=binding["visual_total_pages"],visual_reviewed_pages=binding["visual_reviewed_pages"])
+                except Exception:
+                    pass
+            quality_receipts[fid]=updated

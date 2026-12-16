@@ -24,6 +24,10 @@ class ObservedModelCallLimitMiddleware(ModelCallLimitMiddleware):
         self._telemetry=telemetry
         self._scope=scope
 
+    @property
+    def name(self):
+        return "ModelCallLimitMiddleware"
+
     @hook_config(can_jump_to=["end"])
     def before_model(self,state,runtime):
         try:
@@ -55,6 +59,10 @@ class ObservedToolCallLimitMiddleware(ToolCallLimitMiddleware):
         self._telemetry=telemetry
         self._scope=scope
         self._metric="delegations" if self.tool_name=="task" else str(self.tool_name)+"_calls"
+
+    @property
+    def name(self):
+        return "ToolCallLimitMiddleware"+("["+self.tool_name+"]" if self.tool_name else "")
 
     @hook_config(can_jump_to=["end"])
     def after_model(self,state,runtime):
