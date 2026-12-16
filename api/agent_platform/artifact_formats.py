@@ -1039,3 +1039,102 @@ def native_quality_evidence(kind, data, spec):
             missing.append("all_formula_values_checked")
     evidence.update(warnings=sorted(set(warnings)),requirements_missing=missing)
     return evidence
+
+
+def office_text_blocks(kind,data):
+    """Bounded static extraction of generated Office text; no external resolution."""
+    from xml.etree import ElementTree as ET
+    if kind not in ("docx","pptx"): raise ValueError("Supported Office text required")
+    validate_generated_format("generated."+kind,MIME[kind],data)
+    blocks=[]
+    with zipfile.ZipFile(BytesIO(data)) as z:
+        names=z.namelist()
+        targets=["word/document.xml"] if kind=="docx" else sorted(n for n in names if re.fullmatch(r"ppt/slides/slide[1-9][0-9]*\.xml",n))
+        if not 1<=len(targets)<=100: raise ValueError("Office text bounds exceeded")
+        total=0
+        for name in targets:
+            info=z.getinfo(name)
+            total+=info.file_size
+            if info.file_size>2*1024*1024 or total>8*1024*1024:
+                raise ValueError("Office text bounds exceeded")
+            raw=z.read(name)
+            if b"\x00" in raw or re.search(rb"<!\s*(DOCTYPE|ENTITY)",raw,re.I):
+                raise ValueError("Unsafe Office XML")
+            root=ET.fromstring(raw.decode("utf-8-sig"))
+            for node in root.iter():
+                tag=node.tag.rsplit("}",1)[-1]
+                if tag not in ("p","tr"): continue
+                text=" ".join((child.text or "") for child in node.iter() if child.tag.rsplit("}",1)[-1]=="t")
+                if text.strip(): blocks.append(text[:4000])
+                if len(blocks)>4000: raise ValueError("Office text blocks exceeded")
+    return blocks
+
+
+def verify_numeric_artifact_claims(workbook_data,targets,checks):
+    """Independently calculate workbook cells and compare exact labeled Office claims.
+
+    The model may propose which claims to check; the runtime decides whether the
+    stored bytes agree. This is limited numeric evidence, not comprehensive
+    factual or semantic validation.
+    """
+    from openpyxl import load_workbook
+    from openpyxl.utils.cell import coordinate_to_tuple
+    from .workspace_local_formula import evaluate_workbook
+    from .effect_reconciliation import digest
+    if not isinstance(checks,list) or not 1<=len(checks)<=24:
+        raise ValueError("Invalid claim count")
+    quality=computer_workbook_evidence(workbook_data)
+    if quality.get("all_formula_results_calculated") is not True:
+        raise ValueError("Workbook formula calculation unconfirmed")
+    book=load_workbook(BytesIO(workbook_data),read_only=False,keep_links=False)
+    results=[]
+    try:
+        values=evaluate_workbook(book,{},return_values=True)
+        target_text={ident:office_text_blocks(kind,raw) for ident,(kind,raw) in targets.items()}
+        seen=set()
+        for check in checks:
+            if not isinstance(check,dict) or set(check)!={"target_file_id","sheet","cell","label","scale"}:
+                raise ValueError("Invalid claim fields")
+            fid,sheet,address,label,scale=(check[k] for k in ("target_file_id","sheet","cell","label","scale"))
+            if (not all(isinstance(v,str) for v in (fid,sheet,address,label,scale))
+                or fid not in target_text or sheet not in book.sheetnames
+                or not re.fullmatch(r"[A-Z]{1,2}[1-9][0-9]{0,2}",address)
+                or not 2<=len(label.strip())<=100 or scale not in ("number","percent","thousands","millions")):
+                raise ValueError("Invalid numeric claim")
+            key=digest(check)
+            if key in seen: raise ValueError("Duplicate numeric claim")
+            seen.add(key)
+            row,col=coordinate_to_tuple(address)
+            formula=(sheet,row,col) in values
+            value=values.get((sheet,row,col),book[sheet][address].value)
+            if type(value) not in (int,float) or not math.isfinite(value):
+                results.append({"claim_id":key,"target_file_id":fid,"status":"source_not_numeric","formula_backed":formula})
+                continue
+            factor={"number":1,"percent":100,"thousands":0.001,"millions":0.000001}[scale]
+            expected=value*factor
+            # Deliberately require a numeric value immediately after the exact
+            # label, optionally with punctuation/currency; no loose substring
+            # matching elsewhere in the file.
+            number_pattern=r"(?P<value>\(?[+-]?\s*[$€£]?\s*(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?\)?)(?![\d,.])"
+            pattern=re.compile(r"(?<!\w)"+re.escape(label.strip())+r"(?!\w)\s*(?:[:=–—-]\s*)?"+number_pattern+r"\s*(?P<unit>%|[kKmM])?(?!\w)",re.I)
+            observed=[]
+            for block in target_text[fid]:
+                for match in pattern.finditer(block):
+                    token=match.group("value")
+                    unit=(match.group("unit") or "").lower()
+                    if scale=="percent" and unit!="%": continue
+                    if scale=="thousands" and unit!="k": continue
+                    if scale=="millions" and unit!="m": continue
+                    if scale=="number" and unit: continue
+                    negative=token.strip().startswith("(")
+                    raw=re.sub(r"[^0-9.+-]","",token)
+                    try: actual=float(raw)*(-1 if negative else 1)
+                    except ValueError: continue
+                    if math.isfinite(actual): observed.append(actual)
+            tolerance=0.0050000001 if scale in ("number","percent") else 0.0000050000001
+            status=("missing" if not observed else "matched" if all(math.isclose(v,expected,rel_tol=1e-10,abs_tol=tolerance) for v in observed) else "mismatch")
+            results.append({"claim_id":key,"target_file_id":fid,"status":status,"formula_backed":formula,
+                "expected":expected,"observed":list(dict.fromkeys(observed))[:8]})
+    finally:
+        book.close()
+    return results
