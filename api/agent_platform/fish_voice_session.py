@@ -13,7 +13,7 @@ from starlette.websockets import WebSocketDisconnect
 
 from . import openrouter_voice as voice
 from .fish_realtime_protocol import ASR_MODEL, asr_audio
-from .fish_realtime_transport import asr_key, asr_socket, decode, send, MAX_SECONDS, stream_tts, tts_config
+from .fish_realtime_transport import asr_key, asr_socket, decode, send, asr_limits, stream_tts, tts_config
 from .fish_voice_preview import Preview, eligible
 from usage_ledger import ledger
 
@@ -67,14 +67,18 @@ async def final_turn(owner,session_id,event,transcript,request,preview=None):
 
 async def run(ws,session_id):
     key=asr_key()
-    if not key or not ledger.available or not voice.enabled():
+    limits=asr_limits()
+    if not key or limits is None or not ledger.available or not voice.enabled():
         await ws.close(code=4403);return
     # WebSocket HTTP handshake has no arbitrary CSRF header. Authenticate
     # a bounded first application message using the canonical browser verifier.
+    max_seconds,idle_seconds=limits
     await ws.accept()
     reserved=None;started=None;received=0;reason="connection_interrupted"
     tasks=[];turns=asyncio.Queue(maxsize=1);active_preview=None
     muted=False;discard_through=-1;open_turn=-1
+    working=False;speaking=False;last_activity=time.monotonic();speech_open=False
+    audio_lag_ms=0
     lock=asyncio.Lock()
     async def publish(event):
         async with lock:
@@ -97,14 +101,15 @@ async def run(ws,session_id):
         corr=read_correlation({k.lower():v for k,v in origin_headers(owner,reserved,role="media").items()},trusted=True,operation="transcription")
         if not await ledger.record(request_id=str(reserved),app_id="agent-voice",trace_id=reserved.hex,
             requested_model="fish-audio/"+ASR_MODEL,served_model=None,generation_id=None,status="reserved",
-            duration_ms=0,response=None,request_payload={"model":ASR_MODEL,"max_seconds":MAX_SECONDS},**corr):
+            duration_ms=0,response=None,request_payload={"model":ASR_MODEL,"max_seconds":max_seconds},**corr):
             raise ValueError("Accounting unavailable")
         started=time.monotonic()
-        async with asyncio.timeout(MAX_SECONDS):
+        async with asyncio.timeout(max_seconds):
             async with asr_socket(key) as (provider,state):
-                await publish({"kind":"ready","max_seconds":MAX_SECONDS})
+                last_activity=time.monotonic()
+                await publish({"kind":"ready","max_seconds":max_seconds,"idle_seconds":idle_seconds})
                 async def capture():
-                    nonlocal received,active_preview,muted,discard_through
+                    nonlocal received,active_preview,muted,discard_through,speaking,last_activity
                     last_check=0.0
                     while True:
                         packet=await ws.receive()
@@ -116,7 +121,7 @@ async def run(ws,session_id):
                             # Limit total audio as well as wall time; reject burst uploads
                             # that could cost more than the admitted connection duration.
                             received+=len(raw)
-                            if received>MAX_SECONDS*32000 or received>(time.monotonic()-started+1)*32000:
+                            if received>max_seconds*32000 or received>(time.monotonic()-started+1)*32000:
                                 raise ValueError("Audio allowance exceeded")
                             await send(provider,asr_audio(bytes(len(raw)) if muted else raw))
                         else:
@@ -131,31 +136,43 @@ async def run(ws,session_id):
                             elif control=={"interrupt":True}:
                                 if active_preview:active_preview.cancel()
                             elif set(control)=={"speaking"} and type(control["speaking"]) is bool:
-                                await send(provider,{"type":"agent_speaking","speaking":control["speaking"]})
+                                speaking=control["speaking"]
+                                last_activity=time.monotonic()
+                                await send(provider,{"type":"agent_speaking","speaking":speaking})
                             else:raise ValueError("Invalid voice control")
                 async def recognize():
-                    nonlocal open_turn,discard_through
+                    nonlocal open_turn,discard_through,last_activity,speech_open,audio_lag_ms
                     last_check=0.0
                     async for raw in provider:
                         if time.monotonic()>=last_check:
                             await voice.authority(owner,session_id);last_check=time.monotonic()+1
                         packet=decode(raw)
-                        if packet.get("type")=="error":raise ValueError("ASR provider interrupted")
+                        if packet.get("type")=="error" and not (packet.get("recoverable") is True and packet.get("error_type")=="engine_error"):
+                            raise ValueError("ASR provider interrupted")
                         index=packet.get("turn_index")
                         if type(index) is int and index>=0:
                             open_turn=max(open_turn,index)
                             if muted:discard_through=max(discard_through,index)
                         event=state.accept(packet)
+                        audio_lag_ms=max(0,state.received_ms-state.processed_ms)
+                        if audio_lag_ms>5000:raise ValueError("Recognition falling behind live audio")
                         if event is None:continue
                         if event["kind"]=="closed":return
+                        if event["kind"]=="recoverable_error":
+                            await publish({"kind":"recognition_retry"});continue
+                        if event["kind"] in ("final","ignored"):
+                            speech_open=False
                         if muted or event.get("turn",-1)<=discard_through:continue
+                        if event["kind"] in ("speech_start","draft","preview","user_turn","final","resume"):
+                            last_activity=time.monotonic()
+                            if event["kind"]!="final":speech_open=True
                         if event["kind"]=="user_turn" and active_preview:active_preview.cancel()
                         if event["kind"]=="final":
                             eid=uuid5(session_id,"fish-turn:"+str(event["turn"]))
                             if turns.full():
                                 await publish({"kind":"error","code":"follow_up_queue_full"})
                                 return
-                            turns.put_nowait((eid,event["text"]))
+                            turns.put_nowait((eid,event["text"],event.get("language_code")))
                         else:
                             await publish(event)
                 async def play_preview(eid,preview):
@@ -204,10 +221,11 @@ async def run(ws,session_id):
                     return success
 
                 async def execute():
-                    nonlocal active_preview
+                    nonlocal active_preview,working,last_activity
                     while True:
-                        eid,transcript=await turns.get()
-                        await publish({"kind":"accepted","event_id":str(eid),"transcript":transcript})
+                        eid,transcript,language=await turns.get()
+                        working=True
+                        await publish({"kind":"accepted","event_id":str(eid),"transcript":transcript,"language_code":language})
                         # A narrow, opt-in conversational fast path uses the
                         # canonical root stream. Tool-bearing replies stay committed-only.
                         preview=Preview() if (os.getenv("DRAGONZPYDER_FISH_TOKEN_TTS_EVALUATION")=="1"
@@ -240,7 +258,15 @@ async def run(ws,session_id):
                                 player.cancel()
                                 await asyncio.gather(player,return_exceptions=True)
                             active_preview=None
-                tasks=[asyncio.create_task(fn()) for fn in (capture,recognize,execute)]
+                            working=False;last_activity=time.monotonic()
+                async def idle_watch():
+                    while True:
+                        await asyncio.sleep(1)
+                        # Do not interrupt an active turn or ongoing agent task.
+                        if not (working or speaking or speech_open or not turns.empty()) and time.monotonic()-last_activity>=idle_seconds:
+                            await publish({"kind":"idle_timeout"})
+                            return
+                tasks=[asyncio.create_task(fn()) for fn in (capture,recognize,execute,idle_watch)]
                 done,_=await asyncio.wait(tasks,return_when=asyncio.FIRST_COMPLETED)
                 for task in done:task.result()
                 reason="connection_closed"
@@ -259,7 +285,7 @@ async def run(ws,session_id):
                             trace_id=reserved.hex,requested_model="fish-audio/"+ASR_MODEL,served_model="fish-audio/"+ASR_MODEL,
                             generation_id=None,status="ok" if reason=="connection_closed" else "error",
                             duration_ms=int((time.monotonic()-started)*1000),
-                            response={"provider":"fish-audio","audio_bytes":received},request_payload={"model":ASR_MODEL},
+                            response={"provider":"fish-audio","audio_bytes":received,"last_asr_lag_ms":audio_lag_ms},request_payload={"model":ASR_MODEL},
                             failure_code=None if reason=="connection_closed" else reason,**corr)
                 except Exception:pass
             try:await ws.close(code=1000)
