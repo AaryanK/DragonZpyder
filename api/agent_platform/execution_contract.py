@@ -244,6 +244,15 @@ def explicit_native_structure(prompt: str, requirements: list[dict]) -> dict:
             if 0<lo<=hi and hi*unit<=600000:
                 metrics.update(min_duration_ms=lo*unit,max_duration_ms=hi*unit)
         result[kind]=metrics
+    if "xlsx" in kinds:
+        metrics={}
+        months=re.search(r"\b(\d{1,3})\s*[- ]?\s*months?\b",text,re.I)
+        formulas=bool(re.search(r"\bformulas?\b",text,re.I) and not re.search(r"\b(?:no|without|exclude)\s+(?:any\s+)?formulas?\b",text,re.I))
+        if months and 1<=int(months.group(1))<=500:
+            metrics["populated_months"]=int(months.group(1))
+            if formulas: metrics["monthly_formula_periods"]=int(months.group(1))
+        if formulas: metrics.update(formulas=1,all_formula_results_calculated=True)
+        if metrics: result["xlsx"]=metrics
     if exclude_document_structure:
         return result
     for kind in kinds & {"pdf","docx"}:
@@ -278,7 +287,7 @@ def native_structure_evidence(prompt, requirements, verified_files, quality_rece
             if q.get("structural_readback") is not True:
                 return False
             video=kind in {"video","mp4","webm","mov","mkv","avi","m4v"}
-            if video and (not isinstance(f.get("sha256"),str) or q.get("sha256")!=f["sha256"]):
+            if (video or kind=="xlsx") and (not isinstance(f.get("sha256"),str) or q.get("sha256")!=f["sha256"]):
                 return False
             observed=q.get("duration_ms" if metric in ("min_duration_ms","max_duration_ms") else metric)
             if target is True:
@@ -286,7 +295,7 @@ def native_structure_evidence(prompt, requirements, verified_files, quality_rece
             return type(observed) is int and (observed<=target if metric=="max_duration_ms" else observed>=target)
         # For a video, do not assemble a passing result from separate drafts:
         # one exact published digest must satisfy every structural constraint.
-        if kind in {"video","mp4","webm","mov","mkv","avi","m4v"}:
+        if kind in {"video","mp4","webm","mov","mkv","avi","m4v","xlsx"}:
             matches=[f for f in matches if all(meets(f,m,t) for m,t in metrics.items())]
         for metric,target in metrics.items():
             matching_ids=[f["id"] for f in matches if isinstance(f.get("id"),str) and meets(f,metric,target)]
