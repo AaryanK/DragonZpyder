@@ -27,3 +27,9 @@ CREATE INDEX IF NOT EXISTS dz_fish_voice_budget_day
 
 ALTER TABLE dz_native_voice_sessions ADD COLUMN IF NOT EXISTS fish_voice_route text NOT NULL DEFAULT 'legacy'
     CHECK(fish_voice_route IN ('legacy','fish','buffered'));
+
+ALTER TABLE dz_fish_voice_context ADD COLUMN IF NOT EXISTS conversation_id uuid
+    REFERENCES dz_first_party_conversations(id) ON DELETE CASCADE;
+ALTER TABLE dz_native_voice_sessions ADD COLUMN IF NOT EXISTS fish_context_epoch bigint NOT NULL DEFAULT 0;
+CREATE INDEX IF NOT EXISTS dz_fish_voice_context_conversation
+    ON dz_fish_voice_context(owner_id,conversation_id,created_at DESC);
