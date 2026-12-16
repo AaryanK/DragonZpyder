@@ -17,6 +17,8 @@ from openpyxl.formula import Tokenizer
 from openpyxl.utils.cell import coordinate_to_tuple
 
 _CELL=re.compile(r"\$?([A-Za-z]{1,2})\$?([1-9][0-9]{0,2})\Z")
+MAX_FORMULAS_PER_SHEET=1000
+MAX_FORMULAS_PER_WORKBOOK=3000
 MAX_DEPENDENCIES=300_000
 MAX_OPERATIONS=600_000
 # (minimum, maximum) argument counts, checked even in unevaluated branches.
@@ -182,7 +184,8 @@ def compile_workbook(formulas_by_sheet):
     names={name.casefold():name for name in formulas_by_sheet}
     plans={}; dependencies={}; budget=0
     for sheet,formulas in formulas_by_sheet.items():
-        if not isinstance(formulas,dict) or len(formulas)>100:raise ValueError("Invalid explicit formulas")
+        if (not isinstance(formulas,dict) or len(formulas)>MAX_FORMULAS_PER_SHEET
+                or len(plans)+len(formulas)>MAX_FORMULAS_PER_WORKBOOK):raise ValueError("Invalid explicit formulas")
         for address,formula in formulas.items():
             if not isinstance(address,str) or not re.fullmatch(r"[A-Z]{1,2}[1-9][0-9]{0,2}",address):
                 raise ValueError("Invalid local spreadsheet reference")
