@@ -112,7 +112,23 @@ export async function readPcmSpeech(response,onPcm,valid=()=>true){
     return false;
   }finally{try{await reader.cancel();}catch{}reader.releaseLock();}
 }
-export async function connectOpenRouterVoice({stream,sessionId,csrf,onData,onState,onRemote,speechStream=false}){
+// The capture worklet emits 20 ms frames. Convert to exactly 320 signed
+// little-endian samples per frame for Fish. No WAV or audio history retained.
+export function recognitionPcm(frame){
+  if(!(frame instanceof Float32Array)||frame.length<160||frame.length>3840)throw Error("Invalid microphone frame");
+  const bytes=new Uint8Array(640),view=new DataView(bytes.buffer);
+  for(let i=0;i<320;i++){
+    const start=i*frame.length/320,end=(i+1)*frame.length/320;
+    let sum=0,weight=0;
+    for(let j=Math.floor(start);j<Math.min(frame.length,Math.ceil(end));j++){
+      const w=Math.max(0,Math.min(end,j+1)-Math.max(start,j));sum+=frame[j]*w;weight+=w;
+    }
+    const value=Math.max(-1,Math.min(1,weight?sum/weight:0));
+    view.setInt16(i*2,Math.round(value*(value<0?32768:32767)),true);
+  }
+  return bytes;
+}
+export async function connectOpenRouterVoice({stream,sessionId,csrf,onData,onState,onRemote,speechStream=false,recognitionStream=false,onDraft=()=>{}}){
   const Audio=window.AudioContext||window.webkitAudioContext;
   if(!Audio)throw Error("Browser audio unavailable");
   const ctx=new Audio();
@@ -128,6 +144,12 @@ export async function connectOpenRouterVoice({stream,sessionId,csrf,onData,onSta
   const playback=ctx.createGain();playback.connect(ctx.destination);
   let closed=false,muted=false,busy=false,failed=false,speech=null,playing=null,speechVersion=0,resumeAfter=0,queued=null;
   const life=new AbortController(),streamNodes=new Set();
+  let recognition=null,recognitionReady=false,reportedSpeaking=false,awaitingVoiceTurn=false;
+  const activeTurns=new Set();
+  function reportSpeaking(value){
+    if(recognition?.readyState!==1||!recognitionReady||reportedSpeaking===value)return;
+    reportedSpeaking=value;recognition.send(JSON.stringify({speaking:value}));
+  }
   const root="/dz/v2/personal/voice/sessions/"+sessionId;
   async function post(path,body,signal,pcm=false){
     const response=await fetch(root+path,{method:"POST",credentials:"same-origin",redirect:"error",cache:"no-store",
@@ -143,7 +165,7 @@ export async function connectOpenRouterVoice({stream,sessionId,csrf,onData,onSta
     speechVersion++;speech?.abort();speech=null;
     if(playing){try{playing.stop()}catch{}playing=null;}
     for(const entry of streamNodes){try{entry.node.stop();}catch{}entry.finish();}
-    streamNodes.clear();
+    streamNodes.clear();reportSpeaking(false);
   }
   async function speak(data){
     stopSpeech();detector.reset();const v=speechVersion;const controller=new AbortController();speech=controller;
@@ -174,7 +196,7 @@ export async function connectOpenRouterVoice({stream,sessionId,csrf,onData,onSta
             const entry={node,ended,finish:()=>{streamNodes.delete(entry);node.disconnect();resolve();}};
             streamNodes.add(entry);node.onended=entry.finish;
             nextAt=Math.max(nextAt,ctx.currentTime+.015);
-            onState("Speaking…","speaking");node.start(nextAt);nextAt+=buffer.duration;
+            reportSpeaking(true);onState("Speaking…","speaking");node.start(nextAt);nextAt+=buffer.duration;
           },valid);
           await Promise.all([...streamNodes].map(x=>x.ended));
           if(!complete||!valid())return;
@@ -191,7 +213,7 @@ export async function connectOpenRouterVoice({stream,sessionId,csrf,onData,onSta
         if(i+1<count){next=load(i+1);next.catch(()=>{});}
         const node=ctx.createBufferSource();node.buffer=buffer;
         node.connect(playback);node.connect(sink);playing=node;
-        onState("Speaking…","speaking");
+        reportSpeaking(true);onState("Speaking…","speaking");
         await new Promise(resolve=>{node.onended=resolve;node.start();});
         if(playing===node)playing=null;
         node.disconnect();
@@ -201,7 +223,7 @@ export async function connectOpenRouterVoice({stream,sessionId,csrf,onData,onSta
       }
       if(valid())onState("Listening — speak naturally","listening");
     }catch(error){if(valid()){stopSpeech();failed=true;onState("Speech unavailable. The completed answer is in chat. Return to chat to continue.","error");}}
-    finally{if(speech===controller){speech=null;detector.reset();resumeAfter=performance.now()+350;}}
+    finally{if(speech===controller){speech=null;reportSpeaking(false);detector.reset();resumeAfter=performance.now()+350;}}
   }
   async function submit(frames){
     if(closed||muted||busy||failed||speech)return;
@@ -264,9 +286,71 @@ export async function connectOpenRouterVoice({stream,sessionId,csrf,onData,onSta
       if(!queued){queued=frames;onState("Follow-up queued — waiting for current task…","working");}
     }else void submit(frames);
   });
+  if(recognitionStream){
+    try{
+      const target=new URL(root+"/recognition",window.location.origin);
+      target.protocol=target.protocol==="https:"?"wss:":"ws:";
+      recognition=new WebSocket(target);
+      await new Promise((resolve,reject)=>{
+        const timeout=setTimeout(()=>reject(Error("Streaming recognition not ready")),12000);
+        const fail=()=>{clearTimeout(timeout);reject(Error("Streaming recognition unavailable"));};
+        recognition.onopen=()=>recognition.send(JSON.stringify({csrf}));
+        recognition.onerror=fail;recognition.onclose=fail;
+        recognition.onmessage=e=>{
+          try{
+            const event=JSON.parse(e.data);
+            if(event.kind!=="ready")throw Error("Invalid recognition grant");
+            clearTimeout(timeout);recognitionReady=true;resolve();
+          }catch{fail();}
+        };
+      });
+      recognition.onmessage=e=>{
+        if(closed||failed)return;
+        try{
+          const event=JSON.parse(e.data);
+          if(event.kind==="draft"||event.kind==="preview"){
+            if(!muted)onDraft(String(event.text||"").slice(0,12000));
+          }else if(event.kind==="resume"){
+            onDraft("");
+          }else if(event.kind==="user_turn"){
+            if(!muted){awaitingVoiceTurn=true;stopSpeech();onState("Listening…","listening");}
+          }else if(event.kind==="ignored"){
+            awaitingVoiceTurn=false;onDraft("");
+          }else if(event.kind==="accepted"){
+            awaitingVoiceTurn=false;activeTurns.add(event.event_id);onDraft("");
+            onState("Working — listening for your follow-up…","working");
+          }else if(event.kind==="answer"){
+            const data=event.data;
+            if(!activeTurns.has(data?.event_id)||typeof data.message!=="string"||typeof data.conversation_id!=="string")throw Error("Unmatched voice result");
+            activeTurns.delete(data.event_id);onData(data);
+            if(!activeTurns.size&&!awaitingVoiceTurn)void speak(data);
+          }else if(event.kind==="error"){
+            throw Error("Recognition stream closed");
+          }
+        }catch{
+          failed=true;stopSpeech();recognition.close();
+          onState("Live recognition stopped. Check chat before repeating any instruction.","error");
+        }
+      };
+      recognition.onclose=()=>{
+        recognitionReady=false;onDraft("");
+        if(!closed&&!failed){failed=true;stopSpeech();onState("Live recognition ended. Check chat before repeating any instruction.","error");}
+      };
+      recognition.onerror=()=>recognition.close();
+    }catch(error){recognition?.close();source.disconnect();worklet.disconnect();playback.disconnect();await ctx.close();throw error;}
+  }
   worklet.port.onmessage=e=>{
-    if(closed||muted||queued||speech||failed||performance.now()<resumeAfter)return;
-    if(e.data instanceof Float32Array)detector.push(e.data);
+    if(closed||failed||!(e.data instanceof Float32Array))return;
+    if(recognitionStream){
+      if(!recognitionReady||recognition.readyState!==1)return;
+      // Fail closed rather than buffer microphone audio indefinitely.
+      if(recognition.bufferedAmount>640*25){recognition.close();return;}
+      // A muted microphone sends silence only; no raw user audio.
+      recognition.send(muted?new Uint8Array(640):recognitionPcm(e.data));
+      return;
+    }
+    if(muted||queued||speech||performance.now()<resumeAfter)return;
+    detector.push(e.data);
   };
   return {
     interruptSpeech(){
@@ -279,7 +363,7 @@ export async function connectOpenRouterVoice({stream,sessionId,csrf,onData,onSta
     },
     setMuted(value){muted=Boolean(value);queued=null;detector.reset();},
     setPlaybackMuted(value){playback.gain.value=value?0:1;},
-    async disconnect(){if(closed)return;closed=true;queued=null;life.abort();stopSpeech();detector.reset();worklet.port.onmessage=null;
+    async disconnect(){if(closed)return;closed=true;queued=null;life.abort();stopSpeech();recognition?.close();detector.reset();worklet.port.onmessage=null;
       source.disconnect();worklet.disconnect();playback.disconnect();await ctx.close();}
   };
 }
