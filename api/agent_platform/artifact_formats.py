@@ -781,6 +781,48 @@ def verify_workbook_fixture(data, first_value):
         book.close()
 
 
+def monthly_workbook_evidence(book):
+    """Conservative evidence for consecutive populated month axes, not model accuracy."""
+    from datetime import date
+    def period(cell, numeric):
+        v=cell.value
+        if isinstance(v,date):
+            return ("calendar",v.year*12+v.month)
+        if isinstance(v,str):
+            m=re.fullmatch(r"(?:month\s*|m\s*)(\d{1,3})",v.strip(),re.I)
+            if m: return ("ordinal",int(m.group(1)))
+            m=re.fullmatch(r"(\d{4})[-/](0?[1-9]|1[0-2])",v.strip())
+            if m: return ("calendar",int(m.group(1))*12+int(m.group(2)))
+        if numeric and type(v) is int and 1<=v<=500:
+            return ("ordinal",v)
+        return None
+    populated=formula_periods=0
+    for ws in book.worksheets:
+        if ws.max_row>500 or ws.max_column>500:
+            raise ValueError("Workbook evidence exceeds bounded dimensions")
+        grid=list(ws.iter_rows())
+        for axis in (grid,list(zip(*grid))):
+            if not axis: continue
+            for j in range(min(8,len(axis[0]))):
+                last=None; run=frun=0; numeric=False
+                for line in axis:
+                    cell=line[j]
+                    if isinstance(cell.value,str) and cell.value.strip().lower() in ("month","months","period","month number"):
+                        numeric=True
+                    p=period(cell,numeric)
+                    values=[c for k,c in enumerate(line) if k!=j]
+                    filled=any(c.data_type=="f" or type(c.value) in (int,float) for c in values)
+                    formula=any(c.data_type=="f" for c in values)
+                    if p is None or not filled:
+                        last=None; run=frun=0; continue
+                    contiguous=last is not None and p[0]==last[0] and p[1]==last[1]+1
+                    run=run+1 if contiguous else 1
+                    frun=(frun+1 if contiguous else 1) if formula else 0
+                    populated=max(populated,run); formula_periods=max(formula_periods,frun)
+                    last=p
+    return {"populated_months":populated,"monthly_formula_periods":formula_periods}
+
+
 def native_quality_evidence(kind, data, spec):
     """Inspect bytes produced by this trusted native renderer, not uploads.
 
@@ -838,6 +880,7 @@ def native_quality_evidence(kind, data, spec):
                 expected_values_checked=confirmed,all_formula_values_checked=bool(count) and count==confirmed,
                 formula_results_calculated=calculated,all_formula_results_calculated=bool(count) and count==calculated,
                 sheets=len(book.sheetnames),charts=sum(len(ws._charts) for ws in book.worksheets))
+            evidence.update(monthly_workbook_evidence(book))
             if count!=confirmed:
                 warnings.append("formula_values_not_all_checked")
         finally:
