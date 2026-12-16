@@ -1,5 +1,14 @@
 # Codebase change records
 
+## 2026-12-15 — Phase-aware inference implementation
+
+- `api/agent_platform/harness.py`: select output reservation from the current task phase, retaining the original model and cap; repair only pre-dispatch inference failures.
+- `api/agent_platform/progress_guard.py`: block identical permanently rejected reads from the unchanged current checkpoint and return typed strategy guidance; no automatic fallback mutation or new authority.
+- `api/agent_platform/capability_hub.py`: rank optional tool schemas using the active todo dependency and original user objective, excluding provider text.
+- `api/agent_platform/run_telemetry.py`, `api/admin_evidence.py`: recognize the bounded strategy-change reason code.
+
+Implementation pass only; qualification remains separate.
+
 - `api/agent_platform/execution_contract.py`, `api/agent_platform/first_party_chat.py`, `api/tests/test_shared_artifacts.py`: observe explicitly requested interactive scenarios only when editable assumptions are linked to calculated values, projections and conditional guidance; distinguish emitted specifications from browser qualification, and add negative regression cases.
 
 ## 2026-12-15 — Exact recovery, progressive diagnostics and deliverable qualification

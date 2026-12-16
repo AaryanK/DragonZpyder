@@ -212,9 +212,22 @@ def initial_capability_names(groups, messages, *, capacity: int, maximum: int = 
     """
     from .tool_relevance import rank_candidates
 
-    query = next((m.content for m in reversed(messages)
-                  if getattr(m, "type", None) == "human"
-                  and isinstance(getattr(m, "content", None), str)), "")
+    messages=list(messages or [])
+    start=next((i for i in range(len(messages)-1,-1,-1) if getattr(messages[i],"type",None)=="human"),-1)
+    query=messages[start].content if start>=0 and isinstance(messages[start].content,str) else ""
+    # Use only the latest user objective and the model's own recent plan text.
+    # Never rank against untrusted provider/tool results or private history.
+    phase=[]
+    for m in messages[max(start+1,len(messages)-12):]:
+        if getattr(m,"type",None)!="ai":continue
+        for call in getattr(m,"tool_calls",[]) or []:
+            if not isinstance(call,dict) or call.get("name")!="write_todos":continue
+            todos=call.get("args",{}).get("todos",[])
+            if isinstance(todos,list):
+                phase=[t.get("content","")[:300] for t in todos[:20]
+                       if isinstance(t,dict) and t.get("status")=="in_progress" and isinstance(t.get("content"),str)]
+    if phase:
+        query=(" ".join(phase)+" "+query[:4000])[:12000]
     if not query.strip() or capacity <= 0:
         return set()
     entries, descriptions = [], {}

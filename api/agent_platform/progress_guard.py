@@ -485,3 +485,60 @@ def virtual_filesystem_preflight(*, computer_bound=False, artifacts_bound=False)
                                 "effect_certainty":"not_dispatched" if result is None else "unknown",
                                 "guidance":" ".join(alternatives)}))
     return preflight
+
+
+# A strategy fence is not a general retry engine. Only fixed read-only methods
+# and known pre-dispatch rejections qualify; writes and uncertain effects retain
+# their existing approval/reconciliation boundaries.
+_PERMANENT_READ_CODES=frozenset({"filesystem_namespace_mismatch","local_permission_denied",
+    "source_url_not_granted","source_read_quota_exhausted","research_search_quota_exhausted",
+    "http_auth_denied","action_policy_denied","tool_unavailable","invalid_arguments"})
+_STRATEGY_READS=frozenset({"ls","glob","grep","read_file","web_search","web_fetch",
+    "inspect_attachment","computer_list_files","computer_search_files","computer_read_file",
+    "computer_inspect_attachment","describe_tool","describe_mcp_action","inspect_workspace_document",
+    "verify_artifact_consistency"})
+
+def failure_aware_tool_strategy():
+    """Avoid dispatching an identical permanently rejected read again.
+
+    Files can be created or modified between calls; this guard only blocks a
+    repeat when the current checkpoint has no intervening potentially changing
+    operation. It never substitutes or automatically dispatches another tool.
+    """
+    from langchain.agents.middleware import wrap_tool_call
+    from langchain_core.messages import ToolMessage
+    @wrap_tool_call
+    async def route(request,handler):
+        call=request.tool_call
+        name=call.get("name")
+        args=call.get("args",{})
+        if name not in _STRATEGY_READS or not isinstance(args,dict):
+            return await handler(request)
+        try:
+            from .effect_reconciliation import digest
+            identity=digest([name,args])
+            messages=current_turn_messages(request.state.get("messages",[]))[-60:]
+            calls={}
+            for message in messages:
+                if getattr(message,"type",None)=="ai":
+                    for prior in getattr(message,"tool_calls",[]) or []:
+                        if isinstance(prior,dict) and isinstance(prior.get("id"),str):
+                            calls[prior["id"]]=prior
+            for message in reversed(messages):
+                if getattr(message,"type",None)!="tool":continue
+                prior=calls.get(getattr(message,"tool_call_id",None))
+                if not prior:break
+                if prior.get("name") not in _STRATEGY_READS:break
+                if digest([prior.get("name"),prior.get("args",{})])!=identity:continue
+                if getattr(message,"status",None)!="error":break
+                value=json.loads(message.content) if isinstance(message.content,str) and len(message.content)<16000 else {}
+                code=value.get("error_code") if isinstance(value,dict) else None
+                if code not in _PERMANENT_READ_CODES:break
+                return ToolMessage(name=name,tool_call_id=call["id"],status="error",
+                    content=json.dumps({"status":"failed","error_code":"strategy_change_required",
+                    "previous_error_code":code,"effect_certainty":"not_dispatched",
+                    "guidance":"Identical read was permanently rejected; do not retry it. Use authorized discovery to choose the correct namespace, source or capability, or record the unmet requirement."}))
+        except (AttributeError,KeyError,TypeError,ValueError,RecursionError):
+            pass
+        return await handler(request)
+    return route

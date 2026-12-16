@@ -124,7 +124,7 @@ def workflow_engine_guide(bound_tools):
 # Compatibility import: existing callers and tests use this name.
 from .capability_hub import model_capability_selector, collect_authorized_tools
 from .gateway_protocol import TOOL_BATCH_GUIDANCE
-from .progress_guard import virtual_filesystem_preflight
+from .progress_guard import virtual_filesystem_preflight, failure_aware_tool_strategy
 
 
 def current_research_context() -> str:
@@ -382,7 +382,27 @@ def adaptive_output_schedule(request):
     raw=os.getenv("DRAGONZPYDER_AGENT_GATEWAY_INITIAL_OUTPUT_TOKENS","8192")
     if not raw.isascii() or not raw.isdecimal() or len(raw)>6 or int(raw)<768:
         return None
-    initial=min(ceiling,int(raw))
+    # Use the current dependency/phase, not a fixed large reservation on
+    # every inference. All chosen budgets remain within the same provider cap.
+    import re
+    from .progress_guard import current_turn_messages
+    messages=current_turn_messages(list(getattr(request,"messages",[]) or []))
+    prompt=next((m.content for m in messages if getattr(m,"type",None)=="human" and isinstance(m.content,str)),"")
+    latest=next((m for m in reversed(messages) if getattr(m,"type",None)=="ai"),None)
+    pending=getattr(latest,"tool_calls",None) or []
+    names={c.get("name") for c in pending if isinstance(c,dict)}
+    drafting=bool(names & {"write_file","edit_file","create_document_artifact","create_document_from_workspace","create_spreadsheet_artifact","computer_write_file"})
+    complex_task=bool(re.search(r"\b(?:document|spreadsheet|workbook|presentation|report|research|financial model|implement|code|analy[sz]e|dashboard)\b",prompt,re.I))
+    synthesis=not getattr(request,"tools",None) or getattr(request,"tool_choice",None)=="none"
+    if drafting or (synthesis and complex_task):
+        preferred=max(8192,int(raw))
+    elif complex_task:
+        preferred=max(4096,min(int(raw),8192))
+    else:
+        # Short answers and discovery calls have no reason to reserve the
+        # full authoring budget. A genuinely truncated output can grow below.
+        preferred=min(int(raw),3072 if synthesis else 4096)
+    initial=min(ceiling,preferred)
     if initial==ceiling:
         return None
     return initial,ceiling,settings
@@ -448,6 +468,8 @@ def bounded_inference_recovery(telemetry=None):
                     if schedule and code=="INFERENCE_OUTPUT_LIMIT_REACHED":
                         output_limit=min(schedule[1],max(output_limit*2,output_limit+1024))
                         next_output_budget = output_limit
+                    # Repair within the same model request, retaining all earlier
+                    # successful tool receipts. Never reconstruct a failed mutation.
                     attempt = with_budget(request.override(messages=[instruction, *request.messages]))
                     if code == "INFERENCE_TOOL_BATCH_REJECTED":
                         # The rejected batch was never dispatched. Request serial
@@ -984,6 +1006,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
             ),
             TodoListMiddleware(),
             virtual_filesystem_preflight(computer_bound=computer_run is not None, artifacts_bound=bool(artifact_tools)),
+            failure_aware_tool_strategy(),
             stop_repeating_agent,
             *([reject_unsupported_research] if allow_search else []),
             compact_duplicate_research(receipt_cache),
