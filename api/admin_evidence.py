@@ -7522,7 +7522,13 @@ TERMINATION_DETAILS = _diagnostic_query("termination_details", ",\n".join((
 SCOPED_EXECUTION_LIMITS = _DIAGNOSTIC_RECEIPTS + """
 SELECT r.source,r.goal_id,r.phase,r.recorded_at,s.scope AS limit_scope,k.key AS limit_kind,
        CASE WHEN jsonb_typeof(k.value)='number' AND k.value::text ~ '^[0-9]{1,12}$'
-            THEN k.value::text::bigint END AS configured
+            THEN k.value::text::bigint END AS configured,
+       CASE WHEN s.scope<>'global' AND jsonb_typeof(r.telemetry->'observed_scoped_consumption'->s.scope->k.key)='number'
+            AND (r.telemetry->'observed_scoped_consumption'->s.scope->>k.key) ~ '^[0-9]{1,12}$'
+            THEN (r.telemetry->'observed_scoped_consumption'->s.scope->>k.key)::bigint END AS observed_consumed,
+       CASE WHEN s.scope IN ('supervisor','analyst','verifier','builder','researcher')
+            THEN 'middleware_invocation_high_water'
+            WHEN s.scope IN ('computer','shared_research') THEN 'producer_grant_counter' END AS measurement
 FROM combined r
 CROSS JOIN LATERAL jsonb_each(
     (CASE WHEN jsonb_typeof(r.telemetry->'configured_scoped_limits')='object'

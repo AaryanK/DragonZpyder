@@ -139,6 +139,7 @@ class RunTelemetry(BaseCallbackHandler):
         self._execution_started=None
         self._scoped_limits={}
         self._scoped_consumption={}
+        self._limit_hits=[]
 
 
     def record_execution_limits(self,*,deadline_seconds,graph_supersteps):
@@ -159,13 +160,30 @@ class RunTelemetry(BaseCallbackHandler):
 
     def record_scoped_consumption(self,scope,metric,consumed):
         # Producer-owned absolute counters, not estimates from callback totals.
+        role_metrics={"model_calls","delegations","web_search_calls","eval_calls","memory_search_calls",
+                      "user_history_search_calls","appearance_update_calls","user_context_get_calls","user_chats_search_calls"}
         allowed={"shared_research":{"web_search_calls","source_reads"},
-                 "computer":{"computer_calls"}}
+                 "computer":{"computer_calls"},**{role:role_metrics for role in ("supervisor","analyst","verifier","builder","researcher")}}
         if metric not in allowed.get(scope,set()) or type(consumed) is not int or not 0<=consumed<=1000000:
             return
         with self._lock:
             counters=self._scoped_consumption.setdefault(scope,{})
             counters[metric]=max(counters.get(metric,0),consumed)
+
+    def record_limit_hit(self,scope,metric,configured,consumed,*,terminating):
+        if scope not in {"supervisor","analyst","verifier","builder","researcher"}:
+            return
+        if metric not in {"model_calls","delegations","web_search_calls","eval_calls","memory_search_calls",
+                          "user_history_search_calls","appearance_update_calls","user_context_get_calls","user_chats_search_calls"}:
+            return
+        if (type(configured) is not int or type(consumed) is not int
+                or not 0<configured<=consumed<=1000000):
+            return
+        self.record_scoped_consumption(scope,metric,consumed)
+        with self._lock:
+            if len(self._limit_hits)<128:
+                self._limit_hits.append({"scope":scope,"metric":metric,"configured":configured,
+                    "consumed":consumed,"terminating":terminating is True})
 
     def _remember_parent(self,run_id,parent_run_id,index=None,is_task=False):
         if run_id in self._relationships:
@@ -579,12 +597,19 @@ class RunTelemetry(BaseCallbackHandler):
                     consumed=int(max(0,self._clock()-self._execution_started)/1_000_000)
                 if limit=="output_tokens" and self._context_attribution:
                     configured=self._context_attribution[-1].get("reserved_output_tokens")
+                # Only attribute a terminating limit when one producer reported it.
+                matching_hits=[h for h in self._limit_hits if h["terminating"] and
+                    (termination_reason=="model_call_limit" and h["metric"]=="model_calls" or
+                     termination_reason=="tool_call_limit" and h["metric"]!="model_calls")]
+                if len(matching_hits)==1:
+                    configured=matching_hits[0]["configured"];consumed=matching_hits[0]["consumed"]
                 diagnostics["termination_details"]=[{"sequence":1,"reason_code":code,"source":source,"phase":phase,
                     "limit":limit,"configured":configured,"consumed":consumed,
                     "outstanding_calls":len(self._active),"effect_certainty":"unknown"}]
             if self._execution_limits:diagnostics["configured_execution_limits"]=dict(self._execution_limits)
             if self._scoped_limits:diagnostics["configured_scoped_limits"]={k:dict(v) for k,v in self._scoped_limits.items()}
             if self._scoped_consumption:diagnostics["observed_scoped_consumption"]={k:dict(v) for k,v in self._scoped_consumption.items()}
+            if self._limit_hits:diagnostics["observed_limit_hits"]=[dict(hit) for hit in self._limit_hits]
             import os,re
             sha=os.getenv("RAILWAY_GIT_COMMIT_SHA","")
             if re.fullmatch(r"[a-f0-9]{40}",sha):
