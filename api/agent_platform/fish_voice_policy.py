@@ -83,34 +83,60 @@ async def ready(db_factory):
     try:
         limits();_cipher();vocabulary();pronunciation("")
         async with db_factory() as db:
-            await db.execute("SELECT fish_voice_route FROM dz_native_voice_sessions LIMIT 0")
-            await db.execute("SELECT owner_id,session_id,event_id,kind,ciphertext FROM dz_fish_voice_context LIMIT 0")
+            await db.execute("SELECT fish_voice_route,fish_context_epoch FROM dz_native_voice_sessions LIMIT 0")
+            await db.execute("SELECT owner_id,session_id,event_id,kind,ciphertext,conversation_id FROM dz_fish_voice_context LIMIT 0")
             await db.execute("SELECT owner_id,session_id,event_id,operation,reserved_microusd FROM dz_fish_voice_budget LIMIT 0")
             for table in ("dz_fish_voice_context","dz_fish_voice_budget"):
                 if not await db.fetchval("SELECT has_table_privilege(current_user,$1,'INSERT')",table):return False
         return True
     except Exception:return False
 
-async def save_exchange(db_factory,owner,session_id,event_id,kind,question,answer):
-    if not enhanced():return
+async def context_epoch(db_factory,owner,session_id):
+    if not enhanced():return 0
+    async with db_factory() as db:
+        return await db.fetchval("""SELECT fish_context_epoch FROM dz_native_voice_sessions
+            WHERE owner_id=$1 AND session_id=$2 AND state='active' AND expires_at>now()""",owner,session_id)
+
+async def save_exchange(db_factory,owner,session_id,event_id,kind,question,answer,*,epoch=None):
+    if not enhanced():return False
     if kind not in ("canonical","discussion"):raise ValueError("Invalid exchange kind")
     raw=json.dumps([question[:2000],answer[:2000]],ensure_ascii=False).encode()
     nonce=os.urandom(12)
     sealed=nonce+_cipher().encrypt(nonce,raw,_aad(owner,session_id,event_id))
     async with db_factory() as db:
-        await db.execute("""INSERT INTO dz_fish_voice_context(owner_id,session_id,event_id,kind,ciphertext)
-            VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING""",owner,session_id,event_id,kind,sealed)
+        async with db.transaction():
+            await db.execute("SELECT pg_advisory_xact_lock(hashtextextended($1,0))","dz-fish-context:"+owner)
+            row=await db.fetchrow("""SELECT conversation_id,fish_context_epoch FROM dz_native_voice_sessions
+                WHERE owner_id=$1 AND session_id=$2 AND state='active' AND expires_at>now()""",owner,session_id)
+            if row is None or (epoch is not None and row["fish_context_epoch"]!=epoch):return False
+            cid=row["conversation_id"]
+            if cid:
+                await db.execute("""UPDATE dz_fish_voice_context SET conversation_id=$3
+                    WHERE owner_id=$1 AND session_id=$2 AND conversation_id IS NULL""",owner,session_id,cid)
+            await db.execute("""INSERT INTO dz_fish_voice_context(owner_id,session_id,event_id,kind,ciphertext,conversation_id)
+                VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING""",owner,session_id,event_id,kind,sealed,cid)
+            await db.execute("""DELETE FROM dz_fish_voice_context WHERE owner_id=$1 AND session_id=$2
+                AND event_id IN (SELECT event_id FROM dz_fish_voice_context WHERE owner_id=$1 AND session_id=$2
+                    ORDER BY created_at DESC,event_id DESC OFFSET 24)""",owner,session_id)
+            return True
+
+async def history_consent(db,owner):
+    if not await db.fetchval("SELECT to_regclass('dz_personal_memory_settings') IS NOT NULL"):return False
+    return bool(await db.fetchval("""SELECT recall_enabled AND history_enabled
+        FROM dz_personal_memory_settings WHERE owner_id=$1""",owner))
 
 async def exchanges(db_factory,owner,session_id):
     if not enhanced():return []
     async with db_factory() as db:
+        consent=await history_consent(db,owner)
         rows=await db.fetch("""SELECT x.session_id,x.event_id,x.kind,x.ciphertext FROM dz_fish_voice_context x
-            JOIN dz_native_voice_sessions prev ON prev.owner_id=x.owner_id AND prev.session_id=x.session_id
             JOIN dz_native_voice_sessions cur ON cur.owner_id=$1 AND cur.session_id=$2
-            WHERE x.owner_id=$1 AND (x.session_id=$2 OR (cur.conversation_id IS NOT NULL
-                AND prev.conversation_id=cur.conversation_id AND EXISTS(SELECT 1 FROM dz_first_party_conversations c
+            WHERE x.owner_id=$1 AND x.created_at>=now()-interval '30 days'
+                AND cur.state='active' AND cur.expires_at>now()
+                AND (x.session_id=$2 OR ($3::boolean AND cur.conversation_id IS NOT NULL
+                AND x.conversation_id=cur.conversation_id AND EXISTS(SELECT 1 FROM dz_first_party_conversations c
                     WHERE c.owner_id=$1 AND c.id=cur.conversation_id)))
-            ORDER BY x.created_at DESC,x.event_id DESC LIMIT 8""",owner,session_id)
+            ORDER BY x.created_at DESC,x.event_id DESC LIMIT 8""",owner,session_id,consent)
     cipher=_cipher();out=[]
     for row in reversed(rows):
         raw=bytes(row["ciphertext"])
@@ -119,6 +145,31 @@ async def exchanges(db_factory,owner,session_id):
             raise ValueError("Invalid stored voice exchange")
         out.append((row["kind"],pair[0],pair[1]))
     return out
+
+async def clear_context(db_factory,owner,session_id):
+    if not enhanced():raise HTTPException(503,"Voice context unavailable")
+    async with db_factory() as db:
+        async with db.transaction():
+            await db.execute("SELECT pg_advisory_xact_lock(hashtextextended($1,0))","dz-fish-context:"+owner)
+            row=await db.fetchrow("""SELECT conversation_id FROM dz_native_voice_sessions
+                WHERE owner_id=$1 AND session_id=$2 AND state='active' AND expires_at>now()""",owner,session_id)
+            if row is None:raise HTTPException(403,"Voice session expired")
+            cid=row["conversation_id"]
+            await db.execute("""UPDATE dz_native_voice_sessions SET fish_context_epoch=fish_context_epoch+1
+                WHERE owner_id=$1 AND (session_id=$2 OR ($3::uuid IS NOT NULL AND conversation_id=$3))""",owner,session_id,cid)
+            await db.execute("""DELETE FROM dz_fish_voice_context WHERE owner_id=$1
+                AND (session_id=$2 OR ($3::uuid IS NOT NULL AND conversation_id=$3))""",owner,session_id,cid)
+
+async def prune_context(db_factory,owner=None):
+    if not enhanced():return
+    async with db_factory() as db:
+        if not await db.fetchval("SELECT to_regclass('dz_fish_voice_context') IS NOT NULL"):return
+        settings=await db.fetchval("SELECT to_regclass('dz_personal_memory_settings') IS NOT NULL")
+        consent="EXISTS(SELECT 1 FROM dz_personal_memory_settings m WHERE m.owner_id=x.owner_id AND m.recall_enabled AND m.history_enabled)" if settings else "false"
+        await db.execute("""DELETE FROM dz_fish_voice_context x USING dz_native_voice_sessions s
+            WHERE x.owner_id=s.owner_id AND x.session_id=s.session_id AND ($1::text IS NULL OR x.owner_id=$1)
+            AND (x.created_at<now()-interval '30 days' OR ((s.state<>'active' OR s.expires_at<=now())
+            AND (x.conversation_id IS NULL OR NOT ("""+consent+"""))))""",owner)
 
 def vocabulary():
     # Operator-approved product terms only; never extract private names from chats.
