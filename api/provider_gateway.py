@@ -147,7 +147,7 @@ def _finish_span(span, result, code, duration_ms):
     span.end()
 
 
-async def provider_request(request: Request, path: str, *, app_id: str, runtime, agent_media: bool = False, voice_payload: dict | None = None, voice_origin: tuple | None = None):
+async def provider_request(request: Request, path: str, *, app_id: str, runtime, agent_media: bool = False, voice_payload: dict | None = None, voice_origin: tuple | None = None, voice_provider: str | None = None):
     """Called only after the central gateway validates the app-specific key."""
     op = _operation(request.method, path)
     if op is None:
@@ -173,7 +173,11 @@ async def provider_request(request: Request, path: str, *, app_id: str, runtime,
             }:
                 return error_response(400, "Unsupported model catalogue filter")
             model_filter = filters[0][1]
-    fish_evaluation = voice_audio and path == "/audio/speech" and os.getenv("DRAGONZPYDER_FISH_FREE_TTS_EVALUATION") == "1"
+    if voice_provider is not None:
+        from agent_platform.fish_voice_policy import buffered_allowed
+        if not (voice_audio and path=="/audio/speech" and voice_provider=="openrouter" and buffered_allowed()):
+            return error_response(403,"Alternate voice provider not approved")
+    fish_evaluation = voice_provider is None and voice_audio and path == "/audio/speech" and os.getenv("DRAGONZPYDER_FISH_FREE_TTS_EVALUATION") == "1"
     fish_reference = None
     fish_stream = fish_evaluation and request.headers.get('x-dz-voice-stream') == 'pcm-v1'
     if voice_audio:
