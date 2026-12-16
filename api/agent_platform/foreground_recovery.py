@@ -21,7 +21,7 @@ SAFE = frozenset({"ls","glob","grep","read_file","write_file","edit_file",
     "write_todos","task","web_search","web_fetch","inspect_attachment",
     "check_quadratic_gradient_step","check_trilinear_interpolation",
     "select_capabilities","read_execution_receipt"})
-OUTPUTS = frozenset({"create_text_artifact","create_document_artifact",
+OUTPUTS = frozenset({"create_text_artifact","create_document_artifact","create_document_from_workspace",
     "create_spreadsheet_artifact","computer_publish_file","generate_image","generate_speech"})
 COMPUTER_LOCAL=frozenset({"computer_shell","computer_python","computer_read_file","computer_write_file",
     "computer_list_files","computer_search_files","computer_import_attachment","computer_inspect_attachment",
