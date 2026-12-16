@@ -140,6 +140,7 @@ function cleanup(){
 }
 function close(){cleanup();panel.hidden=true;setStatus("Ended");launch.focus()}
 window.addEventListener("dragonzpyder:voice-playback-mute",event=>nativeRoom?.setPlaybackMuted?.(Boolean(event.detail?.muted)));
+window.addEventListener("dragonzpyder:voice-interrupt",()=>nativeRoom?.interruptSpeech?.());
 async function handleTool(item,v){
   if(!item.call_id||calls.has(item.call_id))return;
   calls.add(item.call_id);
@@ -168,6 +169,19 @@ function onEvent(text,v){
   if(e.type==="response.done")setStatus("Listening — speak naturally","listening");
   if(e.type==="error")setStatus(String(e.error?.message||"Voice error"),"error");
 }
+function microphoneFailure(error){
+  switch(error?.name){
+    case "NotFoundError": case "DevicesNotFoundError":
+      return "No microphone detected. Connect a microphone, then tap the microphone to retry.";
+    case "NotAllowedError": case "PermissionDeniedError":
+      return "Microphone permission denied. Allow microphone access in your browser and system settings, then retry.";
+    case "NotReadableError": case "TrackStartError":
+      return "Microphone unavailable or in use. Check your audio device and retry.";
+    case "OverconstrainedError":
+      return "Microphone settings are unsupported. Check your default input device and retry.";
+    default:return null;
+  }
+}
 async function start(){
   if(live||starting||browserMode)return;
   const context=voiceContext();
@@ -187,6 +201,13 @@ async function start(){
     const acquired=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}});
     if(v!==version){ acquired.getTracks().forEach(track=>track.stop()); return; }
     mic=acquired;
+    for(const track of mic.getAudioTracks()){
+      track.addEventListener?.("ended",()=>{
+        if(v!==version)return;
+        cleanup();panel.hidden=false;
+        setStatus("Microphone disconnected. Reconnect your input device, then tap the microphone to retry.","error");
+      },{once:true});
+    }
     window.dispatchEvent(new CustomEvent("dragonzpyder:voice-input",{detail:{stream:mic}}));
     if(native){
       const token=csrf(true);if(!token)throw Error("Secure session missing. Sign in again.");
@@ -249,7 +270,7 @@ async function start(){
     await peer.setRemoteDescription({type:"answer",sdp:answer});if(v!==version)return;live=true;starting=false;
     window.dispatchEvent(new CustomEvent("dragonzpyder:voice-session",{detail:{connected:true}}));
     setStatus("Listening — speak naturally","listening");
-  }catch(e){if(v!==version)return;cleanup();panel.hidden=false;setStatus(e.name==="NotAllowedError"?"Microphone permission denied":String(e.message||"Connection failed"),"error")}
+  }catch(e){if(v!==version)return;cleanup();panel.hidden=false;setStatus(microphoneFailure(e)||String(e.message||"Connection failed"),"error")}
 }
 launch.addEventListener("click",start);end.addEventListener("click",close);
 mute.addEventListener("click",()=>{
@@ -258,7 +279,7 @@ mute.addEventListener("click",()=>{
     else{stopRecognition();listenInBrowser()}
     return;
   }
-  if(!mic||!live)return;
+  if(!mic||!live){if(panel.dataset.state==="error"&&!starting&&!nativePending&&!nativeClosing)void start();return;}
   silent=!silent;mic.getAudioTracks().forEach(t=>t.enabled=!silent);
   nativeRoom?.setMuted?.(silent);
   window.dispatchEvent(new CustomEvent("dragonzpyder:voice-mute",{detail:{muted:silent}}));
