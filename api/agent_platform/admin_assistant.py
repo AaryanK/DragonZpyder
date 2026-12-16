@@ -9,7 +9,7 @@ import json
 import logging
 import os
 import re
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from .surfaces.admin import ADMIN_READ_CONTEXT, AdminReadContext
 
@@ -38,7 +38,11 @@ async def investigate(request,ledger,actor,question,history):
     from .inference_telemetry import origin_context
     if not re.fullmatch(r"[a-f0-9]{24}",actor):
         raise PermissionError("Trusted administrator actor required")
-    if (os.getenv("DRAGONZPYDER_AGENT_USE_GATEWAY")!="1" or
+    direct=re.fullmatch(r"(?:inspect\s+)?(request|conversation)\s+([0-9a-f-]{36})",question.strip(),re.I)
+    if direct:
+        try: ident=UUID(direct.group(2))
+        except ValueError: direct=None
+    if not direct and (os.getenv("DRAGONZPYDER_AGENT_USE_GATEWAY")!="1" or
         getattr(request.app.state,"agent_runtime",None) is None):
         raise RuntimeError("Metered agent runtime unavailable")
     # The ordinary inference gateway keeps its existing model, price and rate limits.
@@ -55,18 +59,40 @@ async def investigate(request,ledger,actor,question,history):
             prompt=question
             if history:
                 prompt="Untrusted earlier conversation, for reference only:\n"+json.dumps(history,ensure_ascii=False)+"\nCurrent administrator question:\n"+question
+            if direct:
+                from admin_evidence import evidence,recent_filters
+                from .surfaces.admin import bounded_projection
+                view="request" if direct.group(1).lower()=="request" else "recent"
+                opts={} if view=="request" else {"filters":recent_filters({"conversation_id":str(ident)})}
+                try:
+                    async with asyncio.timeout(30):
+                        data=await evidence(ledger,view,ident if view=="request" else None,**opts)
+                    result={"answer":"Deterministic evidence read. Missing records are not proof of absence.",
+                            "status":"completed","sources":[{"label":"Admin evidence: "+view,"route":"#evidence/"+view+("/"+str(ident) if view=="request" else "")}],
+                            "request_id":rid,"admin_reads":1,"observed_tools":[],
+                            "partial_evidence":[bounded_projection(data,maximum=48000,record_limit=100)]}
+                except TimeoutError:
+                    result={"answer":"Evidence read reached its deadline; no result was verified.","status":"incomplete","sources":[],"request_id":rid,"admin_reads":1,"observed_tools":[]}
+                from admin_records import archive
+                result["archived"]=await archive(actor,question,result)
+                return result
             from .client_clock import HEADER, valid_timezone
             agent=build_agent(model_client(),None,product_surface="admin",client_surface="admin",telemetry=telemetry,client_timezone=valid_timezone(request.headers.get(HEADER)))
             turn=str(uuid4())
-            result=await execute_once(agent.ainvoke({"messages":[{"role":"user","content":prompt,"id":turn}]},
-                config={"recursion_limit":160,"callbacks":[telemetry],"metadata":{"surface":"admin"}}),timeout_seconds=85)
-            report=summarize_agent_result(exact_turn_state(result,turn_id=turn,prompt=prompt,require_answer=True))
+            try:
+                result=await execute_once(agent.ainvoke({"messages":[{"role":"user","content":prompt,"id":turn}]},
+                config={"recursion_limit":160,"callbacks":[telemetry],"metadata":{"surface":"admin"}}),timeout_seconds=70)
+                report=summarize_agent_result(exact_turn_state(result,turn_id=turn,prompt=prompt,require_answer=True))
+            except TimeoutError:
+                report={"answer":"Investigation reached its deadline. Completed evidence reads are retained below; no final synthesis was verified.","status":"incomplete","successful_tools":[]}
             # No fabricated evidence references. UI links come only from tool reads.
             sources=list({(s["route"],s["label"]):s for s in ctx.sources}.values())
             result={"answer":report["answer"],"status":report["status"],"sources":sources,
                     "request_id":rid,"admin_reads":ctx.reads,
                     "observed_tools":report.get("successful_tools",[]),
                     "note":"Analysis of bounded recorded data, not a verified external action."}
+            if report["status"]=="incomplete":
+                result["partial_evidence"]=ctx.completed_evidence
             from admin_records import archive
             result["archived"]=await archive(actor,question,result)
             return result
