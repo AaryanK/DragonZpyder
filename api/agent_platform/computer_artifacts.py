@@ -243,6 +243,8 @@ def computer_artifact_tools(binding):
         try:
             return await binding.office_page(UUID(file_id),page)
         except Exception:
+            import logging
+            logging.getLogger(__name__).warning("DZ_OFFICE_RENDER_UNCONFIRMED run_id=%s",binding.run_id)
             raise ToolException("Office render unavailable, unsafe or unconfirmed; do not claim visual review") from None
 
     @tool
