@@ -781,3 +781,35 @@ def test_durable_repair_stages_and_qualifies_all_candidate_pages(monkeypatch):
     fourth=run()
     assert fourth["repaired_artifact"]["previously_published"] is True
     assert len(publications)==2
+
+
+def test_workspace_specification_uses_existing_state_and_rejects_ambiguous_json():
+    from agent_platform.artifacts import workspace_document_spec
+    state={"files":{"/workspace/draft.json":{"content":["{","\"title\":\"Report\"","}"]},
+                    "/workspace/duplicate.json":{"content":['{"title":"A","title":"B"}']}}}
+    assert workspace_document_spec(state,"/workspace/draft.json")=={"title":"Report"}
+    for path in ("/tmp/draft.json","/workspace/../draft.json","/workspace/missing.json","/workspace/duplicate.json"):
+        with pytest.raises(ValueError): workspace_document_spec(state,path)
+
+
+def test_real_36_month_workbook_recalculates_multiple_dependent_columns():
+    from openpyxl import load_workbook
+    from agent_platform.workspace_local_formula import evaluate_workbook
+    from agent_platform.artifact_formats import native_quality_evidence
+    spec={"sheet_name":"Model","rows":[["Month","Units","Price","Revenue","Cost","Profit","Cash"]],
+          "formulas":{},"expected_values":{}}
+    for month in range(1,37):
+        row=month+1
+        spec["rows"].append([month,10,5,None,None,None,None])
+        spec["formulas"].update({f"D{row}":f"=B{row}*C{row}",f"E{row}":f"=B{row}*2",
+                                 f"F{row}":f"=D{row}-E{row}",f"G{row}":f"=SUM(F2:F{row})"})
+    spec["expected_values"]={"G37":1080}
+    raw=render_document("xlsx",spec)
+    evidence=native_quality_evidence("xlsx",raw,spec)
+    assert evidence["formulas"]==144 and evidence["monthly_formula_periods"]==36
+    assert evidence["all_formula_results_calculated"]
+    book=load_workbook(BytesIO(raw))
+    try:
+        book["Model"]["C2"]=6
+        assert evaluate_workbook(book,{"Model":{"D2":60,"F2":40,"G37":1090}})=={"Model":144}
+    finally: book.close()
