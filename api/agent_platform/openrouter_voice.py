@@ -339,6 +339,10 @@ async def start(payload:SessionOffer,request:Request):
     bridge_token="dzv_"+secrets.token_urlsafe(32) if payload.delegate else None
     from .fish_realtime_transport import grant_seconds,asr_key
     fish_browser=payload.source=="browser" and bool(asr_key())
+    from . import fish_voice_policy as fish_policy
+    enhanced=fish_browser and fish_policy.enhanced()
+    if enhanced and not await fish_policy.ready(_conversation_db):
+        raise HTTPException(503,"Enhanced voice storage or budget unavailable")
     duration=grant_seconds() if fish_browser else 300
     async with _conversation_db() as db:
         async with db.transaction():
@@ -367,6 +371,8 @@ async def start(payload:SessionOffer,request:Request):
     if fish_browser:
         result["recognition_stream"]="fish-asr-v1"
         result["recognition_resume"]=True
+        result["recognition_auto_resume"]=bool(enhanced)
+        result["enhanced_voice"]=bool(enhanced)
     if bridge_token:result["bridge_token"]=bridge_token
     return JSONResponse(result,headers={"cache-control":"no-store","referrer-policy":"no-referrer"})
 
@@ -463,6 +469,10 @@ async def speech(session_id:UUID,event_id:UUID,index:int,request:Request):
             VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING segment""",owner,session_id,event_id,index)
         if inserted is None:raise HTTPException(409,"Speech segment already attempted")
     await authority(owner,session_id)
+    from . import fish_voice_policy as fish_policy
+    if fish_policy.enhanced():
+        await fish_policy.reserve(_conversation_db,owner,session_id,uuid5(event_id,"http-speech:"+str(index)),"speech",
+            fish_policy.speech_reservation(len(parts[index])))
     response=await gateway(request,"/audio/speech",{"model":TTS,"input":parts[index],"voice":VOICE,"response_format":"mp3"},voice_origin=(owner,uuid5(session_id,str(event_id))))
     if isinstance(response,StreamingResponse):
         # Recheck authority on the stream, including after revocation or expiry.
