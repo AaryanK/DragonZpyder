@@ -85,7 +85,7 @@ def qualified_visual(quality,sha):
         and quality.get("visual_reviewed_pages")==pages)
 
 
-def bound_review_tools(db_factory,*,owner,allowed,run_id,conversation_id,authorize,objective,quality_receipts):
+def bound_review_tools(db_factory,*,owner,allowed,run_id,conversation_id,authorize,objective,quality_receipts,research_source_records=None):
     from langchain_core.tools import tool,ToolException
     from .artifacts import get_for_run
     criteria=criteria_for(objective)
@@ -93,6 +93,7 @@ def bound_review_tools(db_factory,*,owner,allowed,run_id,conversation_id,authori
     expected={c["criterion_id"] for c in criteria}
     objective_digest=hashlib.sha256(objective.encode()).hexdigest()
     cache={}
+    inspected={}
     async def read(file_id,source_sha256):
         await authorize()
         async with db_factory() as db:
@@ -116,6 +117,11 @@ def bound_review_tools(db_factory,*,owner,allowed,run_id,conversation_id,authori
             if type(offset) is not int or not 0<=offset<=MAX_REVIEW_TEXT:
                 raise ValueError("Invalid offset")
             info,(text,truncated)=await read(file_id,source_sha256)
+            if offset%MAX_REVIEW_CHUNK==0 and offset<len(text):
+                key=(file_id,source_sha256)
+                if key not in inspected and len(inspected)>=40:
+                    inspected.pop(next(iter(inspected)))
+                inspected.setdefault(key,set()).add(offset)
             return {"status":"returned","artifact_id":file_id,"source_sha256":source_sha256,
                 "criteria":criteria if offset==0 else [],"content":text[offset:offset+MAX_REVIEW_CHUNK],
                 "next_offset":offset+MAX_REVIEW_CHUNK if offset+MAX_REVIEW_CHUNK<len(text) else None,
@@ -249,10 +255,47 @@ def bound_review_tools(db_factory,*,owner,allowed,run_id,conversation_id,authori
         except Exception:
             raise ToolException("Revision reconciliation denied or unconfirmed; exact authorized bytes, independent full visual/content review and unambiguous lineage required.") from None
 
+    @tool
+    async def record_artifact_research_review(file_id:str,source_sha256:str,assessments:list[dict],
+            material_claims_complete:bool,no_external_claims:bool=False)->dict:
+        """Verifier only. Inspect EVERY text chunk of the exact generated file first. After criterion review, enumerate every material external factual claim using its exact reviewed claim_sha256 and exact file excerpt (10–500 characters). If any material claim lacks evidence, do not attest completeness; report the gap for repair. Use no_external_claims only for a fully inspected file with none. Completeness is an independent reviewer opinion, not universal truth."""
+        from .research_claim_review import make_claim_inventory,research_requirements
+        try:
+            if not isinstance(research_source_records,dict):
+                raise ValueError("Source evidence unavailable")
+            _,(text,truncated)=await read(file_id,source_sha256)
+            if truncated or not text.strip() or not set(range(0,len(text),MAX_REVIEW_CHUNK))<=inspected.get((file_id,source_sha256),set()):
+                raise ValueError("Complete text inspection required")
+            prior=quality_receipts.get(file_id,{})
+            if not qualified_review(prior,file_id,source_sha256,objective):
+                raise ValueError("Independent content review required")
+            primary,_=research_requirements(objective,True)
+            inventory=make_claim_inventory(text,assessments,material_claims_complete,no_external_claims,
+                research_source_records,primary)
+            review=prior["content_review"]
+            await authorize()
+            async with db_factory() as db:
+                stored=await db.fetchval("""UPDATE dz_agent_artifact_content_reviews
+                    SET review=review || $6::jsonb,updated_at=now()
+                    WHERE owner_id=$1 AND artifact_id=$2 AND source_sha256=$3 AND objective_sha256=$4 AND run_id=$5
+                    AND review=$7::jsonb AND EXISTS (SELECT 1 FROM dz_first_party_chat_requests r
+                        WHERE r.owner_id=$1 AND r.request_id=$5 AND r.status='accepted' AND NOT r.cancel_requested)
+                    RETURNING artifact_id""",owner,UUID(file_id),source_sha256,objective_digest,run_id,
+                    json.dumps({"research_review":inventory}),json.dumps(review))
+            if stored!=UUID(file_id):
+                raise ValueError("Review admission or revision changed")
+            quality_receipts[file_id]={**prior,"content_review":{**review,"research_review":inventory}}
+            return {"status":"returned","artifact_id":file_id,"source_sha256":source_sha256,
+                "reviewed_claims":len(inventory["claims"]),"all_material_claims_enumerated":True,
+                "semantic_verified":False}
+        except Exception:
+            raise ToolException("Artifact research review unconfirmed; complete text inspection, criterion review and exact supported claims required.") from None
+
+    record_artifact_research_review.handle_tool_error=True
     inspect_generated_artifact_for_review.handle_tool_error=True
     record_generated_artifact_review.handle_tool_error=True
     reconcile_generated_revision.handle_tool_error=True
-    return [inspect_generated_artifact_for_review,record_generated_artifact_review,reconcile_generated_revision]
+    return [inspect_generated_artifact_for_review,record_generated_artifact_review,reconcile_generated_revision]+([record_artifact_research_review] if isinstance(research_source_records,dict) else [])
 
 def required_content_review(prompt,revisions,quality_receipts):
     """Acknowledge observed specialist review, not universal semantic truth."""
@@ -269,6 +312,25 @@ def required_content_review(prompt,revisions,quality_receipts):
             reviewed.append(fid)
         else:missing.append(fid)
     return {"required":True,"missing":missing,"reviewed":reviewed,"semantic_verified":False}
+
+
+def required_artifact_research_review(prompt,revisions,quality_receipts,records,primary,required):
+    from .research_claim_review import validate_claim_inventory
+    result={"required":bool(required),"missing":[],"reviewed":[],"claim_count":0,"semantic_verified":False}
+    if not required:return result
+    for item in revisions.get("selected",[]):
+        req=item.get("requirement",{})
+        kind=req.get("format") or req.get("filename","").rsplit(".",1)[-1].lower()
+        if kind not in ("document","pdf","docx","pptx","xlsx"):continue
+        fid=item.get("id")
+        quality=quality_receipts.get(fid,{})
+        inventory=quality.get("content_review",{}).get("research_review")
+        if (qualified_review(quality,fid,item.get("sha256"),prompt)
+                and validate_claim_inventory(inventory,records,primary)):
+            result["reviewed"].append(fid)
+            result["claim_count"]+=len(inventory["claims"])
+        else:result["missing"].append(fid)
+    return result
 
 
 async def restore_content_reviews(db,*,owner,run_id,objective,verified,quality_receipts):

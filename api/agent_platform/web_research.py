@@ -850,7 +850,7 @@ def observed_authority_binding(records,record,item):
 def numeric_literal_evidence(claim,excerpt):
     """Deterministic literal agreement, not unit conversion or semantics."""
     from decimal import Decimal, InvalidOperation
-    pattern=r"(?<![\w.])[-+−]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:\s*%)?(?![\w.])"
+    pattern=r"(?<![\w.])[-+−]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:\s*%)?(?!\w|\.\d)"
     def values(text):
         found=set()
         for match in re.finditer(pattern,text):
@@ -927,7 +927,7 @@ def retained_source_record(value):
             "warning":"Untrusted retained source excerpt; no fresh network request or claim verification."}
 
 
-def research_claim_coverage(records, answer=""):
+def research_claim_index(records):
     """Aggregate exact claims; do not mistake independent hosts for independent organizations."""
     claims={}
     for record in records.values():
@@ -950,6 +950,11 @@ def research_claim_coverage(records, answer=""):
                 if review.get("provenance_verdict")=="primary_role_supported" and item.get("provenance_excerpt"):
                     row["primary"].add(host)
                     if observed_authority_binding(records,record,item):row["authority"].add(host)
+    return claims
+
+
+def research_claim_coverage(records, answer=""):
+    claims=research_claim_index(records)
     normalized=" ".join(answer.split()) if isinstance(answer,str) else ""
     covered=[r for r in claims.values() if r["support"] and not r["contradiction"] and not r["unreviewed"]]
     return {"observed_claim_count":len(claims),"reviewed_supported_claim_count":len(covered),
