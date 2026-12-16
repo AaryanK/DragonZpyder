@@ -29,6 +29,17 @@ def asr_limits():
     return duration,idle
 
 
+def grant_seconds():
+    """Logical voice grant duration, independent of metered media connections."""
+    if not asr_key():
+        return 300
+    try:
+        value=int(os.getenv("DRAGONZPYDER_FISH_VOICE_GRANT_SECONDS","300"))
+    except ValueError:
+        return 300
+    return value if 300<=value<=3600 else 300
+
+
 def asr_key():
     key=os.getenv("DRAGONZPYDER_FISH_STREAM_ASR_API_KEY","")
     return key if (os.getenv("RAILWAY_ENVIRONMENT_NAME") in ("development","test")
