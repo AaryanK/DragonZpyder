@@ -20,7 +20,7 @@ from .tool_outcomes import tool_outcome
 SAFE = frozenset({"ls","glob","grep","read_file","write_file","edit_file",
     "write_todos","task","web_search","web_fetch","inspect_attachment",
     "check_quadratic_gradient_step","check_trilinear_interpolation",
-    "select_capabilities","read_execution_receipt","inspect_workspace_document","load_file_skill","load_authoring_skill","surface_web_describe","describe_workflow_engine"})
+    "select_capabilities","read_execution_receipt","inspect_workspace_document","verify_artifact_consistency","load_file_skill","load_authoring_skill","surface_web_describe","describe_workflow_engine"})
 OUTPUTS = frozenset({"create_text_artifact","create_document_artifact","create_document_from_workspace",
     "create_spreadsheet_artifact","computer_publish_file","generate_image","generate_speech"})
 COMPUTER_LOCAL=frozenset({"computer_shell","computer_python","computer_read_file","computer_write_file",
