@@ -141,13 +141,32 @@ _DIRECT_FORMAT = re.compile(_PREFIX + _CREATE + r"(?:\s+and\s+" + _CREATE + r")?
 _CONVERSION_FORMAT = re.compile(r"\b(?:into|as|to|in)\s+" + _MODIFIERS + r"(" + _FORMAT_WORD + r")\b", re.I)
 
 
+def numbered_deliverable_requirements(prompt):
+    """Recognize explicit saved deliverables in a directive list, not incidental mentions."""
+    if not re.search(r"\b(?:save|deliver|attach|download|publish)\b[^.!?\n]{0,80}\b(?:deliverables|outputs|files|artifacts)\b",prompt,re.I):
+        return []
+    kinds=[]
+    for line in prompt[:12000].splitlines():
+        match=re.match(r"^\s*(?:\d{1,2}[.)]|[-*])\s+(?:build|create|develop|prepare|generate|produce|design|write|make)\s+(.+)",line,re.I)
+        if not match: continue
+        clause=match.group(1)
+        if re.search(r"\b(?:do not|without|instead of)\b",clause,re.I): continue
+        if re.search(r"\b(?:financial model|spreadsheet|excel workbook|xlsx)\b",clause,re.I):
+            kinds.append("xlsx")
+        if re.search(r"\b(?:business plan|written report|word document|docx)\b",clause,re.I):
+            kinds.append("document")
+        if re.search(r"\b(?:investor (?:presentation|deck)|slide deck|powerpoint presentation|pptx|\d+\s*[- ]\s*slide presentation)\b",clause,re.I):
+            kinds.append("pptx")
+    return [{"format":kind} for kind in dict.fromkeys(kinds)]
+
+
 def explicit_artifact_requirements(prompt: str) -> list[dict[str, str]]:
     """Recognize explicit named output lists or direct format requests.
 
     Mere format mentions are not output obligations. This limited guard
     complements (rather than replaces) semantic objective verification.
     """
-    if not isinstance(prompt, str) or not _REQUEST_START.match(prompt):
+    if not isinstance(prompt, str):
         return []
     # External destinations are not chat-download obligations.
     # Explicitly requested downloads still require local artifact readback.
@@ -155,6 +174,8 @@ def explicit_artifact_requirements(prompt: str) -> list[dict[str, str]]:
     if (re.search(r"\b(?:in|into|inside|to|within|on)\s+(?:[\w./'\x60-]+\s+){0,8}(?:repositor(?:y|ies)|repo|branch|pull request)\b", target, re.I)
             and not re.search(r"\b(?:downloadable|download|attach|attachment)\b", target, re.I)):
         return []
+    if not _REQUEST_START.match(prompt):
+        return numbered_deliverable_requirements(prompt)
     header = _FILE_LIST_HEADER.search(prompt)
     if header:
         names = []
@@ -199,6 +220,8 @@ def artifact_matches(requirement: dict[str, str], file: dict) -> bool:
         return False
     if "filename" in requirement:
         return name == requirement["filename"]
+    if requirement.get("format")=="document":
+        return name.rsplit(".",1)[-1].lower() in {"docx","pdf"}
     if requirement.get("format")=="video":
         return (name.rsplit(".",1)[-1].lower() in {"mp4","webm","mov","mkv","avi","m4v"}
                 and str(file.get("content_type","")).lower().startswith("video/"))
@@ -248,6 +271,12 @@ def explicit_native_structure(prompt: str, requirements: list[dict]) -> dict:
         metrics={}
         months=re.search(r"\b(\d{1,3})\s*[- ]?\s*months?\b",text,re.I)
         formulas=bool(re.search(r"\bformulas?\b",text,re.I) and not re.search(r"\b(?:no|without|exclude)\s+(?:any\s+)?formulas?\b",text,re.I))
+        if months is None and re.search(r"\bmonthly\s+(?:projections?|forecasts?|model)\b",text,re.I):
+            years=re.search(r"\b(\d{1,2}|one|two|three|four|five)\s*[- ]?\s*years?\b",text,re.I)
+            if years:
+                number=years.group(1).lower()
+                count=int(number) if number.isdecimal() else {"one":1,"two":2,"three":3,"four":4,"five":5}[number]
+                months=re.match(r"(\d+)",str(count*12))
         if months and 1<=int(months.group(1))<=500:
             metrics["populated_months"]=int(months.group(1))
             if formulas: metrics["monthly_formula_periods"]=int(months.group(1))
@@ -287,16 +316,14 @@ def native_structure_evidence(prompt, requirements, verified_files, quality_rece
             if q.get("structural_readback") is not True:
                 return False
             video=kind in {"video","mp4","webm","mov","mkv","avi","m4v"}
-            if (video or kind=="xlsx") and (not isinstance(f.get("sha256"),str) or q.get("sha256")!=f["sha256"]):
+            if (video or kind=="xlsx" or f.get("sha256")) and (not isinstance(f.get("sha256"),str) or q.get("sha256")!=f["sha256"]):
                 return False
             observed=q.get("duration_ms" if metric in ("min_duration_ms","max_duration_ms") else metric)
             if target is True:
                 return observed is True
             return type(observed) is int and (observed<=target if metric=="max_duration_ms" else observed>=target)
-        # For a video, do not assemble a passing result from separate drafts:
-        # one exact published digest must satisfy every structural constraint.
-        if kind in {"video","mp4","webm","mov","mkv","avi","m4v","xlsx"}:
-            matches=[f for f in matches if all(meets(f,m,t) for m,t in metrics.items())]
+        # Never assemble a passing deliverable from separate drafts.
+        matches=[f for f in matches if all(meets(f,m,t) for m,t in metrics.items())]
         for metric,target in metrics.items():
             matching_ids=[f["id"] for f in matches if isinstance(f.get("id"),str) and meets(f,metric,target)]
             if matching_ids:
@@ -304,6 +331,32 @@ def native_structure_evidence(prompt, requirements, verified_files, quality_rece
             else:
                 missing.append({"output":req.get("filename",kind),"metric":metric,"minimum":target})
     return {"expected":expected,"missing":missing,"verified":verified}
+
+
+def authoritative_artifact_selection(prompt, requirements, verified_files, quality_receipts, preferred_ids=()):
+    """Choose one exact revision per obligation only when the evidence is unambiguous."""
+    selected=[]
+    pending=[]
+    preferred=set(preferred_ids)
+    for req in requirements:
+        candidates={}
+        for file in verified_files:
+            fid=file.get("id")
+            if not isinstance(fid,str) or not isinstance(file.get("sha256"),str) or not artifact_matches(req,file):
+                continue
+            if native_structure_evidence(prompt,[req],[file],quality_receipts)["missing"]:
+                continue
+            candidates[fid]=file
+        favored=[f for fid,f in candidates.items() if fid in preferred]
+        if len(favored)==1:
+            winner=favored[0]
+        elif len(candidates)==1:
+            winner=next(iter(candidates.values()))
+        else:
+            pending.append({"requirement":req,"reason":"ambiguous_revision" if candidates else "unverified_revision"})
+            continue
+        selected.append({"requirement":req,"id":winner["id"],"sha256":winner["sha256"]})
+    return {"selected":selected,"pending":pending,"semantic_verified":False}
 
 
 # Narrow explicit execution-method requirements. A tool receipt establishes
