@@ -393,7 +393,11 @@ export async function connectOpenRouterVoice({stream,sessionId,csrf,onData,onSta
       onState(muted?"Microphone muted":"Listening — speak naturally","listening");
       return true;
     },
-    setMuted(value){muted=Boolean(value);queued=null;detector.reset();if(muted)onDraft("");},
+    setMuted(value){
+      muted=Boolean(value);queued=null;detector.reset();
+      if(recognition?.readyState===1&&recognitionReady)recognition.send(JSON.stringify({muted}));
+      if(muted){awaitingVoiceTurn=false;onDraft("");}
+    },
     setPlaybackMuted(value){playback.gain.value=value?0:1;},
     async disconnect(){if(closed)return;closed=true;queued=null;life.abort();stopSpeech();recognition?.close();detector.reset();worklet.port.onmessage=null;
       source.disconnect();worklet.disconnect();playback.disconnect();await ctx.close();}
