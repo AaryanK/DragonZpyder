@@ -90,7 +90,9 @@ def public_delta(chunk):
 
 async def generate(*,owner,event_id,question,history,progress,speech,authorize,on_text,model_factory=None):
     """Stream one bounded tool-free response with the normal gateway identity."""
-    from .runtime import model_client
+    if model_factory is None:
+        from .runtime import model_client
+        model_factory=model_client
     from .inference_telemetry import origin_context,modality_context
     from langchain_core.messages import SystemMessage, HumanMessage, AIMessage
     if not enabled():raise PermissionError("Discussion unavailable")
@@ -98,7 +100,7 @@ async def generate(*,owner,event_id,question,history,progress,speech,authorize,o
     origin=origin_context.set((owner,event_id,None));modality=modality_context.set("voice")
     buffer=SpokenPhrases()
     try:
-        model=(model_factory or model_client)()
+        model=model_factory()
         # No bind_tools, no agent graph or provider-specific credentials.
         messages=[SystemMessage(content="You are DragonZpyder's read-only conversational companion. Answer the topic directly, in the language of the user's question, in short speakable sentences, without markdown. You have no tools, no access to external data and cannot change or verify the running task. Never claim to have performed, checked, scheduled, or completed an external action. If asked to act, explain that this lane is discussion only. Do not invent task status or results.")]
         for prior in history[-MAX_HISTORY:]:
