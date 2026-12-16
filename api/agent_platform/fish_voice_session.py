@@ -21,7 +21,7 @@ from .fish_voice_progress import VoiceProgress, StatusSpeech, status_question
 from .fish_voice_discussion import DiscussionSpeech, discussion_request, generate as generate_discussion, enabled as discussion_enabled
 from .fish_key_budget import verify_fish_budget
 from . import fish_voice_policy as policy
-from .fish_voice_discussion import SpokenPhrases, canonical_readonly_request
+from .fish_voice_discussion import SpokenPhrases, canonical_readonly_request, semantic_candidate, semantic_route
 from usage_ledger import ledger
 
 
@@ -29,6 +29,8 @@ ASR_MARKER=hashlib.sha256(b"fish-asr-stream-v1").hexdigest()
 MAX_MEDIA_CONNECTIONS=12
 DISCUSSION_MARKER=hashlib.sha256(b'fish-read-only-discussion-v1').hexdigest()
 MAX_DISCUSSIONS=4
+ROUTING_MARKER=hashlib.sha256(b'fish-semantic-routing-v1').hexdigest()
+MAX_ROUTING_CALLS=6
 
 
 async def _reserve(owner,session_id,db):
@@ -57,22 +59,24 @@ async def _reserve(owner,session_id,db):
     return event,remaining
 
 
-async def reserve_discussion(owner,session_id,event_id):
+async def reserve_discussion(owner,session_id,event_id,*,routing=False):
     """Share the canonical daily inference allowance; reserve before dispatch."""
     if not discussion_enabled():raise HTTPException(503,"Discussion unavailable")
     await voice.authority(owner,session_id)
+    marker=ROUTING_MARKER if routing else DISCUSSION_MARKER
+    maximum=MAX_ROUTING_CALLS if routing else MAX_DISCUSSIONS
     rid=uuid5(session_id,str(event_id))
     async with voice._conversation_db() as db:
         async with db.transaction():
             await db.execute("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",
                 "dz-fish-discussion:"+owner+":"+str(session_id))
             count=await db.fetchval("""SELECT count(*) FROM dz_openrouter_voice_turns
-                WHERE owner_id=$1 AND session_id=$2 AND audio_sha256=$3""",owner,session_id,DISCUSSION_MARKER)
-            if count>=MAX_DISCUSSIONS:raise HTTPException(429,"Discussion allowance reached")
+                WHERE owner_id=$1 AND session_id=$2 AND audio_sha256=$3""",owner,session_id,marker)
+            if count>=maximum:raise HTTPException(429,"Discussion inference allowance reached")
             saved=await db.fetchval("""INSERT INTO dz_openrouter_voice_turns
                 (owner_id,session_id,event_id,request_id,audio_sha256)
                 VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING RETURNING event_id""",
-                owner,session_id,event_id,rid,DISCUSSION_MARKER)
+                owner,session_id,event_id,rid,marker)
             if saved is None:raise HTTPException(409,"Discussion already attempted")
             daily_limit=max(1,min(250,int(os.getenv("DRAGONZPYDER_FIRST_PARTY_DAILY_CALLS","25"))))
             admitted=await db.fetchval("""INSERT INTO dz_first_party_daily_quota
@@ -95,7 +99,7 @@ async def final_turn(owner,session_id,event,transcript,request,progress=None,rea
             raise HTTPException(409,"Voice turn already processing")
         try:
             row=await voice.authority(owner,session_id)
-            count=await db.fetchval("SELECT count(*) FROM dz_openrouter_voice_turns WHERE owner_id=$1 AND session_id=$2 AND audio_sha256<>$3",owner,session_id,ASR_MARKER)
+            count=await db.fetchval("SELECT count(*) FROM dz_openrouter_voice_turns WHERE owner_id=$1 AND session_id=$2 AND audio_sha256 NOT IN ($3,$4)",owner,session_id,ASR_MARKER,ROUTING_MARKER)
             if count>=voice.MAX_TURNS:raise HTTPException(429,"Voice allowance reached")
             saved=await db.fetchval("""INSERT INTO dz_openrouter_voice_turns
                 (owner_id,session_id,event_id,request_id,audio_sha256)
@@ -279,14 +283,25 @@ async def run(ws,session_id):
                             eid=uuid5(reserved,"fish-turn:"+str(event["turn"]))
                             if enhanced:
                                 latest_epoch=await policy.context_epoch(voice._conversation_db,owner,session_id)
-                                if latest_epoch!=context_epoch:
-                                    context_epoch=latest_epoch;shared_history.clear();discussion_history.clear()
+                                context_epoch=latest_epoch
+                                # Re-read owner-authorized history for every new turn;
+                                # consent changes and clear operations cannot leave stale recall.
+                                shared_history[:]=await policy.exchanges(voice._conversation_db,owner,session_id)
+                                discussion_history[:]=[(q,a) for kind,q,a in shared_history if kind=="discussion"][-4:]
                             if enhanced and resumed_count!=last_pause_update:
                                 await send(provider,policy.pause_update(resumed_count))
                                 last_pause_update=resumed_count
                             topic=discussion_request(event["text"],working=working,history=discussion_history,
                                 automatic=enhanced) if discussion_enabled() else None
-                            if topic and not (working and progress is not None and status_question(event["text"])):
+                            status_turn=working and progress is not None and status_question(event["text"])
+                            if enhanced and not topic and not status_turn and semantic_candidate(event["text"],working,discussion_history):
+                                try:
+                                    route_id=await reserve_discussion(owner,session_id,uuid5(eid,"semantic-route"),routing=True)
+                                    async def authorize_route():await voice.authority(owner,session_id)
+                                    topic=await semantic_route(owner=owner,event_id=route_id,transcript=event["text"],
+                                        history=list(discussion_history),working=working,authorize=authorize_route)
+                                except Exception:topic=None
+                            if topic and not status_turn:
                                 if discussion_task and not discussion_task.done():
                                     await publish({"kind":"discussion_unavailable","event_id":str(eid),"reason":"previous_discussion_ending"})
                                     continue
@@ -297,7 +312,7 @@ async def run(ws,session_id):
                                 discussion_task=asyncio.create_task(discuss(eid,topic,discussion_speech,event.get("language_code")))
                                 discussion_task.add_done_callback(lambda done:None if done.cancelled() else done.exception())
                                 continue
-                            if working and progress is not None and status_question(event["text"]):
+                            if status_turn:
                                 # A genuine read-only question does not enter the
                                 # mutation queue or launch another model run.
                                 report=progress.projection(queued=not turns.empty())
