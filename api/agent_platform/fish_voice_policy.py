@@ -105,11 +105,11 @@ async def exchanges(db_factory,owner,session_id):
     if not enhanced():return []
     async with db_factory() as db:
         rows=await db.fetch("""SELECT x.session_id,x.event_id,x.kind,x.ciphertext FROM dz_fish_voice_context x
-            JOIN dz_native_voice_sessions previous ON previous.owner_id=x.owner_id AND previous.session_id=x.session_id
-            JOIN dz_native_voice_sessions current ON current.owner_id=$1 AND current.session_id=$2
-            WHERE x.owner_id=$1 AND (x.session_id=$2 OR (current.conversation_id IS NOT NULL
-                AND previous.conversation_id=current.conversation_id AND EXISTS(SELECT 1 FROM dz_first_party_conversations c
-                    WHERE c.owner_id=$1 AND c.id=current.conversation_id)))
+            JOIN dz_native_voice_sessions prev ON prev.owner_id=x.owner_id AND prev.session_id=x.session_id
+            JOIN dz_native_voice_sessions cur ON cur.owner_id=$1 AND cur.session_id=$2
+            WHERE x.owner_id=$1 AND (x.session_id=$2 OR (cur.conversation_id IS NOT NULL
+                AND prev.conversation_id=cur.conversation_id AND EXISTS(SELECT 1 FROM dz_first_party_conversations c
+                    WHERE c.owner_id=$1 AND c.id=cur.conversation_id)))
             ORDER BY x.created_at DESC,x.event_id DESC LIMIT 8""",owner,session_id)
     cipher=_cipher();out=[]
     for row in reversed(rows):
