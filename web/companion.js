@@ -230,6 +230,8 @@ async function start(){
       const {connectOpenRouterVoice}=await import("./frontend/src/openrouter-voice.js");
       if(v!==version)return;
       const room=await connectOpenRouterVoice({stream:mic,sessionId:call.id,csrf:token,speechStream:grant.speech_stream==="pcm-v1",
+        recognitionStream:grant.recognition_stream==="fish-asr-v1",
+        onDraft:text=>{if(v===version)browserEvent("voice-draft",{text});},
         onRemote:stream=>{if(v===version)browserEvent("voice-output",{stream});},
         onState:(message,kind)=>{if(v===version)setStatus(message,kind);},
         onData:data=>{
