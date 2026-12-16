@@ -72,13 +72,13 @@ async def send(socket,value):
 
 
 @asynccontextmanager
-async def asr_socket(key, *, connector=connect):
+async def asr_socket(key, *, connector=connect, terms=(), history=()):
     if not key:
         raise ValueError("ASR unavailable")
     async with connector(ASR_URL,additional_headers={"Authorization":"Bearer "+key,"model":ASR_MODEL},
             open_timeout=8,close_timeout=2,max_size=MAX_PACKET,max_queue=8,compression=None,proxy=None) as socket:
         state=AsrTurns()
-        await send(socket,asr_config())
+        await send(socket,asr_config(terms=terms,history=history))
         if state.accept(decode(await asyncio.wait_for(socket.recv(),8)))!={"kind":"ready"}:
             raise ValueError("ASR not ready")
         yield socket,state
