@@ -145,7 +145,12 @@ export async function connectOpenRouterVoice({stream,sessionId,csrf,onData,onSta
   let closed=false,muted=false,busy=false,failed=false,speech=null,playing=null,speechVersion=0,resumeAfter=0,queued=null;
   const life=new AbortController(),streamNodes=new Set();
   let recognition=null,recognitionReady=false,reportedSpeaking=false,awaitingVoiceTurn=false;
-  const activeTurns=new Set();
+  const activeTurns=new Set(),interruptedTurns=new Set();
+  let previewId=null,previewNext=0,previewComplete=false;
+  function interruptPreview(){
+    if(previewId)interruptedTurns.add(previewId);
+    if(recognition?.readyState===1&&recognitionReady)recognition.send(JSON.stringify({interrupt:true}));
+  }
   function reportSpeaking(value){
     if(recognition?.readyState!==1||!recognitionReady||reportedSpeaking===value)return;
     reportedSpeaking=value;recognition.send(JSON.stringify({speaking:value}));
@@ -165,7 +170,7 @@ export async function connectOpenRouterVoice({stream,sessionId,csrf,onData,onSta
     speechVersion++;speech?.abort();speech=null;
     if(playing){try{playing.stop()}catch{}playing=null;}
     for(const entry of streamNodes){try{entry.node.stop();}catch{}entry.finish();}
-    streamNodes.clear();reportSpeaking(false);
+    streamNodes.clear();previewId=null;previewComplete=false;previewNext=0;reportSpeaking(false);
   }
   async function speak(data){
     stopSpeech();detector.reset();const v=speechVersion;const controller=new AbortController();speech=controller;
@@ -313,17 +318,44 @@ export async function connectOpenRouterVoice({stream,sessionId,csrf,onData,onSta
           }else if(event.kind==="resume"){
             onDraft("");
           }else if(event.kind==="user_turn"){
-            if(!muted){awaitingVoiceTurn=true;stopSpeech();onState("Listening…","listening");}
+            if(!muted){awaitingVoiceTurn=true;for(const id of activeTurns)interruptedTurns.add(id);interruptPreview();stopSpeech();onState("Listening…","listening");}
           }else if(event.kind==="ignored"){
             awaitingVoiceTurn=false;onDraft("");
           }else if(event.kind==="accepted"){
             awaitingVoiceTurn=false;activeTurns.add(event.event_id);onDraft("");
             onState("Working — listening for your follow-up…","working");
+          }else if(event.kind==="preview_pcm"){
+            if(!activeTurns.has(event.event_id)||interruptedTurns.has(event.event_id)||awaitingVoiceTurn)return;
+            if(typeof event.data!=="string"||event.data.length>6400)throw Error("Invalid preview frame");
+            if(previewId!==event.event_id){
+              stopSpeech();previewId=event.event_id;previewNext=ctx.currentTime+.04;
+            }
+            if(streamNodes.size>=100||previewNext-ctx.currentTime>10){
+              interruptPreview();stopSpeech();return;
+            }
+            const raw=atob(event.data);
+            if(!raw.length||raw.length%2||raw.length>4800)throw Error("Invalid preview PCM");
+            const samples=new Float32Array(raw.length/2);
+            for(let i=0;i<samples.length;i++){const n=raw.charCodeAt(i*2)|(raw.charCodeAt(i*2+1)<<8);samples[i]=(n>=32768?n-65536:n)/32768;}
+            const buffer=ctx.createBuffer(1,samples.length,24000);buffer.copyToChannel(samples,0);
+            const node=ctx.createBufferSource();node.buffer=buffer;node.connect(playback);node.connect(sink);
+            let resolve;const ended=new Promise(r=>{resolve=r;});
+            const entry={node,ended,finish:()=>{streamNodes.delete(entry);node.disconnect();resolve();
+              if(previewComplete&&!streamNodes.size){previewId=null;reportSpeaking(false);onState("Listening — speak naturally","listening");}}};
+            streamNodes.add(entry);node.onended=entry.finish;
+            previewNext=Math.max(previewNext,ctx.currentTime+.015);
+            reportSpeaking(true);onState("Speaking…","speaking");node.start(previewNext);previewNext+=buffer.duration;
+          }else if(event.kind==="preview_reset"){
+            if(previewId===event.event_id)stopSpeech();
+          }else if(event.kind==="preview_done"){
+            if(previewId===event.event_id){previewComplete=true;if(!streamNodes.size){previewId=null;reportSpeaking(false);onState("Listening — speak naturally","listening");}}
           }else if(event.kind==="answer"){
             const data=event.data;
             if(!activeTurns.has(data?.event_id)||typeof data.message!=="string"||typeof data.conversation_id!=="string")throw Error("Unmatched voice result");
             activeTurns.delete(data.event_id);onData(data);
-            if(!activeTurns.size&&!awaitingVoiceTurn)void speak(data);
+            const interrupted=interruptedTurns.delete(data.event_id);
+            if(!data.preview_spoken&&!interrupted&&!activeTurns.size&&!awaitingVoiceTurn)void speak(data);
+            else if(!previewId&&!activeTurns.size&&!awaitingVoiceTurn)onState("Listening — speak naturally","listening");
           }else if(event.kind==="error"){
             throw Error("Recognition stream closed");
           }
@@ -354,14 +386,14 @@ export async function connectOpenRouterVoice({stream,sessionId,csrf,onData,onSta
   };
   return {
     interruptSpeech(){
-      if(closed||failed||!speech)return false;
-      stopSpeech();detector.reset();
+      if(closed||failed||(!speech&&!previewId))return false;
+      interruptPreview();stopSpeech();detector.reset();
       // Do not submit the speaker's residual echo as a new utterance.
       resumeAfter=performance.now()+350;
       onState(muted?"Microphone muted":"Listening — speak naturally","listening");
       return true;
     },
-    setMuted(value){muted=Boolean(value);queued=null;detector.reset();},
+    setMuted(value){muted=Boolean(value);queued=null;detector.reset();if(muted)onDraft("");},
     setPlaybackMuted(value){playback.gain.value=value?0:1;},
     async disconnect(){if(closed)return;closed=true;queued=null;life.abort();stopSpeech();recognition?.close();detector.reset();worklet.port.onmessage=null;
       source.disconnect();worklet.disconnect();playback.disconnect();await ctx.close();}
