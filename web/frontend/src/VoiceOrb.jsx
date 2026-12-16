@@ -37,6 +37,7 @@ function MicrophoneIcon({ muted }) {
 export function VoiceOrb({compact=false}) {
   const audioRef = useRef(null);
   const [session, setSession] = useState("idle");
+  const [retryable,setRetryable]=useState(false);
   const [status, setStatus] = useState("Ready");
   const [connected, setConnected] = useState(false);
   const [voiceMode, setVoiceMode] = useState("realtime");
@@ -54,17 +55,17 @@ export function VoiceOrb({compact=false}) {
   useEffect(() => {
     const events = {
       "dragonzpyder:voice-open": () => {
-        setSession("connecting"); setStatus("Connecting…");
+        setSession("connecting"); setStatus("Connecting…");setRetryable(false);
         setConnected(false); setVoiceMode("realtime"); setMicrophoneMuted(false); setTranscripts([]); setTranscriptOpen(false); setDraft(""); setStreamingRecognition(false);setBufferedFallback(false);setEnhancedVoice(false);
       },
       "dragonzpyder:voice-closed": () => {
-        setSession("idle"); setConnected(false);
+        setSession("idle"); setConnected(false);setRetryable(false);
         setInputStream(null); setOutputStream(null); setMicrophoneMuted(false); setDraft(""); setStreamingRecognition(false);setBufferedFallback(false);setEnhancedVoice(false);
       },
       "dragonzpyder:voice-input": e => setInputStream(e.detail?.stream || null),
       "dragonzpyder:voice-output": e => setOutputStream(e.detail?.stream || null),
       "dragonzpyder:voice-state": e => {
-        setSession(e.detail?.kind || "idle");
+        setSession(e.detail?.kind || "idle");setRetryable(e.detail?.retryable===true);
         setStatus(e.detail?.message || "Ready");
       },
       "dragonzpyder:voice-session": e => setConnected(Boolean(e.detail?.connected)),
@@ -100,7 +101,7 @@ export function VoiceOrb({compact=false}) {
 
   const browserOnly = voiceMode === "browser";
   const resumeMicrophone = !connected && streamingRecognition && session === "paused";
-  const retryMicrophone = !connected && !browserOnly && (session === "error" || resumeMicrophone);
+  const retryMicrophone = !connected && !browserOnly && ((session === "error" && retryable) || resumeMicrophone);
   const latestTranscript = transcripts[transcripts.length - 1];
   const label = browserOnly ? "TRANSCRIPTION" : session === "error" ? "VOICE ERROR" :
     connected ? "VOICE CONNECTED" : session === "paused" ? "VOICE PAUSED" :
