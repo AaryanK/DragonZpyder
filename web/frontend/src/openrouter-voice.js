@@ -162,6 +162,7 @@ export async function connectOpenRouterVoice({stream,sessionId,csrf,onData,onSta
       // reading the previous answer aloud, but only after it is committed.
       // An unfinished utterance also takes precedence; do not reset it.
       if(!queued&&!detector.frames)void speak(data);
+      else if(!queued)onState("Listening — speak naturally","listening");
      }catch(error){
       if(!closed && error.voiceDetail?.outcome!=="not_submitted"){
         try{
@@ -171,7 +172,7 @@ export async function connectOpenRouterVoice({stream,sessionId,csrf,onData,onSta
             if(!receipt.ok)break;
             const data=await receipt.json();
             if(!closed && data.event_id===id && typeof data.message==="string" && typeof data.conversation_id==="string"){
-              onData(data);if(!queued&&!detector.frames)void speak(data);return;
+              onData(data);if(!queued&&!detector.frames)void speak(data);else if(!queued)onState("Listening — speak naturally","listening");return;
             }
             if(data.status!=="accepted")break;
             await new Promise(resolve=>setTimeout(resolve,2000));
