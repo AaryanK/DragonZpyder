@@ -262,7 +262,7 @@ def test_isolated_modern_invoke_one_session_one_discovery_and_no_retry(monkeypat
         assert len(sessions)==1 and client.list_tools.await_count==1
         assert client.session.call_tool.await_count==1
         client.list_tools.return_value=page([tool("lookup",{"type":"object","properties":{"x":{"type":"string"}}})])
-        with pytest.raises(ValueError,match="schema changed"):
+        with pytest.raises(host.McpHostUnavailable,match="schema changed"):
             await boundary._mcp(operation)
         assert len(sessions)==2 and client.list_tools.await_count==2
         assert client.session.call_tool.await_count==1
