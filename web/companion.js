@@ -184,7 +184,7 @@ function microphoneFailure(error){
   }
 }
 async function attachNativeRoom(v,call,grant,context){
-  const token=call.csrf;
+  const token=call.csrf;call.enhancedVoice=grant.enhanced_voice===true;
       const {connectOpenRouterVoice}=await import("./frontend/src/openrouter-voice.js");
       if(v!==version)return;
       const room=await connectOpenRouterVoice({stream:mic,sessionId:call.id,csrf:token,speechStream:grant.speech_stream==="pcm-v1",
@@ -233,7 +233,7 @@ async function attachNativeRoom(v,call,grant,context){
       if(v!==version){await room.disconnect();return;}
       nativeRoom=room;room.setPlaybackMuted?.(audio.muted);room.setMuted?.(silent);live=true;starting=false;
       browserEvent("voice-mode",{mode:"openrouter"});
-      browserEvent("voice-recognition",{streaming:grant.recognition_stream==="fish-asr-v1"});
+      browserEvent("voice-recognition",{streaming:grant.recognition_stream==="fish-asr-v1",enhanced:call.enhancedVoice});
       browserEvent("voice-session",{connected:true});setStatus("Listening — speak naturally","listening");return;
 }
 function queueVoiceResume(saved){
@@ -400,6 +400,16 @@ async function start(preference="auto"){
   }catch(e){if(v!==version)return;cleanup();panel.hidden=false;setStatus(microphoneFailure(e)||String(e.message||"Connection failed"),"error")}
 }
 launch.addEventListener("click",start);end.addEventListener("click",close);
+window.addEventListener("dragonzpyder:voice-clear-context",async()=>{
+  const call=nativeCall,v=version;
+  if(!call?.enhancedVoice||call.closed||!live)return;
+  if(!window.confirm("Clear saved voice discussion context for this conversation? Canonical chat and execution records remain."))return;
+  try{
+    const res=await fetch("/dz/v2/personal/voice/sessions/"+call.id+"/context",{method:"DELETE",credentials:"same-origin",cache:"no-store",redirect:"error",headers:{"X-DZ-CSRF":call.csrf}});
+    if(!res.ok||(await res.json()).cleared!==true)throw Error("Clear unconfirmed");
+    if(v===version){browserEvent("voice-context-cleared",{});setStatus("Saved voice context cleared. Chat records remain.","listening");}
+  }catch{if(v===version)setStatus("Could not confirm voice context clearing.","listening");}
+});
 window.addEventListener("dragonzpyder:voice-buffered-fallback",()=>{if(fallbackOffered&&!live&&!starting&&!nativeClosing&&!resumeGrant)void start("buffered");});
 mute.addEventListener("click",()=>{
   if(browserMode){
