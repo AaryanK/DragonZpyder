@@ -66,3 +66,39 @@ def test_root_registry_preserves_exact_bound_objects_and_rejects_collisions():
     with pytest.raises(CapabilityHubError, match="Invalid"):
         collect_authorized_tools({"native": [fake("../escape")]})
     assert len(collect_authorized_tools({"external_apps": [fake(f"candidate_{i}") for i in range(150)]})) == 150
+
+
+def test_initial_relevance_does_not_expose_whole_authorized_catalog():
+    from langchain_core.messages import HumanMessage
+    from agent_platform.capability_hub import initial_capability_names
+    groups = {"artifacts": [fake("create_spreadsheet_artifact"), fake("create_document_artifact")],
+              "media": [fake("generate_speech"), fake("transcribe_audio")],
+              "external_apps": [fake("send_email"), fake("delete_calendar_event")]}
+    messages = [HumanMessage(content="Build a spreadsheet with editable formulas")]
+    assert initial_capability_names(groups, messages, capacity=100) == {"create_spreadsheet_artifact"}
+    assert initial_capability_names(groups, messages, capacity=0) == set()
+    assert initial_capability_names(groups, [HumanMessage(content="hello")], capacity=100) == set()
+
+
+def test_capability_selection_intersects_live_bindings_after_relevance():
+    import asyncio
+    from langchain_core.messages import HumanMessage
+    from agent_platform.capability_hub import model_capability_selector
+    sheet, mail, core = fake("create_spreadsheet_artifact"), fake("send_email"), fake("write_todos")
+    selector, middleware, _ = model_capability_selector({"artifacts": [sheet], "external_apps": [mail]})
+    class Request:
+        def __init__(self, tools):
+            self.tools = tools
+            self.messages = [HumanMessage(content="Create a spreadsheet")]
+        def override(self, **kwargs):
+            return Request(kwargs.get("tools", self.tools))
+    async def handler(request):
+        return {t.name for t in request.tools}
+    async def scenario():
+        names = await middleware.awrap_model_call(Request([sheet, mail, core, selector]), handler)
+        assert names == {"create_spreadsheet_artifact", "write_todos", "select_capabilities"}
+        await selector.ainvoke({"tool_names": ["send_email"]})
+        names = await middleware.awrap_model_call(Request([sheet, core, selector]), handler)
+        assert "send_email" not in names
+        assert "select_capabilities" in names
+    asyncio.run(scenario())
