@@ -9,6 +9,8 @@ allowlist, caller identity, bounds, tracing and usage accounting.
 from __future__ import annotations
 
 import hashlib
+import asyncio
+import base64
 import json
 import logging
 import os
@@ -172,6 +174,7 @@ async def provider_request(request: Request, path: str, *, app_id: str, runtime,
             model_filter = filters[0][1]
     fish_evaluation = voice_audio and path == "/audio/speech" and os.getenv("DRAGONZPYDER_FISH_FREE_TTS_EVALUATION") == "1"
     fish_reference = None
+    fish_stream = fish_evaluation and request.headers.get('x-dz-voice-stream') == 'pcm-v1'
     if voice_audio:
         from agent_platform.openrouter_voice import provider_key as voice_key, speech_budget_ready
         provider_key=voice_key()
@@ -280,6 +283,68 @@ async def provider_request(request: Request, path: str, *, app_id: str, runtime,
             headers["content-type"] = "application/json"
         query = ({"index": "0"} if path.endswith("/content") else
                  {"output_modalities": model_filter} if model_filter else None)
+        if fish_stream:
+            # Stream only canonical committed answer text with the exact free
+            # developer model. A terminal event follows persistent accounting.
+            if voice_origin is None:
+                _finish_span(span,None,403,int((time.monotonic()-started)*1000))
+                return error_response(403,"Voice stream origin required")
+            try:
+                outgoing=request.app.state.http.build_request(
+                    "POST",FISH_FREE_TTS_URL,
+                    headers={"authorization":"Bearer "+provider_key,"content-type":"application/json","model":FISH_FREE_TTS_MODEL},
+                    json={"text":payload["input"],"reference_id":fish_reference,"format":"pcm","sample_rate":24000,"latency":"balanced"},
+                    timeout=25)
+                upstream=await request.app.state.http.send(outgoing,stream=True,follow_redirects=False)
+            except httpx.HTTPError:
+                _finish_span(span,None,502,int((time.monotonic()-started)*1000))
+                return error_response(502,"Speech stream unavailable")
+            release=False
+            async def fish_relay():
+                total=0;digest=hashlib.sha256();pending=b"";failure="stream_interrupted";recorded=False
+                def event(value):
+                    return ("data: "+json.dumps(value,separators=(",",":"))+"\n\n").encode()
+                try:
+                    media=upstream.headers.get("content-type","").split(";",1)[0].strip().lower()
+                    if upstream.status_code!=200 or media not in {"audio/pcm","audio/raw","audio/l16","application/octet-stream","audio/x-pcm"}:
+                        failure="provider_rejected" if upstream.status_code!=200 else "invalid_audio_type"
+                    else:
+                        async with asyncio.timeout(60):
+                            async for block in upstream.aiter_bytes(chunk_size=4800):
+                                if not block:continue
+                                total+=len(block)
+                                if total>5*1024*1024:
+                                    failure="audio_bound_exceeded";break
+                                digest.update(block)
+                                data=pending+block
+                                size=len(data)-(len(data)%2)
+                                pending=data[size:]
+                                if size:
+                                    yield event({"type":"pcm","data":base64.b64encode(data[:size]).decode("ascii")})
+                            else:
+                                failure=None if total>=16 and not pending else "invalid_pcm_length"
+                except (httpx.HTTPError,TimeoutError,OSError):
+                    failure="stream_interrupted"
+                finally:
+                    # Cancellation still closes upstream and releases capacity.
+                    # Never mark the stream complete on cancellation or a failed ledger write.
+                    try:
+                        await upstream.aclose()
+                        elapsed=int((time.monotonic()-started)*1000)
+                        report={"provider":"fish-audio","media_bytes":total,"media_sha256":digest.hexdigest(),"content_type":"audio/pcm"}
+                        try:
+                            recorded=await ledger.record(request_id=request_id,app_id=app_id,trace_id=trace_id,
+                                requested_model=model,served_model=model,generation_id=None,status="error" if failure else "ok",
+                                duration_ms=elapsed,response=report,request_payload={"model":model,"operation":path},
+                                failure_code=failure,**correlation)
+                        except Exception:
+                            recorded=False
+                        _finish_span(span,report,200 if recorded and not failure else 502,elapsed)
+                    finally:
+                        await runtime.leave()
+                yield event({"type":"done"} if recorded and not failure else {"type":"error","code":failure or "accounting_unavailable"})
+            return StreamingResponse(fish_relay(),media_type="text/event-stream",
+                headers={"cache-control":"no-store, no-transform","x-accel-buffering":"no","x-dz-voice-stream":"pcm-v1"})
         if is_stream:
             try:
                 upstream = await request.app.state.http.send(
