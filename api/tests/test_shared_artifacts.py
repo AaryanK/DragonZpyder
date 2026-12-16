@@ -781,3 +781,104 @@ def test_durable_repair_stages_and_qualifies_all_candidate_pages(monkeypatch):
     fourth=run()
     assert fourth["repaired_artifact"]["previously_published"] is True
     assert len(publications)==2
+
+
+def test_workspace_specification_uses_existing_state_and_rejects_ambiguous_json():
+    from agent_platform.artifacts import workspace_document_spec
+    state={"files":{"/workspace/draft.json":{"content":["{","\"title\":\"Report\"","}"]},
+                    "/workspace/duplicate.json":{"content":['{"title":"A","title":"B"}']}}}
+    assert workspace_document_spec(state,"/workspace/draft.json")=={"title":"Report"}
+    for path in ("/tmp/draft.json","/workspace/../draft.json","/workspace/missing.json","/workspace/duplicate.json"):
+        with pytest.raises(ValueError): workspace_document_spec(state,path)
+
+
+def test_real_36_month_workbook_recalculates_multiple_dependent_columns():
+    from openpyxl import load_workbook
+    from agent_platform.workspace_local_formula import evaluate_workbook
+    from agent_platform.artifact_formats import native_quality_evidence
+    spec={"sheet_name":"Model","rows":[["Month","Units","Price","Revenue","Cost","Profit","Cash"]],
+          "formulas":{},"expected_values":{}}
+    for month in range(1,37):
+        row=month+1
+        spec["rows"].append([month,10,5,None,None,None,None])
+        spec["formulas"].update({f"D{row}":f"=B{row}*C{row}",f"E{row}":f"=B{row}*2",
+                                 f"F{row}":f"=D{row}-E{row}",f"G{row}":f"=SUM(F2:F{row})"})
+    spec["expected_values"]={"G37":1080}
+    raw=render_document("xlsx",spec)
+    evidence=native_quality_evidence("xlsx",raw,spec)
+    assert evidence["formulas"]==144 and evidence["monthly_formula_periods"]==36
+    assert evidence["all_formula_results_calculated"]
+    book=load_workbook(BytesIO(raw))
+    try:
+        book["Model"]["C2"]=6
+        assert evaluate_workbook(book,{"Model":{"D2":60,"F2":40,"G37":1090}})=={"Model":144}
+    finally: book.close()
+
+
+def test_financial_evidence_rejects_disconnected_assumptions_and_label_only_cashflow():
+    from openpyxl import Workbook
+    from agent_platform.artifact_formats import assumption_sensitivity_evidence,financial_label_evidence
+    book=Workbook()
+    assumptions=book.active
+    assumptions.title="Assumptions"
+    assumptions.append(["Price",10])
+    model=book.create_sheet("Forecast")
+    model.append(["Month","Cash flow","Break-even"])
+    for i in range(1,37):
+        model.append([i,10,None])
+    model["C2"]="=1"
+    assert not assumption_sensitivity_evidence(book)["assumption_sensitivity_verified"]
+    assert financial_label_evidence(book)["cash_flow_formula_periods"]==0
+    for i in range(2,38):
+        model[f"B{i}"]="=Assumptions!B1*2"
+    result=assumption_sensitivity_evidence(book)
+    assert result["assumption_sensitivity_verified"] and result["assumptions_tested"]==1
+    assert assumptions["B1"].value==10
+    evidence=financial_label_evidence(book)
+    assert evidence["cash_flow_formula_periods"]==36
+    assert evidence["break_even_formula_present"]
+    for i in range(2,38):
+        model[f"B{i}"]="=Assumptions!B1*0"
+    assert not assumption_sensitivity_evidence(book)["assumption_sensitivity_verified"]
+    book.close()
+
+
+def test_numeric_claims_read_actual_office_bytes_and_recalculate():
+    from agent_platform.artifact_formats import verify_numeric_artifact_claims
+    workbook=render_document("xlsx",{"sheet_name":"Model","rows":[["Metric","Amount"],["Revenue",10],["Cost",4],["Profit",None]],
+        "formulas":{"B4":"=B2-B3"}})
+    good=render_document("docx",{"title":"Plan","paragraphs":["Profit: $6.00"]})
+    wrong=render_document("pptx",{"slides":[{"title":"Forecast","bullets":["Profit: $8.00"]}]})
+    checks=[{"target_file_id":ident,"sheet":"Model","cell":"B4","label":"Profit","scale":"number"} for ident in ("doc","deck")]
+    result=verify_numeric_artifact_claims(workbook,{"doc":("docx",good),"deck":("pptx",wrong)},checks)
+    assert [x["status"] for x in result]==["matched","mismatch"]
+    assert all(x["formula_backed"] for x in result)
+    assert result[1]["expected"]==6 and result[1]["observed"]==[8]
+
+
+def test_computer_generated_document_structural_evidence_reads_real_bytes():
+    from agent_platform.artifact_formats import computer_document_evidence
+    raw=render_document("pptx",{"slides":[{"title":"Forecast","bullets":["Revenue"]},{"title":"Risk","bullets":["Costs"]}]})
+    assert computer_document_evidence("pptx",raw)["slides"]==2
+    doc=render_document("docx",{"title":"Report","paragraphs":["Measured result."]})
+    assert computer_document_evidence("docx",doc)["structural_readback"]
+    assert not computer_document_evidence("docx",doc)["visual_reviewed"]
+
+
+def test_interactive_scenario_obligation_requires_linked_outputs_and_guidance():
+    import json
+    from agent_platform.execution_contract import interactive_scenario_evidence
+    prompt="Build an interactive workspace with editable assumptions, financial projections and recommendations."
+    widget={"version":7,"type":"scientific_view","title":"Plan","columns":2,
+        "controls":[{"id":"price","label":"Price","min":1,"max":20,"step":1,"initial":10,"unit":"USD"}],
+        "panels":[{"kind":"value","title":"Revenue","expr":["mul","price",10],"unit":"USD"},
+                  {"kind":"plot","title":"Forecast","xLabel":"Month","yLabel":"Revenue","domain":[1,36],"range":None,
+                   "series":[{"label":"Revenue","color":"blue","expr":["mul","price","x"]}]},
+                  {"kind":"decision","title":"Guidance","cases":[{"when":["gt","price",12],"text":"Review retention"}],"otherwise":"Test pricing"}]}
+    def answer():return "\x60\x60\x60dz-ui\n"+json.dumps(widget)+"\n\x60\x60\x60"
+    assert interactive_scenario_evidence(prompt,"A dashboard is ready.")["required"]
+    assert not interactive_scenario_evidence(prompt,"A dashboard is ready.")["observed"]
+    assert interactive_scenario_evidence(prompt,answer())=={"required":True,"observed":True,"browser_verified":False}
+    widget["panels"][2]["cases"][0]["when"]=1
+    assert not interactive_scenario_evidence(prompt,answer())["observed"]
+    assert not interactive_scenario_evidence("Explain a forecast","")["required"]

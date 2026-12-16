@@ -274,3 +274,74 @@ async def qualify(source_sha256,render,review,*,repair=None):
     except Exception:
         return {**result,"status":"incomplete","repair_reason":"candidate_publication_unconfirmed"}
     return {**result,"status":"repaired_visual_pass","repaired_artifact":artifact}
+
+
+async def restore_generated_document_quality(db,*,owner,verified,quality_receipts):
+    """Rebuild structural receipts from actual stored bytes; restore visual
+    coverage only from complete, digest-bound durable media observations.
+    """
+    import asyncio
+    from uuid import UUID
+    from . import artifacts
+    from .artifact_formats import computer_document_evidence
+    for info in verified[:20]:
+        fid=info.get("id")
+        sha=info.get("sha256")
+        kind=info.get("filename","").rsplit(".",1)[-1].lower()
+        if kind not in ("pdf","docx","pptx","xlsx") or not isinstance(fid,str) or not isinstance(sha,str):
+            continue
+        try:
+            async with asyncio.timeout(5):
+                prior=quality_receipts.get(fid,{})
+                if prior.get("sha256")!=sha or prior.get("structural_readback") is not True:
+                    actual,raw=await artifacts.get(db,owner=owner,file_id=UUID(fid))
+                    if actual["sha256"]!=sha:continue
+                    structural=await asyncio.to_thread(computer_document_evidence,kind,raw)
+                    if structural.get("structural_readback") is not True:continue
+                    prior={**structural,"id":fid,"sha256":sha,"format":kind}
+                    quality_receipts[fid]=prior
+                if prior.get("visual_coverage_complete") is True and prior.get("visual_reviewed") is True:
+                    continue
+                source=await db.fetchrow("""SELECT parent_artifact_id FROM dz_agent_artifacts
+                    WHERE owner_id=$1 AND id=$2 AND sha256=$3 AND direction='generated' AND storage_state='ready'""",
+                    owner,UUID(fid),sha)
+                if source is None:continue
+                candidate_ids=[UUID(fid)]
+                parent_id=source["parent_artifact_id"]
+                if parent_id is not None:
+                    # A durable layout-repair candidate is a different storage
+                    # ID with the exact same final bytes and original parent.
+                    intermediates=await db.fetch("""SELECT id FROM dz_agent_artifacts
+                        WHERE owner_id=$1 AND parent_artifact_id=$2 AND sha256=$3
+                        AND direction='generated' AND storage_state='ready' AND delivery_role='intermediate'
+                        AND left(filename,21)='_dz_review_candidate_' ORDER BY created_at DESC LIMIT 4""",
+                        owner,parent_id,sha)
+                    candidate_ids.extend(r["id"] for r in intermediates)
+                passing=[]
+                defects=False
+                for artifact_id in candidate_ids:
+                    keys=await db.fetch("""SELECT review_key FROM dz_agent_document_visual_pages
+                        WHERE owner_id=$1 AND artifact_id=$2 AND source_sha256=$3
+                        GROUP BY review_key ORDER BY max(created_at) DESC LIMIT 4""",owner,artifact_id,sha)
+                    for row in keys:
+                        pages=await load_durable_pages(db,owner=owner,artifact_id=artifact_id,
+                            source=sha,review_key=row["review_key"])
+                        if not pages:continue
+                        coverage=coverage_summary(pages[0]["total_pages"],pages)
+                        if coverage["coverage_complete"]:
+                            if coverage["status"]=="visual_pass":passing.append((coverage,artifact_id))
+                            else:defects=True
+                if not passing or defects:continue
+                coverage,reviewed_artifact=passing[0]
+                prior={**prior,"visual_reviewed":True,"visual_coverage_complete":True,
+                    "visual_reviewed_pages":coverage["reviewed_pages"],"visual_total_pages":coverage["total_pages"],
+                    "semantic_verified":False}
+                if parent_id is not None and reviewed_artifact!=UUID(fid):
+                    parent_sha=await db.fetchval("""SELECT sha256 FROM dz_agent_artifacts
+                        WHERE owner_id=$1 AND id=$2 AND direction='generated' AND storage_state='ready'""",owner,parent_id)
+                    if isinstance(parent_sha,str):
+                        prior.update(repair_parent_id=str(parent_id),repair_parent_sha256=parent_sha)
+                quality_receipts[fid]=prior
+        except Exception:
+            # A missing ledger or timed-out read is not a passing review.
+            continue

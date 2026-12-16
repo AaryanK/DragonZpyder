@@ -395,3 +395,18 @@ def test_empty_search_result_does_not_block_next_model_call():
         validate_agent_body({"model":MODEL,"messages":[{"role":"user","content":[]}]},[MODEL])
     with pytest.raises(AgentProtocolError):
         validate_agent_body({"model":MODEL,"messages":[messages[-1]]},[MODEL])
+
+
+def test_incident_oversized_batch_is_typed_and_never_partially_accepted():
+    from agent_platform.gateway_protocol import TOOL_BATCH_CODE, MAX_TOOL_CALLS_PER_RESPONSE
+    calls = [{"id": f"call_{i}", "type": "function",
+              "function": {"name": "read_file", "arguments": "{}"}} for i in range(15)]
+    response = {"choices": [{"message": {"role": "assistant", "content": None,
+                                          "tool_calls": calls}, "finish_reason": "tool_calls"}]}
+    with pytest.raises(AgentProtocolError) as exc:
+        validate_agent_response(response, MODEL, {"read_file"})
+    assert exc.value.status == 502 and exc.value.code == TOOL_BATCH_CODE
+    assert len(response["choices"][0]["message"]["tool_calls"]) == 15
+    response["choices"][0]["message"]["tool_calls"] = calls[:MAX_TOOL_CALLS_PER_RESPONSE]
+    accepted = validate_agent_response(response, MODEL, {"read_file"})
+    assert [c["id"] for c in accepted["choices"][0]["message"]["tool_calls"]] == [c["id"] for c in calls[:MAX_TOOL_CALLS_PER_RESPONSE]]

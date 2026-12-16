@@ -141,13 +141,32 @@ _DIRECT_FORMAT = re.compile(_PREFIX + _CREATE + r"(?:\s+and\s+" + _CREATE + r")?
 _CONVERSION_FORMAT = re.compile(r"\b(?:into|as|to|in)\s+" + _MODIFIERS + r"(" + _FORMAT_WORD + r")\b", re.I)
 
 
+def numbered_deliverable_requirements(prompt):
+    """Recognize explicit saved deliverables in a directive list, not incidental mentions."""
+    if not re.search(r"\b(?:save|deliver|attach|download|publish)\b[^.!?\n]{0,80}\b(?:deliverables|outputs|files|artifacts)\b",prompt,re.I):
+        return []
+    kinds=[]
+    for line in prompt[:12000].splitlines():
+        match=re.match(r"^\s*(?:\d{1,2}[.)]|[-*])\s+(?:build|create|develop|prepare|generate|produce|design|write|make)\s+(.+)",line,re.I)
+        if not match: continue
+        clause=match.group(1)
+        if re.search(r"\b(?:do not|without|instead of)\b",clause,re.I): continue
+        if re.search(r"\b(?:financial model|spreadsheet|excel workbook|xlsx)\b",clause,re.I):
+            kinds.append("xlsx")
+        if re.search(r"\b(?:business plan|written report|word document|docx)\b",clause,re.I):
+            kinds.append("document")
+        if re.search(r"\b(?:investor (?:presentation|deck)|slide deck|powerpoint presentation|pptx|\d+\s*[- ]\s*slide presentation)\b",clause,re.I):
+            kinds.append("pptx")
+    return [{"format":kind} for kind in dict.fromkeys(kinds)]
+
+
 def explicit_artifact_requirements(prompt: str) -> list[dict[str, str]]:
     """Recognize explicit named output lists or direct format requests.
 
     Mere format mentions are not output obligations. This limited guard
     complements (rather than replaces) semantic objective verification.
     """
-    if not isinstance(prompt, str) or not _REQUEST_START.match(prompt):
+    if not isinstance(prompt, str):
         return []
     # External destinations are not chat-download obligations.
     # Explicitly requested downloads still require local artifact readback.
@@ -155,6 +174,8 @@ def explicit_artifact_requirements(prompt: str) -> list[dict[str, str]]:
     if (re.search(r"\b(?:in|into|inside|to|within|on)\s+(?:[\w./'\x60-]+\s+){0,8}(?:repositor(?:y|ies)|repo|branch|pull request)\b", target, re.I)
             and not re.search(r"\b(?:downloadable|download|attach|attachment)\b", target, re.I)):
         return []
+    if not _REQUEST_START.match(prompt):
+        return numbered_deliverable_requirements(prompt)
     header = _FILE_LIST_HEADER.search(prompt)
     if header:
         names = []
@@ -175,7 +196,7 @@ def explicit_artifact_requirements(prompt: str) -> list[dict[str, str]]:
         return [{"filename": name} for name in dict.fromkeys(named[:30])]
     match = _DIRECT_FORMAT.match(clause) or _CONVERSION_FORMAT.search(clause)
     if not match:
-        return []
+        return numbered_deliverable_requirements(prompt)
     kind = match.group(1).lower()
     # Explicit subsequent format overrides the generic video category.
     if kind=="video":
@@ -199,6 +220,8 @@ def artifact_matches(requirement: dict[str, str], file: dict) -> bool:
         return False
     if "filename" in requirement:
         return name == requirement["filename"]
+    if requirement.get("format")=="document":
+        return name.rsplit(".",1)[-1].lower() in {"docx","pdf"}
     if requirement.get("format")=="video":
         return (name.rsplit(".",1)[-1].lower() in {"mp4","webm","mov","mkv","avi","m4v"}
                 and str(file.get("content_type","")).lower().startswith("video/"))
@@ -244,16 +267,43 @@ def explicit_native_structure(prompt: str, requirements: list[dict]) -> dict:
             if 0<lo<=hi and hi*unit<=600000:
                 metrics.update(min_duration_ms=lo*unit,max_duration_ms=hi*unit)
         result[kind]=metrics
+    if "xlsx" in kinds:
+        metrics={}
+        months=re.search(r"\b(\d{1,3})\s*[- ]?\s*months?\b",text,re.I)
+        formulas=bool(re.search(r"\bformulas?\b",text,re.I) and not re.search(r"\b(?:no|without|exclude)\s+(?:any\s+)?formulas?\b",text,re.I))
+        if months is None and re.search(r"\bmonthly\s+(?:projections?|forecasts?|model)\b",text,re.I):
+            years=re.search(r"\b(\d{1,2}|one|two|three|four|five)\s*[- ]?\s*years?\b",text,re.I)
+            if years:
+                number=years.group(1).lower()
+                count=int(number) if number.isdecimal() else {"one":1,"two":2,"three":3,"four":4,"five":5}[number]
+                months=re.match(r"(\d+)",str(count*12))
+        if months and 1<=int(months.group(1))<=500:
+            metrics["populated_months"]=int(months.group(1))
+            if formulas: metrics["monthly_formula_periods"]=int(months.group(1))
+        if formulas: metrics.update(formulas=1,all_formula_results_calculated=True)
+        if formulas and re.search(r"\bfinancial\s+model\b",text,re.I):
+            if re.search(r"\b(?:adjustable|editable|modifiable|changeable)\s+(?:model\s+)?assumptions?\b",text,re.I):
+                metrics["assumption_sensitivity_verified"]=True
+            if months and re.search(r"\bcash[\s-]*flow\b",text,re.I):
+                metrics["cash_flow_formula_periods"]=int(months.group(1))
+            if re.search(r"\bbreak[\s-]*even\b",text,re.I):
+                metrics["break_even_formula_present"]=True
+        if metrics: result["xlsx"]=metrics
+    visual_requested=bool(re.search(r"\b(?:visual(?:ly)?\s+(?:review|verify|verification|check)|render\s+and\s+review)\b",text,re.I)
+        or (re.search(r"\bprofessional\b",text,re.I) and re.search(r"\bindependently\s+verify\b",text,re.I)))
+    if visual_requested:
+        for kind in kinds & {"document","docx","pptx","pdf"}:
+            result.setdefault(kind,{})["visual_coverage_complete"]=True
     if exclude_document_structure:
         return result
     for kind in kinds & {"pdf","docx"}:
         if re.search(r"\b(?:include|use|with|containing)\b[^.!?\n]{0,120}\b(?:real |numeric |native |structured )?tables?\b",text,re.I):
-            result[kind] = {"table_sections_requested" if kind=="pdf" else "tables":1}
+            result.setdefault(kind,{})["table_sections_requested" if kind=="pdf" else "tables"]=1
     if "pptx" in kinds:
-        metrics={}
+        metrics=dict(result.get("pptx",{}))
         if re.search(r"\bnative\s+charts?\b",text,re.I):
             metrics["charts"]=1
-        count=re.search(r"\b(?:at least\s+)?(\d{1,2}|two|three|four|five|six|seven|eight|nine|ten)\s+(?:widescreen\s+)?slides?\b",text,re.I)
+        count=re.search(r"\b(?:at least\s+)?(\d{1,2}|two|three|four|five|six|seven|eight|nine|ten)(?:\s+|[-–])(?:widescreen\s+)?slides?\b",text,re.I)
         if count:
             words={"two":2,"three":3,"four":4,"five":5,"six":6,"seven":7,"eight":8,"nine":9,"ten":10}
             value=count.group(1).lower()
@@ -278,16 +328,14 @@ def native_structure_evidence(prompt, requirements, verified_files, quality_rece
             if q.get("structural_readback") is not True:
                 return False
             video=kind in {"video","mp4","webm","mov","mkv","avi","m4v"}
-            if video and (not isinstance(f.get("sha256"),str) or q.get("sha256")!=f["sha256"]):
+            if (video or kind=="xlsx" or f.get("sha256")) and (not isinstance(f.get("sha256"),str) or q.get("sha256")!=f["sha256"]):
                 return False
             observed=q.get("duration_ms" if metric in ("min_duration_ms","max_duration_ms") else metric)
             if target is True:
                 return observed is True
             return type(observed) is int and (observed<=target if metric=="max_duration_ms" else observed>=target)
-        # For a video, do not assemble a passing result from separate drafts:
-        # one exact published digest must satisfy every structural constraint.
-        if kind in {"video","mp4","webm","mov","mkv","avi","m4v"}:
-            matches=[f for f in matches if all(meets(f,m,t) for m,t in metrics.items())]
+        # Never assemble a passing deliverable from separate drafts.
+        matches=[f for f in matches if all(meets(f,m,t) for m,t in metrics.items())]
         for metric,target in metrics.items():
             matching_ids=[f["id"] for f in matches if isinstance(f.get("id"),str) and meets(f,metric,target)]
             if matching_ids:
@@ -295,6 +343,141 @@ def native_structure_evidence(prompt, requirements, verified_files, quality_rece
             else:
                 missing.append({"output":req.get("filename",kind),"metric":metric,"minimum":target})
     return {"expected":expected,"missing":missing,"verified":verified}
+
+
+def authoritative_artifact_selection(prompt, requirements, verified_files, quality_receipts, preferred_ids=()):
+    """Choose one exact revision per obligation only when the evidence is unambiguous."""
+    selected=[]
+    pending=[]
+    preferred=set(preferred_ids)
+    for req in requirements:
+        candidates={}
+        for file in verified_files:
+            fid=file.get("id")
+            if not isinstance(fid,str) or not isinstance(file.get("sha256"),str) or not artifact_matches(req,file):
+                continue
+            if native_structure_evidence(prompt,[req],[file],quality_receipts)["missing"]:
+                continue
+            candidates[fid]=file
+        # Only digest-bound and fully reviewed repairs can retire a parent.
+        edges={}
+        for fid,file in candidates.items():
+            q=quality_receipts.get(fid,{})
+            parent=q.get("repair_parent_id")
+            if (parent in candidates and q.get("sha256")==file["sha256"]
+                    and q.get("repair_parent_sha256")==candidates[parent]["sha256"]
+                    and q.get("visual_reviewed") is True and q.get("visual_coverage_complete") is True
+                    and type(q.get("visual_total_pages")) is int and q["visual_total_pages"]>0
+                    and q.get("visual_reviewed_pages")==q.get("visual_total_pages")):
+                edges[fid]=parent
+        cycle=False
+        for node in edges:
+            seen=set()
+            while node in edges:
+                if node in seen:
+                    cycle=True
+                    break
+                seen.add(node)
+                node=edges[node]
+            if cycle:break
+        children={}
+        for child,parent in edges.items():
+            children.setdefault(parent,[]).append(child)
+        if cycle or any(len(items)>1 for items in children.values()):
+            pending.append({"requirement":req,"reason":"ambiguous_revision"})
+            continue
+        for parent in set(edges.values()):
+            candidates.pop(parent,None)
+        favored=[f for fid,f in candidates.items() if fid in preferred]
+        if len(favored)==1:
+            winner=favored[0]
+        elif len(candidates)==1:
+            winner=next(iter(candidates.values()))
+        else:
+            pending.append({"requirement":req,"reason":"ambiguous_revision" if candidates else "unverified_revision"})
+            continue
+        selected.append({"requirement":req,"id":winner["id"],"sha256":winner["sha256"]})
+    return {"selected":selected,"pending":pending,"semantic_verified":False}
+
+
+def numeric_consistency_requirement(prompt,requirements,revisions,quality_receipts):
+    """Require observed numeric consistency checks when explicitly requested."""
+    kinds={req.get("format") or req.get("filename","").rsplit(".",1)[-1].lower() for req in requirements}
+    requested=("xlsx" in kinds and bool(kinds & {"document","docx","pptx","pdf"}) and isinstance(prompt,str)
+        and bool(re.search(r"\b(?:cross[- ]artifact|inconsisten\w*\s+across|consisten\w*\s+across|reconcile\s+all)\b",prompt,re.I)))
+    if not requested:return {"required":False,"missing":[],"verified":[]}
+    selected=revisions.get("selected",[])
+    def kind(item):
+        req=item["requirement"]
+        return req.get("format") or req.get("filename","").rsplit(".",1)[-1].lower()
+    workbooks=[item for item in selected if kind(item)=="xlsx"]
+    missing=[]; verified=[]
+    for target in (item for item in selected if kind(item) in ("docx","pptx","pdf","document")):
+        q=quality_receipts.get(target["id"],{})
+        record=q.get("numeric_consistency",{})
+        checks=record.get("checks",[])
+        if (len(workbooks)==1 and q.get("sha256")==target["sha256"]
+                and record.get("target_id")==target["id"] and record.get("target_sha256")==target["sha256"]
+                and record.get("workbook_id")==workbooks[0]["id"] and record.get("workbook_sha256")==workbooks[0]["sha256"]
+                and isinstance(checks,list) and checks and all(isinstance(c,dict) and c.get("status")=="matched" for c in checks)
+                and any(c.get("formula_backed") is True for c in checks)):
+            verified.append(target["id"])
+        else: missing.append(target["id"])
+    return {"required":True,"missing":missing,"verified":verified,"semantic_verified":False}
+
+
+
+def interactive_scenario_evidence(prompt, answer):
+    """Observe a bounded assumption-linked scenario specification, not UI execution."""
+    required=isinstance(prompt,str) and all(re.search(p,prompt,re.I) for p in (
+        r"\binteractive\s+(?:financial\s+|business\s+)?(?:workspace|dashboard)\b",
+        r"\bassumptions?\b",r"\b(?:projections?|forecasts?)\b",r"\brecommendations?\b"))
+    if not required:
+        return {"required":False,"observed":False}
+    result={"required":True,"observed":False}
+    if not isinstance(answer,str) or len(answer)>131072:
+        return result
+    import json
+    from .runtime import _RECOVERY_FENCE
+    def refs(expr,depth=0):
+        if depth>10: return set()
+        if isinstance(expr,str):return {expr}
+        if isinstance(expr,list) and 2<=len(expr)<=4:
+            return set().union(*(refs(v,depth+1) for v in expr[1:]))
+        return set()
+    def scenario(widget):
+        if not isinstance(widget,dict) or widget.get("version")!=7 or widget.get("type")!="scientific_view":return False
+        controls=widget.get("controls")
+        panels=widget.get("panels")
+        if not isinstance(controls,list) or not 1<=len(controls)<=6 or not isinstance(panels,list) or not 1<=len(panels)<=6:return False
+        ids={c.get("id") for c in controls if isinstance(c,dict) and isinstance(c.get("id"),str)
+             and re.fullmatch(r"[a-z][a-z0-9_]{0,19}",c["id"]) and c["id"] not in {"x","pi","e","constructor","prototype"}
+             and all(type(c.get(k)) in (int,float) and abs(c[k])<=1e12 for k in ("min","max","step","initial"))
+             and c["min"]<=c["initial"]<=c["max"] and c["min"]<c["max"] and 0<c["step"]<=c["max"]-c["min"]}
+        if len(ids)!=len(controls):return False
+        value=plot=decision=False
+        for p in panels:
+            if not isinstance(p,dict):continue
+            if p.get("kind")=="value":value|=bool(refs(p.get("expr"))&ids)
+            elif p.get("kind")=="plot" and isinstance(p.get("series"),list):
+                plot|=any(bool(refs(s.get("expr"))&ids) and "x" in refs(s.get("expr")) for s in p["series"] if isinstance(s,dict))
+            elif p.get("kind")=="decision" and isinstance(p.get("cases"),list):
+                decision|=any(bool(refs(c.get("when"))&ids) and isinstance(c.get("text"),str)
+                    and c["text"].strip() and isinstance(p.get("otherwise"),str)
+                    and p["otherwise"].strip() and c["text"]!=p["otherwise"] for c in p["cases"] if isinstance(c,dict))
+        return value and plot and decision
+    for match in _RECOVERY_FENCE.finditer(answer):
+        fence,language,raw=match.groups()
+        if fence!="\x60\x60\x60" or language.strip()!="dz-ui" or len(raw)>8192:continue
+        try:widget=json.loads(raw)
+        except (ValueError,RecursionError):continue
+        if scenario(widget):
+            return {**result,"observed":True,"browser_verified":False}
+        if isinstance(widget,dict) and widget.get("type") in {"workspace_application","workspace_application_auto"}:
+            components=widget.get("components")
+            if isinstance(components,list) and len(components)<=16 and any(scenario(c.get("widget")) for c in components if isinstance(c,dict)):
+                return {**result,"observed":True,"browser_verified":False}
+    return result
 
 
 # Narrow explicit execution-method requirements. A tool receipt establishes
@@ -442,15 +625,72 @@ def objective_checks(delivery,methods):
     for req in delivery.get("expected",[])[:30]:
         label=req.get("filename") or req.get("format")
         if isinstance(label,str):
-            result.append({"kind":"artifact","label":label,"status":"verified" if req in delivery.get("verified",[]) else "unconfirmed"})
+            revisions=delivery.get("authoritative_revisions")
+            qualified=req in delivery.get("verified",[])
+            if isinstance(revisions,dict):
+                qualified=any(item.get("requirement")==req and item.get("id") not in delivery.get("numeric_consistency",{}).get("missing",[]) and item.get("id") not in delivery.get("content_review",{}).get("missing",[]) and item.get("id") not in delivery.get("research_claim_review",{}).get("missing",[]) for item in revisions.get("selected",[]))
+            result.append({"kind":"artifact","label":label,"status":"verified" if qualified else "unconfirmed"})
         kind=req.get("format") or str(req.get("filename","")).rsplit(".",1)[-1].lower()
         structure=delivery.get("structure",{})
         for metric,target in structure.get("expected",{}).get(kind,{}).items():
             confirmed=any(m.get("output")==label and m.get("metric")==metric and m.get("minimum")==target for m in structure.get("verified",[]))
             result.append({"kind":"structure","label":f"{label}: {metric} ({target})","status":"verified" if confirmed and req in delivery.get("verified",[]) else "unconfirmed"})
+    review=delivery.get("content_review",{})
+    if review.get("required"):
+        result.append({"kind":"method","label":"Independent artifact content review","status":"unconfirmed" if review.get("missing") else "observed"})
+    claim_review=delivery.get("research_claim_review",{})
+    if claim_review.get("required") and (claim_review.get("missing") or claim_review.get("reviewed")):
+        result.append({"kind":"method","label":"Independent delivered-file claim inventory","status":"unconfirmed" if claim_review.get("missing") else "observed"})
+    scenario=delivery.get("interactive_scenario",{})
+    if scenario.get("required"):
+        result.append({"kind":"method","label":"assumption-linked interactive scenario specification","status":"observed" if scenario.get("observed") else "unconfirmed"})
     for method in methods.get("expected",[]):
         result.append({"kind":"method","label":method.replace("_"," "),"status":"observed" if method in methods.get("observed",[]) else "unconfirmed"})
     return validated_objective_checks(result)
+
+
+def objective_acceptance_contract(prompt):
+    """Immutable server-derived criteria, separate from grant and model claims."""
+    import json
+    if not isinstance(prompt,str) or not 1<=len(prompt.strip())<=12000:
+        raise ValueError("Invalid objective")
+    artifacts=explicit_artifact_requirements(prompt)
+    methods=explicit_execution_requirements(prompt)
+    structure=explicit_native_structure(prompt,artifacts)
+    criteria=[]
+    # Keep explicit original directive clauses for later semantic review. These
+    # are not automatically satisfied by a filename, todo, or a stored answer.
+    for line in prompt.splitlines():
+        match=re.match(r"^\s*(?:\d{1,2}[.)]|[-*])\s+(.{3,1000})$",line)
+        if match:
+            clause=match.group(1).strip()
+            if clause and clause not in criteria: criteria.append(clause)
+        if len(criteria)>=40:break
+    contract={"version":1,"objective_sha256":hashlib.sha256(prompt.encode()).hexdigest(),
+              "artifacts":artifacts,"structure":structure,"methods":methods,
+              "interactive_scenario_required":interactive_scenario_evidence(prompt,"")["required"],
+              "semantic_criteria":criteria}
+    contract["contract_sha256"]=hashlib.sha256(json.dumps(contract,sort_keys=True,ensure_ascii=True,
+        separators=(",",":")).encode()).hexdigest()
+    return contract
+
+
+def objective_acceptance_progress(contract,delivery,methods,*,execution_status,termination_reason=None,deferred=False):
+    """Persist actual observations and outstanding criteria without inventing success."""
+    checks=objective_checks(delivery,methods)
+    outstanding=[c for c in checks if c["status"]=="unconfirmed"]
+    selected=[]
+    for row in delivery.get("authoritative_revisions",{}).get("selected",[]):
+        if (isinstance(row,dict) and isinstance(row.get("id"),str) and
+                isinstance(row.get("sha256"),str) and re.fullmatch(r"[a-f0-9]{64}",row["sha256"])):
+            selected.append(row)
+    semantic=contract.get("semantic_criteria",[])
+    state=("deferred" if deferred else "requirements_unconfirmed" if outstanding or execution_status!="completed"
+           else "semantic_review_required" if semantic or not checks else "machine_requirements_observed")
+    return {"version":1,"contract_sha256":contract["contract_sha256"],"state":state,
+            "checks":checks,"outstanding":outstanding,"authoritative_revisions":selected,
+            "semantic_criteria_pending":len(semantic),"termination_reason":termination_reason,
+            "semantic_verified":False,"objective_verified":False}
 
 
 def validated_reconciliation_fields(receipt: dict) -> dict:
@@ -542,7 +782,7 @@ def inference_failure_code(error: Exception) -> str | None:
                     return "INFERENCE_REQUEST_REJECTED"
             if status == 502:
                 # Require the typed internal gateway envelope, never prose.
-                from .gateway_protocol import OUTPUT_LIMIT_CODE, TOOL_SELECTION_CODE, INVALID_TOOL_ARGUMENTS_CODE, PROVIDER_ACCESS_DENIED_CODE
+                from .gateway_protocol import OUTPUT_LIMIT_CODE, TOOL_SELECTION_CODE, INVALID_TOOL_ARGUMENTS_CODE, PROVIDER_ACCESS_DENIED_CODE, TOOL_BATCH_CODE
                 body = getattr(current, "body", None)
                 if isinstance(body, dict):
                     detail = body.get("error", body)
@@ -553,6 +793,8 @@ def inference_failure_code(error: Exception) -> str | None:
                             return "INFERENCE_OUTPUT_LIMIT_REACHED"
                         if detail.get("code") == INVALID_TOOL_ARGUMENTS_CODE:
                             return "INFERENCE_INVALID_TOOL_ARGUMENTS"
+                        if detail.get("code") == TOOL_BATCH_CODE:
+                            return "INFERENCE_TOOL_BATCH_REJECTED"
                         if detail.get("code") == TOOL_SELECTION_CODE:
                             return "INFERENCE_TOOL_SELECTION_REJECTED"
             if status in (502, 503, 504):
@@ -568,6 +810,7 @@ _INFERENCE_RECOVERY_REASONS = {
     "INFERENCE_TOOL_SELECTION_REJECTED": "inference_tool_selection_rejected",
     "INFERENCE_REQUEST_REJECTED": "inference_request_rejected",
     "INFERENCE_INVALID_TOOL_ARGUMENTS": "inference_invalid_tool_arguments",
+    "INFERENCE_TOOL_BATCH_REJECTED": "inference_tool_batch_rejected",
     "INFERENCE_PAYMENT_REQUIRED": "inference_payment_required",
     "INFERENCE_PROVIDER_ACCESS_DENIED": "inference_provider_access_denied",
 }

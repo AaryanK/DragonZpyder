@@ -1276,3 +1276,31 @@ def test_mcp_observed_provider_operations_private_bounded_and_read_only():
     ambiguous=asyncio.run(mcp_observed_providers(request,{"state":"available","rows":rows},registry))
     assert ambiguous["unmatched_history_groups"]==3
     assert ambiguous["rows"][0]["observed_operations"]==2
+
+
+def test_context_attribution_measures_bytes_without_retaining_payload():
+    from langchain_core.messages import HumanMessage,SystemMessage,ToolMessage
+    from agent_platform.run_telemetry import RunTelemetry
+    t=RunTelemetry()
+    t.on_chat_model_start({},[[SystemMessage(content="private system"),HumanMessage(content="private request"),
+        ToolMessage(content="private result",tool_call_id="secret-id",name="memory_search")]],run_id="model",
+        invocation_params={"tools":[{"private":"secret schema"}],"max_tokens":8192})
+    rows=t.snapshot(status="incomplete")["context_attribution"]
+    assert {r["component"] for r in rows}=={"system","current_request","memory","tool_definitions"}
+    assert all(r["bytes"]>0 and r["tokens"] is None and r["reserved_output_tokens"]==8192 for r in rows)
+    assert all(r["model_call_sequence"]==1 for r in rows)
+    assert "private" not in str(rows) and "secret" not in str(rows)
+
+
+def test_admin_surface_retains_completed_reads_before_next_inference():
+    import asyncio
+    from agent_platform.surfaces.admin import AdminReadContext
+    async def run():
+        ctx=AdminReadContext(None,None,"a"*24)
+        saved=[]
+        async def checkpoint():
+            saved.append(list(ctx.completed_evidence))
+        ctx.checkpoint=checkpoint
+        await ctx.retain("usage","#usage",{"data":{"count":3}})
+        assert saved==[[{"view":"usage","route":"#usage","projection":{"data":{"count":3}}}]]
+    asyncio.run(run())

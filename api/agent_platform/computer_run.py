@@ -104,6 +104,7 @@ class ComputerRun:
         self.failure_code: str | None = None
         self.bootstrap_exit_code: int | None = None
         self.telemetry = None
+        self._report_grant_consumption=True
 
     @property
     def scope(self) -> ComputerScope:
@@ -133,22 +134,28 @@ class ComputerRun:
     async def _observe(self, stage, operation, *, classify=None):
         start=monotonic()
         outcome="unknown"
+        error_code=None
         try:
             result=await operation
             outcome=classify(result) if classify is not None else "returned"
             return result
         except asyncio.CancelledError:
             outcome="cancelled"
+            error_code="cancelled"
             raise
-        except ComputerAdmissionDenied:
+        except ComputerAdmissionDenied as error:
             outcome="denied"
+            error_code=error.code
             raise
-        except Exception:
+        except Exception as error:
             outcome="failed"
+            from .run_telemetry import safe_exception_code
+            error_code=safe_exception_code(error)
             raise
         finally:
             if self.telemetry is not None:
-                self.telemetry.record_boundary(stage,outcome,duration_ms=(monotonic()-start)*1000)
+                resource=getattr(self._admission,"run_id",None)
+                self.telemetry.record_boundary(stage,outcome,duration_ms=(monotonic()-start)*1000,resource_id=getattr(resource,"hex",None),**({"error_code":error_code} if error_code else {}))
 
     async def _claim_warm(self):
         if self._warm_pool is None:
@@ -266,8 +273,10 @@ class ComputerRun:
             deadline_seconds=max(60,min(600,int(self._time_left())))),
             admission=admission,authorize=self._authorize,direct_process=True)
         child.telemetry=self.telemetry
+        # The parent already consumed this logical operation's grant.
+        child._report_grant_consumption=False
         try:
-            output=await asyncio.wait_for(child._execute(tool_id,args),timeout=self._time_left())
+            output=await asyncio.wait_for(child.execute(tool_id,args),timeout=self._time_left())
             if hasattr(admission,"record_foreground_return"):
                 await admission.record_foreground_return(output)
             return output
@@ -296,6 +305,8 @@ class ComputerRun:
                 if requested > 120 and remaining < requested + 35:
                     raise ValueError('Insufficient remaining workflow time for command and cleanup')
             self._remaining -= 1
+            if self._report_grant_consumption and self.telemetry is not None and hasattr(self.telemetry,"record_scoped_consumption"):
+                self.telemetry.record_scoped_consumption("computer","computer_calls",self._grant.max_calls-self._remaining)
             if self._operation_admission_factory is not None:
                 return await self._execute_personal_operation(tool_id,args)
             try:

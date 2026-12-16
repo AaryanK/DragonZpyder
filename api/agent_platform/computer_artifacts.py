@@ -140,6 +140,15 @@ class ComputerArtifacts:
         digest=hashlib.sha256(data).hexdigest()
         if evidence is not None and evidence.get("sha256")!=digest:
             raise ValueError("Video changed between validation and publication")
+        workbook_quality=None
+        if suffix in ("xlsx","docx","pptx","pdf"):
+            from .artifact_formats import computer_document_evidence
+            import asyncio
+            try:
+                workbook_quality=await asyncio.to_thread(computer_document_evidence,suffix,data)
+            except Exception:
+                # Publication can retain a draft; absent evidence cannot pass the objective gate.
+                workbook_quality=None
         # Same exact publication is idempotent; changed content creates a new
         # immutable version. The owner is fixed outside the model context.
         artifact_id=uuid5(self.run_id,digest+"\x00"+name+"\x00"+mime)
@@ -165,6 +174,11 @@ class ComputerArtifacts:
             if self.quality_receipts is not None:
                 self.quality_receipts[stored["id"]]=quality
             return await record_observation({**stored,"media_validation":quality},source="computer_artifact_readback",verified=True)
+        if workbook_quality is not None:
+            quality={**workbook_quality,"sha256":digest}
+            if self.quality_receipts is not None:
+                self.quality_receipts[stored["id"]]=quality
+            return await record_observation({**stored,"quality_evidence":quality},source="computer_artifact_readback",verified=True)
         return await record_observation(stored,source="computer_artifact_readback",verified=True)
 
 
@@ -229,6 +243,8 @@ def computer_artifact_tools(binding):
         try:
             return await binding.office_page(UUID(file_id),page)
         except Exception:
+            import logging
+            logging.getLogger(__name__).warning("DZ_OFFICE_RENDER_UNCONFIRMED run_id=%s",binding.run_id)
             raise ToolException("Office render unavailable, unsafe or unconfirmed; do not claim visual review") from None
 
     @tool
@@ -244,6 +260,29 @@ def computer_artifact_tools(binding):
         item.handle_tool_error=True
         item.handle_validation_error="Invalid artifact transfer arguments."
     return result
+
+
+async def _layout_repair_source(binding,*,fid,kind,digest,row,issues):
+    from .workspace_document_review import repair_spec
+    from .artifact_formats import render_document,native_quality_evidence
+    if row is None or row["sha256"]!=digest:return None
+    if row["editor_source"]:
+        editor=artifacts.open_editor_source(binding.owner,str(fid),digest,row["editor_source"])
+        spec=repair_spec(kind,editor.get("specification"),issues) if editor.get("kind")==kind else None
+        if spec is None:return None
+        data=await asyncio.to_thread(render_document,kind,spec)
+        structural=await asyncio.to_thread(native_quality_evidence,kind,data,spec)
+        return data,spec,structural
+    from .office_layout_repair import repair_office_layout
+    async with binding.db_factory() as db:
+        actual,raw=await artifacts.get(db,owner=binding.owner,file_id=fid)
+    if actual["sha256"]!=digest:raise ValueError("Repair source identity changed")
+    if kind=="pdf":
+        from .pdf_layout_repair import repair_pdf_crop
+        result=await asyncio.to_thread(repair_pdf_crop,raw,issues)
+    else:
+        result=await asyncio.to_thread(repair_office_layout,kind,raw,issues)
+    return (result[0],None,result[1]) if result is not None else None
 
 
 async def _qualify_selected_document(binding,media_run,file_id,requirements,repair,expected_sha256,continue_review=False):
@@ -335,20 +374,14 @@ async def _qualify_selected_document(binding,media_run,file_id,requirements,repa
             row=await db.fetchrow("""SELECT editor_source,sha256 FROM dz_agent_artifacts
                 WHERE owner_id=$1 AND id=$2 AND run_id=$3 AND direction='generated' AND storage_state='ready'""",
                 binding.owner,fid,binding.run_id)
-        if row is None or not row["editor_source"] or row["sha256"]!=digest:
-            return None
-        source=artifacts.open_editor_source(binding.owner,str(fid),digest,row["editor_source"])
-        if not isinstance(source,dict) or source.get("kind")!=kind:
-            return None
-        spec=repair_spec(kind,source.get("specification"),issues)
-        if spec is None:return None
-        data=await asyncio.to_thread(render_document,kind,spec)
-        structural=await asyncio.to_thread(native_quality_evidence,kind,data,spec)
-        if structural["requirements_missing"]:return None
+        prepared=await _layout_repair_source(binding,fid=fid,kind=kind,digest=digest,row=row,issues=issues)
+        if prepared is None:return None
+        data,spec,structural=prepared
+        if structural.get("requirements_missing"):return None
         candidate_digest=hashlib.sha256(data).hexdigest()
         if candidate_digest==digest:return None
-        name=info["filename"].rsplit(".",1)[0][:155]+" - repaired."+kind
-        candidate_id=uuid5(binding.run_id,candidate_digest+"\x00"+name+"\x00"+MIME[kind])
+        name=info["filename"]
+        candidate_id=uuid5(binding.run_id,str(fid)+"\x00"+candidate_digest+"\x00"+name+"\x00"+MIME[kind])
         candidate_path="input-"+str(candidate_id)+"."+kind
         packet=await binding.run.execute("artifact.import",{"path":candidate_path,
             "content_base64":base64.b64encode(data).decode("ascii"),"content_type":MIME[kind]})
@@ -370,12 +403,13 @@ async def _qualify_selected_document(binding,media_run,file_id,requirements,repa
             await media_run.authorize()
             async with binding.db_factory() as db:
                 stored=await artifacts.put(db,owner=binding.owner,name=name,mime=MIME[kind],
-                    data=data,direction="generated",run_id=binding.run_id,artifact_id=candidate_id)
+                    data=data,direction="generated",run_id=binding.run_id,artifact_id=candidate_id,revision_parent=fid)
                 actual,readback=await artifacts.get(db,owner=binding.owner,file_id=candidate_id)
                 if (readback!=data or actual["sha256"]!=candidate_digest or
                         stored["id"]!=str(candidate_id) or actual["id"]!=str(candidate_id)):
                     raise ValueError("Repair storage readback mismatch")
-                await artifacts.save_editor_metadata(db,owner=binding.owner,info=actual,kind=kind,spec=spec,parent=fid)
+                if spec is not None:
+                    await artifacts.save_editor_metadata(db,owner=binding.owner,info=actual,kind=kind,spec=spec,parent=fid)
             from .effect_reconciliation import record_observation
             return await record_observation({**actual,"quality_evidence":structural,
                 "visual_reviewed":True,"original_artifact_id":str(fid)},source="native_document_readback",verified=True)
@@ -391,7 +425,7 @@ async def _qualify_selected_document(binding,media_run,file_id,requirements,repa
 
 
 async def _durable_document_repair(binding,media_run,*,fid,info,kind,source_review_key,issues,prompt,model,review,defer_review):
-    """Stage one immutable native candidate and qualify its full page coverage.
+    """Stage one immutable generated candidate and qualify its full page coverage.
 
     The original must still be explicitly selected or same-run authorized.
     Staged bytes use existing encrypted storage/quota, remain intermediate,
@@ -406,7 +440,7 @@ async def _durable_document_repair(binding,media_run,*,fid,info,kind,source_revi
     digest=info["sha256"]
     candidate_id=uuid5(fid,"document-visual-repair-v1:"+source_review_key)
     final_id=uuid5(candidate_id,"qualified-document")
-    final_name=info["filename"].rsplit(".",1)[0][:145]+" - repaired."+kind
+    final_name=info["filename"]
     internal_name="_dz_review_candidate_"+str(candidate_id)+"."+kind
     await media_run.authorize()
     async with binding.db_factory() as db:
@@ -415,16 +449,13 @@ async def _durable_document_repair(binding,media_run,*,fid,info,kind,source_revi
             WHERE owner_id=$1 AND id=$2 AND direction='generated' AND storage_state='ready'""",owner,fid)
         existing=await db.fetchrow("""SELECT sha256,storage_state,delivery_role,parent_artifact_id,filename,content_type
             FROM dz_agent_artifacts WHERE owner_id=$1 AND id=$2""",owner,candidate_id)
-    if source is None or not source["editor_source"] or source["sha256"]!=digest:
-        return {"status":"needs_repair","reason":"native_source_unavailable","repaired_artifact":None}
-    editor=artifacts.open_editor_source(owner,str(fid),digest,source["editor_source"])
-    spec=repair_spec(kind,editor.get("specification"),issues) if editor.get("kind")==kind else None
-    if spec is None:return {"status":"needs_repair","reason":"unsupported_repair","repaired_artifact":None}
+    prepared=await _layout_repair_source(binding,fid=fid,kind=kind,digest=digest,row=source,issues=issues)
+    if prepared is None:return {"status":"needs_repair","reason":"unsupported_repair","repaired_artifact":None}
+    prepared_data,spec,prepared_structure=prepared
     if existing is None:
-        data=await asyncio.to_thread(render_document,kind,spec)
-        structural=await asyncio.to_thread(native_quality_evidence,kind,data,spec)
+        data,structural=prepared_data,prepared_structure
         candidate_digest=hashlib.sha256(data).hexdigest()
-        if structural["requirements_missing"] or candidate_digest==digest:
+        if structural.get("requirements_missing") or candidate_digest==digest:
             return {"status":"needs_repair","reason":"candidate_structural_check_failed","repaired_artifact":None}
         await media_run.authorize()
         async with binding.db_factory() as db:
@@ -444,8 +475,12 @@ async def _durable_document_repair(binding,media_run,*,fid,info,kind,source_revi
     candidate_digest=hashlib.sha256(data).hexdigest()
     if candidate_digest!=existing["sha256"] or stored["sha256"]!=candidate_digest or candidate_digest==digest:
         raise ValueError("Repair candidate source mismatch")
-    structural=await asyncio.to_thread(native_quality_evidence,kind,data,spec)
-    if structural["requirements_missing"]:
+    if spec is None:
+        if data!=prepared_data:raise ValueError("Static repair candidate identity mismatch")
+        structural=prepared_structure
+    else:
+        structural=await asyncio.to_thread(native_quality_evidence,kind,data,spec)
+    if structural.get("requirements_missing"):
         return {"status":"needs_repair","reason":"candidate_structural_check_failed","repaired_artifact":None}
     if defer_review:
         return {"status":"incomplete","reason":"candidate_staged","repaired_artifact":None}
@@ -492,22 +527,66 @@ async def _durable_document_repair(binding,media_run,*,fid,info,kind,source_revi
         if existing_final is not None:
             if (existing_final["storage_state"]!="ready" or existing_final["parent_artifact_id"]!=fid or
                     existing_final["sha256"]!=candidate_digest or existing_final["filename"]!=final_name or
-                    existing_final["content_type"]!=MIME[kind] or existing_final["direction"]!="generated" or not existing_final["editor_source"]):
+                    existing_final["content_type"]!=MIME[kind] or existing_final["direction"]!="generated"):
                 return {**checked,"status":"incomplete","reason":"candidate_publication_unconfirmed","repaired_artifact":None}
             actual,readback=await artifacts.get(db,owner=owner,file_id=final_id)
             if readback!=data:raise ValueError("Repair publication readback mismatch")
             return {**checked,"status":"repaired_visual_pass","repaired_artifact":{**actual,"previously_published":True,
                 "visual_reviewed":True,"original_artifact_id":str(fid)}}
         stored=await artifacts.put(db,owner=owner,name=final_name,mime=MIME[kind],data=data,
-            direction="generated",run_id=binding.run_id,artifact_id=final_id)
+            direction="generated",run_id=binding.run_id,artifact_id=final_id,revision_parent=fid)
         actual,readback=await artifacts.get(db,owner=owner,file_id=final_id)
         if readback!=data or stored["id"]!=str(final_id) or actual["sha256"]!=candidate_digest:
             raise ValueError("Repair publication readback mismatch")
-        await artifacts.save_editor_metadata(db,owner=owner,info=actual,kind=kind,spec=spec,parent=fid)
+        if spec is not None:
+            await artifacts.save_editor_metadata(db,owner=owner,info=actual,kind=kind,spec=spec,parent=fid)
     from .effect_reconciliation import record_observation
     artifact=await record_observation({**actual,"quality_evidence":structural,
         "visual_reviewed":True,"original_artifact_id":str(fid)},source="native_document_readback",verified=True)
     return {**checked,"status":"repaired_visual_pass","repaired_artifact":artifact}
+
+
+async def retain_document_visual_quality(binding,result):
+    """Bind full-page review to the exact original or repaired artifact bytes."""
+    if not isinstance(result,dict) or result.get("status") not in ("visual_pass","repaired_visual_pass"):
+        return None
+    repaired=result.get("status")=="repaired_visual_pass"
+    if repaired:
+        metadata=result.get("repaired_artifact") or {}
+        coverage=result.get("candidate") or result.get("repair") or {}
+        fid=metadata.get("id"); sha=metadata.get("sha256")
+    else:
+        coverage=result.get("original") or result
+        fid=result.get("file_id"); sha=coverage.get("source_sha256") or result.get("source_sha256")
+    if (coverage.get("coverage_complete") is not True or coverage.get("visual_verified") is not True
+            or type(coverage.get("total_pages")) is not int
+            or not 1<=coverage["total_pages"]<=100 or coverage.get("reviewed_pages")!=coverage["total_pages"]):
+        return None
+    if coverage.get("source_sha256",sha)!=sha:
+        return None
+    try:
+        async with binding.db_factory() as db:
+            info,raw=await artifacts.get_for_run(db,owner=binding.owner,file_id=UUID(fid),
+                selected_ids=binding.allowed_ids,run_id=binding.run_id,**binding.conversation_scope)
+        if info["sha256"]!=sha:return None
+        kind=info["filename"].rsplit(".",1)[-1].lower()
+        from .artifact_formats import computer_document_evidence
+        import asyncio
+        prior=(binding.quality_receipts or {}).get(fid,{})
+        if prior.get("sha256")!=sha or prior.get("structural_readback") is not True:
+            prior=await asyncio.to_thread(computer_document_evidence,kind,raw)
+        quality={**prior,"id":fid,"sha256":sha,"format":kind,"visual_reviewed":True,
+                 "visual_coverage_complete":True,"visual_reviewed_pages":coverage["reviewed_pages"],
+                 "visual_total_pages":coverage["total_pages"],"semantic_verified":False}
+        if repaired:
+            original_id=result.get("file_id")
+            original_digest=(result.get("original_review") or result.get("original") or {}).get("source_sha256")
+            if isinstance(original_id,str) and isinstance(original_digest,str):
+                quality.update(repair_parent_id=original_id,repair_parent_sha256=original_digest)
+        if binding.quality_receipts is not None:binding.quality_receipts[fid]=quality
+        return quality
+    except Exception:
+        return None
 
 
 def computer_visual_review_tool(binding, media_run):
@@ -522,11 +601,13 @@ def computer_visual_review_tool(binding, media_run):
 
     @tool
     async def computer_review_render(path: str = "", requirements: str = "", expected_sha256: str|None=None, file_id: str|None=None, repair: bool=False, continue_review: bool=False) -> dict:
-        """Review actual PNG/JPEG images or sample video frames using path. For a selected PDF/DOCX/XLSX/PPTX or same-run generated document use file_id instead, optionally with its source expected_sha256. Document mode assesses up to four actual pages; continue_review=true accumulates source-bound review evidence for up to 100 pages across separately authorized runs with the exact same criteria. With continue_review and repair both true, it stages a private intermediate candidate and reviews all its pages across separately authorized runs before publishing a verified copy. Without continue_review, repair=True explicitly permits one content-preserving layout repair of a same-run native generated document, with at most two pages per version. A candidate is published as a new file only after full re-render/review and storage readback; original is preserved. Unreviewed pages and unsupported repairs remain incomplete. Visual evidence is separate from semantic and formula validation."""
+        """Review actual PNG/JPEG images or sample video frames using path. For a selected PDF/DOCX/XLSX/PPTX or same-run generated document use file_id instead, optionally with its source expected_sha256. Document mode assesses up to four actual pages; continue_review=true accumulates source-bound review evidence for up to 100 pages across separately authorized runs with the exact same criteria. With continue_review and repair both true, it stages a private intermediate candidate and reviews all its pages across separately authorized runs before publishing a verified copy. Without continue_review, repair=True explicitly permits one content-preserving layout repair of a same-run generated document (native specifications or supported static Office layout properties), with at most two pages per version. A candidate is published as a new file only after full re-render/review and storage readback; original is preserved. Unreviewed pages and unsupported repairs remain incomplete. Visual evidence is separate from semantic and formula validation."""
         try:
             if file_id is not None:
                 if path:raise ValueError("Choose document ID or rendered path")
-                return await _qualify_selected_document(binding,media_run,file_id,requirements,repair,expected_sha256,continue_review)
+                result=await _qualify_selected_document(binding,media_run,file_id,requirements,repair,expected_sha256,continue_review)
+                quality=await retain_document_visual_quality(binding,result)
+                return {**result,**({"verified_quality_receipt":quality} if quality else {})}
             if repair or continue_review:raise ValueError("Document review or repair requires a selected file ID")
             from uuid import uuid4
             from .video_review import video_review_program

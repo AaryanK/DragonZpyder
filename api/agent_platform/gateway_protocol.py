@@ -22,6 +22,12 @@ MAX_AGENT_RESPONSE_TEXT = 512_000
 TOOL_SELECTION_CODE = "agent_tool_selection_rejected"
 REQUEST_SHAPE_CODE = "agent_request_shape_rejected"
 TOOL_COUNT_CODE = "agent_tool_count_rejected"
+TOOL_BATCH_CODE = "agent_tool_batch_rejected"
+MAX_TOOL_CALLS_PER_RESPONSE = 12
+TOOL_BATCH_GUIDANCE = (
+    f"Emit at most {MAX_TOOL_CALLS_PER_RESPONSE} tool calls in a single response. "
+    "Split independent work into bounded batches; wait for results before dependent calls."
+)
 # Permit the full native/authorized catalog on ordinary runs. Retain a finite
 # protocol ceiling; larger catalogs use model-led schema selection.
 MAX_AGENT_TOOLS = 128
@@ -155,7 +161,7 @@ def validate_agent_body(value: Any, allowed_models: list[str]) -> dict:
             clean["tool_call_id"] = call_id
         elif role == "assistant" and "tool_calls" in item:
             calls = item["tool_calls"]
-            if not isinstance(calls, list) or not 1 <= len(calls) <= 12:
+            if not isinstance(calls, list) or not 1 <= len(calls) <= MAX_TOOL_CALLS_PER_RESPONSE:
                 _reject("Invalid assistant tool call count")
             clean["tool_calls"] = [_tool_call(call) for call in calls]
             total += sum(len(call["function"]["arguments"]) for call in clean["tool_calls"])
@@ -260,8 +266,10 @@ def validate_agent_response(
     if raw_calls is not None:
         # Some OpenAI-compatible providers send tool_calls=[] on normal text
         # completions. An empty array is no call; preserve content if present.
-        if not isinstance(raw_calls, list) or len(raw_calls) > 12:
+        if not isinstance(raw_calls, list):
             _reject("Invalid model tool calls", 502)
+        if len(raw_calls) > MAX_TOOL_CALLS_PER_RESPONSE:
+            raise AgentProtocolError(502, "Model tool batch exceeds the response limit", code=TOOL_BATCH_CODE)
         if raw_calls:
             try:
                 calls = [_tool_call(call) for call in raw_calls]

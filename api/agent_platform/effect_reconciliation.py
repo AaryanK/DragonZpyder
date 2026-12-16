@@ -155,6 +155,12 @@ def native_reconcilers(db,*,workspace=None):
             specification={"rows":args["rows"],"formulas":args.get("formulas") or {},
                 "number_formats":args.get("number_formats") or {},"expected_values":args.get("expected_values") or {},
                 "sheets":args.get("sheets") or [],"charts":args.get("charts") or []}
+        elif attempt.tool=="create_document_from_workspace":
+            kind=args["kind"]
+            specification=None
+            expected_spec_digest=args["specification_sha256"]
+            if not isinstance(expected_spec_digest,str) or len(expected_spec_digest)!=64:
+                return None
         else:
             kind=args["kind"]
             specification=args["specification"]
@@ -164,7 +170,10 @@ def native_reconcilers(db,*,workspace=None):
         matches=[]
         for row in rows:
             source=artifacts.open_editor_source(attempt.owner,row["id"],row["sha256"],row["editor_source"])
-            if source=={"kind":kind,"specification":specification}:
+            if attempt.tool=="create_document_from_workspace":
+                if isinstance(source,dict) and source.get("kind")==kind and digest(source.get("specification"))==expected_spec_digest:
+                    matches.append(row)
+            elif source=={"kind":kind,"specification":specification}:
                 matches.append(row)
         if len(matches)!=1:
             return None
@@ -223,6 +232,7 @@ def native_reconcilers(db,*,workspace=None):
 
     registry.register("create_text_artifact",text)
     registry.register("create_document_artifact",native_document)
+    registry.register("create_document_from_workspace",native_document)
     registry.register("create_spreadsheet_artifact",native_document)
     registry.register("computer_publish_file",computer_publish)
     registry.register("generate_image",media)
