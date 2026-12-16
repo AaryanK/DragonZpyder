@@ -30,8 +30,8 @@ _REASONS = frozenset({"graph_recursion_limit","model_call_limit","tool_call_limi
                       "no_progress","turn_limit","cancelled","workflow_not_confirmed","workflow_not_scheduled","workflow_outcome_unconfirmed","artifact_not_delivered","artifact_requirements_unmet","media_not_delivered","execution_requirements_unmet","research_evidence_missing"})
 
 
-_DIAGNOSTIC_CODES=frozenset(["mcp_action_not_advertised","action_policy_denied","local_permission_denied","invalid_arguments","http_auth_denied","http_not_found","http_rate_limited","http_client_error","http_server_error","http_redirect","transport_connect","transport_timeout","transport_protocol","provider_timeout","sdk_validation","sdk_protocol","tool_unavailable","endpoint_rejected","child_rejected","schema_changed","output_schema","connection_failure","approval_required"])
-_DIAGNOSTIC_TOOLS=frozenset({"prepare_mcp_action","create_workspace_document","describe_mcp_action","invoke_tool","describe_tool"})
+_DIAGNOSTIC_CODES=frozenset(["mcp_action_not_advertised","action_policy_denied","local_permission_denied","invalid_arguments","http_auth_denied","http_not_found","http_rate_limited","http_client_error","http_server_error","http_redirect","transport_connect","transport_timeout","transport_protocol","provider_timeout","sdk_validation","sdk_protocol","tool_unavailable","endpoint_rejected","child_rejected","schema_changed","output_schema","connection_failure","approval_required","source_url_not_granted","source_read_quota_exhausted","research_search_quota_exhausted","source_read_denied","research_provider_unavailable","agent_tool_batch_rejected"])
+_DIAGNOSTIC_TOOLS=frozenset({"prepare_mcp_action","create_workspace_document","describe_mcp_action","invoke_tool","describe_tool","web_search","web_fetch"})
 
 def safe_tool_error_code(output):
     """Retain only known fixed codes from trusted top-level tool envelopes."""
@@ -381,7 +381,36 @@ class RunTelemetry(BaseCallbackHandler):
                     p,d,known=self._ancestry(parent)
                     observations[index].update(parent_sequence=p,delegation_sequence=d,
                                                ancestry_observed=known)
+            details=[]
+            for event in observations:
+                if event.get("outcome") not in ("failed","unknown") or event.get("kind")!="tool": continue
+                family=event.get("family","other")
+                category=("computer" if family=="computer_capability" else "mcp" if family=="mcp_capability" or family in ("invoke_tool","prepare_mcp_action","describe_mcp_action") else "native" if family in ("ls","glob","grep","read_file","write_file","edit_file","web_search","web_fetch","artifact_capability") else "other")
+                details.append({"sequence":len(details)+1,"call_sequence":event["sequence"],
+                    "stage":"execution","tool_family":category,"reason_code":event.get("error_code","other"),
+                    "effect_certainty":"unknown"})
+            diagnostics={}
+            if details: diagnostics["tool_failure_details"]=details[:256]
+            retry=[{"sequence":i+1,"kind":"retry" if b["stage"]=="model_provider_retry" else "fallback",
+                    "outcome":b["outcome"] if b["outcome"] in ("attempted","returned","failed","cancelled","denied","unconfirmed") else "unconfirmed",
+                    "offset_ms":int(b["offset_ms"]),"effect_certainty":"unknown"}
+                   for i,b in enumerate(self._boundaries) if b["stage"] in ("model_provider_retry","model_provider_fallback")]
+            if retry: diagnostics["retry_history"]=retry
+            if termination_reason:
+                reasons={"execution_deadline":("deadline_exceeded","harness","tool_execution"),
+                    "inference_output_limit_reached":("output_limit","provider","inference"),
+                    "inference_tool_batch_rejected":("agent_tool_batch_rejected","provider","inference"),
+                    "inference_provider_unavailable":("provider_unavailable","provider","inference"),
+                    "inference_invalid_tool_arguments":("invalid_arguments","provider","inference")}
+                code,source,phase=reasons.get(termination_reason,("other",None,None))
+                diagnostics["termination_details"]=[{"sequence":1,"reason_code":code,"source":source,"phase":phase,
+                    "outstanding_calls":len(self._active),"effect_certainty":"unknown"}]
+            import os,re
+            sha=os.getenv("RAILWAY_GIT_COMMIT_SHA","")
+            if re.fullmatch(r"[a-f0-9]{40}",sha):
+                diagnostics["deployed_revisions"]=[{"sequence":1,"service":"api","commit_sha":sha}]
             return {
+                **diagnostics,
                 "status":status if status in {"completed","incomplete","failed","cancelled"} else "unknown",
                 "termination_reason":termination_reason if termination_reason in _REASONS else
                     ("other" if termination_reason is not None else None),
