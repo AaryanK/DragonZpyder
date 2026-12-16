@@ -46,16 +46,18 @@ export function VoiceOrb() {
   const [playbackMuted, setPlaybackMuted] = useState(false);
   const [transcriptOpen, setTranscriptOpen] = useState(false);
   const [transcripts, setTranscripts] = useState([]);
+  const [draft, setDraft] = useState("");
+  const [streamingRecognition,setStreamingRecognition]=useState(false);
 
   useEffect(() => {
     const events = {
       "dragonzpyder:voice-open": () => {
         setSession("connecting"); setStatus("Connecting…");
-        setConnected(false); setVoiceMode("realtime"); setMicrophoneMuted(false); setTranscripts([]); setTranscriptOpen(false);
+        setConnected(false); setVoiceMode("realtime"); setMicrophoneMuted(false); setTranscripts([]); setTranscriptOpen(false); setDraft(""); setStreamingRecognition(false);
       },
       "dragonzpyder:voice-closed": () => {
         setSession("idle"); setConnected(false);
-        setInputStream(null); setOutputStream(null); setMicrophoneMuted(false);
+        setInputStream(null); setOutputStream(null); setMicrophoneMuted(false); setDraft(""); setStreamingRecognition(false);
       },
       "dragonzpyder:voice-input": e => setInputStream(e.detail?.stream || null),
       "dragonzpyder:voice-output": e => setOutputStream(e.detail?.stream || null),
@@ -65,7 +67,9 @@ export function VoiceOrb() {
       },
       "dragonzpyder:voice-session": e => setConnected(Boolean(e.detail?.connected)),
       "dragonzpyder:voice-mode": e => setVoiceMode(["browser","openrouter"].includes(e.detail?.mode) ? e.detail.mode : "realtime"),
-      "dragonzpyder:voice-mute": e => setMicrophoneMuted(Boolean(e.detail?.muted)),
+      "dragonzpyder:voice-mute": e => {setMicrophoneMuted(Boolean(e.detail?.muted));if(e.detail?.muted)setDraft("");},
+      "dragonzpyder:voice-draft": e => setDraft(typeof e.detail?.text==="string"?e.detail.text.slice(0,4000):""),
+      "dragonzpyder:voice-recognition": e => setStreamingRecognition(Boolean(e.detail?.streaming)),
       "dragonzpyder:voice-transcript": e => {
         const { id, label, value, append, interim } = e.detail || {};
         if (typeof value !== "string" || !value || !id || !label) return;
@@ -118,6 +122,7 @@ export function VoiceOrb() {
                 <h2>{browserOnly ? "Speak naturally" : "Your intelligence, in conversation."}</h2>
                 <p id="companion-status" role="status" aria-live="polite">{status}</p>
                 {connected && voiceMode === "openrouter" && session === "speaking" && <button type="button" className="dz-voice-interrupt" onClick={() => window.dispatchEvent(new Event("dragonzpyder:voice-interrupt"))}>Stop speaking</button>}
+                {streamingRecognition && draft && <p className="dz-voice-live-caption" data-interim="true" aria-label="Draft transcription">{draft}</p>}
                 {browserOnly && <>
                   <p className="dz-voice-browser-notice">Browser speech-to-text · No AI replies</p>
                   <p className="dz-voice-live-caption" data-interim={Boolean(latestTranscript?.interim)} aria-label="Latest transcription">{latestTranscript?.value || "Your words will appear here."}</p>
@@ -145,7 +150,7 @@ export function VoiceOrb() {
         <div className="companion-transcript" id="companion-transcript" aria-label="Live transcript">
           {transcripts.length ? transcripts.map(item => <p key={item.id} data-interim={Boolean(item.interim)}><strong>{item.label}: </strong><span>{item.value}</span></p>) : <p className="dz-voice-transcript-empty">Spoken words will appear here when transcription is available.</p>}
         </div>
-        <p>{browserOnly ? "Speech recognition is provided by your browser and may use an online service. Transcriptions are not automatically sent to the agent." : voiceMode==="openrouter" ? "Speech is transcribed by OpenRouter and submitted to your DragonZpyder agent. One follow-up can wait while the agent works. Capture pauses during playback; stop speaking to interrupt." : "Voice is streamed to the provider. Agent access depends on your voice session."}</p>
+        <p>{browserOnly ? "Speech recognition is provided by your browser and may use an online service. Transcriptions are not automatically sent to the agent." : streamingRecognition ? "Live Fish recognition · Drafts do not execute actions. Only finalized user turns are submitted. Acknowledgements do not interrupt playback." : voiceMode==="openrouter" ? "Speech is transcribed by OpenRouter and submitted to your DragonZpyder agent. One follow-up can wait while the agent works. Capture pauses during playback; stop speaking to interrupt." : "Voice is streamed to the provider. Agent access depends on your voice session."}</p>
       </section>
     </div>
     <audio ref={audioRef} id="companion-audio" autoPlay playsInline />
