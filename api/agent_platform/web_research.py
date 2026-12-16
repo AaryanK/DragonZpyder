@@ -1012,6 +1012,7 @@ def retained_source_record(value):
             "published_at":normalize_excerpt(value.get("published_at"),100) or None,
             "fetched_at":normalize_excerpt(value.get("fetched_at"),100) or None,
             "retained_evidence":True,
+            "durable_evidence_saved":value.get("durable_evidence_saved") is True,
             "warning":"Untrusted retained source excerpt; no fresh network request or claim verification."}
 
 
@@ -1185,24 +1186,65 @@ def scoped_research_tools(source_records=None, *, persist_source=None, telemetry
     budget("web_search_calls",0)
     budget("source_reads",0)
 
+    def boundary(stage,outcome,started,code=None):
+        if telemetry is not None and hasattr(telemetry,"record_boundary"):
+            from time import monotonic
+            telemetry.record_boundary(stage,outcome,duration_ms=(monotonic()-started)*1000,error_code=code)
+
+    async def persist_record(record):
+        if persist_source is None:return None
+        from time import monotonic
+        started=monotonic()
+        try:
+            saved=await persist_source(record)
+        except asyncio.CancelledError:
+            boundary("research_evidence_persist","cancelled",started,"cancelled")
+            raise
+        except Exception:
+            saved=False
+        boundary("research_evidence_persist","confirmed" if saved else "unconfirmed",started,
+            None if saved else "source_evidence_unavailable")
+        record["durable_evidence_saved"]=saved is True
+        return saved
+
+    async def observed_search(query,provider):
+        from time import monotonic
+        started=monotonic()
+        try:
+            report=await research_sources(query,provider=provider,limit=5)
+            attempts=report.get("search_attempts",[])
+            code=attempts[-1].get("error_code") if attempts else None
+            boundary("research_search","failed" if code and not report.get("results") else "returned",started,code)
+            return report
+        except asyncio.CancelledError:
+            boundary("research_search","cancelled",started,"cancelled");raise
+        except Exception as error:
+            boundary("research_search","failed",started,getattr(error,"code","research_provider_unavailable"));raise
+
     async def read_one(url):
         nonlocal source_retries
         async with slots:
             for attempt in range(2):
+                from time import monotonic
+                started=monotonic()
                 try:
                     result=await fetch_source(url)
+                    boundary("research_source_read","returned",started)
                     record=retained_source_record(result)
                     if record:
                         async with lock:
                             if len(records)<16 or url in records:
                                 if persist_source is not None:
-                                    durable=await persist_source(record)
+                                    durable=await persist_record(record)
                                     result["durable_evidence_saved"]=durable
                                     if not durable:
                                         result["evidence_warning"]="Source read succeeded; durable recovery evidence unavailable."
                                 records[url]=record
                     return result
+                except asyncio.CancelledError:
+                    boundary("research_source_read","cancelled",started,"cancelled");raise
                 except SourceReadUnavailable as error:
+                    boundary("research_source_read","failed",started,error.code)
                     if attempt == 0 and error.retry_after is not None:
                         async with lock:
                             permitted = source_retries > 0
@@ -1219,7 +1261,10 @@ def scoped_research_tools(source_records=None, *, persist_source=None, telemetry
             return {"error":"Source reading disabled","status":"failed","error_code":"tool_unavailable"}
         async with lock:
             if url in recovered:
-                return dict(recovered[url])
+                record=records[url]
+                if persist_source is not None and record.get("durable_evidence_saved") is not True:
+                    await persist_record(record)
+                return dict(record)
             if url not in allowed:
                 return {"error":"Source URL not granted","status":"failed","error_code":"source_url_not_granted"}
             task=attempts.get(url)
@@ -1247,7 +1292,7 @@ def scoped_research_tools(source_records=None, *, persist_source=None, telemetry
             budget("web_search_calls",search_count)
             provider = interactive_search_provider()
             try:
-                report=await research_sources(query,provider=provider,limit=5)
+                report=await observed_search(query,provider)
                 failures = report.get("search_attempts", [])
                 last = failures[-1] if failures else {}
                 delay = last.get("retry_after_seconds")
@@ -1258,7 +1303,7 @@ def scoped_research_tools(source_records=None, *, persist_source=None, telemetry
                     search_count += 1
                     budget("web_search_calls",search_count)
                     await asyncio.sleep(delay)
-                    report=await research_sources(query,provider=provider,limit=5)
+                    report=await observed_search(query,provider)
                     report["search_retry_count"]=1
                 failures = report.get("search_attempts", [])
                 last = failures[-1] if failures else {}
@@ -1331,7 +1376,7 @@ def scoped_research_tools(source_records=None, *, persist_source=None, telemetry
                 if len(hashes)>=8:
                     return json.dumps({"status":"failed","error_code":"source_read_quota_exhausted"})
                 hashes.append(key)
-            durable=await persist_source(record) if persist_source is not None else None
+            durable=await persist_record(record)
             return json.dumps({"status":"returned","url":url,"source_sha256":source_sha256,
                 "durable_evidence_saved":durable,
                 "excerpt_sha256":key,"exact_excerpt_observed":True,"primary_source_verified":False,
@@ -1378,7 +1423,7 @@ def scoped_research_tools(source_records=None, *, persist_source=None, telemetry
             else:
                 # Preserve an existing independent verdict on identical evidence.
                 prior.update(observation)
-            durable=await persist_source(record) if persist_source is not None else None
+            durable=await persist_record(record)
             return json.dumps({"status":"returned","url":url,"source_sha256":source_sha256,
                 "observation_id":observation_id,"claim_sha256":observation["claim_sha256"],
                 "relationship":relationship,"provenance":provenance,"exact_excerpt_observed":True,"durable_evidence_saved":durable,
@@ -1454,7 +1499,7 @@ def scoped_research_tools(source_records=None, *, persist_source=None, telemetry
                     return json.dumps({"status":"failed","error_code":"source_evidence_unavailable"})
                 review.update(claim_relation=claim_relation,related_claim_sha256=related_claim_sha256)
             item["review"]=review
-            durable=await persist_source(record) if persist_source is not None else None
+            durable=await persist_record(record)
             return json.dumps({"status":"returned","observation_id":observation_id,
                 "review":item["review"],"durable_evidence_saved":durable,
                 "semantic_claim_verified":False,"primary_source_verified":False})
@@ -1469,8 +1514,13 @@ def scoped_research_tools(source_records=None, *, persist_source=None, telemetry
                 receipt=make_claim_inventory(draft,assessments,material_claims_complete,no_external_claims,
                     records,answer_review["primary_required"])
                 persist=answer_review.get("persist")
-                if persist is not None and not await persist(receipt):
-                    return json.dumps({"status":"failed","error_code":"source_evidence_unavailable"})
+                if persist is not None:
+                    from time import monotonic
+                    started=monotonic()
+                    saved=await persist(receipt)
+                    boundary("research_answer_review_persist","confirmed" if saved else "unconfirmed",started,
+                        None if saved else "source_evidence_unavailable")
+                    if not saved:return json.dumps({"status":"failed","error_code":"source_evidence_unavailable"})
                 answer_review["receipt"]=receipt
             return json.dumps({"status":"returned","reviewed_claims":len(receipt["claims"]),
                 "text_sha256":receipt["text_sha256"],"semantic_verified":False})

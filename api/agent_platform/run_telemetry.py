@@ -150,6 +150,7 @@ class RunTelemetry(BaseCallbackHandler):
         self._routing=None
         self._boundaries=[]
         self._boundary_omitted=0
+        self._graph_errors_seen=set()
         self._snippet_sources=set()
         self._direct_sources=set()
         self._context_attribution=[]
@@ -259,6 +260,21 @@ class RunTelemetry(BaseCallbackHandler):
         with self._lock:
             self._remember_parent(run_id,parent_run_id)
 
+    def on_chain_error(self,error,*,run_id,**kwargs):
+        # Graph exceptions can propagate through many ancestor chains. Count
+        # the same exception once; never retain its message, traceback or data.
+        key=id(error)
+        with self._lock:
+            if key in self._graph_errors_seen:return
+            if len(self._graph_errors_seen)>=256:
+                self._boundary_omitted+=1
+                return
+            self._graph_errors_seen.add(key)
+        self.record_boundary("graph_node","failed",error_code=safe_exception_code(error))
+
+    def on_retriever_error(self,error,*,run_id,**kwargs):
+        self.record_boundary("retrieval","failed",error_code=safe_exception_code(error))
+
     def _ancestry(self,parent_run_id):
         parent_sequence=None
         delegation_sequence=None
@@ -302,7 +318,7 @@ class RunTelemetry(BaseCallbackHandler):
                          "memory_retrieval","mcp_describe","mcp_invoke","mcp_discovery",
                          "computer_admission","computer_allocate","computer_execute","computer_cleanup",
                          "computer_warm_claim","memory_context_exposure","semantic_memory_retrieval","tool_dispatch",
-                         "research_search","research_source_read","research_evidence_persist","research_answer_review_persist"}:
+                         "research_search","research_source_read","research_evidence_persist","research_answer_review_persist","graph_node","retrieval"}:
             return
         if outcome not in {"attempted","returned","failed","cancelled","denied","unknown","retained","confirmed","unconfirmed"}:
             return

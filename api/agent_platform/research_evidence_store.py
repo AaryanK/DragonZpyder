@@ -58,6 +58,7 @@ async def load_source_records(db, *, owner, conversation_id, run_id):
             raw=row["record"]
             item=retained_source_record(json.loads(raw) if isinstance(raw,str) else raw)
             if item and hashlib.sha256(item["url"].encode()).hexdigest()==row["url_sha256"].strip():
+                item["durable_evidence_saved"]=True
                 result[item["url"]]=item
         except (TypeError,ValueError,KeyError):
             continue

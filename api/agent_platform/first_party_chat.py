@@ -4928,6 +4928,8 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     research = run_telemetry.research_evidence()
     research["requested_direct_source_hashes"] = run_telemetry.requested_source_evidence(payload.message)
     research["retained_direct_sources"]=len(research_source_records)
+    research["durable_direct_sources"]=sum(r.get("durable_evidence_saved") is True for r in research_source_records.values())
+    research["source_persistence_unconfirmed"]=research_source_persist is not None and research["durable_direct_sources"]<len(research_source_records)
     # Only exact digest-bound excerpt checks count. Keep content and URLs
     # private; report aggregate proof coverage rather than primary-source status.
     from hashlib import sha256 as _source_hash
@@ -4979,7 +4981,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             "Requested file claim review is incomplete; independent review of actual delivered content is missing or unsupported.")
         if emit is not None:emit({"type":"reset"})
     if (not deferred_request and (primary_required or checks_required) and report["status"]=="completed"
-            and (not coverage["observed_claim_count"] or coverage["unresolved_claim_count"]
+            and (research["source_persistence_unconfirmed"] or not coverage["observed_claim_count"] or coverage["unresolved_claim_count"]
                  or (primary_required and coverage["primary_authority_evidenced_claim_count"]!=coverage["observed_claim_count"]))):
         from .runtime import reconcile_failure_response
         reconcile_failure_response(report,"research_evidence_missing",
