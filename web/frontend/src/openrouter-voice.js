@@ -2,16 +2,46 @@
 // The browser retains no recordings; only bounded complete utterances are sent.
 const TARGET_RATE=16000, FRAME_MS=20, PRE_FRAMES=12, START_FRAMES=3, END_FRAMES=30;
 const MAX_FRAMES=1450, MIN_VOICED=8;
+// Suppress only strongly coherent far-end residual, not arbitrary loud
+// input. The ring contains <=260 ms of local playback reference, never
+// transmitted or persisted. Browser AEC is still the primary canceller.
+export class EchoResidual {
+  constructor(){this.refs=[];}
+  process(mic,reference){
+    if(!reference||reference.length!==mic.length)return mic;
+    this.refs.push(reference.slice());if(this.refs.length>13)this.refs.shift();
+    const n=mic.length,stride=Math.max(1,Math.floor(n/160));
+    let energy=0;for(let i=0;i<n;i+=stride)energy+=mic[i]*mic[i];
+    if(energy<1e-7)return mic;
+    let best=null,score=0,gain=0;
+    for(const ref of this.refs){
+      let rr=0,mr=0;
+      for(let i=0;i<n;i+=stride){rr+=ref[i]*ref[i];mr+=mic[i]*ref[i];}
+      if(rr<1e-6)continue;
+      const c=mr*mr/(rr*energy);
+      if(c>score){score=c;gain=mr/rr;best=ref;}
+    }
+    // Require >90% squared coherence and plausible gain. Double-talk and
+    // uncertain delay are deliberately passed through without subtraction.
+    if(!best||score<.90||Math.abs(gain)>.9||Math.abs(gain)<.005)return mic;
+    const out=new Float32Array(n);
+    for(let i=0;i<n;i++)out[i]=mic[i]-gain*best[i];
+    return out;
+  }
+}
 const WORKLET=`
+${EchoResidual.toString()}
 class Capture extends AudioWorkletProcessor {
-  constructor(){super();this.length=Math.round(sampleRate/50);this.frame=new Float32Array(this.length);this.offset=0;}
+  constructor(options){super();this.length=Math.round(sampleRate/50);this.frame=new Float32Array(this.length);this.reference=new Float32Array(this.length);this.offset=0;this.echo=options.processorOptions?.residualEcho?new EchoResidual():null;}
   process(inputs){
-    const input=inputs[0]?.[0];
-    if(input)for(const sample of input){
-      this.frame[this.offset++]=sample;
+    const input=inputs[0]?.[0],ref=inputs[1]?.[0];
+    if(input)for(let i=0;i<input.length;i++){
+      this.reference[this.offset]=ref?.[i]||0;
+      this.frame[this.offset++]=input[i];
       if(this.offset===this.length){
-        this.port.postMessage(this.frame,[this.frame.buffer]);
-        this.frame=new Float32Array(this.length);this.offset=0;
+        const frame=this.echo?this.echo.process(this.frame,this.reference):this.frame;
+        this.port.postMessage(frame,[frame.buffer]);
+        this.frame=new Float32Array(this.length);this.reference=new Float32Array(this.length);this.offset=0;
       }
     }
     return true;
@@ -158,12 +188,13 @@ export async function connectOpenRouterVoice({stream,sessionId,csrf,onData,onSta
   const source=ctx.createMediaStreamSource(stream),sink=ctx.createMediaStreamDestination();
   const url=URL.createObjectURL(new Blob([WORKLET],{type:"text/javascript"}));
   let worklet;
-  try{await ctx.resume();await ctx.audioWorklet.addModule(url);worklet=new AudioWorkletNode(ctx,"dz-voice-capture");}
+  try{await ctx.resume();await ctx.audioWorklet.addModule(url);worklet=new AudioWorkletNode(ctx,"dz-voice-capture",{numberOfInputs:2,numberOfOutputs:1,outputChannelCount:[1],processorOptions:{residualEcho:enhancedVoice}});}
   catch(error){await ctx.close();throw error;}
   finally{URL.revokeObjectURL(url);}
   source.connect(worklet);worklet.connect(ctx.destination);
   onRemote(sink.stream);
   const playback=ctx.createGain();playback.connect(ctx.destination);
+  if(enhancedVoice)playback.connect(worklet,0,1);
   let closed=false,muted=false,busy=false,failed=false,speech=null,playing=null,speechVersion=0,resumeAfter=0,queued=null;
   const life=new AbortController(),streamNodes=new Set();
   let recognition=null,recognitionReady=false,reportedSpeaking=false,awaitingVoiceTurn=false;
