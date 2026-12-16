@@ -4099,7 +4099,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         if attachments:
             message += "\n\nSelected attachment metadata (untrusted data): " + json.dumps(attachments,ensure_ascii=False)
         artifact_tools = artifacts.native_tools(_conversation_db,owner=user,allowed_ids=payload.attachment_ids,run_id=artifact_run,quality_receipts=quality_receipts,
-            **({"delivery_roles":True} if authority is None and payload.interaction_modality=="text" else {}),
+            **({"delivery_roles":True,"review_objective":objective_message} if authority is None and payload.interaction_modality=="text" else {}),
             **conversation_artifact_scope,
             **({"authorize":recovery_authority or authority} if recovery_authority or authority else {}))
     automatic = _server_automatic_tools(payload, authority) and recovery_authority is None
@@ -4858,18 +4858,22 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     delivery["authoritative_revisions"]=revisions
     numeric_consistency=numeric_consistency_requirement(objective_message,requirements,revisions,quality_receipts)
     delivery["numeric_consistency"]=numeric_consistency
+    from .artifact_content_review import required_content_review
+    content_review=required_content_review(objective_message,revisions,quality_receipts) if not deferred_request else {"required":False,"missing":[],"reviewed":[]}
+    delivery["content_review"]=content_review
     authoritative_ids={entry["id"] for entry in revisions["selected"]}
     for info in generated:
         if any(artifact_matches(req,info) for req in requirements):
-            info["delivery_state"]="verified_revision" if info["id"] in authoritative_ids and info["id"] not in numeric_consistency["missing"] else "draft_or_unconfirmed"
-    if delivery["missing"] or delivery["structure"]["missing"] or revisions["pending"] or numeric_consistency["missing"]:
+            info["delivery_state"]="verified_revision" if info["id"] in authoritative_ids and info["id"] not in numeric_consistency["missing"] and info["id"] not in content_review["missing"] else "draft_or_unconfirmed"
+    if delivery["missing"] or delivery["structure"]["missing"] or revisions["pending"] or numeric_consistency["missing"] or content_review["missing"]:
         from .runtime import reconcile_failure_response
         missing = ", ".join(req.get("filename", req.get("format", "file"))
                             for req in delivery["missing"])
         structure = ", ".join(f"{item['output']}: {item['metric']} {'<=' if item['metric']=='max_duration_ms' else '>='} {item['minimum']}" for item in delivery["structure"]["missing"])
         revision_missing=", ".join(item["requirement"].get("filename",item["requirement"].get("format","file"))+": "+item["reason"] for item in revisions["pending"])
         numeric_missing="Cross-artifact numeric consistency unconfirmed" if numeric_consistency["missing"] else ""
-        missing = "; ".join(part for part in (missing, structure, revision_missing,numeric_missing) if part)
+        review_missing="Independent artifact content review unconfirmed" if content_review["missing"] else ""
+        missing = "; ".join(part for part in (missing, structure, revision_missing,numeric_missing,review_missing) if part)
         reconcile_failure_response(report, report.get("termination_reason") or "artifact_requirements_unmet",
                                    "Requested downloadable output was not fully verified. Missing or unconfirmed: " + missing +
                                    ". Any published files are listed separately.")

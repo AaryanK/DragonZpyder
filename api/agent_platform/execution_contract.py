@@ -599,13 +599,16 @@ def objective_checks(delivery,methods):
             revisions=delivery.get("authoritative_revisions")
             qualified=req in delivery.get("verified",[])
             if isinstance(revisions,dict):
-                qualified=any(item.get("requirement")==req and item.get("id") not in delivery.get("numeric_consistency",{}).get("missing",[]) for item in revisions.get("selected",[]))
+                qualified=any(item.get("requirement")==req and item.get("id") not in delivery.get("numeric_consistency",{}).get("missing",[]) and item.get("id") not in delivery.get("content_review",{}).get("missing",[]) for item in revisions.get("selected",[]))
             result.append({"kind":"artifact","label":label,"status":"verified" if qualified else "unconfirmed"})
         kind=req.get("format") or str(req.get("filename","")).rsplit(".",1)[-1].lower()
         structure=delivery.get("structure",{})
         for metric,target in structure.get("expected",{}).get(kind,{}).items():
             confirmed=any(m.get("output")==label and m.get("metric")==metric and m.get("minimum")==target for m in structure.get("verified",[]))
             result.append({"kind":"structure","label":f"{label}: {metric} ({target})","status":"verified" if confirmed and req in delivery.get("verified",[]) else "unconfirmed"})
+    review=delivery.get("content_review",{})
+    if review.get("required"):
+        result.append({"kind":"method","label":"Independent artifact content review","status":"unconfirmed" if review.get("missing") else "observed"})
     scenario=delivery.get("interactive_scenario",{})
     if scenario.get("required"):
         result.append({"kind":"method","label":"assumption-linked interactive scenario specification","status":"observed" if scenario.get("observed") else "unconfirmed"})

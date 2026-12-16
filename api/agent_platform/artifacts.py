@@ -441,7 +441,7 @@ def workspace_document_spec(state, path):
     return parsed
 
 
-def native_tools(db_factory, *, owner, allowed_ids, run_id, authorize=None, quality_receipts=None, delivery_roles=False, conversation_id=None):
+def native_tools(db_factory, *, owner, allowed_ids, run_id, authorize=None, quality_receipts=None, delivery_roles=False, conversation_id=None, review_objective=None):
     """No model-selected owner, arbitrary path, network or execution authority."""
     from langchain_core.tools import tool, ToolException
     allowed=set(allowed_ids)
@@ -650,7 +650,7 @@ def native_tools(db_factory, *, owner, allowed_ids, run_id, authorize=None, qual
                         info,data=await get_for_run(db,owner=owner,file_id=fid,
                             selected_ids=allowed,run_id=run_id,conversation_id=conversation_id)
                         kind=info["filename"].rsplit(".",1)[-1].lower()
-                        if kind not in ("docx","pptx","pdf"):raise ValueError("Document target required")
+                        if kind not in ("docx","pptx","pdf") or (kind=="pdf" and info.get("direction")!="generated"):raise ValueError("Document target required")
                         targets[str(fid)]=(kind,data)
                         infos[str(fid)]=info
                 results=await asyncio.to_thread(verify_numeric_artifact_claims,raw,targets,checks)
@@ -707,4 +707,9 @@ def native_tools(db_factory, *, owner, allowed_ids, run_id, authorize=None, qual
                 raise ToolException("Artifact designation denied or unconfirmed") from None
         designate_artifact_delivery.handle_tool_error=True
         result.append(designate_artifact_delivery)
+        if review_objective and quality_receipts is not None:
+            from .artifact_content_review import bound_review_tools
+            result.extend(bound_review_tools(db_factory,owner=owner,allowed=allowed,run_id=run_id,
+                conversation_id=conversation_id,authorize=check_authority,objective=review_objective,
+                quality_receipts=quality_receipts))
     return result
