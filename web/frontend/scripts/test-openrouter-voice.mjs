@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {encodeWav,UtteranceDetector,voiceFailureMessage,connectOpenRouterVoice,readPcmSpeech,recognitionPcm} from "../src/openrouter-voice.js";
+import {encodeWav,UtteranceDetector,voiceFailureMessage,connectOpenRouterVoice,readPcmSpeech,recognitionPcm,AcousticMonitor} from "../src/openrouter-voice.js";
 
 test("resamples and emits canonical 16 kHz mono WAV",()=>{
   const bytes=encodeWav([new Float32Array(48000).fill(.25)],48000);
@@ -179,4 +179,15 @@ test("negotiated recognition sends frames continuously, mutes raw audio and neve
     assert.equal(socket.readyState,3);
     const count=sent.length;node.port.onmessage({data:frame});assert.equal(sent.length,count);
   }finally{await room?.disconnect();Object.assign(globalThis,old);}
+});
+
+test("acoustic monitor ducks sustained input but not a brief acknowledgement and restores output",()=>{
+  const m=new AcousticMonitor(),quiet=new Float32Array(320).fill(.003),speech=new Float32Array(320).fill(.07);
+  for(let i=0;i<40;i++)assert.equal(m.update(quiet,false),false);
+  for(let i=0;i<3;i++)assert.equal(m.update(speech,true),false);
+  assert.equal(m.update(quiet,true),false);
+  for(let i=0;i<4;i++)assert.equal(m.update(speech,true),false);
+  assert.equal(m.update(speech,true),true);
+  for(let i=0;i<7;i++)assert.equal(m.update(quiet,true),true);
+  assert.equal(m.update(quiet,true),false);
 });
