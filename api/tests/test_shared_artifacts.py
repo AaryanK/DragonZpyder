@@ -841,3 +841,16 @@ def test_financial_evidence_rejects_disconnected_assumptions_and_label_only_cash
         model[f"B{i}"]="=Assumptions!B1*0"
     assert not assumption_sensitivity_evidence(book)["assumption_sensitivity_verified"]
     book.close()
+
+
+def test_numeric_claims_read_actual_office_bytes_and_recalculate():
+    from agent_platform.artifact_formats import verify_numeric_artifact_claims
+    workbook=render_document("xlsx",{"sheet_name":"Model","rows":[["Metric","Amount"],["Revenue",10],["Cost",4],["Profit",None]],
+        "formulas":{"B4":"=B2-B3"}})
+    good=render_document("docx",{"title":"Plan","paragraphs":["Profit: $6.00"]})
+    wrong=render_document("pptx",{"slides":[{"title":"Forecast","bullets":["Profit: $8.00"]}]})
+    checks=[{"target_file_id":ident,"sheet":"Model","cell":"B4","label":"Profit","scale":"number"} for ident in ("doc","deck")]
+    result=verify_numeric_artifact_claims(workbook,{"doc":("docx",good),"deck":("pptx",wrong)},checks)
+    assert [x["status"] for x in result]==["matched","mismatch"]
+    assert all(x["formula_backed"] for x in result)
+    assert result[1]["expected"]==6 and result[1]["observed"]==[8]
