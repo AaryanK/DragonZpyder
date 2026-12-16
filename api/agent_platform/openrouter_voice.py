@@ -24,7 +24,7 @@ from pathlib import Path
 
 import asyncpg
 from fastapi import APIRouter,HTTPException,Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse,StreamingResponse
 from pydantic import BaseModel,ConfigDict,Field
 from .first_party_chat import _owner,_conversation_db,_require_conversation,_chat_owned,ChatInput
 from .native_workflows import session_reference,verify_authority
@@ -295,6 +295,12 @@ async def gateway(request,path,payload,*,voice_origin=None):
     from provider_gateway import provider_request
     validate_voice_payload(path,payload)
     response=await provider_request(request,path,app_id="agent-voice",runtime=request.app.state.provider_runtime,voice_payload=payload,voice_origin=voice_origin)
+    # Only the gated Fish speech adapter may defer its accounting receipt to
+    # the terminal SSE event. Existing STT and buffered speech remain unchanged.
+    if (path=="/audio/speech" and os.getenv("DRAGONZPYDER_FISH_FREE_TTS_EVALUATION")=="1"
+        and isinstance(response,StreamingResponse) and response.status_code==200
+        and response.headers.get("x-dz-voice-stream")=="pcm-v1"):
+        return response
     if response.status_code!=200 or response.headers.get("x-dragonzpyder-audit")!="persisted":
         # STT failure occurs before canonical chat submission; TTS failure
         # occurs after a committed response. Never expose upstream bodies.
@@ -449,6 +455,20 @@ async def speech(session_id:UUID,event_id:UUID,index:int,request:Request):
         if inserted is None:raise HTTPException(409,"Speech segment already attempted")
     await authority(owner,session_id)
     response=await gateway(request,"/audio/speech",{"model":TTS,"input":parts[index],"voice":VOICE,"response_format":"mp3"},voice_origin=(owner,uuid5(session_id,str(event_id))))
+    if isinstance(response,StreamingResponse):
+        # Recheck authority on the stream, including after revocation or expiry.
+        # The underlying iterator owns provider cleanup and accounting.
+        async def authorized_frames():
+            iterator=response.body_iterator
+            try:
+                async for frame in iterator:
+                    await authority(owner,session_id)
+                    yield frame
+            finally:
+                close=getattr(iterator,"aclose",None)
+                if close:await close()
+        return StreamingResponse(authorized_frames(),media_type="text/event-stream",
+            headers={"cache-control":"no-store, no-transform","x-accel-buffering":"no","x-dz-voice-stream":"pcm-v1"})
     if not response.headers.get("content-type","").startswith("audio/") or not 16<=len(response.body)<=5*1024*1024:
         raise HTTPException(502,"Invalid speech output")
     await authority(owner,session_id)
