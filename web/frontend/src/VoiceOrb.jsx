@@ -117,7 +117,7 @@ export function VoiceOrb() {
             : <>
                 <h2>{browserOnly ? "Speak naturally" : "Your intelligence, in conversation."}</h2>
                 <p id="companion-status" role="status" aria-live="polite">{status}</p>
-                {connected && voiceMode === "openrouter" && session === "speaking" && <button type="button" className="dz-voice-orb-end" onClick={() => window.dispatchEvent(new Event("dragonzpyder:voice-interrupt"))}>Stop speaking</button>}
+                {connected && voiceMode === "openrouter" && session === "speaking" && <button type="button" className="dz-voice-interrupt" onClick={() => window.dispatchEvent(new Event("dragonzpyder:voice-interrupt"))}>Stop speaking</button>}
                 {browserOnly && <>
                   <p className="dz-voice-browser-notice">Browser speech-to-text · No AI replies</p>
                   <p className="dz-voice-live-caption" data-interim={Boolean(latestTranscript?.interim)} aria-label="Latest transcription">{latestTranscript?.value || "Your words will appear here."}</p>
