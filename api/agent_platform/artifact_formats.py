@@ -823,6 +823,41 @@ def monthly_workbook_evidence(book):
     return {"populated_months":populated,"monthly_formula_periods":formula_periods}
 
 
+def computer_workbook_evidence(data):
+    """Bounded readback of generated workbooks; do not execute Office code."""
+    with zipfile.ZipFile(BytesIO(data)) as archive:
+        members=archive.infolist()
+        if len(members)>256 or sum(m.file_size for m in members)>8*1024*1024:
+            raise ValueError("Workbook inspection bounds exceeded")
+        if len({m.filename for m in members})!=len(members):
+            raise ValueError("Duplicate workbook members")
+        for member in members:
+            name=member.filename.lower()
+            if any(x in name for x in ("externallinks","vbaproject","activex","embeddings","connections.xml")):
+                raise ValueError("Active workbook content")
+            if name.endswith((".xml",".rels")):
+                raw=archive.read(member).upper()
+                if b"\x00" in raw or b"<!DOCTYPE" in raw or b"<!ENTITY" in raw or re.search(rb'TARGETMODE\s*=\s*["\x27]EXTERNAL',raw):
+                    raise ValueError("Unsafe workbook XML")
+    validate_generated_format("generated.xlsx",MIME["xlsx"],data)
+    from openpyxl import load_workbook
+    from .workspace_local_formula import evaluate_workbook
+    book=load_workbook(BytesIO(data),read_only=False,keep_links=False)
+    try:
+        if len(book.worksheets)>20 or any(w.max_row>500 or w.max_column>500 for w in book.worksheets) or sum(w.max_row*w.max_column for w in book.worksheets)>100000:
+            raise ValueError("Workbook inspection dimensions exceeded")
+        count=sum(c.data_type=="f" for w in book.worksheets for row in w.iter_rows() for c in row)
+        try:
+            calculated=sum(evaluate_workbook(book,{}).values())
+        except (ValueError,ArithmeticError,RecursionError):
+            calculated=0
+        return {"format":"xlsx","structural_readback":True,"semantic_verified":False,"visual_reviewed":False,
+                "formulas":count,"formula_results_calculated":calculated,
+                "all_formula_results_calculated":bool(count) and count==calculated,**monthly_workbook_evidence(book)}
+    finally:
+        book.close()
+
+
 def native_quality_evidence(kind, data, spec):
     """Inspect bytes produced by this trusted native renderer, not uploads.
 
