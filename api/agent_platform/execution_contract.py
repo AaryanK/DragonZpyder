@@ -628,7 +628,7 @@ def objective_checks(delivery,methods):
             revisions=delivery.get("authoritative_revisions")
             qualified=req in delivery.get("verified",[])
             if isinstance(revisions,dict):
-                qualified=any(item.get("requirement")==req and item.get("id") not in delivery.get("numeric_consistency",{}).get("missing",[]) and item.get("id") not in delivery.get("content_review",{}).get("missing",[]) for item in revisions.get("selected",[]))
+                qualified=any(item.get("requirement")==req and item.get("id") not in delivery.get("numeric_consistency",{}).get("missing",[]) and item.get("id") not in delivery.get("content_review",{}).get("missing",[]) and item.get("id") not in delivery.get("research_claim_review",{}).get("missing",[]) for item in revisions.get("selected",[]))
             result.append({"kind":"artifact","label":label,"status":"verified" if qualified else "unconfirmed"})
         kind=req.get("format") or str(req.get("filename","")).rsplit(".",1)[-1].lower()
         structure=delivery.get("structure",{})
@@ -638,6 +638,9 @@ def objective_checks(delivery,methods):
     review=delivery.get("content_review",{})
     if review.get("required"):
         result.append({"kind":"method","label":"Independent artifact content review","status":"unconfirmed" if review.get("missing") else "observed"})
+    claim_review=delivery.get("research_claim_review",{})
+    if claim_review.get("required") and (claim_review.get("missing") or claim_review.get("reviewed")):
+        result.append({"kind":"method","label":"Independent delivered-file claim inventory","status":"unconfirmed" if claim_review.get("missing") else "observed"})
     scenario=delivery.get("interactive_scenario",{})
     if scenario.get("required"):
         result.append({"kind":"method","label":"assumption-linked interactive scenario specification","status":"observed" if scenario.get("observed") else "unconfirmed"})

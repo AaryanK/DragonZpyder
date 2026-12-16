@@ -2927,6 +2927,7 @@ async def recover_interrupted_request(db, *, owner, request_id, row, runtime):
         from .artifact_content_review import restore_content_reviews,required_content_review
         await restore_content_reviews(db,owner=owner,run_id=request_id,objective=original,verified=verified,quality_receipts=quality_map)
         quality=list(quality_map.values())
+        delivery["structure"]=native_structure_evidence(original,requirements,verified,quality_map)
         delivery["authoritative_revisions"]=authoritative_artifact_selection(original,requirements,verified,quality_map)
         delivery["content_review"]=required_content_review(original,delivery["authoritative_revisions"],quality_map)
         delivery["numeric_consistency"]=numeric_consistency_requirement(original,requirements,delivery["authoritative_revisions"],quality_map)
@@ -4123,7 +4124,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         if attachments:
             message += "\n\nSelected attachment metadata (untrusted data): " + json.dumps(attachments,ensure_ascii=False)
         artifact_tools = artifacts.native_tools(_conversation_db,owner=user,allowed_ids=payload.attachment_ids,run_id=artifact_run,quality_receipts=quality_receipts,
-            **({"delivery_roles":True,"review_objective":objective_message} if authority is None and payload.interaction_modality=="text" else {}),
+            **({"delivery_roles":True,"review_objective":objective_message,"research_source_records":research_source_records} if authority is None and payload.interaction_modality=="text" else {}),
             **conversation_artifact_scope,
             **({"authorize":recovery_authority or authority} if recovery_authority or authority else {}))
     automatic = _server_automatic_tools(payload, authority) and recovery_authority is None
@@ -4928,10 +4929,21 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     coverage=research_claim_coverage(research_source_records,report.get("answer",""))
     research["claim_coverage"]=coverage
     methods = report.get("execution_methods", {})
-    import re as _research_re
+    from .research_claim_review import research_requirements
+    from .artifact_content_review import required_artifact_research_review
     research_objective=bool(research_source_records or "web_retrieval" in methods.get("expected",[]))
-    primary_required=research_objective and bool(_research_re.search(r"\bprimary\s+sources?\b",objective_message,_research_re.I))
-    checks_required=research_objective and bool(_research_re.search(r"\b(?:fact[ -]?check|verify\s+(?:all\s+)?(?:material\s+)?(?:facts|claims)|factual\s+verification)\b",objective_message,_research_re.I))
+    primary_required,checks_required=research_requirements(objective_message,research_objective)
+    artifact_research=required_artifact_research_review(objective_message,revisions,quality_receipts,
+        research_source_records,primary_required,not deferred_request and (primary_required or checks_required))
+    delivery["research_claim_review"]=artifact_research
+    for info in generated:
+        if info["id"] in artifact_research["missing"]:
+            info["delivery_state"]="draft_or_unconfirmed"
+    if artifact_research["missing"] and report["status"]=="completed":
+        from .runtime import reconcile_failure_response
+        reconcile_failure_response(report,"research_evidence_missing",
+            "Requested file claim review is incomplete; independent review of actual delivered content is missing or unsupported.")
+        if emit is not None:emit({"type":"reset"})
     if (not deferred_request and (primary_required or checks_required) and report["status"]=="completed"
             and (not coverage["observed_claim_count"] or coverage["unresolved_claim_count"]
                  or (primary_required and coverage["primary_authority_evidenced_claim_count"]!=coverage["observed_claim_count"]))):

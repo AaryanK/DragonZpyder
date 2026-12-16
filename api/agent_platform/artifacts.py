@@ -446,7 +446,7 @@ def workspace_document_spec(state, path):
     return parsed
 
 
-def native_tools(db_factory, *, owner, allowed_ids, run_id, authorize=None, quality_receipts=None, delivery_roles=False, conversation_id=None, review_objective=None):
+def native_tools(db_factory, *, owner, allowed_ids, run_id, authorize=None, quality_receipts=None, delivery_roles=False, conversation_id=None, review_objective=None, research_source_records=None):
     """No model-selected owner, arbitrary path, network or execution authority."""
     from langchain_core.tools import tool, ToolException
     allowed=set(allowed_ids)
@@ -716,5 +716,5 @@ def native_tools(db_factory, *, owner, allowed_ids, run_id, authorize=None, qual
             from .artifact_content_review import bound_review_tools
             result.extend(bound_review_tools(db_factory,owner=owner,allowed=allowed,run_id=run_id,
                 conversation_id=conversation_id,authorize=check_authority,objective=review_objective,
-                quality_receipts=quality_receipts))
+                quality_receipts=quality_receipts,research_source_records=research_source_records))
     return result
