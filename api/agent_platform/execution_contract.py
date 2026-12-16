@@ -281,6 +281,13 @@ def explicit_native_structure(prompt: str, requirements: list[dict]) -> dict:
             metrics["populated_months"]=int(months.group(1))
             if formulas: metrics["monthly_formula_periods"]=int(months.group(1))
         if formulas: metrics.update(formulas=1,all_formula_results_calculated=True)
+        if formulas and re.search(r"\bfinancial\s+model\b",text,re.I):
+            if re.search(r"\b(?:adjustable|editable|modifiable|changeable)\s+(?:model\s+)?assumptions?\b",text,re.I):
+                metrics["assumption_sensitivity_verified"]=True
+            if months and re.search(r"\bcash[\s-]*flow\b",text,re.I):
+                metrics["cash_flow_formula_periods"]=int(months.group(1))
+            if re.search(r"\bbreak[\s-]*even\b",text,re.I):
+                metrics["break_even_formula_present"]=True
         if metrics: result["xlsx"]=metrics
     if exclude_document_structure:
         return result
