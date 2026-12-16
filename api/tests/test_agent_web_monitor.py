@@ -531,3 +531,24 @@ def test_shared_research_budget_preserves_explicit_reads_and_rate_limit_repair(m
         assert denied["error_code"]=="research_search_quota_exhausted"
         assert len(queries)==w.MAX_SEARCHES_PER_RUN and len(reads)==3
     asyncio.run(run())
+
+
+def test_recovered_source_excerpt_is_reused_without_network_or_new_grant(monkeypatch):
+    from agent_platform import web_research as w
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_WEB_FETCH_ENABLED","1")
+    url="https://example.org/retained"
+    record={"ok":True,"url":url,"source_sha256":"a"*64,"text":"Prior exact source excerpt",
+            "fetched_at":"2026-12-15T12:00:00Z"}
+    async def unexpected(*args,**kwargs):
+        pytest.fail("Recovered source must not trigger a network request")
+    monkeypatch.setattr(w,"fetch_source",unexpected)
+    async def run():
+        records={url:record,"https://example.org/bad":{"ok":True}}
+        _,fetch=w.scoped_research_tools(records)
+        result=json.loads(await fetch.ainvoke({"url":url}))
+        assert result["retained_evidence"] and result["source_sha256"]=="a"*64
+        assert result["text"]=="Prior exact source excerpt"
+        assert list(records)==[url]
+        result=json.loads(await fetch.ainvoke({"url":"https://example.org/ungranted"}))
+        assert result["error_code"]=="source_url_not_granted"
+    asyncio.run(run())
