@@ -606,6 +606,55 @@ def native_tools(db_factory, *, owner, allowed_ids, run_id, authorize=None, qual
         inspect_workspace_document.handle_tool_error=True
         result.append(inspect_workspace_document)
 
+        @tool
+        async def verify_artifact_consistency(workbook_id:str,checks:list[dict])->dict:
+            """Independently recalculate an authorized XLSX and compare numeric claims in authorized DOCX/PPTX outputs. Supply 1–24 checks with exact target_file_id, sheet, cell, label and scale (number, percent, thousands or millions). A label must immediately precede the displayed value in the document or slide, and percent/scaled values need their matching suffix. Check formula-backed forecast values in each deliverable. Report mismatches before revising. This is narrow numerical agreement evidence, not general factual validation."""
+            import asyncio
+            from .artifact_formats import verify_numeric_artifact_claims
+            try:
+                await check_authority()
+                if not isinstance(checks,list) or not 1<=len(checks)<=24:
+                    raise ValueError("Invalid checks")
+                target_ids=list(dict.fromkeys(UUID(check["target_file_id"]) for check in checks))
+                if not 1<=len(target_ids)<=4: raise ValueError("Invalid target count")
+                async with db_factory() as db:
+                    source,raw=await get_for_run(db,owner=owner,file_id=UUID(workbook_id),
+                        selected_ids=allowed,run_id=run_id,conversation_id=conversation_id)
+                    if not source["filename"].lower().endswith(".xlsx"):raise ValueError("Workbook required")
+                    targets={}; infos={}
+                    for fid in target_ids:
+                        info,data=await get_for_run(db,owner=owner,file_id=fid,
+                            selected_ids=allowed,run_id=run_id,conversation_id=conversation_id)
+                        kind=info["filename"].rsplit(".",1)[-1].lower()
+                        if kind not in ("docx","pptx"):raise ValueError("Office target required")
+                        targets[str(fid)]=(kind,data)
+                        infos[str(fid)]=info
+                results=await asyncio.to_thread(verify_numeric_artifact_claims,raw,targets,checks)
+                await check_authority()
+                receipts=[]
+                for fid,info in infos.items():
+                    evidence=[{k:item[k] for k in ("claim_id","status","formula_backed")}
+                        for item in results if item["target_file_id"]==fid]
+                    record={"workbook_id":source["id"],"workbook_sha256":source["sha256"],
+                            "target_id":fid,"target_sha256":info["sha256"],"checks":evidence}
+                    receipts.append(record)
+                    if quality_receipts is not None:
+                        prior=quality_receipts.get(fid,{})
+                        if prior.get("sha256")!=info["sha256"]:
+                            prior={"sha256":info["sha256"],"format":targets[fid][0]}
+                        old=prior.get("numeric_consistency",{})
+                        combined={item["claim_id"]:item for item in old.get("checks",[])
+                                  if old.get("workbook_sha256")==source["sha256"]}
+                        combined.update({item["claim_id"]:item for item in evidence})
+                        if len(combined)>24:raise ValueError("Claim evidence bound exceeded")
+                        quality_receipts[fid]={**prior,"numeric_consistency":{**record,"checks":list(combined.values())}}
+                return {"status":"returned","all_matched":all(x["status"]=="matched" for x in results),
+                        "results":results,"consistency_receipts":receipts,"semantic_verified":False}
+            except (ValueError,TypeError,KeyError,AttributeError,UnicodeError,OverflowError,RecursionError):
+                raise ToolException("Numeric claim verification unavailable; check exact authorized files, labels and formula references.") from None
+        verify_artifact_consistency.handle_tool_error=True
+        result.append(verify_artifact_consistency)
+
         async def create_document_from_workspace(name:str,kind:str,specification_path:str,specification_sha256:str,runtime)->str:
             """Render and independently read back a document from a JSON specification in the authorized virtual /workspace. Write/edit the JSON incrementally using existing virtual filesystem tools, then call inspect_workspace_document and pass its path and exact digest here. The exact same native renderer, quality, storage and authorization checks apply. No real disk paths or remote URLs."""
             try:
