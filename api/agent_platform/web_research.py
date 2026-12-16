@@ -781,7 +781,10 @@ def retained_source_record(value):
     if (not isinstance(digest,str) or not re.fullmatch(r"[0-9a-f]{64}",digest)
             or not isinstance(text,str) or not text.strip() or len(text)>MAX_SOURCE_TEXT):
         return None
+    checks=value.get("verified_excerpt_hashes",[])
+    checks=[x for x in checks[:8] if isinstance(x,str) and re.fullmatch(r"[0-9a-f]{64}",x)] if isinstance(checks,list) else []
     return {"ok":True,"url":value["url"],"source_sha256":digest,"text":text[:2000],
+            "verified_excerpt_hashes":list(dict.fromkeys(checks)),
             "text_truncated":bool(value.get("text_truncated") or len(text)>2000),
             "published_at":normalize_excerpt(value.get("published_at"),100) or None,
             "fetched_at":normalize_excerpt(value.get("fetched_at"),100) or None,
@@ -928,4 +931,34 @@ def scoped_research_tools(source_records=None):
         """Read an exact search-returned source or previously retained objective source. Recovered excerpts are explicitly marked and never trigger a network request. Reuse cached bytes and digest; transient failures may be repaired once."""
         report=await read_granted(url)
         return json.dumps(report,ensure_ascii=False,separators=(",",":"))
-    return [search,fetch]
+    @tool("verify_source_excerpt")
+    async def verify_excerpt(url:str,source_sha256:str,excerpt:str)->str:
+        """Check an exact excerpt against bytes already read in this objective. No network request or new grant. Use for material factual claims; a match proves text retrieval, not factual accuracy or primary-source status."""
+        import hashlib
+        if not isinstance(excerpt,str) or not 15<=len(excerpt.strip())<=500:
+            return json.dumps({"status":"failed","error_code":"invalid_arguments"})
+        async with lock:
+            record=records.get(url)
+            if not record or record.get("source_sha256")!=source_sha256:
+                return json.dumps({"status":"failed","error_code":"source_url_not_granted"})
+            text=record["text"]
+            task=attempts.get(url)
+            if task is not None and task.done() and not task.cancelled() and task.exception() is None:
+                result=task.result()
+                if result.get("source_sha256")==source_sha256 and isinstance(result.get("text"),str):
+                    text=result["text"]
+            normalize=lambda x:" ".join(x.split())
+            needle=normalize(excerpt)
+            if needle not in normalize(text):
+                return json.dumps({"status":"failed","error_code":"source_excerpt_not_observed",
+                    "url":url,"source_sha256":source_sha256})
+            key=hashlib.sha256(needle.encode()).hexdigest()
+            hashes=record.setdefault("verified_excerpt_hashes",[])
+            if key not in hashes:
+                if len(hashes)>=8:
+                    return json.dumps({"status":"failed","error_code":"source_read_quota_exhausted"})
+                hashes.append(key)
+            return json.dumps({"status":"returned","url":url,"source_sha256":source_sha256,
+                "excerpt_sha256":key,"exact_excerpt_observed":True,"primary_source_verified":False,
+                "semantic_claim_verified":False})
+    return [search,fetch,verify_excerpt]

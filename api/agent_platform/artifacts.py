@@ -446,6 +446,7 @@ def native_tools(db_factory, *, owner, allowed_ids, run_id, authorize=None, qual
     from langchain_core.tools import tool, ToolException
     allowed=set(allowed_ids)
     render_failures={}
+    prepared_documents={}
 
     async def check_authority():
         if authorize is not None:
@@ -527,8 +528,13 @@ def native_tools(db_factory, *, owner, allowed_ids, run_id, authorize=None, qual
         if render_failures.get(key,0)>=2:
             raise ToolException("ARTIFACT_REPAIR_EXHAUSTED: Native renderer rejected this filename twice. Proceed with other requested files or use a separately authorized compatible renderer.") from None
         try:
-            data,repair=await asyncio.to_thread(render_document_with_repair,kind,specification)
-            quality=await asyncio.to_thread(native_quality_evidence,kind,data,specification)
+            from .effect_reconciliation import digest
+            prepared=prepared_documents.pop((kind,digest(specification)),None)
+            if prepared is None:
+                data,repair=await asyncio.to_thread(render_document_with_repair,kind,specification)
+                quality=await asyncio.to_thread(native_quality_evidence,kind,data,specification)
+            else:
+                data,repair,quality=prepared
             if quality["requirements_missing"]:
                 raise ValueError("Native quality requirements unmet")
         except PdfGlyphUnsupported:
@@ -592,13 +598,31 @@ def native_tools(db_factory, *, owner, allowed_ids, run_id, authorize=None, qual
     if delivery_roles:
         from langchain.tools import ToolRuntime
 
-        async def inspect_workspace_document(specification_path:str,runtime)->dict:
-            """Read a completed virtual JSON draft and return its immutable canonical digest, for native rendering."""
+        async def inspect_workspace_document(specification_path:str,runtime,kind:str|None=None)->dict:
+            """Read a completed virtual JSON draft and return its immutable canonical digest. With kind=pdf/docx/xlsx/pptx, preflight the exact native schema, render and readback without publishing; successful bytes may be reused once at creation."""
             from .effect_reconciliation import digest
             try:
                 await check_authority()
                 spec=workspace_document_spec(runtime.state,specification_path)
-                return {"specification_sha256":digest(spec),"specification_path":specification_path}
+                key=digest(spec)
+                result={"specification_sha256":key,"specification_path":specification_path}
+                if kind is not None:
+                    import asyncio
+                    from .artifact_formats import render_document_with_repair,native_quality_evidence
+                    data,repair=await asyncio.to_thread(render_document_with_repair,kind,spec)
+                    quality=await asyncio.to_thread(native_quality_evidence,kind,data,spec)
+                    await check_authority()
+                    if quality["requirements_missing"]:
+                        return {**result,"status":"failed","error_code":"artifact_quality_requirements_unmet",
+                                "requirements_missing":quality["requirements_missing"]}
+                    # At most two exact prepared outputs (each renderer has a
+                    # 10 MB ceiling). No publication, quota or permission bypass.
+                    while len(prepared_documents)>=2:
+                        prepared_documents.pop(next(iter(prepared_documents)))
+                    prepared_documents[(kind,key)]=(data,repair,quality)
+                    result.update(status="returned",preflight="native_render_readback",
+                                  quality_evidence=quality,automatic_layout_repair=repair)
+                return result
             except (ValueError,TypeError,UnicodeError,RecursionError,AttributeError):
                 raise ToolException("Invalid or missing workspace JSON specification") from None
         inspect_workspace_document.__annotations__["runtime"]=ToolRuntime

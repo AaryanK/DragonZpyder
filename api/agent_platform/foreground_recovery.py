@@ -18,7 +18,7 @@ from .tool_outcomes import tool_outcome
 # These names are fixed server-owned capabilities, never provider descriptions.
 # Virtual state is checkpoint-local; public research is read-only.
 SAFE = frozenset({"ls","glob","grep","read_file","write_file","edit_file",
-    "write_todos","task","web_search","web_fetch","inspect_attachment",
+    "write_todos","task","web_search","web_fetch","verify_source_excerpt","inspect_attachment",
     "check_quadratic_gradient_step","check_trilinear_interpolation",
     "select_capabilities","read_execution_receipt","inspect_workspace_document","verify_artifact_consistency","load_file_skill","load_authoring_skill","surface_web_describe","describe_workflow_engine"})
 OUTPUTS = frozenset({"create_text_artifact","create_document_artifact","create_document_from_workspace",

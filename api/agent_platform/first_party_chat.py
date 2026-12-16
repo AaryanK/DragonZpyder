@@ -4878,6 +4878,14 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     research = run_telemetry.research_evidence()
     research["requested_direct_source_hashes"] = run_telemetry.requested_source_evidence(payload.message)
     research["retained_direct_sources"]=len(research_source_records)
+    # Only exact digest-bound excerpt checks count. Keep content and URLs
+    # private; report aggregate proof coverage rather than primary-source status.
+    from hashlib import sha256 as _source_hash
+    checked_sources=[r for r in research_source_records.values() if r.get("verified_excerpt_hashes")]
+    research["excerpt_verified_sources"]=len(checked_sources)
+    research["excerpt_verified_claims"]=sum(len(r["verified_excerpt_hashes"]) for r in checked_sources)
+    research["excerpt_verified_source_hashes"]=[_source_hash(r["url"].encode()).hexdigest() for r in checked_sources]
+    research["primary_source_status_verified"]=False
     methods = report.get("execution_methods", {})
     if (not deferred_request and "web_retrieval" in methods.get("expected",[]) and research["unique_sources"]==0
             and not research_source_records

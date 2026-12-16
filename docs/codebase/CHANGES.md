@@ -1,5 +1,11 @@
 # Codebase change records
 
+## Incident remediation — pre-publication schema proof and source text verification
+- `api/agent_platform/artifacts.py`: optional exact native render/readback preflight with bounded one-use per-run cache; independent quality requirements remain mandatory at publication.
+- `api/agent_platform/web_research.py`, `api/agent_platform/first_party_chat.py`: verify exact excerpts against authorized already-read source text and digest, retain bounded quote hashes across recovery, expose aggregate observed proof separately from primary-source classification and factual validity.
+- `api/agent_platform/harness.py`, `api/agent_platform/foreground_recovery.py`: guide preflight and source checks, allow safe read-only verification during recovery, use the actual gateway parent/environment ceiling rather than an inferred specialist ceiling.
+- `api/agent_platform/run_telemetry.py`, `api/admin_evidence.py`: allowlist new bounded verification failure codes.
+
 ## Incident remediation — durable computer cleanup correlation
 - `api/agent_platform/computer_admission.py`: add nullable exact-allocation cleanup stage/outcome timestamps, preserve lease CAS and confirmed-destruction rules; missing receipts remain unknown.
 - `api/agent_platform/computer_run.py`: record personal child operation boundaries and opaque allocation IDs, without changing operation scope.

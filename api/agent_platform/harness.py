@@ -429,8 +429,10 @@ def adaptive_output_schedule(request):
         # Short answers and discovery calls have no reason to reserve the
         # full authoring budget. A genuinely truncated output can grow below.
         preferred=min(int(raw),3072 if synthesis else 4096)
-    from .inference_telemetry import role_context
-    ceiling=min(ceiling,16384 if role_context.get()=="supervisor" else 4096)
+    headers=getattr(model,"default_headers",None) or {}
+    parent=bool(headers.get("X-DragonZpyder-Parent-Job-Id"))
+    if parent or os.getenv("RAILWAY_ENVIRONMENT_NAME")!="production":
+        ceiling=min(ceiling,4096 if parent else 16384)
     initial=min(ceiling,preferred)
     return initial,ceiling,settings
 
@@ -610,7 +612,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
                        "before searching again. web_fetch returns more text from the same "
                        "cached source, or an exact retained source from this objective. Retained excerpts are not fresh reads. Cite only supported claims, mark unread or truncated "
                        "evidence, and synthesize once sufficient evidence is available. "
-                       "Shared maximum eight searches and eight distinct reads per graph; use reported remaining budgets. Only bounded transient failures may be retried.")
+                       "Use verify_source_excerpt for material claims from explicitly requested primary-source research; identify why the source is primary, cite its exact URL and never confuse a text match with independent factual proof. Shared maximum eight searches and eight distinct reads per graph; use reported remaining budgets. Only bounded transient failures may be retried.")
     if synthetic_tools:
         prompt += ("\nThis isolated evaluation provides only SIMULATED business tools. "
                    "Never represent their output as real transactions, customers, "
@@ -784,7 +786,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
         from .file_skills import file_skill_tool
         artifact_tools.append(file_skill_tool())
         if any(t.name=="create_document_from_workspace" for t in artifact_tools):
-            prompt += "\nFor a large structured DOCX, XLSX, PDF or PPTX, build a bounded JSON specification incrementally with virtual write_file/edit_file, then inspect_workspace_document to obtain its canonical digest and call create_document_from_workspace with the exact /workspace JSON path and digest. Avoid repeating the entire specification in a tool argument. Use native rendering and independent readback; the virtual draft alone is not delivered."
+            prompt += "\nFor a large structured DOCX, XLSX, PDF or PPTX, build a bounded JSON specification incrementally with virtual write_file/edit_file, then inspect_workspace_document with the desired kind to preflight schema/render/readback and obtain its canonical digest and call create_document_from_workspace with the exact /workspace JSON path and digest. Avoid repeating the entire specification in a tool argument. Use native rendering and independent readback; the virtual draft alone is not delivered."
         if any(t.name=="designate_artifact_delivery" for t in artifact_tools):
             prompt += "\nClassify generated draft versions and temporary assets as intermediate with designate_artifact_delivery; classify requested, content-validated deliverables as final. Do not hide user-requested assets. Intermediates remain in the user's library."
         prompt += "\nUse load_file_skill for the actual format and operation (read, transform, generate, verify). For scanned PDF pages use computer_read_pdf_page with OCR; for figures and equations use computer_inspect_pdf_visual when authorized. Preserve page references and report partial coverage. Never infer unread content."
