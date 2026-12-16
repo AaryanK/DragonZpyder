@@ -104,6 +104,7 @@ class ComputerRun:
         self.failure_code: str | None = None
         self.bootstrap_exit_code: int | None = None
         self.telemetry = None
+        self._report_grant_consumption=True
 
     @property
     def scope(self) -> ComputerScope:
@@ -272,6 +273,8 @@ class ComputerRun:
             deadline_seconds=max(60,min(600,int(self._time_left())))),
             admission=admission,authorize=self._authorize,direct_process=True)
         child.telemetry=self.telemetry
+        # The parent already consumed this logical operation's grant.
+        child._report_grant_consumption=False
         try:
             output=await asyncio.wait_for(child.execute(tool_id,args),timeout=self._time_left())
             if hasattr(admission,"record_foreground_return"):
@@ -302,6 +305,8 @@ class ComputerRun:
                 if requested > 120 and remaining < requested + 35:
                     raise ValueError('Insufficient remaining workflow time for command and cleanup')
             self._remaining -= 1
+            if self._report_grant_consumption and self.telemetry is not None and hasattr(self.telemetry,"record_scoped_consumption"):
+                self.telemetry.record_scoped_consumption("computer","computer_calls",self._grant.max_calls-self._remaining)
             if self._operation_admission_factory is not None:
                 return await self._execute_personal_operation(tool_id,args)
             try:

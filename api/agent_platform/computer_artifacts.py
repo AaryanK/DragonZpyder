@@ -277,7 +277,11 @@ async def _layout_repair_source(binding,*,fid,kind,digest,row,issues):
     async with binding.db_factory() as db:
         actual,raw=await artifacts.get(db,owner=binding.owner,file_id=fid)
     if actual["sha256"]!=digest:raise ValueError("Repair source identity changed")
-    result=await asyncio.to_thread(repair_office_layout,kind,raw,issues)
+    if kind=="pdf":
+        from .pdf_layout_repair import repair_pdf_crop
+        result=await asyncio.to_thread(repair_pdf_crop,raw,issues)
+    else:
+        result=await asyncio.to_thread(repair_office_layout,kind,raw,issues)
     return (result[0],None,result[1]) if result is not None else None
 
 

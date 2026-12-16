@@ -599,7 +599,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
     if allow_search:
         from .web_research import web_search, scoped_research_tools
         read_sources = os.getenv("DRAGONZPYDER_AGENT_WEB_FETCH_ENABLED") == "1"
-        bound_research=scoped_research_tools(research_source_records,persist_source=research_source_persist)
+        bound_research=scoped_research_tools(research_source_records,persist_source=research_source_persist,telemetry=telemetry)
         search_tools=bound_research[:4] if read_sources else bound_research[:1]
         research_review_tools=bound_research[4:] if read_sources else []
         prompt += (

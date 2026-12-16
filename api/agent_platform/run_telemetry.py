@@ -138,6 +138,7 @@ class RunTelemetry(BaseCallbackHandler):
         self._execution_limits={}
         self._execution_started=None
         self._scoped_limits={}
+        self._scoped_consumption={}
 
 
     def record_execution_limits(self,*,deadline_seconds,graph_supersteps):
@@ -155,6 +156,16 @@ class RunTelemetry(BaseCallbackHandler):
               "computer_calls","deadline_ms","source_reads"}
         bounded={k:v for k,v in limits.items() if k in keys and type(v) is int and 0<v<=1000000}
         with self._lock:self._scoped_limits[scope]=bounded
+
+    def record_scoped_consumption(self,scope,metric,consumed):
+        # Producer-owned absolute counters, not estimates from callback totals.
+        allowed={"shared_research":{"web_search_calls","source_reads"},
+                 "computer":{"computer_calls"}}
+        if metric not in allowed.get(scope,set()) or type(consumed) is not int or not 0<=consumed<=1000000:
+            return
+        with self._lock:
+            counters=self._scoped_consumption.setdefault(scope,{})
+            counters[metric]=max(counters.get(metric,0),consumed)
 
     def _remember_parent(self,run_id,parent_run_id,index=None,is_task=False):
         if run_id in self._relationships:
@@ -513,15 +524,15 @@ class RunTelemetry(BaseCallbackHandler):
                     "operation_id":event.get("operation_id"),"stage":"admission" if event.get("error_code") in {"filesystem_namespace_mismatch","strategy_change_required"} else "execution","tool_family":category,"reason_code":event.get("error_code","other"),
                     "effect_certainty":"not_dispatched" if event.get("error_code") in {"filesystem_namespace_mismatch","strategy_change_required"} else "unknown"})
             for boundary in self._boundaries:
-                if boundary["outcome"] not in ("failed","denied","unconfirmed","cancelled") or not boundary.get("error_code"):
+                if boundary["outcome"] not in ("failed","denied","unconfirmed","cancelled","unknown"):
                     continue
                 stage=boundary["stage"]
-                if not stage.startswith("computer_"):continue
+                family="computer" if stage.startswith("computer_") else "mcp" if stage.startswith("mcp_") else "native" if stage in {"memory_retrieval","semantic_memory_retrieval"} else "other"
                 details.append({"sequence":len(details)+1,"call_sequence":None,
-                    "operation_id":boundary.get("operation_id"),"tool_family":"computer",
+                    "operation_id":boundary.get("operation_id"),"tool_family":family,
                     "stage":"admission" if stage=="computer_admission" else "cleanup" if stage=="computer_cleanup" else "execution",
-                    "reason_code":boundary["error_code"],
-                    "effect_certainty":"not_dispatched" if stage=="computer_admission" else "unknown"})
+                    "reason_code":boundary.get("error_code") or "other",
+                    "effect_certainty":"not_dispatched" if stage=="computer_admission" and boundary["outcome"]=="denied" else "unknown"})
             diagnostics={}
             if details: diagnostics["tool_failure_details"]=details[:256]
             diagnostics["tool_failure_details_omitted"]=max(0,len(details)-256)
@@ -573,6 +584,7 @@ class RunTelemetry(BaseCallbackHandler):
                     "outstanding_calls":len(self._active),"effect_certainty":"unknown"}]
             if self._execution_limits:diagnostics["configured_execution_limits"]=dict(self._execution_limits)
             if self._scoped_limits:diagnostics["configured_scoped_limits"]={k:dict(v) for k,v in self._scoped_limits.items()}
+            if self._scoped_consumption:diagnostics["observed_scoped_consumption"]={k:dict(v) for k,v in self._scoped_consumption.items()}
             import os,re
             sha=os.getenv("RAILWAY_GIT_COMMIT_SHA","")
             if re.fullmatch(r"[a-f0-9]{40}",sha):

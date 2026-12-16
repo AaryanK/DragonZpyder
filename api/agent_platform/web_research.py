@@ -917,7 +917,7 @@ def checkpoint_source_records(messages):
     return records
 
 
-def scoped_research_tools(source_records=None, *, persist_source=None):
+def scoped_research_tools(source_records=None, *, persist_source=None, telemetry=None):
     """Per-graph source grants, automatic reads, shared cache and recovery evidence."""
     records=source_records if isinstance(source_records,dict) else {}
     recovered={url:record for url,value in list(records.items())[:16]
@@ -932,6 +932,12 @@ def scoped_research_tools(source_records=None, *, persist_source=None):
     search_count=0
     source_retries=2
     search_retries=1
+
+    def budget(metric,consumed):
+        if telemetry is not None and hasattr(telemetry,"record_scoped_consumption"):
+            telemetry.record_scoped_consumption("shared_research",metric,consumed)
+    budget("web_search_calls",0)
+    budget("source_reads",0)
 
     async def read_one(url):
         nonlocal source_retries
@@ -976,6 +982,7 @@ def scoped_research_tools(source_records=None, *, persist_source=None):
                     return {"error":"Source read quota exhausted","url":url,"status":"failed","error_code":"source_read_quota_exhausted"}
                 task=asyncio.create_task(read_one(url))
                 attempts[url]=task
+                budget("source_reads",len(attempts))
         # Single shared task per granted URL; only the bounded transient
         # repair inside read_one can make a second network request.
         return await task
@@ -991,6 +998,7 @@ def scoped_research_tools(source_records=None, *, persist_source=None):
                 return json.dumps({"error":"Shared research search quota exhausted; use retained evidence",
                                    "status":"failed","error_code":"research_search_quota_exhausted"})
             search_count += 1
+            budget("web_search_calls",search_count)
             provider = interactive_search_provider()
             try:
                 report=await research_sources(query,provider=provider,limit=5)
@@ -1002,6 +1010,7 @@ def scoped_research_tools(source_records=None, *, persist_source=None):
                         and search_retries > 0 and search_count < MAX_SEARCHES_PER_RUN):
                     search_retries -= 1
                     search_count += 1
+                    budget("web_search_calls",search_count)
                     await asyncio.sleep(delay)
                     report=await research_sources(query,provider=provider,limit=5)
                     report["search_retry_count"]=1
