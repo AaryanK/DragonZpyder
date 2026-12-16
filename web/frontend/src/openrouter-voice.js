@@ -148,6 +148,7 @@ export async function connectOpenRouterVoice({stream,sessionId,csrf,onData,onSta
   const activeTurns=new Set(),interruptedTurns=new Set();
   let statusId=null,discussionId=null,deferredAnswer=null;
   function finishAudioLane(){
+    if(closed||failed)return;
     if(!discussionId&&!previewId&&deferredAnswer&&!awaitingVoiceTurn){
       const data=deferredAnswer;deferredAnswer=null;void speak(data);return;
     }
@@ -162,7 +163,7 @@ export async function connectOpenRouterVoice({stream,sessionId,csrf,onData,onSta
   function endRecognition(message,resumable=false){
     if(closed||recognitionEnded)return;
     recognitionEnded=true;recognitionReady=false;failed=true;
-    stopSpeech();onDraft("");
+    interruptPreview(false);stopSpeech();onDraft("");
     for(const track of captureTracks){try{track.stop()}catch{}}
     recognition?.close();
     onState(message,"error");onRecognitionEnd({message,pending:[...activeTurns],resumable:resumable&&!activeTurns.size});
@@ -193,6 +194,7 @@ export async function connectOpenRouterVoice({stream,sessionId,csrf,onData,onSta
   function stopSpeech(){
     const hadOutput=Boolean(playing)||streamNodes.size>0||reportedSpeaking;
     speechVersion++;speech?.abort();speech=null;
+    previewComplete=false;
     if(playing){try{playing.stop()}catch{}playing=null;}
     for(const entry of streamNodes){try{entry.node.stop();}catch{}entry.finish();}
     streamNodes.clear();previewId=null;previewComplete=false;previewNext=0;reportSpeaking(false);
@@ -393,7 +395,7 @@ export async function connectOpenRouterVoice({stream,sessionId,csrf,onData,onSta
             const buffer=ctx.createBuffer(1,samples.length,24000);buffer.copyToChannel(samples,0);
             const node=ctx.createBufferSource();node.buffer=buffer;node.connect(playback);node.connect(sink);
             let resolve;const ended=new Promise(r=>{resolve=r;});
-            const entry={node,ended,finish:()=>{streamNodes.delete(entry);node.disconnect();resolve();
+            const entry={node,ended,finish:()=>{if(!streamNodes.delete(entry))return;node.disconnect();resolve();
               if(previewComplete&&!streamNodes.size){previewId=null;reportSpeaking(false);finishAudioLane();}}};
             streamNodes.add(entry);node.onended=entry.finish;
             previewNext=Math.max(previewNext,ctx.currentTime+.015);
@@ -464,7 +466,7 @@ export async function connectOpenRouterVoice({stream,sessionId,csrf,onData,onSta
       if(muted){awaitingVoiceTurn=false;onDraft("");}
     },
     setPlaybackMuted(value){playback.gain.value=value?0:1;},
-    async disconnect(){if(closed)return;closed=true;queued=null;life.abort();stopSpeech();recognition?.close();detector.reset();worklet.port.onmessage=null;
+    async disconnect(){if(closed)return;closed=true;queued=null;life.abort();interruptPreview(false);stopSpeech();recognition?.close();detector.reset();worklet.port.onmessage=null;
       source.disconnect();worklet.disconnect();playback.disconnect();await ctx.close();}
   };
 }
