@@ -157,6 +157,7 @@ class SessionOffer(BaseModel):
     mcp_connection_ids:list[str]=Field(default_factory=list,max_length=10)
     source:Literal["browser","android","ios","discord","telephony","external"]="browser"
     delegate:bool=Field(default=False,strict=True)
+    provider_preference:Literal["auto","buffered"]="auto"
 
 class Utterance(BaseModel):
     model_config=ConfigDict(extra="forbid")
@@ -291,10 +292,10 @@ def validate_voice_payload(path,body):
             raise ValueError("Voice text exceeds bound")
     else:raise ValueError("Unsupported voice operation")
 
-async def gateway(request,path,payload,*,voice_origin=None):
+async def gateway(request,path,payload,*,voice_origin=None,voice_provider=None):
     from provider_gateway import provider_request
     validate_voice_payload(path,payload)
-    response=await provider_request(request,path,app_id="agent-voice",runtime=request.app.state.provider_runtime,voice_payload=payload,voice_origin=voice_origin)
+    response=await provider_request(request,path,app_id="agent-voice",runtime=request.app.state.provider_runtime,voice_payload=payload,voice_origin=voice_origin,**({"voice_provider":voice_provider} if voice_provider else {}))
     # Only the gated Fish speech adapter may defer its accounting receipt to
     # the terminal SSE event. Existing STT and buffered speech remain unchanged.
     if (path=="/audio/speech" and os.getenv("DRAGONZPYDER_FISH_FREE_TTS_EVALUATION")=="1"
@@ -340,9 +341,12 @@ async def start(payload:SessionOffer,request:Request):
     from .fish_realtime_transport import grant_seconds,asr_key
     fish_browser=payload.source=="browser" and bool(asr_key())
     from . import fish_voice_policy as fish_policy
-    enhanced=fish_browser and fish_policy.enhanced()
+    enhanced=payload.source=="browser" and fish_policy.enhanced()
     if enhanced and not await fish_policy.ready(_conversation_db):
         raise HTTPException(503,"Enhanced voice storage or budget unavailable")
+    route=fish_policy.select_route(payload.provider_preference,fish_browser) if enhanced else "legacy"
+    if not enhanced and payload.provider_preference!="auto":raise HTTPException(403,"Alternate voice transport unavailable")
+    if enhanced:fish_browser=route=="fish"
     duration=grant_seconds() if fish_browser else 300
     async with _conversation_db() as db:
         async with db.transaction():
@@ -364,8 +368,9 @@ async def start(payload:SessionOffer,request:Request):
                 VALUES($1,$2,'active',now()+$8::int*interval '1 second','openrouter',TRUE,$3,$4::jsonb,$5,$6,$7)
                 ON CONFLICT DO NOTHING RETURNING expires_at""",owner,payload.session_id,payload.conversation_id,json.dumps(payload.mcp_connection_ids),ref,payload.source,bridge_digest(bridge_token) if bridge_token else None,duration)
             if expiry is None:raise HTTPException(409,"Voice session identity already used")
+            if enhanced:await db.execute("UPDATE dz_native_voice_sessions SET fish_voice_route=$3 WHERE owner_id=$1 AND session_id=$2",owner,payload.session_id,route)
     result={"session_id":str(payload.session_id),"transport":"openrouter","source":payload.source,"expires_at":expiry.isoformat(),"duration_seconds":duration,"contract_version":1,"input_formats":["wav","pcm_s16le","mulaw","alaw"],"output_format":"mp3"}
-    if (payload.source=="browser" and os.getenv("DRAGONZPYDER_FISH_FREE_TTS_EVALUATION")=="1"
+    if (payload.source=="browser" and route!="buffered" and os.getenv("DRAGONZPYDER_FISH_FREE_TTS_EVALUATION")=="1"
         and os.getenv("RAILWAY_ENVIRONMENT_NAME") in ("development","test")):
         result["speech_stream"]="pcm-v1"
     if fish_browser:
@@ -373,6 +378,7 @@ async def start(payload:SessionOffer,request:Request):
         result["recognition_resume"]=True
         result["recognition_auto_resume"]=bool(enhanced)
         result["enhanced_voice"]=bool(enhanced)
+    if enhanced:result.update({"voice_route":route,"buffered_fallback_available":fish_policy.buffered_allowed()})
     if bridge_token:result["bridge_token"]=bridge_token
     return JSONResponse(result,headers={"cache-control":"no-store","referrer-policy":"no-referrer"})
 
@@ -381,6 +387,9 @@ async def start(payload:SessionOffer,request:Request):
 async def turn(session_id:UUID,payload:Utterance,request:Request):
     owner=await voice_owner(request,session_id)
     await authority(owner,session_id)
+    from . import fish_voice_policy as fish_policy
+    route=await fish_policy.route(_conversation_db,owner,session_id)
+    if route=="fish":raise HTTPException(403,"Buffered recognition requires a separate authorized grant")
     try:raw=await asyncio.to_thread(normalize_audio,payload)
     except ValueError:raise HTTPException(422,"Invalid audio") from None
     rid=uuid5(session_id,str(payload.event_id))
@@ -409,6 +418,7 @@ async def turn(session_id:UUID,payload:Utterance,request:Request):
             await db.execute("""INSERT INTO dz_openrouter_voice_turns(owner_id,session_id,event_id,request_id,audio_sha256)
                 VALUES($1,$2,$3,$4,$5)""",owner,session_id,payload.event_id,rid,digest)
             await authority(owner,session_id)
+            if route=="buffered":await fish_policy.reserve(_conversation_db,owner,session_id,uuid5(payload.event_id,"buffered-asr"),"asr",fish_policy.asr_reservation((len(raw)-44)//32000+1))
             response=await gateway(request,"/audio/transcriptions",{"model":STT,"input_audio":{"data":base64.b64encode(raw).decode("ascii"),"format":"wav"}},voice_origin=(owner,rid))
             try:transcript=json.loads(response.body)["text"].strip()
             except (ValueError,KeyError,TypeError,AttributeError):raise HTTPException(502,"Invalid transcription") from None
@@ -470,10 +480,11 @@ async def speech(session_id:UUID,event_id:UUID,index:int,request:Request):
         if inserted is None:raise HTTPException(409,"Speech segment already attempted")
     await authority(owner,session_id)
     from . import fish_voice_policy as fish_policy
-    if fish_policy.enhanced():
+    route=await fish_policy.route(_conversation_db,owner,session_id)
+    if route in ("fish","buffered"):
         await fish_policy.reserve(_conversation_db,owner,session_id,uuid5(event_id,"http-speech:"+str(index)),"speech",
             fish_policy.speech_reservation(len(parts[index])))
-    response=await gateway(request,"/audio/speech",{"model":TTS,"input":parts[index],"voice":VOICE,"response_format":"mp3"},voice_origin=(owner,uuid5(session_id,str(event_id))))
+    response=await gateway(request,"/audio/speech",{"model":TTS,"input":parts[index],"voice":VOICE,"response_format":"mp3"},voice_origin=(owner,uuid5(session_id,str(event_id))),**({"voice_provider":"openrouter"} if route=="buffered" else {}))
     if isinstance(response,StreamingResponse):
         # Recheck authority on the stream, including after revocation or expiry.
         # The underlying iterator owns provider cleanup and accounting.
