@@ -48,16 +48,17 @@ export function VoiceOrb({compact=false}) {
   const [transcripts, setTranscripts] = useState([]);
   const [draft, setDraft] = useState("");
   const [streamingRecognition,setStreamingRecognition]=useState(false);
+  const [bufferedFallback,setBufferedFallback]=useState(false);
 
   useEffect(() => {
     const events = {
       "dragonzpyder:voice-open": () => {
         setSession("connecting"); setStatus("Connecting…");
-        setConnected(false); setVoiceMode("realtime"); setMicrophoneMuted(false); setTranscripts([]); setTranscriptOpen(false); setDraft(""); setStreamingRecognition(false);
+        setConnected(false); setVoiceMode("realtime"); setMicrophoneMuted(false); setTranscripts([]); setTranscriptOpen(false); setDraft(""); setStreamingRecognition(false);setBufferedFallback(false);
       },
       "dragonzpyder:voice-closed": () => {
         setSession("idle"); setConnected(false);
-        setInputStream(null); setOutputStream(null); setMicrophoneMuted(false); setDraft(""); setStreamingRecognition(false);
+        setInputStream(null); setOutputStream(null); setMicrophoneMuted(false); setDraft(""); setStreamingRecognition(false);setBufferedFallback(false);
       },
       "dragonzpyder:voice-input": e => setInputStream(e.detail?.stream || null),
       "dragonzpyder:voice-output": e => setOutputStream(e.detail?.stream || null),
@@ -70,6 +71,7 @@ export function VoiceOrb({compact=false}) {
       "dragonzpyder:voice-mute": e => {setMicrophoneMuted(Boolean(e.detail?.muted));if(e.detail?.muted)setDraft("");},
       "dragonzpyder:voice-draft": e => setDraft(typeof e.detail?.text==="string"?e.detail.text.slice(0,4000):""),
       "dragonzpyder:voice-recognition": e => setStreamingRecognition(Boolean(e.detail?.streaming)),
+      "dragonzpyder:voice-fallback": e => setBufferedFallback(e.detail?.available===true),
       "dragonzpyder:voice-transcript": e => {
         const { id, label, value, append, interim } = e.detail || {};
         if (typeof value !== "string" || !value || !id || !label) return;
@@ -120,6 +122,7 @@ export function VoiceOrb({compact=false}) {
             ? <div className="dz-voice-error-message" role="alert">
                 <h2>{connected ? "Voice interrupted" : "Voice isn't available yet"}</h2>
                 <p id="companion-status" role="status" aria-live="polite">{status}</p>
+                {bufferedFallback&&!connected&&<button type="button" className="dz-voice-interrupt" onClick={()=>window.dispatchEvent(new Event("dragonzpyder:voice-buffered-fallback"))}>Use metered buffered voice</button>}
               </div>
             : <>
                 <h2>{browserOnly ? "Speak naturally" : compact ? "Voice · original conversation" : "Your intelligence, in conversation."}</h2>
