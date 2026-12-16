@@ -248,6 +248,7 @@ def summarize_checkpoint_evidence(values: Any, *, termination_reason: str) -> di
     failure_message = {
         "inference_output_limit_reached": "The model reached its output limit before completing the task. The rejected response was not dispatched; any earlier completed tool calls are listed separately.",
         "inference_invalid_tool_arguments": "The model produced invalid tool arguments and could not complete the task. The rejected response was not dispatched; any earlier completed tool calls are listed separately.",
+        "inference_tool_batch_rejected": "The model exceeded its tool-call batch limit. The rejected batch was not dispatched; earlier completed operations were preserved.",
         "inference_payment_required": "The inference provider requires payment or additional credit. The task is incomplete; any earlier completed tool calls are listed separately.",
         "inference_provider_access_denied": "The inference provider denied access. Check the provider account, model authorization, and API key spending limit. The task is incomplete; any earlier completed tool calls are listed separately.",
         "inference_limit_reached": "The inference provider reached a rate or budget limit. The task is incomplete; any earlier completed tool calls are listed separately.",
