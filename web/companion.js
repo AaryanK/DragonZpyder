@@ -189,6 +189,7 @@ async function attachNativeRoom(v,call,grant,context){
       const room=await connectOpenRouterVoice({stream:mic,sessionId:call.id,csrf:token,speechStream:grant.speech_stream==="pcm-v1",
         recognitionStream:grant.recognition_stream==="fish-asr-v1",
         onDraft:text=>{if(v===version)browserEvent("voice-draft",{text});},
+        onTaskStatus:report=>{if(v===version)row("status-"+report.id,"DragonZpyder · task status",report.text);},
         onRecognitionEnd:({message,pending,resumable})=>{
           if(v!==version)return;
           // A terminal recognition event owns microphone cleanup. Do not
