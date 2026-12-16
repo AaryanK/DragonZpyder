@@ -121,11 +121,11 @@ function row(id,label,value,append=false){
   }));
 }
 function send(event){if(channel?.readyState==="open")channel.send(JSON.stringify(event))}
-function cleanup(){
+function cleanup({preserveAccepted=false}={}){
   version++;clearTimeout(expiryTimer);expiryTimer=null;
   const closing=nativeCall;nativeCall=null;
   const room=nativeRoom;nativeRoom=null;if(room)void room.disconnect();
-  if(closing){closing.closed=true;if(closing.settled)void endNative(closing);}
+  if(closing){closing.closed=true;if(closing.settled&&!preserveAccepted)void endNative(closing);}
   else controller?.abort();
   controller=null;
   browserMode=false;stopRecognition();
@@ -236,7 +236,10 @@ async function start(){
           if(v!==version)return;
           // A terminal recognition event owns microphone cleanup. Do not
           // automatically start a new provider connection or replay an agent turn.
-          cleanup();panel.hidden=false;
+          // Do not revoke a still-running accepted task on involuntary media
+          // loss. The existing grant's bounded expiry and canonical request
+          // ledger remain authoritative; no new provider session is opened.
+          cleanup({preserveAccepted:pending.length>0});panel.hidden=false;
           setStatus(pending.length?"Voice disconnected during an accepted task. Check its outcome in chat before repeating.":message,"error");
         },
         onRemote:stream=>{if(v===version)browserEvent("voice-output",{stream});},
