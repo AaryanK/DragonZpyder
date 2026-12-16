@@ -7,7 +7,8 @@ Preserve the existing VoiceOrb, canonical authenticated Personal chat, request l
 - Actionable microphone absence/permission/device-loss messages and retry in the existing orb.
 - Explicit stop-speaking action; cancel local audio and prefetched segments, preserve committed answer, resume capture after an echo guard.
 - Fish S3 Pro Free development-only, opt-in utterance synthesis through the existing provider gateway. Not a streaming integration. Provider requests use the exact free model header, a separate key and a configured licensed reference voice. No paid fallback.
-- Offline browser and gateway regression tests.
+- Capture one bounded, ephemeral follow-up during agent computation; process it sequentially after the prior committed answer, with no automatic replay after uncertain outcomes. Muting or closing discards pending audio.
+- Offline browser and gateway regression tests, including sequential follow-up capture.
 
 ## Development-only Fish evaluation
 The provider describes this model as free under developer fair-use limits. Do not enable in production or staging. For isolated development/test only, set RAILWAY_ENVIRONMENT_NAME=development or test, DRAGONZPYDER_FISH_FREE_TTS_EVALUATION=1, DRAGONZPYDER_FISH_FREE_TTS_API_KEY and DRAGONZPYDER_FISH_FREE_TTS_REFERENCE_ID. The normal capped OpenRouter STT admission and ledger remain required. Use a separate provider account/key with no payment funding or automatic top-ups; the application cannot verify a Fish provider-enforced spend cap. Do not make live calls until authorized. No production deployment or config change is part of this PR.
