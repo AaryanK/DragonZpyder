@@ -169,7 +169,12 @@ async def change_memory_settings(payload:MemorySettingsInput,request:Request):
     from .memory import update_memory_settings
     try:
         async with _conversation_db() as db:
-            return await update_memory_settings(db,owner=owner,**payload.model_dump())
+            result=await update_memory_settings(db,owner=owner,**payload.model_dump())
+        if not result["recall_enabled"] or not result["history_enabled"]:
+            from .fish_voice_policy import prune_context
+            try:await prune_context(_conversation_db,owner)
+            except Exception:logging.getLogger("uvicorn.error").warning("Voice context retention cleanup deferred")
+        return result
     except ValueError as exc:
         raise HTTPException(409,str(exc)) from None
 
@@ -2924,6 +2929,9 @@ async def recover_interrupted_request(db, *, owner, request_id, row, runtime):
 
 async def reconcile_interrupted_requests(runtime, *, db_factory=_conversation_db):
     """Existing maintenance worker: recover evidence, never issue inference or tools."""
+    from .fish_voice_policy import prune_context
+    try:await prune_context(db_factory)
+    except Exception:logging.getLogger("uvicorn.error").warning("Voice context retention cleanup deferred")
     if (runtime is None or runtime._checkpointer is None or
             os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED")!="1"):
         return 0
