@@ -4,7 +4,7 @@ const calls=new Set();
 // Native voice reservations belong to the authenticated session, not the
 // legacy companion. Let a submitted start settle even if the UI closes,
 // so a late accepted provider call can be ended rather than orphaned.
-let nativeCall=null,nativePending=null,nativeClosing=null,expiryTimer=null,nativeRoom=null,resumeGrant=null,resumeTimer=null;
+let nativeCall=null,nativePending=null,nativeClosing=null,expiryTimer=null,nativeRoom=null,resumeGrant=null,resumeTimer=null,fallbackOffered=false;
 function voiceContext(){return window.dragonzpyderVoiceContext?.()||{available:false,native:false}}
 window.dragonzpyderVoiceBinding=()=>nativeCall&&!nativeCall.closed?{session:nativeCall.context?.session,conversationId:nativeCall.conversationId??null}:null;
 function endNative(call){
@@ -123,7 +123,7 @@ function row(id,label,value,append=false){
 }
 function send(event){if(channel?.readyState==="open")channel.send(JSON.stringify(event))}
 function cleanup({preserveAccepted=false}={}){
-  version++;clearTimeout(expiryTimer);expiryTimer=null;clearTimeout(resumeTimer);resumeTimer=null;resumeGrant=null;
+  fallbackOffered=false;version++;clearTimeout(expiryTimer);expiryTimer=null;clearTimeout(resumeTimer);resumeTimer=null;resumeGrant=null;
   const closing=nativeCall;nativeCall=null;
   const room=nativeRoom;nativeRoom=null;if(room)void room.disconnect();
   if(closing){closing.closed=true;if(closing.settled&&!preserveAccepted)void endNative(closing);}
@@ -217,6 +217,7 @@ async function attachNativeRoom(v,call,grant,context){
             return;
           }
           cleanup({preserveAccepted:pending.length>0});panel.hidden=false;
+          if(!pending.length&&grant.buffered_fallback_available===true){fallbackOffered=true;browserEvent("voice-fallback",{available:true});}
           setStatus(pending.length?"Voice disconnected during an accepted task. Check its outcome in chat before repeating.":message,"error");
         },
         onRemote:stream=>{if(v===version)browserEvent("voice-output",{stream});},
@@ -310,12 +311,16 @@ async function resumeNative(automatic=false){
     if(automatic&&!microphoneFailure(error)&&saved.attempts<3)queueVoiceResume(saved);
   }
 }
-async function start(){
+async function start(preference="auto"){
+  preference=preference==="buffered"?"buffered":"auto";
+  if(preference==="buffered"&&!fallbackOffered)return;
   if(resumeGrant){void resumeNative();return;}
   if(live||starting||browserMode)return;
   const context=voiceContext();
   if(!context.available||launch.disabled||nativePending||nativeClosing)return;
   const native=context.native===true;
+  if(preference==="buffered"&&!native)return;
+  fallbackOffered=false;browserEvent("voice-fallback",{available:false});
   window.dispatchEvent(new Event("dragonzpyder:live-start"));
   panel.hidden=false;launch.setAttribute("aria-expanded","true");
   window.dispatchEvent(new Event("dragonzpyder:voice-open"));
@@ -345,12 +350,20 @@ async function start(){
       let response;
       try{response=await fetch("/dz/v2/personal/voice/sessions",{method:"POST",credentials:"same-origin",
         headers:{"Content-Type":"application/json","X-DZ-CSRF":token},cache:"no-store",redirect:"error",
-        body:JSON.stringify({session_id:call.id,conversation_id:context.conversationId,mcp_connection_ids:context.mcpConnectionIds})});}
+        body:JSON.stringify({session_id:call.id,conversation_id:context.conversationId,mcp_connection_ids:context.mcpConnectionIds,...(preference==="buffered"?{provider_preference:"buffered"}:{})})});}
       catch(error){call.settled=true;void endNative(call);throw error;}
       finally{if(nativePending===call)nativePending=null;}
       call.settled=true;
       if(v!==version||call.closed){if(response.ok||response.status>=500)void endNative(call);return;}
-      if(!response.ok){if(response.status<500)nativeCall=null;throw Error("OpenRouter voice unavailable ("+response.status+").");}
+      if(!response.ok){
+        const failure=await response.json().catch(()=>null);
+        if(failure?.detail?.code==="fish_recognition_unavailable"&&failure.detail.buffered_fallback===true){
+          nativeCall=null;cleanup();panel.hidden=false;
+          fallbackOffered=true;browserEvent("voice-fallback",{available:true});
+          setStatus("Fish recognition is unavailable. You can explicitly choose metered buffered voice, or retry.","error");return;
+        }
+        if(response.status<500)nativeCall=null;throw Error("Voice unavailable ("+response.status+").");
+      }
       const grant=await response.json(),expiry=Date.parse(grant.expires_at);
       if(grant.session_id!==call.id||grant.transport!=="openrouter"||!Number.isFinite(expiry)||expiry<=Date.now()||
          !Number.isFinite(grant.duration_seconds)||grant.duration_seconds<1||grant.duration_seconds>(grant.recognition_resume===true&&grant.recognition_stream==="fish-asr-v1"?3600:600))throw Error("Invalid voice grant.");
@@ -387,6 +400,7 @@ async function start(){
   }catch(e){if(v!==version)return;cleanup();panel.hidden=false;setStatus(microphoneFailure(e)||String(e.message||"Connection failed"),"error")}
 }
 launch.addEventListener("click",start);end.addEventListener("click",close);
+window.addEventListener("dragonzpyder:voice-buffered-fallback",()=>{if(fallbackOffered&&!live&&!starting&&!nativeClosing&&!resumeGrant)void start("buffered");});
 mute.addEventListener("click",()=>{
   if(browserMode){
     if(!silent){stopRecognition();browserPaused()}
