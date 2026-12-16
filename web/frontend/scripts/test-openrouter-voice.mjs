@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {encodeWav,UtteranceDetector,voiceFailureMessage,connectOpenRouterVoice} from "../src/openrouter-voice.js";
+import {encodeWav,UtteranceDetector,voiceFailureMessage,connectOpenRouterVoice,readPcmSpeech} from "../src/openrouter-voice.js";
 
 test("resamples and emits canonical 16 kHz mono WAV",()=>{
   const bytes=encodeWav([new Float32Array(48000).fill(.25)],48000);
@@ -105,4 +105,25 @@ test("voice captures exactly one bounded follow-up during computation and submit
     assert.equal(requests.length,2);assert.equal(answers.length,2);
     assert.notEqual(requests[0].event_id,requests[1].event_id);
   }finally{await room?.disconnect();globalThis.window=previous.window;globalThis.AudioWorkletNode=previous.AudioWorkletNode;globalThis.fetch=previous.fetch;}
+});
+
+
+test("Fish PCM stream plays frames before terminal receipt, handles split UTF-8 reads and rejects missing receipt",async()=>{
+  const payload=btoa(String.fromCharCode(0,0,0,128,255,127,0,64,0,0,0,0,0,0,0,0));
+  const frame="data: "+JSON.stringify({type:"pcm",data:payload})+"\n\n";
+  const done="data: "+JSON.stringify({type:"done"})+"\n\n";
+  const enc=new TextEncoder();
+  let streamController;const values=[];
+  const response=new Response(new ReadableStream({start(c){streamController=c;}}),{headers:{"Content-Type":"text/event-stream","X-DZ-Voice-Stream":"pcm-v1"}});
+  const received=readPcmSpeech(response,samples=>values.push([...samples]));
+  streamController.enqueue(enc.encode(frame.slice(0,12)));
+  streamController.enqueue(enc.encode(frame.slice(12)));
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(values.length,1);assert.equal(values[0][1],-1);assert.equal(values[0][2],32767/32768);
+  streamController.enqueue(enc.encode(done));streamController.close();
+  assert.equal(await received,true);
+  const incomplete=new Response(frame,{headers:{"Content-Type":"text/event-stream","X-DZ-Voice-Stream":"pcm-v1"}});
+  await assert.rejects(()=>readPcmSpeech(incomplete,()=>{}),/completion unconfirmed/);
+  const failed=new Response(frame+"data: "+JSON.stringify({type:"error",code:"accounting_unavailable"})+"\n\n",{headers:{"Content-Type":"text/event-stream","X-DZ-Voice-Stream":"pcm-v1"}});
+  await assert.rejects(()=>readPcmSpeech(failed,()=>{}),/stream failed/);
 });
