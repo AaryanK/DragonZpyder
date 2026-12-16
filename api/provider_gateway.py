@@ -189,6 +189,12 @@ async def provider_request(request: Request, path: str, *, app_id: str, runtime,
             if (os.getenv("RAILWAY_ENVIRONMENT_NAME") not in ("development","test")
                 or len(provider_key)<20 or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}",fish_reference)):
                 return error_response(503,"Free speech evaluation is not configured")
+            from decimal import Decimal
+            from agent_platform.fish_key_budget import verify_fish_budget
+            # Reserve for the worst-case paid equivalent, even though we request
+            # the free model. A typo or provider fallback must not open unbounded spend.
+            if not await verify_fish_budget(request.app.state.http,provider_key,"tts:write",Decimal("0.06")):
+                return error_response(503,"Fish speech key or budget unavailable")
     elif agent_media:
         from agent_platform.media_policy import media_provider_key,configured_operations,media_key_ceiling
         from agent_platform.inference_telemetry import read_correlation,span_correlation
