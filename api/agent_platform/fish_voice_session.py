@@ -25,7 +25,10 @@ async def _reserve(owner,session_id):
     async with voice._conversation_db() as db:
         saved=await db.fetchval("""INSERT INTO dz_openrouter_voice_turns
             (owner_id,session_id,event_id,request_id,audio_sha256)
-            VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING RETURNING event_id""",
+            SELECT $1,$2,$3,$4,$5 WHERE EXISTS(SELECT 1 FROM dz_native_voice_sessions
+                WHERE owner_id=$1 AND session_id=$2 AND source_channel='browser' AND transport='openrouter'
+                AND state='active' AND expires_at>now())
+            ON CONFLICT DO NOTHING RETURNING event_id""",
             owner,session_id,event,uuid5(session_id,str(event)),hashlib.sha256(b"fish-asr-stream-v1").hexdigest())
     if saved is None:raise HTTPException(409,"Recognition connection already attempted")
     return event
@@ -71,6 +74,7 @@ async def run(ws,session_id):
     await ws.accept()
     reserved=None;started=None;received=0;reason="connection_interrupted"
     tasks=[];turns=asyncio.Queue(maxsize=1);active_preview=None
+    muted=False;discard_through=-1;open_turn=-1
     lock=asyncio.Lock()
     async def publish(event):
         async with lock:
@@ -100,7 +104,7 @@ async def run(ws,session_id):
             async with asr_socket(key) as (provider,state):
                 await publish({"kind":"ready","max_seconds":MAX_SECONDS})
                 async def capture():
-                    nonlocal received,active_preview
+                    nonlocal received,active_preview,muted,discard_through
                     last_check=0.0
                     while True:
                         packet=await ws.receive()
@@ -114,21 +118,37 @@ async def run(ws,session_id):
                             received+=len(raw)
                             if received>MAX_SECONDS*32000 or received>(time.monotonic()-started+1)*32000:
                                 raise ValueError("Audio allowance exceeded")
-                            await send(provider,asr_audio(raw))
+                            await send(provider,asr_audio(bytes(len(raw)) if muted else raw))
                         else:
                             text=packet.get("text","")
                             if len(text)>128:raise ValueError("Invalid voice control")
                             control=json.loads(text)
-                            if control=={"interrupt":True}:
+                            if set(control)=={"muted"} and type(control["muted"]) is bool:
+                                muted=control["muted"]
+                                if muted:
+                                    discard_through=max(discard_through,open_turn)
+                                    while not turns.empty():turns.get_nowait()
+                            elif control=={"interrupt":True}:
                                 if active_preview:active_preview.cancel()
                             elif set(control)=={"speaking"} and type(control["speaking"]) is bool:
                                 await send(provider,{"type":"agent_speaking","speaking":control["speaking"]})
                             else:raise ValueError("Invalid voice control")
                 async def recognize():
+                    nonlocal open_turn,discard_through
+                    last_check=0.0
                     async for raw in provider:
-                        event=state.accept(decode(raw))
+                        if time.monotonic()>=last_check:
+                            await voice.authority(owner,session_id);last_check=time.monotonic()+1
+                        packet=decode(raw)
+                        if packet.get("type")=="error":raise ValueError("ASR provider interrupted")
+                        index=packet.get("turn_index")
+                        if type(index) is int and index>=0:
+                            open_turn=max(open_turn,index)
+                            if muted:discard_through=max(discard_through,index)
+                        event=state.accept(packet)
                         if event is None:continue
                         if event["kind"]=="closed":return
+                        if muted or event.get("turn",-1)<=discard_through:continue
                         if event["kind"]=="user_turn" and active_preview:active_preview.cancel()
                         if event["kind"]=="final":
                             eid=uuid5(session_id,"fish-turn:"+str(event["turn"]))
@@ -195,7 +215,18 @@ async def run(ws,session_id):
                         active_preview=preview
                         player=asyncio.create_task(play_preview(eid,preview)) if preview else None
                         try:
-                            result=await final_turn(owner,session_id,eid,transcript,req,preview)
+                            task=asyncio.create_task(final_turn(owner,session_id,eid,transcript,req,preview))
+                            retained=getattr(ws.app.state,"native_stream_tasks",None)
+                            if retained is None:
+                                retained=set();ws.app.state.native_stream_tasks=retained
+                            retained.add(task)
+                            def release(done):
+                                retained.discard(done)
+                                if not done.cancelled():done.exception()
+                            task.add_done_callback(release)
+                            # Loss of the media socket must not replay or cancel
+                            # a canonical operation already accepted by the ledger.
+                            result=await asyncio.shield(task)
                             early=False
                             if preview:
                                 preview.finish()
