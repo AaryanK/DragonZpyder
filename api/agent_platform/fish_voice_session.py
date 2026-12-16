@@ -5,6 +5,7 @@ import os
 import hashlib
 import json
 import time
+from contextlib import AsyncExitStack
 from decimal import Decimal, ROUND_UP
 from uuid import uuid5
 
@@ -20,20 +21,34 @@ from .fish_key_budget import verify_fish_budget
 from usage_ledger import ledger
 
 
-async def _reserve(owner,session_id):
-    # Durable single attempt marker; a reconnect cannot open another metered
-    # provider session with the same grant. The existing daily quota still applies.
-    event=uuid5(session_id,"fish-asr-stream-v1")
-    async with voice._conversation_db() as db:
-        saved=await db.fetchval("""INSERT INTO dz_openrouter_voice_turns
-            (owner_id,session_id,event_id,request_id,audio_sha256)
-            SELECT $1,$2,$3,$4,$5 WHERE EXISTS(SELECT 1 FROM dz_native_voice_sessions
-                WHERE owner_id=$1 AND session_id=$2 AND source_channel='browser' AND transport='openrouter'
-                AND state='active' AND expires_at>now())
-            ON CONFLICT DO NOTHING RETURNING event_id""",
-            owner,session_id,event,uuid5(session_id,str(event)),hashlib.sha256(b"fish-asr-stream-v1").hexdigest())
+ASR_MARKER=hashlib.sha256(b"fish-asr-stream-v1").hexdigest()
+MAX_MEDIA_CONNECTIONS=12
+
+
+async def _reserve(owner,session_id,db):
+    """One provider connection at a time; fresh identity on each authorized resume.
+
+    The caller holds a session-scoped advisory lock for the complete connection,
+    including cleanup. A persistent attempt marker consumes allowance even when
+    a provider connection fails. No raw audio or provider credential is stored.
+    """
+    remaining=await db.fetchval("""SELECT floor(extract(epoch FROM expires_at-now()))::int
+        FROM dz_native_voice_sessions WHERE owner_id=$1 AND session_id=$2
+        AND source_channel='browser' AND transport='openrouter'
+        AND state='active' AND expires_at>now()""",owner,session_id)
+    if remaining is None or remaining<10:
+        raise HTTPException(403,"Voice session expired")
+    count=await db.fetchval("""SELECT count(*) FROM dz_openrouter_voice_turns
+        WHERE owner_id=$1 AND session_id=$2 AND audio_sha256=$3""",owner,session_id,ASR_MARKER)
+    if count>=MAX_MEDIA_CONNECTIONS:
+        raise HTTPException(429,"Voice recognition connection allowance reached")
+    event=uuid5(session_id,"fish-asr-stream-v2:"+str(count))
+    saved=await db.fetchval("""INSERT INTO dz_openrouter_voice_turns
+        (owner_id,session_id,event_id,request_id,audio_sha256)
+        VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING RETURNING event_id""",
+        owner,session_id,event,uuid5(session_id,str(event)),ASR_MARKER)
     if saved is None:raise HTTPException(409,"Recognition connection already attempted")
-    return event
+    return event,remaining
 
 
 async def final_turn(owner,session_id,event,transcript,request,preview=None):
@@ -45,7 +60,7 @@ async def final_turn(owner,session_id,event,transcript,request,preview=None):
             raise HTTPException(409,"Voice turn already processing")
         try:
             row=await voice.authority(owner,session_id)
-            count=await db.fetchval("SELECT count(*) FROM dz_openrouter_voice_turns WHERE owner_id=$1 AND session_id=$2",owner,session_id)
+            count=await db.fetchval("SELECT count(*) FROM dz_openrouter_voice_turns WHERE owner_id=$1 AND session_id=$2 AND audio_sha256<>$3",owner,session_id,ASR_MARKER)
             if count>=voice.MAX_TURNS:raise HTTPException(429,"Voice allowance reached")
             saved=await db.fetchval("""INSERT INTO dz_openrouter_voice_turns
                 (owner_id,session_id,event_id,request_id,audio_sha256)
@@ -82,6 +97,7 @@ async def run(ws,session_id):
     working=False;speaking=False;last_activity=time.monotonic();speech_open=False
     audio_lag_ms=0
     lock=asyncio.Lock()
+    resources=AsyncExitStack()
     async def publish(event):
         async with lock:
             await asyncio.wait_for(ws.send_json(event),3)
@@ -101,7 +117,14 @@ async def run(ws,session_id):
         reserve=(Decimal(max_seconds+5)*Decimal("0.36")/Decimal(3600)).quantize(Decimal("0.01"),rounding=ROUND_UP)
         if not await verify_fish_budget(ws.app.state.http,key,"stt:write",reserve):
             raise ValueError("Recognition key or budget unavailable")
-        reserved=await _reserve(owner,session_id)
+        # This separate media lock prevents parallel billable recognition
+        # sockets across workers without blocking the canonical turn lock.
+        media_db=await resources.enter_async_context(voice._conversation_db())
+        media_lock="dz-fish-recognition:"+owner+":"+str(session_id)
+        if not await media_db.fetchval("SELECT pg_try_advisory_lock(hashtextextended($1,0))",media_lock):
+            raise HTTPException(409,"Recognition already connected")
+        reserved,remaining=await _reserve(owner,session_id,media_db)
+        max_seconds=min(max_seconds,remaining)
         # Require durable admission before opening any billable connection.
         from .inference_telemetry import origin_headers,read_correlation
         corr=read_correlation({k.lower():v for k,v in origin_headers(owner,reserved,role="media").items()},trusted=True,operation="transcription")
@@ -174,7 +197,7 @@ async def run(ws,session_id):
                             if event["kind"]!="final":speech_open=True
                         if event["kind"]=="user_turn" and active_preview:active_preview.cancel()
                         if event["kind"]=="final":
-                            eid=uuid5(session_id,"fish-turn:"+str(event["turn"]))
+                            eid=uuid5(reserved,"fish-turn:"+str(event["turn"]))
                             if turns.full():
                                 await publish({"kind":"error","code":"follow_up_queue_full"})
                                 return
@@ -273,7 +296,7 @@ async def run(ws,session_id):
                         await asyncio.sleep(1)
                         # Do not interrupt an active turn or ongoing agent task.
                         if not (working or speaking or speech_open or not turns.empty()) and time.monotonic()-last_activity>=idle_seconds:
-                            await publish({"kind":"idle_timeout"})
+                            await publish({"kind":"idle_timeout","resumable":True})
                             return
                 tasks=[asyncio.create_task(fn()) for fn in (capture,recognize,execute,idle_watch)]
                 done,_=await asyncio.wait(tasks,return_when=asyncio.FIRST_COMPLETED)
@@ -297,5 +320,8 @@ async def run(ws,session_id):
                             response={"provider":"fish-audio","audio_bytes":received,"last_asr_lag_ms":audio_lag_ms},request_payload={"model":ASR_MODEL},
                             failure_code=None if reason=="connection_closed" else reason,**corr)
                 except Exception:pass
-            try:await ws.close(code=1000)
-            except Exception:pass
+            try:
+                with anyio.move_on_after(5):await resources.aclose()
+            finally:
+                try:await ws.close(code=1000)
+                except Exception:pass
