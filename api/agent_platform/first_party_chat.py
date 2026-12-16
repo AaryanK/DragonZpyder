@@ -2790,9 +2790,9 @@ def checkpoint_video_quality(current, verified):
                 q=value.get("quality_evidence"); fid=value.get("id")
                 if (fid in by_id and isinstance(q,dict) and q.get("sha256")==by_id[fid]
                         and q.get("structural_readback") is True and q.get("format") in ("pdf","docx","xlsx","pptx")):
-                    metrics={k:v for k,v in q.items() if k in ("pages","tables","sections","slides","charts","words","rows","columns","formulas","expected_values_checked","sheets","table_sections_requested","populated_months","monthly_formula_periods","formula_results_calculated")
+                    metrics={k:v for k,v in q.items() if k in ("pages","tables","sections","slides","charts","words","rows","columns","formulas","expected_values_checked","sheets","table_sections_requested","populated_months","monthly_formula_periods","formula_results_calculated","assumptions_tested","assumptions_affecting_formulas","cash_flow_formula_periods")
                         and type(v) is int and 0<=v<=10000000}
-                    flags={k:v for k,v in q.items() if k in ("widescreen","all_formula_values_checked","all_formula_results_calculated") and type(v) is bool}
+                    flags={k:v for k,v in q.items() if k in ("widescreen","all_formula_values_checked","all_formula_results_calculated","assumption_sensitivity_verified","break_even_formula_present") and type(v) is bool}
                     receipts[fid]={"id":fid,"sha256":q["sha256"],"format":q["format"],"structural_readback":True,
                         **metrics,**flags,"semantic_verified":False,"visual_reviewed":False}
                 continue
