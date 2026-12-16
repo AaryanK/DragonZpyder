@@ -1,5 +1,7 @@
 # Codebase change records
 
+- `api/agent_platform/execution_contract.py`, `api/agent_platform/first_party_chat.py`, `api/tests/test_shared_artifacts.py`: observe explicitly requested interactive scenarios only when editable assumptions are linked to calculated values, projections and conditional guidance; distinguish emitted specifications from browser qualification, and add negative regression cases.
+
 ## 2026-12-15 — Exact recovery, progressive diagnostics and deliverable qualification
 
 - `api/admin_records.py`: Keep administrator-scoped monotonic investigation checkpoints, final archive immutability and exact retry confirmation.

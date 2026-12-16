@@ -397,6 +397,60 @@ def numeric_consistency_requirement(prompt,requirements,revisions,quality_receip
     return {"required":True,"missing":missing,"verified":verified,"semantic_verified":False}
 
 
+
+def interactive_scenario_evidence(prompt, answer):
+    """Observe a bounded assumption-linked scenario specification, not UI execution."""
+    required=isinstance(prompt,str) and all(re.search(p,prompt,re.I) for p in (
+        r"\binteractive\s+(?:financial\s+|business\s+)?(?:workspace|dashboard)\b",
+        r"\bassumptions?\b",r"\b(?:projections?|forecasts?)\b",r"\brecommendations?\b"))
+    if not required:
+        return {"required":False,"observed":False}
+    result={"required":True,"observed":False}
+    if not isinstance(answer,str) or len(answer)>131072:
+        return result
+    import json
+    from .runtime import _RECOVERY_FENCE
+    def refs(expr,depth=0):
+        if depth>10: return set()
+        if isinstance(expr,str):return {expr}
+        if isinstance(expr,list) and 2<=len(expr)<=4:
+            return set().union(*(refs(v,depth+1) for v in expr[1:]))
+        return set()
+    def scenario(widget):
+        if not isinstance(widget,dict) or widget.get("version")!=7 or widget.get("type")!="scientific_view":return False
+        controls=widget.get("controls")
+        panels=widget.get("panels")
+        if not isinstance(controls,list) or not 1<=len(controls)<=6 or not isinstance(panels,list) or not 1<=len(panels)<=6:return False
+        ids={c.get("id") for c in controls if isinstance(c,dict) and isinstance(c.get("id"),str)
+             and re.fullmatch(r"[a-z][a-z0-9_]{0,19}",c["id"]) and c["id"] not in {"x","pi","e","constructor","prototype"}
+             and all(type(c.get(k)) in (int,float) and abs(c[k])<=1e12 for k in ("min","max","step","initial"))
+             and c["min"]<=c["initial"]<=c["max"] and c["min"]<c["max"] and 0<c["step"]<=c["max"]-c["min"]}
+        if len(ids)!=len(controls):return False
+        value=plot=decision=False
+        for p in panels:
+            if not isinstance(p,dict):continue
+            if p.get("kind")=="value":value|=bool(refs(p.get("expr"))&ids)
+            elif p.get("kind")=="plot" and isinstance(p.get("series"),list):
+                plot|=any(bool(refs(s.get("expr"))&ids) and "x" in refs(s.get("expr")) for s in p["series"] if isinstance(s,dict))
+            elif p.get("kind")=="decision" and isinstance(p.get("cases"),list):
+                decision|=any(bool(refs(c.get("when"))&ids) and isinstance(c.get("text"),str)
+                    and c["text"].strip() and isinstance(p.get("otherwise"),str)
+                    and p["otherwise"].strip() and c["text"]!=p["otherwise"] for c in p["cases"] if isinstance(c,dict))
+        return value and plot and decision
+    for match in _RECOVERY_FENCE.finditer(answer):
+        fence,language,raw=match.groups()
+        if fence!="\x60\x60\x60" or language.strip()!="dz-ui" or len(raw)>8192:continue
+        try:widget=json.loads(raw)
+        except (ValueError,RecursionError):continue
+        if scenario(widget):
+            return {**result,"observed":True,"browser_verified":False}
+        if isinstance(widget,dict) and widget.get("type") in {"workspace_application","workspace_application_auto"}:
+            components=widget.get("components")
+            if isinstance(components,list) and len(components)<=16 and any(scenario(c.get("widget")) for c in components if isinstance(c,dict)):
+                return {**result,"observed":True,"browser_verified":False}
+    return result
+
+
 # Narrow explicit execution-method requirements. A tool receipt establishes
 # protocol execution, not semantic correctness or an arbitrary external effect.
 _EXECUTION_METHODS = {
@@ -552,6 +606,9 @@ def objective_checks(delivery,methods):
         for metric,target in structure.get("expected",{}).get(kind,{}).items():
             confirmed=any(m.get("output")==label and m.get("metric")==metric and m.get("minimum")==target for m in structure.get("verified",[]))
             result.append({"kind":"structure","label":f"{label}: {metric} ({target})","status":"verified" if confirmed and req in delivery.get("verified",[]) else "unconfirmed"})
+    scenario=delivery.get("interactive_scenario",{})
+    if scenario.get("required"):
+        result.append({"kind":"method","label":"assumption-linked interactive scenario specification","status":"observed" if scenario.get("observed") else "unconfirmed"})
     for method in methods.get("expected",[]):
         result.append({"kind":"method","label":method.replace("_"," "),"status":"observed" if method in methods.get("observed",[]) else "unconfirmed"})
     return validated_objective_checks(result)

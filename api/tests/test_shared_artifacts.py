@@ -863,3 +863,22 @@ def test_computer_generated_document_structural_evidence_reads_real_bytes():
     doc=render_document("docx",{"title":"Report","paragraphs":["Measured result."]})
     assert computer_document_evidence("docx",doc)["structural_readback"]
     assert not computer_document_evidence("docx",doc)["visual_reviewed"]
+
+
+def test_interactive_scenario_obligation_requires_linked_outputs_and_guidance():
+    import json
+    from agent_platform.execution_contract import interactive_scenario_evidence
+    prompt="Build an interactive workspace with editable assumptions, financial projections and recommendations."
+    widget={"version":7,"type":"scientific_view","title":"Plan","columns":2,
+        "controls":[{"id":"price","label":"Price","min":1,"max":20,"step":1,"initial":10,"unit":"USD"}],
+        "panels":[{"kind":"value","title":"Revenue","expr":["mul","price",10],"unit":"USD"},
+                  {"kind":"plot","title":"Forecast","xLabel":"Month","yLabel":"Revenue","domain":[1,36],"range":None,
+                   "series":[{"label":"Revenue","color":"blue","expr":["mul","price","x"]}]},
+                  {"kind":"decision","title":"Guidance","cases":[{"when":["gt","price",12],"text":"Review retention"}],"otherwise":"Test pricing"}]}
+    def answer():return "\x60\x60\x60dz-ui\n"+json.dumps(widget)+"\n\x60\x60\x60"
+    assert interactive_scenario_evidence(prompt,"A dashboard is ready.")["required"]
+    assert not interactive_scenario_evidence(prompt,"A dashboard is ready.")["observed"]
+    assert interactive_scenario_evidence(prompt,answer())=={"required":True,"observed":True,"browser_verified":False}
+    widget["panels"][2]["cases"][0]["when"]=1
+    assert not interactive_scenario_evidence(prompt,answer())["observed"]
+    assert not interactive_scenario_evidence("Explain a forecast","")["required"]

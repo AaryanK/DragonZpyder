@@ -4768,7 +4768,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         if emit is not None:
             emit({"type":"reset"})
     from .execution_contract import (
-        explicit_artifact_requirements, artifact_matches, artifact_delivery_evidence, native_structure_evidence, objective_checks, authoritative_artifact_selection, numeric_consistency_requirement,
+        explicit_artifact_requirements, artifact_matches, artifact_delivery_evidence, native_structure_evidence, objective_checks, authoritative_artifact_selection, numeric_consistency_requirement, interactive_scenario_evidence,
     )
     deferred_request = bool(workflow_draft or workflow or cron or event_subscription or event_requested or event_confirmation_id or confirmation_id or
                             _automatic_durable_requested(payload,authority))
@@ -4868,6 +4868,13 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                                    "No usable source evidence was observed for the requested web retrieval. The requested research is not verified.")
         if emit is not None:
             emit({"type":"reset"})
+    scenario=interactive_scenario_evidence(objective_message,report.get("answer","")) if not deferred_request else {"required":False,"observed":False}
+    delivery["interactive_scenario"]=scenario
+    if scenario["required"] and not scenario["observed"] and report["status"]=="completed":
+        from .runtime import reconcile_failure_response
+        reconcile_failure_response(report,"execution_requirements_unmet",
+            "The requested interactive scenario was not observed: editable assumptions, linked projections, and conditional recommendations are required.")
+        if emit is not None:emit({"type":"reset"})
     report["objective_checks"]=objective_checks(delivery,methods)
     if recovery_authority is not None:
         await recovery_authority()
