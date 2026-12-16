@@ -291,3 +291,33 @@
 
 .dz-voice-orb-ui .dz-voice-interrupt{align-self:center;min-height:44px;padding:8px 14px;border:1px solid #5e6b80;border-radius:24px;background:#111925;color:#e7edf6;font-size:13px;}
 .dz-voice-orb-ui .dz-voice-interrupt:hover{border-color:#f2ad80;color:#f2ad80;}
+
+
+/* Compact presentation retains the same mounted audio client and orb. */
+.dz-voice-orb-header-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.dz-voice-presentation-toggle{border:1px solid #48616b;border-radius:999px;padding:9px 14px;min-height:40px;background:#10202c;color:#e8f3f8;font-size:12px!important}
+.companion-panel.dz-voice-orb-panel.dz-voice-compact{
+  inset:auto 18px 18px auto;width:min(360px,calc(100vw - 24px));height:246px;
+  border:1px solid #354653;border-radius:18px;box-shadow:0 12px 48px #0008;z-index:108;
+}
+.dz-voice-compact .dz-voice-orb-ui{height:100%;padding:12px 14px;gap:6px}
+.dz-voice-compact .dz-voice-orb-head{gap:6px}
+.dz-voice-compact .dz-voice-orb-brand{font-size:11px;gap:6px}
+.dz-voice-compact .dz-voice-orb-brandmark{width:22px;height:22px;flex-basis:22px}
+.dz-voice-compact .dz-voice-orb-brand small,.dz-voice-compact .dz-voice-orb-eyebrow,.dz-voice-compact .dz-voice-orb-footnote{display:none}
+.dz-voice-compact .dz-voice-orb-connection{font-size:9px;padding:6px 8px;letter-spacing:.03em}
+.dz-voice-compact .dz-voice-orb-main{justify-content:flex-end}
+.dz-voice-compact .dz-voice-orb-space{height:12px}
+.dz-voice-compact .dz-voice-orb-conversation{min-height:0;gap:5px;max-width:100%}
+.dz-voice-compact .dz-voice-orb-conversation h2{font-size:15px}
+.dz-voice-compact #companion-status{font-size:11px;line-height:1.35;max-height:3.1em;overflow:auto;pointer-events:auto}
+.dz-voice-compact .dz-voice-live-caption{font-size:11px;max-height:2.8em}
+.dz-voice-compact .dz-voice-orb-footer{align-items:center;gap:10px}
+.dz-voice-compact .dz-voice-orb-controls{gap:7px}
+.dz-voice-compact .dz-voice-orb-circle{width:40px;height:40px}
+.dz-voice-compact .dz-voice-orb-mic{width:46px;height:46px}
+.dz-voice-compact .dz-voice-orb-circle svg{width:17px;height:17px}
+.dz-voice-compact .dz-voice-orb-end{font-size:12px;padding:9px;min-height:40px}
+.dz-voice-compact .dz-voice-orb-transcript-panel{max-width:100%;max-height:100%}
+.dz-voice-compact .dz-voice-interrupt{min-height:32px;font-size:11px;padding:5px 12px}
+@media(max-width:600px){.companion-panel.dz-voice-orb-panel.dz-voice-compact{right:8px;bottom:8px;width:min(350px,calc(100vw - 16px));height:236px}}
