@@ -25,7 +25,7 @@ def _norm(text):
 
 def checked_corrections(text,edits,review,records,primary):
     from .research_claim_review import _eligible
-    from .web_research import research_claim_index,equivalent_claim_literals
+    from .web_research import research_claim_index
     if not isinstance(edits,list) or not 1<=len(edits)<=16:
         raise ValueError("Bounded correction list required")
     gaps={x.get("criterion_id") for x in review.get("criteria",[]) if isinstance(x,dict) and x.get("status") in ("gap","uncertain")}
@@ -44,7 +44,7 @@ def checked_corrections(text,edits,review,records,primary):
             raise ValueError("Exact correction target required")
         if key:
             row=index.get(key)
-            if not _eligible(row,primary) or not (row["claim"] in _norm(new) or equivalent_claim_literals(row["claim"],_norm(new))):
+            if not _eligible(row,primary) or row["claim"] not in _norm(new):
                 raise ValueError("Reviewed replacement claim required")
         elif criterion not in gaps:
             raise ValueError("Independent criterion gap or source claim required")
@@ -214,6 +214,9 @@ async def apply_plan(db_factory,*,owner,allowed,run_id,conversation_id,authorize
     await authorize()
     if info is None:
         async with db_factory() as db:
+            admitted=await db.fetchval("""SELECT EXISTS(SELECT 1 FROM dz_first_party_chat_requests r
+                WHERE r.owner_id=$1 AND r.request_id=$2 AND r.status='accepted' AND NOT r.cancel_requested)""",owner,run_id)
+            if admitted is not True:raise PermissionError("Correction admission changed")
             info=await artifacts.put(db,owner=owner,name=parent["filename"],mime=MIME[kind],data=data,
                 direction="generated",run_id=run_id,artifact_id=candidate_id)
             actual,readback=await artifacts.get(db,owner=owner,file_id=candidate_id)
