@@ -95,10 +95,11 @@ export function VoiceOrb() {
   };
 
   const browserOnly = voiceMode === "browser";
-  const retryMicrophone = !connected && !browserOnly && session === "error";
+  const resumeMicrophone = !connected && streamingRecognition && session === "paused";
+  const retryMicrophone = !connected && !browserOnly && (session === "error" || resumeMicrophone);
   const latestTranscript = transcripts[transcripts.length - 1];
   const label = browserOnly ? "TRANSCRIPTION" : session === "error" ? "VOICE ERROR" :
-    connected ? "VOICE CONNECTED" :
+    connected ? "VOICE CONNECTED" : session === "paused" ? "VOICE PAUSED" :
     session === "connecting" ? "CONNECTING" : "PERSONAL VOICE";
 
   return <div className="dz-voice-orb-shell" data-connected={connected} data-session={session} data-voice-mode={voiceMode}>
@@ -136,7 +137,7 @@ export function VoiceOrb() {
           <button type="button" className="dz-voice-orb-circle" aria-label={playbackMuted ? "Unmute speaker" : "Mute speaker"} onClick={togglePlayback} disabled={browserOnly} title={playbackMuted ? "Unmute AI playback" : "Mute AI playback"}>
             <SpeakerIcon muted={playbackMuted}/>
           </button>
-          <button type="button" id="companion-mute" className={"dz-voice-orb-circle dz-voice-orb-mic" + (microphoneMuted ? " is-muted" : "")} disabled={!connected && !browserOnly && !retryMicrophone} aria-label={retryMicrophone ? "Retry microphone" : microphoneMuted ? "Unmute microphone" : "Mute microphone"} title={retryMicrophone ? "Retry microphone" : microphoneMuted ? "Unmute microphone" : "Mute microphone"}>
+          <button type="button" id="companion-mute" className={"dz-voice-orb-circle dz-voice-orb-mic" + (microphoneMuted ? " is-muted" : "")} disabled={!connected && !browserOnly && !retryMicrophone} aria-label={resumeMicrophone ? "Resume voice" : retryMicrophone ? "Retry microphone" : microphoneMuted ? "Unmute microphone" : "Mute microphone"} title={resumeMicrophone ? "Resume voice" : retryMicrophone ? "Retry microphone" : microphoneMuted ? "Unmute microphone" : "Mute microphone"}>
             <MicrophoneIcon muted={microphoneMuted}/>
           </button>
           <button type="button" className="dz-voice-orb-circle" onClick={() => setTranscriptOpen(value => !value)} aria-label={transcriptOpen ? "Hide transcript" : "Show transcript"} aria-pressed={transcriptOpen} title="Transcript">
