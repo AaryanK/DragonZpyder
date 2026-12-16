@@ -651,3 +651,14 @@ def test_original_multi_deliverable_objective_and_authoritative_revision_gate():
     assert authoritative_artifact_selection(prompt,req[:1],files,receipts)["pending"][0]["reason"]=="ambiguous_revision"
     assert authoritative_artifact_selection(prompt,req[:1],files,receipts,["final"])["selected"][0]["id"]=="final"
     assert explicit_artifact_requirements("Explain a financial model with spreadsheet formulas.")==[]
+
+
+def test_recovery_allows_only_known_predispatch_renderer_failures():
+    from langchain_core.messages import ToolMessage
+    from agent_platform.foreground_recovery import artifact_predispatch_failure
+    def msg(name,content,status="error"):
+        return ToolMessage(name=name,content=content,tool_call_id="call",status=status)
+    assert artifact_predispatch_failure("create_document_artifact",msg("create_document_artifact","ARTIFACT_INVALID_SPECIFICATION: Invalid table"))
+    assert not artifact_predispatch_failure("create_document_artifact",msg("create_document_artifact","Artifact publication unconfirmed"))
+    assert not artifact_predispatch_failure("create_document_artifact",msg("create_document_artifact","ARTIFACT_INVALID_SPECIFICATION: Invalid table","success"))
+    assert not artifact_predispatch_failure("invoke_tool",msg("invoke_tool","ARTIFACT_INVALID_SPECIFICATION: Invalid table"))
