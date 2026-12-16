@@ -268,8 +268,11 @@ def specialist_specs(models: dict | None = None, search_tools=None, client_timez
             ],
         })
     from .client_clock import clock_guidance
+    from .gateway_protocol import TOOL_BATCH_GUIDANCE
     for spec in specs:
-        spec["system_prompt"] += clock_guidance(client_timezone)
+        spec["system_prompt"] += "\n" + TOOL_BATCH_GUIDANCE + clock_guidance(client_timezone)
+        if os.getenv("DRAGONZPYDER_AGENT_USE_GATEWAY") == "1":
+            spec["middleware"] = [bounded_inference_recovery(), *spec["middleware"]]
         if spec["name"] in models:
             spec["model"] = models[spec["name"]]
         if backend is not None:
@@ -422,7 +425,8 @@ def bounded_inference_recovery(telemetry=None):
                 if retrying and telemetry is not None:
                     telemetry.record_boundary("model_provider_retry","unconfirmed")
                 code = inference_failure_code(exc)
-                repair = code in {"INFERENCE_OUTPUT_LIMIT_REACHED", "INFERENCE_INVALID_TOOL_ARGUMENTS"}
+                repair = code in {"INFERENCE_OUTPUT_LIMIT_REACHED", "INFERENCE_INVALID_TOOL_ARGUMENTS",
+                                  "INFERENCE_TOOL_BATCH_REJECTED"}
                 if repair:
                     if remaining_repairs <= 0 or repairs >= 2:
                         raise
@@ -444,6 +448,11 @@ def bounded_inference_recovery(telemetry=None):
                         output_limit=min(schedule[1],max(output_limit*2,output_limit+1024))
                         next_output_budget = output_limit
                     attempt = with_budget(request.override(messages=[instruction, *request.messages]))
+                    if code == "INFERENCE_TOOL_BATCH_REJECTED":
+                        # The rejected batch was never dispatched. Request serial
+                        # calls, preserving the original model and authorized tools.
+                        attempt = attempt.override(model_settings={
+                            **(attempt.model_settings or {}), "parallel_tool_calls": False})
                 elif code == "INFERENCE_PROVIDER_UNAVAILABLE" and not transport_retried:
                     transport_retried = True
                 else:
@@ -998,5 +1007,5 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
         ],
         subagents=[] if product_surface=="admin" else specialist_specs(specialist_models, search_tools=search_tools,
                                    client_timezone=client_timezone, backend=virtual_state, default_model=model),
-        system_prompt=prompt,
+        system_prompt=prompt + "\n" + __import__("agent_platform.gateway_protocol", fromlist=["TOOL_BATCH_GUIDANCE"]).TOOL_BATCH_GUIDANCE,
     )
