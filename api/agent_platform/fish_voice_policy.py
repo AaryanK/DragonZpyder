@@ -12,6 +12,27 @@ def enhanced():
     return (os.getenv("RAILWAY_ENVIRONMENT_NAME") in ("development","test")
             and os.getenv("DRAGONZPYDER_FISH_ENHANCED_EVALUATION")=="1")
 
+def buffered_allowed():
+    return enhanced() and os.getenv("DRAGONZPYDER_FISH_BUFFERED_FALLBACK_EVALUATION")=="1"
+
+def select_route(preference,fish_available):
+    if not enhanced():
+        if preference!="auto":raise HTTPException(403,"Alternate voice transport unavailable")
+        return "legacy"
+    if preference=="buffered":
+        if not buffered_allowed():raise HTTPException(403,"Buffered voice fallback unavailable")
+        return "buffered"
+    if fish_available:return "fish"
+    raise HTTPException(503,{"code":"fish_recognition_unavailable","buffered_fallback":buffered_allowed()})
+
+async def route(db_factory,owner,session_id):
+    if not enhanced():return "legacy"
+    async with db_factory() as db:
+        value=await db.fetchval("""SELECT fish_voice_route FROM dz_native_voice_sessions
+            WHERE owner_id=$1 AND session_id=$2 AND state='active' AND expires_at>now()""",owner,session_id)
+    if value not in ("fish","buffered","legacy"):raise HTTPException(403,"Voice route unavailable")
+    return value
+
 def limits():
     try:
         owner=int(os.getenv("DRAGONZPYDER_FISH_OWNER_DAILY_MICROUSD","100000"))
@@ -60,8 +81,9 @@ def _cipher():
 async def ready(db_factory):
     if not enhanced():return False
     try:
-        limits();_cipher()
+        limits();_cipher();vocabulary();pronunciation("")
         async with db_factory() as db:
+            await db.execute("SELECT fish_voice_route FROM dz_native_voice_sessions LIMIT 0")
             await db.execute("SELECT owner_id,session_id,event_id,kind,ciphertext FROM dz_fish_voice_context LIMIT 0")
             await db.execute("SELECT owner_id,session_id,event_id,operation,reserved_microusd FROM dz_fish_voice_budget LIMIT 0")
             for table in ("dz_fish_voice_context","dz_fish_voice_budget"):
