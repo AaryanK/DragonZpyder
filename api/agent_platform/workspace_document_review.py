@@ -329,14 +329,14 @@ async def restore_generated_document_quality(db,*,owner,verified,quality_receipt
                         if not pages:continue
                         coverage=coverage_summary(pages[0]["total_pages"],pages)
                         if coverage["coverage_complete"]:
-                            if coverage["status"]=="visual_pass":passing.append(coverage)
+                            if coverage["status"]=="visual_pass":passing.append((coverage,artifact_id))
                             else:defects=True
                 if not passing or defects:continue
-                coverage=passing[0]
+                coverage,reviewed_artifact=passing[0]
                 prior={**prior,"visual_reviewed":True,"visual_coverage_complete":True,
                     "visual_reviewed_pages":coverage["reviewed_pages"],"visual_total_pages":coverage["total_pages"],
                     "semantic_verified":False}
-                if parent_id is not None:
+                if parent_id is not None and reviewed_artifact!=UUID(fid):
                     parent_sha=await db.fetchval("""SELECT sha256 FROM dz_agent_artifacts
                         WHERE owner_id=$1 AND id=$2 AND direction='generated' AND storage_state='ready'""",owner,parent_id)
                     if isinstance(parent_sha,str):

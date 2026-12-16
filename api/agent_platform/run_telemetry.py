@@ -118,7 +118,7 @@ def tool_family(name):
         return name
     if name in {"search_apps","search_tools","describe_tool","invoke_tool","operly_search","operly_execute"}:
         return name
-    if name in {"create_text_artifact","create_document_artifact","create_document_from_workspace","create_spreadsheet_artifact","inspect_attachment","inspect_generated_artifact_for_review","record_generated_artifact_review","record_artifact_research_review","reconcile_generated_revision","record_artifact_correction_plan","apply_reviewed_artifact_correction","verify_artifact_consistency"}:
+    if name in {"create_text_artifact","create_document_artifact","create_document_from_workspace","create_spreadsheet_artifact","inspect_attachment","inspect_generated_artifact_for_review","record_generated_artifact_review","record_artifact_research_review","reconcile_generated_revision","record_artifact_correction_plan","apply_reviewed_artifact_correction","inspect_artifact_correction_plans","verify_artifact_consistency"}:
         return "artifact_capability"
     if name.startswith(("computer_","mcp_read_","operly_")):
         return name.split("_",1)[0]+"_capability"
@@ -150,6 +150,7 @@ class RunTelemetry(BaseCallbackHandler):
         self._routing=None
         self._boundaries=[]
         self._boundary_omitted=0
+        self._boundary_sequence=0
         self._graph_errors_seen=set()
         self._snippet_sources=set()
         self._direct_sources=set()
@@ -330,10 +331,14 @@ class RunTelemetry(BaseCallbackHandler):
         scored=score_count if stage=="semantic_memory_retrieval" and type(score_count) is int and 0<=score_count<=100000 else None
         score=mean_score if stage=="semantic_memory_retrieval" and type(mean_score) in (float,int) and math.isfinite(mean_score) and -1e6<=mean_score<=1e6 else None
         with self._lock:
+            self._boundary_sequence+=1
             if len(self._boundaries)>=128:
                 self._boundary_omitted+=1
-                return
-            self._boundaries.append({"sequence":len(self._boundaries)+1,"stage":stage,"outcome":outcome,
+                failures={"failed","cancelled","denied","unknown","unconfirmed"}
+                replace=next((i for i,b in enumerate(self._boundaries) if b["outcome"] not in failures),None)
+                if outcome not in failures or replace is None:return
+                self._boundaries.pop(replace)
+            self._boundaries.append({"sequence":self._boundary_sequence,"stage":stage,"outcome":outcome,
                 "offset_ms":round(max(0,self._clock()-self._origin)/1_000_000,3),
                 "duration_ms":round(duration,3) if duration is not None else None,"result_count":count,"connection_key":key,
                 "score_count":scored,"mean_backend_score":round(score,6) if score is not None else None,

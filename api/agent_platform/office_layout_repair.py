@@ -167,7 +167,7 @@ def repair_office_layout(kind,data,issues):
         slide_size=None
         if kind=="pptx" and "ppt/presentation.xml" in src.namelist():
             raw=src.read("ppt/presentation.xml")
-            if len(raw)>4*1024*1024 or re.search(rb"<!\\s*(DOCTYPE|ENTITY)",raw,re.I):return None
+            if len(raw)>4*1024*1024 or re.search(rb"<!\s*(DOCTYPE|ENTITY)",raw,re.I):return None
             presentation=etree.fromstring(raw,parser=etree.XMLParser(resolve_entities=False,no_network=True,huge_tree=False))
             size=presentation.find(Q(P,"sldSz"))
             if size is not None:

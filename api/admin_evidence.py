@@ -1783,7 +1783,8 @@ FROM receipts r CROSS JOIN LATERAL jsonb_array_elements(
 WHERE e.event->>'stage' IN ('model_escalation','model_provider_fallback','model_provider_retry',
     'memory_retrieval','mcp_describe','mcp_invoke','mcp_discovery','computer_admission',
     'computer_allocate','computer_execute','computer_cleanup','computer_warm_claim',
-    'memory_context_exposure','semantic_memory_retrieval')
+    'memory_context_exposure','semantic_memory_retrieval','tool_dispatch','research_search','research_source_read',
+    'research_evidence_persist','research_answer_review_persist','graph_node','retrieval')
 AND e.event->>'outcome' IN ('attempted','returned','failed','cancelled','denied','unknown',
     'retained','confirmed','unconfirmed')
 ORDER BY r.recorded_at,r.source,r.goal_id,r.phase,sequence LIMIT 257
@@ -3120,7 +3121,8 @@ FROM receipts r CROSS JOIN LATERAL jsonb_array_elements(
 WHERE e.event->>'stage' IN ('model_escalation','model_provider_fallback','model_provider_retry',
     'memory_retrieval','mcp_describe','mcp_invoke','mcp_discovery','computer_admission',
     'computer_allocate','computer_execute','computer_cleanup','computer_warm_claim',
-    'memory_context_exposure','semantic_memory_retrieval')
+    'memory_context_exposure','semantic_memory_retrieval','tool_dispatch','research_search','research_source_read',
+    'research_evidence_persist','research_answer_review_persist','graph_node','retrieval')
 AND e.event->>'outcome' IN ('attempted','returned','failed','cancelled','denied','unknown',
     'retained','confirmed','unconfirmed')
 ORDER BY r.recorded_at,r.source,r.goal_id,r.phase,sequence LIMIT 257
@@ -4517,7 +4519,8 @@ FROM receipts r CROSS JOIN LATERAL jsonb_array_elements(
 WHERE e.event->>'stage' IN ('model_escalation','model_provider_fallback','model_provider_retry',
     'memory_retrieval','mcp_describe','mcp_invoke','mcp_discovery','computer_admission',
     'computer_allocate','computer_execute','computer_cleanup','computer_warm_claim',
-    'memory_context_exposure','semantic_memory_retrieval')
+    'memory_context_exposure','semantic_memory_retrieval','tool_dispatch','research_search','research_source_read',
+    'research_evidence_persist','research_answer_review_persist','graph_node','retrieval')
 AND e.event->>'outcome' IN ('attempted','returned','failed','cancelled','denied','unknown',
     'retained','confirmed','unconfirmed')
 ORDER BY r.recorded_at,r.source,r.goal_id,r.phase,sequence LIMIT 257
@@ -5854,7 +5857,8 @@ FROM receipts r CROSS JOIN LATERAL jsonb_array_elements(
 WHERE e.event->>'stage' IN ('model_escalation','model_provider_fallback','model_provider_retry',
     'memory_retrieval','mcp_describe','mcp_invoke','mcp_discovery','computer_admission',
     'computer_allocate','computer_execute','computer_cleanup','computer_warm_claim',
-    'memory_context_exposure','semantic_memory_retrieval')
+    'memory_context_exposure','semantic_memory_retrieval','tool_dispatch','research_search','research_source_read',
+    'research_evidence_persist','research_answer_review_persist','graph_node','retrieval')
 AND e.event->>'outcome' IN ('attempted','returned','failed','cancelled','denied','unknown',
     'retained','confirmed','unconfirmed')
 ORDER BY r.recorded_at,r.source,r.goal_id,r.phase,sequence LIMIT 257
@@ -7251,7 +7255,8 @@ FROM receipts r CROSS JOIN LATERAL jsonb_array_elements(
 WHERE e.event->>'stage' IN ('model_escalation','model_provider_fallback','model_provider_retry',
     'memory_retrieval','mcp_describe','mcp_invoke','mcp_discovery','computer_admission',
     'computer_allocate','computer_execute','computer_cleanup','computer_warm_claim',
-    'memory_context_exposure','semantic_memory_retrieval')
+    'memory_context_exposure','semantic_memory_retrieval','tool_dispatch','research_search','research_source_read',
+    'research_evidence_persist','research_answer_review_persist','graph_node','retrieval')
 AND e.event->>'outcome' IN ('attempted','returned','failed','cancelled','denied','unknown',
     'retained','confirmed','unconfirmed')
 ORDER BY r.recorded_at,r.source,r.goal_id,r.phase,sequence LIMIT 257
