@@ -1,5 +1,39 @@
 # Codebase change records
 
+## 2026-12-15 — Incident-driven reliability remediation (draft PR #410)
+
+- `api/admin_evidence.py`: Whitelist typed recovery, filesystem and tool-batch diagnostics.
+- `api/agent_platform/admin_assistant.py`: Retain completed evidence at investigation deadline and handle exact identifier lookups without inference.
+- `api/agent_platform/artifact_formats.py`: Expand bounded workbook formula capacity and strengthen generated workbook evidence.
+- `api/agent_platform/artifacts.py`: Render incrementally drafted virtual-workspace JSON through the existing authorized native renderer.
+- `api/agent_platform/capability_hub.py`: Shortlist optional schemas, retaining explicit discovery.
+- `api/agent_platform/computer_admission.py`: Correlate cleanup diagnostics with allocation identity.
+- `api/agent_platform/computer_artifacts.py`: Collect workbook recalculation and Office operation evidence.
+- `api/agent_platform/execution_contract.py`: Classify rejected tool batches, parse saved deliverable obligations and select unambiguous structurally verified revisions.
+- `api/agent_platform/first_party_chat.py`: Retain scoped source records and delivery evidence through continuation; distinguish authoritative revisions from drafts.
+- `api/agent_platform/foreground_recovery.py`: Extend fenced recovery eligibility to typed inference rejection and recognize authorized native document generation.
+- `api/agent_platform/gateway_protocol.py`: Return typed rejection for model tool batches exceeding the existing limit.
+- `api/agent_platform/harness.py`: Recover oversized batches within existing bounds, guide incremental authoring, narrow tools and enforce virtual namespace preflight.
+- `api/agent_platform/progress_guard.py`: Classify virtual namespace, permission and missing-file failures with authorized alternatives.
+- `api/agent_platform/run_telemetry.py`: Retain sanitized typed diagnostic and delivery events.
+- `api/agent_platform/runtime.py`: Recognize new delivery tool and inference recovery categories.
+- `api/agent_platform/surfaces/admin.py`: Expose deterministic identifier lookups and retain completed investigation evidence.
+- `api/agent_platform/surfaces/web.py`: Describe bounded reactive scenario decision panels using shared persistent controls.
+- `api/agent_platform/tool_outcomes.py`: Recognize workspace-backed native authoring in tool outcome handling.
+- `api/agent_platform/web_research.py`: Coordinate search/read budgets and retries; retain digest-bound source excerpts through objective recovery.
+- `api/agent_platform/workspace_local_formula.py`: Support larger bounded formula workbooks using existing evaluator and dependency limits.
+- `api/main.py`: Connect typed inference rejection to existing error handling.
+- `api/tests/test_agent_gateway_protocol.py`: Cover oversized response rejection without dispatch.
+- `api/tests/test_agent_web_monitor.py`: Cover shared retrieval limits, retries and retained evidence.
+- `api/tests/test_capability_hub.py`: Cover task-relevant shortlist and explicit discovery.
+- `api/tests/test_core_harness_reliability.py`: Cover bounded tool batch recovery and failure behavior.
+- `api/tests/test_first_party_request_ledger_postgres.py`: Cover recovery eligibility using existing PostgreSQL fences.
+- `api/tests/test_harness_v2.py`: Cover namespace preflight, numbered deliverables and competing revisions.
+- `api/tests/test_shared_artifacts.py`: Cover incremental workspace specifications and real 36-month workbook formula recalculation after an assumption changes.
+- `web/frontend/src/GenerativeUI.jsx`: Render safe ordered conditional scenario guidance using existing persistent scientific controls.
+
+Scope: original six-workstream remediation document. Preserve Luna, existing authority, billing and cancellation fences, and the existing workspace architecture. No deployment, merge or Railway changes. Earlier revision f25abae passed API, PostgreSQL, identity, semantic-memory and general CI jobs; its documentation check lacked path-specific records. Later changes require fresh CI. Hosted Luna replay, real Office/runtime qualification, full semantic cross-artifact verification, restart/refresh recovery and the original performance targets remain unqualified. Structural and byte-integrity evidence is not semantic proof. Missing receipts remain fail-closed. The new scenario decision panel is illustrative and does not execute external actions.
+
 ## 2026-12-15 — Preserve typed modern MCP pre-dispatch schema rejection
 
 - `api/agent_platform/mcp_host.py`: explicitly compare the caller's original schema digest inside the single-session modern invocation before entering the broker, raising the existing typed pre-dispatch error. This prevents an ordinary schema mismatch ValueError from being converted by the real SDK context into a generic transport failure; the broker still independently checks the digest and arguments. No replay, grant expansion or altered hash policy.
