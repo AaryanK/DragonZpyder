@@ -24,3 +24,6 @@ CREATE TABLE IF NOT EXISTS dz_fish_voice_budget (
 );
 CREATE INDEX IF NOT EXISTS dz_fish_voice_budget_day
     ON dz_fish_voice_budget(created_at,owner_id);
+
+ALTER TABLE dz_native_voice_sessions ADD COLUMN IF NOT EXISTS fish_voice_route text NOT NULL DEFAULT 'legacy'
+    CHECK(fish_voice_route IN ('legacy','fish','buffered'));
