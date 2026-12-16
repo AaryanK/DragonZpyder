@@ -358,6 +358,9 @@ async def start(payload:SessionOffer,request:Request):
                 ON CONFLICT DO NOTHING RETURNING expires_at""",owner,payload.session_id,payload.conversation_id,json.dumps(payload.mcp_connection_ids),ref,payload.source,bridge_digest(bridge_token) if bridge_token else None)
             if expiry is None:raise HTTPException(409,"Voice session identity already used")
     result={"session_id":str(payload.session_id),"transport":"openrouter","source":payload.source,"expires_at":expiry.isoformat(),"duration_seconds":300,"contract_version":1,"input_formats":["wav","pcm_s16le","mulaw","alaw"],"output_format":"mp3"}
+    if (payload.source=="browser" and os.getenv("DRAGONZPYDER_FISH_FREE_TTS_EVALUATION")=="1"
+        and os.getenv("RAILWAY_ENVIRONMENT_NAME") in ("development","test")):
+        result["speech_stream"]="pcm-v1"
     if bridge_token:result["bridge_token"]=bridge_token
     return JSONResponse(result,headers={"cache-control":"no-store","referrer-policy":"no-referrer"})
 
