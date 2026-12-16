@@ -204,6 +204,36 @@ def capability_family_catalog(groups):
             for family, items in groups.items() if items}
 
 
+def initial_capability_names(groups, messages, *, capacity: int, maximum: int = 12):
+    """Rank only current, already-authorized optional bindings.
+
+    This is schema exposure, not execution or account selection. Missing
+    relevance falls back to the existing explicit discovery tool.
+    """
+    from .tool_relevance import rank_candidates
+
+    query = next((m.content for m in reversed(messages)
+                  if getattr(m, "type", None) == "human"
+                  and isinstance(getattr(m, "content", None), str)), "")
+    if not query.strip() or capacity <= 0:
+        return set()
+    entries, descriptions = [], {}
+    for family, items in groups.items():
+        names = []
+        for item in items:
+            name = _capability_name(item)
+            if not name:
+                continue
+            names.append(name)
+            description = (item.get("function") or {}).get("description") if isinstance(item, dict) else getattr(item, "description", "")
+            if isinstance(description, str):
+                descriptions[(family, name)] = description
+        entries.append((family, _CAPABILITY_DESCRIPTIONS.get(family, ""), names))
+    ranked = rank_candidates(query[:12000], entries, capability_descriptions=descriptions)
+    return {candidate.tool_name for candidate in
+            [c for c in ranked if c.substantive_overlap and c.score >= 5][:min(capacity, maximum)]}
+
+
 def model_capability_selector(groups, *, telemetry=None):
     """Per-run schema exposure, not a new authorization or execution layer.
 
@@ -282,10 +312,17 @@ def model_capability_selector(groups, *, telemetry=None):
             logger.warning("Tool exposure rejected category=core_tool_count tool_count=%d tool_limit=%d",len(core),MAX_AGENT_TOOLS)
             raise AgentProtocolError(400, "Core tool count exceeds gateway limit", code=TOOL_COUNT_CODE)
         capacity = MAX_AGENT_TOOLS - len(core)
-        # Expose every authorized tool by default when the actual provider request fits.
-        # For a large catalog, retain semantic selection rather than truncating it.
-        active=(all_optional if not selection_made and len(all_optional)<=capacity else
-                selected_names | {name for family in selected for name in registry[family]})
+        # Rank the authorized candidate registry instead of using the provider's
+        # maximum schema count as the desired context size. Explicit selection
+        # remains additive and can replace the initial shortlist by phase.
+        if not selection_made:
+            live_names = {_capability_name(item) for item in request.tools}
+            live_groups = {family: [t for t in items if _capability_name(t) in live_names]
+                           for family, items in groups.items()}
+            selected_names.clear()
+            selected_names.update(initial_capability_names(
+                live_groups, getattr(request, "messages", ()), capacity=capacity))
+        active = selected_names | {name for family in selected for name in registry[family]}
         tools=[item for item in request.tools
                if _capability_name(item) not in all_optional or _capability_name(item) in active]
         if len(tools) > MAX_AGENT_TOOLS:
@@ -297,8 +334,7 @@ def model_capability_selector(groups, *, telemetry=None):
             tools=core
             observe("exposure_reset", requested=len(active), exposed=len(tools))
         else:
-            observe("exposure_all" if not selection_made and len(all_optional)<=capacity else "exposure_selected",
-                    requested=len(active), exposed=len(tools))
+            observe("exposure_selected", requested=len(active), exposed=len(tools))
         return await handler(request.override(tools=tools))
 
     catalog="; ".join(f"{family}: {_CAPABILITY_DESCRIPTIONS[family]} (tools: {', '.join(registry[family])})" for family in sorted(registry))
