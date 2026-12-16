@@ -19,6 +19,7 @@ class AdminReadContext:
     actor: str
     request: object = None
     reads: int = 0
+    completed_evidence: list[dict] = field(default_factory=list)
     inspected: set[str] = field(default_factory=set)
     sources: list[dict] = field(default_factory=list)
 
@@ -97,7 +98,9 @@ def build_admin_surface_tools():
                 result={**result,"sources":{k:v for k,v in sources.items() if k in keys}}
                 result.pop("inference",None)
                 result["diagnostic_category"]=diagnostic_category
-            return bounded_projection(result,record_limit=100 if view=="recent" else 30)
+            projection=bounded_projection(result,maximum=12000,record_limit=100 if view=="recent" else 30)
+            ctx.completed_evidence.append({"view":view,"route":route,"projection":projection})
+            return projection
         except (ValueError,TypeError,OverflowError):
             return {"state":"unavailable","reason":"Invalid filter or read limit reached."}
         except Exception:
