@@ -718,6 +718,8 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
         artifact_tools.append(authoring_skill_tool())
         from .file_skills import file_skill_tool
         artifact_tools.append(file_skill_tool())
+        if any(t.name=="create_document_from_workspace" for t in artifact_tools):
+            prompt += "\nFor a large structured DOCX, XLSX, PDF or PPTX, build a bounded JSON specification incrementally with virtual write_file/edit_file, then call create_document_from_workspace with the exact /workspace JSON path. Avoid repeating the entire specification in a tool argument. Use native rendering and independent readback; the virtual draft alone is not delivered."
         if any(t.name=="designate_artifact_delivery" for t in artifact_tools):
             prompt += "\nClassify generated draft versions and temporary assets as intermediate with designate_artifact_delivery; classify requested, content-validated deliverables as final. Do not hide user-requested assets. Intermediates remain in the user's library."
         prompt += "\nUse load_file_skill for the actual format and operation (read, transform, generate, verify). For scanned PDF pages use computer_read_pdf_page with OCR; for figures and equations use computer_inspect_pdf_visual when authorized. Preserve page references and report partial coverage. Never infer unread content."
