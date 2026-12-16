@@ -297,7 +297,7 @@ FROM receipts ORDER BY recorded_at,source,goal_id,phase LIMIT 101
 """
 # Exact reviewed callback error codes emitted by the objective reliability collector.
 # Keep in sync with its producer; never pass unknown strings through.
-CALLBACK_ERROR_CODES = "'mcp_action_not_advertised','action_policy_denied','local_permission_denied','invalid_arguments','http_auth_denied','http_not_found','http_rate_limited','http_client_error','http_server_error','http_redirect','transport_connect','transport_timeout','transport_protocol','provider_timeout','sdk_validation','sdk_protocol','tool_unavailable','endpoint_rejected','child_rejected','schema_changed','output_schema','connection_failure','approval_required','source_url_not_granted','source_read_quota_exhausted','research_search_quota_exhausted','source_read_denied','research_provider_unavailable','agent_tool_batch_rejected','filesystem_namespace_mismatch','filesystem_not_found','strategy_change_required','source_excerpt_not_observed','artifact_quality_requirements_unmet','source_read_failed','source_evidence_unavailable','source_authority_unconfirmed','computer_cleanup_unconfirmed','computer_operation_unconfirmed','owner_concurrency_exhausted','global_concurrency_exhausted','owner_spend_reservation_exhausted','global_spend_reservation_exhausted','graph_recursion_limit','model_call_limit','tool_call_limit','tool_exposure_limit','cancelled','deadline_exceeded','permission_denied','internal_error','output_limit','provider_unavailable','rate_limited','provider_rejected','authorization_required','effect_unconfirmed','missing_receipt','resource_exhausted','connection_required','retry_exhausted','policy_denied'"
+CALLBACK_ERROR_CODES = "'mcp_action_not_advertised','action_policy_denied','local_permission_denied','invalid_arguments','http_auth_denied','http_not_found','http_rate_limited','http_client_error','http_server_error','http_redirect','transport_connect','transport_timeout','transport_protocol','provider_timeout','sdk_validation','sdk_protocol','tool_unavailable','endpoint_rejected','child_rejected','schema_changed','output_schema','connection_failure','approval_required','source_url_not_granted','source_read_quota_exhausted','research_search_quota_exhausted','source_read_denied','research_provider_unavailable','agent_tool_batch_rejected','filesystem_namespace_mismatch','filesystem_not_found','strategy_change_required','source_excerpt_not_observed','artifact_quality_requirements_unmet','source_read_failed','source_evidence_unavailable','source_authority_unconfirmed','artifact_correction_unconfirmed','artifact_render_rejected','artifact_storage_quota','artifact_glyph_unsupported','artifact_publication_unconfirmed','database_error','database_timeout','storage_unavailable','computer_cleanup_unconfirmed','computer_operation_unconfirmed','owner_concurrency_exhausted','global_concurrency_exhausted','owner_spend_reservation_exhausted','global_spend_reservation_exhausted','graph_recursion_limit','model_call_limit','tool_call_limit','tool_exposure_limit','cancelled','deadline_exceeded','permission_denied','internal_error','output_limit','provider_unavailable','rate_limited','provider_rejected','authorization_required','effect_unconfirmed','missing_receipt','resource_exhausted','connection_required','retry_exhausted','policy_denied'"
 CALLBACK_ERROR_EXPRESSION = (
     "CASE WHEN e.event->>'error_code' IN (" + CALLBACK_ERROR_CODES + ") "
     "THEN e.event->>'error_code' END"
@@ -7544,6 +7544,28 @@ AND k.key IN ('deadline_ms','recursion','model_calls','delegations','web_search_
 AND jsonb_typeof(k.value)='number' AND k.value::text ~ '^[0-9]{1,12}$'
 ORDER BY r.recorded_at,r.source,r.goal_id,r.phase,s.scope,k.key LIMIT 257
 """
+INVOCATION_LIMITS = _DIAGNOSTIC_RECEIPTS + """
+SELECT r.source,r.goal_id,r.phase,r.recorded_at,
+       e.event->>'scope' AS limit_scope,e.event->>'metric' AS limit_kind,
+       e.event->>'invocation_id' AS invocation_id,
+       CASE WHEN e.event->>'configured' ~ '^[0-9]{1,7}$' THEN (e.event->>'configured')::bigint END AS configured,
+       CASE WHEN e.event->>'consumed' ~ '^[0-9]{1,7}$' THEN (e.event->>'consumed')::bigint END AS observed_consumed,
+       CASE WHEN e.event->>'observations' ~ '^[0-9]{1,9}$' THEN (e.event->>'observations')::bigint END AS observations,
+       CASE WHEN e.event->>'hit_count' ~ '^[0-9]{1,9}$' THEN (e.event->>'hit_count')::bigint END AS hit_count,
+       CASE WHEN jsonb_typeof(e.event->'terminating')='boolean' THEN (e.event->>'terminating')::boolean END AS terminating,
+       CASE WHEN jsonb_typeof(e.event->'configuration_conflict')='boolean' THEN (e.event->>'configuration_conflict')::boolean END AS configuration_conflict,
+       CASE WHEN r.telemetry->>'observed_invocation_limits_omitted' ~ '^[0-9]{1,9}$'
+            THEN (r.telemetry->>'observed_invocation_limits_omitted')::bigint END AS observations_omitted
+FROM combined r
+CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(r.telemetry->'observed_invocation_limits')='array'
+    THEN r.telemetry->'observed_invocation_limits' ELSE '[]'::jsonb END) e(event)
+WHERE e.event->>'scope' IN ('supervisor','analyst','verifier','builder','researcher')
+AND e.event->>'metric' IN ('model_calls','delegations','web_search_calls','eval_calls','memory_search_calls',
+    'user_history_search_calls','appearance_update_calls','user_context_get_calls','user_chats_search_calls')
+AND e.event->>'invocation_id' ~ '^[0-9a-f]{32}$'
+ORDER BY r.recorded_at,r.source,r.goal_id,r.phase,e.event->>'scope',e.event->>'invocation_id',e.event->>'metric'
+LIMIT 257
+"""
 # Expose receipt coverage explicitly even when producers are not yet emitting.
 DIAGNOSTIC_COVERAGE = _DIAGNOSTIC_RECEIPTS + """
 SELECT count(*) AS retained_receipts,
@@ -7551,7 +7573,7 @@ SELECT count(*) AS retained_receipts,
     "count(*) FILTER (WHERE jsonb_typeof(telemetry->'"+field+"')='array') AS with_"+field+
     ",count(*) FILTER (WHERE CASE WHEN jsonb_typeof(telemetry->'"+field+"')='array' "
     "THEN jsonb_array_length(telemetry->'"+field+"')>256 ELSE false END) AS capped_"+field
-    for field in ("tool_failure_details","context_attribution","retry_history","deployed_revisions","termination_details")
+    for field in ("tool_failure_details","context_attribution","retry_history","deployed_revisions","termination_details","observed_invocation_limits")
 ) + """,count(*) FILTER (WHERE jsonb_typeof(telemetry->'configured_scoped_limits')='object' OR jsonb_typeof(telemetry->'configured_execution_limits')='object') AS with_configured_scoped_limits FROM combined"""
 
 # Query only the already retained callback observations. A reported failure
@@ -8359,11 +8381,11 @@ async def evidence(ledger, view, request_id=None, *, filters=None, request=None)
                 _read(_conversation_db, JOURNAL_EVENTS,request_id,limit=1024))
             result["sources"].update(zip(names, reports))
             diagnostic_names = ("tool_failure_details","context_attribution","retry_history",
-                                "deployed_revisions","termination_details","diagnostic_coverage","callback_tool_failures","configured_scoped_limits")
+                                "deployed_revisions","termination_details","diagnostic_coverage","callback_tool_failures","configured_scoped_limits","observed_invocation_limits")
             diagnostic_reports = await asyncio.gather(*(
                 _read(_conversation_db,sql,request_id,limit=limit) for sql,limit in (
                     (TOOL_FAILURE_DETAILS,256),(CONTEXT_ATTRIBUTION,256),(RETRY_HISTORY,256),
-                    (DEPLOYED_REVISIONS,256),(TERMINATION_DETAILS,256),(DIAGNOSTIC_COVERAGE,1),(CALLBACK_TOOL_FAILURES,512),(SCOPED_EXECUTION_LIMITS,256))))
+                    (DEPLOYED_REVISIONS,256),(TERMINATION_DETAILS,256),(DIAGNOSTIC_COVERAGE,1),(CALLBACK_TOOL_FAILURES,512),(SCOPED_EXECUTION_LIMITS,256),(INVOCATION_LIMITS,256))))
             result["sources"].update(zip(diagnostic_names,diagnostic_reports))
             result["sources"]["gateway_context_sizes"]={"state":"unavailable","rows":[],"truncated":False}
             try:

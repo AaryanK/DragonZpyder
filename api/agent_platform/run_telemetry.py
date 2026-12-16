@@ -32,7 +32,7 @@ _REASONS = frozenset({"graph_recursion_limit","model_call_limit","tool_call_limi
 
 
 _DIAGNOSTIC_CODES=frozenset(["mcp_action_not_advertised","action_policy_denied","local_permission_denied","invalid_arguments","http_auth_denied","http_not_found","http_rate_limited","http_client_error","http_server_error","http_redirect","transport_connect","transport_timeout","transport_protocol","provider_timeout","sdk_validation","sdk_protocol","tool_unavailable","endpoint_rejected","child_rejected","schema_changed","output_schema","connection_failure","approval_required","source_url_not_granted","source_read_quota_exhausted","research_search_quota_exhausted","source_read_denied","research_provider_unavailable","agent_tool_batch_rejected","filesystem_namespace_mismatch","filesystem_not_found","strategy_change_required","source_excerpt_not_observed","artifact_quality_requirements_unmet"])
-_DIAGNOSTIC_CODES=_DIAGNOSTIC_CODES | frozenset(["source_read_failed","source_evidence_unavailable","source_authority_unconfirmed","computer_cleanup_unconfirmed","computer_operation_unconfirmed","owner_concurrency_exhausted","global_concurrency_exhausted","owner_spend_reservation_exhausted","global_spend_reservation_exhausted","graph_recursion_limit","model_call_limit","tool_call_limit","tool_exposure_limit","cancelled","deadline_exceeded","permission_denied","internal_error","output_limit","provider_unavailable","rate_limited","provider_rejected","authorization_required","effect_unconfirmed","missing_receipt","resource_exhausted","connection_required","retry_exhausted","policy_denied"])
+_DIAGNOSTIC_CODES=_DIAGNOSTIC_CODES | frozenset(["source_read_failed","source_evidence_unavailable","source_authority_unconfirmed","artifact_correction_unconfirmed","artifact_render_rejected","artifact_storage_quota","artifact_glyph_unsupported","artifact_publication_unconfirmed","database_error","database_timeout","storage_unavailable","computer_cleanup_unconfirmed","computer_operation_unconfirmed","owner_concurrency_exhausted","global_concurrency_exhausted","owner_spend_reservation_exhausted","global_spend_reservation_exhausted","graph_recursion_limit","model_call_limit","tool_call_limit","tool_exposure_limit","cancelled","deadline_exceeded","permission_denied","internal_error","output_limit","provider_unavailable","rate_limited","provider_rejected","authorization_required","effect_unconfirmed","missing_receipt","resource_exhausted","connection_required","retry_exhausted","policy_denied"])
 _DIAGNOSTIC_TOOLS=frozenset({"prepare_mcp_action","create_workspace_document","describe_mcp_action","invoke_tool","describe_tool","web_search","web_fetch","verify_source_excerpt","inspect_workspace_document","ls","glob","grep","read_file","write_file","edit_file"})
 
 def safe_tool_error_code(output):
@@ -50,6 +50,16 @@ def safe_tool_error_code(output):
         try:
             value=json.loads(value)
         except (ValueError,RecursionError):
+            # Trusted native renderer errors use fixed producer-owned prefixes;
+            # only classify the code, never retain message contents.
+            if getattr(output,"status",None)=="error" and tool_family(name)=="artifact_capability":
+                prefixes={"ARTIFACT_REPAIR_EXHAUSTED:":"artifact_quality_requirements_unmet",
+                    "ARTIFACT_PDF_UNSUPPORTED_GLYPH:":"artifact_glyph_unsupported",
+                    "ARTIFACT_INVALID_SPECIFICATION:":"artifact_render_rejected",
+                    "Artifact storage quota reached":"artifact_storage_quota",
+                    "Artifact input or format rejected":"artifact_render_rejected",
+                    "Artifact publication unconfirmed":"artifact_publication_unconfirmed"}
+                return next((code for prefix,code in prefixes.items() if value.startswith(prefix)),None)
             return None
     if not isinstance(value,dict):
         return None
@@ -84,6 +94,16 @@ def safe_exception_code(error):
         if status==429:return "http_rate_limited"
         if status==404:return "http_not_found"
         return "http_server_error" if status>=500 else "http_client_error"
+    from fastapi import HTTPException
+    import asyncpg
+    if isinstance(error,HTTPException):
+        status=error.status_code
+        if status in (401,403):return "http_auth_denied"
+        if status==404:return "http_not_found"
+        if status==429:return "http_rate_limited"
+        if 400<=status<500:return "http_client_error"
+        if status>=500:return "http_server_error"
+    if isinstance(error,asyncpg.PostgresError):return "database_error"
     if isinstance(error,PermissionError):return "permission_denied"
     if isinstance(error,(ValueError,TypeError)):return "invalid_arguments"
     return {"GraphRecursionError":"graph_recursion_limit",
@@ -98,7 +118,7 @@ def tool_family(name):
         return name
     if name in {"search_apps","search_tools","describe_tool","invoke_tool","operly_search","operly_execute"}:
         return name
-    if name in {"create_text_artifact","create_document_artifact","create_document_from_workspace","create_spreadsheet_artifact","inspect_attachment","inspect_generated_artifact_for_review","record_generated_artifact_review","record_artifact_research_review","reconcile_generated_revision","verify_artifact_consistency"}:
+    if name in {"create_text_artifact","create_document_artifact","create_document_from_workspace","create_spreadsheet_artifact","inspect_attachment","inspect_generated_artifact_for_review","record_generated_artifact_review","record_artifact_research_review","reconcile_generated_revision","record_artifact_correction_plan","apply_reviewed_artifact_correction","verify_artifact_consistency"}:
         return "artifact_capability"
     if name.startswith(("computer_","mcp_read_","operly_")):
         return name.split("_",1)[0]+"_capability"
@@ -281,7 +301,8 @@ class RunTelemetry(BaseCallbackHandler):
         if stage not in {"model_escalation","model_provider_fallback","model_provider_retry","pure_discovery_cache",
                          "memory_retrieval","mcp_describe","mcp_invoke","mcp_discovery",
                          "computer_admission","computer_allocate","computer_execute","computer_cleanup",
-                         "computer_warm_claim","memory_context_exposure","semantic_memory_retrieval","tool_dispatch"}:
+                         "computer_warm_claim","memory_context_exposure","semantic_memory_retrieval","tool_dispatch",
+                         "research_search","research_source_read","research_evidence_persist","research_answer_review_persist"}:
             return
         if outcome not in {"attempted","returned","failed","cancelled","denied","unknown","retained","confirmed","unconfirmed"}:
             return
@@ -586,7 +607,7 @@ class RunTelemetry(BaseCallbackHandler):
                 if boundary["outcome"] not in ("failed","denied","unconfirmed","cancelled","unknown"):
                     continue
                 stage=boundary["stage"]
-                family="computer" if stage.startswith("computer_") else "mcp" if stage.startswith("mcp_") else "native" if stage in {"memory_retrieval","semantic_memory_retrieval"} else "other"
+                family="computer" if stage.startswith("computer_") else "mcp" if stage.startswith("mcp_") else "native" if stage.startswith("research_") or stage in {"memory_retrieval","semantic_memory_retrieval"} else "other"
                 details.append({"sequence":len(details)+1,"call_sequence":None,
                     "operation_id":boundary.get("operation_id"),"tool_family":family,
                     "stage":"admission" if stage=="computer_admission" else "cleanup" if stage=="computer_cleanup" else "execution",
