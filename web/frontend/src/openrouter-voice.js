@@ -181,11 +181,12 @@ export async function connectOpenRouterVoice({stream,sessionId,csrf,onData,onSta
     return response;
   }
   function stopSpeech(){
+    const hadOutput=Boolean(playing)||streamNodes.size>0||reportedSpeaking;
     speechVersion++;speech?.abort();speech=null;
     if(playing){try{playing.stop()}catch{}playing=null;}
     for(const entry of streamNodes){try{entry.node.stop();}catch{}entry.finish();}
     streamNodes.clear();previewId=null;previewComplete=false;previewNext=0;reportSpeaking(false);
-    resumeAfter=performance.now()+350;
+    if(hadOutput)resumeAfter=performance.now()+350;
   }
   async function speak(data){
     stopSpeech();detector.reset();const v=speechVersion;const controller=new AbortController();speech=controller;
@@ -273,7 +274,7 @@ export async function connectOpenRouterVoice({stream,sessionId,csrf,onData,onSta
         try{
           onState("Checking the existing voice request…","working");
           for(let attempt=0;attempt<16&&!closed;attempt++){
-            const receipt=await fetch(root+"/turn/"+id,{credentials:"same-origin",cache:"no-store",redirect:"error",signal:life.signal});
+            const receipt=await fetch(root+"/turn/"+id,{credentials:"same-origin",headers:{"X-DZ-CSRF":csrf},cache:"no-store",redirect:"error",signal:life.signal});
             if(!receipt.ok)break;
             const data=await receipt.json();
             if(!closed && data.event_id===id && typeof data.message==="string" && typeof data.conversation_id==="string"){
