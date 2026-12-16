@@ -163,6 +163,7 @@ async def reconcile_stale_allocations(db_factory, transport, *, owner_id=None, r
             rows = await db.fetch(sql.format(condition=stale), owner_id, include_unknown)
     confirmed = 0
     for row in rows:
+        stage="allocation_lookup"
         try:
             scope = ComputerScope('personal',row['owner_id'],row['client_session_id'])
             sandbox_id=row["sandbox_id"]
@@ -186,16 +187,19 @@ async def reconcile_stale_allocations(db_factory, transport, *, owner_id=None, r
             # A destroyed VM may no longer expose its root-owned scope file.
             # Use signed exact-ID provider absence, never infer destruction
             # from a 403, empty inventory, timeout, or failed VM state.
+            stage="destroy_authorized"
             try:
                 result = await scoped_transport.destroy_authorized(sandbox_id,scope=scope)
                 destroyed = result.get("destroyed") is True
             except Exception:
                 destroyed = False
             if not destroyed and hasattr(scoped_transport, "confirm_absence"):
+                stage="confirm_absence"
                 destroyed = await scoped_transport.confirm_absence(sandbox_id,scope=scope)
             if not destroyed:
-                log.warning("DZ_COMPUTER_RECONCILIATION_UNCONFIRMED")
+                log.warning("DZ_COMPUTER_RECONCILIATION_UNCONFIRMED run_id=%s stage=%s",row["run_id"],stage)
                 continue
+            stage="ledger_update"
             async with db_factory() as db:
                 updated=await db.fetchval("""UPDATE dz_computer_allocations
                     SET state='destroyed',updated_at=now()
@@ -204,9 +208,9 @@ async def reconcile_stale_allocations(db_factory, transport, *, owner_id=None, r
                     row['run_id'],row["owner_id"],sandbox_id,claimed_at)
             if updated==row["run_id"]:
                 confirmed += 1
-                log.info('DZ_COMPUTER_RECONCILED confirmed_destroy')
+                log.info("DZ_COMPUTER_RECONCILED confirmed_destroy run_id=%s",row["run_id"])
         except Exception:
-            log.warning('DZ_COMPUTER_RECONCILIATION_UNCONFIRMED')
+            log.warning("DZ_COMPUTER_RECONCILIATION_UNCONFIRMED run_id=%s stage=%s",row["run_id"],stage)
     return {"claimed":len(rows), "confirmed":confirmed}
 
 
