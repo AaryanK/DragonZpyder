@@ -140,6 +140,10 @@ class RunTelemetry(BaseCallbackHandler):
         self._scoped_limits={}
         self._scoped_consumption={}
         self._limit_hits=[]
+        self._invocation_limits={}
+        self._invocation_limit_omitted=0
+        import secrets
+        self._invocation_salt=secrets.token_bytes(16)
 
 
     def record_execution_limits(self,*,deadline_seconds,graph_supersteps):
@@ -184,6 +188,43 @@ class RunTelemetry(BaseCallbackHandler):
             if len(self._limit_hits)<128:
                 self._limit_hits.append({"scope":scope,"metric":metric,"configured":configured,
                     "consumed":consumed,"terminating":terminating is True})
+
+    def limit_invocation_id(self,scope,parent_namespace):
+        if scope not in {"supervisor","analyst","verifier","builder","researcher"} or not isinstance(parent_namespace,str):
+            return None
+        # Per-collector salt prevents exposing or correlating checkpoint IDs.
+        return sha256(self._invocation_salt+b"\x00"+scope.encode()+b"\x00"+parent_namespace.encode()).hexdigest()[:32]
+
+    def record_invocation_limit(self,scope,metric,configured,consumed,*,invocation_id,hit=False,terminating=False):
+        import re
+        if scope not in {"supervisor","analyst","verifier","builder","researcher"}:
+            return
+        if metric not in {"model_calls","delegations","web_search_calls","eval_calls","memory_search_calls",
+                          "user_history_search_calls","appearance_update_calls","user_context_get_calls","user_chats_search_calls"}:
+            return
+        if type(configured) is not int or type(consumed) is not int or not 0<configured<=1000000 or not 0<=consumed<=1000000:
+            return
+        with self._lock:
+            if not isinstance(invocation_id,str) or not re.fullmatch(r"[0-9a-f]{32}",invocation_id):
+                self._invocation_limit_omitted+=1
+                return
+            key=(scope,invocation_id,metric)
+            row=self._invocation_limits.get(key)
+            if row is None:
+                if len(self._invocation_limits)>=256:
+                    self._invocation_limit_omitted+=1
+                    return
+                row={"scope":scope,"invocation_id":invocation_id,"metric":metric,
+                    "configured":configured,"consumed":0,"observations":0,"hit_count":0,
+                    "terminating":False,"configuration_conflict":False}
+                self._invocation_limits[key]=row
+            if row["configured"]!=configured:
+                row["configuration_conflict"]=True
+                return
+            row["consumed"]=max(row["consumed"],consumed)
+            row["observations"]+=1
+            if hit:row["hit_count"]+=1
+            if terminating:row["terminating"]=True
 
     def _remember_parent(self,run_id,parent_run_id,index=None,is_task=False):
         if run_id in self._relationships:
@@ -610,6 +651,8 @@ class RunTelemetry(BaseCallbackHandler):
             if self._scoped_limits:diagnostics["configured_scoped_limits"]={k:dict(v) for k,v in self._scoped_limits.items()}
             if self._scoped_consumption:diagnostics["observed_scoped_consumption"]={k:dict(v) for k,v in self._scoped_consumption.items()}
             if self._limit_hits:diagnostics["observed_limit_hits"]=[dict(hit) for hit in self._limit_hits]
+            if self._invocation_limits:diagnostics["observed_invocation_limits"]=[dict(row) for row in self._invocation_limits.values()]
+            diagnostics["observed_invocation_limits_omitted"]=self._invocation_limit_omitted
             import os,re
             sha=os.getenv("RAILWAY_GIT_COMMIT_SHA","")
             if re.fullmatch(r"[a-f0-9]{40}",sha):
