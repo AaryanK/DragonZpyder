@@ -140,6 +140,15 @@ class ComputerArtifacts:
         digest=hashlib.sha256(data).hexdigest()
         if evidence is not None and evidence.get("sha256")!=digest:
             raise ValueError("Video changed between validation and publication")
+        workbook_quality=None
+        if suffix=="xlsx":
+            from .artifact_formats import computer_workbook_evidence
+            import asyncio
+            try:
+                workbook_quality=await asyncio.to_thread(computer_workbook_evidence,data)
+            except Exception:
+                # Publication can retain a draft; absent evidence cannot pass the objective gate.
+                workbook_quality=None
         # Same exact publication is idempotent; changed content creates a new
         # immutable version. The owner is fixed outside the model context.
         artifact_id=uuid5(self.run_id,digest+"\x00"+name+"\x00"+mime)
@@ -165,6 +174,11 @@ class ComputerArtifacts:
             if self.quality_receipts is not None:
                 self.quality_receipts[stored["id"]]=quality
             return await record_observation({**stored,"media_validation":quality},source="computer_artifact_readback",verified=True)
+        if workbook_quality is not None:
+            quality={**workbook_quality,"sha256":digest}
+            if self.quality_receipts is not None:
+                self.quality_receipts[stored["id"]]=quality
+            return await record_observation({**stored,"quality_evidence":quality},source="computer_artifact_readback",verified=True)
         return await record_observation(stored,source="computer_artifact_readback",verified=True)
 
 
