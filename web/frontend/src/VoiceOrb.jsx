@@ -145,7 +145,7 @@ export function VoiceOrb() {
         <div className="companion-transcript" id="companion-transcript" aria-label="Live transcript">
           {transcripts.length ? transcripts.map(item => <p key={item.id} data-interim={Boolean(item.interim)}><strong>{item.label}: </strong><span>{item.value}</span></p>) : <p className="dz-voice-transcript-empty">Spoken words will appear here when transcription is available.</p>}
         </div>
-        <p>{browserOnly ? "Speech recognition is provided by your browser and may use an online service. Transcriptions are not automatically sent to the agent." : voiceMode==="openrouter" ? "Speech is transcribed by OpenRouter and submitted to your DragonZpyder agent. The microphone pauses while the agent works and speaks." : "Voice is streamed to the provider. Agent access depends on your voice session."}</p>
+        <p>{browserOnly ? "Speech recognition is provided by your browser and may use an online service. Transcriptions are not automatically sent to the agent." : voiceMode==="openrouter" ? "Speech is transcribed by OpenRouter and submitted to your DragonZpyder agent. One follow-up can wait while the agent works. Capture pauses during playback; stop speaking to interrupt." : "Voice is streamed to the provider. Agent access depends on your voice session."}</p>
       </section>
     </div>
     <audio ref={audioRef} id="companion-audio" autoPlay playsInline />
