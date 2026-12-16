@@ -257,8 +257,8 @@ def bound_review_tools(db_factory,*,owner,allowed,run_id,conversation_id,authori
 
     @tool
     async def record_artifact_research_review(file_id:str,source_sha256:str,assessments:list[dict],
-            material_claims_complete:bool,no_external_claims:bool=False)->dict:
-        """Verifier only. Inspect EVERY text chunk of the exact generated file first. After criterion review, enumerate every material external factual claim using its exact reviewed claim_sha256 and exact file excerpt (10–500 characters). If any material claim lacks evidence, do not attest completeness; report the gap for repair. Use no_external_claims only for a fully inspected file with none. Completeness is an independent reviewer opinion, not universal truth."""
+            material_claims_complete:bool,no_external_claims:bool=False,excluded_claims:list[str]|None=None)->dict:
+        """Verifier only. Inspect EVERY text chunk of the exact generated file first. After criterion review, enumerate every material external factual claim using its exact reviewed claim_sha256 and exact file excerpt (10–500 characters). If an observed claim is unsupported, correct or remove it and list its reviewed digest in excluded_claims, or use mapping=disclosed_unresolved with an exact excerpt that explicitly identifies the claim as unconfirmed or contradicted. Never assert it as established. Use no_external_claims only for a fully inspected file with none. Completeness is an independent reviewer opinion, not universal truth."""
         from .research_claim_review import make_claim_inventory,research_requirements
         try:
             if not isinstance(research_source_records,dict):
@@ -271,7 +271,7 @@ def bound_review_tools(db_factory,*,owner,allowed,run_id,conversation_id,authori
                 raise ValueError("Independent content review required")
             primary,_=research_requirements(objective,True)
             inventory=make_claim_inventory(text,assessments,material_claims_complete,no_external_claims,
-                research_source_records,primary)
+                research_source_records,primary,excluded_claims=excluded_claims)
             review=prior["content_review"]
             await authorize()
             async with db_factory() as db:

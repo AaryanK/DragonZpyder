@@ -4964,6 +4964,9 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     artifact_research=required_artifact_research_review(objective_message,revisions,quality_receipts,
         research_source_records,primary_required,not deferred_request and (primary_required or checks_required))
     delivery["research_claim_review"]=artifact_research
+    from .research_claim_review import inventory_disposition_coverage
+    reviewed_inventories=[quality_receipts[fid]["content_review"]["research_review"] for fid in artifact_research["reviewed"]]
+    answer_reviewed=False
     for info in generated:
         if info["id"] in artifact_research["missing"]:
             info["delivery_state"]="draft_or_unconfirmed"
@@ -4974,6 +4977,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         answer_reviewed=(validate_claim_inventory(receipt,research_source_records,primary_required)
             and receipt["text_sha256"]==_source_hash(normalized.encode()).hexdigest()
             and bool(receipt["claims"]))
+        if answer_reviewed:reviewed_inventories.append(receipt)
         research["answer_claim_review"]={"observed":answer_reviewed,
             "claim_count":len(receipt["claims"]) if answer_reviewed else 0,"semantic_verified":False}
         if not answer_reviewed and report["status"]=="completed":
@@ -4986,9 +4990,16 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         reconcile_failure_response(report,"research_evidence_missing",
             "Requested file claim review is incomplete; independent review of actual delivered content is missing or unsupported.")
         if emit is not None:emit({"type":"reset"})
+    disposition=inventory_disposition_coverage(reviewed_inventories,research_source_records,primary_required)
+    research["claim_dispositions"]=disposition
+    complete_inventory=bool(reviewed_inventories) and not artifact_research["missing"] and (
+        research_answer_review is None or answer_reviewed)
     if (not deferred_request and (primary_required or checks_required) and report["status"]=="completed"
-            and (research["source_persistence_unconfirmed"] or not coverage["observed_claim_count"] or coverage["unresolved_claim_count"]
-                 or (primary_required and coverage["primary_authority_evidenced_claim_count"]!=coverage["observed_claim_count"]))):
+            and (research["source_persistence_unconfirmed"] or not coverage["observed_claim_count"]
+                 or (not complete_inventory and (coverage["unresolved_claim_count"]
+                    or (primary_required and coverage["primary_authority_evidenced_claim_count"]!=coverage["observed_claim_count"])))
+                 or (complete_inventory and (disposition["unaccounted_unresolved_groups"] or disposition["unreviewed_groups"]
+                    or (primary_required and not disposition["supported_delivered_groups"]))))):
         from .runtime import reconcile_failure_response
         reconcile_failure_response(report,"research_evidence_missing",
             "Requested factual or primary-source review remains incomplete: source-role evidence or claim review is missing, contradictory, or unresolved.")

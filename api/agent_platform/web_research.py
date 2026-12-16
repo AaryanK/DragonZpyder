@@ -1504,15 +1504,15 @@ def scoped_research_tools(source_records=None, *, persist_source=None, telemetry
                 "review":item["review"],"durable_evidence_saved":durable,
                 "semantic_claim_verified":False,"primary_source_verified":False})
     @tool("record_research_answer_review")
-    async def review_answer(draft:str,assessments:list[dict],material_claims_complete:bool,no_external_claims:bool=False)->str:
-        """Verifier only. Independently inspect the complete proposed final answer. Enumerate every material external factual statement using its exact reviewed claim_sha256 and exact draft excerpt. Reject unsupported statements and request correction. The root must return the same reviewed draft; changed text requires renewed review. This is reviewer coverage, not proof of truth."""
+    async def review_answer(draft:str,assessments:list[dict],material_claims_complete:bool,no_external_claims:bool=False,excluded_claims:list[str]|None=None)->str:
+        """Verifier only. Independently inspect the complete proposed final answer. Enumerate every material external factual statement using its exact reviewed claim_sha256 and exact draft excerpt. Reject unsupported factual assertions. Report reviewed removed claims in excluded_claims; use mapping=disclosed_unresolved only for an explicitly disputed or unconfirmed statement, never a supported fact. The root must return the same reviewed draft; changed text requires renewed review. This is reviewer coverage, not proof of truth."""
         from .research_claim_review import make_claim_inventory
         try:
             if not isinstance(answer_review,dict) or len(draft)>32000:
                 raise ValueError("Review unavailable")
             async with lock:
                 receipt=make_claim_inventory(draft,assessments,material_claims_complete,no_external_claims,
-                    records,answer_review["primary_required"])
+                    records,answer_review["primary_required"],excluded_claims=excluded_claims)
                 persist=answer_review.get("persist")
                 if persist is not None:
                     from time import monotonic

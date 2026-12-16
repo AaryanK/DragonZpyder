@@ -19,7 +19,7 @@ def _eligible(row,primary):
     return bool(row and row["support"] and not row["contradiction"]
         and not row["unreviewed"] and (not primary or row["authority"]))
 
-def make_claim_inventory(text,assessments,material_claims_complete,no_external_claims,records,primary):
+def make_claim_inventory(text,assessments,material_claims_complete,no_external_claims,records,primary,excluded_claims=None):
     if (not isinstance(text,str) or not text.strip() or len(text)>250000
             or material_claims_complete is not True or type(no_external_claims) is not bool
             or not isinstance(assessments,list) or len(assessments)>128
@@ -29,6 +29,14 @@ def make_claim_inventory(text,assessments,material_claims_complete,no_external_c
     index=research_claim_index(records)
     refs=[]
     seen=set()
+    excluded=[]
+    if excluded_claims is not None and (not isinstance(excluded_claims,list) or len(excluded_claims)>128):
+        raise ValueError("Invalid excluded claim list")
+    for key in excluded_claims or []:
+        row=index.get(key) if _hash(key) else None
+        if not row or row["unreviewed"] or row["claim"] in normalized or key in excluded:
+            raise ValueError("Excluded claim is not reviewed or remains in delivered text")
+        excluded.append(key)
     for item in assessments:
         if not isinstance(item,dict) or set(item) not in ({"claim_sha256","excerpt"},{"claim_sha256","excerpt","mapping"}):
             raise ValueError("Invalid claim assessment")
@@ -39,15 +47,22 @@ def make_claim_inventory(text,assessments,material_claims_complete,no_external_c
         quote=" ".join(excerpt.split())
         row=index.get(key)
         mapping=item.get("mapping","exact")
-        if (mapping not in ("exact","reviewed_paraphrase") or len(quote)<10 or quote not in normalized or not _eligible(row,primary)
-                or (mapping=="exact" and row["claim"] not in quote)
-                or (mapping=="reviewed_paraphrase" and not equivalent_claim_literals(row["claim"],quote))):
+        if mapping not in ("exact","reviewed_paraphrase","disclosed_unresolved") or len(quote)<10 or quote not in normalized or not row or key in excluded:
             raise ValueError("Delivered claim or source review unconfirmed")
+        if mapping=="disclosed_unresolved":
+            # A fact-check may report that an observed statement is contradicted
+            # or unconfirmed. It may never count that statement as supported.
+            if (row["unreviewed"] or _eligible(row,primary) or row["claim"] not in quote
+                    or not re.search(r"\b(?:contradicted|not supported|unconfirmed|insufficient evidence|conflicting|not established|disputed)\b",quote,re.I)):
+                raise ValueError("Unresolved statement must be explicitly disclosed")
+        elif (not _eligible(row,primary) or (mapping=="exact" and row["claim"] not in quote)
+                or (mapping=="reviewed_paraphrase" and not equivalent_claim_literals(row["claim"],quote))):
+            raise ValueError("Delivered factual assertion not supported")
         pair=(key,_digest(quote))
         if pair in seen:raise ValueError("Duplicate claim occurrence")
         seen.add(pair)
         refs.append({"claim_sha256":key,"excerpt_sha256":pair[1],"mapping":mapping})
-    return {"text_sha256":_digest(normalized),"claims":refs,
+    return {"text_sha256":_digest(normalized),"claims":refs,"excluded_claims":excluded,
         "all_material_claims_enumerated":True,"no_external_claims":no_external_claims,
         "primary_required":primary,"reviewer":"verifier_specialist","semantic_verified":False}
 
@@ -62,12 +77,38 @@ def validate_claim_inventory(receipt,records,primary):
     if not isinstance(refs,list) or len(refs)>128 or receipt["no_external_claims"]!=(len(refs)==0):
         return False
     index=research_claim_index(records)
+    excluded=receipt.get("excluded_claims",[])
+    if not isinstance(excluded,list) or len(excluded)>128 or any(not _hash(key) or key not in index or index[key]["unreviewed"] for key in excluded) or len(set(excluded))!=len(excluded):
+        return False
     seen=set()
     for ref in refs:
-        if not isinstance(ref,dict) or ref.get("mapping","exact") not in ("exact","reviewed_paraphrase") or not _hash(ref.get("claim_sha256")) or not _hash(ref.get("excerpt_sha256")):
+        if not isinstance(ref,dict) or ref.get("mapping","exact") not in ("exact","reviewed_paraphrase","disclosed_unresolved") or not _hash(ref.get("claim_sha256")) or not _hash(ref.get("excerpt_sha256")):
             return False
         pair=(ref["claim_sha256"],ref["excerpt_sha256"])
-        if pair in seen or not _eligible(index.get(pair[0]),primary):
-            return False
+        row=index.get(pair[0])
+        if pair in seen or not row or pair[0] in excluded:return False
+        if ref.get("mapping")=="disclosed_unresolved":
+            if row["unreviewed"] or _eligible(row,primary):return False
+        elif not _eligible(row,primary):return False
         seen.add(pair)
     return True
+
+
+def inventory_disposition_coverage(receipts,records,primary):
+    """Combine independently reviewed outputs. Unreviewed observations and
+    unsupported factual assertions never become a supported claim."""
+    index=research_claim_index(records)
+    groups={row["group_id"]:row for row in index.values()}
+    supported=set();disclosed=set();excluded=set()
+    for receipt in receipts:
+        if not validate_claim_inventory(receipt,records,primary):continue
+        for ref in receipt["claims"]:
+            group=index[ref["claim_sha256"]]["group_id"]
+            if ref.get("mapping")=="disclosed_unresolved":disclosed.add(group)
+            else:supported.add(group)
+        excluded.update(index[key]["group_id"] for key in receipt.get("excluded_claims",[]))
+    unresolved={key for key,row in groups.items() if not _eligible(row,primary)}
+    return {"supported_delivered_groups":len(supported),"disclosed_unresolved_groups":len(disclosed),
+        "reviewed_excluded_groups":len(excluded-supported-disclosed),
+        "unaccounted_unresolved_groups":len(unresolved-disclosed-excluded),
+        "unreviewed_groups":sum(bool(row["unreviewed"]) for row in groups.values())}
