@@ -46,3 +46,7 @@ livekit-api>=1,<2
 
 # Standards-based browser Web Push; server-side only.
 pywebpush>=2,<3
+
+# Bounded first-party realtime voice WebSockets.
+websockets>=15,<16
+msgpack>=1.1,<2
