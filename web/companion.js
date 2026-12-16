@@ -229,7 +229,7 @@ async function start(){
       expiryTimer=setTimeout(()=>{if(v===version){cleanup();panel.hidden=false;setStatus("Voice session ended.","idle");}},Math.min(grant.duration_seconds*1000,expiry-Date.now()));
       const {connectOpenRouterVoice}=await import("./frontend/src/openrouter-voice.js");
       if(v!==version)return;
-      const room=await connectOpenRouterVoice({stream:mic,sessionId:call.id,csrf:token,
+      const room=await connectOpenRouterVoice({stream:mic,sessionId:call.id,csrf:token,speechStream:grant.speech_stream==="pcm-v1",
         onRemote:stream=>{if(v===version)browserEvent("voice-output",{stream});},
         onState:(message,kind)=>{if(v===version)setStatus(message,kind);},
         onData:data=>{
