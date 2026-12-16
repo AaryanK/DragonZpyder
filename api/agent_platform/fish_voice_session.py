@@ -143,6 +143,7 @@ async def run(ws,session_id):
     active_eid=None;status_eid=None;discussion_eid=None
     committed_speech=None;committed_task=None;committed_eid=None
     enhanced=policy.enhanced();shared_history=[];resumed_count=0;last_pause_update=-1
+    context_epoch=None
     lock=asyncio.Lock();speech_lock=asyncio.Lock()
     resources=AsyncExitStack()
     async def publish(event):
@@ -162,8 +163,10 @@ async def run(ws,session_id):
         if enhanced:
             if await policy.route(voice._conversation_db,owner,session_id)!="fish":raise ValueError("Fish recognition grant required")
             if not await policy.ready(voice._conversation_db):raise ValueError("Enhanced voice storage unavailable")
+            await policy.prune_context(voice._conversation_db,owner)
             shared_history=await policy.exchanges(voice._conversation_db,owner,session_id)
             discussion_history=[(q,a) for kind,q,a in shared_history if kind=="discussion"][-4:]
+            context_epoch=await policy.context_epoch(voice._conversation_db,owner,session_id)
         if not await voice.speech_budget_ready(ws.app.state.http):raise ValueError("Admission unavailable")
         # Allow for the default model's higher per-hour rate and close overhead.
         reserve=(Decimal(max_seconds+5)*Decimal("0.36")/Decimal(3600)).quantize(Decimal("0.01"),rounding=ROUND_UP)
@@ -239,7 +242,7 @@ async def run(ws,session_id):
                                 await send(provider,{"type":"agent_speaking","speaking":speaking})
                             else:raise ValueError("Invalid voice control")
                 async def recognize():
-                    nonlocal open_turn,discard_through,last_activity,speech_open,audio_lag_ms,status_speech,status_task,status_count,last_status,discussion_task,discussion_speech,discussion_eid,status_eid,resumed_count,last_pause_update
+                    nonlocal open_turn,discard_through,last_activity,speech_open,audio_lag_ms,status_speech,status_task,status_count,last_status,discussion_task,discussion_speech,discussion_eid,status_eid,resumed_count,last_pause_update,context_epoch
                     last_check=0.0
                     async for raw in provider:
                         if time.monotonic()>=last_check:
@@ -274,6 +277,10 @@ async def run(ws,session_id):
                             if discussion_task and not discussion_task.done():discussion_task.cancel()
                         if event["kind"]=="final":
                             eid=uuid5(reserved,"fish-turn:"+str(event["turn"]))
+                            if enhanced:
+                                latest_epoch=await policy.context_epoch(voice._conversation_db,owner,session_id)
+                                if latest_epoch!=context_epoch:
+                                    context_epoch=latest_epoch;shared_history.clear();discussion_history.clear()
                             if enhanced and resumed_count!=last_pause_update:
                                 await send(provider,policy.pause_update(resumed_count))
                                 last_pause_update=resumed_count
@@ -386,6 +393,7 @@ async def run(ws,session_id):
 
                 async def discuss(eid,topic,utterance,language=None):
                     nonlocal last_activity
+                    epoch=context_epoch
                     player=None
                     started_discussion=False
                     try:
@@ -408,9 +416,10 @@ async def run(ws,session_id):
                             canonical_context=[(q,a) for kind,q,a in shared_history if kind=="canonical"][-4:])
                         spoken=await player
                         if result and not utterance.invalid:
-                            await policy.save_exchange(voice._conversation_db,owner,session_id,eid,"discussion",topic,result)
-                            discussion_history.append((topic,result))
-                            shared_history.append(("discussion",topic,result));del shared_history[:-8]
+                            saved=await policy.save_exchange(voice._conversation_db,owner,session_id,eid,"discussion",topic,result,epoch=epoch)
+                            if not enhanced or saved:
+                                discussion_history.append((topic,result))
+                                shared_history.append(("discussion",topic,result));del shared_history[:-8]
                             del discussion_history[:-4]
                             await publish({"kind":"discussion_done","event_id":str(eid),"text":result,"spoken":bool(spoken)})
                         else:
@@ -473,6 +482,7 @@ async def run(ws,session_id):
                     nonlocal active_preview,active_eid,working,last_activity,progress,status_speech,committed_speech,committed_task,committed_eid
                     while True:
                         eid,transcript,language=await turns.get()
+                        epoch=context_epoch
                         working=True
                         await publish({"kind":"accepted","event_id":str(eid),"transcript":transcript,"language_code":language})
                         # A narrow, opt-in conversational fast path uses the
@@ -513,8 +523,8 @@ async def run(ws,session_id):
                             if enhanced:
                                 # A storage failure cannot hide a committed task result.
                                 try:
-                                    await policy.save_exchange(voice._conversation_db,owner,session_id,eid,"canonical",transcript,result["message"])
-                                    shared_history.append(("canonical",transcript,result["message"]));del shared_history[:-8]
+                                    if await policy.save_exchange(voice._conversation_db,owner,session_id,eid,"canonical",transcript,result["message"],epoch=epoch):
+                                        shared_history.append(("canonical",transcript,result["message"]));del shared_history[:-8]
                                 except Exception:pass
                             canonical_audio=bool(enhanced and not early and tts_config() and
                                 not (discussion_task and not discussion_task.done()) and turns.empty() and not speech_open)
