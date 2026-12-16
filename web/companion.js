@@ -6,6 +6,7 @@ const calls=new Set();
 // so a late accepted provider call can be ended rather than orphaned.
 let nativeCall=null,nativePending=null,nativeClosing=null,expiryTimer=null,nativeRoom=null,resumeGrant=null;
 function voiceContext(){return window.dragonzpyderVoiceContext?.()||{available:false,native:false}}
+window.dragonzpyderVoiceBinding=()=>nativeCall&&!nativeCall.closed?{session:nativeCall.context?.session,conversationId:nativeCall.conversationId??null}:null;
 function endNative(call){
   if(!call||call.ending)return call?.ending;
   call.ending=(async()=>{
@@ -213,6 +214,7 @@ async function attachNativeRoom(v,call,grant,context){
         onData:data=>{
           if(v!==version||calls.has(data.event_id))return;
           calls.add(data.event_id);
+          call.conversationId=data.conversation_id;
           row("user-"+data.event_id,"You",String(data.transcript||""));
           row("agent-"+data.event_id,"DragonZpyder",String(data.message||""));
           void window.dragonzpyderCanonicalVoiceResult?.(data,context);
@@ -276,7 +278,7 @@ async function start(){
     window.dispatchEvent(new CustomEvent("dragonzpyder:voice-input",{detail:{stream:mic}}));
     if(native){
       const token=csrf(true);if(!token)throw Error("Secure session missing. Sign in again.");
-      const call={id:crypto.randomUUID(),csrf:token,settled:false,closed:false,ending:null};
+      const call={id:crypto.randomUUID(),csrf:token,settled:false,closed:false,ending:null,context,conversationId:context.conversationId};
       nativeCall=call;nativePending=call;
       let response;
       try{response=await fetch("/dz/v2/personal/voice/sessions",{method:"POST",credentials:"same-origin",
@@ -335,5 +337,5 @@ mute.addEventListener("click",()=>{
   window.dispatchEvent(new CustomEvent("dragonzpyder:voice-mute",{detail:{muted:silent}}));
   if(panel.dataset.state!=="error"&&!(nativeCall&&["working","speaking"].includes(panel.dataset.state)))setStatus(silent?"Microphone muted":"Listening — speak naturally","listening");
 });
-window.addEventListener("keydown",e=>{if(e.ctrlKey&&e.code==="Space"&&!e.repeat&&!e.altKey&&!e.metaKey){e.preventDefault();if(panel.hidden){if(voiceContext().available&&!launch.disabled)start()}else close()}else if(e.key==="Escape"&&!panel.hidden)close()});
+window.addEventListener("keydown",e=>{if(e.ctrlKey&&e.code==="Space"&&!e.repeat&&!e.altKey&&!e.metaKey){e.preventDefault();if(panel.hidden){if(voiceContext().available&&!launch.disabled)start()}else close()}else if(e.key==="Escape"&&!panel.hidden&&(!panel.classList.contains("dz-voice-compact")||panel.contains(document.activeElement)))close()});
 window.addEventListener("pagehide",()=>cleanup());window.addEventListener("dragonzpyder:logout",close);
