@@ -462,7 +462,7 @@ def summarize_agent_result(result: dict) -> dict:
             successful.append(name)
     # Failed delivery or scheduling is not a successful final answer. Use
     # current-turn tool evidence, not the model's confident language.
-    delivery_tools={"create_text_artifact","create_document_artifact","create_spreadsheet_artifact","computer_publish_file"}
+    delivery_tools={"create_text_artifact","create_document_artifact","create_document_from_workspace","create_spreadsheet_artifact","computer_publish_file"}
     terminal_failure=None
     if unresolved_action_failures(turn_messages):
         # A returned response or unrelated successful action cannot establish that
