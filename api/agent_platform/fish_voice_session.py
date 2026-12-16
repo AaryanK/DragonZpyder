@@ -5,6 +5,7 @@ import os
 import hashlib
 import json
 import time
+from decimal import Decimal, ROUND_UP
 from uuid import uuid5
 
 import anyio
@@ -15,6 +16,7 @@ from . import openrouter_voice as voice
 from .fish_realtime_protocol import ASR_MODEL, asr_audio
 from .fish_realtime_transport import asr_key, asr_socket, decode, send, asr_limits, stream_tts, tts_config
 from .fish_voice_preview import Preview, eligible
+from .fish_key_budget import verify_fish_budget
 from usage_ledger import ledger
 
 
@@ -95,6 +97,10 @@ async def run(ws,session_id):
         owner=await voice._owner(req,changing=True)
         await voice.authority(owner,session_id)
         if not await voice.speech_budget_ready(ws.app.state.http):raise ValueError("Admission unavailable")
+        # Allow for the default model's higher per-hour rate and close overhead.
+        reserve=(Decimal(max_seconds+5)*Decimal("0.36")/Decimal(3600)).quantize(Decimal("0.01"),rounding=ROUND_UP)
+        if not await verify_fish_budget(ws.app.state.http,key,"stt:write",reserve):
+            raise ValueError("Recognition key or budget unavailable")
         reserved=await _reserve(owner,session_id)
         # Require durable admission before opening any billable connection.
         from .inference_telemetry import origin_headers,read_correlation
@@ -182,6 +188,9 @@ async def run(ws,session_id):
                     while not preview.invalid and not preview.ended and preview.phrases.empty():
                         await asyncio.sleep(.025)
                     if preview.invalid or preview.phrases.empty():return False
+                    if not await verify_fish_budget(ws.app.state.http,config[0],"tts:write",Decimal("0.02")):
+                        return False
+                    if preview.invalid:return False
                     usage_id=uuid5(eid,"fish-token-preview")
                     preview_corr=read_correlation({k.lower():v for k,v in origin_headers(owner,uuid5(session_id,str(eid)),role="media").items()},
                                                   trusted=True,operation="speech")
