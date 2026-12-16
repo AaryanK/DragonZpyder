@@ -600,3 +600,29 @@ def test_monthly_workbook_evidence_rejects_empty_or_formula_free_periods():
     assert not native_structure_evidence(prompt,req,files,{"a":dict(q,sha256="a"*64)})["missing"]
     assert native_structure_evidence(prompt,req,files,{"a":dict(q,sha256="b"*64)})["missing"]
     book.close()
+
+
+def test_virtual_namespace_preflight_preserves_authority_and_typed_failure():
+    import asyncio,json
+    from types import SimpleNamespace
+    from langchain_core.messages import ToolMessage
+    from agent_platform.progress_guard import virtual_filesystem_preflight
+    from agent_platform.run_telemetry import safe_tool_error_code
+    calls=[]
+    async def handler(request):
+        calls.append(request.tool_call["id"])
+        return ToolMessage(content="File not found",name="read_file",tool_call_id=request.tool_call["id"])
+    async def run():
+        guard=virtual_filesystem_preflight(computer_bound=True,artifacts_bound=True)
+        def req(path,ident):
+            return SimpleNamespace(tool_call={"name":"read_file","id":ident,"args":{"file_path":path}})
+        denied=await guard.awrap_tool_call(req("/tmp/report.xlsx","a"),handler)
+        assert safe_tool_error_code(denied)=="filesystem_namespace_mismatch"
+        assert json.loads(denied.content)["effect_certainty"]=="not_dispatched"
+        assert "computer_read_file" in denied.content and calls==[]
+        missing=await guard.awrap_tool_call(req("/workspace/report.txt","b"),handler)
+        assert safe_tool_error_code(missing)=="filesystem_not_found" and calls==["b"]
+        unbound=virtual_filesystem_preflight()
+        denied=await unbound.awrap_tool_call(req("/tmp/report.xlsx","c"),handler)
+        assert "computer_read_file" not in denied.content and "inspect_attachment" not in denied.content
+    asyncio.run(run())
