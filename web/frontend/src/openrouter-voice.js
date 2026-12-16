@@ -93,7 +93,7 @@ export async function connectOpenRouterVoice({stream,sessionId,csrf,onData,onSta
   source.connect(worklet);worklet.connect(ctx.destination);
   onRemote(sink.stream);
   const playback=ctx.createGain();playback.connect(ctx.destination);
-  let closed=false,muted=false,busy=false,failed=false,speech=null,playing=null,speechVersion=0,resumeAfter=0;
+  let closed=false,muted=false,busy=false,failed=false,speech=null,playing=null,speechVersion=0,resumeAfter=0,queued=null;
   const life=new AbortController();
   const root="/dz/v2/personal/voice/sessions/"+sessionId;
   async function post(path,body,signal){
@@ -158,9 +158,10 @@ export async function connectOpenRouterVoice({stream,sessionId,csrf,onData,onSta
       if(data.status==="no_speech"){onState("Listening — speak naturally","listening");return;}
       if(typeof data.message!=="string"||typeof data.conversation_id!=="string")throw Error("Invalid voice answer");
       onData(data);
-      // Keep capture paused through agent execution and playback. A speaker
-      // echo must never become a new paid agent request.
-      void speak(data);
+      // A follow-up captured during computation takes precedence over
+      // reading the previous answer aloud, but only after it is committed.
+      // An unfinished utterance also takes precedence; do not reset it.
+      if(!queued&&!detector.frames)void speak(data);
      }catch(error){
       if(!closed && error.voiceDetail?.outcome!=="not_submitted"){
         try{
@@ -170,7 +171,7 @@ export async function connectOpenRouterVoice({stream,sessionId,csrf,onData,onSta
             if(!receipt.ok)break;
             const data=await receipt.json();
             if(!closed && data.event_id===id && typeof data.message==="string" && typeof data.conversation_id==="string"){
-              onData(data);void speak(data);return;
+              onData(data);if(!queued&&!detector.frames)void speak(data);return;
             }
             if(data.status!=="accepted")break;
             await new Promise(resolve=>setTimeout(resolve,2000));
@@ -178,22 +179,33 @@ export async function connectOpenRouterVoice({stream,sessionId,csrf,onData,onSta
         }catch{}
       }
       if(!closed){
-        detector.reset();
+        queued=null;detector.reset();
         if(error.voiceDetail?.outcome==="not_submitted" && error.voiceDetail?.code!=="voice_transcription_quota_or_rate_limit"){
           onState(voiceFailureMessage(error.voiceDetail),"listening");
         }else{
-          failed=true;onState(voiceFailureMessage(error.voiceDetail),"error");
+          queued=null;failed=true;onState(voiceFailureMessage(error.voiceDetail),"error");
         }
       }
     }
-    finally{busy=false;}
+    finally{
+      busy=false;
+      const pending=queued;queued=null;
+      if(pending&&!closed&&!muted&&!failed&&!speech)void submit(pending);
+    }
   }
   const detector=new UtteranceDetector(()=>{
-    if(closed||muted||busy||speech||failed)return;
-    onState("Listening…","listening");
-  },frames=>{if(!busy&&!closed&&!muted&&!speech&&!failed)void submit(frames);});
+    if(closed||muted||speech||failed)return;
+    onState(busy?"Working — listening to your follow-up…":"Listening…",busy?"working":"listening");
+  },frames=>{
+    if(closed||muted||speech||failed)return;
+    if(busy){
+      // Bounded queue: never replay or submit in parallel. While a follow-up
+      // waits, additional audio is ignored and the UI explains that boundary.
+      if(!queued){queued=frames;onState("Follow-up queued — waiting for current task…","working");}
+    }else void submit(frames);
+  });
   worklet.port.onmessage=e=>{
-    if(closed||muted||busy||speech||failed||performance.now()<resumeAfter)return;
+    if(closed||muted||queued||speech||failed||performance.now()<resumeAfter)return;
     if(e.data instanceof Float32Array)detector.push(e.data);
   };
   return {
@@ -205,9 +217,9 @@ export async function connectOpenRouterVoice({stream,sessionId,csrf,onData,onSta
       onState(muted?"Microphone muted":"Listening — speak naturally","listening");
       return true;
     },
-    setMuted(value){muted=Boolean(value);detector.reset();},
+    setMuted(value){muted=Boolean(value);queued=null;detector.reset();},
     setPlaybackMuted(value){playback.gain.value=value?0:1;},
-    async disconnect(){if(closed)return;closed=true;life.abort();stopSpeech();detector.reset();worklet.port.onmessage=null;
+    async disconnect(){if(closed)return;closed=true;queued=null;life.abort();stopSpeech();detector.reset();worklet.port.onmessage=null;
       source.disconnect();worklet.disconnect();playback.disconnect();await ctx.close();}
   };
 }
