@@ -1290,3 +1290,17 @@ def test_context_attribution_measures_bytes_without_retaining_payload():
     assert all(r["bytes"]>0 and r["tokens"] is None and r["reserved_output_tokens"]==8192 for r in rows)
     assert all(r["model_call_sequence"]==1 for r in rows)
     assert "private" not in str(rows) and "secret" not in str(rows)
+
+
+def test_admin_surface_retains_completed_reads_before_next_inference():
+    import asyncio
+    from agent_platform.surfaces.admin import AdminReadContext
+    async def run():
+        ctx=AdminReadContext(None,None,"a"*24)
+        saved=[]
+        async def checkpoint():
+            saved.append(list(ctx.completed_evidence))
+        ctx.checkpoint=checkpoint
+        await ctx.retain("usage","#usage",{"data":{"count":3}})
+        assert saved==[[{"view":"usage","route":"#usage","projection":{"data":{"count":3}}}]]
+    asyncio.run(run())
