@@ -2780,7 +2780,7 @@ def checkpoint_video_quality(current, verified):
     receipts={}
     for message in current.get("messages",[]):
         name=getattr(message,"name",None)
-        if (getattr(message,"type",None)!="tool" or name not in ("computer_publish_file","create_document_artifact","create_spreadsheet_artifact")
+        if (getattr(message,"type",None)!="tool" or name not in ("computer_publish_file","create_document_artifact","create_document_from_workspace","create_spreadsheet_artifact")
                 or tool_outcome(message)!="returned"):
             continue
         try:
