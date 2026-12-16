@@ -114,6 +114,7 @@ function validScience(x){
   if(p.kind==="plot")return exact(p,["kind","title","xLabel","yLabel","domain","range","series"])&&label(p.xLabel)&&label(p.yLabel)&&sciInterval(p.domain)&&(p.range===null||sciInterval(p.range))&&bounded(p.series,1,4)&&p.series.every(q=>exact(q,["label","color","expr"])&&label(q.label)&&sciColor(q.color)&&expr(q.expr,true));
   if(p.kind==="value")return exact(p,["kind","title","expr","unit"])&&typeof p.unit==="string"&&p.unit.length<=32&&expr(p.expr);
   if(p.kind==="text")return exact(p,["kind","title","body"])&&label(p.body,1000);
+  if(p.kind==="decision")return exact(p,["kind","title","cases","otherwise"])&&bounded(p.cases,1,4)&&p.cases.every(c=>exact(c,["when","text"])&&expr(c.when)&&label(c.text,500))&&label(p.otherwise,500);
   return false;
  });
 }
@@ -216,6 +217,15 @@ function SciencePlot({panel,env}){
  {samples.some(pts=>pts.some(p=>!Number.isFinite(p[1])))&&<p className="v4-generated-caption">Undefined, out-of-range or computation-limited samples are omitted.</p>}
  <div className="v4-generated-metrics">{panel.series.map((q,i)=><div key={i}><span style={{color:sciColors[q.color]}}>● </span>{q.label}: <ScienceFormula expr={q.expr}/> = <strong>{format(samples[i][inspect][1])}</strong></div>)}</div></>;
 }
+function ScienceDecision({panel,env}){
+ let result=panel.otherwise;
+ for(const c of panel.cases){
+  const v=sciEval(c.when,env);
+  if(!Number.isFinite(v)){result="Recommendation unavailable: a scenario condition is undefined.";break;}
+  if(v!==0){result=c.text;break;}
+ }
+ return <><p role="status">{result}</p><small>Conditional scenario guidance, not a verified prediction or external action.</small></>;
+}
 function ScienceView({data,origin,path}){
  const initial=()=>Object.fromEntries(data.controls.map(c=>[c.id,c.initial]));
  const schema={version:7,type:"scientific_parameters",title:data.title,controls:data.controls,items:data.controls.map(c=>({label:c.id,value:c.initial}))};
@@ -234,7 +244,7 @@ function ScienceView({data,origin,path}){
  const env={pi:Math.PI,e:Math.E,...values};
  return <><div>{data.controls.map(c=><label key={c.id} style={{display:"block",margin:"8px 0"}}>{c.label} <strong>{format(values[c.id])} {c.unit}</strong><input aria-label={c.label} type="range" min={c.min} max={c.max} step={c.step} value={values[c.id]} onChange={e=>{if(c.id==="t")stopClock();setValues(old=>({...old,[c.id]:Number(e.target.value)}));}} style={{display:"block",width:"100%"}}/></label>)}
  {!!data.controls.length&&<div style={{display:"flex",gap:8,flexWrap:"wrap"}}><button type="button" onClick={()=>{stopClock();setValues(initial());}}>Reset parameters</button>{time&&<button type="button" aria-pressed={playing} onClick={toggleClock}>{playing?"Pause animation":"Play animation"}</button>}</div>}</div>
- <div className={"v4-generated-layout v4-generated-cols-"+data.columns}>{data.panels.map((p,i)=><section key={i} className="v4-generated-ui v4-generated-nested" aria-label={p.title}><h3>{p.title}</h3>{p.kind==="scene"?<ScienceScene panel={p} env={env} controls={data.controls} setValues={setValues}/>:p.kind==="plot"?<SciencePlot panel={p} env={env}/>:p.kind==="value"?<><ScienceFormula expr={p.expr}/><p><output aria-label={p.title} style={{fontSize:"1.35rem",fontWeight:600}}>{format(sciEval(p.expr,env))} {p.unit}</output></p></>:<p>{p.body}</p>}</section>)}</div>
+ <div className={"v4-generated-layout v4-generated-cols-"+data.columns}>{data.panels.map((p,i)=><section key={i} className="v4-generated-ui v4-generated-nested" aria-label={p.title}><h3>{p.title}</h3>{p.kind==="scene"?<ScienceScene panel={p} env={env} controls={data.controls} setValues={setValues}/>:p.kind==="plot"?<SciencePlot panel={p} env={env}/>:p.kind==="value"?<><ScienceFormula expr={p.expr}/><p><output aria-label={p.title} style={{fontSize:"1.35rem",fontWeight:600}}>{format(sciEval(p.expr,env))} {p.unit}</output></p></>:p.kind==="decision"?<ScienceDecision panel={p} env={env}/>:<p>{p.body}</p>}</section>)}</div>
  {!!data.controls.length&&<><div className="dz-sheet-actions"><span role="status">{saved.status} · simulation parameters only</span><button type="button" disabled={!saved.canSave||playing} onClick={saved.save}>Save parameters</button><button type="button" disabled={!saved.canReload} onClick={()=>{stopClock();saved.reload();}}>Reload saved parameters</button></div><DatasetConflictRecovery state={saved} labels={data.controls.map(c=>c.label)}/><p className="v4-generated-caption">Changes are local until explicitly saved to this conversation; no external record changes.</p></>}</>;
 }
 
