@@ -232,6 +232,13 @@ async function start(){
       const room=await connectOpenRouterVoice({stream:mic,sessionId:call.id,csrf:token,speechStream:grant.speech_stream==="pcm-v1",
         recognitionStream:grant.recognition_stream==="fish-asr-v1",
         onDraft:text=>{if(v===version)browserEvent("voice-draft",{text});},
+        onRecognitionEnd:({message,pending})=>{
+          if(v!==version)return;
+          // A terminal recognition event owns microphone cleanup. Do not
+          // automatically start a new provider connection or replay an agent turn.
+          cleanup();panel.hidden=false;
+          setStatus(pending.length?"Voice disconnected during an accepted task. Check its outcome in chat before repeating.":message,"error");
+        },
         onRemote:stream=>{if(v===version)browserEvent("voice-output",{stream});},
         onState:(message,kind)=>{if(v===version)setStatus(message,kind);},
         onData:data=>{
