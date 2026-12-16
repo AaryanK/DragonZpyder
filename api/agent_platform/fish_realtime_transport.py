@@ -11,13 +11,29 @@ from .fish_realtime_protocol import ASR_URL, ASR_MODEL, TTS_URL, TTS_MODEL, AsrT
 
 MAX_PACKET=256*1024
 MAX_SECONDS=60
+MAX_ASR_SECONDS=300
+
+
+def asr_limits():
+    """Operator-configurable evaluation envelope; malformed values fail closed.
+
+    Existing voice grants expire after five minutes. Never extend authority here.
+    """
+    try:
+        duration=int(os.getenv("DRAGONZPYDER_FISH_ASR_MAX_SECONDS","60"))
+        idle=int(os.getenv("DRAGONZPYDER_FISH_ASR_IDLE_SECONDS","25"))
+    except ValueError:
+        return None
+    if not 30<=duration<=MAX_ASR_SECONDS or not 10<=idle<=min(120,duration):
+        return None
+    return duration,idle
 
 
 def asr_key():
     key=os.getenv("DRAGONZPYDER_FISH_STREAM_ASR_API_KEY","")
     return key if (os.getenv("RAILWAY_ENVIRONMENT_NAME") in ("development","test")
         and os.getenv("DRAGONZPYDER_FISH_STREAM_ASR_EVALUATION")=="1"
-        and len(key)>=20) else ""
+        and len(key)>=20 and asr_limits() is not None) else ""
 
 
 def tts_config():
@@ -71,14 +87,22 @@ async def stream_tts(phrases, *, connector=connect, configuration=None):
             async def write():
                 async for phrase in phrases:
                     await send(socket,protocol.text(phrase))
+                    # The admitted caller has already formed a complete phrase.
+                    # Flush at this boundary rather than waiting for more tokens.
+                    await send(socket,protocol.flush())
                 await send(socket,protocol.stop())
             task=asyncio.create_task(write())
+            receiver=None
             total=0
             try:
                 while True:
                     if task.done():
                         task.result()
-                    packet=decode(await socket.recv())
+                    receiver=asyncio.create_task(socket.recv())
+                    done,_=await asyncio.wait((receiver,task),return_when=asyncio.FIRST_COMPLETED)
+                    if task in done:task.result()
+                    packet=decode(await receiver)
+                    receiver=None
                     if packet.get("event")=="audio":
                         audio=packet.get("audio")
                         if not isinstance(audio,bytes) or not audio or len(audio)%2:
@@ -95,4 +119,5 @@ async def stream_tts(phrases, *, connector=connect, configuration=None):
                         raise ValueError("Unapproved TTS response")
             finally:
                 task.cancel()
-                await asyncio.gather(task,return_exceptions=True)
+                if receiver:receiver.cancel()
+                await asyncio.gather(task,*([receiver] if receiver else []),return_exceptions=True)
