@@ -60,7 +60,7 @@ def tool_family(name):
         return name
     if name in {"search_apps","search_tools","describe_tool","invoke_tool","operly_search","operly_execute"}:
         return name
-    if name in {"create_text_artifact","create_document_artifact","create_spreadsheet_artifact","inspect_attachment"}:
+    if name in {"create_text_artifact","create_document_artifact","create_document_from_workspace","create_spreadsheet_artifact","inspect_attachment"}:
         return "artifact_capability"
     if name.startswith(("computer_","mcp_read_","operly_")):
         return name.split("_",1)[0]+"_capability"
