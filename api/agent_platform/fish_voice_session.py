@@ -155,6 +155,7 @@ async def run(ws,session_id):
         owner=await voice._owner(req,changing=True)
         await voice.authority(owner,session_id)
         if enhanced:
+            if await policy.route(voice._conversation_db,owner,session_id)!="fish":raise ValueError("Fish recognition grant required")
             if not await policy.ready(voice._conversation_db):raise ValueError("Enhanced voice storage unavailable")
             shared_history=await policy.exchanges(voice._conversation_db,owner,session_id)
             discussion_history=[(q,a) for kind,q,a in shared_history if kind=="discussion"][-4:]
