@@ -197,6 +197,14 @@ export async function connectOpenRouterVoice({stream,sessionId,csrf,onData,onSta
     if(e.data instanceof Float32Array)detector.push(e.data);
   };
   return {
+    interruptSpeech(){
+      if(closed||failed||!speech)return false;
+      stopSpeech();detector.reset();
+      // Do not submit the speaker's residual echo as a new utterance.
+      resumeAfter=performance.now()+350;
+      onState(muted?"Microphone muted":"Listening — speak naturally","listening");
+      return true;
+    },
     setMuted(value){muted=Boolean(value);detector.reset();},
     setPlaybackMuted(value){playback.gain.value=value?0:1;},
     async disconnect(){if(closed)return;closed=true;life.abort();stopSpeech();detector.reset();worklet.port.onmessage=null;
