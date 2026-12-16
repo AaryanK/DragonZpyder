@@ -542,7 +542,7 @@ def inference_failure_code(error: Exception) -> str | None:
                     return "INFERENCE_REQUEST_REJECTED"
             if status == 502:
                 # Require the typed internal gateway envelope, never prose.
-                from .gateway_protocol import OUTPUT_LIMIT_CODE, TOOL_SELECTION_CODE, INVALID_TOOL_ARGUMENTS_CODE, PROVIDER_ACCESS_DENIED_CODE
+                from .gateway_protocol import OUTPUT_LIMIT_CODE, TOOL_SELECTION_CODE, INVALID_TOOL_ARGUMENTS_CODE, PROVIDER_ACCESS_DENIED_CODE, TOOL_BATCH_CODE
                 body = getattr(current, "body", None)
                 if isinstance(body, dict):
                     detail = body.get("error", body)
@@ -553,6 +553,8 @@ def inference_failure_code(error: Exception) -> str | None:
                             return "INFERENCE_OUTPUT_LIMIT_REACHED"
                         if detail.get("code") == INVALID_TOOL_ARGUMENTS_CODE:
                             return "INFERENCE_INVALID_TOOL_ARGUMENTS"
+                        if detail.get("code") == TOOL_BATCH_CODE:
+                            return "INFERENCE_TOOL_BATCH_REJECTED"
                         if detail.get("code") == TOOL_SELECTION_CODE:
                             return "INFERENCE_TOOL_SELECTION_REJECTED"
             if status in (502, 503, 504):
@@ -568,6 +570,7 @@ _INFERENCE_RECOVERY_REASONS = {
     "INFERENCE_TOOL_SELECTION_REJECTED": "inference_tool_selection_rejected",
     "INFERENCE_REQUEST_REJECTED": "inference_request_rejected",
     "INFERENCE_INVALID_TOOL_ARGUMENTS": "inference_invalid_tool_arguments",
+    "INFERENCE_TOOL_BATCH_REJECTED": "inference_tool_batch_rejected",
     "INFERENCE_PAYMENT_REQUIRED": "inference_payment_required",
     "INFERENCE_PROVIDER_ACCESS_DENIED": "inference_provider_access_denied",
 }
