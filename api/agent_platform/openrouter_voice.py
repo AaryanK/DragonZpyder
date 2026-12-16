@@ -23,7 +23,7 @@ from uuid import UUID,uuid5
 from pathlib import Path
 
 import asyncpg
-from fastapi import APIRouter,HTTPException,Request
+from fastapi import APIRouter,HTTPException,Request,WebSocket
 from fastapi.responses import JSONResponse,StreamingResponse
 from pydantic import BaseModel,ConfigDict,Field
 from .first_party_chat import _owner,_conversation_db,_require_conversation,_chat_owned,ChatInput
@@ -361,6 +361,9 @@ async def start(payload:SessionOffer,request:Request):
     if (payload.source=="browser" and os.getenv("DRAGONZPYDER_FISH_FREE_TTS_EVALUATION")=="1"
         and os.getenv("RAILWAY_ENVIRONMENT_NAME") in ("development","test")):
         result["speech_stream"]="pcm-v1"
+    if payload.source=="browser":
+        from .fish_realtime_transport import asr_key
+        if asr_key():result["recognition_stream"]="fish-asr-v1"
     if bridge_token:result["bridge_token"]=bridge_token
     return JSONResponse(result,headers={"cache-control":"no-store","referrer-policy":"no-referrer"})
 
@@ -515,3 +518,9 @@ async def end(session_id:UUID,request:Request):
             WHERE owner_id=$1 AND session_id=$2 AND transport='openrouter' RETURNING session_id""",owner,session_id)
     if row is None:raise HTTPException(404,"Voice session not found")
     return {"session_id":str(session_id),"state":"closed"}
+
+
+@router.websocket("/v2/personal/voice/sessions/{session_id}/recognition")
+async def fish_recognition(session_id:UUID,websocket:WebSocket):
+    from .fish_voice_session import run
+    await run(websocket,session_id)
