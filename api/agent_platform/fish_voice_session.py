@@ -18,12 +18,15 @@ from .fish_realtime_protocol import ASR_MODEL, asr_audio
 from .fish_realtime_transport import asr_key, asr_socket, decode, send, asr_limits, stream_tts, tts_config
 from .fish_voice_preview import Preview, eligible
 from .fish_voice_progress import VoiceProgress, StatusSpeech, status_question
+from .fish_voice_discussion import DiscussionSpeech, discussion_request, generate as generate_discussion, enabled as discussion_enabled
 from .fish_key_budget import verify_fish_budget
 from usage_ledger import ledger
 
 
 ASR_MARKER=hashlib.sha256(b"fish-asr-stream-v1").hexdigest()
 MAX_MEDIA_CONNECTIONS=12
+DISCUSSION_MARKER=hashlib.sha256(b'fish-read-only-discussion-v1').hexdigest()
+MAX_DISCUSSIONS=4
 
 
 async def _reserve(owner,session_id,db):
@@ -50,6 +53,35 @@ async def _reserve(owner,session_id,db):
         owner,session_id,event,uuid5(session_id,str(event)),ASR_MARKER)
     if saved is None:raise HTTPException(409,"Recognition connection already attempted")
     return event,remaining
+
+
+async def reserve_discussion(owner,session_id,event_id):
+    """Share the canonical daily inference allowance; reserve before dispatch."""
+    if not discussion_enabled():raise HTTPException(503,"Discussion unavailable")
+    await voice.authority(owner,session_id)
+    rid=uuid5(session_id,str(event_id))
+    async with voice._conversation_db() as db:
+        async with db.transaction():
+            await db.execute("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",
+                "dz-fish-discussion:"+owner+":"+str(session_id))
+            count=await db.fetchval("""SELECT count(*) FROM dz_openrouter_voice_turns
+                WHERE owner_id=$1 AND session_id=$2 AND audio_sha256=$3""",owner,session_id,DISCUSSION_MARKER)
+            if count>=MAX_DISCUSSIONS:raise HTTPException(429,"Discussion allowance reached")
+            saved=await db.fetchval("""INSERT INTO dz_openrouter_voice_turns
+                (owner_id,session_id,event_id,request_id,audio_sha256)
+                VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING RETURNING event_id""",
+                owner,session_id,event_id,rid,DISCUSSION_MARKER)
+            if saved is None:raise HTTPException(409,"Discussion already attempted")
+            daily_limit=max(1,min(250,int(os.getenv("DRAGONZPYDER_FIRST_PARTY_DAILY_CALLS","25"))))
+            admitted=await db.fetchval("""INSERT INTO dz_first_party_daily_quota
+                (owner_id,quota_day,reserved_calls)
+                VALUES($1,(now() AT TIME ZONE 'UTC')::date,1)
+                ON CONFLICT (owner_id,quota_day) DO UPDATE
+                SET reserved_calls=dz_first_party_daily_quota.reserved_calls+1
+                WHERE dz_first_party_daily_quota.reserved_calls<$2
+                RETURNING reserved_calls""",owner,daily_limit)
+            if admitted is None:raise HTTPException(429,"Daily Agent request allowance reached")
+    return rid
 
 
 async def final_turn(owner,session_id,event,transcript,request,progress=None):
@@ -100,7 +132,8 @@ async def run(ws,session_id):
     working=False;speaking=False;last_activity=time.monotonic();speech_open=False
     progress=None;status_speech=None;status_task=None;status_count=0;last_status=0.0
     audio_lag_ms=0
-    lock=asyncio.Lock()
+    discussion_task=None;discussion_speech=None;discussion_history=[]
+    lock=asyncio.Lock();speech_lock=asyncio.Lock()
     resources=AsyncExitStack()
     async def publish(event):
         async with lock:
@@ -169,13 +202,15 @@ async def run(ws,session_id):
                             elif control=={"interrupt":True}:
                                 if active_preview:active_preview.cancel()
                                 if status_speech:status_speech.cancel()
+                                if discussion_speech:discussion_speech.cancel()
+                                if discussion_task and not discussion_task.done():discussion_task.cancel()
                             elif set(control)=={"speaking"} and type(control["speaking"]) is bool:
                                 speaking=control["speaking"]
                                 last_activity=time.monotonic()
                                 await send(provider,{"type":"agent_speaking","speaking":speaking})
                             else:raise ValueError("Invalid voice control")
                 async def recognize():
-                    nonlocal open_turn,discard_through,last_activity,speech_open,audio_lag_ms,status_speech,status_task,status_count,last_status
+                    nonlocal open_turn,discard_through,last_activity,speech_open,audio_lag_ms,status_speech,status_task,status_count,last_status,discussion_task,discussion_speech
                     last_check=0.0
                     async for raw in provider:
                         if time.monotonic()>=last_check:
@@ -204,8 +239,21 @@ async def run(ws,session_id):
                         if event["kind"]=="user_turn":
                             if active_preview:active_preview.cancel()
                             if status_speech:status_speech.cancel()
+                            if discussion_speech:discussion_speech.cancel()
+                            if discussion_task and not discussion_task.done():discussion_task.cancel()
                         if event["kind"]=="final":
                             eid=uuid5(reserved,"fish-turn:"+str(event["turn"]))
+                            topic=discussion_request(event["text"]) if discussion_enabled() else None
+                            if topic:
+                                if discussion_task and not discussion_task.done():
+                                    await publish({"kind":"discussion_unavailable","event_id":str(eid),"reason":"previous_discussion_ending"})
+                                    continue
+                                if active_preview:active_preview.cancel()
+                                if status_speech:status_speech.cancel()
+                                discussion_speech=DiscussionSpeech()
+                                discussion_task=asyncio.create_task(discuss(eid,topic,discussion_speech))
+                                discussion_task.add_done_callback(lambda done:None if done.cancelled() else done.exception())
+                                continue
                             if working and progress is not None and status_question(event["text"]):
                                 # A genuine read-only question does not enter the
                                 # mutation queue or launch another model run.
@@ -231,13 +279,19 @@ async def run(ws,session_id):
                         else:
                             await publish(event)
                 async def play_preview(eid,preview,channel='preview'):
+                    # All provider speech streams share one audio admission lane.
+                    async with speech_lock:
+                        return await play_speech(eid,preview,channel)
+
+                async def play_speech(eid,preview,channel):
                     # Wait for the first admitted phrase before opening synthesis.
                     config=tts_config()
                     if not config:return False
                     while not preview.invalid and not preview.ended and preview.phrases.empty():
                         await asyncio.sleep(.025)
                     if preview.invalid or preview.phrases.empty():return False
-                    if not await verify_fish_budget(ws.app.state.http,config[0],"tts:write",Decimal("0.02")):
+                    reserve=Decimal("0.06") if channel=="discussion" else Decimal("0.02")
+                    if not await verify_fish_budget(ws.app.state.http,config[0],"tts:write",reserve):
                         return False
                     if preview.invalid:return False
                     usage_id=uuid5(eid,"fish-"+channel+"-speech")
@@ -245,16 +299,24 @@ async def run(ws,session_id):
                                                   trusted=True,operation="speech")
                     if not await ledger.record(request_id=str(usage_id),app_id="agent-voice",trace_id=usage_id.hex,
                         requested_model="fish-audio/s3-pro-free",served_model=None,generation_id=None,status="reserved",duration_ms=0,
-                        response=None,request_payload={"model":"s3-pro-free","max_chars":240},**preview_corr):
+                        response=None,request_payload={"model":"s3-pro-free","max_chars":1200 if channel=="discussion" else 240},**preview_corr):
                         return False
-                    start=time.monotonic();total=0;success=False
+                    start=time.monotonic();total=0;success=False;first_audio=None
                     async def relay():
-                        nonlocal total
+                        nonlocal total,first_audio
                         async for audio in stream_tts(preview.input(),configuration=config):
                             if preview.invalid:return False
                             await voice.authority(owner,session_id)
                             for offset in range(0,len(audio),4800):
-                                chunk=audio[offset:offset+4800];total+=len(chunk)
+                                if preview.invalid:return False
+                                chunk=audio[offset:offset+4800]
+                                if first_audio is None:first_audio=time.monotonic()
+                                # Keep at most one second of synthesized PCM ahead of
+                                # playback, rather than overflowing browser buffers.
+                                ahead=total/48000-(time.monotonic()-first_audio)-1
+                                if ahead>0:await asyncio.sleep(ahead)
+                                if preview.invalid:return False
+                                total+=len(chunk)
                                 await publish({"kind":channel+"_pcm","event_id":str(eid),"data":base64.b64encode(chunk).decode("ascii")})
                         return not preview.invalid and total>=16
                     player=asyncio.create_task(relay());cancel=asyncio.create_task(preview.cancelled.wait())
@@ -277,6 +339,47 @@ async def run(ws,session_id):
                                 success=bool(success and not audit_scope.cancel_called and recorded)
                             except Exception:success=False
                     return success
+
+                async def discuss(eid,topic,utterance):
+                    nonlocal last_activity
+                    player=None
+                    started_discussion=False
+                    try:
+                        rid=await reserve_discussion(owner,session_id,eid)
+                        if utterance.invalid:return
+                        await publish({"kind":"discussion_started","event_id":str(eid),"topic":topic})
+                        started_discussion=True
+                        async def audio_lane():
+                            try:return await play_preview(eid,utterance,channel="discussion")
+                            finally:utterance.disable_audio()
+                        player=asyncio.create_task(audio_lane())
+                        async def authorize():await voice.authority(owner,session_id)
+                        async def on_text(delta):
+                            await publish({"kind":"discussion_delta","event_id":str(eid),"text":delta})
+                        result=await generate_discussion(owner=owner,event_id=rid,question=topic,
+                            history=list(discussion_history),progress=progress.projection() if progress else None,
+                            speech=utterance,authorize=authorize,on_text=on_text)
+                        spoken=await player
+                        if result and not utterance.invalid:
+                            discussion_history.append((topic,result))
+                            del discussion_history[:-4]
+                            await publish({"kind":"discussion_done","event_id":str(eid),"text":result,"spoken":bool(spoken)})
+                        else:
+                            await publish({"kind":"discussion_reset","event_id":str(eid)})
+                    except asyncio.CancelledError:
+                        if started_discussion:
+                            try:await publish({"kind":"discussion_reset","event_id":str(eid)})
+                            except Exception:pass
+                        raise
+                    except Exception:
+                        try:await publish({"kind":"discussion_reset" if started_discussion else "discussion_unavailable","event_id":str(eid)})
+                        except Exception:pass
+                    finally:
+                        utterance.cancel()
+                        if player:
+                            player.cancel()
+                            await asyncio.gather(player,return_exceptions=True)
+                        last_activity=time.monotonic()
 
                 async def execute():
                     nonlocal active_preview,working,last_activity,progress,status_speech
@@ -323,7 +426,7 @@ async def run(ws,session_id):
                     while True:
                         await asyncio.sleep(1)
                         # Do not interrupt an active turn or ongoing agent task.
-                        safe_to_pause=not (working or speaking or speech_open or not turns.empty())
+                        safe_to_pause=not (working or speaking or speech_open or not turns.empty() or (discussion_task and not discussion_task.done()))
                         now=time.monotonic()
                         if safe_to_pause and now-started>=max_seconds-4:
                             await publish({"kind":"media_window_ended","resumable":True})
@@ -341,6 +444,8 @@ async def run(ws,session_id):
     finally:
         if status_speech:status_speech.cancel()
         if status_task:tasks.append(status_task)
+        if discussion_speech:discussion_speech.cancel()
+        if discussion_task:tasks.append(discussion_task)
         for task in tasks:task.cancel()
         with anyio.CancelScope(shield=True):
             with anyio.move_on_after(3):
