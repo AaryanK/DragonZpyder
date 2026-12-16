@@ -48,7 +48,7 @@ def bounded_projection(value, *, maximum=48000, record_limit=30):
     projected=compact(value)
     encoded=json.dumps(projected,default=str,ensure_ascii=False)
     if len(encoded)<=maximum:
-        return {"data":projected,"projection_note":f"Lists are limited to {record_limit} entries; source limits also apply. Do not infer missing activity."}
+        return {"data":json.loads(encoded),"projection_note":f"Lists are limited to {record_limit} entries; source limits also apply. Do not infer missing activity."}
     # Preserve source availability and small samples; never return broken JSON.
     return {"state":"partial","projection_note":"Result exceeded model context bound; use narrower filters or the linked admin page.",
             "source_states":{k:{"state":v.get("state","unknown"),"returned":len(v.get("rows",[]))}
