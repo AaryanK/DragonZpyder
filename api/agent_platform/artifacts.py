@@ -592,8 +592,7 @@ def native_tools(db_factory, *, owner, allowed_ids, run_id, authorize=None, qual
     if delivery_roles:
         from langchain.tools import ToolRuntime
 
-        @tool
-        async def create_document_from_workspace(name:str,kind:str,specification_path:str,runtime:ToolRuntime)->str:
+        async def create_document_from_workspace(name:str,kind:str,specification_path:str,runtime)->str:
             """Render and independently read back a document from a JSON specification in the authorized virtual /workspace. Write/edit the JSON incrementally using existing virtual filesystem tools, then pass only its path here. The exact same native renderer, quality, storage and authorization checks apply. No real disk paths or remote URLs."""
             try:
                 await check_authority()
@@ -601,6 +600,8 @@ def native_tools(db_factory, *, owner, allowed_ids, run_id, authorize=None, qual
             except (ValueError,TypeError,UnicodeError,RecursionError,AttributeError):
                 raise ToolException("Invalid or missing workspace JSON specification; correct the draft before publication") from None
             return await create_document_artifact.coroutine(name=name,kind=kind,specification=spec)
+        create_document_from_workspace.__annotations__["runtime"]=ToolRuntime
+        create_document_from_workspace=tool(create_document_from_workspace)
         create_document_from_workspace.handle_tool_error=True
         create_document_from_workspace.handle_validation_error="Invalid workspace document arguments."
         result.append(create_document_from_workspace)
