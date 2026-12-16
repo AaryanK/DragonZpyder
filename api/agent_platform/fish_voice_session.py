@@ -364,7 +364,9 @@ async def run(ws,session_id):
                         await publish({"kind":"discussion_started","event_id":str(eid),"topic":topic})
                         started_discussion=True
                         async def audio_lane():
-                            try:return await play_preview(eid,utterance,channel="discussion")
+                            try:
+                                complete=await play_preview(eid,utterance,channel="discussion")
+                                return bool(complete and utterance.audio_available)
                             finally:utterance.disable_audio()
                         player=asyncio.create_task(audio_lane())
                         async def authorize():await voice.authority(owner,session_id)
