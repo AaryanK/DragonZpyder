@@ -12,14 +12,16 @@ TTS_URL = "wss://api.fish.audio/v1/tts/live"
 MAX_TEXT = 12000
 
 
-def asr_config():
-    return {"type": "config", "protocol_version": 1,
+def asr_config(*,terms=(),history=()):
+    config={"type": "config", "protocol_version": 1,
             "audio": {"format": "pcm_s16le", "sample_rate": 16000, "channels": 1},
             "language_hints": [],
             "turn_detection": {"mode": "auto", "eager": True},
             "results": {"drafts": True, "ignore_timestamps": False,
                         "diarize": False, "tag_audio_events": False,
                         "primary_speaker": True, "text_format": "written"}}
+    if terms or history:config["context"]={"terms":list(terms),"history":list(history)}
+    return config
 
 
 def asr_audio(pcm: bytes):
