@@ -37,6 +37,10 @@ class AsrTurns:
         self.seq = None
         self.committed = -1
         self.eager = None
+        self.open_turn = None
+        self.user_turn = None
+        self.received_ms = 0
+        self.processed_ms = 0
 
     def accept(self, event: dict):
         if self.closed:
@@ -47,6 +51,16 @@ class AsrTurns:
             raise ValueError("Invalid ASR event sequence")
         self.seq = seq
         kind = event.get("type")
+        # Watermarks are diagnostic, not authorization. Reject inconsistent
+        # metadata without ever using provisional text to submit an instruction.
+        received=event.get("audio_received_ms")
+        processed=event.get("audio_processed_ms")
+        if type(received) is int and type(processed) is int and 0<=processed<=received:
+            self.received_ms=max(self.received_ms,received)
+            self.processed_ms=max(self.processed_ms,processed)
+        if kind=="error" and event.get("recoverable") is True and event.get("error_type")=="engine_error":
+            self.eager=None
+            return {"kind":"recoverable_error"}
         if kind in ("error", "session_done"):
             self.closed = True
             self.eager = None
@@ -60,7 +74,7 @@ class AsrTurns:
         if not self.ready:
             self.closed = True
             raise ValueError("ASR session not ready")
-        if kind not in ("draft", "eager_end_of_turn", "turn_resumed",
+        if kind not in ("speech_start", "draft", "eager_end_of_turn", "turn_resumed",
                          "user_turn_taken", "user_backchannel", "committed"):
             return None
         turn = event.get("turn_index")
@@ -68,11 +82,16 @@ class AsrTurns:
             raise ValueError("Invalid ASR turn")
         if turn <= self.committed:
             return None
+        if kind == "speech_start":
+            self.open_turn=turn
+            return {"kind":"speech_start","turn":turn}
         if kind == "turn_resumed":
             if self.eager == turn:
                 self.eager = None
             return {"kind": "resume", "turn": turn}
         if kind == "user_turn_taken":
+            if self.user_turn==turn:return None
+            self.user_turn=turn
             return {"kind": "user_turn", "turn": turn}
         if kind == "user_backchannel":
             return {"kind": "backchannel", "turn": turn}
@@ -86,11 +105,16 @@ class AsrTurns:
             return {"kind": "preview", "turn": turn, "text": text}
         self.committed = turn
         self.eager = None
+        if self.open_turn==turn:self.open_turn=None
         # Explicit classification is required by this stricter local policy.
         # Empty, degraded, ambiguous and non-user turns cannot dispatch.
         if event.get("user_turn") is not True or event.get("degraded") is not False or not text.strip():
             return {"kind": "ignored", "turn": turn}
-        return {"kind": "final", "turn": turn, "text": text.strip()}
+        result={"kind": "final", "turn": turn, "text": text.strip()}
+        language=event.get("language_code")
+        if isinstance(language,str) and 1<=len(language)<=35 and all(c.isascii() and (c.isalnum() or c in "-_") for c in language):
+            result["language_code"]=language
+        return result
 
 
 class TtsInput:
