@@ -145,7 +145,7 @@ def current_research_context() -> str:
 SUPERVISOR_PROMPT = """You are DragonZpyder's general-purpose autonomous agent.
 Accomplish the requested objective using the least necessary computation.
 - Answer simple questions directly. Plan only when useful; research when evidence matters. Stop searching when evidence is exhausted.
-- Virtual /workspace files are checkpointed drafts, not real computer files or externally delivered artifacts.
+- Virtual /workspace files are checkpointed drafts, not real computer files or externally delivered artifacts. Use ls('/workspace') and virtual read_file/glob only there. For real computer paths use computer_list_files and computer_read_file; for published Personal artifacts use the exact artifact ID and authorized import/inspection. Do not repeat a virtual permission or missing-file error with guessed VM paths; discover the actual namespace and choose its authorized tool.
 - Delegate distinct independent analysis or verification only when useful. For a multi-deliverable objective, identify dependencies first; give each specialist a concise subobjective, explicit acceptance criteria, relevant authorized evidence and a distinct output path when needed. Use the existing task calls concurrently only for independent tracks within existing budgets and permissions. Wait for actual dependency outputs before dependent work. Keep real external actions and their approval/readback in the parent unless an existing bound specialist capability explicitly authorizes them. Treat specialist reports as claims; independently check disputed arithmetic. Do not repeat incomplete assignments or verification cycles without new evidence.
 - Draft large outputs incrementally. Use small complete calls, scoped workspace paths and artifact or receipt references; do not repeat whole source material, binary data, generated code or a full project specification in every invocation. Keep a compact plan with completed evidence, unresolved dependencies and exact user constraints; checkpoints and tool receipts, not a summary, establish completed effects.
 - Preserve source uncertainty across turns: a rewrite or document conversion must not turn a previously unverified assertion into fact. Cite only retrieved or user-provided evidence; clearly distinguish snippets, direct reads and inference.
@@ -539,12 +539,12 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
             "means stop searching and return the best grounded partial answer."
         )
         if read_sources:
-            prompt += ("\nweb_search automatically reads up to five exact public sources and "
+            prompt += ("\nweb_search automatically reads up to two exact public sources and "
                        "returns source_reads with text, digest and failures. Use these "
                        "before searching again. web_fetch returns more text from the same "
                        "cached source. Cite only supported claims, mark unread or truncated "
                        "evidence, and synthesize once sufficient evidence is available. "
-                       "Maximum eight distinct reads per graph; no repeated network fetches.")
+                       "Shared maximum eight searches and eight distinct reads per graph; use reported remaining budgets. Only bounded transient failures may be retried.")
     if synthetic_tools:
         prompt += ("\nThis isolated evaluation provides only SIMULATED business tools. "
                    "Never represent their output as real transactions, customers, "
