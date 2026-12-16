@@ -464,8 +464,15 @@ async def speech(session_id:UUID,event_id:UUID,index:int,request:Request):
         async def authorized_frames():
             iterator=response.body_iterator
             try:
+                loop=asyncio.get_running_loop()
+                next_check=0.0
                 async for frame in iterator:
-                    await authority(owner,session_id)
+                    # Bound authority revocation detection to one second,
+                    # plus a mandatory check before the terminal receipt.
+                    terminal=b'"type":"pcm"' not in frame
+                    if terminal or loop.time()>=next_check:
+                        await authority(owner,session_id)
+                        next_check=loop.time()+1.0
                     yield frame
             finally:
                 close=getattr(iterator,"aclose",None)
