@@ -214,7 +214,12 @@ async def proxy(request: Request, destination: str, rewrite_origin=False, upstre
         body = bytes(data)
     else:
         body = await request.body()
-    if upstream_path == "/v2/personal/chat/stream":
+    voice_stream = bool(destination==API and not proof_only and request.method=="POST"
+        and upstream_path and re.fullmatch(r"/v2/personal/voice/sessions/[0-9a-f-]{36}/speech/[0-9a-f-]{36}/[0-3]",upstream_path)
+        and headers.get("x-dz-voice-stream")=="pcm-v1")
+    if not voice_stream:
+        headers.pop("x-dz-voice-stream",None)
+    if upstream_path == "/v2/personal/chat/stream" or voice_stream:
         client = request.app.state.http
         try:
             outgoing = client.build_request(request.method, destination + upstream_path,
@@ -234,8 +239,11 @@ async def proxy(request: Request, destination: str, rewrite_origin=False, upstre
                     yield chunk
             finally:
                 await streamed.aclose()
+        stream_headers={"Cache-Control":"no-store","X-Accel-Buffering":"no"}
+        if voice_stream and streamed.headers.get("x-dz-voice-stream")=="pcm-v1":
+            stream_headers["x-dz-voice-stream"]="pcm-v1"
         return StreamingResponse(body_stream(), media_type="text/event-stream",
-                                 headers={"Cache-Control":"no-store","X-Accel-Buffering":"no"})
+                                 headers=stream_headers)
     try:
         upstream = await request.app.state.http.request(
             request.method, destination + (upstream_path or request.url.path) +
