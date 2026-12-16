@@ -94,6 +94,8 @@ class RunTelemetry(BaseCallbackHandler):
         self._boundary_omitted=0
         self._snippet_sources=set()
         self._direct_sources=set()
+        self._context_attribution=[]
+        self._context_omitted=0
 
     def _remember_parent(self,run_id,parent_run_id,index=None,is_task=False):
         if run_id in self._relationships:
@@ -214,8 +216,49 @@ class RunTelemetry(BaseCallbackHandler):
             self._remember_parent(run_id,parent_run_id,index,kind=="tool" and family=="task")
             self._active[run_id]=(kind,family,started,index)
 
+    def _measure_context(self,run_id,messages,kwargs):
+        """Measure serialized callback-visible content, not provider tokens."""
+        import json
+        if not isinstance(messages,list) or len(messages)!=1 or not isinstance(messages[0],list):
+            return
+        parts=Counter()
+        def size(value):
+            return len(json.dumps(value,ensure_ascii=False,separators=(",",":"),allow_nan=False).encode("utf-8"))
+        try:
+            rows=messages[0]
+            latest=max((i for i,m in enumerate(rows) if getattr(m,"type",None)=="human"),default=-1)
+            for i,m in enumerate(rows):
+                role=getattr(m,"type",None)
+                category=("system" if role=="system" else "developer" if role=="developer" else
+                    "current_request" if i==latest else
+                    "memory" if role=="tool" and getattr(m,"name",None)=="memory_search" else
+                    "tool_results" if role=="tool" else "history")
+                value=getattr(m,"content",None)
+                if isinstance(value,list): category="multimodal"
+                parts[category]+=size(value)
+                calls=getattr(m,"tool_calls",None)
+                if calls: parts["history"]+=size(calls)
+            params=kwargs.get("invocation_params")
+            if isinstance(params,dict) and isinstance(params.get("tools"),list):
+                parts["tool_definitions"]+=size(params["tools"])
+            reserve=params.get("max_tokens") if isinstance(params,dict) else None
+        except (TypeError,ValueError,OverflowError,UnicodeError,RecursionError):
+            return
+        with self._lock:
+            active=self._active.get(run_id)
+            if not active or active[3] is None: return
+            for component,amount in sorted(parts.items()):
+                if len(self._context_attribution)>=256:
+                    self._context_omitted+=1
+                    continue
+                self._context_attribution.append({"sequence":len(self._context_attribution)+1,
+                    "model_call_sequence":active[3]+1,"component":component,
+                    "bytes":amount,"measurement":"exact","tokens":None,
+                    "reserved_output_tokens":reserve if type(reserve) is int and 0<reserve<=1000000 else None})
+
     def on_chat_model_start(self,serialized,messages,*,run_id,**kwargs):
         self._start(run_id,"model","model",kwargs.get("parent_run_id"),self._tool_schema_count(kwargs))
+        self._measure_context(run_id,messages,kwargs)
         # Count only tool messages from the explicit native memory tool in the
         # actual callback input. Never retain their contents or approximate
         # causal influence. A later model call may see the same message again.
@@ -387,10 +430,12 @@ class RunTelemetry(BaseCallbackHandler):
                 family=event.get("family","other")
                 category=("computer" if family=="computer_capability" else "mcp" if family=="mcp_capability" or family in ("invoke_tool","prepare_mcp_action","describe_mcp_action") else "native" if family in ("ls","glob","grep","read_file","write_file","edit_file","web_search","web_fetch","artifact_capability") else "other")
                 details.append({"sequence":len(details)+1,"call_sequence":event["sequence"],
-                    "stage":"execution","tool_family":category,"reason_code":event.get("error_code","other"),
-                    "effect_certainty":"unknown"})
+                    "stage":"admission" if event.get("error_code")=="filesystem_namespace_mismatch" else "execution","tool_family":category,"reason_code":event.get("error_code","other"),
+                    "effect_certainty":"not_dispatched" if event.get("error_code")=="filesystem_namespace_mismatch" else "unknown"})
             diagnostics={}
             if details: diagnostics["tool_failure_details"]=details[:256]
+            if self._context_attribution: diagnostics["context_attribution"]=[dict(row) for row in self._context_attribution]
+            diagnostics["context_attribution_omitted"]=self._context_omitted
             retry=[{"sequence":i+1,"kind":"retry" if b["stage"]=="model_provider_retry" else "fallback",
                     "outcome":b["outcome"] if b["outcome"] in ("attempted","returned","failed","cancelled","denied","unconfirmed") else "unconfirmed",
                     "offset_ms":int(b["offset_ms"]),"effect_certainty":"unknown"}
