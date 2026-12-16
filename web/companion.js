@@ -110,9 +110,9 @@ function beginBrowserFallback(){
   listenInBrowser();
   return true;
 }
-function setStatus(message,kind="idle"){
-  panel.dataset.state=kind;
-  window.dispatchEvent(new CustomEvent("dragonzpyder:voice-state",{detail:{kind,message}}));
+function setStatus(message,kind="idle",retryable=false){
+  panel.dataset.state=kind;panel.dataset.retryable=String(retryable);
+  window.dispatchEvent(new CustomEvent("dragonzpyder:voice-state",{detail:{kind,message,retryable}}));
 }
 function csrf(native=false){for(const k of (native?["__Host-dz_csrf"]:["__Host-operly_csrf","operly_csrf"])){const c=document.cookie.split(";").map(s=>s.trim()).find(s=>s.startsWith(k+"="));if(c)return decodeURIComponent(c.slice(k.length+1))}return ""}
 function row(id,label,value,append=false){
@@ -339,7 +339,7 @@ async function start(preference="auto"){
       track.addEventListener?.("ended",()=>{
         if(v!==version)return;
         cleanup();panel.hidden=false;
-        setStatus("Microphone disconnected. Reconnect your input device, then tap the microphone to retry.","error");
+        setStatus("Microphone disconnected. Reconnect your input device, then tap the microphone to retry.","error",true);
       },{once:true});
     }
     window.dispatchEvent(new CustomEvent("dragonzpyder:voice-input",{detail:{stream:mic}}));
@@ -360,7 +360,7 @@ async function start(preference="auto"){
         if(failure?.detail?.code==="fish_recognition_unavailable"&&failure.detail.buffered_fallback===true){
           nativeCall=null;cleanup();panel.hidden=false;
           fallbackOffered=true;browserEvent("voice-fallback",{available:true});
-          setStatus("Fish recognition is unavailable. You can explicitly choose metered buffered voice, or retry.","error");return;
+          setStatus("Fish recognition is unavailable. You can explicitly choose metered buffered voice, or retry.","error",true);return;
         }
         if(response.status<500)nativeCall=null;throw Error("Voice unavailable ("+response.status+").");
       }
@@ -390,14 +390,15 @@ async function start(preference="auto"){
       // Only provider availability failures can fall back; never bypass an
       // authentication error, CSRF rejection, or the provider rate limit.
       if((r.status===502||r.status===503)&&beginBrowserFallback())return;
-      throw Error(typeof data.detail==="string"?data.detail:data.detail?.message||"Connection failed: "+r.status);
+      const error=Error(typeof data.detail==="string"?data.detail:data.detail?.message||"Connection failed: "+r.status);
+      error.voiceRetryable=r.status===502||r.status===503;throw error;
     }
     const answer=await r.text();
     if(v!==version)return;
     await peer.setRemoteDescription({type:"answer",sdp:answer});if(v!==version)return;live=true;starting=false;
     window.dispatchEvent(new CustomEvent("dragonzpyder:voice-session",{detail:{connected:true}}));
     setStatus("Listening — speak naturally","listening");
-  }catch(e){if(v!==version)return;cleanup();panel.hidden=false;setStatus(microphoneFailure(e)||String(e.message||"Connection failed"),"error")}
+  }catch(e){if(v!==version)return;cleanup();panel.hidden=false;setStatus(microphoneFailure(e)||String(e.message||"Connection failed"),"error",Boolean(microphoneFailure(e)||e.voiceRetryable===true))}
 }
 launch.addEventListener("click",start);end.addEventListener("click",close);
 window.addEventListener("dragonzpyder:voice-clear-context",async()=>{
@@ -417,7 +418,7 @@ mute.addEventListener("click",()=>{
     else{stopRecognition();listenInBrowser()}
     return;
   }
-  if(!mic||!live){if(resumeGrant){void resumeNative();return;}if(panel.dataset.state==="error"&&!starting&&!nativePending&&!nativeClosing)void start();return;}
+  if(!mic||!live){if(resumeGrant){void resumeNative();return;}if(panel.dataset.state==="error"&&panel.dataset.retryable==="true"&&!starting&&!nativePending&&!nativeClosing)void start();return;}
   silent=!silent;mic.getAudioTracks().forEach(t=>t.enabled=!silent);
   nativeRoom?.setMuted?.(silent);
   window.dispatchEvent(new CustomEvent("dragonzpyder:voice-mute",{detail:{muted:silent}}));
