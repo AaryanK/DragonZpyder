@@ -337,6 +337,9 @@ async def start(payload:SessionOffer,request:Request):
     if payload.delegate and payload.source not in ("discord","telephony","external"):
         raise HTTPException(422,"Bridge grant requires an explicit external source")
     bridge_token="dzv_"+secrets.token_urlsafe(32) if payload.delegate else None
+    from .fish_realtime_transport import grant_seconds,asr_key
+    fish_browser=payload.source=="browser" and bool(asr_key())
+    duration=grant_seconds() if fish_browser else 300
     async with _conversation_db() as db:
         async with db.transaction():
             await db.execute("SELECT pg_advisory_xact_lock(hashtextextended($1,0))","dz-modular-voice-global")
@@ -354,16 +357,16 @@ async def start(payload:SessionOffer,request:Request):
                 raise HTTPException(429,"Voice session allowance reached")
             expiry=await db.fetchval("""INSERT INTO dz_native_voice_sessions
                 (owner_id,session_id,state,expires_at,transport,agent_mode,conversation_id,mcp_connection_ids,session_reference,source_channel,bridge_token_sha256)
-                VALUES($1,$2,'active',now()+interval '5 minutes','openrouter',TRUE,$3,$4::jsonb,$5,$6,$7)
-                ON CONFLICT DO NOTHING RETURNING expires_at""",owner,payload.session_id,payload.conversation_id,json.dumps(payload.mcp_connection_ids),ref,payload.source,bridge_digest(bridge_token) if bridge_token else None)
+                VALUES($1,$2,'active',now()+$8::int*interval '1 second','openrouter',TRUE,$3,$4::jsonb,$5,$6,$7)
+                ON CONFLICT DO NOTHING RETURNING expires_at""",owner,payload.session_id,payload.conversation_id,json.dumps(payload.mcp_connection_ids),ref,payload.source,bridge_digest(bridge_token) if bridge_token else None,duration)
             if expiry is None:raise HTTPException(409,"Voice session identity already used")
-    result={"session_id":str(payload.session_id),"transport":"openrouter","source":payload.source,"expires_at":expiry.isoformat(),"duration_seconds":300,"contract_version":1,"input_formats":["wav","pcm_s16le","mulaw","alaw"],"output_format":"mp3"}
+    result={"session_id":str(payload.session_id),"transport":"openrouter","source":payload.source,"expires_at":expiry.isoformat(),"duration_seconds":duration,"contract_version":1,"input_formats":["wav","pcm_s16le","mulaw","alaw"],"output_format":"mp3"}
     if (payload.source=="browser" and os.getenv("DRAGONZPYDER_FISH_FREE_TTS_EVALUATION")=="1"
         and os.getenv("RAILWAY_ENVIRONMENT_NAME") in ("development","test")):
         result["speech_stream"]="pcm-v1"
-    if payload.source=="browser":
-        from .fish_realtime_transport import asr_key
-        if asr_key():result["recognition_stream"]="fish-asr-v1"
+    if fish_browser:
+        result["recognition_stream"]="fish-asr-v1"
+        result["recognition_resume"]=True
     if bridge_token:result["bridge_token"]=bridge_token
     return JSONResponse(result,headers={"cache-control":"no-store","referrer-policy":"no-referrer"})
 
