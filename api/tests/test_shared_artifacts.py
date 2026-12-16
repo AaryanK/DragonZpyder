@@ -813,3 +813,31 @@ def test_real_36_month_workbook_recalculates_multiple_dependent_columns():
         book["Model"]["C2"]=6
         assert evaluate_workbook(book,{"Model":{"D2":60,"F2":40,"G37":1090}})=={"Model":144}
     finally: book.close()
+
+
+def test_financial_evidence_rejects_disconnected_assumptions_and_label_only_cashflow():
+    from openpyxl import Workbook
+    from agent_platform.artifact_formats import assumption_sensitivity_evidence,financial_label_evidence
+    book=Workbook()
+    assumptions=book.active
+    assumptions.title="Assumptions"
+    assumptions.append(["Price",10])
+    model=book.create_sheet("Forecast")
+    model.append(["Month","Cash flow","Break-even"])
+    for i in range(1,37):
+        model.append([i,10,None])
+    model["C2"]="=1"
+    assert not assumption_sensitivity_evidence(book)["assumption_sensitivity_verified"]
+    assert financial_label_evidence(book)["cash_flow_formula_periods"]==0
+    for i in range(2,38):
+        model[f"B{i}"]="=Assumptions!B1*2"
+    result=assumption_sensitivity_evidence(book)
+    assert result["assumption_sensitivity_verified"] and result["assumptions_tested"]==1
+    assert assumptions["B1"].value==10
+    evidence=financial_label_evidence(book)
+    assert evidence["cash_flow_formula_periods"]==36
+    assert evidence["break_even_formula_present"]
+    for i in range(2,38):
+        model[f"B{i}"]="=Assumptions!B1*0"
+    assert not assumption_sensitivity_evidence(book)["assumption_sensitivity_verified"]
+    book.close()
