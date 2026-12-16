@@ -124,6 +124,7 @@ def workflow_engine_guide(bound_tools):
 # Compatibility import: existing callers and tests use this name.
 from .capability_hub import model_capability_selector, collect_authorized_tools
 from .gateway_protocol import TOOL_BATCH_GUIDANCE
+from .progress_guard import virtual_filesystem_preflight
 
 
 def current_research_context() -> str:
@@ -980,6 +981,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
                 tool_token_limit_before_evict=16000 if os.getenv("RAILWAY_ENVIRONMENT_NAME")=="production" else 8000,
             ),
             TodoListMiddleware(),
+            virtual_filesystem_preflight(computer_bound=computer_run is not None, artifacts_bound=bool(artifact_tools)),
             stop_repeating_agent,
             *([reject_unsupported_research] if allow_search else []),
             compact_duplicate_research(receipt_cache),
