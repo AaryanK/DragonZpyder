@@ -107,9 +107,13 @@ async def final_turn(owner,session_id,event,transcript,request,progress=None):
             async def reauthorize():await voice.authority(owner,session_id)
             if progress and progress.preview and not eligible(transcript,choices):
                 progress.preview.cancel()
+            context=()
+            if policy.enhanced():
+                try:context=tuple((q[:1000],a[:1200]) for kind,q,a in await policy.exchanges(voice._conversation_db,owner,session_id) if kind=="discussion")[-4:]
+                except Exception:context=()
             result=await voice._chat_owned(voice.ChatInput(message=transcript,interaction_modality="voice",
                 request_id=rid,conversation_id=row["conversation_id"],mcp_connection_ids=choices),
-                request,owner,emit=progress.emit if progress is not None else None,authority=reauthorize)
+                request,owner,emit=progress.emit if progress is not None else None,authority=reauthorize,**({"voice_context":context} if context else {}))
             from uuid import UUID
             await db.execute("""UPDATE dz_native_voice_sessions SET conversation_id=$3
                 WHERE owner_id=$1 AND session_id=$2 AND state='active'""",owner,session_id,UUID(result["conversation_id"]))
