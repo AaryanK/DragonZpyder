@@ -67,7 +67,7 @@ async def investigate(request,ledger,actor,question,history):
                 try:
                     async with asyncio.timeout(30):
                         data=await evidence(ledger,view,ident if view=="request" else None,**opts)
-                    result={"answer":"Deterministic evidence read. Missing records are not proof of absence.",
+                    result={"answer":"Deterministic evidence read. Missing records are not proof of absence.\n\n"+json.dumps(bounded_projection(data,maximum=12000,record_limit=30),default=str,ensure_ascii=False),
                             "status":"completed","sources":[{"label":"Admin evidence: "+view,"route":"#evidence/"+view+("/"+str(ident) if view=="request" else "")}],
                             "request_id":rid,"admin_reads":1,"observed_tools":[],
                             "partial_evidence":[bounded_projection(data,maximum=48000,record_limit=100)]}
@@ -93,6 +93,8 @@ async def investigate(request,ledger,actor,question,history):
                     "note":"Analysis of bounded recorded data, not a verified external action."}
             if report["status"]=="incomplete":
                 result["partial_evidence"]=ctx.completed_evidence
+                if ctx.completed_evidence:
+                    result["answer"]+="\n\nCompleted evidence (bounded; see linked sources for full records):\n"+json.dumps([{"view":e["view"],"route":e["route"]} for e in ctx.completed_evidence],ensure_ascii=False)
             from admin_records import archive
             result["archived"]=await archive(actor,question,result)
             return result
