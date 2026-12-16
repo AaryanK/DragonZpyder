@@ -666,8 +666,13 @@ class SourceText(HTMLParser):
         self.publisher = None
         self.author = None
         self.canonical = None
+        self.linked_hosts = set()
 
     def handle_starttag(self, tag, attrs):
+        if tag=="a" and not self.hidden and len(self.linked_hosts)<64:
+            href=dict(attrs).get("href")
+            if safe_source_url(href):
+                self.linked_hosts.add(urlsplit(href).hostname.lower().rstrip("."))
         if tag == "link":
             attributes=dict(attrs)
             if "canonical" in (attributes.get("rel") or "").lower().split():
@@ -759,11 +764,11 @@ async def fetch_source(url: str, *, resolver=None, client=None) -> dict:
         mime,raw=await asyncio.wait_for(read(),timeout=10)
         text=raw.decode("utf-8",errors="replace")
         published_at = None
-        origin={"host":host,"transport":"public_https","publisher_assertion":None,"author_assertion":None,"canonical_url":None}
+        origin={"host":host,"transport":"public_https","publisher_assertion":None,"author_assertion":None,"canonical_url":None,"linked_hosts":[]}
         if mime=="text/html":
             parser=SourceText();parser.feed(text);parser.close()
             published_at = parser.published_at
-            origin.update(publisher_assertion=parser.publisher,author_assertion=parser.author)
+            origin.update(publisher_assertion=parser.publisher,author_assertion=parser.author,linked_hosts=sorted(parser.linked_hosts))
             if safe_source_url(parser.canonical) and urlsplit(parser.canonical).hostname.lower().rstrip(".")==host:
                 origin["canonical_url"]=parser.canonical
             text=" ".join(parser.parts)[:MAX_SOURCE_TEXT]
@@ -790,6 +795,76 @@ async def fetch_source(url: str, *, resolver=None, client=None) -> dict:
 def claim_observation_id(item):
     fields=[item.get(key) for key in ("claim_sha256","excerpt_sha256","relationship","provenance","provenance_excerpt_sha256")]
     return hashlib.sha256(json.dumps(fields,separators=(",",":")).encode()).hexdigest()
+
+
+def authority_origin_kind(host):
+    # Restricted US governmental namespaces and the DOI registration agency
+    # are explicit trust anchors, not a universal domain reputation service.
+    if not isinstance(host,str):return None
+    if host.endswith((".gov",".mil")):return "restricted_us_government_namespace"
+    if host in {"crossref.org","www.crossref.org","api.crossref.org"}:return "doi_registration_agency_origin"
+    return None
+
+
+def authority_binding_record(value):
+    if not isinstance(value,dict):return None
+    kind=value.get("kind")
+    issuer=value.get("issuer")
+    if kind not in ("restricted_origin","registry_link") or not isinstance(issuer,str) or not 3<=len(issuer)<=160:
+        return None
+    result={"kind":kind,"issuer":issuer}
+    if kind=="registry_link":
+        url,sha,excerpt=(value.get(k) for k in ("authority_url","authority_sha256","authority_excerpt"))
+        if (not safe_source_url(url) or not isinstance(sha,str) or not re.fullmatch(r"[a-f0-9]{64}",sha)
+                or not isinstance(excerpt,str) or not 15<=len(excerpt)<=500 or issuer.casefold() not in excerpt.casefold()):
+            return None
+        result.update(authority_url=url,authority_sha256=sha,authority_excerpt=excerpt)
+    return result
+
+
+def observed_authority_binding(records,record,item):
+    """Check claim-specific origin/issuer evidence, never infer primary status
+    from HTTPS, a host suffix, a self-description, or a hyperlink alone."""
+    review=item.get("review") or {}
+    binding=authority_binding_record(review.get("authority_binding"))
+    origin=record.get("source_origin") or {}
+    host=origin.get("host")
+    role=item.get("provenance_excerpt","")
+    if (not binding or origin.get("transport")!="public_https" or not isinstance(host,str)
+            or review.get("verdict")!="supported" or review.get("provenance_verdict")!="primary_role_supported"
+            or binding["issuer"].casefold() not in role.casefold()):
+        return False
+    if binding["kind"]=="restricted_origin":
+        return authority_origin_kind(host)=="restricted_us_government_namespace"
+    authority=records.get(binding["authority_url"]) or {}
+    source_origin=authority.get("source_origin") or {}
+    issuer=binding["issuer"]
+    return bool(authority.get("source_sha256")==binding["authority_sha256"]
+        and source_origin.get("transport")=="public_https"
+        and source_origin.get("host")!=host
+        and authority_origin_kind(source_origin.get("host"))
+        and host in source_origin.get("linked_hosts",[])
+        and issuer.casefold() in binding["authority_excerpt"].casefold())
+
+
+def numeric_literal_evidence(claim,excerpt):
+    """Deterministic literal agreement, not unit conversion or semantics."""
+    from decimal import Decimal, InvalidOperation
+    pattern=r"(?<![\w.])[-+−]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:\s*%)?(?![\w.])"
+    def values(text):
+        found=set()
+        for match in re.finditer(pattern,text):
+            literal=match.group().replace(",","").replace("−","-").replace(" ","")
+            percentage=literal.endswith("%")
+            try:
+                found.add((Decimal(literal.rstrip("%")),percentage))
+            except InvalidOperation:
+                continue
+        return found
+    required=values(claim)
+    observed=values(excerpt)
+    return {"claim_numeric_literals":len(required),"matched_numeric_literals":len(required&observed),
+        "all_numeric_literals_observed":required<=observed}
 
 
 def retained_source_record(value):
@@ -827,16 +902,21 @@ def retained_source_record(value):
                     and "claim" in observation and "excerpt" in observation
                     and (review["provenance_verdict"]!="primary_role_supported" or "provenance_excerpt" in observation)):
                 observation["review"]={k:review[k] for k in ("reviewer","verdict","provenance_verdict","observation_id")}
+                binding=authority_binding_record(review.get("authority_binding"))
+                if binding is not None:observation["review"]["authority_binding"]=binding
             observations.append(observation)
     origin=value.get("source_origin")
     host=urlsplit(value["url"]).hostname.lower().rstrip(".")
     retained_origin=None
     if isinstance(origin,dict) and origin.get("host")==host and origin.get("transport")=="public_https":
         canonical=origin.get("canonical_url")
+        linked=origin.get("linked_hosts",[])
+        linked=[h for h in linked[:64] if isinstance(h,str) and re.fullmatch(r"[a-z0-9.-]{1,253}",h) and safe_source_url("https://"+h+"/")] if isinstance(linked,list) else []
         retained_origin={"host":host,"transport":"public_https",
             "publisher_assertion":normalize_excerpt(origin.get("publisher_assertion"),160) or None,
             "author_assertion":normalize_excerpt(origin.get("author_assertion"),160) or None,
-            "canonical_url":canonical if safe_source_url(canonical) and urlsplit(canonical).hostname.lower().rstrip(".")==host else None}
+            "canonical_url":canonical if safe_source_url(canonical) and urlsplit(canonical).hostname.lower().rstrip(".")==host else None,
+            "linked_hosts":list(dict.fromkeys(linked))}
     return {"ok":True,"url":value["url"],"source_sha256":digest,"text":text[:2000],"source_origin":retained_origin,
             "claim_observations":observations,
             "verified_excerpt_hashes":list(dict.fromkeys(checks)),
@@ -856,22 +936,28 @@ def research_claim_coverage(records, answer=""):
         for item in record.get("claim_observations",[]):
             key=item.get("claim_sha256")
             if not key or not item.get("claim"):continue
-            row=claims.setdefault(key,{"claim":item["claim"],"support":set(),"primary":set(),
-                "contradiction":False,"unreviewed":0})
+            row=claims.setdefault(key,{"claim":item["claim"],"support":set(),"primary":set(),"authority":set(),
+                "contradiction":False,"unreviewed":0,"numeric_gap":False})
             review=item.get("review") or {}
             if not review:row["unreviewed"]+=1
             if item.get("relationship")=="contradicts" or review.get("verdict")=="contradicted":
                 row["contradiction"]=True
             if host and item.get("relationship")=="supports" and review.get("verdict")=="supported":
+                if not numeric_literal_evidence(item["claim"],item.get("excerpt",""))["all_numeric_literals_observed"]:
+                    row["numeric_gap"]=True
+                    continue
                 row["support"].add(host)
                 if review.get("provenance_verdict")=="primary_role_supported" and item.get("provenance_excerpt"):
                     row["primary"].add(host)
+                    if observed_authority_binding(records,record,item):row["authority"].add(host)
     normalized=" ".join(answer.split()) if isinstance(answer,str) else ""
     covered=[r for r in claims.values() if r["support"] and not r["contradiction"] and not r["unreviewed"]]
     return {"observed_claim_count":len(claims),"reviewed_supported_claim_count":len(covered),
         "unresolved_claim_count":len(claims)-len(covered),
         "contradicted_claim_count":sum(r["contradiction"] for r in claims.values()),
         "primary_role_supported_claim_count":sum(bool(r["primary"]) for r in covered),
+        "primary_authority_evidenced_claim_count":sum(bool(r["authority"]) for r in covered),
+        "numeric_literal_gap_claim_count":sum(r["numeric_gap"] and not r["support"] for r in claims.values()),
         "multiple_host_support_claim_count":sum(len(r["support"])>1 for r in covered),
         "exact_answer_claim_count":sum(r["claim"] in normalized for r in covered),
         "exhaustive_claim_coverage_verified":False,"publisher_identity_verified":False}
@@ -1137,14 +1223,17 @@ def scoped_research_tools(source_records=None, *, persist_source=None, telemetry
             rows=[{"url":record["url"],"source_sha256":record["source_sha256"],
                     "observation_id":claim_observation_id(item),"fetched_at":record.get("fetched_at"),
                     "source_origin":record.get("source_origin"),
+                    "numeric_literal_evidence":numeric_literal_evidence(item["claim"],item["excerpt"]),
                     **item} for record in records.values() for item in record.get("claim_observations",[])
                     if "claim" in item and "excerpt" in item]
             return json.dumps({"status":"returned","observations":rows[offset:offset+6],
-                "next_offset":offset+6 if offset+6<len(rows) else None,"total_observations":len(rows)})
+                "next_offset":offset+6 if offset+6<len(rows) else None,"total_observations":len(rows),
+                "authority_sources":[{"url":r["url"],"source_sha256":r["source_sha256"],"origin":r.get("source_origin"),"excerpt":r["text"][:1000]}
+                    for r in records.values() if authority_origin_kind((r.get("source_origin") or {}).get("host"))][:8]})
 
     @tool("record_research_claim_review")
-    async def review_claim(url:str,source_sha256:str,observation_id:str,verdict:str,provenance_verdict:str)->str:
-        """Verifier only. Independently assess an observed claim using its exact evidence. verdict: supported, contradicted, insufficient. provenance_verdict: primary_role_supported, secondary, uncertain. Mark uncertain unless the exact source role is evidenced. Never treat the observation as independently proven truth."""
+    async def review_claim(url:str,source_sha256:str,observation_id:str,verdict:str,provenance_verdict:str,issuer:str="",authority_url:str="",authority_source_sha256:str="",authority_excerpt:str="")->str:
+        """Verifier only. Independently assess an observed claim using its exact evidence. verdict: supported, contradicted, insufficient. provenance_verdict: primary_role_supported, secondary, uncertain. Mark uncertain unless the exact source role is evidenced. For a primary source, supply the exact named issuer from the provenance excerpt. For an ordinary publisher, additionally supply a directly read government or DOI registration authority URL, digest and exact issuer excerpt; that page must actually link the publisher host. Restricted US government sources can use direct issuer role evidence without a separate authority URL. Never infer truth from these checks."""
         if verdict not in ("supported","contradicted","insufficient") or provenance_verdict not in ("primary_role_supported","secondary","uncertain"):
             return json.dumps({"status":"failed","error_code":"invalid_arguments"})
         async with lock:
@@ -1155,8 +1244,39 @@ def scoped_research_tools(source_records=None, *, persist_source=None, telemetry
             if item is None or "claim" not in item or "excerpt" not in item or (provenance_verdict=="primary_role_supported"
                     and ("provenance_excerpt" not in item or item["provenance"] not in ("direct_statement","original_research","official_record"))):
                 return json.dumps({"status":"failed","error_code":"source_excerpt_not_observed"})
-            item["review"]={"reviewer":"verifier_specialist","observation_id":observation_id,
+            review={"reviewer":"verifier_specialist","observation_id":observation_id,
                 "verdict":verdict,"provenance_verdict":provenance_verdict}
+            if issuer or authority_url or authority_source_sha256 or authority_excerpt:
+                issuer=" ".join(issuer.split()) if isinstance(issuer,str) else ""
+                if (verdict!="supported" or provenance_verdict!="primary_role_supported"
+                        or not 3<=len(issuer)<=160 or issuer.casefold() not in item.get("provenance_excerpt","").casefold()):
+                    return json.dumps({"status":"failed","error_code":"source_excerpt_not_observed"})
+                origin=record.get("source_origin") or {}
+                if not authority_url and not authority_source_sha256 and not authority_excerpt:
+                    if authority_origin_kind(origin.get("host"))!="restricted_us_government_namespace":
+                        return json.dumps({"status":"failed","error_code":"source_authority_unconfirmed"})
+                    binding={"kind":"restricted_origin","issuer":issuer}
+                else:
+                    authority=records.get(authority_url)
+                    if not authority or authority.get("source_sha256")!=authority_source_sha256:
+                        return json.dumps({"status":"failed","error_code":"source_url_not_granted"})
+                    source_origin=authority.get("source_origin") or {}
+                    quote=" ".join(authority_excerpt.split()) if isinstance(authority_excerpt,str) else ""
+                    text=authority["text"]
+                    task=attempts.get(authority_url)
+                    if task is not None and task.done() and not task.cancelled() and task.exception() is None:
+                        result=task.result()
+                        if result.get("source_sha256")==authority_source_sha256 and isinstance(result.get("text"),str):text=result["text"]
+                    if (not 15<=len(quote)<=500 or quote not in " ".join(text.split())
+                            or issuer.casefold() not in quote.casefold()
+                            or source_origin.get("host")==origin.get("host")
+                            or not authority_origin_kind(source_origin.get("host"))
+                            or origin.get("host") not in source_origin.get("linked_hosts",[])):
+                        return json.dumps({"status":"failed","error_code":"source_authority_unconfirmed"})
+                    binding={"kind":"registry_link","issuer":issuer,"authority_url":authority_url,
+                        "authority_sha256":authority_source_sha256,"authority_excerpt":quote}
+                review["authority_binding"]=binding
+            item["review"]=review
             durable=await persist_source(record) if persist_source is not None else None
             return json.dumps({"status":"returned","observation_id":observation_id,
                 "review":item["review"],"durable_evidence_saved":durable,

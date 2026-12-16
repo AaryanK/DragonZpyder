@@ -4929,11 +4929,12 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     research["claim_coverage"]=coverage
     methods = report.get("execution_methods", {})
     import re as _research_re
-    primary_required=bool(_research_re.search(r"\bprimary\s+sources?\b",objective_message,_research_re.I))
-    checks_required=bool(_research_re.search(r"\b(?:fact[ -]?check|verify\s+(?:all\s+)?(?:material\s+)?(?:facts|claims)|factual\s+verification)\b",objective_message,_research_re.I))
+    research_objective=bool(research_source_records or "web_retrieval" in methods.get("expected",[]))
+    primary_required=research_objective and bool(_research_re.search(r"\bprimary\s+sources?\b",objective_message,_research_re.I))
+    checks_required=research_objective and bool(_research_re.search(r"\b(?:fact[ -]?check|verify\s+(?:all\s+)?(?:material\s+)?(?:facts|claims)|factual\s+verification)\b",objective_message,_research_re.I))
     if (not deferred_request and (primary_required or checks_required) and report["status"]=="completed"
             and (not coverage["observed_claim_count"] or coverage["unresolved_claim_count"]
-                 or (primary_required and coverage["primary_role_supported_claim_count"]!=coverage["observed_claim_count"]))):
+                 or (primary_required and coverage["primary_authority_evidenced_claim_count"]!=coverage["observed_claim_count"]))):
         from .runtime import reconcile_failure_response
         reconcile_failure_response(report,"research_evidence_missing",
             "Requested factual or primary-source review remains incomplete: source-role evidence or claim review is missing, contradictory, or unresolved.")
