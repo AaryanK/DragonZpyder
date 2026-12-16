@@ -22,6 +22,12 @@ class AdminReadContext:
     completed_evidence: list[dict] = field(default_factory=list)
     inspected: set[str] = field(default_factory=set)
     sources: list[dict] = field(default_factory=list)
+    checkpoint: object = None
+
+    async def retain(self,view,route,projection):
+        self.completed_evidence.append({"view":view,"route":route,"projection":projection})
+        if self.checkpoint is not None:
+            await self.checkpoint()
 
     def admit(self):
         if self.reads >= 12:
@@ -99,7 +105,7 @@ def build_admin_surface_tools():
                 result.pop("inference",None)
                 result["diagnostic_category"]=diagnostic_category
             projection=bounded_projection(result,maximum=12000,record_limit=100 if view=="recent" else 30)
-            ctx.completed_evidence.append({"view":view,"route":route,"projection":projection})
+            await ctx.retain(view,route,projection)
             return projection
         except (ValueError,TypeError,OverflowError):
             return {"state":"unavailable","reason":"Invalid filter or read limit reached."}
@@ -115,7 +121,9 @@ def build_admin_surface_tools():
                 raise ValueError()
             result=await ctx.ledger.summary(days=days,app_id=application or None)
             ctx.sources.append({"label":"AI spending & tokens","route":"#usage"})
-            return bounded_projection(result) if result is not None else {"state":"unavailable"}
+            projection=bounded_projection(result,maximum=12000) if result is not None else {"state":"unavailable"}
+            await ctx.retain("usage","#usage",projection)
+            return projection
         except Exception:
             return {"state":"unavailable","reason":"Usage unavailable or invalid filters."}
 
@@ -128,7 +136,9 @@ def build_admin_surface_tools():
             params={k:v for k,v in {"request_id":request_id,"start":start,"end":end,"app":application,"before_at":before_at,"before_id":before_id}.items() if v}
             result=await ctx.ledger.observations(limit=30,**observation_filters(params))
             ctx.sources.append({"label":"Individual model calls","route":"#observations"})
-            return bounded_projection(result) if result is not None else {"state":"unavailable"}
+            projection=bounded_projection(result,maximum=12000) if result is not None else {"state":"unavailable"}
+            await ctx.retain("model_calls","#observations",projection)
+            return projection
         except Exception:
             return {"state":"unavailable","reason":"Model call data unavailable or invalid filters."}
 
@@ -149,9 +159,9 @@ def build_admin_surface_tools():
             response.raise_for_status()
             result=response.json()
             ctx.sources.append({"label":"Operations: "+source,"route":"#"+source,"observed_at":result.get("retrieved_at")})
-            return bounded_projection(result)
-        except Exception:
-            return {"state":"unavailable","reason":"Operations source unavailable or invalid filters."}
+            projection=bounded_projection(result,maximum=12000)
+            await ctx.retain("operations","#"+source,projection)
+            return projection source unavailable or invalid filters."}
 
     @tool
     async def surface_admin_saved_investigations(investigation_id: str = "") -> dict:
