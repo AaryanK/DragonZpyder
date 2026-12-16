@@ -532,7 +532,7 @@ def render_document(kind: str, spec: dict) -> bytes:
         from openpyxl.styles import Font, PatternFill, Alignment
         from openpyxl.utils import get_column_letter
         sheets=_workbook_sheets(spec)
-        from .workspace_local_formula import compile_workbook,evaluate_workbook
+        from .workspace_local_formula import compile_workbook,evaluate_workbook,MAX_FORMULAS_PER_SHEET
         compile_workbook({name:sheet_spec.get("formulas",{}) for name,sheet_spec in sheets})
         book=Workbook()
         for index,(name,sheet_spec) in enumerate(sheets):
@@ -542,7 +542,7 @@ def render_document(kind: str, spec: dict) -> bytes:
             if not isinstance(rows,list) or not rows or len(rows)>500:
                 raise ValueError("Expected 1-500 spreadsheet rows")
             formulas=sheet_spec.get("formulas",{})
-            if not isinstance(formulas,dict) or len(formulas)>100:
+            if not isinstance(formulas,dict) or len(formulas)>MAX_FORMULAS_PER_SHEET:
                 raise ValueError("Invalid explicit formulas")
             for i,row in enumerate(rows,1):
                 if not isinstance(row,list) or len(row)>40:
