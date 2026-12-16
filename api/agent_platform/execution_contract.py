@@ -291,7 +291,7 @@ def explicit_native_structure(prompt: str, requirements: list[dict]) -> dict:
         metrics={}
         if re.search(r"\bnative\s+charts?\b",text,re.I):
             metrics["charts"]=1
-        count=re.search(r"\b(?:at least\s+)?(\d{1,2}|two|three|four|five|six|seven|eight|nine|ten)\s+(?:widescreen\s+)?slides?\b",text,re.I)
+        count=re.search(r"\b(?:at least\s+)?(\d{1,2}|two|three|four|five|six|seven|eight|nine|ten)(?:\s+|[-–])(?:widescreen\s+)?slides?\b",text,re.I)
         if count:
             words={"two":2,"three":3,"four":4,"five":5,"six":6,"seven":7,"eight":8,"nine":9,"ten":10}
             value=count.group(1).lower()
