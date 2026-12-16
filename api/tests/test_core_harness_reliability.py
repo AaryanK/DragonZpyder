@@ -472,3 +472,45 @@ def test_integrated_long_objective_sdk_graph_compacts_and_delivers_three_readbac
     finally:
         sync.close()
         asyncio.run(async_client.aclose())
+
+
+def test_oversized_tool_batch_retries_serially_without_dispatching_rejected_calls(monkeypatch):
+    from types import SimpleNamespace
+    from openai import InternalServerError
+    from langchain_core.messages import HumanMessage, ToolMessage, AIMessage
+    from agent_platform.gateway_protocol import TOOL_BATCH_CODE, validate_agent_response, AgentProtocolError
+    from agent_platform.execution_contract import inference_failure_code
+    from agent_platform.harness import bounded_inference_recovery
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_GATEWAY_INITIAL_OUTPUT_TOKENS", "4096")
+    earlier = [HumanMessage(content="Read these files"), AIMessage(content="", tool_calls=[
+        {"name":"read_file","args":{"path":"old"},"id":"prior","type":"tool_call"}]),
+        ToolMessage(content="prior result", tool_call_id="prior")]
+    class Request:
+        def __init__(self, model_settings=None, messages=None):
+            self.model = SimpleNamespace(max_tokens=8192)
+            self.model_settings = model_settings or {}
+            self.messages = earlier if messages is None else messages
+        def override(self, **kwargs):
+            return Request(kwargs.get("model_settings", self.model_settings), kwargs.get("messages", self.messages))
+    attempts, dispatched = [], []
+    def provider(count):
+        return {"choices":[{"message":{"role":"assistant","content":None,"tool_calls":[
+            {"id":f"new_{i}","type":"function","function":{"name":"read_file","arguments":"{}"}}
+            for i in range(count)]},"finish_reason":"tool_calls"}]}
+    async def handler(req):
+        attempts.append(req)
+        try:
+            value = validate_agent_response(provider(15 if len(attempts) == 1 else 1), MODEL, {"read_file"})
+        except AgentProtocolError as exc:
+            detail = {"type":"dragonzpyder_inference_error","code":exc.code}
+            error = InternalServerError("rejected", response=httpx.Response(502,
+                request=httpx.Request("POST","https://gateway.invalid")), body={"error":detail})
+            assert inference_failure_code(error) == "INFERENCE_TOOL_BATCH_REJECTED"
+            raise error from None
+        return value
+    value = asyncio.run(bounded_inference_recovery().awrap_model_call(Request(), handler))
+    dispatched.extend(c["id"] for c in value["choices"][0]["message"]["tool_calls"])
+    assert dispatched == ["new_0"]
+    assert len(attempts) == 2 and attempts[1].model_settings["parallel_tool_calls"] is False
+    assert attempts[1].messages[1:] == earlier
+    assert attempts[0].model_settings["max_tokens"] == attempts[1].model_settings["max_tokens"] == 4096

@@ -430,3 +430,116 @@ def execution_receipt_tool(cache):
                 "next_offset":end if end<len(value) else None,"characters":len(value)}
     read_execution_receipt.handle_tool_error=True
     return read_execution_receipt
+
+
+def virtual_namespace_error(name, args):
+    """Reject explicit paths outside the virtual workspace before dispatch.
+    
+    Do not infer which filesystem owns an ambiguous path or grant a new tool.
+    The existing Deep Agents permission middleware remains authoritative.
+    """
+    from pathlib import PurePosixPath
+    if name not in {"ls","glob","grep","read_file","write_file","edit_file"} or not isinstance(args,dict):
+        return None
+    for key in ("path","file_path"):
+        raw=args.get(key)
+        if not isinstance(raw,str):
+            continue
+        if "\x00" in raw or ".." in PurePosixPath(raw).parts:
+            return "local_permission_denied"
+        if raw.startswith("/") and raw!="/workspace" and not raw.startswith("/workspace/"):
+            return "filesystem_namespace_mismatch"
+    return None
+
+
+def virtual_filesystem_preflight(*, computer_bound=False, artifacts_bound=False):
+    from langchain.agents.middleware import wrap_tool_call
+    from langchain_core.messages import ToolMessage
+
+    @wrap_tool_call
+    async def preflight(request,handler):
+        call=request.tool_call
+        name=call.get("name")
+        if name not in {"ls","glob","grep","read_file","write_file","edit_file"}:
+            return await handler(request)
+        code=virtual_namespace_error(name,call.get("args",{}))
+        result=None
+        if code is None:
+            result=await handler(request)
+            if not isinstance(result,ToolMessage) or not isinstance(result.content,str):
+                return result
+            content=result.content.lstrip().casefold()
+            if content.startswith(("error: permission denied","permission denied")):
+                code="local_permission_denied"
+            elif content.startswith(("error: file not found","file not found")):
+                code="filesystem_not_found"
+            else:
+                return result
+        alternatives=["Use ls with /workspace to discover virtual drafts."]
+        if computer_bound and name in {"ls","glob","grep","read_file"}:
+            alternatives.append("For real computer files, use authorized computer_list_files and computer_read_file with relative paths.")
+        if artifacts_bound and name in {"ls","glob","grep","read_file"}:
+            alternatives.append("For selected or published artifacts, use exact authorized artifact IDs with inspect_attachment.")
+        return ToolMessage(name=name,tool_call_id=call["id"],status="error",
+            content=json.dumps({"status":"failed","error_code":code,"namespace":"virtual_workspace",
+                                "effect_certainty":"not_dispatched" if result is None else "unknown",
+                                "guidance":" ".join(alternatives)}))
+    return preflight
+
+
+# A strategy fence is not a general retry engine. Only fixed read-only methods
+# and known pre-dispatch rejections qualify; writes and uncertain effects retain
+# their existing approval/reconciliation boundaries.
+_PERMANENT_READ_CODES=frozenset({"filesystem_namespace_mismatch","local_permission_denied",
+    "source_url_not_granted","source_read_quota_exhausted","research_search_quota_exhausted",
+    "http_auth_denied","action_policy_denied","tool_unavailable","invalid_arguments","strategy_change_required"})
+_STRATEGY_READS=frozenset({"ls","glob","grep","read_file","web_search","web_fetch",
+    "inspect_attachment","computer_list_files","computer_search_files","computer_read_file",
+    "computer_inspect_attachment","describe_tool","describe_mcp_action","inspect_workspace_document",
+    "verify_artifact_consistency"})
+
+def failure_aware_tool_strategy():
+    """Avoid dispatching an identical permanently rejected read again.
+
+    Files can be created or modified between calls; this guard only blocks a
+    repeat when the current checkpoint has no intervening potentially changing
+    operation. It never substitutes or automatically dispatches another tool.
+    """
+    from langchain.agents.middleware import wrap_tool_call
+    from langchain_core.messages import ToolMessage
+    @wrap_tool_call
+    async def route(request,handler):
+        call=request.tool_call
+        name=call.get("name")
+        args=call.get("args",{})
+        if name not in _STRATEGY_READS or not isinstance(args,dict):
+            return await handler(request)
+        try:
+            from .effect_reconciliation import digest
+            identity=digest([name,args])
+            messages=current_turn_messages(request.state.get("messages",[]))[-60:]
+            calls={}
+            for message in messages:
+                if getattr(message,"type",None)=="ai":
+                    for prior in getattr(message,"tool_calls",[]) or []:
+                        if isinstance(prior,dict) and isinstance(prior.get("id"),str):
+                            calls[prior["id"]]=prior
+            for message in reversed(messages):
+                if getattr(message,"type",None)!="tool":continue
+                prior=calls.get(getattr(message,"tool_call_id",None))
+                if not prior:break
+                if prior.get("name") not in _STRATEGY_READS:break
+                if digest([prior.get("name"),prior.get("args",{})])!=identity:continue
+                from .tool_outcomes import tool_outcome
+                if tool_outcome(message)!="failed":break
+                value=json.loads(message.content) if isinstance(message.content,str) and len(message.content)<16000 else {}
+                code=value.get("error_code") if isinstance(value,dict) else None
+                if code not in _PERMANENT_READ_CODES:break
+                return ToolMessage(name=name,tool_call_id=call["id"],status="error",
+                    content=json.dumps({"status":"failed","error_code":"strategy_change_required",
+                    "previous_error_code":code,"effect_certainty":"not_dispatched",
+                    "guidance":"Identical read was permanently rejected; do not retry it. Use authorized discovery to choose the correct namespace, source or capability, or record the unmet requirement."}))
+        except (AttributeError,KeyError,TypeError,ValueError,RecursionError):
+            pass
+        return await handler(request)
+    return route

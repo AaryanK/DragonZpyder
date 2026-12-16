@@ -66,7 +66,10 @@ def test_real_ledger_reservation_and_uncertain_recovery(monkeypatch):
     asyncio.run(scenario())
 
 
-def test_authenticated_recovery_worker_reserves_exactly_one_successor(monkeypatch):
+@pytest.mark.parametrize("termination_reason", ["interrupted_execution_recovered", "execution_deadline",
+    "inference_provider_unavailable", "inference_output_limit_reached", "inference_invalid_tool_arguments",
+    "inference_tool_batch_rejected","artifact_requirements_unmet","research_evidence_missing","execution_requirements_unmet"])
+def test_authenticated_recovery_worker_reserves_exactly_one_successor(monkeypatch, termination_reason):
     import json
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
@@ -84,7 +87,7 @@ def test_authenticated_recovery_worker_reserves_exactly_one_successor(monkeypatc
         admission={"root_request_id":str(root),"parent_request_id":None,"message":"Create a report",
             "payload":native.ChatInput(message="Create a report",request_id=root).model_dump(mode="json"),
             "recovery_session_hash":"a"*64}
-        response={"status":"incomplete","termination_reason":"interrupted_execution_recovered",
+        response={"status":"incomplete","termination_reason":termination_reason,
             "recovery_blocked":False,"continuation_available":True,"message":"Interrupted",
             "incomplete_resume":{"root_request_id":str(root),"message":admission["message"]}}
         messages=[HumanMessage(content=admission["message"],id=native.checkpoint_turn_id(root),

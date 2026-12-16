@@ -1,5 +1,23 @@
 # Tracked file inventory
 
+## PR 410 incident remediation additions
+
+| File | Purpose | Evidence |
+| --- | --- | --- |
+| [`api/agent_platform/artifact_content_review.py`](../../api/agent_platform/artifact_content_review.py) | Independent reviewer tools and digest-bound artifact assessment and reconciliation. | CI qualification pending |
+| [`api/agent_platform/artifact_corrections.py`](../../api/agent_platform/artifact_corrections.py) | Verifier-issued native and Office correction plans, immutable candidate publication. | CI qualification pending |
+| [`api/agent_platform/migrations/20261215_artifact_content_reviews.sql`](../../api/agent_platform/migrations/20261215_artifact_content_reviews.sql) | Owner-scoped artifact content review receipts schema. | CI qualification pending |
+| [`api/agent_platform/migrations/20261215_artifact_correction_plans.sql`](../../api/agent_platform/migrations/20261215_artifact_correction_plans.sql) | Durable encrypted artifact correction plans and candidate identity. | CI qualification pending |
+| [`api/agent_platform/migrations/20261215_research_evidence.sql`](../../api/agent_platform/migrations/20261215_research_evidence.sql) | Owner, conversation and request-scoped research evidence storage. | CI qualification pending |
+| [`api/agent_platform/migrations/20261216_research_answer_reviews.sql`](../../api/agent_platform/migrations/20261216_research_answer_reviews.sql) | Durable answer review receipts for exact objective recovery. | CI qualification pending |
+| [`api/agent_platform/observed_limits.py`](../../api/agent_platform/observed_limits.py) | Runtime observation of configured and consumed execution limits. | CI qualification pending |
+| [`api/agent_platform/office_layout_repair.py`](../../api/agent_platform/office_layout_repair.py) | Bounded content-preserving Office layout repair. | CI qualification pending |
+| [`api/agent_platform/pdf_layout_repair.py`](../../api/agent_platform/pdf_layout_repair.py) | Conservative PDF page crop repair. | CI qualification pending |
+| [`api/agent_platform/research_claim_review.py`](../../api/agent_platform/research_claim_review.py) | Exact-claim inventory validation and disposition coverage. | CI qualification pending |
+| [`api/agent_platform/research_evidence_store.py`](../../api/agent_platform/research_evidence_store.py) | Fenced durable source and answer review persistence and recovery. | CI qualification pending |
+| [`api/tests/test_incident_claim_inventory.py`](../../api/tests/test_incident_claim_inventory.py) | Regression cases for supported, contradictory and unresolved research claims. | CI qualification pending |
+| [`api/tests/test_incident_completion.py`](../../api/tests/test_incident_completion.py) | Regression contracts for durable evidence, correction plans and telemetry limits. | CI qualification pending |
+
 | Added path | Responsibility | Evidence |
 | --- | --- | --- |
 | [`PersonalMemoryContractTest.java`](../../android/app/src/androidTest/java/xyz/dragonzpyder/android/PersonalMemoryContractTest.java) | Verify native memory consent and exact review and readback contracts. | Android instrumentation qualification pending |

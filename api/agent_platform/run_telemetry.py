@@ -14,6 +14,7 @@ from time import monotonic_ns
 from langchain_core.callbacks import BaseCallbackHandler
 
 from .tool_outcomes import tool_outcome
+from .inference_telemetry import current_operation_id
 
 _MAX_ACTIVE = 256
 _MAX_OBSERVATIONS = 256
@@ -26,16 +27,20 @@ _REASONS = frozenset({"graph_recursion_limit","model_call_limit","tool_call_limi
                       "execution_deadline","repeated_tool_cycle","external_approval_required","external_connection_required",
                       "external_outcome_unconfirmed","external_action_failed","computer_execution_unconfirmed","inference_limit_reached","inference_provider_unavailable",
                       "inference_output_limit_reached","inference_tool_selection_rejected",
-                      "inference_invalid_tool_arguments","inference_payment_required","inference_provider_access_denied","inference_request_rejected",
+                      "inference_invalid_tool_arguments","inference_tool_batch_rejected","inference_payment_required","inference_provider_access_denied","inference_request_rejected",
                       "no_progress","turn_limit","cancelled","workflow_not_confirmed","workflow_not_scheduled","workflow_outcome_unconfirmed","artifact_not_delivered","artifact_requirements_unmet","media_not_delivered","execution_requirements_unmet","research_evidence_missing"})
 
 
-_DIAGNOSTIC_CODES=frozenset(["mcp_action_not_advertised","action_policy_denied","local_permission_denied","invalid_arguments","http_auth_denied","http_not_found","http_rate_limited","http_client_error","http_server_error","http_redirect","transport_connect","transport_timeout","transport_protocol","provider_timeout","sdk_validation","sdk_protocol","tool_unavailable","endpoint_rejected","child_rejected","schema_changed","output_schema","connection_failure","approval_required"])
-_DIAGNOSTIC_TOOLS=frozenset({"prepare_mcp_action","create_workspace_document","describe_mcp_action","invoke_tool","describe_tool"})
+_DIAGNOSTIC_CODES=frozenset(["mcp_action_not_advertised","action_policy_denied","local_permission_denied","invalid_arguments","http_auth_denied","http_not_found","http_rate_limited","http_client_error","http_server_error","http_redirect","transport_connect","transport_timeout","transport_protocol","provider_timeout","sdk_validation","sdk_protocol","tool_unavailable","endpoint_rejected","child_rejected","schema_changed","output_schema","connection_failure","approval_required","source_url_not_granted","source_read_quota_exhausted","research_search_quota_exhausted","source_read_denied","research_provider_unavailable","agent_tool_batch_rejected","filesystem_namespace_mismatch","filesystem_not_found","strategy_change_required","source_excerpt_not_observed","artifact_quality_requirements_unmet"])
+_DIAGNOSTIC_CODES=_DIAGNOSTIC_CODES | frozenset(["source_read_failed","source_evidence_unavailable","source_authority_unconfirmed","artifact_correction_unconfirmed","artifact_render_rejected","artifact_storage_quota","artifact_glyph_unsupported","artifact_publication_unconfirmed","database_error","database_timeout","storage_unavailable","computer_cleanup_unconfirmed","computer_operation_unconfirmed","owner_concurrency_exhausted","global_concurrency_exhausted","owner_spend_reservation_exhausted","global_spend_reservation_exhausted","graph_recursion_limit","model_call_limit","tool_call_limit","tool_exposure_limit","cancelled","deadline_exceeded","permission_denied","internal_error","output_limit","provider_unavailable","rate_limited","provider_rejected","authorization_required","effect_unconfirmed","missing_receipt","resource_exhausted","connection_required","retry_exhausted","policy_denied"])
+_DIAGNOSTIC_TOOLS=frozenset({"prepare_mcp_action","create_workspace_document","describe_mcp_action","invoke_tool","describe_tool","web_search","web_fetch","verify_source_excerpt","inspect_workspace_document","ls","glob","grep","read_file","write_file","edit_file"})
 
 def safe_tool_error_code(output):
     """Retain only known fixed codes from trusted top-level tool envelopes."""
-    if getattr(output,"type",None)!="tool" or getattr(output,"name",None) not in _DIAGNOSTIC_TOOLS:
+    from .tool_outcomes import NATIVE_CONTROL
+    name=getattr(output,"name",None)
+    if getattr(output,"type",None)!="tool" or not isinstance(name,str) or (
+            name not in _DIAGNOSTIC_TOOLS and name not in NATIVE_CONTROL and not name.startswith("computer_")):
         return None
     import json
     value=getattr(output,"content",None)
@@ -45,22 +50,75 @@ def safe_tool_error_code(output):
         try:
             value=json.loads(value)
         except (ValueError,RecursionError):
+            # Trusted native renderer errors use fixed producer-owned prefixes;
+            # only classify the code, never retain message contents.
+            if getattr(output,"status",None)=="error" and tool_family(name)=="artifact_capability":
+                prefixes={"ARTIFACT_REPAIR_EXHAUSTED:":"artifact_quality_requirements_unmet",
+                    "ARTIFACT_PDF_UNSUPPORTED_GLYPH:":"artifact_glyph_unsupported",
+                    "ARTIFACT_INVALID_SPECIFICATION:":"artifact_render_rejected",
+                    "Artifact storage quota reached":"artifact_storage_quota",
+                    "Artifact input or format rejected":"artifact_render_rejected",
+                    "Artifact publication unconfirmed":"artifact_publication_unconfirmed"}
+                return next((code for prefix,code in prefixes.items() if value.startswith(prefix)),None)
             return None
     if not isinstance(value,dict):
         return None
-    code=value.get("error_code")
+    code=value.get("error_code") or value.get("code")
     if code is None and isinstance(value.get("receipt"),dict):
         code=value["receipt"].get("error_code")
-    return code if isinstance(code,str) and code in _DIAGNOSTIC_CODES else None
+    if isinstance(code,str) and code in _DIAGNOSTIC_CODES:return code
+    if name.startswith("computer_"):
+        if value.get("timed_out") is True:return "transport_timeout"
+        if value.get("exit_code") not in (None,0):return "child_rejected"
+        reason=value.get("reason")
+        if isinstance(reason,str) and reason in _DIAGNOSTIC_CODES:return reason
+    return None
+
+
+def safe_exception_code(error):
+    """Classify typed exceptions only; never inspect exception text."""
+    import asyncio
+    import httpx
+    from .gateway_protocol import AgentProtocolError
+    from .computer_run import ComputerAdmissionDenied
+    if isinstance(error,(AgentProtocolError,ComputerAdmissionDenied)):
+        code=error.code
+        if isinstance(code,str) and code in _DIAGNOSTIC_CODES:return code
+    if isinstance(error,asyncio.CancelledError):return "cancelled"
+    if isinstance(error,(TimeoutError,httpx.TimeoutException)):return "transport_timeout"
+    if isinstance(error,httpx.ConnectError):return "transport_connect"
+    if isinstance(error,httpx.ProtocolError):return "transport_protocol"
+    if isinstance(error,httpx.HTTPStatusError):
+        status=error.response.status_code
+        if status in (401,403):return "http_auth_denied"
+        if status==429:return "http_rate_limited"
+        if status==404:return "http_not_found"
+        return "http_server_error" if status>=500 else "http_client_error"
+    from fastapi import HTTPException
+    import asyncpg
+    if isinstance(error,HTTPException):
+        status=error.status_code
+        if status in (401,403):return "http_auth_denied"
+        if status==404:return "http_not_found"
+        if status==429:return "http_rate_limited"
+        if 400<=status<500:return "http_client_error"
+        if status>=500:return "http_server_error"
+    if isinstance(error,asyncpg.PostgresError):return "database_error"
+    if isinstance(error,PermissionError):return "permission_denied"
+    if isinstance(error,(ValueError,TypeError)):return "invalid_arguments"
+    return {"GraphRecursionError":"graph_recursion_limit",
+        "ModelCallLimitExceededError":"model_call_limit",
+        "ToolCallLimitExceededError":"tool_call_limit"}.get(type(error).__name__,"internal_error")
+
 
 def tool_family(name):
     if not isinstance(name,str):
         return "other"
-    if name in _NATIVE or name in {"select_capabilities","memory_search","discover_workflow_tools","discover_mcp_actions","describe_mcp_action","prepare_mcp_action","discover_events"}:
+    if name in _NATIVE or name in {"verify_source_excerpt","observe_source_claim","inspect_research_claims_for_review","record_research_claim_review","record_research_answer_review","select_capabilities","memory_search","discover_workflow_tools","discover_mcp_actions","describe_mcp_action","prepare_mcp_action","discover_events"}:
         return name
     if name in {"search_apps","search_tools","describe_tool","invoke_tool","operly_search","operly_execute"}:
         return name
-    if name in {"create_text_artifact","create_document_artifact","create_spreadsheet_artifact","inspect_attachment"}:
+    if name in {"create_text_artifact","create_document_artifact","create_document_from_workspace","create_spreadsheet_artifact","inspect_attachment","inspect_generated_artifact_for_review","record_generated_artifact_review","record_artifact_research_review","reconcile_generated_revision","record_artifact_correction_plan","apply_reviewed_artifact_correction","inspect_artifact_correction_plans","verify_artifact_consistency"}:
         return "artifact_capability"
     if name.startswith(("computer_","mcp_read_","operly_")):
         return name.split("_",1)[0]+"_capability"
@@ -92,8 +150,103 @@ class RunTelemetry(BaseCallbackHandler):
         self._routing=None
         self._boundaries=[]
         self._boundary_omitted=0
+        self._boundary_sequence=0
+        self._graph_errors_seen=set()
         self._snippet_sources=set()
         self._direct_sources=set()
+        self._context_attribution=[]
+        self._context_omitted=0
+        self._retry_history=[]
+        self._execution_limits={}
+        self._execution_started=None
+        self._scoped_limits={}
+        self._scoped_consumption={}
+        self._limit_hits=[]
+        self._invocation_limits={}
+        self._invocation_limit_omitted=0
+        import secrets
+        self._invocation_salt=secrets.token_bytes(16)
+
+
+    def record_execution_limits(self,*,deadline_seconds,graph_supersteps):
+        with self._lock:
+            self._execution_started=self._clock()
+            self._execution_limits={"deadline_ms":int(deadline_seconds*1000),"recursion":int(graph_supersteps)}
+
+    def record_scoped_limits(self,scope,limits):
+        # Distinguish per-agent limits from global budgets. Do not guess which
+        # specialist exhausted its limit from a top-level exception.
+        if scope not in {"supervisor","analyst","verifier","builder","researcher","computer","shared_research"}:
+            return
+        keys={"model_calls","delegations","web_search_calls","eval_calls","memory_search_calls",
+              "user_history_search_calls","appearance_update_calls","user_context_get_calls","user_chats_search_calls",
+              "computer_calls","deadline_ms","source_reads"}
+        bounded={k:v for k,v in limits.items() if k in keys and type(v) is int and 0<v<=1000000}
+        with self._lock:self._scoped_limits[scope]=bounded
+
+    def record_scoped_consumption(self,scope,metric,consumed):
+        # Producer-owned absolute counters, not estimates from callback totals.
+        role_metrics={"model_calls","delegations","web_search_calls","eval_calls","memory_search_calls",
+                      "user_history_search_calls","appearance_update_calls","user_context_get_calls","user_chats_search_calls"}
+        allowed={"shared_research":{"web_search_calls","source_reads"},
+                 "computer":{"computer_calls"},**{role:role_metrics for role in ("supervisor","analyst","verifier","builder","researcher")}}
+        if metric not in allowed.get(scope,set()) or type(consumed) is not int or not 0<=consumed<=1000000:
+            return
+        with self._lock:
+            counters=self._scoped_consumption.setdefault(scope,{})
+            counters[metric]=max(counters.get(metric,0),consumed)
+
+    def record_limit_hit(self,scope,metric,configured,consumed,*,terminating):
+        if scope not in {"supervisor","analyst","verifier","builder","researcher"}:
+            return
+        if metric not in {"model_calls","delegations","web_search_calls","eval_calls","memory_search_calls",
+                          "user_history_search_calls","appearance_update_calls","user_context_get_calls","user_chats_search_calls"}:
+            return
+        if (type(configured) is not int or type(consumed) is not int
+                or not 0<configured<=consumed<=1000000):
+            return
+        self.record_scoped_consumption(scope,metric,consumed)
+        with self._lock:
+            if len(self._limit_hits)<128:
+                self._limit_hits.append({"scope":scope,"metric":metric,"configured":configured,
+                    "consumed":consumed,"terminating":terminating is True})
+
+    def limit_invocation_id(self,scope,parent_namespace):
+        if scope not in {"supervisor","analyst","verifier","builder","researcher"} or not isinstance(parent_namespace,str):
+            return None
+        # Per-collector salt prevents exposing or correlating checkpoint IDs.
+        return sha256(self._invocation_salt+b"\x00"+scope.encode()+b"\x00"+parent_namespace.encode()).hexdigest()[:32]
+
+    def record_invocation_limit(self,scope,metric,configured,consumed,*,invocation_id,hit=False,terminating=False):
+        import re
+        if scope not in {"supervisor","analyst","verifier","builder","researcher"}:
+            return
+        if metric not in {"model_calls","delegations","web_search_calls","eval_calls","memory_search_calls",
+                          "user_history_search_calls","appearance_update_calls","user_context_get_calls","user_chats_search_calls"}:
+            return
+        if type(configured) is not int or type(consumed) is not int or not 0<configured<=1000000 or not 0<=consumed<=1000000:
+            return
+        with self._lock:
+            if not isinstance(invocation_id,str) or not re.fullmatch(r"[0-9a-f]{32}",invocation_id):
+                self._invocation_limit_omitted+=1
+                return
+            key=(scope,invocation_id,metric)
+            row=self._invocation_limits.get(key)
+            if row is None:
+                if len(self._invocation_limits)>=256:
+                    self._invocation_limit_omitted+=1
+                    return
+                row={"scope":scope,"invocation_id":invocation_id,"metric":metric,
+                    "configured":configured,"consumed":0,"observations":0,"hit_count":0,
+                    "terminating":False,"configuration_conflict":False}
+                self._invocation_limits[key]=row
+            if row["configured"]!=configured:
+                row["configuration_conflict"]=True
+                return
+            row["consumed"]=max(row["consumed"],consumed)
+            row["observations"]+=1
+            if hit:row["hit_count"]+=1
+            if terminating:row["terminating"]=True
 
     def _remember_parent(self,run_id,parent_run_id,index=None,is_task=False):
         if run_id in self._relationships:
@@ -107,6 +260,21 @@ class RunTelemetry(BaseCallbackHandler):
         # Bridge callback ancestry without retaining names, inputs or metadata.
         with self._lock:
             self._remember_parent(run_id,parent_run_id)
+
+    def on_chain_error(self,error,*,run_id,**kwargs):
+        # Graph exceptions can propagate through many ancestor chains. Count
+        # the same exception once; never retain its message, traceback or data.
+        key=id(error)
+        with self._lock:
+            if key in self._graph_errors_seen:return
+            if len(self._graph_errors_seen)>=256:
+                self._boundary_omitted+=1
+                return
+            self._graph_errors_seen.add(key)
+        self.record_boundary("graph_node","failed",error_code=safe_exception_code(error))
+
+    def on_retriever_error(self,error,*,run_id,**kwargs):
+        self.record_boundary("retrieval","failed",error_code=safe_exception_code(error))
 
     def _ancestry(self,parent_run_id):
         parent_sequence=None
@@ -144,13 +312,14 @@ class RunTelemetry(BaseCallbackHandler):
                 "available":number(available),"requested":number(requested),
                 "exposed":number(exposed),"capacity":number(capacity)})
 
-    def record_boundary(self,stage,outcome,*,duration_ms=None,result_count=None,connection_key=None,score_count=None,mean_score=None):
+    def record_boundary(self,stage,outcome,*,duration_ms=None,result_count=None,connection_key=None,score_count=None,mean_score=None,resource_id=None,error_code=None):
         # Fixed operational codes only. No raw errors, content, account IDs,
         # connector aliases, computer commands, or model-generated labels.
         if stage not in {"model_escalation","model_provider_fallback","model_provider_retry","pure_discovery_cache",
                          "memory_retrieval","mcp_describe","mcp_invoke","mcp_discovery",
                          "computer_admission","computer_allocate","computer_execute","computer_cleanup",
-                         "computer_warm_claim","memory_context_exposure","semantic_memory_retrieval"}:
+                         "computer_warm_claim","memory_context_exposure","semantic_memory_retrieval","tool_dispatch",
+                         "research_search","research_source_read","research_evidence_persist","research_answer_review_persist","graph_node","retrieval"}:
             return
         if outcome not in {"attempted","returned","failed","cancelled","denied","unknown","retained","confirmed","unconfirmed"}:
             return
@@ -162,13 +331,38 @@ class RunTelemetry(BaseCallbackHandler):
         scored=score_count if stage=="semantic_memory_retrieval" and type(score_count) is int and 0<=score_count<=100000 else None
         score=mean_score if stage=="semantic_memory_retrieval" and type(mean_score) in (float,int) and math.isfinite(mean_score) and -1e6<=mean_score<=1e6 else None
         with self._lock:
+            self._boundary_sequence+=1
             if len(self._boundaries)>=128:
                 self._boundary_omitted+=1
-                return
-            self._boundaries.append({"sequence":len(self._boundaries)+1,"stage":stage,"outcome":outcome,
+                failures={"failed","cancelled","denied","unknown","unconfirmed"}
+                replace=next((i for i,b in enumerate(self._boundaries) if b["outcome"] not in failures),None)
+                if outcome not in failures or replace is None:return
+                self._boundaries.pop(replace)
+            self._boundaries.append({"sequence":self._boundary_sequence,"stage":stage,"outcome":outcome,
                 "offset_ms":round(max(0,self._clock()-self._origin)/1_000_000,3),
                 "duration_ms":round(duration,3) if duration is not None else None,"result_count":count,"connection_key":key,
-                "score_count":scored,"mean_backend_score":round(score,6) if score is not None else None})
+                "score_count":scored,"mean_backend_score":round(score,6) if score is not None else None,
+                "operation_id":current_operation_id(),
+                "error_code":error_code if isinstance(error_code,str) and error_code in _DIAGNOSTIC_CODES else None,
+                "resource_id":resource_id if isinstance(resource_id,str) and re.fullmatch(r"[0-9a-f]{32}",resource_id) else None})
+
+    def record_retry(self,operation_id,attempt,outcome,reason_code,effect_certainty):
+        import re
+        if not isinstance(operation_id,str) or not re.fullmatch(r"[0-9a-f]{32}",operation_id):
+            return
+        if type(attempt) is not int or not 2<=attempt<=4 or outcome not in {"attempted","returned","failed","cancelled","unconfirmed"}:
+            return
+        if reason_code not in {"output_limit","invalid_arguments","agent_tool_batch_rejected","provider_unavailable"}:
+            return
+        with self._lock:
+            if len(self._retry_history)>=128:
+                return
+            self._retry_history.append({"sequence":len(self._retry_history)+1,
+                "operation_id":operation_id,"attempt":attempt,"parent_attempt":attempt-1,
+                "kind":"retry","outcome":outcome,"reason_code":reason_code,
+                "offset_ms":int(max(0,self._clock()-self._origin)/1_000_000),
+                "backoff_ms":0 if outcome=="attempted" else None,
+                "effect_certainty":effect_certainty if effect_certainty in {"not_dispatched","unknown"} else "unknown"})
 
     def record_route(self,route):
         tier=getattr(route,"tier",None)
@@ -203,7 +397,7 @@ class RunTelemetry(BaseCallbackHandler):
             if len(self._observations)<_MAX_OBSERVATIONS:
                 index=len(self._observations)
                 self._observations.append({
-                    "sequence":index+1,"kind":kind,"family":family,
+                    "sequence":index+1,"kind":kind,"family":family,"operation_id":current_operation_id(),
                     "started_offset_ms":round(max(0,started-self._origin)/1_000_000,3),
                     "duration_ms":None,"outcome":"unfinished",
                     "exposed_tool_count":exposed_count,"proposed_tool_count":None,
@@ -214,8 +408,49 @@ class RunTelemetry(BaseCallbackHandler):
             self._remember_parent(run_id,parent_run_id,index,kind=="tool" and family=="task")
             self._active[run_id]=(kind,family,started,index)
 
+    def _measure_context(self,run_id,messages,kwargs):
+        """Measure serialized callback-visible content, not provider tokens."""
+        import json
+        if not isinstance(messages,list) or len(messages)!=1 or not isinstance(messages[0],list):
+            return
+        parts=Counter()
+        def size(value):
+            return len(json.dumps(value,ensure_ascii=False,separators=(",",":"),allow_nan=False).encode("utf-8"))
+        try:
+            rows=messages[0]
+            latest=max((i for i,m in enumerate(rows) if getattr(m,"type",None)=="human"),default=-1)
+            for i,m in enumerate(rows):
+                role=getattr(m,"type",None)
+                category=("system" if role=="system" else "developer" if role=="developer" else
+                    "current_request" if i==latest else
+                    "memory" if role=="tool" and getattr(m,"name",None)=="memory_search" else
+                    "tool_results" if role=="tool" else "history")
+                value=getattr(m,"content",None)
+                if isinstance(value,list): category="multimodal"
+                parts[category]+=size(value)
+                calls=getattr(m,"tool_calls",None)
+                if calls: parts["history"]+=size(calls)
+            params=kwargs.get("invocation_params")
+            if isinstance(params,dict) and isinstance(params.get("tools"),list):
+                parts["tool_definitions"]+=size(params["tools"])
+            reserve=params.get("max_tokens") if isinstance(params,dict) else None
+        except (TypeError,ValueError,OverflowError,UnicodeError,RecursionError):
+            return
+        with self._lock:
+            active=self._active.get(run_id)
+            if not active or active[3] is None: return
+            for component,amount in sorted(parts.items()):
+                if len(self._context_attribution)>=256:
+                    self._context_omitted+=1
+                    continue
+                self._context_attribution.append({"sequence":len(self._context_attribution)+1,
+                    "model_call_sequence":active[3]+1,"component":component,
+                    "bytes":amount,"measurement":"exact","tokens":None,
+                    "reserved_output_tokens":reserve if type(reserve) is int and 0<reserve<=1000000 else None})
+
     def on_chat_model_start(self,serialized,messages,*,run_id,**kwargs):
         self._start(run_id,"model","model",kwargs.get("parent_run_id"),self._tool_schema_count(kwargs))
+        self._measure_context(run_id,messages,kwargs)
         # Count only tool messages from the explicit native memory tool in the
         # actual callback input. Never retain their contents or approximate
         # causal influence. A later model call may see the same message again.
@@ -285,7 +520,7 @@ class RunTelemetry(BaseCallbackHandler):
         self._finish(run_id,"returned",usage,proposed_count)
 
     def on_llm_error(self,error,*,run_id,**kwargs):
-        self._finish(run_id,"failed")
+        self._finish(run_id,"failed",error_code=safe_exception_code(error))
 
     def on_tool_end(self,output,*,run_id,**kwargs):
         outcome=tool_outcome(output)
@@ -359,7 +594,7 @@ class RunTelemetry(BaseCallbackHandler):
                     "semantic_claims_verified":False}
 
     def on_tool_error(self,error,*,run_id,**kwargs):
-        self._finish(run_id,"failed")
+        self._finish(run_id,"failed",error_code=safe_exception_code(error))
 
     def journal_observations(self):
         # Only fixed callback fields, no ancestry IDs or content. The writer
@@ -381,7 +616,91 @@ class RunTelemetry(BaseCallbackHandler):
                     p,d,known=self._ancestry(parent)
                     observations[index].update(parent_sequence=p,delegation_sequence=d,
                                                ancestry_observed=known)
+            details=[]
+            for event in observations:
+                if event.get("outcome") not in ("failed","unknown") or event.get("kind")!="tool": continue
+                family=event.get("family","other")
+                category=("computer" if family=="computer_capability" else "mcp" if family=="mcp_capability" or family in ("invoke_tool","prepare_mcp_action","describe_mcp_action") else "native" if family in ("ls","glob","grep","read_file","write_file","edit_file","web_search","web_fetch","artifact_capability") else "other")
+                details.append({"sequence":len(details)+1,"call_sequence":event["sequence"],
+                    "operation_id":event.get("operation_id"),"stage":"admission" if event.get("error_code") in {"filesystem_namespace_mismatch","strategy_change_required"} else "execution","tool_family":category,"reason_code":event.get("error_code","other"),
+                    "effect_certainty":"not_dispatched" if event.get("error_code") in {"filesystem_namespace_mismatch","strategy_change_required"} else "unknown"})
+            for boundary in self._boundaries:
+                if boundary["outcome"] not in ("failed","denied","unconfirmed","cancelled","unknown"):
+                    continue
+                stage=boundary["stage"]
+                family="computer" if stage.startswith("computer_") else "mcp" if stage.startswith("mcp_") else "native" if stage.startswith("research_") or stage in {"memory_retrieval","semantic_memory_retrieval"} else "other"
+                details.append({"sequence":len(details)+1,"call_sequence":None,
+                    "operation_id":boundary.get("operation_id"),"tool_family":family,
+                    "stage":"admission" if stage=="computer_admission" else "cleanup" if stage=="computer_cleanup" else "execution",
+                    "reason_code":boundary.get("error_code") or "other",
+                    "effect_certainty":"not_dispatched" if stage=="computer_admission" and boundary["outcome"]=="denied" else "unknown"})
+            diagnostics={}
+            if details: diagnostics["tool_failure_details"]=details[:256]
+            diagnostics["tool_failure_details_omitted"]=max(0,len(details)-256)
+            if self._context_attribution: diagnostics["context_attribution"]=[dict(row) for row in self._context_attribution]
+            diagnostics["context_attribution_omitted"]=self._context_omitted
+            retry=[{"sequence":i+1,"kind":"retry" if b["stage"]=="model_provider_retry" else "fallback",
+                    "outcome":b["outcome"] if b["outcome"] in ("attempted","returned","failed","cancelled","denied","unconfirmed") else "unconfirmed",
+                    "offset_ms":int(b["offset_ms"]),"effect_certainty":"unknown"}
+                   for i,b in enumerate(self._boundaries) if b["stage"] in ("model_provider_retry","model_provider_fallback")]
+            if self._retry_history: diagnostics["retry_history"]=[dict(r) for r in self._retry_history]
+            elif retry: diagnostics["retry_history"]=retry
+            if termination_reason:
+                reasons={"execution_deadline":("deadline_exceeded","harness","tool_execution"),
+                    "inference_output_limit_reached":("output_limit","provider","inference"),
+                    "inference_tool_batch_rejected":("agent_tool_batch_rejected","provider","inference"),
+                    "inference_provider_unavailable":("provider_unavailable","provider","inference"),
+                    "inference_invalid_tool_arguments":("invalid_arguments","provider","inference"),
+                    "graph_recursion_limit":("graph_recursion_limit","harness",None),
+                    "model_call_limit":("model_call_limit","harness","inference"),
+                    "tool_call_limit":("tool_call_limit","harness","tool_execution"),
+                    "inference_limit_reached":("rate_limited","provider","inference"),
+                    "inference_payment_required":("provider_rejected","provider","inference"),
+                    "inference_provider_access_denied":("authorization_required","provider","inference"),
+                    "inference_request_rejected":("provider_rejected","provider","inference"),
+                    "inference_tool_selection_rejected":("policy_denied","provider","inference"),
+                    "tool_exposure_limit":("tool_exposure_limit","harness","admission"),
+                    "external_approval_required":("approval_required","policy","admission"),
+                    "external_connection_required":("connection_required","policy","admission"),
+                    "external_outcome_unconfirmed":("effect_unconfirmed","provider","tool_execution"),
+                    "computer_execution_unconfirmed":("computer_operation_unconfirmed","harness","tool_execution"),
+                    "research_evidence_missing":("missing_receipt","harness","verification"),
+                    "artifact_not_delivered":("missing_receipt","harness","verification"),
+                    "media_not_delivered":("missing_receipt","harness","verification"),
+                    "execution_requirements_unmet":("missing_receipt","harness","verification"),
+                    "cancelled":("cancelled","user",None),
+                    "artifact_requirements_unmet":("artifact_quality_requirements_unmet","harness","verification")}
+                code,source,phase=reasons.get(termination_reason,("other",None,None))
+                limit={"execution_deadline":"deadline_ms","graph_recursion_limit":"recursion",
+                    "model_call_limit":"model_calls","tool_call_limit":"tool_calls",
+                    "inference_output_limit_reached":"output_tokens"}.get(termination_reason)
+                configured=self._execution_limits.get(limit)
+                consumed=None
+                if limit=="deadline_ms" and self._execution_started is not None:
+                    consumed=int(max(0,self._clock()-self._execution_started)/1_000_000)
+                if limit=="output_tokens" and self._context_attribution:
+                    configured=self._context_attribution[-1].get("reserved_output_tokens")
+                # Only attribute a terminating limit when one producer reported it.
+                matching_hits=[h for h in self._limit_hits if h["terminating"] and
+                    (termination_reason=="model_call_limit" and h["metric"]=="model_calls" or
+                     termination_reason=="tool_call_limit" and h["metric"]!="model_calls")]
+                if len(matching_hits)==1:
+                    configured=matching_hits[0]["configured"];consumed=matching_hits[0]["consumed"]
+                diagnostics["termination_details"]=[{"sequence":1,"reason_code":code,"source":source,"phase":phase,
+                    "limit":limit,"configured":configured,"consumed":consumed,
+                    "outstanding_calls":len(self._active),"effect_certainty":"unknown"}]
+            if self._execution_limits:diagnostics["configured_execution_limits"]=dict(self._execution_limits)
+            if self._scoped_limits:diagnostics["configured_scoped_limits"]={k:dict(v) for k,v in self._scoped_limits.items()}
+            if self._scoped_consumption:diagnostics["observed_scoped_consumption"]={k:dict(v) for k,v in self._scoped_consumption.items()}
+            if self._limit_hits:diagnostics["observed_limit_hits"]=[dict(hit) for hit in self._limit_hits]
+            if self._invocation_limits:diagnostics["observed_invocation_limits"]=[dict(row) for row in self._invocation_limits.values()]
+            diagnostics["observed_invocation_limits_omitted"]=self._invocation_limit_omitted
+            import os,re
+            sha=os.getenv("RAILWAY_GIT_COMMIT_SHA","")
+            if re.fullmatch(r"[a-f0-9]{40}",sha):
+                diagnostics["deployed_revisions"]=[{"sequence":1,"service":"api","commit_sha":sha}]
             return {
+                **diagnostics,
                 "status":status if status in {"completed","incomplete","failed","cancelled"} else "unknown",
                 "termination_reason":termination_reason if termination_reason in _REASONS else
                     ("other" if termination_reason is not None else None),

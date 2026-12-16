@@ -18,10 +18,10 @@ from .tool_outcomes import tool_outcome
 # These names are fixed server-owned capabilities, never provider descriptions.
 # Virtual state is checkpoint-local; public research is read-only.
 SAFE = frozenset({"ls","glob","grep","read_file","write_file","edit_file",
-    "write_todos","task","web_search","web_fetch","inspect_attachment",
+    "write_todos","task","web_search","web_fetch","verify_source_excerpt","inspect_attachment",
     "check_quadratic_gradient_step","check_trilinear_interpolation",
-    "select_capabilities","read_execution_receipt"})
-OUTPUTS = frozenset({"create_text_artifact","create_document_artifact",
+    "select_capabilities","read_execution_receipt","inspect_workspace_document","verify_artifact_consistency","load_file_skill","load_authoring_skill","surface_web_describe","describe_workflow_engine"})
+OUTPUTS = frozenset({"create_text_artifact","create_document_artifact","create_document_from_workspace",
     "create_spreadsheet_artifact","computer_publish_file","generate_image","generate_speech"})
 COMPUTER_LOCAL=frozenset({"computer_shell","computer_python","computer_read_file","computer_write_file",
     "computer_list_files","computer_search_files","computer_import_attachment","computer_inspect_attachment",
@@ -371,6 +371,19 @@ async def workflow_recovery_state(db,*,owner,cid,root,origins):
         "event":{"draft","active","claimed","scheduled"}}[kind]
     return {**claim,"state":"settled" if observed in accepted else "blocked","observed":observed}
 
+def artifact_predispatch_failure(name,receipt):
+    """Known renderer-owned errors that occur before artifact storage."""
+    if name not in {"create_document_artifact","create_document_from_workspace","create_spreadsheet_artifact"}:
+        return False
+    if getattr(receipt,"status",None)!="error" or getattr(receipt,"name",None)!=name:
+        return False
+    content=getattr(receipt,"content",None)
+    return isinstance(content,str) and content.startswith(("ARTIFACT_INVALID_SPECIFICATION:",
+        "ARTIFACT_PDF_UNSUPPORTED_GLYPH:", "ARTIFACT_REPAIR_EXHAUSTED:",
+        "Invalid or missing workspace JSON specification; correct the draft before publication",
+        "Filename must match the supported format"))
+
+
 async def reconcile_operations(db,*,owner,parent,root,cid,current,authorize,manager=None,scope=None):
     """Persist only proof identities/status; no raw arguments or provider data."""
     from . import artifacts
@@ -496,6 +509,18 @@ async def reconcile_operations(db,*,owner,parent,root,cid,current,authorize,mana
             item["disposition"]="safe_local_or_read_retry"
         elif name in ("inspect_image","transcribe_audio","computer_review_render","computer_inspect_pdf_visual") and outcome=="returned":
             item["disposition"]="returned"
+        elif artifact_predispatch_failure(name,receipt):
+            item["disposition"]="verified_not_dispatched"
+        elif name=="designate_artifact_delivery" and outcome=="returned":
+            try:
+                fid=UUID(args["file_id"]); role=args["role"]
+                value=decoded(getattr(receipt,"content",None)) or {}
+                actual=await db.fetchrow("""SELECT delivery_role,sha256 FROM dz_agent_artifacts
+                    WHERE owner_id=$1 AND run_id=$2 AND id=$3 AND direction='generated' AND storage_state='ready'""",owner,parent,fid)
+                if role in ("final","intermediate") and actual and value.get("id")==str(fid) and value.get("sha256")==actual["sha256"] and actual["delivery_role"]==role:
+                    item["disposition"]="verified_applied"
+            except (KeyError,TypeError,ValueError):
+                pass
         elif name in OUTPUTS:
             # An exact returned artifact must still belong to the prior run,
             # and its bytes must independently match its recorded digest.
@@ -525,7 +550,7 @@ async def reconcile_operations(db,*,owner,parent,root,cid,current,authorize,mana
             if receipt is None and item["disposition"]=="verified_applied":
                 pending.append({"call_id":call_id,"name":name,"status":"success",
                     "content":{"recovered_artifact_id":item.get("artifact_id"),"sha256":item.get("sha256"),"verified_applied":True}})
-            elif outcome!="returned":
+            elif outcome!="returned" and item["disposition"]!="verified_applied":
                 safe=False
         else:
             # Exact external approval receipts may be inspected, never used
@@ -577,6 +602,8 @@ async def resume_one(request, *, db_factory=None):
             WHERE r.status='completed' AND NOT r.cancel_requested
             AND r.response->>'status'='incomplete'
             AND r.response->>'termination_reason' IN ('interrupted_execution_recovered','execution_deadline',
+                'inference_provider_unavailable','inference_output_limit_reached','inference_invalid_tool_arguments','inference_tool_batch_rejected',
+                'artifact_requirements_unmet','research_evidence_missing','execution_requirements_unmet','recovery_requirements_unconfirmed',
                 'external_outcome_unconfirmed','external_approval_required','external_connection_required',
                 'workflow_outcome_unconfirmed','workflow_not_scheduled','cron_outcome_unconfirmed','event_subscription_unconfirmed','computer_execution_unconfirmed')
             AND r.objective_admission->>'recovery_session_hash' ~ '^[0-9a-f]{64}$'
@@ -595,6 +622,14 @@ async def resume_one(request, *, db_factory=None):
         if not fields:
             return {"state":"blocked"}
         original=fields["incomplete_resume"]
+        contract=admission.get("acceptance_contract")
+        if contract is not None:
+            from .execution_contract import objective_acceptance_contract
+            # A stored acceptance contract cannot silently change across recovery.
+            if contract!=objective_acceptance_contract(original["message"]):
+                await db.execute("""UPDATE dz_first_party_chat_requests SET recovery_operations=$3::jsonb
+                    WHERE owner_id=$1 AND request_id=$2""",owner,parent,json.dumps({"state":"blocked","reason":"acceptance_contract_changed"}))
+                return {"state":"blocked"}
         root=UUID(original["root_request_id"]); successor=child_id(parent)
         try:
             origins=await lineage(db,owner,cid,parent,root)
@@ -657,7 +692,9 @@ async def resume_one(request, *, db_factory=None):
             computer_reason=row["termination_reason"]=="computer_execution_unconfirmed"
             if computer_reason and scope.get("computer_persistent") and proof["state"]=="safe":
                 scope["control_reconciled"]=True
-            if (row["termination_reason"] not in ("interrupted_execution_recovered","execution_deadline") or row["recovery_blocked"]=="true") and not scope["control_reconciled"]:
+            if (row["termination_reason"] not in ("interrupted_execution_recovered","execution_deadline",
+                    "inference_provider_unavailable","inference_output_limit_reached","inference_invalid_tool_arguments","inference_tool_batch_rejected",
+                    "artifact_requirements_unmet","research_evidence_missing","execution_requirements_unmet","recovery_requirements_unconfirmed") or row["recovery_blocked"]=="true") and not scope["control_reconciled"]:
                 proof={**proof,"state":"waiting" if proof["state"]=="waiting" else "blocked","reason":"original_control_unsettled"}
             if scope["computer"] and not scope["computer_isolated"] and not scope.get("computer_persistent"):
                 if any(item["tool"] in COMPUTER_LOCAL for item in proof.get("operations",[])):

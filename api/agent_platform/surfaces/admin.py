@@ -9,7 +9,7 @@ import os
 
 from .registry import SurfaceDefinition
 
-EvidenceView = Literal["catalog","recent","request","coverage","tools","workflows","product","incidents","hatchet","resources","costs","capabilities","live","delivery","alerts","invoices","analytics","errors","mcp"]
+EvidenceView = Literal["catalog","recent","request","conversation","coverage","tools","workflows","product","incidents","hatchet","resources","costs","capabilities","live","delivery","alerts","invoices","analytics","errors","mcp"]
 OperationsSource = Literal["overview","railway","resources","traffic_history","traffic","github","repository","langfuse","activity","configuration"]
 
 @dataclass
@@ -19,8 +19,15 @@ class AdminReadContext:
     actor: str
     request: object = None
     reads: int = 0
+    completed_evidence: list[dict] = field(default_factory=list)
     inspected: set[str] = field(default_factory=set)
     sources: list[dict] = field(default_factory=list)
+    checkpoint: object = None
+
+    async def retain(self,view,route,projection):
+        self.completed_evidence.append({"view":view,"route":route,"projection":projection})
+        if self.checkpoint is not None:
+            await self.checkpoint()
 
     def admit(self):
         if self.reads >= 12:
@@ -47,7 +54,7 @@ def bounded_projection(value, *, maximum=48000, record_limit=30):
     projected=compact(value)
     encoded=json.dumps(projected,default=str,ensure_ascii=False)
     if len(encoded)<=maximum:
-        return {"data":projected,"projection_note":f"Lists are limited to {record_limit} entries; source limits also apply. Do not infer missing activity."}
+        return {"data":json.loads(encoded),"projection_note":f"Lists are limited to {record_limit} entries; source limits also apply. Do not infer missing activity."}
     # Preserve source availability and small samples; never return broken JSON.
     return {"state":"partial","projection_note":"Result exceeded model context bound; use narrower filters or the linked admin page.",
             "source_states":{k:{"state":v.get("state","unknown"),"returned":len(v.get("rows",[]))}
@@ -57,14 +64,14 @@ def bounded_projection(value, *, maximum=48000, record_limit=30):
 
 def build_admin_surface_tools():
     from langchain_core.tools import tool
-    from admin_evidence import evidence, recent_filters
+    from admin_evidence import evidence, recent_filters, conversation_filters
     from usage_ledger import observation_filters
     ctx=ADMIN_READ_CONTEXT.get()
     if not isinstance(ctx,AdminReadContext):
         raise PermissionError("Trusted administrator read context required")
 
     @tool
-    async def surface_admin_evidence(view: EvidenceView, request_id: str = "", start: str = "", end: str = "", conversation_id: str = "", offset: int = 0, diagnostic_category: Literal["all","tool_failure_details","termination_details","context_attribution","retry_history","deployed_revisions"] = "all") -> dict:
+    async def surface_admin_evidence(view: EvidenceView, request_id: str = "", start: str = "", end: str = "", conversation_id: str = "", offset: int = 0, diagnostic_category: Literal["all","tool_failure_details","termination_details","context_attribution","retry_history","deployed_revisions","configured_scoped_limits"] = "all") -> dict:
         """Read admin evidence: recent requests (UTC dates, offset pages of 100), a request by UUID, live activity, incidents, alerts, tool performance, workflows, Hatchet, product, resources, costs, capability checks, delivery, coverage, invoices, analytics (daily and retained tokens, active users and attributed per-owner token averages), errors (recent HTTP/model/request/tool/workflow failures), MCP inventory and adoption, or database catalog. For request view supply the exact UUID. Optionally narrow to one diagnostic_category; missing receipt coverage is unknown, not proof of no failures. Callback codes and typed failure details may overlap; do not sum them. Journal scope events are not a verified crash cause. Read-only; no customer content."""
         try:
             ctx.admit()
@@ -75,9 +82,11 @@ def build_admin_surface_tools():
             if view=="recent":
                 params={k:v for k,v in {"start":start,"end":end,"conversation_id":conversation_id,"offset":str(offset)}.items() if v}
                 options["filters"]=recent_filters(params)
+            if view=="conversation":
+                options["filters"]=conversation_filters({"conversation_id":conversation_id})
             if view=="mcp": options["request"]=ctx.request
             result=await evidence(ctx.ledger,view,origin,**options)
-            route="#evidence/"+view+("/"+str(origin) if origin else "")
+            route="#evidence/"+view+("/"+str(origin) if origin else "/"+str(UUID(conversation_id)) if view=="conversation" else "")
             if origin and result.get("sources",{}).get("requests",{}).get("state")=="available" and len(result["sources"]["requests"].get("rows",[]))==1:
                 ctx.inspected.add(str(origin))
             ctx.sources.append({"label":"Admin evidence: "+view,"route":route,"observed_at":result.get("observed_at")})
@@ -97,7 +106,9 @@ def build_admin_surface_tools():
                 result={**result,"sources":{k:v for k,v in sources.items() if k in keys}}
                 result.pop("inference",None)
                 result["diagnostic_category"]=diagnostic_category
-            return bounded_projection(result,record_limit=100 if view=="recent" else 30)
+            projection=bounded_projection(result,maximum=12000,record_limit=100 if view=="recent" else 30)
+            await ctx.retain(view,route,projection)
+            return projection
         except (ValueError,TypeError,OverflowError):
             return {"state":"unavailable","reason":"Invalid filter or read limit reached."}
         except Exception:
@@ -112,7 +123,9 @@ def build_admin_surface_tools():
                 raise ValueError()
             result=await ctx.ledger.summary(days=days,app_id=application or None)
             ctx.sources.append({"label":"AI spending & tokens","route":"#usage"})
-            return bounded_projection(result) if result is not None else {"state":"unavailable"}
+            projection=bounded_projection(result,maximum=12000) if result is not None else {"state":"unavailable"}
+            await ctx.retain("usage","#usage",projection)
+            return projection
         except Exception:
             return {"state":"unavailable","reason":"Usage unavailable or invalid filters."}
 
@@ -125,7 +138,9 @@ def build_admin_surface_tools():
             params={k:v for k,v in {"request_id":request_id,"start":start,"end":end,"app":application,"before_at":before_at,"before_id":before_id}.items() if v}
             result=await ctx.ledger.observations(limit=30,**observation_filters(params))
             ctx.sources.append({"label":"Individual model calls","route":"#observations"})
-            return bounded_projection(result) if result is not None else {"state":"unavailable"}
+            projection=bounded_projection(result,maximum=12000) if result is not None else {"state":"unavailable"}
+            await ctx.retain("model_calls","#observations",projection)
+            return projection
         except Exception:
             return {"state":"unavailable","reason":"Model call data unavailable or invalid filters."}
 
@@ -146,7 +161,9 @@ def build_admin_surface_tools():
             response.raise_for_status()
             result=response.json()
             ctx.sources.append({"label":"Operations: "+source,"route":"#"+source,"observed_at":result.get("retrieved_at")})
-            return bounded_projection(result)
+            projection=bounded_projection(result,maximum=12000)
+            await ctx.retain("operations","#"+source,projection)
+            return projection
         except Exception:
             return {"state":"unavailable","reason":"Operations source unavailable or invalid filters."}
 

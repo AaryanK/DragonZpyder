@@ -928,7 +928,7 @@ async def _inference(prefix: str, request: Request, stream_sink=None):
         if request.method != "GET":
             return denied(405, "Method not allowed")
         view = request.query_params.get("view", "coverage")
-        if view not in {"catalog", "recent", "request", "coverage", "tools", "workflows", "product", "incidents", "hatchet", "resources", "costs", "capabilities", "live", "delivery", "alerts", "invoices", "analytics", "errors", "mcp"}:
+        if view not in {"catalog", "recent", "request", "conversation", "coverage", "tools", "workflows", "product", "incidents", "hatchet", "resources", "costs", "capabilities", "live", "delivery", "alerts", "invoices", "analytics", "errors", "mcp"}:
             return denied(400, "Invalid evidence view")
         origin_id = None
         if view == "request":
@@ -936,8 +936,13 @@ async def _inference(prefix: str, request: Request, stream_sink=None):
                 origin_id = UUID(request.query_params.get("request_id", ""))
             except ValueError:
                 return denied(400, "Invalid request UUID")
-        from admin_evidence import evidence, recent_filters
+        from admin_evidence import evidence, recent_filters, conversation_filters
         options = {}
+        if view == "conversation":
+            try:
+                options["filters"]=conversation_filters(request.query_params)
+            except (ValueError,TypeError,OverflowError):
+                return denied(400,"Invalid conversation filters")
         if view == "recent":
             try:
                 options["filters"] = recent_filters(request.query_params)
@@ -1353,7 +1358,7 @@ async def _inference(prefix: str, request: Request, stream_sink=None):
                             request_id,
                         )
                     # Only preserve a fixed, gateway-authored truncation label.
-                    from agent_platform.gateway_protocol import OUTPUT_LIMIT_CODE, TOOL_SELECTION_CODE, INVALID_TOOL_ARGUMENTS_CODE
+                    from agent_platform.gateway_protocol import OUTPUT_LIMIT_CODE, TOOL_SELECTION_CODE, INVALID_TOOL_ARGUMENTS_CODE, TOOL_BATCH_CODE
                     if agent_protocol and isinstance(error, AgentProtocolError):
                         if error.code == OUTPUT_LIMIT_CODE:
                             raise GatewayError(502, "Model response stopped at output limit", code=OUTPUT_LIMIT_CODE) from None
@@ -1361,6 +1366,8 @@ async def _inference(prefix: str, request: Request, stream_sink=None):
                             raise GatewayError(502, "Model tool selection rejected before dispatch", code=TOOL_SELECTION_CODE) from None
                         if error.code == INVALID_TOOL_ARGUMENTS_CODE:
                             raise GatewayError(502, "Invalid model tool arguments rejected before dispatch", code=INVALID_TOOL_ARGUMENTS_CODE) from None
+                        if error.code == TOOL_BATCH_CODE:
+                            raise GatewayError(502, "Model tool batch rejected before dispatch", code=TOOL_BATCH_CODE) from None
                     raise GatewayError(502, "Model provider returned unexpected content")
                 served_model = served_model or body["model"]
                 response = JSONResponse(payload)

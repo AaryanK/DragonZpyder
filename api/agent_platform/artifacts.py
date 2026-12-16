@@ -130,7 +130,7 @@ def _decrypt(enc, row, owner, file_id, ciphertext):
     return data
 
 
-async def put(db, *, owner, name, mime, data, direction="upload", run_id=None, artifact_id=None, publish_library_event=False, internal_preview=False, review_parent=None):
+async def put(db, *, owner, name, mime, data, direction="upload", run_id=None, artifact_id=None, publish_library_event=False, internal_preview=False, review_parent=None, revision_parent=None):
     enc=cipher()
     name=filename(name)
     mime=media_type(mime)
@@ -146,6 +146,9 @@ async def put(db, *, owner, name, mime, data, direction="upload", run_id=None, a
             raise ValueError("Invalid internal authoring candidate")
     elif name.startswith(candidate_prefix):
         raise ValueError("Reserved internal authoring filename")
+    if revision_parent is not None and (not isinstance(revision_parent,UUID) or revision_parent==artifact_id
+            or internal_preview or direction!="generated" or not isinstance(artifact_id,UUID)):
+        raise ValueError("Invalid qualified revision provenance")
     if internal_preview and (direction!="generated" or publish_library_event or
             (review_parent is None and mime!="application/pdf") or not isinstance(artifact_id,UUID)):
         raise ValueError("Invalid internal preview provenance")
@@ -168,10 +171,12 @@ async def put(db, *, owner, name, mime, data, direction="upload", run_id=None, a
     created=False
     async with db.transaction():
         await db.execute("SELECT pg_advisory_xact_lock(hashtextextended($1,0))","dz-artifacts:"+owner)
-        if review_parent is not None:
+        parent_id=review_parent or revision_parent
+        if parent_id is not None:
             parent=await db.fetchval("""SELECT EXISTS(SELECT 1 FROM dz_agent_artifacts WHERE owner_id=$1 AND id=$2
-                AND direction='generated' AND storage_state='ready' AND editor_source IS NOT NULL)""",owner,review_parent)
-            if parent is not True:raise PermissionError("Native authoring candidate source unavailable")
+                AND direction='generated' AND storage_state='ready'
+                AND COALESCE(delivery_role,'unclassified')<>'intermediate')""",owner,parent_id)
+            if parent is not True:raise PermissionError("Generated authoring candidate source unavailable")
         row=await db.fetchrow("SELECT * FROM dz_agent_artifacts WHERE owner_id=$1 AND id=$2",owner,file_id)
         if row is not None:
             if (row["direction"]!=direction or row["run_id"]!=run_id
@@ -182,7 +187,7 @@ async def put(db, *, owner, name, mime, data, direction="upload", run_id=None, a
                 raise HTTPException(409,"Artifact deletion in progress")
             if internal_preview and row.get("delivery_role")!="intermediate":
                 raise HTTPException(409,"Preview artifact classification conflict")
-            if review_parent is not None and row.get("parent_artifact_id")!=review_parent:
+            if parent_id is not None and row.get("parent_artifact_id")!=parent_id:
                 raise HTTPException(409,"Authoring candidate parent identity conflict")
             if row["storage_state"]=="ready":
                 return metadata(row)
@@ -200,10 +205,10 @@ async def put(db, *, owner, name, mime, data, direction="upload", run_id=None, a
                 row=await db.fetchrow("""UPDATE dz_agent_artifacts SET delivery_role='intermediate'
                     WHERE owner_id=$1 AND id=$2 AND run_id=$3 RETURNING *""",owner,file_id,run_id)
                 if row is None:raise ValueError("Preview classification failed")
-                if review_parent is not None:
-                    row=await db.fetchrow("""UPDATE dz_agent_artifacts SET parent_artifact_id=$4
-                        WHERE owner_id=$1 AND id=$2 AND run_id=$3 RETURNING *""",owner,file_id,run_id,review_parent)
-                    if row is None:raise ValueError("Authoring candidate provenance failed")
+            if parent_id is not None:
+                row=await db.fetchrow("""UPDATE dz_agent_artifacts SET parent_artifact_id=$4
+                    WHERE owner_id=$1 AND id=$2 AND run_id=$3 RETURNING *""",owner,file_id,run_id,parent_id)
+                if row is None:raise ValueError("Authoring candidate provenance failed")
         if row["storage_state"]=="ready" and not internal_preview and (publish_library_event or direction=="generated"):
             from .hatchet_library_events import record_upload,record_generated
             if direction=="generated":
@@ -411,11 +416,42 @@ async def mark_delivery_role(db, *, owner, run_id, file_id, role):
     return {**info,"delivery_role":role}
 
 
-def native_tools(db_factory, *, owner, allowed_ids, run_id, authorize=None, quality_receipts=None, delivery_roles=False, conversation_id=None):
+def workspace_document_spec(state, path):
+    """Resolve bounded JSON authored incrementally in the existing graph workspace."""
+    from .artifact_evidence import _workspace_path
+    if _workspace_path(path) is None or not path.endswith(".json"):
+        raise ValueError("A virtual /workspace JSON specification is required")
+    files=state.get("files",{}) if isinstance(state,dict) else {}
+    entry=files.get(path) if isinstance(files,dict) else None
+    if not isinstance(entry,dict):
+        raise ValueError("Workspace specification not found")
+    content=entry.get("content")
+    if isinstance(content,list) and len(content)<=10000 and all(isinstance(line,str) for line in content):
+        if sum(len(line) for line in content)>100000:
+            raise ValueError("Workspace specification exceeds bounds")
+        content="\n".join(content)
+    if not isinstance(content,str) or len(content)>100000 or len(content.encode("utf-8"))>100000:
+        raise ValueError("Workspace specification exceeds bounds")
+    def unique(pairs):
+        value={}
+        for key,item in pairs:
+            if key in value: raise ValueError("Duplicate specification key")
+            value[key]=item
+        return value
+    def nonfinite(value):
+        raise ValueError("Nonfinite specification number")
+    parsed=json.loads(content,object_pairs_hook=unique,parse_constant=nonfinite)
+    if not isinstance(parsed,dict):
+        raise ValueError("Expected document specification object")
+    return parsed
+
+
+def native_tools(db_factory, *, owner, allowed_ids, run_id, authorize=None, quality_receipts=None, delivery_roles=False, conversation_id=None, review_objective=None, research_source_records=None):
     """No model-selected owner, arbitrary path, network or execution authority."""
     from langchain_core.tools import tool, ToolException
     allowed=set(allowed_ids)
     render_failures={}
+    prepared_documents={}
 
     async def check_authority():
         if authorize is not None:
@@ -488,7 +524,7 @@ def native_tools(db_factory, *, owner, allowed_ids, run_id, authorize=None, qual
     async def create_document_artifact(name: str, kind: str, specification: dict) -> str:
         """Create a real PDF, DOCX, XLSX or PPTX. PDF/DOCX: title, paragraphs, sections=[{"heading":"Results","paragraphs":["Analysis"],"table":[["Metric","Value"],["Profit","500"]]}]. Tables are native, not Markdown. Each document section optionally accepts level (1–3), list_items, list_style (bullet or numbered), and page_break_before. XLSX: optional sheet_name for the primary worksheet, rows, formulas, number_formats={"B":"currency","D":"percent"}, expected_values={"C2":500}. PPTX: slides=[{"title":"Results","bullets":["Finding"],"chart":{"categories":["Q1","Q2"],"series":[{"name":"Revenue","values":[10,20]}],"title":"Revenue"}}]. Chart optional; use concise bullets. Optional quality_requirements: min_words, min_tables (DOCX), min_sections (DOCX), min_slides, min_charts (PPTX), all_formula_values_checked (XLSX). Use only applicable metrics and user-relevant thresholds. Output includes structural quality evidence; expected workbook values use the supported local arithmetic subset. Optional template_id chooses a versioned built-in design profile; use load_authoring_skill to discover IDs and suitable sections. Visual and semantic checks remain separate. Use computer_review_render with file_id, source hash and repair=true for an authorized bounded review and repair of the generated file."""
         import asyncio
-        from .artifact_formats import MIME, render_document, PdfGlyphUnsupported, native_quality_evidence
+        from .artifact_formats import MIME, render_document_with_repair, PdfGlyphUnsupported, native_quality_evidence
         if kind not in MIME or not name.lower().endswith("."+kind):
             raise ToolException("Filename must match the supported format (pdf/docx/xlsx/pptx).")
         # Scope renderer repair attempts to this filename and this bound run.
@@ -497,8 +533,13 @@ def native_tools(db_factory, *, owner, allowed_ids, run_id, authorize=None, qual
         if render_failures.get(key,0)>=2:
             raise ToolException("ARTIFACT_REPAIR_EXHAUSTED: Native renderer rejected this filename twice. Proceed with other requested files or use a separately authorized compatible renderer.") from None
         try:
-            data=await asyncio.to_thread(render_document,kind,specification)
-            quality=await asyncio.to_thread(native_quality_evidence,kind,data,specification)
+            from .effect_reconciliation import digest
+            prepared=prepared_documents.pop((kind,digest(specification)),None)
+            if prepared is None:
+                data,repair=await asyncio.to_thread(render_document_with_repair,kind,specification)
+                quality=await asyncio.to_thread(native_quality_evidence,kind,data,specification)
+            else:
+                data,repair,quality=prepared
             if quality["requirements_missing"]:
                 raise ValueError("Native quality requirements unmet")
         except PdfGlyphUnsupported:
@@ -541,7 +582,7 @@ def native_tools(db_factory, *, owner, allowed_ids, run_id, authorize=None, qual
                 # Older deployments may not yet have the additive editor schema.
                 # The independently verified file still exists.
                 pass
-        quality={**quality,"sha256":info["sha256"]}
+        quality={**quality,"sha256":info["sha256"],"automatic_layout_repair":repair}
         if quality_receipts is not None:
             quality_receipts[info["id"]]=quality
         from .effect_reconciliation import record_observation
@@ -560,6 +601,106 @@ def native_tools(db_factory, *, owner, allowed_ids, run_id, authorize=None, qual
         item.handle_validation_error="Invalid artifact arguments; correct the named tool schema once."
     result=[inspect_attachment,create_text_artifact,create_document_artifact,create_spreadsheet_artifact]
     if delivery_roles:
+        from langchain.tools import ToolRuntime
+
+        async def inspect_workspace_document(specification_path:str,runtime,kind:str|None=None)->dict:
+            """Read a completed virtual JSON draft and return its immutable canonical digest. With kind=pdf/docx/xlsx/pptx, preflight the exact native schema, render and readback without publishing; successful bytes may be reused once at creation."""
+            from .effect_reconciliation import digest
+            try:
+                await check_authority()
+                spec=workspace_document_spec(runtime.state,specification_path)
+                key=digest(spec)
+                result={"specification_sha256":key,"specification_path":specification_path}
+                if kind is not None:
+                    import asyncio
+                    from .artifact_formats import render_document_with_repair,native_quality_evidence
+                    data,repair=await asyncio.to_thread(render_document_with_repair,kind,spec)
+                    quality=await asyncio.to_thread(native_quality_evidence,kind,data,spec)
+                    await check_authority()
+                    if quality["requirements_missing"]:
+                        return {**result,"status":"failed","error_code":"artifact_quality_requirements_unmet",
+                                "requirements_missing":quality["requirements_missing"]}
+                    # At most two exact prepared outputs (each renderer has a
+                    # 10 MB ceiling). No publication, quota or permission bypass.
+                    while len(prepared_documents)>=2:
+                        prepared_documents.pop(next(iter(prepared_documents)))
+                    prepared_documents[(kind,key)]=(data,repair,quality)
+                    result.update(status="returned",preflight="native_render_readback",
+                                  quality_evidence=quality,automatic_layout_repair=repair)
+                return result
+            except (ValueError,TypeError,UnicodeError,RecursionError,AttributeError):
+                raise ToolException("Invalid or missing workspace JSON specification") from None
+        inspect_workspace_document.__annotations__["runtime"]=ToolRuntime
+        inspect_workspace_document=tool(inspect_workspace_document)
+        inspect_workspace_document.handle_tool_error=True
+        result.append(inspect_workspace_document)
+
+        @tool
+        async def verify_artifact_consistency(workbook_id:str,checks:list[dict])->dict:
+            """Independently recalculate an authorized XLSX and compare numeric claims in authorized DOCX/PPTX/PDF outputs. Supply 1–24 checks with exact target_file_id, sheet, cell, label and scale (number, percent, thousands or millions). A label must immediately precede the displayed value in the document or slide, and percent/scaled values need their matching suffix. Check formula-backed forecast values in each deliverable. Report mismatches before revising. This is narrow numerical agreement evidence, not general factual validation."""
+            import asyncio
+            from .artifact_formats import verify_numeric_artifact_claims
+            try:
+                await check_authority()
+                if not isinstance(checks,list) or not 1<=len(checks)<=24:
+                    raise ValueError("Invalid checks")
+                target_ids=list(dict.fromkeys(UUID(check["target_file_id"]) for check in checks))
+                if not 1<=len(target_ids)<=4: raise ValueError("Invalid target count")
+                async with db_factory() as db:
+                    source,raw=await get_for_run(db,owner=owner,file_id=UUID(workbook_id),
+                        selected_ids=allowed,run_id=run_id,conversation_id=conversation_id)
+                    if not source["filename"].lower().endswith(".xlsx"):raise ValueError("Workbook required")
+                    targets={}; infos={}
+                    for fid in target_ids:
+                        info,data=await get_for_run(db,owner=owner,file_id=fid,
+                            selected_ids=allowed,run_id=run_id,conversation_id=conversation_id)
+                        kind=info["filename"].rsplit(".",1)[-1].lower()
+                        if kind not in ("docx","pptx","pdf") or (kind=="pdf" and info.get("direction")!="generated"):raise ValueError("Document target required")
+                        targets[str(fid)]=(kind,data)
+                        infos[str(fid)]=info
+                results=await asyncio.to_thread(verify_numeric_artifact_claims,raw,targets,checks)
+                await check_authority()
+                receipts=[]
+                for fid,info in infos.items():
+                    evidence=[{k:item[k] for k in ("claim_id","status","formula_backed")}
+                        for item in results if item["target_file_id"]==fid]
+                    record={"workbook_id":source["id"],"workbook_sha256":source["sha256"],
+                            "target_id":fid,"target_sha256":info["sha256"],"checks":evidence}
+                    receipts.append(record)
+                    if quality_receipts is not None:
+                        prior=quality_receipts.get(fid,{})
+                        if prior.get("sha256")!=info["sha256"]:
+                            prior={"sha256":info["sha256"],"format":targets[fid][0]}
+                        old=prior.get("numeric_consistency",{})
+                        combined={item["claim_id"]:item for item in old.get("checks",[])
+                                  if old.get("workbook_sha256")==source["sha256"]}
+                        combined.update({item["claim_id"]:item for item in evidence})
+                        if len(combined)>24:raise ValueError("Claim evidence bound exceeded")
+                        quality_receipts[fid]={**prior,"numeric_consistency":{**record,"checks":list(combined.values())}}
+                return {"status":"returned","all_matched":all(x["status"]=="matched" for x in results),
+                        "results":results,"consistency_receipts":receipts,"semantic_verified":False}
+            except (ValueError,TypeError,KeyError,AttributeError,UnicodeError,OverflowError,RecursionError):
+                raise ToolException("Numeric claim verification unavailable; check exact authorized files, labels and formula references.") from None
+        verify_artifact_consistency.handle_tool_error=True
+        result.append(verify_artifact_consistency)
+
+        async def create_document_from_workspace(name:str,kind:str,specification_path:str,specification_sha256:str,runtime)->str:
+            """Render and independently read back a document from a JSON specification in the authorized virtual /workspace. Write/edit the JSON incrementally using existing virtual filesystem tools, then call inspect_workspace_document and pass its path and exact digest here. The exact same native renderer, quality, storage and authorization checks apply. No real disk paths or remote URLs."""
+            try:
+                await check_authority()
+                spec=workspace_document_spec(runtime.state,specification_path)
+                from .effect_reconciliation import digest
+                if digest(spec)!=specification_sha256:
+                    raise ValueError("Workspace specification changed")
+            except (ValueError,TypeError,UnicodeError,RecursionError,AttributeError):
+                raise ToolException("Invalid or missing workspace JSON specification; correct the draft before publication") from None
+            return await create_document_artifact.coroutine(name=name,kind=kind,specification=spec)
+        create_document_from_workspace.__annotations__["runtime"]=ToolRuntime
+        create_document_from_workspace=tool(create_document_from_workspace)
+        create_document_from_workspace.handle_tool_error=True
+        create_document_from_workspace.handle_validation_error="Invalid workspace document arguments."
+        result.append(create_document_from_workspace)
+
         @tool
         async def designate_artifact_delivery(file_id:str, role:str)->dict:
             """Classify a verified generated output as final or intermediate. Intermediates remain accessible in the library; they are not final response attachments. Only mark a requested output final after content validation; do not hide outputs the user requested."""
@@ -571,4 +712,9 @@ def native_tools(db_factory, *, owner, allowed_ids, run_id, authorize=None, qual
                 raise ToolException("Artifact designation denied or unconfirmed") from None
         designate_artifact_delivery.handle_tool_error=True
         result.append(designate_artifact_delivery)
+        if review_objective and quality_receipts is not None:
+            from .artifact_content_review import bound_review_tools
+            result.extend(bound_review_tools(db_factory,owner=owner,allowed=allowed,run_id=run_id,
+                conversation_id=conversation_id,authorize=check_authority,objective=review_objective,
+                quality_receipts=quality_receipts,research_source_records=research_source_records))
     return result

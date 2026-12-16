@@ -5,6 +5,18 @@ import re
 from uuid import UUID
 
 origin_context = ContextVar("dz_origin_context", default=None)
+operation_context = ContextVar("dz_operation_context", default=None)
+
+def current_operation_id():
+    value=operation_context.get()
+    return value if isinstance(value,str) and re.fullmatch(r"[0-9a-f]{32}",value) else None
+
+def tool_operation_id(call_id):
+    origin=origin_context.get()
+    if not origin or not isinstance(call_id,str) or not 1<=len(call_id)<=512:
+        return None
+    return sha256(("dz-tool-operation-v1\0"+origin_key(origin[0],origin[1])+"\0"+call_id).encode()).hexdigest()[:32]
+
 role_context = ContextVar("dz_agent_role", default="supervisor")
 modality_context = ContextVar("dz_interaction_modality", default="text")
 ROLES = frozenset({"supervisor","analyst","researcher","builder","verifier","media"})

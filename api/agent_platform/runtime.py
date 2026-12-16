@@ -248,6 +248,7 @@ def summarize_checkpoint_evidence(values: Any, *, termination_reason: str) -> di
     failure_message = {
         "inference_output_limit_reached": "The model reached its output limit before completing the task. The rejected response was not dispatched; any earlier completed tool calls are listed separately.",
         "inference_invalid_tool_arguments": "The model produced invalid tool arguments and could not complete the task. The rejected response was not dispatched; any earlier completed tool calls are listed separately.",
+        "inference_tool_batch_rejected": "The model exceeded its tool-call batch limit. The rejected batch was not dispatched; earlier completed operations were preserved.",
         "inference_payment_required": "The inference provider requires payment or additional credit. The task is incomplete; any earlier completed tool calls are listed separately.",
         "inference_provider_access_denied": "The inference provider denied access. Check the provider account, model authorization, and API key spending limit. The task is incomplete; any earlier completed tool calls are listed separately.",
         "inference_limit_reached": "The inference provider reached a rate or budget limit. The task is incomplete; any earlier completed tool calls are listed separately.",
@@ -461,7 +462,7 @@ def summarize_agent_result(result: dict) -> dict:
             successful.append(name)
     # Failed delivery or scheduling is not a successful final answer. Use
     # current-turn tool evidence, not the model's confident language.
-    delivery_tools={"create_text_artifact","create_document_artifact","create_spreadsheet_artifact","computer_publish_file"}
+    delivery_tools={"create_text_artifact","create_document_artifact","create_document_from_workspace","create_spreadsheet_artifact","computer_publish_file"}
     terminal_failure=None
     if unresolved_action_failures(turn_messages):
         # A returned response or unrelated successful action cannot establish that
@@ -610,6 +611,7 @@ class AgentRuntime:
         from .execution_contract import (execution_limits, exact_turn_state,
                                          execute_once, read_current_turn)
         limits = execution_limits(parent_job=parent_job_id is not None)
+        run_telemetry.record_execution_limits(deadline_seconds=limits.deadline_seconds,graph_supersteps=limits.graph_supersteps)
         turn_id = str(uuid4())
         langfuse_handlers = telemetry_callbacks(service_id)
         config = {

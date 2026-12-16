@@ -261,7 +261,7 @@ def test_source_grants_are_run_scoped_and_single_attempt(monkeypatch):
     async def fetch(value):calls.append(value);return {"ok":True,"url":value,"text":"Synthetic source"}
     monkeypatch.setattr(w,"search_sources",search);monkeypatch.setattr(w,"fetch_source",fetch)
     async def run():
-        a,b=w.scoped_research_tools();_,other=w.scoped_research_tools()
+        a,b=w.scoped_research_tools()[:2];_,other=w.scoped_research_tools()[:2]
         assert "error" in json.loads(await b.ainvoke({"url":url}))
         report=json.loads(await a.ainvoke({"query":"synthetic source"}))
         assert report["sources_read"]==1 and report["source_reads"][0]["text"]=="Synthetic source"
@@ -407,7 +407,7 @@ def test_ollama_is_selected_by_both_agent_search_entrypoints(monkeypatch):
     monkeypatch.setattr(w, "research_sources", research)
     async def run():
         await w.web_search.ainvoke({"query": "public research"})
-        search, _ = w.scoped_research_tools()
+        search, _ = w.scoped_research_tools()[:2]
         await search.ainvoke({"query": "public research"})
     asyncio.run(run())
     assert calls == ["ollama", "ollama"]
@@ -498,3 +498,57 @@ def test_parallel_explicit_selection_and_no_fallback(monkeypatch):
     assert report["evidence_status"] == "insufficient"
     monkeypatch.setenv("DRAGONZPYDER_AGENT_SEARCH_PROVIDER", "ollama")
     assert w.interactive_search_provider() == "ollama"
+
+
+def test_shared_research_budget_preserves_explicit_reads_and_rate_limit_repair(monkeypatch):
+    from agent_platform import web_research as w
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED","1")
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_WEB_FETCH_ENABLED","1")
+    queries, reads, sleeps = [], [], []
+    urls = [f"https://example.org/source{i}" for i in range(5)]
+    async def research(query, **kwargs):
+        queries.append(query)
+        if len(queries) == 1:
+            return {"results": [], "search_attempts":[{"error_code":"http_rate_limited","retry_after_seconds":1.0}]}
+        return {"results":[{"url":url,"title":"Source"} for url in urls]}
+    async def fetch(url):
+        reads.append(url)
+        return {"ok":True,"url":url,"text":"verified source"}
+    async def sleep(seconds):
+        sleeps.append(seconds)
+    monkeypatch.setattr(w,"research_sources",research)
+    monkeypatch.setattr(w,"fetch_source",fetch)
+    monkeypatch.setattr(w.asyncio,"sleep",sleep)
+    async def run():
+        search, read = w.scoped_research_tools()[:2]
+        report=json.loads(await search.ainvoke({"query":"first research"}))
+        assert report["search_retry_count"]==1 and report["source_reads_remaining"]==6
+        assert len(reads)==2 and sleeps==[1.0]
+        assert json.loads(await read.ainvoke({"url":urls[4]}))["ok"]
+        for index in range(w.MAX_SEARCHES_PER_RUN-2):
+            await search.ainvoke({"query":f"new research {index}"})
+        denied=json.loads(await search.ainvoke({"query":"over budget"}))
+        assert denied["error_code"]=="research_search_quota_exhausted"
+        assert len(queries)==w.MAX_SEARCHES_PER_RUN and len(reads)==3
+    asyncio.run(run())
+
+
+def test_recovered_source_excerpt_is_reused_without_network_or_new_grant(monkeypatch):
+    from agent_platform import web_research as w
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_WEB_FETCH_ENABLED","1")
+    url="https://example.org/retained"
+    record={"ok":True,"url":url,"source_sha256":"a"*64,"text":"Prior exact source excerpt",
+            "fetched_at":"2026-12-15T12:00:00Z"}
+    async def unexpected(*args,**kwargs):
+        pytest.fail("Recovered source must not trigger a network request")
+    monkeypatch.setattr(w,"fetch_source",unexpected)
+    async def run():
+        records={url:record,"https://example.org/bad":{"ok":True}}
+        _,fetch=w.scoped_research_tools(records)[:2]
+        result=json.loads(await fetch.ainvoke({"url":url}))
+        assert result["retained_evidence"] and result["source_sha256"]=="a"*64
+        assert result["text"]=="Prior exact source excerpt"
+        assert list(records)==[url]
+        result=json.loads(await fetch.ainvoke({"url":"https://example.org/ungranted"}))
+        assert result["error_code"]=="source_url_not_granted"
+    asyncio.run(run())

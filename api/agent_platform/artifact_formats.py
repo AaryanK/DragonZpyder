@@ -318,6 +318,29 @@ def _verify_slide_elements(slide,expected):
 
 
 def render_document(kind: str, spec: dict) -> bytes:
+    return render_document_with_repair(kind,spec)[0]
+
+
+def render_document_with_repair(kind,spec):
+    """One bounded content-preserving renderer repair, before publication.
+
+    No formula, requested content, evidence threshold, or unsupported glyph
+    is rewritten. Retain the original specification identity so that a
+    deterministic renderer policy also applies during editing/reconciliation.
+    """
+    try:
+        data=_render_document_once(kind,spec)
+    except ValueError as error:
+        if (kind!="pptx" or not isinstance(spec,dict) or spec.get("layout_repair") is not None
+                or str(error)!="Slide text exceeds readable layout capacity; split or enlarge the element"):
+            raise
+        profile="reflow" if any(isinstance(slide,dict) and slide.get("elements") for slide in spec.get("slides",[])) else "compact"
+        data=_render_document_once(kind,{**spec,"layout_repair":profile})
+        return data,profile
+    return data,None
+
+
+def _render_document_once(kind: str, spec: dict) -> bytes:
     if kind not in MIME or not isinstance(spec,dict):
         raise ValueError("Unsupported document type or invalid specification")
     if len(json.dumps(spec,ensure_ascii=False).encode())>100_000:
@@ -532,7 +555,7 @@ def render_document(kind: str, spec: dict) -> bytes:
         from openpyxl.styles import Font, PatternFill, Alignment
         from openpyxl.utils import get_column_letter
         sheets=_workbook_sheets(spec)
-        from .workspace_local_formula import compile_workbook,evaluate_workbook
+        from .workspace_local_formula import compile_workbook,evaluate_workbook,MAX_FORMULAS_PER_SHEET
         compile_workbook({name:sheet_spec.get("formulas",{}) for name,sheet_spec in sheets})
         book=Workbook()
         for index,(name,sheet_spec) in enumerate(sheets):
@@ -542,7 +565,7 @@ def render_document(kind: str, spec: dict) -> bytes:
             if not isinstance(rows,list) or not rows or len(rows)>500:
                 raise ValueError("Expected 1-500 spreadsheet rows")
             formulas=sheet_spec.get("formulas",{})
-            if not isinstance(formulas,dict) or len(formulas)>100:
+            if not isinstance(formulas,dict) or len(formulas)>MAX_FORMULAS_PER_SHEET:
                 raise ValueError("Invalid explicit formulas")
             for i,row in enumerate(rows,1):
                 if not isinstance(row,list) or len(row)>40:
@@ -781,6 +804,169 @@ def verify_workbook_fixture(data, first_value):
         book.close()
 
 
+def monthly_workbook_evidence(book):
+    """Conservative evidence for consecutive populated month axes, not model accuracy."""
+    from datetime import date
+    def period(cell, numeric):
+        v=cell.value
+        if isinstance(v,date):
+            return ("calendar",v.year*12+v.month)
+        if isinstance(v,str):
+            m=re.fullmatch(r"(?:month\s*|m\s*)(\d{1,3})",v.strip(),re.I)
+            if m: return ("ordinal",int(m.group(1)))
+            m=re.fullmatch(r"(\d{4})[-/](0?[1-9]|1[0-2])",v.strip())
+            if m: return ("calendar",int(m.group(1))*12+int(m.group(2)))
+        if numeric and type(v) is int and 1<=v<=500:
+            return ("ordinal",v)
+        return None
+    populated=formula_periods=0
+    for ws in book.worksheets:
+        if ws.max_row>500 or ws.max_column>500:
+            raise ValueError("Workbook evidence exceeds bounded dimensions")
+        grid=list(ws.iter_rows())
+        for axis in (grid,list(zip(*grid))):
+            if not axis: continue
+            for j in range(min(8,len(axis[0]))):
+                last=None; run=frun=0; numeric=False
+                for line in axis:
+                    cell=line[j]
+                    if isinstance(cell.value,str) and cell.value.strip().lower() in ("month","months","period","month number"):
+                        numeric=True
+                    p=period(cell,numeric)
+                    values=[c for k,c in enumerate(line) if k!=j]
+                    filled=any(c.data_type=="f" or type(c.value) in (int,float) for c in values)
+                    formula=any(c.data_type=="f" for c in values)
+                    if p is None or not filled:
+                        last=None; run=frun=0; continue
+                    contiguous=last is not None and p[0]==last[0] and p[1]==last[1]+1
+                    run=run+1 if contiguous else 1
+                    frun=(frun+1 if contiguous else 1) if formula else 0
+                    populated=max(populated,run); formula_periods=max(formula_periods,frun)
+                    last=p
+    return {"populated_months":populated,"monthly_formula_periods":formula_periods}
+
+
+def assumption_sensitivity_evidence(book,baseline=None):
+    """Recalculate a bounded perturbation of identifiable editable model inputs.
+
+    The evidence describes observed dependency behavior, not economic validity.
+    Inputs and formula values are never included in the public quality receipt.
+    """
+    from .workspace_local_formula import evaluate_workbook
+    if len(book.worksheets)>20 or sum(w.max_row*w.max_column for w in book.worksheets)>100000:
+        return {"assumptions_tested":0,"assumptions_affecting_formulas":0,"assumption_sensitivity_verified":False}
+    tested=responsive=0
+    try:
+        baseline=baseline if baseline is not None else evaluate_workbook(book,{},return_values=True)
+    except (ValueError,ArithmeticError,RecursionError):
+        return {"assumptions_tested":0,"assumptions_affecting_formulas":0,"assumption_sensitivity_verified":False}
+    candidates=[]
+    for ws in book.worksheets:
+        if len(candidates)>=4: break
+        # Explicit assumptions/inputs/drivers sheets. Don't perturb month axes,
+        # formula outputs, unrelated historical data or strings.
+        if not re.search(r"\b(?:assumptions?|inputs?|drivers?|parameters?)\b",ws.title.replace("_"," "),re.I):
+            continue
+        for row in ws.iter_rows(max_row=min(ws.max_row,60),max_col=min(ws.max_column,12)):
+            for j,cell in enumerate(row):
+                if len(candidates)>=4: break
+                if j==0 or cell.data_type=="f" or type(cell.value) not in (float,int) or not math.isfinite(cell.value):
+                    continue
+                label=row[j-1].value
+                if isinstance(label,str) and label.strip() and not re.fullmatch(r"(?:month|period|year|m)\s*\d*",label.strip(),re.I):
+                    candidates.append((ws,cell))
+            if len(candidates)>=4: break
+    for ws,cell in candidates:
+        old=cell.value
+        delta=(max(abs(old)*0.05,0.01) if "%" in cell.number_format else max(abs(old)*0.05,1))
+        if not math.isfinite(old+delta):
+            continue
+        tested+=1
+        try:
+            cell.value=old+delta
+            changed=evaluate_workbook(book,{},return_values=True)
+            # At least one calculated output beyond the assumption sheet must
+            # respond. A disconnected assumption or =0*input cannot pass.
+            if any(key[0]!=ws.title and type(value) in (int,float)
+                   and type(changed.get(key)) in (int,float)
+                   and not math.isclose(value,changed[key],rel_tol=1e-10,abs_tol=1e-10)
+                   for key,value in baseline.items()):
+                responsive+=1
+        except (ValueError,ArithmeticError,RecursionError):
+            pass
+        finally:
+            cell.value=old
+    return {"assumptions_tested":tested,"assumptions_affecting_formulas":responsive,
+            "assumption_sensitivity_verified":responsive>0}
+
+
+def financial_label_evidence(book):
+    """Find formula-backed cash-flow series and explicit break-even calculations.
+
+    Recognize common labels across horizontal and vertical layouts. No label
+    alone is credited: the associated cells must contain actual formulas.
+    """
+    cash=0; breakeven=False
+    for ws in book.worksheets:
+        if ws.max_row>500 or ws.max_column>500:
+            continue
+        grid=list(ws.iter_rows())
+        for axis in (grid,list(zip(*grid))):
+            if not axis: continue
+            for line in axis[:min(len(axis),500)]:
+                for j,cell in enumerate(line):
+                    if not isinstance(cell.value,str) or cell.data_type=="f": continue
+                    label=" ".join(re.sub(r"[^a-z0-9]+"," ",cell.value.casefold()).split())
+                    if re.search(r"\b(?:cash flow|cashflow|ending cash|closing cash|cash balance|net cash)\b",label):
+                        # Support series to the right or below the metric heading.
+                        tail=line[j+1:]
+                        contiguous=longest=0
+                        for value in tail:
+                            contiguous=contiguous+1 if value.data_type=="f" else 0
+                            longest=max(longest,contiguous)
+                        cash=max(cash,longest)
+                    if re.search(r"\bbreak even\b|\bbreakeven\b",label):
+                        if any(value.data_type=="f" for value in line[j+1:j+5]):
+                            breakeven=True
+    return {"cash_flow_formula_periods":cash,"break_even_formula_present":breakeven}
+
+
+def computer_workbook_evidence(data):
+    """Bounded readback of generated workbooks; do not execute Office code."""
+    with zipfile.ZipFile(BytesIO(data)) as archive:
+        members=archive.infolist()
+        if len(members)>256 or sum(m.file_size for m in members)>8*1024*1024:
+            raise ValueError("Workbook inspection bounds exceeded")
+        if len({m.filename for m in members})!=len(members):
+            raise ValueError("Duplicate workbook members")
+        for member in members:
+            name=member.filename.lower()
+            if any(x in name for x in ("externallinks","vbaproject","activex","embeddings","connections.xml")):
+                raise ValueError("Active workbook content")
+            if name.endswith((".xml",".rels")):
+                raw=archive.read(member).upper()
+                if b"\x00" in raw or b"<!DOCTYPE" in raw or b"<!ENTITY" in raw or re.search(rb'TARGETMODE\s*=\s*["\x27]EXTERNAL',raw):
+                    raise ValueError("Unsafe workbook XML")
+    validate_generated_format("generated.xlsx",MIME["xlsx"],data)
+    from openpyxl import load_workbook
+    from .workspace_local_formula import evaluate_workbook
+    book=load_workbook(BytesIO(data),read_only=False,keep_links=False)
+    try:
+        if len(book.worksheets)>20 or any(w.max_row>500 or w.max_column>500 for w in book.worksheets) or sum(w.max_row*w.max_column for w in book.worksheets)>100000:
+            raise ValueError("Workbook inspection dimensions exceeded")
+        count=sum(c.data_type=="f" for w in book.worksheets for row in w.iter_rows() for c in row)
+        try:
+            calculated=sum(evaluate_workbook(book,{}).values())
+        except (ValueError,ArithmeticError,RecursionError):
+            calculated=0
+        return {"format":"xlsx","structural_readback":True,"semantic_verified":False,"visual_reviewed":False,
+                "formulas":count,"formula_results_calculated":calculated,
+                "all_formula_results_calculated":bool(count) and count==calculated,**monthly_workbook_evidence(book),
+                **(assumption_sensitivity_evidence(book) if count==calculated and count else {}),**financial_label_evidence(book)}
+    finally:
+        book.close()
+
+
 def native_quality_evidence(kind, data, spec):
     """Inspect bytes produced by this trusted native renderer, not uploads.
 
@@ -838,6 +1024,9 @@ def native_quality_evidence(kind, data, spec):
                 expected_values_checked=confirmed,all_formula_values_checked=bool(count) and count==confirmed,
                 formula_results_calculated=calculated,all_formula_results_calculated=bool(count) and count==calculated,
                 sheets=len(book.sheetnames),charts=sum(len(ws._charts) for ws in book.worksheets))
+            evidence.update(monthly_workbook_evidence(book))
+            evidence.update(assumption_sensitivity_evidence(book))
+            evidence.update(financial_label_evidence(book))
             if count!=confirmed:
                 warnings.append("formula_values_not_all_checked")
         finally:
@@ -873,3 +1062,151 @@ def native_quality_evidence(kind, data, spec):
             missing.append("all_formula_values_checked")
     evidence.update(warnings=sorted(set(warnings)),requirements_missing=missing)
     return evidence
+
+
+def office_text_blocks(kind,data):
+    """Bounded static extraction of generated Office text; no external resolution."""
+    from xml.etree import ElementTree as ET
+    if kind=="pdf":
+        # Static local text extraction only; no file attachments or actions.
+        from pypdf import PdfReader
+        if len(data)>10*1024*1024:raise ValueError("PDF text bounds exceeded")
+        reader=PdfReader(BytesIO(data))
+        if reader.is_encrypted or not 1<=len(reader.pages)<=100:raise ValueError("PDF text bounds exceeded")
+        blocks=[]
+        total=0
+        for page in reader.pages:
+            content=page.get_contents()
+            if content is not None and len(content.get_data())>2*1024*1024:
+                raise ValueError("PDF text bounds exceeded")
+            for line in (page.extract_text() or "").splitlines():
+                if line.strip():
+                    total+=len(line)
+                    if total>250000 or len(blocks)>=4000:raise ValueError("PDF text bounds exceeded")
+                    blocks.append(line[:4000])
+        return blocks
+    if kind not in ("docx","pptx"): raise ValueError("Supported document text required")
+    validate_generated_format("generated."+kind,MIME[kind],data)
+    blocks=[]
+    with zipfile.ZipFile(BytesIO(data)) as z:
+        names=z.namelist()
+        targets=["word/document.xml"] if kind=="docx" else sorted(n for n in names if re.fullmatch(r"ppt/slides/slide[1-9][0-9]*\.xml",n))
+        if not 1<=len(targets)<=100: raise ValueError("Office text bounds exceeded")
+        total=0
+        for name in targets:
+            info=z.getinfo(name)
+            total+=info.file_size
+            if info.file_size>2*1024*1024 or total>8*1024*1024:
+                raise ValueError("Office text bounds exceeded")
+            raw=z.read(name)
+            if b"\x00" in raw or re.search(rb"<!\s*(DOCTYPE|ENTITY)",raw,re.I):
+                raise ValueError("Unsafe Office XML")
+            root=ET.fromstring(raw.decode("utf-8-sig"))
+            for node in root.iter():
+                tag=node.tag.rsplit("}",1)[-1]
+                if tag not in ("p","tr"): continue
+                text=" ".join((child.text or "") for child in node.iter() if child.tag.rsplit("}",1)[-1]=="t")
+                if text.strip(): blocks.append(text[:4000])
+                if len(blocks)>4000: raise ValueError("Office text blocks exceeded")
+    return blocks
+
+
+def verify_numeric_artifact_claims(workbook_data,targets,checks):
+    """Independently calculate workbook cells and compare exact labeled Office claims.
+
+    The model may propose which claims to check; the runtime decides whether the
+    stored bytes agree. This is limited numeric evidence, not comprehensive
+    factual or semantic validation.
+    """
+    from openpyxl import load_workbook
+    from openpyxl.utils.cell import coordinate_to_tuple
+    from .workspace_local_formula import evaluate_workbook
+    from .effect_reconciliation import digest
+    if not isinstance(checks,list) or not 1<=len(checks)<=24:
+        raise ValueError("Invalid claim count")
+    quality=computer_workbook_evidence(workbook_data)
+    if quality.get("all_formula_results_calculated") is not True:
+        raise ValueError("Workbook formula calculation unconfirmed")
+    book=load_workbook(BytesIO(workbook_data),read_only=False,keep_links=False)
+    results=[]
+    try:
+        values=evaluate_workbook(book,{},return_values=True)
+        target_text={ident:office_text_blocks(kind,raw) for ident,(kind,raw) in targets.items()}
+        seen=set()
+        for check in checks:
+            if not isinstance(check,dict) or set(check)!={"target_file_id","sheet","cell","label","scale"}:
+                raise ValueError("Invalid claim fields")
+            fid,sheet,address,label,scale=(check[k] for k in ("target_file_id","sheet","cell","label","scale"))
+            if (not all(isinstance(v,str) for v in (fid,sheet,address,label,scale))
+                or fid not in target_text or sheet not in book.sheetnames
+                or not re.fullmatch(r"[A-Z]{1,2}[1-9][0-9]{0,2}",address)
+                or not 2<=len(label.strip())<=100 or scale not in ("number","percent","thousands","millions")):
+                raise ValueError("Invalid numeric claim")
+            key=digest(check)
+            if key in seen: raise ValueError("Duplicate numeric claim")
+            seen.add(key)
+            row,col=coordinate_to_tuple(address)
+            formula=(sheet,row,col) in values
+            value=values.get((sheet,row,col),book[sheet][address].value)
+            if type(value) not in (int,float) or not math.isfinite(value):
+                results.append({"claim_id":key,"target_file_id":fid,"status":"source_not_numeric","formula_backed":formula})
+                continue
+            factor={"number":1,"percent":100,"thousands":0.001,"millions":0.000001}[scale]
+            expected=value*factor
+            # Deliberately require a numeric value immediately after the exact
+            # label, optionally with punctuation/currency; no loose substring
+            # matching elsewhere in the file.
+            number_pattern=r"(?P<value>\(?[+-]?\s*[$€£]?\s*(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?\)?)(?![\d,.])"
+            pattern=re.compile(r"(?<!\w)"+re.escape(label.strip())+r"(?!\w)\s*(?:[:=–—]\s*)?"+number_pattern+r"\s*(?P<unit>%|[kKmM])?(?!\w)",re.I)
+            observed=[]
+            for block in target_text[fid]:
+                for match in pattern.finditer(block):
+                    token=match.group("value")
+                    unit=(match.group("unit") or "").lower()
+                    if scale=="percent" and unit!="%": continue
+                    if scale=="thousands" and unit!="k": continue
+                    if scale=="millions" and unit!="m": continue
+                    if scale=="number" and unit: continue
+                    negative=token.strip().startswith("(")
+                    raw=re.sub(r"[^0-9.+-]","",token)
+                    try: actual=float(raw)*(-1 if negative else 1)
+                    except ValueError: continue
+                    if math.isfinite(actual): observed.append(actual)
+            tolerance=0.0050000001 if scale in ("number","percent") else 0.0000050000001
+            status=("missing" if not observed else "matched" if all(math.isclose(v,expected,rel_tol=1e-10,abs_tol=tolerance) for v in observed) else "mismatch")
+            results.append({"claim_id":key,"target_file_id":fid,"status":status,"formula_backed":formula,
+                "expected":expected,"observed":list(dict.fromkeys(observed))[:8]})
+    finally:
+        book.close()
+    return results
+
+
+def computer_document_evidence(kind,data):
+    """Read structural evidence from generated Office bytes, not renderer claims."""
+    if kind=="xlsx":return computer_workbook_evidence(data)
+    if kind not in ("docx","pptx","pdf"):raise ValueError("Unsupported document kind")
+    if kind in ("docx","pptx"):
+        # Parse only bounded, static Office packages. No execution, extraction
+        # to disk or network fetch. Native charts may contain embedded XLSX.
+        validate_generated_format("generated."+kind,MIME[kind],data)
+        with zipfile.ZipFile(BytesIO(data)) as z:
+            members=z.infolist()
+            if len(members)>2048 or sum(m.file_size for m in members)>40*1024*1024:
+                raise ValueError("Office package bounds exceeded")
+            for m in members:
+                name=m.filename.lower()
+                if any(part in name for part in ("vbaproject","activex","externallinks")):
+                    raise ValueError("Active Office content")
+                if name.endswith((".xml",".rels")):
+                    if m.file_size>4*1024*1024:raise ValueError("Office XML bounds exceeded")
+                    xml=z.read(m)
+                    if b"\x00" in xml or re.search(rb"<!\s*(DOCTYPE|ENTITY)",xml,re.I):
+                        raise ValueError("Unsafe Office XML")
+    else:
+        # PDF quality extraction is already supported by the native reader.
+        # Refuse encrypted or oversized page inventories before text reads.
+        from pypdf import PdfReader
+        pdf=PdfReader(BytesIO(data))
+        if pdf.is_encrypted or not 1<=len(pdf.pages)<=100:
+            raise ValueError("PDF inspection bounds exceeded")
+    return native_quality_evidence(kind,data,{})

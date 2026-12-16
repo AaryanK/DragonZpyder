@@ -204,6 +204,73 @@ def capability_family_catalog(groups):
             for family, items in groups.items() if items}
 
 
+def initial_capability_names(groups, messages, *, capacity: int, maximum: int = 12):
+    """Rank only current, already-authorized optional bindings.
+
+    This is schema exposure, not execution or account selection. Missing
+    relevance falls back to the existing explicit discovery tool.
+    """
+    from .tool_relevance import rank_candidates
+
+    messages=list(messages or [])
+    start=next((i for i in range(len(messages)-1,-1,-1) if getattr(messages[i],"type",None)=="human"),-1)
+    query=messages[start].content if start>=0 and isinstance(messages[start].content,str) else ""
+    # Use only the latest user objective and the model's own recent plan text.
+    # Never rank against untrusted provider/tool results or private history.
+    phase=[]
+    for m in messages[max(start+1,len(messages)-12):]:
+        if getattr(m,"type",None)!="ai":continue
+        for call in getattr(m,"tool_calls",[]) or []:
+            if not isinstance(call,dict) or call.get("name")!="write_todos":continue
+            todos=call.get("args",{}).get("todos",[])
+            if isinstance(todos,list):
+                phase=[t.get("content","")[:300] for t in todos[:20]
+                       if isinstance(t,dict) and t.get("status")=="in_progress" and isinstance(t.get("content"),str)]
+    if phase:
+        query=(" ".join(phase)+" "+query[:4000])[:12000]
+    if capacity <= 0:
+        return set()
+    # Only trusted fixed native-tool failure envelopes affect automatic
+    # alternatives; never treat arbitrary provider content as instructions.
+    import json
+    from .tool_outcomes import tool_outcome
+    alternatives=[]
+    for message in reversed(messages[max(start+1,len(messages)-8):]):
+        if getattr(message,"type",None)!="tool" or getattr(message,"name",None) not in {"ls","glob","grep","read_file"}:
+            continue
+        if tool_outcome(message)!="failed":
+            break
+        try:
+            content=message.content
+            if not isinstance(content,str) or len(content)>16000:continue
+            envelope=json.loads(content)
+            code=envelope.get("previous_error_code") if envelope.get("error_code")=="strategy_change_required" else envelope.get("error_code")
+        except (AttributeError,TypeError,ValueError,RecursionError):
+            continue
+        if code in {"filesystem_namespace_mismatch","local_permission_denied","filesystem_not_found"}:
+            alternatives=["computer_list_files","computer_read_file","computer_search_files","inspect_attachment"]
+            break
+    live={_capability_name(t) for items in groups.values() for t in items}
+    suggested=[n for n in alternatives if n in live][:min(capacity,maximum)]
+    if not query.strip():
+        return set(suggested)
+    entries, descriptions = [], {}
+    for family, items in groups.items():
+        names = []
+        for item in items:
+            name = _capability_name(item)
+            if not name:
+                continue
+            names.append(name)
+            description = (item.get("function") or {}).get("description") if isinstance(item, dict) else getattr(item, "description", "")
+            if isinstance(description, str):
+                descriptions[(family, name)] = description
+        entries.append((family, _CAPABILITY_DESCRIPTIONS.get(family, ""), names))
+    ranked = rank_candidates(query[:12000], entries, capability_descriptions=descriptions)
+    ranked_names=[c.tool_name for c in ranked if c.substantive_overlap and c.score >= 5]
+    return set(list(dict.fromkeys(suggested+ranked_names))[:min(capacity,maximum)])
+
+
 def model_capability_selector(groups, *, telemetry=None):
     """Per-run schema exposure, not a new authorization or execution layer.
 
@@ -282,10 +349,17 @@ def model_capability_selector(groups, *, telemetry=None):
             logger.warning("Tool exposure rejected category=core_tool_count tool_count=%d tool_limit=%d",len(core),MAX_AGENT_TOOLS)
             raise AgentProtocolError(400, "Core tool count exceeds gateway limit", code=TOOL_COUNT_CODE)
         capacity = MAX_AGENT_TOOLS - len(core)
-        # Expose every authorized tool by default when the actual provider request fits.
-        # For a large catalog, retain semantic selection rather than truncating it.
-        active=(all_optional if not selection_made and len(all_optional)<=capacity else
-                selected_names | {name for family in selected for name in registry[family]})
+        # Rank the authorized candidate registry instead of using the provider's
+        # maximum schema count as the desired context size. Explicit selection
+        # remains additive and can replace the initial shortlist by phase.
+        if not selection_made:
+            live_names = {_capability_name(item) for item in request.tools}
+            live_groups = {family: [t for t in items if _capability_name(t) in live_names]
+                           for family, items in groups.items()}
+            selected_names.clear()
+            selected_names.update(initial_capability_names(
+                live_groups, getattr(request, "messages", ()), capacity=capacity))
+        active = selected_names | {name for family in selected for name in registry[family]}
         tools=[item for item in request.tools
                if _capability_name(item) not in all_optional or _capability_name(item) in active]
         if len(tools) > MAX_AGENT_TOOLS:
@@ -297,8 +371,7 @@ def model_capability_selector(groups, *, telemetry=None):
             tools=core
             observe("exposure_reset", requested=len(active), exposed=len(tools))
         else:
-            observe("exposure_all" if not selection_made and len(all_optional)<=capacity else "exposure_selected",
-                    requested=len(active), exposed=len(tools))
+            observe("exposure_selected", requested=len(active), exposed=len(tools))
         return await handler(request.override(tools=tools))
 
     catalog="; ".join(f"{family}: {_CAPABILITY_DESCRIPTIONS[family]} (tools: {', '.join(registry[family])})" for family in sorted(registry))

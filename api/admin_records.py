@@ -76,17 +76,29 @@ async def record(service,area,method,status,category,*,deployed_sha=None,deploym
         log.warning("admin_http_error persistence_unavailable")
         return False
 
-async def archive(actor,question,report):
+async def archive(actor,question,report,*,checkpoint=False):
     from agent_platform.first_party_chat import _conversation_db
     try:
         rid=UUID(report["request_id"])
+        report={**report,"checkpoint_open":bool(checkpoint)}
         encoded=json.dumps(report,ensure_ascii=False,allow_nan=False)
         if len(question)>4000 or len(encoded.encode())>256000:
             return False
         async with asyncio.timeout(5):
             async with _conversation_db() as db:
-                await db.execute("INSERT INTO dz_admin_investigations(id,actor,question,report) VALUES($1,$2,$3,$4::jsonb) ON CONFLICT(id) DO NOTHING",rid,actor,question,encoded)
-                return bool(await db.fetchval("SELECT EXISTS(SELECT 1 FROM dz_admin_investigations WHERE id=$1 AND actor=$2)",rid,actor))
+                # Only the same actor/question may advance an open checkpoint.
+                # A final archive is immutable; exact retry confirms the same record.
+                changed=await db.fetchval("""INSERT INTO dz_admin_investigations(id,actor,question,report)
+                    VALUES($1,$2,$3,$4::jsonb)
+                    ON CONFLICT(id) DO UPDATE SET report=EXCLUDED.report
+                    WHERE dz_admin_investigations.actor=EXCLUDED.actor
+                      AND dz_admin_investigations.question=EXCLUDED.question
+                      AND dz_admin_investigations.report->>'checkpoint_open'='true'
+                      AND (COALESCE((dz_admin_investigations.report->>'checkpoint_sequence')::int,0)
+                           <= COALESCE((EXCLUDED.report->>'checkpoint_sequence')::int,0))
+                    RETURNING true""",rid,actor,question,encoded)
+                if changed is True: return True
+                return bool(await db.fetchval("SELECT EXISTS(SELECT 1 FROM dz_admin_investigations WHERE id=$1 AND actor=$2 AND question=$3 AND report=$4::jsonb)",rid,actor,question,encoded))
     except Exception:
         log.warning("admin investigation archive unavailable")
         return False

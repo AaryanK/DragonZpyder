@@ -17,6 +17,8 @@ from openpyxl.formula import Tokenizer
 from openpyxl.utils.cell import coordinate_to_tuple
 
 _CELL=re.compile(r"\$?([A-Za-z]{1,2})\$?([1-9][0-9]{0,2})\Z")
+MAX_FORMULAS_PER_SHEET=1000
+MAX_FORMULAS_PER_WORKBOOK=3000
 MAX_DEPENDENCIES=300_000
 MAX_OPERATIONS=600_000
 # (minimum, maximum) argument counts, checked even in unevaluated branches.
@@ -182,7 +184,8 @@ def compile_workbook(formulas_by_sheet):
     names={name.casefold():name for name in formulas_by_sheet}
     plans={}; dependencies={}; budget=0
     for sheet,formulas in formulas_by_sheet.items():
-        if not isinstance(formulas,dict) or len(formulas)>100:raise ValueError("Invalid explicit formulas")
+        if (not isinstance(formulas,dict) or len(formulas)>MAX_FORMULAS_PER_SHEET
+                or len(plans)+len(formulas)>MAX_FORMULAS_PER_WORKBOOK):raise ValueError("Invalid explicit formulas")
         for address,formula in formulas.items():
             if not isinstance(address,str) or not re.fullmatch(r"[A-Z]{1,2}[1-9][0-9]{0,2}",address):
                 raise ValueError("Invalid local spreadsheet reference")
@@ -445,7 +448,7 @@ def calc_function(name,args):
     raise CalculationError()
 
 
-def evaluate_workbook(book,expected_by_sheet):
+def evaluate_workbook(book,expected_by_sheet,*,return_values=False):
     """Calculate every admitted formula and separately assert supplied values."""
     formulas={}
     for sheet in book.worksheets:
@@ -519,4 +522,7 @@ def evaluate_workbook(book,expected_by_sheet):
             actual=cache[key]
             if type(actual) not in (int,float) or not math.isclose(actual,wanted,rel_tol=1e-10,abs_tol=1e-10):
                 raise ValueError("Expected formula value mismatch")
+    if return_values:
+        # Private caller-only calculation results. Never emit these in telemetry.
+        return dict(cache)
     return {sheet:sum(key[0]==sheet for key in cache) for sheet in formulas}
