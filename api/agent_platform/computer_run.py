@@ -148,7 +148,8 @@ class ComputerRun:
             raise
         finally:
             if self.telemetry is not None:
-                self.telemetry.record_boundary(stage,outcome,duration_ms=(monotonic()-start)*1000)
+                resource=getattr(self._admission,"run_id",None)
+                self.telemetry.record_boundary(stage,outcome,duration_ms=(monotonic()-start)*1000,resource_id=getattr(resource,"hex",None))
 
     async def _claim_warm(self):
         if self._warm_pool is None:
@@ -267,7 +268,7 @@ class ComputerRun:
             admission=admission,authorize=self._authorize,direct_process=True)
         child.telemetry=self.telemetry
         try:
-            output=await asyncio.wait_for(child._execute(tool_id,args),timeout=self._time_left())
+            output=await asyncio.wait_for(child.execute(tool_id,args),timeout=self._time_left())
             if hasattr(admission,"record_foreground_return"):
                 await admission.record_foreground_return(output)
             return output

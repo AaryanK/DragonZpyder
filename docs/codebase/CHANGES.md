@@ -1,5 +1,10 @@
 # Codebase change records
 
+## Incident remediation — durable computer cleanup correlation
+- `api/agent_platform/computer_admission.py`: add nullable exact-allocation cleanup stage/outcome timestamps, preserve lease CAS and confirmed-destruction rules; missing receipts remain unknown.
+- `api/agent_platform/computer_run.py`: record personal child operation boundaries and opaque allocation IDs, without changing operation scope.
+- `api/admin_evidence.py`: request-specific allocation history via exact owner/request or foreground-operation join; unrelated global stale allocation failures are not attributed to the request.
+
 ## Incident remediation — recovery controls and document preparation
 - `api/agent_platform/first_party_chat.py`, `api/agent_platform/foreground_recovery.py`: extend cancellation and successor eligibility to typed unmet/rejected execution states while preserving the existing authority, checkpoint and lineage fences.
 - `api/agent_platform/harness.py`, `api/agent_platform/capability_hub.py`: apply specialist correlation/strategy guards; promote only already-bound computer and attachment reads after typed virtual filesystem failures.

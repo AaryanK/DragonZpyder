@@ -108,6 +108,18 @@ AND EXISTS (SELECT 1 FROM dz_first_party_chat_requests r
             AND r.conversation_id=w.conversation_id)
 ORDER BY w.created_at DESC LIMIT 101
 """
+COMPUTER_REQUEST_DIAGNOSTICS = """
+SELECT a.run_id AS allocation_run_id, a.created_at, a.updated_at,
+       CASE WHEN a.state IN ('reserved','active','uncertain','destroyed') THEN a.state ELSE 'other' END AS allocation_state,
+       CASE WHEN to_jsonb(a)->>'dispatch_started' IN ('true','false') THEN (to_jsonb(a)->>'dispatch_started')::boolean END AS dispatch_started,
+       CASE WHEN to_jsonb(a)->>'cleanup_stage' IN ('allocation_lookup','destroy_authorized','confirm_absence','ledger_update') THEN to_jsonb(a)->>'cleanup_stage' END AS cleanup_stage,
+       CASE WHEN to_jsonb(a)->>'cleanup_outcome' IN ('lookup_unavailable','lookup_unconfirmed','unconfirmed','confirmed','failed') THEN to_jsonb(a)->>'cleanup_outcome' END AS cleanup_outcome,
+       to_jsonb(a)->>'cleanup_observed_at' AS cleanup_observed_at
+FROM dz_computer_allocations a JOIN dz_first_party_chat_requests r
+ ON r.owner_id=a.owner_id AND (r.request_id=a.run_id OR to_jsonb(a)->>'foreground_request_id'=r.request_id::text)
+WHERE r.request_id=$1 AND (SELECT count(*) FROM dz_first_party_chat_requests WHERE request_id=$1)=1
+ORDER BY a.created_at,a.run_id LIMIT 101
+"""
 COVERAGE = """
 SELECT count(*) AS recorded_calls, count(origin_request_id) AS with_origin_request,
        count(total_tokens) AS with_token_usage, count(provider_cost_usd) AS with_cost,
@@ -1434,7 +1446,7 @@ async def evidence(ledger, view, request_id=None, *, filters=None, request=None)
                      "failure_diagnostic", "failed_callback_receipts", "failed_callback_events",
                      "failed_workflow_callback_receipts", "failed_workflow_callback_events", "browser_delivery",
                      "tool_selection", "failed_chat_tool_selection", "failed_workflow_tool_selection",
-                     "subsystem_boundaries", "failed_chat_boundaries", "failed_workflow_boundaries", "browser_client_timings", "durable_execution_journal")
+                     "subsystem_boundaries", "failed_chat_boundaries", "failed_workflow_boundaries", "browser_client_timings", "durable_execution_journal", "computer_request_allocations")
             reports = await asyncio.gather(
                 _read(_conversation_db, WORKFLOWS, request_id),
                 _read(_conversation_db, TOOL_EVENTS, request_id, limit=512),
@@ -1453,7 +1465,8 @@ async def evidence(ledger, view, request_id=None, *, filters=None, request=None)
                 _read(_conversation_db, FAILED_BOUNDARY_EVENTS, request_id, limit=256),
                 _read(_conversation_db, FAILED_WORKFLOW_BOUNDARY_EVENTS, request_id, limit=256),
                 _read(_conversation_db, CLIENT_TIMINGS,request_id,limit=20),
-                _read(_conversation_db, JOURNAL_EVENTS,request_id,limit=1024))
+                _read(_conversation_db, JOURNAL_EVENTS,request_id,limit=1024),
+                _read(_conversation_db, COMPUTER_REQUEST_DIAGNOSTICS,request_id))
             result["sources"].update(zip(names, reports))
             diagnostic_names = ("tool_failure_details","context_attribution","retry_history",
                                 "deployed_revisions","termination_details","diagnostic_coverage","callback_tool_failures")

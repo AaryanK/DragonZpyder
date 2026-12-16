@@ -99,6 +99,7 @@ async def prepare_sandbox_capacity_schema():
                     await db.execute("SELECT run_id FROM dz_computer_allocations LIMIT 0")
                     await db.execute("SELECT goal_id FROM dz_native_workflows LIMIT 0")
                     await db.execute("ALTER TABLE dz_computer_allocations ADD COLUMN IF NOT EXISTS dispatch_started boolean")
+                    await db.execute("ALTER TABLE dz_computer_allocations ADD COLUMN IF NOT EXISTS cleanup_observed_at timestamptz, ADD COLUMN IF NOT EXISTS cleanup_stage text, ADD COLUMN IF NOT EXISTS cleanup_outcome text")
                     await db.execute("ALTER TABLE dz_computer_allocations ADD COLUMN IF NOT EXISTS runtime_backend text NOT NULL DEFAULT 'railway_vm'")
                     await db.execute("ALTER TABLE dz_computer_allocations ADD COLUMN IF NOT EXISTS warm_conversation_id uuid, ADD COLUMN IF NOT EXISTS warm_session_hash text, ADD COLUMN IF NOT EXISTS warm_until timestamptz, ADD COLUMN IF NOT EXISTS warm_hard_expires_at timestamptz")
                     await db.execute("ALTER TABLE dz_native_workflows ADD COLUMN IF NOT EXISTS capacity_wait_since timestamptz, ADD COLUMN IF NOT EXISTS capacity_retry_at timestamptz")
@@ -121,6 +122,21 @@ async def release_stale_undispatched(db_factory):
           FROM candidates AS c WHERE a.run_id=c.run_id AND a.state='reserved'
           AND a.dispatch_started IS FALSE RETURNING a.run_id""")
     return len(rows)
+
+
+async def _record_cleanup_observation(db_factory,row,stage,outcome,*,confirmed=False):
+    """Best effort only; never change reservation state or refresh the claim."""
+    try:
+        async with db_factory() as db:
+            await db.execute("""UPDATE dz_computer_allocations
+                SET cleanup_observed_at=clock_timestamp(), cleanup_stage=$3, cleanup_outcome=$4
+                WHERE run_id=$1 AND owner_id=$2 AND
+                ((NOT $6::boolean AND state='uncertain' AND updated_at=$5) OR
+                 ($6::boolean AND state='destroyed'))""",
+                row["run_id"],row["owner_id"],stage,outcome,row["updated_at"],confirmed)
+    except Exception:
+        # Older deployments or unavailable diagnostics cannot authorize cleanup.
+        log.warning("DZ_COMPUTER_CLEANUP_OBSERVATION_UNAVAILABLE run_id=%s",row["run_id"])
 
 
 async def reconcile_stale_allocations(db_factory, transport, *, owner_id=None, reclaim_idle=False, include_unknown=False):
@@ -171,10 +187,12 @@ async def reconcile_stale_allocations(db_factory, transport, *, owner_id=None, r
             scoped_transport=transport.for_backend(row["runtime_backend"]) if hasattr(transport,"for_backend") else transport
             if sandbox_id is None:
                 if (owner_id is None and not include_unknown) or not hasattr(scoped_transport,"find_allocation"):
+                    await _record_cleanup_observation(db_factory,row,stage,"lookup_unavailable")
                     continue
                 inventory=await scoped_transport.find_allocation(scope=scope)
                 matches=inventory["matches"]
                 if len(matches)!=1 or inventory.get("inventory_truncated"):
+                    await _record_cleanup_observation(db_factory,row,stage,"lookup_unconfirmed")
                     continue
                 sandbox_id=matches[0]["id"]
                 async with db_factory() as db:
@@ -197,6 +215,7 @@ async def reconcile_stale_allocations(db_factory, transport, *, owner_id=None, r
                 stage="confirm_absence"
                 destroyed = await scoped_transport.confirm_absence(sandbox_id,scope=scope)
             if not destroyed:
+                await _record_cleanup_observation(db_factory,row,stage,"unconfirmed")
                 log.warning("DZ_COMPUTER_RECONCILIATION_UNCONFIRMED run_id=%s stage=%s",row["run_id"],stage)
                 continue
             stage="ledger_update"
@@ -208,8 +227,10 @@ async def reconcile_stale_allocations(db_factory, transport, *, owner_id=None, r
                     row['run_id'],row["owner_id"],sandbox_id,claimed_at)
             if updated==row["run_id"]:
                 confirmed += 1
+                await _record_cleanup_observation(db_factory,row,stage,"confirmed",confirmed=True)
                 log.info("DZ_COMPUTER_RECONCILED confirmed_destroy run_id=%s",row["run_id"])
         except Exception:
+            await _record_cleanup_observation(db_factory,row,stage,"failed")
             log.warning("DZ_COMPUTER_RECONCILIATION_UNCONFIRMED run_id=%s stage=%s",row["run_id"],stage)
     return {"claimed":len(rows), "confirmed":confirmed}
 
