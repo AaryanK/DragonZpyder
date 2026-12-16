@@ -21,7 +21,7 @@ NATIVE_CONTROL = frozenset({"schedule_workflow", "inspect_workflow", "stop_workf
                             "appearance_get", "appearance_update",
                             "prepare_mcp_action", "create_workspace_document", "request_app_connection", "inspect_app_access",
                             "inspect_attachment", "create_text_artifact", "create_document_artifact",
-                            "create_spreadsheet_artifact"})
+                            "create_spreadsheet_artifact","create_document_from_workspace"})
 
 
 def _structured_outcome(value: Any, depth: int = 0) -> str:
