@@ -171,7 +171,7 @@ export async function connectOpenRouterVoice({stream,sessionId,csrf,onData,onSta
   let statusId=null,discussionId=null,canonicalId=null,deferredAnswer=null;
   const acoustic=new AcousticMonitor();let playbackMuted=false,ducked=false;
   function setOutputGain(duck){
-    ducked=duck;const value=playbackMuted?0:duck?.25:1;
+    ducked=duck;const value=playbackMuted?0:(duck?0.25:1);
     if(typeof playback.gain.setTargetAtTime==="function")playback.gain.setTargetAtTime(value,ctx.currentTime,.025);
     else playback.gain.value=value;
   }
