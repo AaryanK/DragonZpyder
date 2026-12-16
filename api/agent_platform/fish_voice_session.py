@@ -1,5 +1,7 @@
 """Development-only server-side Fish ASR session, reusing canonical voice authority."""
 import asyncio
+import base64
+import os
 import hashlib
 import json
 import time
@@ -11,7 +13,8 @@ from starlette.websockets import WebSocketDisconnect
 
 from . import openrouter_voice as voice
 from .fish_realtime_protocol import ASR_MODEL, asr_audio
-from .fish_realtime_transport import asr_key, asr_socket, decode, send, MAX_SECONDS
+from .fish_realtime_transport import asr_key, asr_socket, decode, send, MAX_SECONDS, stream_tts, tts_config
+from .fish_voice_preview import Preview, eligible
 from usage_ledger import ledger
 
 
@@ -28,7 +31,7 @@ async def _reserve(owner,session_id):
     return event
 
 
-async def final_turn(owner,session_id,event,transcript,request):
+async def final_turn(owner,session_id,event,transcript,request,preview=None):
     """Only called with a committed, non-degraded provider user turn."""
     rid=uuid5(session_id,str(event))
     async with voice._conversation_db() as db:
@@ -49,7 +52,7 @@ async def final_turn(owner,session_id,event,transcript,request):
             async def reauthorize():await voice.authority(owner,session_id)
             result=await voice._chat_owned(voice.ChatInput(message=transcript,interaction_modality="voice",
                 request_id=rid,conversation_id=row["conversation_id"],mcp_connection_ids=choices),
-                request,owner,authority=reauthorize)
+                request,owner,emit=preview.emit if preview is not None and eligible(transcript,choices) else None,authority=reauthorize)
             from uuid import UUID
             await db.execute("""UPDATE dz_native_voice_sessions SET conversation_id=$3
                 WHERE owner_id=$1 AND session_id=$2 AND state='active'""",owner,session_id,UUID(result["conversation_id"]))
@@ -67,7 +70,7 @@ async def run(ws,session_id):
     # a bounded first application message using the canonical browser verifier.
     await ws.accept()
     reserved=None;started=None;received=0;reason="connection_interrupted"
-    tasks=[];turns=asyncio.Queue(maxsize=1)
+    tasks=[];turns=asyncio.Queue(maxsize=1);active_preview=None
     lock=asyncio.Lock()
     async def publish(event):
         async with lock:
@@ -97,7 +100,7 @@ async def run(ws,session_id):
             async with asr_socket(key) as (provider,state):
                 await publish({"kind":"ready","max_seconds":MAX_SECONDS})
                 async def capture():
-                    nonlocal received
+                    nonlocal received,active_preview
                     last_check=0.0
                     while True:
                         packet=await ws.receive()
@@ -116,14 +119,17 @@ async def run(ws,session_id):
                             text=packet.get("text","")
                             if len(text)>128:raise ValueError("Invalid voice control")
                             control=json.loads(text)
-                            if set(control)!={"speaking"} or type(control["speaking"]) is not bool:
-                                raise ValueError("Invalid voice control")
-                            await send(provider,{"type":"agent_speaking","speaking":control["speaking"]})
+                            if control=={"interrupt":True}:
+                                if active_preview:active_preview.cancel()
+                            elif set(control)=={"speaking"} and type(control["speaking"]) is bool:
+                                await send(provider,{"type":"agent_speaking","speaking":control["speaking"]})
+                            else:raise ValueError("Invalid voice control")
                 async def recognize():
                     async for raw in provider:
                         event=state.accept(decode(raw))
                         if event is None:continue
                         if event["kind"]=="closed":return
+                        if event["kind"]=="user_turn" and active_preview:active_preview.cancel()
                         if event["kind"]=="final":
                             eid=uuid5(session_id,"fish-turn:"+str(event["turn"]))
                             if turns.full():
@@ -132,14 +138,77 @@ async def run(ws,session_id):
                             turns.put_nowait((eid,event["text"]))
                         else:
                             await publish(event)
+                async def play_preview(eid,preview):
+                    # Wait for the first admitted phrase before opening synthesis.
+                    config=tts_config()
+                    if not config:return False
+                    while not preview.invalid and not preview.ended and preview.phrases.empty():
+                        await asyncio.sleep(.025)
+                    if preview.invalid or preview.phrases.empty():return False
+                    usage_id=uuid5(eid,"fish-token-preview")
+                    preview_corr=read_correlation({k.lower():v for k,v in origin_headers(owner,uuid5(session_id,str(eid)),role="media").items()},
+                                                  trusted=True,operation="speech")
+                    if not await ledger.record(request_id=str(usage_id),app_id="agent-voice",trace_id=usage_id.hex,
+                        requested_model="fish-audio/s3-pro-free",served_model=None,generation_id=None,status="reserved",duration_ms=0,
+                        response=None,request_payload={"model":"s3-pro-free","max_chars":240},**preview_corr):
+                        return False
+                    start=time.monotonic();total=0;success=False
+                    async def relay():
+                        nonlocal total
+                        async for audio in stream_tts(preview.input(),configuration=config):
+                            if preview.invalid:return False
+                            await voice.authority(owner,session_id)
+                            for offset in range(0,len(audio),4800):
+                                chunk=audio[offset:offset+4800];total+=len(chunk)
+                                await publish({"kind":"preview_pcm","event_id":str(eid),"data":base64.b64encode(chunk).decode("ascii")})
+                        return not preview.invalid and total>=16
+                    player=asyncio.create_task(relay());cancel=asyncio.create_task(preview.cancelled.wait())
+                    try:
+                        done,_=await asyncio.wait((player,cancel),return_when=asyncio.FIRST_COMPLETED)
+                        if player in done and not preview.invalid:success=bool(player.result())
+                    except Exception:
+                        success=False
+                    finally:
+                        player.cancel();cancel.cancel()
+                        with anyio.CancelScope(shield=True):
+                            with anyio.move_on_after(3):await asyncio.gather(player,cancel,return_exceptions=True)
+                            try:
+                                with anyio.move_on_after(5) as audit_scope:
+                                    recorded=await ledger.record(request_id=str(uuid5(usage_id,"usage")),app_id="agent-voice",trace_id=usage_id.hex,
+                                        requested_model="fish-audio/s3-pro-free",served_model="fish-audio/s3-pro-free",generation_id=None,
+                                        status="ok" if success else "error",duration_ms=int((time.monotonic()-start)*1000),
+                                        response={"provider":"fish-audio","media_bytes":total},request_payload={"model":"s3-pro-free"},
+                                        failure_code=None if success else "preview_interrupted",**preview_corr)
+                                success=bool(success and not audit_scope.cancel_called and recorded)
+                            except Exception:success=False
+                    return success
+
                 async def execute():
+                    nonlocal active_preview
                     while True:
                         eid,transcript=await turns.get()
                         await publish({"kind":"accepted","event_id":str(eid),"transcript":transcript})
-                        # Canonical ledger owns the accepted turn. A socket loss
-                        # does not retry the task or imply rollback.
-                        result=await final_turn(owner,session_id,eid,transcript,req)
-                        await publish({"kind":"answer","data":result})
+                        # A narrow, opt-in conversational fast path uses the
+                        # canonical root stream. Tool-bearing replies stay committed-only.
+                        preview=Preview() if (os.getenv("DRAGONZPYDER_FISH_TOKEN_TTS_EVALUATION")=="1"
+                            and tts_config() and eligible(transcript,[])) else None
+                        active_preview=preview
+                        player=asyncio.create_task(play_preview(eid,preview)) if preview else None
+                        try:
+                            result=await final_turn(owner,session_id,eid,transcript,req,preview)
+                            early=False
+                            if preview:
+                                preview.finish()
+                                if not preview.matches(result["message"]):preview.cancel()
+                                early=bool(await player) and preview.matches(result["message"])
+                                await publish({"kind":"preview_done" if early else "preview_reset","event_id":str(eid)})
+                            await publish({"kind":"answer","data":{**result,"preview_spoken":early}})
+                        finally:
+                            if preview:preview.cancel()
+                            if player:
+                                player.cancel()
+                                await asyncio.gather(player,return_exceptions=True)
+                            active_preview=None
                 tasks=[asyncio.create_task(fn()) for fn in (capture,recognize,execute)]
                 done,_=await asyncio.wait(tasks,return_when=asyncio.FIRST_COMPLETED)
                 for task in done:task.result()
