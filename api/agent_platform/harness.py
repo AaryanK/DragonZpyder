@@ -536,7 +536,7 @@ def bounded_inference_recovery(telemetry=None):
     return retry_provider_failure
 
 
-def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthetic_tools=None, delegated_tools=None, computer_run=None, computer_artifacts=None, artifact_tools=None, media_run=None, workflow_tools=None, memory_tools=None, product_tools=None, product_surface="dragonzpyder", interaction_modality="text", telemetry=None, client_surface=None, client_timezone=None, research_source_records=None):
+def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthetic_tools=None, delegated_tools=None, computer_run=None, computer_artifacts=None, artifact_tools=None, media_run=None, workflow_tools=None, memory_tools=None, product_tools=None, product_surface="dragonzpyder", interaction_modality="text", telemetry=None, client_surface=None, client_timezone=None, research_source_records=None, research_source_persist=None):
     """Compose real LangChain primitives without making a provider request."""
     virtual_state = StateBackend()
     # Explicit staging/test injection only. Never enable synthetic business tools
@@ -595,7 +595,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
     if allow_search:
         from .web_research import web_search, scoped_research_tools
         read_sources = os.getenv("DRAGONZPYDER_AGENT_WEB_FETCH_ENABLED") == "1"
-        search_tools = scoped_research_tools(research_source_records) if read_sources else scoped_research_tools(research_source_records)[:1]
+        search_tools = scoped_research_tools(research_source_records,persist_source=research_source_persist) if read_sources else scoped_research_tools(research_source_records,persist_source=research_source_persist)[:1]
         prompt += (
             "\nThe web_search tool retrieves limited source-attributed snippets, "
             "not full web pages. Use it to verify time-sensitive facts; cite exact "
@@ -612,7 +612,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
                        "before searching again. web_fetch returns more text from the same "
                        "cached source, or an exact retained source from this objective. Retained excerpts are not fresh reads. Cite only supported claims, mark unread or truncated "
                        "evidence, and synthesize once sufficient evidence is available. "
-                       "Use verify_source_excerpt for material claims from explicitly requested primary-source research; identify why the source is primary, cite its exact URL and never confuse a text match with independent factual proof. Shared maximum eight searches and eight distinct reads per graph; use reported remaining budgets. Only bounded transient failures may be retried.")
+                       "Use observe_source_claim for each material claim: record supporting or contradictory exact text and a separate provenance excerpt for claimed primary sources. Distinguish source self-description from independent verification; cite exact URLs and never confuse a text match with independent factual proof. Shared maximum eight searches and eight distinct reads per graph; use reported remaining budgets. Only bounded transient failures may be retried.")
     if synthetic_tools:
         prompt += ("\nThis isolated evaluation provides only SIMULATED business tools. "
                    "Never represent their output as real transactions, customers, "

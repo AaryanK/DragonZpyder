@@ -783,7 +783,20 @@ def retained_source_record(value):
         return None
     checks=value.get("verified_excerpt_hashes",[])
     checks=[x for x in checks[:8] if isinstance(x,str) and re.fullmatch(r"[0-9a-f]{64}",x)] if isinstance(checks,list) else []
+    observations=[]
+    raw_observations=value.get("claim_observations",[])
+    for item in raw_observations[:8] if isinstance(raw_observations,list) else []:
+        if not isinstance(item,dict):continue
+        claim,excerpt,basis=(item.get(k) for k in ("claim_sha256","excerpt_sha256","provenance_excerpt_sha256"))
+        rel,prov=item.get("relationship"),item.get("provenance")
+        valid_hash=lambda x:isinstance(x,str) and bool(re.fullmatch(r"[a-f0-9]{64}",x))
+        if (valid_hash(claim) and valid_hash(excerpt) and rel in ("supports","contradicts","context")
+                and prov in ("direct_statement","original_research","official_record","secondary","uncertain")
+                and (valid_hash(basis) or (basis is None and prov in ("secondary","uncertain")))):
+            observations.append({"claim_sha256":claim,"excerpt_sha256":excerpt,"relationship":rel,
+                "provenance":prov,"provenance_excerpt_sha256":basis})
     return {"ok":True,"url":value["url"],"source_sha256":digest,"text":text[:2000],
+            "claim_observations":observations,
             "verified_excerpt_hashes":list(dict.fromkeys(checks)),
             "text_truncated":bool(value.get("text_truncated") or len(text)>2000),
             "published_at":normalize_excerpt(value.get("published_at"),100) or None,
@@ -832,7 +845,7 @@ def checkpoint_source_records(messages):
     return records
 
 
-def scoped_research_tools(source_records=None):
+def scoped_research_tools(source_records=None, *, persist_source=None):
     """Per-graph source grants, automatic reads, shared cache and recovery evidence."""
     records=source_records if isinstance(source_records,dict) else {}
     recovered={url:record for url,value in list(records.items())[:16]
@@ -855,8 +868,15 @@ def scoped_research_tools(source_records=None):
                 try:
                     result=await fetch_source(url)
                     record=retained_source_record(result)
-                    if record and (len(records)<16 or url in records):
-                        records[url]=record
+                    if record:
+                        async with lock:
+                            if len(records)<16 or url in records:
+                                if persist_source is not None:
+                                    durable=await persist_source(record)
+                                    result["durable_evidence_saved"]=durable
+                                    if not durable:
+                                        result["evidence_warning"]="Source read succeeded; durable recovery evidence unavailable."
+                                records[url]=record
                     return result
                 except SourceReadUnavailable as error:
                     if attempt == 0 and error.retry_after is not None:
@@ -975,7 +995,49 @@ def scoped_research_tools(source_records=None):
                 if len(hashes)>=8:
                     return json.dumps({"status":"failed","error_code":"source_read_quota_exhausted"})
                 hashes.append(key)
+            durable=await persist_source(record) if persist_source is not None else None
             return json.dumps({"status":"returned","url":url,"source_sha256":source_sha256,
+                "durable_evidence_saved":durable,
                 "excerpt_sha256":key,"exact_excerpt_observed":True,"primary_source_verified":False,
                 "semantic_claim_verified":False})
-    return [search,fetch,verify_excerpt]
+    @tool("observe_source_claim")
+    async def observe_claim(url:str,source_sha256:str,claim:str,excerpt:str,relationship:str,provenance:str,provenance_excerpt:str="")->str:
+        """Bind a material claim to exact retrieved text. relationship: supports, contradicts or context. provenance: direct_statement, original_research, official_record, secondary or uncertain. Primary provenance requires a separate exact excerpt showing the source's role. These are reviewer classifications, not independently verified truth."""
+        valid=lambda value,low,high:isinstance(value,str) and low<=len(value.strip())<=high
+        normalize=lambda x:" ".join(x.split())
+        primary={"direct_statement","original_research","official_record"}
+        if (not valid(claim,10,500) or not valid(excerpt,15,500)
+                or relationship not in {"supports","contradicts","context"}
+                or provenance not in primary|{"secondary","uncertain"}
+                or not isinstance(provenance_excerpt,str) or len(provenance_excerpt)>500
+                or (provenance in primary and not valid(provenance_excerpt,15,500))):
+            return json.dumps({"status":"failed","error_code":"invalid_arguments"})
+        async with lock:
+            record=records.get(url)
+            if not record or record.get("source_sha256")!=source_sha256:
+                return json.dumps({"status":"failed","error_code":"source_url_not_granted"})
+            text=record["text"]
+            task=attempts.get(url)
+            if task is not None and task.done() and not task.cancelled() and task.exception() is None:
+                result=task.result()
+                if result.get("source_sha256")==source_sha256 and isinstance(result.get("text"),str):
+                    text=result["text"]
+            haystack=normalize(text)
+            quote=normalize(excerpt)
+            basis=normalize(provenance_excerpt)
+            if quote not in haystack or (basis and basis not in haystack):
+                return json.dumps({"status":"failed","error_code":"source_excerpt_not_observed"})
+            observation={"claim_sha256":hashlib.sha256(normalize(claim).encode()).hexdigest(),
+                "excerpt_sha256":hashlib.sha256(quote.encode()).hexdigest(),
+                "relationship":relationship,"provenance":provenance,
+                "provenance_excerpt_sha256":hashlib.sha256(basis.encode()).hexdigest() if basis else None}
+            observations=record.setdefault("claim_observations",[])
+            if observation not in observations:
+                if len(observations)>=8:
+                    return json.dumps({"status":"failed","error_code":"source_read_quota_exhausted"})
+                observations.append(observation)
+            durable=await persist_source(record) if persist_source is not None else None
+            return json.dumps({"status":"returned","url":url,"source_sha256":source_sha256,
+                **observation,"exact_excerpt_observed":True,"durable_evidence_saved":durable,
+                "primary_source_verified":False,"semantic_claim_verified":False})
+    return [search,fetch,verify_excerpt,observe_claim]

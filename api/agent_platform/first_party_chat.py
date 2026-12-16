@@ -2949,6 +2949,11 @@ async def recover_interrupted_request(db, *, owner, request_id, row, runtime):
                                                    "payload":{**admission["payload"],"message":original}}}
         from .web_research import checkpoint_source_records
         source_records=checkpoint_source_records(current["messages"]) if current is not None else {}
+        from .research_evidence_store import load_source_records
+        durable_sources=await load_source_records(db,owner=owner,conversation_id=cid,run_id=request_id)
+        # Durable observations include specialist receipts committed before handoff.
+        source_records.update(durable_sources)
+        source_records=dict(list(source_records.items())[:16])
         response={"conversation_id":str(cid),"request_id":str(request_id),
                   **({"recovery_source_records":list(source_records.values())} if source_records else {}),
                   "message":"Execution was interrupted. Recovered the persisted checkpoint and available files. "
@@ -4058,6 +4063,11 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     artifact_tools = []
     quality_receipts = {}
     research_source_records={}
+    research_source_persist=None
+    if authority is None and payload.request_id is not None:
+        from .research_evidence_store import bind_source_store
+        research_source_persist=bind_source_store(_conversation_db,owner=user,
+            conversation_id=conversation_id,run_id=payload.request_id)
     message = payload.message
     objective_message=payload.message
     objective_root=_resume_root.get() or payload.request_id
@@ -4581,6 +4591,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             agent = build_agent(
                 selected_model, runtime._checkpointer, telemetry=run_telemetry,
                 research_source_records=research_source_records,
+                research_source_persist=research_source_persist,
                 **({"client_timezone":client_timezone} if client_timezone else {}),
                 **({"memory_tools":memory_tools} if memory_tools else {}),
                 **({"product_tools":product_tools} if product_tools else {}),
@@ -4897,6 +4908,11 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     research["excerpt_verified_sources"]=len(checked_sources)
     research["excerpt_verified_claims"]=sum(len(r["verified_excerpt_hashes"]) for r in checked_sources)
     research["excerpt_verified_source_hashes"]=[_source_hash(r["url"].encode()).hexdigest() for r in checked_sources]
+    observations=[item for r in research_source_records.values() for item in r.get("claim_observations",[])]
+    research["claim_observations"]=len(observations)
+    research["distinct_observed_claims"]=len({item["claim_sha256"] for item in observations})
+    research["primary_provenance_observations"]=sum(item["provenance"] in ("direct_statement","original_research","official_record") for item in observations)
+    research["contradictory_claim_observations"]=sum(item["relationship"]=="contradicts" for item in observations)
     research["primary_source_status_verified"]=False
     methods = report.get("execution_methods", {})
     if (not deferred_request and "web_retrieval" in methods.get("expected",[]) and research["unique_sources"]==0
