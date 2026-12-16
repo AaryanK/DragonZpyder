@@ -342,8 +342,8 @@ export async function connectOpenRouterVoice({stream,sessionId,csrf,onData,onSta
           }else if(event.kind==="recognition_retry"){
             onDraft("");awaitingVoiceTurn=false;
             onState("Recognition recovering — please repeat if needed","listening");
-          }else if(event.kind==="idle_timeout"){
-            endRecognition("Voice paused after inactivity to save usage. Tap the microphone to continue.",event.resumable===true);
+          }else if(event.kind==="idle_timeout"||event.kind==="media_window_ended"){
+            endRecognition(event.kind==="idle_timeout"?"Voice paused after inactivity to save usage. Tap the microphone to continue.":"Voice connection paused at its usage boundary. Tap the microphone to continue.",event.resumable===true);
           }else if(event.kind==="user_turn"){
             if(!muted){awaitingVoiceTurn=true;interruptPreview();stopSpeech();onState("Listening…","listening");}
           }else if(event.kind==="ignored"){
