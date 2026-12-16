@@ -984,6 +984,10 @@ def retained_source_record(value):
                 observation["review"]={k:review[k] for k in ("reviewer","verdict","provenance_verdict","observation_id")}
                 binding=authority_binding_record(review.get("authority_binding"))
                 if binding is not None:observation["review"]["authority_binding"]=binding
+                relation=review.get("claim_relation")
+                related=review.get("related_claim_sha256")
+                if relation in ("equivalent","conflicts") and valid_hash(related) and related!=claim:
+                    observation["review"].update(claim_relation=relation,related_claim_sha256=related)
             observations.append(observation)
     origin=value.get("source_origin")
     host=urlsplit(value["url"]).hostname.lower().rstrip(".")
@@ -1038,9 +1042,18 @@ def merge_source_records(newer,older):
     return new
 
 
+def equivalent_claim_literals(left,right):
+    """Reject changed numeric values and obvious polarity changes; semantic equivalence remains reviewer assessed."""
+    if not numeric_literal_evidence(left,right)["all_numeric_literals_observed"] or not numeric_literal_evidence(right,left)["all_numeric_literals_observed"]:
+        return False
+    polarity=lambda text:bool(re.search(r"\b(?:not|never|no|neither|without|cannot|denied|false)\b",text,re.I))
+    return polarity(left)==polarity(right)
+
+
 def research_claim_index(records):
-    """Aggregate exact claims; do not mistake independent hosts for independent organizations."""
+    """Aggregate reviewer-linked equivalents without laundering conflicting evidence."""
     claims={}
+    relations=[]
     for record in records.values():
         origin=record.get("source_origin") or {}
         host=origin.get("host") if origin.get("transport")=="public_https" else None
@@ -1051,6 +1064,8 @@ def research_claim_index(records):
                 "contradiction":False,"unreviewed":0,"numeric_gap":False})
             review=item.get("review") or {}
             if not review:row["unreviewed"]+=1
+            if review.get("claim_relation") in ("equivalent","conflicts"):
+                relations.append((key,review.get("related_claim_sha256"),review["claim_relation"]))
             if item.get("relationship")=="contradicts" or review.get("verdict")=="contradicted":
                 row["contradiction"]=True
             if host and item.get("relationship")=="supports" and review.get("verdict")=="supported":
@@ -1061,21 +1076,50 @@ def research_claim_index(records):
                 if review.get("provenance_verdict")=="primary_role_supported" and item.get("provenance_excerpt"):
                     row["primary"].add(host)
                     if observed_authority_binding(records,record,item):row["authority"].add(host)
+    parents={key:key for key in claims}
+    def root(key):
+        while parents[key]!=key:key=parents[key]
+        return key
+    for left,right,relation in relations:
+        if right not in claims:
+            claims[left]["unreviewed"]+=1
+            continue
+        if relation=="equivalent":
+            if equivalent_claim_literals(claims[left]["claim"],claims[right]["claim"]):
+                a,b=sorted((root(left),root(right)))
+                parents[b]=a
+            else:
+                claims[left]["contradiction"]=True
+                claims[right]["contradiction"]=True
+        else:
+            claims[left]["contradiction"]=True
+            claims[right]["contradiction"]=True
+    groups={}
+    for key,row in claims.items():
+        group=groups.setdefault(root(key),{"support":set(),"primary":set(),"authority":set(),
+            "contradiction":False,"unreviewed":0,"numeric_gap":False})
+        for field in ("support","primary","authority"):group[field].update(row[field])
+        for field in ("contradiction","numeric_gap"):group[field]|=row[field]
+        group["unreviewed"]+=row["unreviewed"]
+    for key,row in claims.items():
+        row.update(groups[root(key)],group_id=root(key))
     return claims
 
 
 def research_claim_coverage(records, answer=""):
     claims=research_claim_index(records)
     normalized=" ".join(answer.split()) if isinstance(answer,str) else ""
-    covered=[r for r in claims.values() if r["support"] and not r["contradiction"] and not r["unreviewed"]]
-    return {"observed_claim_count":len(claims),"reviewed_supported_claim_count":len(covered),
-        "unresolved_claim_count":len(claims)-len(covered),
-        "contradicted_claim_count":sum(r["contradiction"] for r in claims.values()),
+    groups={r["group_id"]:r for r in claims.values()}
+    covered=[r for r in groups.values() if r["support"] and not r["contradiction"] and not r["unreviewed"]]
+    return {"observed_claim_count":len(groups),"reviewed_supported_claim_count":len(covered),
+        "exact_claim_statement_count":len(claims),"reviewed_equivalent_statement_count":len(claims)-len(groups),
+        "unresolved_claim_count":len(groups)-len(covered),
+        "contradicted_claim_count":sum(r["contradiction"] for r in groups.values()),
         "primary_role_supported_claim_count":sum(bool(r["primary"]) for r in covered),
         "primary_authority_evidenced_claim_count":sum(bool(r["authority"]) for r in covered),
-        "numeric_literal_gap_claim_count":sum(r["numeric_gap"] and not r["support"] for r in claims.values()),
+        "numeric_literal_gap_claim_count":sum(r["numeric_gap"] and not r["support"] for r in groups.values()),
         "multiple_host_support_claim_count":sum(len(r["support"])>1 for r in covered),
-        "exact_answer_claim_count":sum(r["claim"] in normalized for r in covered),
+        "exact_answer_claim_count":len({r["group_id"] for r in claims.values() if r["support"] and not r["contradiction"] and not r["unreviewed"] and r["claim"] in normalized}),
         "exhaustive_claim_coverage_verified":False,"publisher_identity_verified":False}
 
 
@@ -1357,8 +1401,8 @@ def scoped_research_tools(source_records=None, *, persist_source=None, telemetry
                     for r in records.values() if authority_origin_kind((r.get("source_origin") or {}).get("host"))][:8]})
 
     @tool("record_research_claim_review")
-    async def review_claim(url:str,source_sha256:str,observation_id:str,verdict:str,provenance_verdict:str,issuer:str="",authority_url:str="",authority_source_sha256:str="",authority_excerpt:str="")->str:
-        """Verifier only. Independently assess an observed claim using its exact evidence. verdict: supported, contradicted, insufficient. provenance_verdict: primary_role_supported, secondary, uncertain. Mark uncertain unless the exact source role is evidenced. For a primary source, supply the exact named issuer from the provenance excerpt. For an ordinary publisher, additionally supply a directly read government or DOI registration authority URL, digest and exact issuer excerpt; that page must actually link the publisher host. Restricted governmental and EU institutional sources can use direct issuer role evidence without a separate authority URL. Never infer truth from these checks."""
+    async def review_claim(url:str,source_sha256:str,observation_id:str,verdict:str,provenance_verdict:str,issuer:str="",authority_url:str="",authority_source_sha256:str="",authority_excerpt:str="",related_claim_sha256:str="",claim_relation:str="")->str:
+        """Verifier only. Independently assess an observed claim using its exact evidence. verdict: supported, contradicted, insufficient. provenance_verdict: primary_role_supported, secondary, uncertain. Mark uncertain unless the exact source role is evidenced. For a primary source, supply the exact named issuer from the provenance excerpt. For an ordinary publisher, additionally supply a directly read government or DOI registration authority URL, digest and exact issuer excerpt; that page must actually link the publisher host. Restricted governmental and EU institutional sources can use direct issuer role evidence without a separate authority URL. Link an observed related_claim_sha256 with claim_relation=equivalent or conflicts only when the two statements describe the same entity, time, scope and quantity; conflicts block both claims and equivalence cannot override inconsistent numeric or polarity evidence. Never infer truth from these checks."""
         if verdict not in ("supported","contradicted","insufficient") or provenance_verdict not in ("primary_role_supported","secondary","uncertain"):
             return json.dumps({"status":"failed","error_code":"invalid_arguments"})
         async with lock:
@@ -1402,6 +1446,13 @@ def scoped_research_tools(source_records=None, *, persist_source=None, telemetry
                     binding={"kind":"registry_link","issuer":issuer,"authority_url":authority_url,
                         "authority_sha256":authority_source_sha256,"authority_excerpt":quote}
                 review["authority_binding"]=binding
+            if related_claim_sha256 or claim_relation:
+                if claim_relation not in ("equivalent","conflicts") or related_claim_sha256==item["claim_sha256"]:
+                    return json.dumps({"status":"failed","error_code":"invalid_arguments"})
+                related=next((x for r in records.values() for x in r.get("claim_observations",[]) if x.get("claim_sha256")==related_claim_sha256 and x.get("claim")),None)
+                if related is None or (claim_relation=="equivalent" and not equivalent_claim_literals(item["claim"],related["claim"])):
+                    return json.dumps({"status":"failed","error_code":"source_evidence_unavailable"})
+                review.update(claim_relation=claim_relation,related_claim_sha256=related_claim_sha256)
             item["review"]=review
             durable=await persist_source(record) if persist_source is not None else None
             return json.dumps({"status":"returned","observation_id":observation_id,

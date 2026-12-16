@@ -1,7 +1,7 @@
 """Exact delivered claim inventory; reviewer completeness remains an opinion."""
 import hashlib
 import re
-from .web_research import research_claim_index
+from .web_research import research_claim_index,equivalent_claim_literals
 
 def research_requirements(objective,research_available):
     if not isinstance(objective,str) or not research_available:return False,False
@@ -30,7 +30,7 @@ def make_claim_inventory(text,assessments,material_claims_complete,no_external_c
     refs=[]
     seen=set()
     for item in assessments:
-        if not isinstance(item,dict) or set(item)!={"claim_sha256","excerpt"}:
+        if not isinstance(item,dict) or set(item) not in ({"claim_sha256","excerpt"},{"claim_sha256","excerpt","mapping"}):
             raise ValueError("Invalid claim assessment")
         key=item["claim_sha256"]
         excerpt=item["excerpt"]
@@ -38,13 +38,15 @@ def make_claim_inventory(text,assessments,material_claims_complete,no_external_c
             raise ValueError("Invalid exact claim excerpt")
         quote=" ".join(excerpt.split())
         row=index.get(key)
-        if (len(quote)<10 or quote not in normalized or not _eligible(row,primary)
-                or row["claim"] not in quote):
+        mapping=item.get("mapping","exact")
+        if (mapping not in ("exact","reviewed_paraphrase") or len(quote)<10 or quote not in normalized or not _eligible(row,primary)
+                or (mapping=="exact" and row["claim"] not in quote)
+                or (mapping=="reviewed_paraphrase" and not equivalent_claim_literals(row["claim"],quote))):
             raise ValueError("Delivered claim or source review unconfirmed")
         pair=(key,_digest(quote))
         if pair in seen:raise ValueError("Duplicate claim occurrence")
         seen.add(pair)
-        refs.append({"claim_sha256":key,"excerpt_sha256":pair[1]})
+        refs.append({"claim_sha256":key,"excerpt_sha256":pair[1],"mapping":mapping})
     return {"text_sha256":_digest(normalized),"claims":refs,
         "all_material_claims_enumerated":True,"no_external_claims":no_external_claims,
         "primary_required":primary,"reviewer":"verifier_specialist","semantic_verified":False}
@@ -62,7 +64,7 @@ def validate_claim_inventory(receipt,records,primary):
     index=research_claim_index(records)
     seen=set()
     for ref in refs:
-        if not isinstance(ref,dict) or not _hash(ref.get("claim_sha256")) or not _hash(ref.get("excerpt_sha256")):
+        if not isinstance(ref,dict) or ref.get("mapping","exact") not in ("exact","reviewed_paraphrase") or not _hash(ref.get("claim_sha256")) or not _hash(ref.get("excerpt_sha256")):
             return False
         pair=(ref["claim_sha256"],ref["excerpt_sha256"])
         if pair in seen or not _eligible(index.get(pair[0]),primary):
