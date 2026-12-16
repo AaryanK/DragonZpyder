@@ -448,7 +448,7 @@ def calc_function(name,args):
     raise CalculationError()
 
 
-def evaluate_workbook(book,expected_by_sheet):
+def evaluate_workbook(book,expected_by_sheet,*,return_values=False):
     """Calculate every admitted formula and separately assert supplied values."""
     formulas={}
     for sheet in book.worksheets:
@@ -522,4 +522,7 @@ def evaluate_workbook(book,expected_by_sheet):
             actual=cache[key]
             if type(actual) not in (int,float) or not math.isclose(actual,wanted,rel_tol=1e-10,abs_tol=1e-10):
                 raise ValueError("Expected formula value mismatch")
+    if return_values:
+        # Private caller-only calculation results. Never emit these in telemetry.
+        return dict(cache)
     return {sheet:sum(key[0]==sheet for key in cache) for sheet in formulas}
