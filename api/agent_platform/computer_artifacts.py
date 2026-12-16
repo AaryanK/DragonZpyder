@@ -376,8 +376,8 @@ async def _qualify_selected_document(binding,media_run,file_id,requirements,repa
         if structural.get("requirements_missing"):return None
         candidate_digest=hashlib.sha256(data).hexdigest()
         if candidate_digest==digest:return None
-        name=info["filename"].rsplit(".",1)[0][:155]+" - repaired."+kind
-        candidate_id=uuid5(binding.run_id,candidate_digest+"\x00"+name+"\x00"+MIME[kind])
+        name=info["filename"]
+        candidate_id=uuid5(binding.run_id,str(fid)+"\x00"+candidate_digest+"\x00"+name+"\x00"+MIME[kind])
         candidate_path="input-"+str(candidate_id)+"."+kind
         packet=await binding.run.execute("artifact.import",{"path":candidate_path,
             "content_base64":base64.b64encode(data).decode("ascii"),"content_type":MIME[kind]})
@@ -436,7 +436,7 @@ async def _durable_document_repair(binding,media_run,*,fid,info,kind,source_revi
     digest=info["sha256"]
     candidate_id=uuid5(fid,"document-visual-repair-v1:"+source_review_key)
     final_id=uuid5(candidate_id,"qualified-document")
-    final_name=info["filename"].rsplit(".",1)[0][:145]+" - repaired."+kind
+    final_name=info["filename"]
     internal_name="_dz_review_candidate_"+str(candidate_id)+"."+kind
     await media_run.authorize()
     async with binding.db_factory() as db:

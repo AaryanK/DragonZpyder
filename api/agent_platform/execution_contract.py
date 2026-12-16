@@ -359,18 +359,35 @@ def authoritative_artifact_selection(prompt, requirements, verified_files, quali
             if native_structure_evidence(prompt,[req],[file],quality_receipts)["missing"]:
                 continue
             candidates[fid]=file
-        # A qualified, digest-bound repair may supersede its exact parent.
-        # Do not use filenames, creation order or unreviewed drafts as lineage.
-        retired=set()
-        for fid,file in list(candidates.items()):
+        # Only digest-bound and fully reviewed repairs can retire a parent.
+        edges={}
+        for fid,file in candidates.items():
             q=quality_receipts.get(fid,{})
             parent=q.get("repair_parent_id")
-            if (parent in candidates and parent!=fid and q.get("sha256")==file["sha256"]
+            if (parent in candidates and q.get("sha256")==file["sha256"]
                     and q.get("repair_parent_sha256")==candidates[parent]["sha256"]
                     and q.get("visual_reviewed") is True and q.get("visual_coverage_complete") is True
+                    and type(q.get("visual_total_pages")) is int and q["visual_total_pages"]>0
                     and q.get("visual_reviewed_pages")==q.get("visual_total_pages")):
-                retired.add(parent)
-        for parent in retired:candidates.pop(parent,None)
+                edges[fid]=parent
+        cycle=False
+        for node in edges:
+            seen=set()
+            while node in edges:
+                if node in seen:
+                    cycle=True
+                    break
+                seen.add(node)
+                node=edges[node]
+            if cycle:break
+        children={}
+        for child,parent in edges.items():
+            children.setdefault(parent,[]).append(child)
+        if cycle or any(len(items)>1 for items in children.values()):
+            pending.append({"requirement":req,"reason":"ambiguous_revision"})
+            continue
+        for parent in set(edges.values()):
+            candidates.pop(parent,None)
         favored=[f for fid,f in candidates.items() if fid in preferred]
         if len(favored)==1:
             winner=favored[0]

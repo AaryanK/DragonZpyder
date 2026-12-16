@@ -2483,8 +2483,14 @@ def _failure_snapshot(exc, capture):
         receipt["stream_metrics"] = progress.metrics()
     collector = capture.get("collector")
     if collector is not None:
+        from .runtime import controlled_termination_reason
+        from .execution_contract import inference_recovery_reason
+        from .run_telemetry import safe_exception_code
+        reason=("cancelled" if category=="cancelled" else "execution_deadline" if category=="timeout"
+            else controlled_termination_reason(exc) or inference_recovery_reason(exc))
+        receipt["failure_code"]=safe_exception_code(exc)
         receipt["execution_telemetry"] = collector.snapshot(
-            status="cancelled" if category=="cancelled" else "failed")
+            status="cancelled" if category=="cancelled" else "failed",termination_reason=reason)
     return receipt
 
 
@@ -4918,7 +4924,20 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     research["independent_support_observations"]=sum(item["review"]["verdict"]=="supported" for item in reviewed)
     research["independent_primary_role_observations"]=sum(item["review"]["provenance_verdict"]=="primary_role_supported" and item["review"]["verdict"]=="supported" for item in reviewed)
     research["primary_source_status_verified"]=False
+    from .web_research import research_claim_coverage
+    coverage=research_claim_coverage(research_source_records,report.get("answer",""))
+    research["claim_coverage"]=coverage
     methods = report.get("execution_methods", {})
+    import re as _research_re
+    primary_required=bool(_research_re.search(r"\bprimary\s+sources?\b",objective_message,_research_re.I))
+    checks_required=bool(_research_re.search(r"\b(?:fact[ -]?check|verify\s+(?:all\s+)?(?:material\s+)?(?:facts|claims)|factual\s+verification)\b",objective_message,_research_re.I))
+    if (not deferred_request and (primary_required or checks_required) and report["status"]=="completed"
+            and (not coverage["observed_claim_count"] or coverage["unresolved_claim_count"]
+                 or (primary_required and coverage["primary_role_supported_claim_count"]!=coverage["observed_claim_count"]))):
+        from .runtime import reconcile_failure_response
+        reconcile_failure_response(report,"research_evidence_missing",
+            "Requested factual or primary-source review remains incomplete: source-role evidence or claim review is missing, contradictory, or unresolved.")
+        if emit is not None:emit({"type":"reset"})
     if (not deferred_request and "web_retrieval" in methods.get("expected",[]) and research["unique_sources"]==0
             and not research_source_records
             and not any(report.get("research_evidence",{}).get(k,0) for k in ("snippet_sources","direct_sources"))
