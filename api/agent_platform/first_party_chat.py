@@ -2910,13 +2910,23 @@ async def recover_interrupted_request(db, *, owner, request_id, row, runtime):
                     continue
         fields=durable_fields or checkpoint_fields
         quality=checkpoint_video_quality(current,verified) if current is not None else []
-        from .execution_contract import explicit_artifact_requirements,artifact_delivery_evidence,native_structure_evidence,objective_checks
+        from .execution_contract import (explicit_artifact_requirements,artifact_delivery_evidence,native_structure_evidence,objective_checks,
+            objective_acceptance_contract,objective_acceptance_progress,authoritative_artifact_selection,interactive_scenario_evidence,numeric_consistency_requirement)
         original=fields.get("incomplete_resume",{}).get("message","")
         requirements=explicit_artifact_requirements(original)
         delivery=artifact_delivery_evidence(requirements,verified)
         delivery["structure"]=native_structure_evidence(original,requirements,verified,
             {q["id"]:q for q in quality})
+        quality_map={q["id"]:q for q in quality}
+        delivery["authoritative_revisions"]=authoritative_artifact_selection(original,requirements,verified,quality_map)
+        delivery["numeric_consistency"]=numeric_consistency_requirement(original,requirements,delivery["authoritative_revisions"],quality_map)
+        delivery["interactive_scenario"]=interactive_scenario_evidence(original,"")
         report["objective_checks"]=objective_checks(delivery,{})
+        acceptance=None
+        if isinstance(original,str) and original.strip():
+            contract=objective_acceptance_contract(original)
+            acceptance=objective_acceptance_progress(contract,delivery,{},execution_status="incomplete",
+                termination_reason="interrupted_execution_recovered")
         controls={}
         blocked=current is None and not pre_dispatch
         if current is not None:
@@ -2943,6 +2953,7 @@ async def recover_interrupted_request(db, *, owner, request_id, row, runtime):
                   "termination_reason":"interrupted_execution_recovered",
                   "history_turn_id":current["messages"][0].id if current is not None else None,"artifacts":verified,
                   "artifact_quality":quality,"artifact_delivery":delivery,
+                  **({"objective_progress":acceptance} if acceptance else {}),
                   **fields,
                   **({"objective_admission":{k:v for k,v in admission.items() if k!="recovery_session_hash"}} if durable_fields else {}),
                   "execution_receipts":execution_receipt_report(report),
@@ -3498,6 +3509,8 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
                 raise HTTPException(409,"Original objective unavailable for recovery")
             resume_root=UUID(admission["root_request_id"])
         if admission is not None:
+            from .execution_contract import objective_acceptance_contract
+            admission["acceptance_contract"]=objective_acceptance_contract(admission["message"])
             admission["payload"]=payload.model_dump(mode="json",exclude={"resume_request_id","resume_incomplete_request_id"})
             from .foreground_recovery import enabled as foreground_recovery_enabled
             if recovery_authority is not None and scope is not None:
@@ -3984,6 +3997,10 @@ async def _continuation_context(db, *, owner, conversation_id, previous_id, sele
             pass
     if retained_sources:
         info["recovered_source_records"]=list(retained_sources.values())
+    progress=report.get("objective_progress")
+    if isinstance(progress,dict):
+        # This is server-produced evidence, never an authority or model instruction.
+        info["prior_objective_progress"]=progress
     return ids,info
 
 
@@ -4893,6 +4910,9 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             else:
                 report["answer"]=("Automatic recovery execution returned. Verified artifact requirements and provider receipts are listed separately; "
                     "semantic correctness and arbitrary external effects are not independently verified.\n\n"+report["answer"])
+    from .execution_contract import objective_acceptance_contract,objective_acceptance_progress
+    acceptance=objective_acceptance_progress(objective_acceptance_contract(objective_message),delivery,methods,
+        execution_status=report["status"],termination_reason=report.get("termination_reason"),deferred=deferred_request) if isinstance(objective_message,str) and 1<=len(objective_message.strip())<=12000 else None
     research["answer_source_hashes"] = run_telemetry.answer_source_evidence(report["answer"][:MAX_AGENT_RESPONSE_TEXT])
     usage_evidence = None
     try:
@@ -4920,6 +4940,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         **({"workspace_cards":workspace_cards} if workspace_cards else {}),
         "capability_selection":{"automatic":automatic,"computer_bound":computer_run is not None,"media_bound":media_run is not None,"durable_bound":bool(workflow_tools)},
         "artifact_delivery": delivery,
+        **({"objective_progress":acceptance} if acceptance else {}),
         "artifact_quality":reconciled_artifact_quality(generated+verified_outputs,quality_receipts),
         "provider_usage_evidence": usage_evidence,
         "execution_methods": methods,

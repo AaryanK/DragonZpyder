@@ -196,7 +196,7 @@ def explicit_artifact_requirements(prompt: str) -> list[dict[str, str]]:
         return [{"filename": name} for name in dict.fromkeys(named[:30])]
     match = _DIRECT_FORMAT.match(clause) or _CONVERSION_FORMAT.search(clause)
     if not match:
-        return []
+        return numbered_deliverable_requirements(prompt)
     kind = match.group(1).lower()
     # Explicit subsequent format overrides the generic video category.
     if kind=="video":
@@ -612,6 +612,50 @@ def objective_checks(delivery,methods):
     for method in methods.get("expected",[]):
         result.append({"kind":"method","label":method.replace("_"," "),"status":"observed" if method in methods.get("observed",[]) else "unconfirmed"})
     return validated_objective_checks(result)
+
+
+def objective_acceptance_contract(prompt):
+    """Immutable server-derived criteria, separate from grant and model claims."""
+    import json
+    if not isinstance(prompt,str) or not 1<=len(prompt.strip())<=12000:
+        raise ValueError("Invalid objective")
+    artifacts=explicit_artifact_requirements(prompt)
+    methods=explicit_execution_requirements(prompt)
+    structure=explicit_native_structure(prompt,artifacts)
+    criteria=[]
+    # Keep explicit original directive clauses for later semantic review. These
+    # are not automatically satisfied by a filename, todo, or a stored answer.
+    for line in prompt.splitlines():
+        match=re.match(r"^\s*(?:\d{1,2}[.)]|[-*])\s+(.{3,1000})$",line)
+        if match:
+            clause=match.group(1).strip()
+            if clause and clause not in criteria: criteria.append(clause)
+        if len(criteria)>=40:break
+    contract={"version":1,"objective_sha256":hashlib.sha256(prompt.encode()).hexdigest(),
+              "artifacts":artifacts,"structure":structure,"methods":methods,
+              "interactive_scenario_required":interactive_scenario_evidence(prompt,"")["required"],
+              "semantic_criteria":criteria}
+    contract["contract_sha256"]=hashlib.sha256(json.dumps(contract,sort_keys=True,ensure_ascii=True,
+        separators=(",",":")).encode()).hexdigest()
+    return contract
+
+
+def objective_acceptance_progress(contract,delivery,methods,*,execution_status,termination_reason=None,deferred=False):
+    """Persist actual observations and outstanding criteria without inventing success."""
+    checks=objective_checks(delivery,methods)
+    outstanding=[c for c in checks if c["status"]=="unconfirmed"]
+    selected=[]
+    for row in delivery.get("authoritative_revisions",{}).get("selected",[]):
+        if (isinstance(row,dict) and isinstance(row.get("id"),str) and
+                isinstance(row.get("sha256"),str) and re.fullmatch(r"[a-f0-9]{64}",row["sha256"])):
+            selected.append(row)
+    semantic=contract.get("semantic_criteria",[])
+    state=("deferred" if deferred else "requirements_unconfirmed" if outstanding or execution_status!="completed"
+           else "semantic_review_required" if semantic or not checks else "machine_requirements_observed")
+    return {"version":1,"contract_sha256":contract["contract_sha256"],"state":state,
+            "checks":checks,"outstanding":outstanding,"authoritative_revisions":selected,
+            "semantic_criteria_pending":len(semantic),"termination_reason":termination_reason,
+            "semantic_verified":False,"objective_verified":False}
 
 
 def validated_reconciliation_fields(receipt: dict) -> dict:

@@ -622,6 +622,14 @@ async def resume_one(request, *, db_factory=None):
         if not fields:
             return {"state":"blocked"}
         original=fields["incomplete_resume"]
+        contract=admission.get("acceptance_contract")
+        if contract is not None:
+            from .execution_contract import objective_acceptance_contract
+            # A stored acceptance contract cannot silently change across recovery.
+            if contract!=objective_acceptance_contract(original["message"]):
+                await db.execute("""UPDATE dz_first_party_chat_requests SET recovery_operations=$3::jsonb
+                    WHERE owner_id=$1 AND request_id=$2""",owner,parent,json.dumps({"state":"blocked","reason":"acceptance_contract_changed"}))
+                return {"state":"blocked"}
         root=UUID(original["root_request_id"]); successor=child_id(parent)
         try:
             origins=await lineage(db,owner,cid,parent,root)

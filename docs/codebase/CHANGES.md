@@ -1,5 +1,13 @@
 # Codebase change records
 
+## 2026-12-15 — Immutable objective acceptance and recovery progress
+
+- `api/agent_platform/execution_contract.py`: derive immutable original-objective acceptance criteria, preserve explicit semantic directives, expose machine-observed and unresolved criteria separately from execution status, and handle numbered deliverables even when a creation verb begins the request.
+- `api/agent_platform/first_party_chat.py`: persist acceptance criteria before dispatch and digest-bound progress in the normal and interrupted request ledger; carry prior progress through recovery.
+- `api/agent_platform/foreground_recovery.py`: reject a changed stored objective acceptance contract rather than silently changing the task.
+
+No semantic success is inferred from these projections. Implementation only; qualification deferred.
+
 ## 2026-12-15 — Phase-aware inference implementation
 
 - `api/agent_platform/harness.py`: select output reservation from the current task phase, retaining the original model and cap; repair only pre-dispatch inference failures.
