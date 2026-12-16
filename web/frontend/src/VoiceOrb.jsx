@@ -34,7 +34,7 @@ function MicrophoneIcon({ muted }) {
   </svg>;
 }
 
-export function VoiceOrb() {
+export function VoiceOrb({compact=false}) {
   const audioRef = useRef(null);
   const [session, setSession] = useState("idle");
   const [status, setStatus] = useState("Ready");
@@ -108,7 +108,9 @@ export function VoiceOrb() {
     <div className="dz-voice-orb-ui">
       <header className="dz-voice-orb-head">
         <div className="dz-voice-orb-brand"><img className="dz-voice-brandmark" src="/brand-icon.png" alt="" width="30" height="30"/><span>DRAGON<span>ZPYDER</span><small> / VOICE</small></span></div>
-        <span className="dz-voice-orb-connection"><i aria-hidden="true"/>{label}</span>
+        <div className="dz-voice-orb-header-actions"><span className="dz-voice-orb-connection"><i aria-hidden="true"/>{label}</span>
+          {voiceMode==="openrouter"&&(connected||session==="paused"||compact)&&<button type="button" className="dz-voice-presentation-toggle" aria-label={compact?"Expand voice":"Use workspace while speaking"} onClick={()=>window.dispatchEvent(new CustomEvent("dragonzpyder:voice-presentation",{detail:{compact:!compact}}))}>{compact?"Expand":"Use workspace"}</button>}
+        </div>
       </header>
       <main className="dz-voice-orb-main">
         <p className="dz-voice-orb-eyebrow">SEE. HEAR. SPEAK. CREATE.</p>
@@ -120,7 +122,7 @@ export function VoiceOrb() {
                 <p id="companion-status" role="status" aria-live="polite">{status}</p>
               </div>
             : <>
-                <h2>{browserOnly ? "Speak naturally" : "Your intelligence, in conversation."}</h2>
+                <h2>{browserOnly ? "Speak naturally" : compact ? "Voice · original conversation" : "Your intelligence, in conversation."}</h2>
                 <p id="companion-status" role="status" aria-live="polite">{status}</p>
                 {connected && voiceMode === "openrouter" && session === "speaking" && <button type="button" className="dz-voice-interrupt" onClick={() => window.dispatchEvent(new Event("dragonzpyder:voice-interrupt"))}>Stop speaking</button>}
                 {streamingRecognition && draft && <p className="dz-voice-live-caption" data-interim="true" aria-label="Draft transcription">{draft}</p>}
@@ -144,7 +146,7 @@ export function VoiceOrb() {
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 9h8M8 13h8M8 17h5"/></svg>
           </button>
         </div>
-        <button type="button" id="companion-end" className="dz-voice-orb-end" aria-label={session === "error" ? "Back to chat" : "End conversation"}>{session === "error" ? "Back to chat" : "End conversation"} <span aria-hidden="true">↗</span></button>
+        <button type="button" id="companion-end" className="dz-voice-orb-end" aria-label={session === "error" ? "Back to chat" : "End conversation"}>{session === "error" ? "Back to chat" : compact ? "End" : "End conversation"} <span aria-hidden="true">↗</span></button>
       </footer>
       <section className={"dz-voice-orb-transcript-panel" + (transcriptOpen ? " is-open" : "")} aria-label="Live voice transcript" aria-hidden={!transcriptOpen}>
         <div className="dz-voice-orb-transcript-heading">Live transcript <button type="button" onClick={() => setTranscriptOpen(false)} aria-label="Close transcript">×</button></div>
