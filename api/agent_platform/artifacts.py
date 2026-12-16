@@ -130,7 +130,7 @@ def _decrypt(enc, row, owner, file_id, ciphertext):
     return data
 
 
-async def put(db, *, owner, name, mime, data, direction="upload", run_id=None, artifact_id=None, publish_library_event=False, internal_preview=False, review_parent=None):
+async def put(db, *, owner, name, mime, data, direction="upload", run_id=None, artifact_id=None, publish_library_event=False, internal_preview=False, review_parent=None, revision_parent=None):
     enc=cipher()
     name=filename(name)
     mime=media_type(mime)
@@ -146,6 +146,9 @@ async def put(db, *, owner, name, mime, data, direction="upload", run_id=None, a
             raise ValueError("Invalid internal authoring candidate")
     elif name.startswith(candidate_prefix):
         raise ValueError("Reserved internal authoring filename")
+    if revision_parent is not None and (not isinstance(revision_parent,UUID) or revision_parent==artifact_id
+            or internal_preview or direction!="generated" or not isinstance(artifact_id,UUID)):
+        raise ValueError("Invalid qualified revision provenance")
     if internal_preview and (direction!="generated" or publish_library_event or
             (review_parent is None and mime!="application/pdf") or not isinstance(artifact_id,UUID)):
         raise ValueError("Invalid internal preview provenance")
@@ -168,10 +171,12 @@ async def put(db, *, owner, name, mime, data, direction="upload", run_id=None, a
     created=False
     async with db.transaction():
         await db.execute("SELECT pg_advisory_xact_lock(hashtextextended($1,0))","dz-artifacts:"+owner)
-        if review_parent is not None:
+        parent_id=review_parent or revision_parent
+        if parent_id is not None:
             parent=await db.fetchval("""SELECT EXISTS(SELECT 1 FROM dz_agent_artifacts WHERE owner_id=$1 AND id=$2
-                AND direction='generated' AND storage_state='ready' AND editor_source IS NOT NULL)""",owner,review_parent)
-            if parent is not True:raise PermissionError("Native authoring candidate source unavailable")
+                AND direction='generated' AND storage_state='ready'
+                AND COALESCE(delivery_role,'unclassified')<>'intermediate')""",owner,parent_id)
+            if parent is not True:raise PermissionError("Generated authoring candidate source unavailable")
         row=await db.fetchrow("SELECT * FROM dz_agent_artifacts WHERE owner_id=$1 AND id=$2",owner,file_id)
         if row is not None:
             if (row["direction"]!=direction or row["run_id"]!=run_id
@@ -182,7 +187,7 @@ async def put(db, *, owner, name, mime, data, direction="upload", run_id=None, a
                 raise HTTPException(409,"Artifact deletion in progress")
             if internal_preview and row.get("delivery_role")!="intermediate":
                 raise HTTPException(409,"Preview artifact classification conflict")
-            if review_parent is not None and row.get("parent_artifact_id")!=review_parent:
+            if parent_id is not None and row.get("parent_artifact_id")!=parent_id:
                 raise HTTPException(409,"Authoring candidate parent identity conflict")
             if row["storage_state"]=="ready":
                 return metadata(row)
@@ -200,10 +205,10 @@ async def put(db, *, owner, name, mime, data, direction="upload", run_id=None, a
                 row=await db.fetchrow("""UPDATE dz_agent_artifacts SET delivery_role='intermediate'
                     WHERE owner_id=$1 AND id=$2 AND run_id=$3 RETURNING *""",owner,file_id,run_id)
                 if row is None:raise ValueError("Preview classification failed")
-                if review_parent is not None:
-                    row=await db.fetchrow("""UPDATE dz_agent_artifacts SET parent_artifact_id=$4
-                        WHERE owner_id=$1 AND id=$2 AND run_id=$3 RETURNING *""",owner,file_id,run_id,review_parent)
-                    if row is None:raise ValueError("Authoring candidate provenance failed")
+            if parent_id is not None:
+                row=await db.fetchrow("""UPDATE dz_agent_artifacts SET parent_artifact_id=$4
+                    WHERE owner_id=$1 AND id=$2 AND run_id=$3 RETURNING *""",owner,file_id,run_id,parent_id)
+                if row is None:raise ValueError("Authoring candidate provenance failed")
         if row["storage_state"]=="ready" and not internal_preview and (publish_library_event or direction=="generated"):
             from .hatchet_library_events import record_upload,record_generated
             if direction=="generated":
