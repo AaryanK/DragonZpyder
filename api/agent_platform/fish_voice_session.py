@@ -193,6 +193,7 @@ async def run(ws,session_id):
                         if event is None:continue
                         if event["kind"]=="closed":return
                         if event["kind"]=="recoverable_error":
+                            speech_open=False
                             await publish({"kind":"recognition_retry"});continue
                         if event["kind"] in ("final","ignored"):
                             speech_open=False
@@ -221,6 +222,7 @@ async def run(ws,session_id):
                                         ok=await play_preview(sid,utterance,channel="status")
                                         await publish({"kind":"status_done" if ok else "status_reset","event_id":str(sid)})
                                     status_task=asyncio.create_task(speak_status(eid,status_speech))
+                                    status_task.add_done_callback(lambda done:None if done.cancelled() else done.exception())
                                 continue
                             if turns.full():
                                 await publish({"kind":"follow_up_rejected","code":"follow_up_queue_full"})
@@ -321,7 +323,12 @@ async def run(ws,session_id):
                     while True:
                         await asyncio.sleep(1)
                         # Do not interrupt an active turn or ongoing agent task.
-                        if not (working or speaking or speech_open or not turns.empty()) and time.monotonic()-last_activity>=idle_seconds:
+                        safe_to_pause=not (working or speaking or speech_open or not turns.empty())
+                        now=time.monotonic()
+                        if safe_to_pause and now-started>=max_seconds-4:
+                            await publish({"kind":"media_window_ended","resumable":True})
+                            return
+                        if safe_to_pause and now-last_activity>=idle_seconds:
                             await publish({"kind":"idle_timeout","resumable":True})
                             return
                 tasks=[asyncio.create_task(fn()) for fn in (capture,recognize,execute,idle_watch)]
