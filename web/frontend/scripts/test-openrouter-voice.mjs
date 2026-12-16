@@ -143,7 +143,7 @@ test("continuous recognition sends exact 20ms mono PCM frames",()=>{
 test("negotiated recognition sends frames continuously, mutes raw audio and never uses buffered STT",async()=>{
   const old={window:globalThis.window,AudioWorkletNode:globalThis.AudioWorkletNode,WebSocket:globalThis.WebSocket,fetch:globalThis.fetch};
   const link=()=>({connect(){},disconnect(){}});let node,socket,room;
-  const answers=[],drafts=[],sent=[];
+  const answers=[],drafts=[],sent=[],ended=[];let trackStops=0;
   class Context {
     constructor(){this.sampleRate=48000;this.destination={};this.audioWorklet={addModule:async()=>{}};}
     async resume(){} async close(){}
@@ -162,8 +162,9 @@ test("negotiated recognition sends frames continuously, mutes raw audio and neve
     globalThis.window={AudioContext:Context,location:{origin:"https://dragonzpyder.xyz"}};
     globalThis.AudioWorkletNode=Worklet;globalThis.WebSocket=WS;
     globalThis.fetch=async()=>{assert.fail("No buffered transcription or speech request expected");};
-    room=await connectOpenRouterVoice({stream:{},sessionId:"test",csrf:"test",recognitionStream:true,
-      onRemote(){},onState(){},onData(d){answers.push(d);},onDraft(d){drafts.push(d);}});
+    room=await connectOpenRouterVoice({stream:{getAudioTracks:()=>[{getSettings:()=>({echoCancellation:false}),stop(){trackStops++;}}]},sessionId:"test",csrf:"test",recognitionStream:true,
+      onRemote(){},onState(){},onData(d){answers.push(d);},onDraft(d){drafts.push(d);},onRecognitionEnd(e){ended.push(e);}});
+    assert.equal(room.acousticDuplex,false);
     const frame=new Float32Array(960).fill(.5);
     node.port.onmessage({data:frame});assert.equal(sent.at(-1).length,640);assert.ok(sent.at(-1).some(Boolean));
     room.setMuted(true);assert.deepEqual(JSON.parse(sent.at(-1)),{muted:true});
@@ -173,5 +174,9 @@ test("negotiated recognition sends frames continuously, mutes raw audio and neve
     socket.emit({kind:"user_turn"});socket.emit({kind:"accepted",event_id:"one"});
     socket.emit({kind:"answer",data:{event_id:"one",conversation_id:"test",message:"Hello",speech_segments:0,preview_spoken:true}});
     assert.equal(answers.length,1);
+    socket.emit({kind:"idle_timeout"});
+    assert.equal(trackStops,1);assert.equal(ended.length,1);assert.deepEqual(ended[0].pending,[]);
+    assert.equal(socket.readyState,3);
+    const count=sent.length;node.port.onmessage({data:frame});assert.equal(sent.length,count);
   }finally{await room?.disconnect();Object.assign(globalThis,old);}
 });
