@@ -360,6 +360,7 @@ const ADMIN_GROUPS=[
  ["evidence/alerts","Warnings","Review conditions that need attention."]]],
  ["How the AI works",[
  ["evidence/request","Inspect a request by ID","See tools, models, workflows and delivery for one request."],
+ ["evidence/conversation","Inspect and export a conversation","Read all retained request identities and export correlated diagnostics without inference."],
  ["evidence/tools","Tool performance","Review observed tool outcomes and connected-app history."],
  ["observations","Individual model calls","See models actually used, tokens, time, errors and cost."],
  ["evidence/delivery","Did the response arrive?","Check client acknowledgments and response timing."],
@@ -392,7 +393,7 @@ const ADMIN_PAGES=ADMIN_GROUPS.flatMap(([,pages])=>pages);
 function adminRoute(){
  const raw=location.hash.slice(1),parts=raw.split("/");
  if(raw==="evidence")return "evidence/recent";
- if(parts.length===3&&parts[0]==="evidence"&&parts[1]==="request"&&evidenceUuid(parts[2]))return raw;
+ if(parts.length===3&&parts[0]==="evidence"&&["request","conversation"].includes(parts[1])&&evidenceUuid(parts[2]))return raw;
  return ADMIN_PAGES.some(([id])=>id===raw)?raw:"overview";
 }
 function adminPage(route){return ADMIN_PAGES.find(([id])=>id===route.split("/").slice(0,2).join("/"))||ADMIN_PAGES[0];}
@@ -470,7 +471,7 @@ function SavedInvestigations({choose}){
  function openSource(route){
    if(typeof route!=="string"||!route.startsWith("#"))return;
    const id=route.slice(1),parts=id.split("/");
-   if(ADMIN_PAGES.some(([key])=>key===id)||(parts.length===3&&parts[0]==="evidence"&&parts[1]==="request"&&evidenceUuid(parts[2])))choose(id);
+   if(ADMIN_PAGES.some(([key])=>key===id)||(parts.length===3&&parts[0]==="evidence"&&["request","conversation"].includes(parts[1])&&evidenceUuid(parts[2])))choose(id);
  }
  return <section><p>Previous admin assistant answers, retained separately from personal chats.</p><div className="admin-inline-actions"><button onClick={list.refresh}>Refresh archive</button><button onClick={()=>choose("assistant")}>New investigation →</button>{selected&&<button onClick={()=>setSelected(null)}>Back to archive</button>}</div>{(list.error||error)&&<p role="alert">{error||list.error}</p>}
  {selected?<article className="admin-chat-message assistant"><h3>{selected.question}</h3><p className="data-note">{formatLocalTimestamp(selected.created_at)} · Historical answer, not refreshed evidence</p><div className="admin-chat-text">{selected.report?.answer}</div><div className="admin-source-links">{selected.report?.sources?.map((s,i)=><button key={i} onClick={()=>openSource(s.route)}>{s.label} ↗</button>)}</div><button onClick={()=>{const blob=new Blob([JSON.stringify(selected,null,2)],{type:"application/json"}),url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download="admin-investigation-"+selected.id+".json";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}}>Download investigation</button></article>:<div className="admin-chat-log">{list.data?.investigations?.map(r=><button className="admin-task" key={r.id} disabled={busy} onClick={()=>open(r.id)}><strong>{r.question}</strong><span>{formatLocalTimestamp(r.created_at)} · {r.status||"Unknown status"} →</span></button>)}{list.data?.investigations?.length===0&&<p>No saved investigations.</p>}{list.data?.truncated&&<p className="data-note">Showing the latest 100 investigations.</p>}</div>}
@@ -511,20 +512,20 @@ function AdminAssistant({choose,draft,onDraftConsumed}){
      if(!response.ok)throw Error("The investigation could not be completed (HTTP "+response.status+"). Check admin access or the agent service. No automatic retry.");
      const result=await response.json();
      if(typeof result.answer!=="string"||!Array.isArray(result.sources))throw Error("The assistant returned an invalid result.");
-     setMessages(old=>[...old,{role:"assistant",text:result.answer,sources:result.sources,status:result.status,reads:result.admin_reads,archived:result.archived}]);
+     setMessages(old=>[...old,{role:"assistant",text:result.answer,sources:result.sources,status:result.status,reads:result.admin_reads,archived:result.archived,resumeCommand:result.resume_command}]);
    }catch(e){setError(e.message||"Investigation unavailable.");setQuestion(q);}
    finally{lock.current=false;setBusy(false)}
  }
  function openSource(route){
    if(typeof route!=="string"||!route.startsWith("#"))return;
    const id=route.slice(1),parts=id.split("/");
-   if(ADMIN_PAGES.some(([key])=>key===id)||(parts.length===3&&parts[0]==="evidence"&&parts[1]==="request"&&evidenceUuid(parts[2])))choose(id);
+   if(ADMIN_PAGES.some(([key])=>key===id)||(parts.length===3&&parts[0]==="evidence"&&["request","conversation"].includes(parts[1])&&evidenceUuid(parts[2])))choose(id);
  }
  return <section className="admin-assistant">
    <div className="admin-assistant-intro"><h3>Ask in your own words</h3><p>DragonZpyder can look up the same recorded data you see in the control center and explain it. It can investigate and compare records, but cannot change production settings from this chat.</p>
    <p className="data-note">Your local timezone: {Intl.DateTimeFormat().resolvedOptions().timeZone||"Unknown"}. Operational date filters use UTC. Uses paid model calls through the existing gateway. Returned investigations are automatically archived in your private admin area when storage is available; do not include credentials or secrets. Follow-up context stays in this open page. Findings depend on available records.</p></div>
    {!messages.length&&<div className="admin-examples">{ADMIN_EXAMPLES.map(q=><button key={q} disabled={busy} onClick={()=>ask(q)}>{q} →</button>)}</div>}
-   <div className="admin-chat-log" aria-live="polite">{messages.map((m,i)=><article key={i} className={"admin-chat-message "+m.role}><h3>{m.role==="user"?"You":"DragonZpyder"}</h3><div className="admin-chat-text">{m.text}</div>{m.role==="assistant"&&<><p className="data-note">{m.status==="completed"?"Answer returned":"Investigation incomplete"} · {m.reads??"Unknown"} admin read attempts · {m.archived===true?"Saved investigation":m.archived===false?"Archive unavailable; answer not saved":"Archive status unknown"}</p>{m.sources?.length>0?<div className="admin-source-links"><strong>Open supporting records</strong>{m.sources.map((s,j)=><button key={j} onClick={()=>openSource(s.route)}>{s.label} ↗</button>)}</div>:<p className="data-note">No supporting admin reads were returned for this answer.</p>}</>}</article>)}</div>
+   <div className="admin-chat-log" aria-live="polite">{messages.map((m,i)=><article key={i} className={"admin-chat-message "+m.role}><h3>{m.role==="user"?"You":"DragonZpyder"}</h3><div className="admin-chat-text">{m.text}</div>{m.role==="assistant"&&<><p className="data-note">{m.status==="completed"?"Answer returned":"Investigation incomplete"} · {m.reads??"Unknown"} admin read attempts · {m.archived===true?"Saved investigation":m.archived===false?"Archive unavailable; answer not saved":"Archive status unknown"}</p>{m.status==="incomplete"&&m.archived===true&&typeof m.resumeCommand==="string"&&/^resume investigation [0-9a-f-]{36}$/i.test(m.resumeCommand)&&<button disabled={busy} onClick={()=>ask(m.resumeCommand)}>Resume saved investigation</button>}{m.sources?.length>0?<div className="admin-source-links"><strong>Open supporting records</strong>{m.sources.map((s,j)=><button key={j} onClick={()=>openSource(s.route)}>{s.label} ↗</button>)}</div>:<p className="data-note">No supporting admin reads were returned for this answer.</p>}</>}</article>)}</div>
    {busy&&<p role="status">Investigating recorded admin data…</p>}{error&&<p className="error" role="alert">{error}</p>}
    <form className="admin-question" onSubmit={e=>{e.preventDefault();ask(question)}}><label htmlFor="admin-question">Your question</label><textarea id="admin-question" rows={3} maxLength={4000} value={question} onChange={e=>setQuestion(e.target.value)} placeholder="For example: why did the last video request fail?" disabled={busy}/><div className="admin-inline-actions"><button type="submit" disabled={busy||!question.trim()}>{busy?"Investigating…":"Ask DragonZpyder"}</button><button type="button" disabled={busy||!messages.length} onClick={()=>{setMessages([]);setError("");setQuestion("")}}>New investigation</button></div></form>
  </section>;
@@ -568,18 +569,69 @@ function RequestInvestigation({data,requestId,choose,askAboutRequest}){
  </>;
 }
 
+async function exportConversationDiagnostics(conversationId){
+  if(!evidenceUuid(conversationId))throw Error("Invalid conversation UUID");
+  const records=[],seen=new Set(),omissions=[];
+  let offset=0,snapshot="",bytes=0,complete=true;
+  const limit=100,byteLimit=48*1024*1024;
+  const append=(item)=>{const line=JSON.stringify(item);const n=new TextEncoder().encode(line).length+1;if(bytes+n>byteLimit){complete=false;return false;}records.push(line);bytes+=n;return true;};
+  async function get(params){
+    const response=await fetch("/admin/api/evidence?"+new URLSearchParams(params),{credentials:"same-origin",cache:"no-store"});
+    if(!response.ok)throw Error("Evidence HTTP "+response.status);
+    return response.json();
+  }
+  for(;;){
+    let index;
+    try{index=await get({view:"conversation",conversation_id:conversationId,offset:String(offset),...(snapshot?{snapshot}:{})});}
+    catch{complete=false;omissions.push({offset,reason:"conversation_index_unavailable"});break;}
+    if(index.conversation_id!==conversationId||index.sources?.requests?.state!=="available"){complete=false;omissions.push({offset,reason:"conversation_index_unconfirmed"});break;}
+    snapshot=index.pagination?.snapshot||snapshot;
+    const rows=index.sources.requests.rows||[];
+    for(let i=0;i<rows.length;i+=2){
+      if(seen.size>=limit||bytes>=byteLimit){complete=false;break;}
+      const batch=rows.slice(i,i+Math.min(2,limit-seen.size));
+      const reports=await Promise.all(batch.map(async row=>{
+        if(!evidenceUuid(row.request_id)||seen.has(row.request_id))return {row,error:"duplicate_or_invalid_request"};
+        seen.add(row.request_id);
+        try{return {row,data:await get({view:"request",request_id:row.request_id})};}
+        catch{return {row,error:"request_evidence_unavailable"};}
+      }));
+      for(const {row,data,error} of reports){
+        const match=data?.sources?.requests;
+        if(error||match?.state!=="available"||match.rows?.length!==1||match.rows[0].conversation_id!==conversationId){
+          complete=false;omissions.push({request_id:row.request_id,reason:error||"request_scope_unconfirmed"});
+          append({kind:"request_index_record",record:row});continue;
+        }
+        if(!append({kind:"request_diagnostics",request_id:row.request_id,report:data})){
+          omissions.push({request_id:row.request_id,reason:"export_byte_limit"});break;
+        }
+        if(Object.values(data.sources||{}).some(r=>r?.state!=="available"||r.truncated)||!data.inference||data.inference.truncated)complete=false;
+      }
+      if(seen.size>=limit&&i+batch.length<rows.length){complete=false;break;}
+    }
+    if(index.pagination?.next_offset==null)break;
+    if(seen.size>=limit||bytes>=byteLimit){complete=false;break;}
+    offset=index.pagination.next_offset;
+  }
+  const manifest={kind:"manifest",view:"conversation",conversation_id:conversationId,snapshot,returned_requests:seen.size,
+    complete,omissions,request_limit:limit,byte_limit:byteLimit,note:"Bounded exact conversation index and separate request diagnostic reads; not an atomic snapshot. Missing or truncated evidence is not proof of absence."};
+  const url=URL.createObjectURL(new Blob([JSON.stringify(manifest)+"\n"+records.join("\n")+"\n"],{type:"application/x-ndjson"}));
+  const a=document.createElement("a");a.href=url;a.download="dragonzpyder-conversation-"+conversationId+".jsonl";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+  return {complete,returned:seen.size};
+}
+
 function EvidencePanel({route,choose,askAboutRequest}){
   const view=route.split("/")[1]||"recent",requestId=route.split("/")[2]||"";
-  const [input,setInput]=useState(requestId);
-  useEffect(()=>{setInput(requestId)},[requestId]);
+  const [input,setInput]=useState(requestId),[exporting,setExporting]=useState(false),[exportNote,setExportNote]=useState("");
+  useEffect(()=>{setInput(requestId);setOffset(0);setExportNote("")},[requestId]);
   const [data,setData]=useState(null),[error,setError]=useState(""),[busy,setBusy]=useState(false),[revision,setRevision]=useState(0);
   const [recentDraft,setRecentDraft]=useState({start:"",end:"",conversation_id:""}),[recentFilter,setRecentFilter]=useState({}),[offset,setOffset]=useState(0);
   const [errorSearch,setErrorSearch]=useState(""),[errorSource,setErrorSource]=useState("all"),[pauseEvidence,setPauseEvidence]=useState(false);
   useEffect(()=>{
-    if(view==="request"&&!requestId){setData(null);setError("");setBusy(false);return;}
+    if(["request","conversation"].includes(view)&&!requestId){setData(null);setError("");setBusy(false);return;}
     const controller=new AbortController();
     setBusy(true);setData(null);setError("");
-    const params=new URLSearchParams({view,...(view==="request"?{request_id:requestId}:view==="recent"?{...recentFilter,offset:String(offset)}:{})});
+    const params=new URLSearchParams({view,...(view==="request"?{request_id:requestId}:view==="conversation"?{conversation_id:requestId}:view==="recent"?{...recentFilter,offset:String(offset)}:{})});
     fetch("/admin/api/evidence?"+params,{credentials:"same-origin",cache:"no-store",signal:controller.signal})
       .then(async r=>{if(!r.ok)throw Error("Evidence service HTTP "+r.status);return r.json()})
       .then(r=>{if(!controller.signal.aborted)setData(r)})
@@ -593,7 +645,7 @@ function EvidencePanel({route,choose,askAboutRequest}){
     return ()=>clearTimeout(timer);
   },[view,busy,revision,pauseEvidence]);
   const inspectRequest=id=>{if(!evidenceUuid(id)){setError("Invalid request identifier; no evidence lookup sent.");return;}setInput(id);choose("evidence/request/"+id);setRevision(v=>v+1);};
-  const currentData=data?.view===view&&(view!=="request"||String(data.request_id).toLowerCase()===requestId.toLowerCase())?data:null;
+  const currentData=data?.view===view&&(view!=="request"||String(data.request_id).toLowerCase()===requestId.toLowerCase())&&(view!=="conversation"||data.conversation_id===requestId)?data:null;
   const sourceEntries=Object.entries(currentData?.sources||{});
   const searchTerm=errorSearch.trim().toLowerCase();
   const displayEntries=view!=="errors"?sourceEntries:sourceEntries.filter(([name])=>errorSource==="all"||name===errorSource)
@@ -604,11 +656,12 @@ function EvidencePanel({route,choose,askAboutRequest}){
     <div className="admin-inline-actions">{view==="request"&&<button onClick={()=>choose("evidence/recent")}>← Browse recent requests</button>}<button disabled={busy||(view==="request"&&!requestId)} onClick={()=>setRevision(v=>v+1)}>Refresh data</button></div>
     {view==="request"&&!requestId&&<p>Paste a request ID below, or browse recent requests if you do not know it.</p>}
     {view==="request"&&<form className="toolbar" onSubmit={e=>{e.preventDefault();const id=input.trim();if(!evidenceUuid(id)){setError("Enter a valid request UUID.");return;}inspectRequest(id)}}><label>Request ID (UUID) <input required value={input} onChange={e=>setInput(e.target.value)} maxLength={36}/></label><button disabled={busy}>Inspect</button></form>}
+    {view==="conversation"&&<><form className="toolbar" onSubmit={e=>{e.preventDefault();const id=input.trim().toLowerCase();if(!evidenceUuid(id)){setError("Enter a valid conversation UUID.");return;}choose("evidence/conversation/"+id);setRevision(v=>v+1)}}><label>Conversation ID (UUID)<input required value={input} onChange={e=>setInput(e.target.value)} maxLength={36}/></label><button disabled={busy}>Inspect conversation</button></form>{currentData&&<div className="toolbar"><button disabled={exporting} onClick={async()=>{setExporting(true);setExportNote("");try{const r=await exportConversationDiagnostics(requestId);setExportNote("Exported "+r.returned+" request identities; "+(r.complete?"all observed sources returned":"partial evidence — see manifest"));}catch(e){setExportNote(e.message||"Export unavailable")}finally{setExporting(false)}}}>{exporting?"Exporting retained evidence…":"Export conversation diagnostics (JSONL)"}</button><span role="status">{exportNote}</span></div>}</>}
     {view==="recent"&&<form className="toolbar" onSubmit={e=>{e.preventDefault();if(recentDraft.conversation_id.trim()&&!evidenceUuid(recentDraft.conversation_id.trim())){setError("Enter a valid conversation UUID or leave it blank.");return;}if(recentDraft.start&&recentDraft.end&&recentDraft.start>recentDraft.end){setError("The start date must not follow the end date.");return;}setOffset(0);setRecentFilter(Object.fromEntries(Object.entries(recentDraft).filter(([,v])=>v.trim()).map(([k,v])=>[k,v.trim()])))}}><label>From (UTC)<input type="date" value={recentDraft.start} onChange={e=>setRecentDraft(d=>({...d,start:e.target.value}))}/></label><label>Through (UTC)<input type="date" value={recentDraft.end} onChange={e=>setRecentDraft(d=>({...d,end:e.target.value}))}/></label><label>Conversation ID (optional)<input maxLength={36} value={recentDraft.conversation_id} onChange={e=>setRecentDraft(d=>({...d,conversation_id:e.target.value}))}/></label><button disabled={busy}>Apply filters</button><button type="button" disabled={busy} onClick={()=>{setRecentDraft({start:"",end:"",conversation_id:""});setRecentFilter({});setOffset(0)}}>Clear</button></form>}
     {busy&&<p role="status">Loading recorded activity…</p>}{error&&<p role="alert">{error}</p>}
     {view==="errors"&&<div className="toolbar"><label>Search returned error records <input type="search" value={errorSearch} maxLength={200} onChange={e=>setErrorSearch(e.target.value)} placeholder="Failure code, provider, service or revision"/></label><label>Error source <select value={errorSource} onChange={e=>setErrorSource(e.target.value)}><option value="all">All sources</option>{sourceEntries.map(([name])=><option key={name} value={name}>{friendlyEvidenceName(name)}</option>)}</select></label><button type="button" onClick={()=>{setErrorSearch("");setErrorSource("all")}}>Clear error filters</button><button type="button" onClick={()=>setPauseEvidence(p=>!p)}>{pauseEvidence?"Resume automatic refresh":"Pause automatic refresh"}</button></div>}
     {currentData&&<>{view==="errors"&&<p className="data-note">{matchedRows} matching rows from returned, bounded evidence. Sources can overlap; this is not a count of unique incidents. Unavailable or omitted records are not searched. Export includes the entire returned evidence, not only filtered rows.</p>}{view==="analytics"&&<AnalyticsSummary data={data} choose={choose}/>} <p className="data-note">Observed at {formatLocalTimestamp(data.observed_at)} (local time) · UTC records remain in the tables.</p>{view==="request"&&<><RequestSummary key={requestId} data={data} requestId={requestId}/><RequestInvestigation data={data} requestId={requestId} choose={choose} askAboutRequest={askAboutRequest}/></>}
-      <div className="toolbar"><button onClick={()=>downloadEvidence(data)}>Download diagnostic data (JSONL)</button>{data.pagination&&<><button disabled={busy||offset===0} onClick={()=>setOffset(o=>Math.max(0,o-100))}>Previous page</button><span>Page {Math.floor(offset/100)+1}</span><button disabled={busy||data.pagination.next_offset==null} onClick={()=>setOffset(data.pagination.next_offset)}>Next page</button></>}</div>
+      <div className="toolbar"><button onClick={()=>downloadEvidence(data)}>Download diagnostic data (JSONL)</button>{data.pagination&&view==="recent"&&<><button disabled={busy||offset===0} onClick={()=>setOffset(o=>Math.max(0,o-100))}>Previous page</button><span>Page {Math.floor(offset/100)+1}</span><button disabled={busy||data.pagination.next_offset==null} onClick={()=>setOffset(data.pagination.next_offset)}>Next page</button></>}</div>
       {view==="request"?<>
         {["failure_diagnostic","tool_events","browser_delivery","workflows"].map(name=><EvidenceTable key={name} title={friendlyEvidenceName(name)} report={data.sources?.[name]} onRequestInspect={inspectRequest}/>)}
         <details className="admin-details"><summary>Detailed execution records and technical diagnostics</summary>{Object.entries(data.sources||{}).filter(([name])=>!["failure_diagnostic","tool_events","browser_delivery","workflows",...DETAIL_VIEWS.map(([key])=>key),"callback_tool_failures","gateway_context_sizes"].includes(name)).map(([name,report])=><EvidenceTable key={name} title={friendlyEvidenceName(name)} report={report} onRequestInspect={inspectRequest}/>)}</details>

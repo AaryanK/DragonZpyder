@@ -1,5 +1,14 @@
 # Codebase change records
 
+## 2026-12-15 — Deterministic conversation diagnostics
+
+- `api/admin_evidence.py`: exact conversation request index across retained history, fixed export cutoff, bounded pagination and source availability.
+- `api/main.py`, `web/main.py`: allow only validated conversation UUID and pagination parameters under existing administrator authentication.
+- `api/agent_platform/admin_assistant.py`, `api/agent_platform/surfaces/admin.py`: exact conversation inspection without inference, resume direct investigations through the same deterministic path.
+- `web/frontend/src/admin.jsx`: conversation diagnostic index, bounded multi-request JSONL export with scope and partial-coverage manifest, and resume action for archived incomplete investigations.
+
+No new administrative permissions or live configuration changes. Implementation only; no qualification run started.
+
 ## 2026-12-15 — Immutable objective acceptance and recovery progress
 
 - `api/agent_platform/execution_contract.py`: derive immutable original-objective acceptance criteria, preserve explicit semantic directives, expose machine-observed and unresolved criteria separately from execution status, and handle numbered deliverables even when a creation verb begins the request.

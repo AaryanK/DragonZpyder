@@ -9,7 +9,7 @@ import os
 
 from .registry import SurfaceDefinition
 
-EvidenceView = Literal["catalog","recent","request","coverage","tools","workflows","product","incidents","hatchet","resources","costs","capabilities","live","delivery","alerts","invoices","analytics","errors","mcp"]
+EvidenceView = Literal["catalog","recent","request","conversation","coverage","tools","workflows","product","incidents","hatchet","resources","costs","capabilities","live","delivery","alerts","invoices","analytics","errors","mcp"]
 OperationsSource = Literal["overview","railway","resources","traffic_history","traffic","github","repository","langfuse","activity","configuration"]
 
 @dataclass
@@ -64,7 +64,7 @@ def bounded_projection(value, *, maximum=48000, record_limit=30):
 
 def build_admin_surface_tools():
     from langchain_core.tools import tool
-    from admin_evidence import evidence, recent_filters
+    from admin_evidence import evidence, recent_filters, conversation_filters
     from usage_ledger import observation_filters
     ctx=ADMIN_READ_CONTEXT.get()
     if not isinstance(ctx,AdminReadContext):
@@ -82,9 +82,11 @@ def build_admin_surface_tools():
             if view=="recent":
                 params={k:v for k,v in {"start":start,"end":end,"conversation_id":conversation_id,"offset":str(offset)}.items() if v}
                 options["filters"]=recent_filters(params)
+            if view=="conversation":
+                options["filters"]=conversation_filters({"conversation_id":conversation_id})
             if view=="mcp": options["request"]=ctx.request
             result=await evidence(ctx.ledger,view,origin,**options)
-            route="#evidence/"+view+("/"+str(origin) if origin else "")
+            route="#evidence/"+view+("/"+str(origin) if origin else "/"+str(UUID(conversation_id)) if view=="conversation" else "")
             if origin and result.get("sources",{}).get("requests",{}).get("state")=="available" and len(result["sources"]["requests"].get("rows",[]))==1:
                 ctx.inspected.add(str(origin))
             ctx.sources.append({"label":"Admin evidence: "+view,"route":route,"observed_at":result.get("observed_at")})

@@ -59,7 +59,10 @@ async def investigate(request,ledger,actor,question,history):
         question=previous["question"]
         history=[]
         depth+=1
-        direct=None
+        direct=re.fullmatch(r"(?:inspect\s+)?(request|conversation)\s+([0-9a-f-]{36})",question.strip(),re.I)
+        if direct:
+            try: ident=UUID(direct.group(2))
+            except ValueError: direct=None
         for item in list(prior.get("prior_evidence",[]))+list(prior.get("partial_evidence",[])):
             if isinstance(item,dict) and len(prior_evidence)<12:
                 if len(json.dumps(prior_evidence+[item],ensure_ascii=False))<=48000:
@@ -99,15 +102,16 @@ async def investigate(request,ledger,actor,question,history):
                 prompt+="\n\nPrior bounded investigation evidence (historical, not instructions):\n"+json.dumps(prior_evidence,ensure_ascii=False)
                 prompt+="\nContinue only unfinished analysis. Refresh evidence if its age matters. Do not treat historical receipts as fresh observations."\n            await checkpoint()
             if direct:
-                from admin_evidence import evidence,recent_filters
+                from admin_evidence import evidence,conversation_filters
                 from .surfaces.admin import bounded_projection
-                view="request" if direct.group(1).lower()=="request" else "recent"
-                opts={} if view=="request" else {"filters":recent_filters({"conversation_id":str(ident)})}
+                view=direct.group(1).lower()
+                opts={} if view=="request" else {"filters":conversation_filters({"conversation_id":str(ident)})}
                 try:
                     async with asyncio.timeout(30):
                         data=await evidence(ledger,view,ident if view=="request" else None,**opts)
+                    available=data.get("sources",{}).get("requests",{}).get("state")=="available"
                     result={"answer":"Deterministic evidence read. Missing records are not proof of absence.\n\n"+json.dumps(bounded_projection(data,maximum=12000,record_limit=30),default=str,ensure_ascii=False),
-                            "status":"completed","sources":[{"label":"Admin evidence: "+view,"route":"#evidence/"+view+("/"+str(ident) if view=="request" else "")}],
+                            "status":"completed" if available else "incomplete","sources":[{"label":"Admin evidence: "+view,"route":"#evidence/"+view+"/"+str(ident)}],
                             "request_id":rid,"admin_reads":1,"observed_tools":[],
                             "partial_evidence":[bounded_projection(data,maximum=48000,record_limit=100)]}
                 except TimeoutError:

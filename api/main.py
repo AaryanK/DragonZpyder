@@ -928,7 +928,7 @@ async def _inference(prefix: str, request: Request, stream_sink=None):
         if request.method != "GET":
             return denied(405, "Method not allowed")
         view = request.query_params.get("view", "coverage")
-        if view not in {"catalog", "recent", "request", "coverage", "tools", "workflows", "product", "incidents", "hatchet", "resources", "costs", "capabilities", "live", "delivery", "alerts", "invoices", "analytics", "errors", "mcp"}:
+        if view not in {"catalog", "recent", "request", "conversation", "coverage", "tools", "workflows", "product", "incidents", "hatchet", "resources", "costs", "capabilities", "live", "delivery", "alerts", "invoices", "analytics", "errors", "mcp"}:
             return denied(400, "Invalid evidence view")
         origin_id = None
         if view == "request":
@@ -936,8 +936,13 @@ async def _inference(prefix: str, request: Request, stream_sink=None):
                 origin_id = UUID(request.query_params.get("request_id", ""))
             except ValueError:
                 return denied(400, "Invalid request UUID")
-        from admin_evidence import evidence, recent_filters
+        from admin_evidence import evidence, recent_filters, conversation_filters
         options = {}
+        if view == "conversation":
+            try:
+                options["filters"]=conversation_filters(request.query_params)
+            except (ValueError,TypeError,OverflowError):
+                return denied(400,"Invalid conversation filters")
         if view == "recent":
             try:
                 options["filters"] = recent_filters(request.query_params)

@@ -42,6 +42,31 @@ ORDER BY created_at DESC, request_id, owner_id LIMIT 101 OFFSET $4
 """
 
 
+CONVERSATION_REQUESTS = "SELECT " + REQUEST_FIELDS + """
+FROM dz_first_party_chat_requests WHERE conversation_id=$1 AND created_at<=$2
+ORDER BY created_at ASC,request_id,owner_id LIMIT 101 OFFSET $3
+"""
+
+def conversation_filters(params):
+    """Exact conversation lookup across retained history, with fixed export cutoff."""
+    conversation=UUID(params.get("conversation_id",""))
+    raw=params.get("offset","0")
+    if not raw.isascii() or not raw.isdecimal() or len(raw)>6:
+        raise ValueError("Invalid conversation offset")
+    offset=int(raw)
+    if not 0<=offset<=100000 or offset%100:
+        raise ValueError("Invalid conversation offset")
+    snapshot=params.get("snapshot")
+    if snapshot:
+        cutoff=datetime.fromisoformat(snapshot.replace("Z","+00:00"))
+        if cutoff.tzinfo is None or cutoff>datetime.now(timezone.utc)+timedelta(seconds=5):
+            raise ValueError("Invalid conversation snapshot")
+    else:
+        if offset:raise ValueError("Snapshot required for subsequent pages")
+        cutoff=datetime.now(timezone.utc)
+    return conversation,cutoff.astimezone(timezone.utc),offset
+
+
 def recent_filters(params):
     """Validate operator filters, using a fixed exclusive UTC upper bound."""
     start, end = params.get("start"), params.get("end")
@@ -1390,6 +1415,17 @@ async def evidence(ledger, view, request_id=None, *, filters=None, request=None)
         result["note"] = ("Up to 100 persisted requests per page; not a live request census. "
                           "Ledger completed means a response was stored, not that its objective succeeded. "
                           "Ledger elapsed time is creation to last update, not end-user latency.")
+    elif view == "conversation":
+        if filters is None:raise ValueError("Conversation UUID required")
+        conversation,cutoff,offset=filters
+        report=await _read(_conversation_db,CONVERSATION_REQUESTS,conversation,cutoff,offset)
+        result["sources"]["requests"]=report
+        result["conversation_id"]=str(conversation)
+        result["pagination"]={"offset":offset,"snapshot":cutoff.isoformat(),
+            "next_offset":offset+100 if report["state"]=="available" and report["truncated"] and offset<100000 else None}
+        result["note"]=("Exact conversation request inventory across retained history; no inference. "
+            "Read each request by its UUID for detailed diagnostics. The cutoff excludes later creations; "
+            "updates and retention may change between reads. Missing sources are unknown.")
     elif view == "request":
         requests = await _read(_conversation_db, REQUEST, request_id, limit=20)
         result["sources"]["requests"] = requests
