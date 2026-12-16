@@ -5,7 +5,6 @@ Never emit provisional facts, promises, or tool results. Later reset invalidates
 the preview; audio already heard cannot be retracted.
 """
 import asyncio
-import re
 import unicodedata
 from .voice_presentation import PhraseBuffer
 
@@ -18,7 +17,7 @@ _SAFE_PHRASES={"hi","hello","hey","hi there","hello there","hey there",
 
 
 def normalized(value):
-    return " ".join(re.sub(r"[^\w\s]", " ",unicodedata.normalize("NFC",value).casefold()).split())
+    return " ".join("".join(c if c.isspace() or unicodedata.category(c)[0] in "LMN" else " " for c in unicodedata.normalize("NFC",value).casefold()).split())
 
 
 def eligible(transcript,choices):
