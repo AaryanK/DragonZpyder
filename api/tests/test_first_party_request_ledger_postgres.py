@@ -68,7 +68,7 @@ def test_real_ledger_reservation_and_uncertain_recovery(monkeypatch):
 
 @pytest.mark.parametrize("termination_reason", ["interrupted_execution_recovered", "execution_deadline",
     "inference_provider_unavailable", "inference_output_limit_reached", "inference_invalid_tool_arguments",
-    "inference_tool_batch_rejected"])
+    "inference_tool_batch_rejected","artifact_requirements_unmet","research_evidence_missing","execution_requirements_unmet"])
 def test_authenticated_recovery_worker_reserves_exactly_one_successor(monkeypatch, termination_reason):
     import json
     from types import SimpleNamespace
