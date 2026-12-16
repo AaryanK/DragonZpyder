@@ -611,6 +611,7 @@ class AgentRuntime:
         from .execution_contract import (execution_limits, exact_turn_state,
                                          execute_once, read_current_turn)
         limits = execution_limits(parent_job=parent_job_id is not None)
+        run_telemetry.record_execution_limits(deadline_seconds=limits.deadline_seconds,graph_supersteps=limits.graph_supersteps)
         turn_id = str(uuid4())
         langfuse_handlers = telemetry_callbacks(service_id)
         config = {

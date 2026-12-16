@@ -98,6 +98,13 @@ class RunTelemetry(BaseCallbackHandler):
         self._context_attribution=[]
         self._context_omitted=0
         self._retry_history=[]
+        self._execution_limits={}
+        self._execution_started=None
+
+    def record_execution_limits(self,*,deadline_seconds,graph_supersteps):
+        with self._lock:
+            self._execution_started=self._clock()
+            self._execution_limits={"deadline_ms":int(deadline_seconds*1000),"recursion":int(graph_supersteps)}
 
     def _remember_parent(self,run_id,parent_run_id,index=None,is_task=False):
         if run_id in self._relationships:
@@ -469,10 +476,26 @@ class RunTelemetry(BaseCallbackHandler):
                     "inference_output_limit_reached":("output_limit","provider","inference"),
                     "inference_tool_batch_rejected":("agent_tool_batch_rejected","provider","inference"),
                     "inference_provider_unavailable":("provider_unavailable","provider","inference"),
-                    "inference_invalid_tool_arguments":("invalid_arguments","provider","inference")}
+                    "inference_invalid_tool_arguments":("invalid_arguments","provider","inference"),
+                    "graph_recursion_limit":("graph_recursion_limit","harness",None),
+                    "model_call_limit":("model_call_limit","harness","inference"),
+                    "tool_call_limit":("tool_call_limit","harness","tool_execution"),
+                    "cancelled":("cancelled","user",None),
+                    "artifact_requirements_unmet":("artifact_quality_requirements_unmet","harness","verification")}
                 code,source,phase=reasons.get(termination_reason,("other",None,None))
+                limit={"execution_deadline":"deadline_ms","graph_recursion_limit":"recursion",
+                    "model_call_limit":"model_calls","tool_call_limit":"tool_calls",
+                    "inference_output_limit_reached":"output_tokens"}.get(termination_reason)
+                configured=self._execution_limits.get(limit)
+                consumed=None
+                if limit=="deadline_ms" and self._execution_started is not None:
+                    consumed=int(max(0,self._clock()-self._execution_started)/1_000_000)
+                if limit=="output_tokens" and self._context_attribution:
+                    configured=self._context_attribution[-1].get("reserved_output_tokens")
                 diagnostics["termination_details"]=[{"sequence":1,"reason_code":code,"source":source,"phase":phase,
+                    "limit":limit,"configured":configured,"consumed":consumed,
                     "outstanding_calls":len(self._active),"effect_certainty":"unknown"}]
+            if self._execution_limits:diagnostics["configured_execution_limits"]=dict(self._execution_limits)
             import os,re
             sha=os.getenv("RAILWAY_GIT_COMMIT_SHA","")
             if re.fullmatch(r"[a-f0-9]{40}",sha):

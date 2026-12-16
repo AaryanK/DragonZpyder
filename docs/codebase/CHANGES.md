@@ -1,5 +1,8 @@
 # Codebase change records
 
+## Incident remediation: actual execution limit observations
+- First-party and internal execution bind the actual configured deadline and graph superstep cap to the request telemetry. Termination diagnostics report applicable configured values and elapsed execution time where observed; unknown recursion usage or scoped model/tool caps are not fabricated.
+
 ## Incident remediation: durable content review observations
 - Persist exact generated-revision, original-objective, criterion-level review evidence in a separate owner/run-bound table, with cancellation-aware admission. Stale request recovery restores only matching structural receipts; truncated reviews cannot clear the gate.
 - Restore verified source excerpt hashes from successful root-checkpoint receipts. Specialist results not yet persisted at interruption remain unconfirmed.

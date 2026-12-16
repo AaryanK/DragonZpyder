@@ -3801,6 +3801,10 @@ async def _invoke_cancellable(agent, inputs, config, db, user, request_id, emit)
     native = config.get("metadata",{}).get("native_computer") is True
     production = os.getenv("RAILWAY_ENVIRONMENT_NAME") == "production"
     timeout = 600 if production else (180 if native else 90)
+    from .run_telemetry import RunTelemetry
+    for callback in config.get("callbacks",[]):
+        if isinstance(callback,RunTelemetry):
+            callback.record_execution_limits(deadline_seconds=timeout,graph_supersteps=config["recursion_limit"])
     async def check():
         if await cancelled():
             raise HTTPException(409, "Cancellation requested; prior external effects are not undone")
