@@ -27,6 +27,8 @@ from usage_ledger import ledger, token_usage
 
 log = logging.getLogger(__name__)
 OPENROUTER = "https://openrouter.ai/api/v1"
+FISH_FREE_TTS_URL = "https://api.fish.audio/v1/tts"
+FISH_FREE_TTS_MODEL = "s3-pro-free"
 PAID_PATHS = {"/chat/completions", "/images", "/audio/transcriptions", "/audio/speech", "/videos"}
 CATALOG_PATHS = {"/models", "/images/models", "/videos/models"}
 VIDEO_PATH = re.compile(r"^/videos/[-\w]{1,150}(?:/content)?$")
@@ -168,11 +170,21 @@ async def provider_request(request: Request, path: str, *, app_id: str, runtime,
             }:
                 return error_response(400, "Unsupported model catalogue filter")
             model_filter = filters[0][1]
+    fish_evaluation = voice_audio and path == "/audio/speech" and os.getenv("DRAGONZPYDER_FISH_FREE_TTS_EVALUATION") == "1"
+    fish_reference = None
     if voice_audio:
         from agent_platform.openrouter_voice import provider_key as voice_key, speech_budget_ready
         provider_key=voice_key()
         if not await speech_budget_ready(request.app.state.http):
             return error_response(503,"Voice admission or accounting unavailable")
+        if fish_evaluation:
+            # The provider explicitly limits the free model to development use.
+            # Do not route production or staging requests, even with credentials.
+            provider_key=os.getenv("DRAGONZPYDER_FISH_FREE_TTS_API_KEY","")
+            fish_reference=os.getenv("DRAGONZPYDER_FISH_FREE_TTS_REFERENCE_ID","")
+            if (os.getenv("RAILWAY_ENVIRONMENT_NAME") not in ("development","test")
+                or len(provider_key)<20 or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}",fish_reference)):
+                return error_response(503,"Free speech evaluation is not configured")
     elif agent_media:
         from agent_platform.media_policy import media_provider_key,configured_operations,media_key_ceiling
         from agent_platform.inference_telemetry import read_correlation,span_correlation
@@ -246,8 +258,10 @@ async def provider_request(request: Request, path: str, *, app_id: str, runtime,
                 if not await admit_production_speech():
                     return error_response(429,"Shared speech admission unavailable or exhausted")
             is_stream = payload.get("stream") is True
-        model = str((payload or {}).get("model") or "catalog")
+        model = "fish-audio/"+FISH_FREE_TTS_MODEL if fish_evaluation else str((payload or {}).get("model") or "catalog")
         span, trace_id = _start_span(request, app_id, path, request_id, model)
+        if fish_evaluation:
+            span.set_attribute("gen_ai.system","fish-audio")
         from agent_platform.inference_telemetry import read_correlation,span_correlation
         operation={"/images":"image","/audio/speech":"speech","/audio/transcriptions":"transcription","/chat/completions":"vision"}.get(path)
         correlation=read_correlation(request.headers,trusted=agent_media,operation=operation)
@@ -362,9 +376,19 @@ async def provider_request(request: Request, path: str, *, app_id: str, runtime,
                           "x-accel-buffering": "no", "x-dragonzpyder-request-id": request_id,
                           "x-dragonzpyder-trace-id": trace_id})
         try:
-            upstream = await request.app.state.http.request(
-                request.method, OPENROUTER + path, headers=headers,
-                json=payload, params=query, timeout=25 if voice_audio else 120)
+            if fish_evaluation:
+                # Only canonical answer text reaches this exact developer model.
+                # Mixed-language text leaves language unset for chunk detection.
+                # Never redirect, retry with a paid model, or expose a credential.
+                upstream = await request.app.state.http.request(
+                    "POST", FISH_FREE_TTS_URL,
+                    headers={"authorization":"Bearer "+provider_key,"content-type":"application/json","model":FISH_FREE_TTS_MODEL},
+                    json={"text":payload["input"],"reference_id":fish_reference,"format":"mp3","latency":"normal"},
+                    timeout=25,follow_redirects=False)
+            else:
+                upstream = await request.app.state.http.request(
+                    request.method, OPENROUTER + path, headers=headers,
+                    json=payload, params=query, timeout=25 if voice_audio else 120)
         except httpx.HTTPError as exc:
             if voice_audio:
                 logging.getLogger(__name__).warning("Voice provider transport failure operation=%s kind=%s",path,type(exc).__name__)
@@ -375,6 +399,7 @@ async def provider_request(request: Request, path: str, *, app_id: str, runtime,
             return error_response(502, "Provider response size exceeded")
         is_binary = path.endswith("/content") or path == "/audio/speech"
         report = _metadata(upstream, binary=is_binary)
+        if fish_evaluation:report["provider"]="fish-audio"
         # The media response is returned only to the authenticated agent
         # transport. Persist accounting metadata, never media bytes, prompts,
         # source image URLs or transcription/speech content in the usage log.
