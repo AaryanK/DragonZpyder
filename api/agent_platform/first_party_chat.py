@@ -2345,7 +2345,13 @@ def _attach_history_artifacts(rows, evidence_rows, outputs):
         if not isinstance(values,list):
             continue
         ids = dict.fromkeys(str(item.get("id")) for item in values[:100] if isinstance(item,dict))
-        by_request[rid] = [allowed[aid] for aid in ids if aid in allowed]
+        by_request[rid] = []
+        for aid in ids:
+            if aid not in allowed:continue
+            output=allowed[aid]
+            exact=[item for item in values[:100] if isinstance(item,dict) and str(item.get("id"))==aid and item.get("sha256")==output.get("sha256")]
+            state=exact[0].get("delivery_state") if len(exact)==1 else None
+            by_request[rid].append({**output,**({"delivery_state":state} if state in ("verified_revision","draft_or_unconfirmed") else {})})
     row_counts = Counter(row.get("widget_request_id") for row in rows if row["role"]=="assistant")
     for row in rows:
         rid = row.get("widget_request_id")
@@ -2808,6 +2814,33 @@ def checkpoint_video_quality(current, verified):
                 **{k:q[k] for k in ("duration_ms","video_frames","audio_stream","audio_signal")},
                 "semantic_verified":False,"visual_reviewed":False}
         except (ValueError,TypeError,AttributeError,KeyError):
+            continue
+    # Recover full-page and numeric checks only from exact trusted tool returns.
+    for message in current.get("messages",[]):
+        name=getattr(message,"name",None)
+        if name not in ("computer_review_render","verify_artifact_consistency") or tool_outcome(message)!="returned":
+            continue
+        try:
+            value=json.loads(message.content)
+            if not isinstance(value,dict):continue
+            if name=="computer_review_render":
+                q=value.get("verified_quality_receipt") or {}
+                fid=q.get("id")
+                if fid in by_id and q.get("sha256")==by_id[fid] and q.get("visual_coverage_complete") is True and q.get("visual_reviewed") is True:
+                    if q.get("visual_reviewed_pages")==q.get("visual_total_pages") and type(q.get("visual_total_pages")) is int and 1<=q["visual_total_pages"]<=100:
+                        prior=receipts.get(fid,{})
+                        receipts[fid]={**prior,**q,"semantic_verified":False}
+            else:
+                for q in value.get("consistency_receipts",[])[:4]:
+                    fid=q.get("target_id")
+                    if fid not in receipts or q.get("target_sha256")!=by_id.get(fid) or q.get("workbook_sha256")!=by_id.get(q.get("workbook_id")):continue
+                    old=receipts[fid].get("numeric_consistency",{})
+                    rows={x["claim_id"]:x for x in old.get("checks",[]) if old.get("workbook_sha256")==q["workbook_sha256"]}
+                    for x in q.get("checks",[])[:24]:
+                        if isinstance(x,dict) and isinstance(x.get("claim_id"),str) and x.get("status") in ("matched","mismatch","missing","source_not_numeric") and type(x.get("formula_backed")) is bool:
+                            rows[x["claim_id"]]={k:x[k] for k in ("claim_id","status","formula_backed")}
+                    if len(rows)<=24:receipts[fid]["numeric_consistency"]={**q,"checks":list(rows.values())}
+        except (ValueError,TypeError,AttributeError,KeyError,RecursionError):
             continue
     return list(receipts.values())
 

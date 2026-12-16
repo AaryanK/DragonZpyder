@@ -1,5 +1,28 @@
 # Codebase change records
 
+## 2026-12-15 — Exact recovery, progressive diagnostics and deliverable qualification
+
+- `api/admin_records.py`: Keep administrator-scoped monotonic investigation checkpoints, final archive immutability and exact retry confirmation.
+- `api/agent_platform/admin_assistant.py`: Archive initial and completed-read checkpoints; resume original incomplete investigation under the same administrator identity, with historical evidence labeled and bounded.
+- `api/agent_platform/surfaces/admin.py`: Persist completed read projections before later inference.
+- `api/agent_platform/run_telemetry.py`: Measure callback-visible serialized component bytes without retaining content or inventing token attribution.
+- `api/tests/test_admin_evidence.py`: Cover context accounting privacy and incremental evidence checkpointing.
+- `api/agent_platform/workspace_local_formula.py`: Expose private recalculated cell values to independent verification while retaining formula and operation limits.
+- `api/agent_platform/artifact_formats.py`: Check formula-backed cash flow and break-even labels, actual input perturbations, static Office structural readback and exact labeled numeric claims across stored workbook and Office artifacts.
+- `api/agent_platform/artifacts.py`: Bind virtual JSON authoring to its canonical digest and add authorized bounded cross-artifact numeric verification.
+- `api/agent_platform/effect_reconciliation.py`: Reconcile workspace-backed document effects using exact source digest and independent readback.
+- `api/agent_platform/foreground_recovery.py`: Allow eligible unmet objectives to recover within existing root bounds; classify only known pre-publication renderer rejections as not dispatched, reconcile designation and preserve authorization.
+- `api/agent_platform/first_party_chat.py`: Require exact selected-revision evidence, reconcile numeric claims and full visual coverage, preserve qualification state on history and recovery.
+- `api/agent_platform/execution_contract.py`: Derive additional explicit financial, numeric agreement and visual review obligations; do not credit ambiguous or insufficient revisions.
+- `api/agent_platform/harness.py`: Guide digest-bound incremental authoring and actual assumption, cross-artifact and visual qualification.
+- `api/agent_platform/computer_artifacts.py`: Collect structural readback from supported generated files and bind completed visual coverage to exact original/repaired bytes.
+- `api/tests/test_shared_artifacts.py`: Real workbook/Office regression cases for sensitivity, disagreement and structural evidence.
+- `api/tests/test_harness_v2.py`: Test conservative recovery classifications and exact revision visual acceptance.
+- `api/tests/test_first_party_request_ledger_postgres.py`: Extend existing authenticated-worker successor test to unmet-objective recovery reasons.
+- `web/frontend/src/PersonalTemplate.jsx`: Label unconfirmed revisions explicitly in response artifact cards; byte readback remains separate from acceptance.
+
+No merge, deployment, Railway changes or alternate model routing. New checks are bounded evidence, not comprehensive semantic/factual approval. Fresh CI, actual hosted Luna task replay and live authenticated recovery/Office qualification remain required. Prior CI status must not be substituted for the current revision.
+
 ## 2026-12-15 — Incident-driven reliability remediation (draft PR #410)
 
 - `api/admin_evidence.py`: Whitelist typed recovery, filesystem and tool-batch diagnostics.

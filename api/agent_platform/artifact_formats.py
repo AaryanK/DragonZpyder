@@ -1116,7 +1116,7 @@ def verify_numeric_artifact_claims(workbook_data,targets,checks):
             # label, optionally with punctuation/currency; no loose substring
             # matching elsewhere in the file.
             number_pattern=r"(?P<value>\(?[+-]?\s*[$€£]?\s*(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?\)?)(?![\d,.])"
-            pattern=re.compile(r"(?<!\w)"+re.escape(label.strip())+r"(?!\w)\s*(?:[:=–—-]\s*)?"+number_pattern+r"\s*(?P<unit>%|[kKmM])?(?!\w)",re.I)
+            pattern=re.compile(r"(?<!\w)"+re.escape(label.strip())+r"(?!\w)\s*(?:[:=–—]\s*)?"+number_pattern+r"\s*(?P<unit>%|[kKmM])?(?!\w)",re.I)
             observed=[]
             for block in target_text[fid]:
                 for match in pattern.finditer(block):
@@ -1138,3 +1138,34 @@ def verify_numeric_artifact_claims(workbook_data,targets,checks):
     finally:
         book.close()
     return results
+
+
+def computer_document_evidence(kind,data):
+    """Read structural evidence from generated Office bytes, not renderer claims."""
+    if kind=="xlsx":return computer_workbook_evidence(data)
+    if kind not in ("docx","pptx","pdf"):raise ValueError("Unsupported document kind")
+    if kind in ("docx","pptx"):
+        # Parse only bounded, static Office packages. No execution, extraction
+        # to disk or network fetch. Native charts may contain embedded XLSX.
+        validate_generated_format("generated."+kind,MIME[kind],data)
+        with zipfile.ZipFile(BytesIO(data)) as z:
+            members=z.infolist()
+            if len(members)>2048 or sum(m.file_size for m in members)>40*1024*1024:
+                raise ValueError("Office package bounds exceeded")
+            for m in members:
+                name=m.filename.lower()
+                if any(part in name for part in ("vbaproject","activex","externallinks")):
+                    raise ValueError("Active Office content")
+                if name.endswith((".xml",".rels")):
+                    if m.file_size>4*1024*1024:raise ValueError("Office XML bounds exceeded")
+                    xml=z.read(m)
+                    if b"\x00" in xml or re.search(rb"<!\s*(DOCTYPE|ENTITY)",xml,re.I):
+                        raise ValueError("Unsafe Office XML")
+    else:
+        # PDF quality extraction is already supported by the native reader.
+        # Refuse encrypted or oversized page inventories before text reads.
+        from pypdf import PdfReader
+        pdf=PdfReader(BytesIO(data))
+        if pdf.is_encrypted or not 1<=len(pdf.pages)<=100:
+            raise ValueError("PDF inspection bounds exceeded")
+    return native_quality_evidence(kind,data,{})

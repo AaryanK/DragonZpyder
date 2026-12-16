@@ -662,3 +662,16 @@ def test_recovery_allows_only_known_predispatch_renderer_failures():
     assert not artifact_predispatch_failure("create_document_artifact",msg("create_document_artifact","Artifact publication unconfirmed"))
     assert not artifact_predispatch_failure("create_document_artifact",msg("create_document_artifact","ARTIFACT_INVALID_SPECIFICATION: Invalid table","success"))
     assert not artifact_predispatch_failure("invoke_tool",msg("invoke_tool","ARTIFACT_INVALID_SPECIFICATION: Invalid table"))
+
+
+def test_professional_visual_gate_requires_exact_complete_revision():
+    from agent_platform.execution_contract import native_structure_evidence
+    prompt="Create a professional PowerPoint presentation and independently verify its contents."
+    req=[{"format":"pptx"}]
+    file={"id":"artifact","filename":"deck.pptx","sha256":"a"*64}
+    q={"artifact":{"sha256":"a"*64,"structural_readback":True,"visual_reviewed":True}}
+    assert native_structure_evidence(prompt,req,[file],q)["missing"]
+    q["artifact"]["visual_coverage_complete"]=True
+    assert not native_structure_evidence(prompt,req,[file],q)["missing"]
+    q["artifact"]["sha256"]="b"*64
+    assert native_structure_evidence(prompt,req,[file],q)["missing"]

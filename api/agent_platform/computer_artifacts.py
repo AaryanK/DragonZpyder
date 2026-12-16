@@ -141,11 +141,11 @@ class ComputerArtifacts:
         if evidence is not None and evidence.get("sha256")!=digest:
             raise ValueError("Video changed between validation and publication")
         workbook_quality=None
-        if suffix=="xlsx":
-            from .artifact_formats import computer_workbook_evidence
+        if suffix in ("xlsx","docx","pptx","pdf"):
+            from .artifact_formats import computer_document_evidence
             import asyncio
             try:
-                workbook_quality=await asyncio.to_thread(computer_workbook_evidence,data)
+                workbook_quality=await asyncio.to_thread(computer_document_evidence,suffix,data)
             except Exception:
                 # Publication can retain a draft; absent evidence cannot pass the objective gate.
                 workbook_quality=None
@@ -526,6 +526,44 @@ async def _durable_document_repair(binding,media_run,*,fid,info,kind,source_revi
     return {**checked,"status":"repaired_visual_pass","repaired_artifact":artifact}
 
 
+async def retain_document_visual_quality(binding,result):
+    """Bind full-page review to the exact original or repaired artifact bytes."""
+    if not isinstance(result,dict) or result.get("status") not in ("visual_pass","repaired_visual_pass"):
+        return None
+    repaired=result.get("status")=="repaired_visual_pass"
+    if repaired:
+        metadata=result.get("repaired_artifact") or {}
+        coverage=result.get("candidate") or result.get("repair") or {}
+        fid=metadata.get("id"); sha=metadata.get("sha256")
+    else:
+        coverage=result.get("original") or result
+        fid=result.get("file_id"); sha=coverage.get("source_sha256") or result.get("source_sha256")
+    if (coverage.get("coverage_complete") is not True or coverage.get("visual_verified") is not True
+            or type(coverage.get("total_pages")) is not int
+            or not 1<=coverage["total_pages"]<=100 or coverage.get("reviewed_pages")!=coverage["total_pages"]):
+        return None
+    if coverage.get("source_sha256",sha)!=sha:
+        return None
+    try:
+        async with binding.db_factory() as db:
+            info,raw=await artifacts.get_for_run(db,owner=binding.owner,file_id=UUID(fid),
+                selected_ids=binding.allowed_ids,run_id=binding.run_id,**binding.conversation_scope)
+        if info["sha256"]!=sha:return None
+        kind=info["filename"].rsplit(".",1)[-1].lower()
+        from .artifact_formats import computer_document_evidence
+        import asyncio
+        prior=(binding.quality_receipts or {}).get(fid,{})
+        if prior.get("sha256")!=sha or prior.get("structural_readback") is not True:
+            prior=await asyncio.to_thread(computer_document_evidence,kind,raw)
+        quality={**prior,"id":fid,"sha256":sha,"format":kind,"visual_reviewed":True,
+                 "visual_coverage_complete":True,"visual_reviewed_pages":coverage["reviewed_pages"],
+                 "visual_total_pages":coverage["total_pages"],"semantic_verified":False}
+        if binding.quality_receipts is not None:binding.quality_receipts[fid]=quality
+        return quality
+    except Exception:
+        return None
+
+
 def computer_visual_review_tool(binding, media_run):
     """Review a rendered image from this run without publishing previews."""
     from .media_tools import MediaRun
@@ -542,7 +580,9 @@ def computer_visual_review_tool(binding, media_run):
         try:
             if file_id is not None:
                 if path:raise ValueError("Choose document ID or rendered path")
-                return await _qualify_selected_document(binding,media_run,file_id,requirements,repair,expected_sha256,continue_review)
+                result=await _qualify_selected_document(binding,media_run,file_id,requirements,repair,expected_sha256,continue_review)
+                quality=await retain_document_visual_quality(binding,result)
+                return {**result,**({"verified_quality_receipt":quality} if quality else {})}
             if repair or continue_review:raise ValueError("Document review or repair requires a selected file ID")
             from uuid import uuid4
             from .video_review import video_review_program

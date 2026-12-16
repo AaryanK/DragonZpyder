@@ -289,13 +289,18 @@ def explicit_native_structure(prompt: str, requirements: list[dict]) -> dict:
             if re.search(r"\bbreak[\s-]*even\b",text,re.I):
                 metrics["break_even_formula_present"]=True
         if metrics: result["xlsx"]=metrics
+    visual_requested=bool(re.search(r"\b(?:visual(?:ly)?\s+(?:review|verify|verification|check)|render\s+and\s+review)\b",text,re.I)
+        or (re.search(r"\bprofessional\b",text,re.I) and re.search(r"\bindependently\s+verify\b",text,re.I)))
+    if visual_requested:
+        for kind in kinds & {"document","docx","pptx","pdf"}:
+            result.setdefault(kind,{})["visual_coverage_complete"]=True
     if exclude_document_structure:
         return result
     for kind in kinds & {"pdf","docx"}:
         if re.search(r"\b(?:include|use|with|containing)\b[^.!?\n]{0,120}\b(?:real |numeric |native |structured )?tables?\b",text,re.I):
-            result[kind] = {"table_sections_requested" if kind=="pdf" else "tables":1}
+            result.setdefault(kind,{})["table_sections_requested" if kind=="pdf" else "tables"]=1
     if "pptx" in kinds:
-        metrics={}
+        metrics=dict(result.get("pptx",{}))
         if re.search(r"\bnative\s+charts?\b",text,re.I):
             metrics["charts"]=1
         count=re.search(r"\b(?:at least\s+)?(\d{1,2}|two|three|four|five|six|seven|eight|nine|ten)(?:\s+|[-–])(?:widescreen\s+)?slides?\b",text,re.I)
@@ -537,7 +542,11 @@ def objective_checks(delivery,methods):
     for req in delivery.get("expected",[])[:30]:
         label=req.get("filename") or req.get("format")
         if isinstance(label,str):
-            result.append({"kind":"artifact","label":label,"status":"verified" if req in delivery.get("verified",[]) else "unconfirmed"})
+            revisions=delivery.get("authoritative_revisions")
+            qualified=req in delivery.get("verified",[])
+            if isinstance(revisions,dict):
+                qualified=any(item.get("requirement")==req and item.get("id") not in delivery.get("numeric_consistency",{}).get("missing",[]) for item in revisions.get("selected",[]))
+            result.append({"kind":"artifact","label":label,"status":"verified" if qualified else "unconfirmed"})
         kind=req.get("format") or str(req.get("filename","")).rsplit(".",1)[-1].lower()
         structure=delivery.get("structure",{})
         for metric,target in structure.get("expected",{}).get(kind,{}).items():

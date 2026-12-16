@@ -854,3 +854,12 @@ def test_numeric_claims_read_actual_office_bytes_and_recalculate():
     assert [x["status"] for x in result]==["matched","mismatch"]
     assert all(x["formula_backed"] for x in result)
     assert result[1]["expected"]==6 and result[1]["observed"]==[8]
+
+
+def test_computer_generated_document_structural_evidence_reads_real_bytes():
+    from agent_platform.artifact_formats import computer_document_evidence
+    raw=render_document("pptx",{"slides":[{"title":"Forecast","bullets":["Revenue"]},{"title":"Risk","bullets":["Costs"]}]})
+    assert computer_document_evidence("pptx",raw)["slides"]==2
+    doc=render_document("docx",{"title":"Report","paragraphs":["Measured result."]})
+    assert computer_document_evidence("docx",doc)["structural_readback"]
+    assert not computer_document_evidence("docx",doc)["visual_reviewed"]
