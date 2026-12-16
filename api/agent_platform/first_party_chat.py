@@ -4021,6 +4021,11 @@ async def _continuation_context(db, *, owner, conversation_id, previous_id, sele
             pass
     if retained_sources:
         info["recovered_source_records"]=list(retained_sources.values())
+    if info.get("original_objective"):
+        from .research_evidence_store import load_answer_review
+        answer_receipt=await load_answer_review(db,owner=owner,conversation_id=conversation_id,
+            ancestors=ancestors,objective=info["original_objective"]["message"])
+        if isinstance(answer_receipt,dict):info["recovered_answer_review"]=answer_receipt
     progress=report.get("objective_progress")
     if isinstance(progress,dict):
         # This is server-produced evidence, never an authority or model instruction.
@@ -4072,6 +4077,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     quality_receipts = {}
     research_source_records={}
     research_source_persist=None
+    recovered_answer_review=None
     if authority is None and payload.request_id is not None:
         from .research_evidence_store import bind_source_store
         research_source_persist=bind_source_store(_conversation_db,owner=user,
@@ -4093,6 +4099,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         payload=payload.model_copy(update={"attachment_ids":selected})
         for item in context.get("recovered_quality",[]):
             quality_receipts[item["id"]]={k:v for k,v in item.items() if k!="id"}
+        recovered_answer_review=context.pop("recovered_answer_review",None)
         source_records=context.pop("recovered_source_records",[])
         research_source_records={item["url"]:item for item in source_records}
         if research_source_records:
@@ -4133,6 +4140,12 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     answer_primary,answer_factual=research_requirements(objective_message,True)
     research_answer_review=({"primary_required":answer_primary} if (answer_primary or answer_factual)
         and not explicit_artifact_requirements(objective_message) else None)
+    if research_answer_review is not None:
+        if isinstance(recovered_answer_review,dict):research_answer_review["receipt"]=recovered_answer_review
+        if authority is None and payload.request_id is not None:
+            from .research_evidence_store import bind_answer_review_store
+            research_answer_review["persist"]=bind_answer_review_store(_conversation_db,owner=user,
+                conversation_id=conversation_id,run_id=payload.request_id,objective=objective_message)
     automatic = _server_automatic_tools(payload, authority) and recovery_authority is None
     workflow_eligible=(automatic or bool(recovery_scope and recovery_scope.get("durable"))) and payload.interaction_modality=="text"
     workflow_origin=UUID(recovery_scope["root"]) if recovery_scope and recovery_scope.get("durable") else payload.request_id

@@ -1468,6 +1468,9 @@ def scoped_research_tools(source_records=None, *, persist_source=None, telemetry
             async with lock:
                 receipt=make_claim_inventory(draft,assessments,material_claims_complete,no_external_claims,
                     records,answer_review["primary_required"])
+                persist=answer_review.get("persist")
+                if persist is not None and not await persist(receipt):
+                    return json.dumps({"status":"failed","error_code":"source_evidence_unavailable"})
                 answer_review["receipt"]=receipt
             return json.dumps({"status":"returned","reviewed_claims":len(receipt["claims"]),
                 "text_sha256":receipt["text_sha256"],"semantic_verified":False})
