@@ -4735,7 +4735,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         if emit is not None:
             emit({"type":"reset"})
     from .execution_contract import (
-        explicit_artifact_requirements, artifact_matches, artifact_delivery_evidence, native_structure_evidence, objective_checks, authoritative_artifact_selection,
+        explicit_artifact_requirements, artifact_matches, artifact_delivery_evidence, native_structure_evidence, objective_checks, authoritative_artifact_selection, numeric_consistency_requirement,
     )
     deferred_request = bool(workflow_draft or workflow or cron or event_subscription or event_requested or event_confirmation_id or confirmation_id or
                             _automatic_durable_requested(payload,authority))
@@ -4803,17 +4803,20 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     delivery["structure"] = native_structure_evidence(objective_message, requirements, verified_outputs, quality_receipts)
     revisions=authoritative_artifact_selection(objective_message,requirements,verified_outputs,quality_receipts,preferred_ids)
     delivery["authoritative_revisions"]=revisions
+    numeric_consistency=numeric_consistency_requirement(objective_message,requirements,revisions,quality_receipts)
+    delivery["numeric_consistency"]=numeric_consistency
     authoritative_ids={entry["id"] for entry in revisions["selected"]}
     for info in generated:
         if any(artifact_matches(req,info) for req in requirements):
-            info["delivery_state"]="verified_revision" if info["id"] in authoritative_ids else "draft_or_unconfirmed"
-    if delivery["missing"] or delivery["structure"]["missing"] or revisions["pending"]:
+            info["delivery_state"]="verified_revision" if info["id"] in authoritative_ids and info["id"] not in numeric_consistency["missing"] else "draft_or_unconfirmed"
+    if delivery["missing"] or delivery["structure"]["missing"] or revisions["pending"] or numeric_consistency["missing"]:
         from .runtime import reconcile_failure_response
         missing = ", ".join(req.get("filename", req.get("format", "file"))
                             for req in delivery["missing"])
         structure = ", ".join(f"{item['output']}: {item['metric']} {'<=' if item['metric']=='max_duration_ms' else '>='} {item['minimum']}" for item in delivery["structure"]["missing"])
         revision_missing=", ".join(item["requirement"].get("filename",item["requirement"].get("format","file"))+": "+item["reason"] for item in revisions["pending"])
-        missing = "; ".join(part for part in (missing, structure, revision_missing) if part)
+        numeric_missing="Cross-artifact numeric consistency unconfirmed" if numeric_consistency["missing"] else ""
+        missing = "; ".join(part for part in (missing, structure, revision_missing,numeric_missing) if part)
         reconcile_failure_response(report, report.get("termination_reason") or "artifact_requirements_unmet",
                                    "Requested downloadable output was not fully verified. Missing or unconfirmed: " + missing +
                                    ". Any published files are listed separately.")
