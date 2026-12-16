@@ -19,6 +19,7 @@ import time
 from uuid import uuid4
 
 import httpx
+import anyio
 from fastapi import Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from opentelemetry import trace
@@ -306,7 +307,7 @@ async def provider_request(request: Request, path: str, *, app_id: str, runtime,
                     return ("data: "+json.dumps(value,separators=(",",":"))+"\n\n").encode()
                 try:
                     media=upstream.headers.get("content-type","").split(";",1)[0].strip().lower()
-                    if upstream.status_code!=200 or media not in {"audio/pcm","audio/raw","audio/l16","application/octet-stream","audio/x-pcm"}:
+                    if upstream.status_code!=200 or media not in {"audio/pcm","audio/raw","application/octet-stream","audio/x-pcm"}:
                         failure="provider_rejected" if upstream.status_code!=200 else "invalid_audio_type"
                     else:
                         async with asyncio.timeout(60):
@@ -328,20 +329,25 @@ async def provider_request(request: Request, path: str, *, app_id: str, runtime,
                 finally:
                     # Cancellation still closes upstream and releases capacity.
                     # Never mark the stream complete on cancellation or a failed ledger write.
-                    try:
-                        await upstream.aclose()
+                    # Starlette cancels the streaming task on client disconnect;
+                    # shield only bounded cleanup, never continued synthesis.
+                    with anyio.CancelScope(shield=True):
                         elapsed=int((time.monotonic()-started)*1000)
                         report={"provider":"fish-audio","media_bytes":total,"media_sha256":digest.hexdigest(),"content_type":"audio/pcm"}
                         try:
-                            recorded=await ledger.record(request_id=request_id,app_id=app_id,trace_id=trace_id,
-                                requested_model=model,served_model=model,generation_id=None,status="error" if failure else "ok",
-                                duration_ms=elapsed,response=report,request_payload={"model":model,"operation":path},
-                                failure_code=failure,**correlation)
+                            with anyio.move_on_after(3):
+                                await upstream.aclose()
+                            with anyio.move_on_after(5):
+                                recorded=await ledger.record(request_id=request_id,app_id=app_id,trace_id=trace_id,
+                                    requested_model=model,served_model=model,generation_id=None,status="error" if failure else "ok",
+                                    duration_ms=elapsed,response=report,request_payload={"model":model,"operation":path},
+                                    failure_code=failure,**correlation)
                         except Exception:
                             recorded=False
-                        _finish_span(span,report,200 if recorded and not failure else 502,elapsed)
-                    finally:
-                        await runtime.leave()
+                        finally:
+                            _finish_span(span,report,200 if recorded and not failure else 502,elapsed)
+                            with anyio.move_on_after(3):
+                                await runtime.leave()
                 yield event({"type":"done"} if recorded and not failure else {"type":"error","code":failure or "accounting_unavailable"})
             return StreamingResponse(fish_relay(),media_type="text/event-stream",
                 headers={"cache-control":"no-store, no-transform","x-accel-buffering":"no","x-dz-voice-stream":"pcm-v1"})
