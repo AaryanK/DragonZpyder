@@ -49,16 +49,17 @@ export function VoiceOrb({compact=false}) {
   const [draft, setDraft] = useState("");
   const [streamingRecognition,setStreamingRecognition]=useState(false);
   const [bufferedFallback,setBufferedFallback]=useState(false);
+  const [enhancedVoice,setEnhancedVoice]=useState(false);
 
   useEffect(() => {
     const events = {
       "dragonzpyder:voice-open": () => {
         setSession("connecting"); setStatus("Connecting…");
-        setConnected(false); setVoiceMode("realtime"); setMicrophoneMuted(false); setTranscripts([]); setTranscriptOpen(false); setDraft(""); setStreamingRecognition(false);setBufferedFallback(false);
+        setConnected(false); setVoiceMode("realtime"); setMicrophoneMuted(false); setTranscripts([]); setTranscriptOpen(false); setDraft(""); setStreamingRecognition(false);setBufferedFallback(false);setEnhancedVoice(false);
       },
       "dragonzpyder:voice-closed": () => {
         setSession("idle"); setConnected(false);
-        setInputStream(null); setOutputStream(null); setMicrophoneMuted(false); setDraft(""); setStreamingRecognition(false);setBufferedFallback(false);
+        setInputStream(null); setOutputStream(null); setMicrophoneMuted(false); setDraft(""); setStreamingRecognition(false);setBufferedFallback(false);setEnhancedVoice(false);
       },
       "dragonzpyder:voice-input": e => setInputStream(e.detail?.stream || null),
       "dragonzpyder:voice-output": e => setOutputStream(e.detail?.stream || null),
@@ -70,7 +71,8 @@ export function VoiceOrb({compact=false}) {
       "dragonzpyder:voice-mode": e => setVoiceMode(["browser","openrouter"].includes(e.detail?.mode) ? e.detail.mode : "realtime"),
       "dragonzpyder:voice-mute": e => {setMicrophoneMuted(Boolean(e.detail?.muted));if(e.detail?.muted)setDraft("");},
       "dragonzpyder:voice-draft": e => setDraft(typeof e.detail?.text==="string"?e.detail.text.slice(0,4000):""),
-      "dragonzpyder:voice-recognition": e => setStreamingRecognition(Boolean(e.detail?.streaming)),
+      "dragonzpyder:voice-recognition": e => {setStreamingRecognition(Boolean(e.detail?.streaming));setEnhancedVoice(e.detail?.enhanced===true);},
+      "dragonzpyder:voice-context-cleared": () => setTranscripts(previous=>previous.filter(item=>!item.id.startsWith("topic-")&&!item.id.startsWith("discussion-"))),
       "dragonzpyder:voice-fallback": e => setBufferedFallback(e.detail?.available===true),
       "dragonzpyder:voice-transcript": e => {
         const { id, label, value, append, interim } = e.detail || {};
@@ -152,6 +154,7 @@ export function VoiceOrb({compact=false}) {
         <button type="button" id="companion-end" className="dz-voice-orb-end" aria-label={session === "error" ? "Back to chat" : "End conversation"}>{session === "error" ? "Back to chat" : compact ? "End" : "End conversation"} <span aria-hidden="true">↗</span></button>
       </footer>
       <section className={"dz-voice-orb-transcript-panel" + (transcriptOpen ? " is-open" : "")} aria-label="Live voice transcript" aria-hidden={!transcriptOpen}>
+        {enhancedVoice&&connected&&<button type="button" className="dz-voice-interrupt" onClick={()=>window.dispatchEvent(new Event("dragonzpyder:voice-clear-context"))}>Clear saved voice context</button>}
         <div className="dz-voice-orb-transcript-heading">Live transcript <button type="button" onClick={() => setTranscriptOpen(false)} aria-label="Close transcript">×</button></div>
         <div className="companion-transcript" id="companion-transcript" aria-label="Live transcript">
           {transcripts.length ? transcripts.map(item => <p key={item.id} data-interim={Boolean(item.interim)}><strong>{item.label}: </strong><span>{item.value}</span></p>) : <p className="dz-voice-transcript-empty">Spoken words will appear here when transcription is available.</p>}
