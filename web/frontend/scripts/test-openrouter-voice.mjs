@@ -68,3 +68,41 @@ test("native audio lifecycle stops capture on rejected turn and controls actual 
     await room.disconnect();assert.equal(closed,true);
   }finally{globalThis.window=previous.window;globalThis.AudioWorkletNode=previous.AudioWorkletNode;globalThis.fetch=previous.fetch;}
 });
+
+
+test("voice captures exactly one bounded follow-up during computation and submits only after commit",async()=>{
+  const previous={window:globalThis.window,AudioWorkletNode:globalThis.AudioWorkletNode,fetch:globalThis.fetch};
+  let node,resolveFirst,room;const requests=[],answers=[],states=[];
+  const link=()=>({connect(){},disconnect(){}});
+  class Context {
+    constructor(){this.sampleRate=16000;this.destination={};this.audioWorklet={addModule:async()=>{}};}
+    async resume(){}
+    async close(){}
+    createMediaStreamSource(){return link();}
+    createMediaStreamDestination(){return {...link(),stream:{}};}
+    createGain(){return {...link(),gain:{value:1}};}
+  }
+  class Worklet {constructor(){node=this;this.port={};}connect(){}disconnect(){}}
+  const turnResponse=body=>new Response(JSON.stringify({event_id:body.event_id,conversation_id:"test-conversation",message:"Committed answer",speech_segments:0}),{status:200,headers:{"Content-Type":"application/json"}});
+  const tick=()=>new Promise(resolve=>setImmediate(resolve));
+  try{
+    globalThis.window={AudioContext:Context};globalThis.AudioWorkletNode=Worklet;
+    globalThis.fetch=async(url,options)=>{
+      assert.match(url,/\/turn$/);
+      const body=JSON.parse(options.body);requests.push(body);
+      if(requests.length===1)return new Promise(resolve=>{resolveFirst=()=>resolve(turnResponse(body));});
+      return turnResponse(body);
+    };
+    room=await connectOpenRouterVoice({stream:{},sessionId:"test",csrf:"test",onData(d){answers.push(d);},onRemote(){},onState(m){states.push(m);}});
+    const utterance=()=>{
+      for(let i=0;i<15;i++)node.port.onmessage({data:new Float32Array(320).fill(.2)});
+      for(let i=0;i<30;i++)node.port.onmessage({data:new Float32Array(320)});
+    };
+    utterance();await tick();assert.equal(requests.length,1);
+    utterance();assert.match(states.at(-1),/Follow-up queued/);
+    utterance();assert.equal(requests.length,1);
+    resolveFirst();await tick();await tick();
+    assert.equal(requests.length,2);assert.equal(answers.length,2);
+    assert.notEqual(requests[0].event_id,requests[1].event_id);
+  }finally{await room?.disconnect();globalThis.window=previous.window;globalThis.AudioWorkletNode=previous.AudioWorkletNode;globalThis.fetch=previous.fetch;}
+});
