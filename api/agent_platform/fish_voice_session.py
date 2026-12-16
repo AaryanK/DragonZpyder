@@ -539,8 +539,12 @@ async def run(ws,session_id):
                 done,_=await asyncio.wait(tasks,return_when=asyncio.FIRST_COMPLETED)
                 for task in done:task.result()
                 reason="connection_closed"
-    except (Exception,WebSocketDisconnect):
-        try:await publish({"kind":"error","code":"voice_stream_closed_check_chat"})
+    except (Exception,WebSocketDisconnect) as exc:
+        try:
+            if enhanced and policy.transient_close(exc):
+                await publish({"kind":"recoverable_disconnect","resumable":True,"code":"recognition_interrupted"})
+            else:
+                await publish({"kind":"error","code":"voice_stream_closed_check_chat"})
         except Exception:pass
     finally:
         if status_speech:status_speech.cancel()
