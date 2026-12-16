@@ -128,7 +128,7 @@ export function recognitionPcm(frame){
   }
   return bytes;
 }
-export async function connectOpenRouterVoice({stream,sessionId,csrf,onData,onState,onRemote,speechStream=false,recognitionStream=false,onDraft=()=>{},onRecognitionEnd=()=>{},onTaskStatus=()=>{}}){
+export async function connectOpenRouterVoice({stream,sessionId,csrf,onData,onState,onRemote,speechStream=false,recognitionStream=false,onDraft=()=>{},onRecognitionEnd=()=>{},onTaskStatus=()=>{},onDiscussion=()=>{}}){
   const Audio=window.AudioContext||window.webkitAudioContext;
   if(!Audio)throw Error("Browser audio unavailable");
   const ctx=new Audio();
@@ -146,7 +146,13 @@ export async function connectOpenRouterVoice({stream,sessionId,csrf,onData,onSta
   const life=new AbortController(),streamNodes=new Set();
   let recognition=null,recognitionReady=false,reportedSpeaking=false,awaitingVoiceTurn=false;
   const activeTurns=new Set(),interruptedTurns=new Set();
-  let statusId=null;
+  let statusId=null,discussionId=null,deferredAnswer=null;
+  function finishAudioLane(){
+    if(!discussionId&&!previewId&&deferredAnswer&&!awaitingVoiceTurn){
+      const data=deferredAnswer;deferredAnswer=null;void speak(data);return;
+    }
+    if(!previewId)onState(activeTurns.size||discussionId?"Working — listening for your follow-up…":"Listening — speak naturally",activeTurns.size||discussionId?"working":"listening");
+  }
   // Unknown/disabled browser AEC is not a safe full-duplex audio path.
   // Keep recognition connected but suppress mic frames during playback in
   // that case; the existing explicit interruption button remains available.
@@ -162,10 +168,12 @@ export async function connectOpenRouterVoice({stream,sessionId,csrf,onData,onSta
     onState(message,"error");onRecognitionEnd({message,pending:[...activeTurns],resumable:resumable&&!activeTurns.size});
   }
   let previewId=null,previewNext=0,previewComplete=false;
-  function interruptPreview(){
+  function interruptPreview(notify=true){
     if(previewId&&activeTurns.has(previewId))interruptedTurns.add(previewId);
-    statusId=null;
-    if(recognition?.readyState===1&&recognitionReady)recognition.send(JSON.stringify({interrupt:true}));
+    const target=discussionId||previewId||statusId;
+    if(discussionId)onDiscussion({id:discussionId,state:"interrupted"});
+    discussionId=null;statusId=null;deferredAnswer=null;
+    if(notify&&target&&recognition?.readyState===1&&recognitionReady)recognition.send(JSON.stringify({interrupt_event:target}));
   }
   function reportSpeaking(value){
     if(recognition?.readyState!==1||!recognitionReady||reportedSpeaking===value)return;
@@ -345,7 +353,7 @@ export async function connectOpenRouterVoice({stream,sessionId,csrf,onData,onSta
           }else if(event.kind==="idle_timeout"||event.kind==="media_window_ended"){
             endRecognition(event.kind==="idle_timeout"?"Voice paused after inactivity to save usage. Tap the microphone to continue.":"Voice connection paused at its usage boundary. Tap the microphone to continue.",event.resumable===true);
           }else if(event.kind==="user_turn"){
-            if(!muted){awaitingVoiceTurn=true;interruptPreview();stopSpeech();onState("Listening…","listening");}
+            if(!muted){awaitingVoiceTurn=true;interruptPreview(false);stopSpeech();onState("Listening…","listening");}
           }else if(event.kind==="ignored"){
             awaitingVoiceTurn=false;onDraft("");
           }else if(event.kind==="accepted"){
@@ -358,9 +366,19 @@ export async function connectOpenRouterVoice({stream,sessionId,csrf,onData,onSta
             onState(event.text.slice(0,240),"working");
           }else if(event.kind==="follow_up_rejected"){
             awaitingVoiceTurn=false;onDraft("");onState("One follow-up is already waiting. Please repeat after it is processed.","working");
-          }else if(event.kind==="preview_pcm"||event.kind==="status_pcm"){
-            const status=event.kind==="status_pcm";
-            if((status?statusId!==event.event_id:!activeTurns.has(event.event_id)||interruptedTurns.has(event.event_id))||awaitingVoiceTurn)return;
+          }else if(event.kind==="discussion_started"){
+            if(typeof event.event_id!=="string"||typeof event.topic!=="string")throw Error("Invalid discussion event");
+            awaitingVoiceTurn=false;statusId=null;discussionId=event.event_id;stopSpeech();onDraft("");
+            onDiscussion({id:discussionId,state:"started",topic:event.topic.slice(0,2000)});
+            onState("Discussing — independent of the active task","working");
+          }else if(event.kind==="discussion_delta"){
+            if(discussionId!==event.event_id||typeof event.text!=="string")return;
+            onDiscussion({id:discussionId,state:"delta",text:event.text.slice(0,1200)});
+          }else if(event.kind==="discussion_unavailable"){
+            awaitingVoiceTurn=false;onDraft("");onState("Discussion unavailable — no task was dispatched","listening");
+          }else if(event.kind==="preview_pcm"||event.kind==="status_pcm"||event.kind==="discussion_pcm"){
+            const status=event.kind==="status_pcm",discussion=event.kind==="discussion_pcm";
+            if((discussion?discussionId!==event.event_id:status?statusId!==event.event_id:!activeTurns.has(event.event_id)||interruptedTurns.has(event.event_id))||awaitingVoiceTurn)return;
             if(typeof event.data!=="string"||event.data.length>6400)throw Error("Invalid preview frame");
             if(previewId!==event.event_id){
               stopSpeech();previewId=event.event_id;previewNext=ctx.currentTime+.04;
@@ -376,10 +394,16 @@ export async function connectOpenRouterVoice({stream,sessionId,csrf,onData,onSta
             const node=ctx.createBufferSource();node.buffer=buffer;node.connect(playback);node.connect(sink);
             let resolve;const ended=new Promise(r=>{resolve=r;});
             const entry={node,ended,finish:()=>{streamNodes.delete(entry);node.disconnect();resolve();
-              if(previewComplete&&!streamNodes.size){previewId=null;reportSpeaking(false);onState(activeTurns.size?"Working — listening for your follow-up…":"Listening — speak naturally",activeTurns.size?"working":"listening");}}};
+              if(previewComplete&&!streamNodes.size){previewId=null;reportSpeaking(false);finishAudioLane();}}};
             streamNodes.add(entry);node.onended=entry.finish;
             previewNext=Math.max(previewNext,ctx.currentTime+.015);
             reportSpeaking(true);onState("Speaking…","speaking");node.start(previewNext);previewNext+=buffer.duration;
+          }else if(event.kind==="discussion_done"||event.kind==="discussion_reset"){
+            if(discussionId!==event.event_id)return;
+            onDiscussion({id:discussionId,state:event.kind==="discussion_done"?"done":"interrupted",text:typeof event.text==="string"?event.text.slice(0,1200):undefined,spoken:event.spoken===true});
+            discussionId=null;
+            if(event.kind==="discussion_done"&&event.spoken===true&&previewId===event.event_id&&streamNodes.size){previewComplete=true;}
+            else{if(previewId===event.event_id)stopSpeech();finishAudioLane();}
           }else if(event.kind==="preview_reset"||event.kind==="status_reset"){
             if(statusId===event.event_id)statusId=null;
             if(previewId===event.event_id)stopSpeech();
@@ -391,7 +415,10 @@ export async function connectOpenRouterVoice({stream,sessionId,csrf,onData,onSta
             if(!activeTurns.has(data?.event_id)||typeof data.message!=="string"||typeof data.conversation_id!=="string")throw Error("Unmatched voice result");
             activeTurns.delete(data.event_id);if(statusId){statusId=null;stopSpeech();}onData(data);
             const interrupted=interruptedTurns.delete(data.event_id);
-            if(!data.preview_spoken&&!interrupted&&!activeTurns.size&&!awaitingVoiceTurn)void speak(data);
+            if(!data.preview_spoken&&!interrupted&&!activeTurns.size&&!awaitingVoiceTurn){
+              if(discussionId||(previewId&&previewComplete&&streamNodes.size))deferredAnswer=data;
+              else void speak(data);
+            }
             else if(!previewId&&!activeTurns.size&&!awaitingVoiceTurn)onState("Listening — speak naturally","listening");
           }else if(event.kind==="error"){
             throw Error("Recognition stream closed");
