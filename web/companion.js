@@ -4,7 +4,7 @@ const calls=new Set();
 // Native voice reservations belong to the authenticated session, not the
 // legacy companion. Let a submitted start settle even if the UI closes,
 // so a late accepted provider call can be ended rather than orphaned.
-let nativeCall=null,nativePending=null,nativeClosing=null,expiryTimer=null,nativeRoom=null;
+let nativeCall=null,nativePending=null,nativeClosing=null,expiryTimer=null,nativeRoom=null,resumeGrant=null;
 function voiceContext(){return window.dragonzpyderVoiceContext?.()||{available:false,native:false}}
 function endNative(call){
   if(!call||call.ending)return call?.ending;
@@ -122,7 +122,7 @@ function row(id,label,value,append=false){
 }
 function send(event){if(channel?.readyState==="open")channel.send(JSON.stringify(event))}
 function cleanup({preserveAccepted=false}={}){
-  version++;clearTimeout(expiryTimer);expiryTimer=null;
+  version++;clearTimeout(expiryTimer);expiryTimer=null;resumeGrant=null;
   const closing=nativeCall;nativeCall=null;
   const room=nativeRoom;nativeRoom=null;if(room)void room.disconnect();
   if(closing){closing.closed=true;if(closing.settled&&!preserveAccepted)void endNative(closing);}
@@ -182,7 +182,71 @@ function microphoneFailure(error){
     default:return null;
   }
 }
+async function attachNativeRoom(v,call,grant,context){
+  const token=call.csrf;
+      const {connectOpenRouterVoice}=await import("./frontend/src/openrouter-voice.js");
+      if(v!==version)return;
+      const room=await connectOpenRouterVoice({stream:mic,sessionId:call.id,csrf:token,speechStream:grant.speech_stream==="pcm-v1",
+        recognitionStream:grant.recognition_stream==="fish-asr-v1",
+        onDraft:text=>{if(v===version)browserEvent("voice-draft",{text});},
+        onRecognitionEnd:({message,pending,resumable})=>{
+          if(v!==version)return;
+          // A terminal recognition event owns microphone cleanup. Do not
+          // automatically start a new provider connection or replay an agent turn.
+          // Do not revoke a still-running accepted task on involuntary media
+          // loss. The existing grant's bounded expiry and canonical request
+          // ledger remain authoritative; no new provider session is opened.
+          if(resumable&&grant.recognition_resume===true&&Date.parse(grant.expires_at)>Date.now()+12000){
+            const old=nativeRoom;nativeRoom=null;if(old)void old.disconnect();
+            for(const track of mic?.getTracks()||[])track.stop();mic=null;live=false;starting=false;
+            resumeGrant={grant,call,context};
+            browserEvent("voice-input",{stream:null});browserEvent("voice-output",{stream:null});
+            browserEvent("voice-session",{connected:false});
+            setStatus(message,"paused");return;
+          }
+          cleanup({preserveAccepted:pending.length>0});panel.hidden=false;
+          setStatus(pending.length?"Voice disconnected during an accepted task. Check its outcome in chat before repeating.":message,"error");
+        },
+        onRemote:stream=>{if(v===version)browserEvent("voice-output",{stream});},
+        onState:(message,kind)=>{if(v===version)setStatus(message,kind);},
+        onData:data=>{
+          if(v!==version||calls.has(data.event_id))return;
+          calls.add(data.event_id);
+          row("user-"+data.event_id,"You",String(data.transcript||""));
+          row("agent-"+data.event_id,"DragonZpyder",String(data.message||""));
+          void window.dragonzpyderCanonicalVoiceResult?.(data,context);
+        }});
+      if(v!==version){await room.disconnect();return;}
+      nativeRoom=room;room.setPlaybackMuted?.(audio.muted);live=true;starting=false;
+      browserEvent("voice-mode",{mode:"openrouter"});
+      browserEvent("voice-recognition",{streaming:grant.recognition_stream==="fish-asr-v1"});
+      browserEvent("voice-session",{connected:true});setStatus("Listening — speak naturally","listening");return;
+}
+async function resumeNative(){
+  const saved=resumeGrant;
+  if(!saved||starting||live||nativePending||nativeClosing)return;
+  if(Date.parse(saved.grant.expires_at)<=Date.now()+12000){cleanup();setStatus("Voice session ended. Tap the microphone to start again.","error");return;}
+  const current=voiceContext();
+  if(!current.available||current.session!==saved.context.session){cleanup();setStatus("Voice authority changed. Start a new session.","error");return;}
+  const v=version;starting=true;setStatus("Resuming voice…","connecting");
+  try{
+    const acquired=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}});
+    if(v!==version||resumeGrant!==saved){acquired.getTracks().forEach(t=>t.stop());return;}
+    mic=acquired;silent=false;
+    for(const track of mic.getAudioTracks())track.addEventListener?.("ended",()=>{
+      if(v!==version)return;cleanup();panel.hidden=false;setStatus("Microphone disconnected.","error");
+    },{once:true});
+    browserEvent("voice-input",{stream:mic});browserEvent("voice-mute",{muted:false});
+    resumeGrant=null;
+    await attachNativeRoom(v,saved.call,saved.grant,saved.context);
+  }catch(error){
+    if(v!==version)return;
+    for(const track of mic?.getTracks()||[])track.stop();mic=null;starting=false;live=false;
+    resumeGrant=saved;setStatus(microphoneFailure(error)||"Voice could not resume. Tap the microphone to retry.","paused");
+  }
+}
 async function start(){
+  if(resumeGrant){void resumeNative();return;}
   if(live||starting||browserMode)return;
   const context=voiceContext();
   if(!context.available||launch.disabled||nativePending||nativeClosing)return;
@@ -224,38 +288,10 @@ async function start(){
       if(!response.ok){if(response.status<500)nativeCall=null;throw Error("OpenRouter voice unavailable ("+response.status+").");}
       const grant=await response.json(),expiry=Date.parse(grant.expires_at);
       if(grant.session_id!==call.id||grant.transport!=="openrouter"||!Number.isFinite(expiry)||expiry<=Date.now()||
-         !Number.isFinite(grant.duration_seconds)||grant.duration_seconds<1||grant.duration_seconds>600)throw Error("Invalid voice grant.");
+         !Number.isFinite(grant.duration_seconds)||grant.duration_seconds<1||grant.duration_seconds>(grant.recognition_resume===true&&grant.recognition_stream==="fish-asr-v1"?3600:600))throw Error("Invalid voice grant.");
       if(v!==version)return;
       expiryTimer=setTimeout(()=>{if(v===version){cleanup();panel.hidden=false;setStatus("Voice session ended.","idle");}},Math.min(grant.duration_seconds*1000,expiry-Date.now()));
-      const {connectOpenRouterVoice}=await import("./frontend/src/openrouter-voice.js");
-      if(v!==version)return;
-      const room=await connectOpenRouterVoice({stream:mic,sessionId:call.id,csrf:token,speechStream:grant.speech_stream==="pcm-v1",
-        recognitionStream:grant.recognition_stream==="fish-asr-v1",
-        onDraft:text=>{if(v===version)browserEvent("voice-draft",{text});},
-        onRecognitionEnd:({message,pending})=>{
-          if(v!==version)return;
-          // A terminal recognition event owns microphone cleanup. Do not
-          // automatically start a new provider connection or replay an agent turn.
-          // Do not revoke a still-running accepted task on involuntary media
-          // loss. The existing grant's bounded expiry and canonical request
-          // ledger remain authoritative; no new provider session is opened.
-          cleanup({preserveAccepted:pending.length>0});panel.hidden=false;
-          setStatus(pending.length?"Voice disconnected during an accepted task. Check its outcome in chat before repeating.":message,"error");
-        },
-        onRemote:stream=>{if(v===version)browserEvent("voice-output",{stream});},
-        onState:(message,kind)=>{if(v===version)setStatus(message,kind);},
-        onData:data=>{
-          if(v!==version||calls.has(data.event_id))return;
-          calls.add(data.event_id);
-          row("user-"+data.event_id,"You",String(data.transcript||""));
-          row("agent-"+data.event_id,"DragonZpyder",String(data.message||""));
-          void window.dragonzpyderCanonicalVoiceResult?.(data,context);
-        }});
-      if(v!==version){await room.disconnect();return;}
-      nativeRoom=room;room.setPlaybackMuted?.(audio.muted);live=true;starting=false;
-      browserEvent("voice-mode",{mode:"openrouter"});
-      browserEvent("voice-recognition",{streaming:grant.recognition_stream==="fish-asr-v1"});
-      browserEvent("voice-session",{connected:true});setStatus("Listening — speak naturally","listening");return;
+      await attachNativeRoom(v,call,grant,context);return;
     }
     peer=new RTCPeerConnection();peer.ontrack=e=>{
       if(v!==version)return;
@@ -292,11 +328,11 @@ mute.addEventListener("click",()=>{
     else{stopRecognition();listenInBrowser()}
     return;
   }
-  if(!mic||!live){if(panel.dataset.state==="error"&&!starting&&!nativePending&&!nativeClosing)void start();return;}
+  if(!mic||!live){if(resumeGrant){void resumeNative();return;}if(panel.dataset.state==="error"&&!starting&&!nativePending&&!nativeClosing)void start();return;}
   silent=!silent;mic.getAudioTracks().forEach(t=>t.enabled=!silent);
   nativeRoom?.setMuted?.(silent);
   window.dispatchEvent(new CustomEvent("dragonzpyder:voice-mute",{detail:{muted:silent}}));
   if(panel.dataset.state!=="error"&&!(nativeCall&&["working","speaking"].includes(panel.dataset.state)))setStatus(silent?"Microphone muted":"Listening — speak naturally","listening");
 });
 window.addEventListener("keydown",e=>{if(e.ctrlKey&&e.code==="Space"&&!e.repeat&&!e.altKey&&!e.metaKey){e.preventDefault();if(panel.hidden){if(voiceContext().available&&!launch.disabled)start()}else close()}else if(e.key==="Escape"&&!panel.hidden)close()});
-window.addEventListener("pagehide",cleanup);window.addEventListener("dragonzpyder:logout",close);
+window.addEventListener("pagehide",()=>cleanup());window.addEventListener("dragonzpyder:logout",close);
