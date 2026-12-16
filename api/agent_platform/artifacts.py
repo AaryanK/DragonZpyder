@@ -411,6 +411,36 @@ async def mark_delivery_role(db, *, owner, run_id, file_id, role):
     return {**info,"delivery_role":role}
 
 
+def workspace_document_spec(state, path):
+    """Resolve bounded JSON authored incrementally in the existing graph workspace."""
+    from .artifact_evidence import _workspace_path
+    if _workspace_path(path) is None or not path.endswith(".json"):
+        raise ValueError("A virtual /workspace JSON specification is required")
+    files=state.get("files",{}) if isinstance(state,dict) else {}
+    entry=files.get(path) if isinstance(files,dict) else None
+    if not isinstance(entry,dict):
+        raise ValueError("Workspace specification not found")
+    content=entry.get("content")
+    if isinstance(content,list) and len(content)<=10000 and all(isinstance(line,str) for line in content):
+        if sum(len(line) for line in content)>100000:
+            raise ValueError("Workspace specification exceeds bounds")
+        content="\n".join(content)
+    if not isinstance(content,str) or len(content)>100000 or len(content.encode("utf-8"))>100000:
+        raise ValueError("Workspace specification exceeds bounds")
+    def unique(pairs):
+        value={}
+        for key,item in pairs:
+            if key in value: raise ValueError("Duplicate specification key")
+            value[key]=item
+        return value
+    def nonfinite(value):
+        raise ValueError("Nonfinite specification number")
+    parsed=json.loads(content,object_pairs_hook=unique,parse_constant=nonfinite)
+    if not isinstance(parsed,dict):
+        raise ValueError("Expected document specification object")
+    return parsed
+
+
 def native_tools(db_factory, *, owner, allowed_ids, run_id, authorize=None, quality_receipts=None, delivery_roles=False, conversation_id=None):
     """No model-selected owner, arbitrary path, network or execution authority."""
     from langchain_core.tools import tool, ToolException
@@ -560,6 +590,21 @@ def native_tools(db_factory, *, owner, allowed_ids, run_id, authorize=None, qual
         item.handle_validation_error="Invalid artifact arguments; correct the named tool schema once."
     result=[inspect_attachment,create_text_artifact,create_document_artifact,create_spreadsheet_artifact]
     if delivery_roles:
+        from langchain.tools import ToolRuntime
+
+        @tool
+        async def create_document_from_workspace(name:str,kind:str,specification_path:str,runtime:ToolRuntime)->str:
+            """Render and independently read back a document from a JSON specification in the authorized virtual /workspace. Write/edit the JSON incrementally using existing virtual filesystem tools, then pass only its path here. The exact same native renderer, quality, storage and authorization checks apply. No real disk paths or remote URLs."""
+            try:
+                await check_authority()
+                spec=workspace_document_spec(runtime.state,specification_path)
+            except (ValueError,TypeError,UnicodeError,RecursionError,AttributeError):
+                raise ToolException("Invalid or missing workspace JSON specification; correct the draft before publication") from None
+            return await create_document_artifact.coroutine(name=name,kind=kind,specification=spec)
+        create_document_from_workspace.handle_tool_error=True
+        create_document_from_workspace.handle_validation_error="Invalid workspace document arguments."
+        result.append(create_document_from_workspace)
+
         @tool
         async def designate_artifact_delivery(file_id:str, role:str)->dict:
             """Classify a verified generated output as final or intermediate. Intermediates remain accessible in the library; they are not final response attachments. Only mark a requested output final after content validation; do not hide outputs the user requested."""
