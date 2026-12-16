@@ -22,6 +22,16 @@ _QUESTION=re.compile(r"^(?:what (?:is|are|does|do)|why (?:is|are|does|do)|how (?
 _FOLLOWUP=re.compile(r"^(?:tell me more|go on|continue explaining|what do you mean|can you elaborate|give me an example|why|how so)[.?! ]*$",re.I)
 _EXTERNAL=re.compile(r"\b(?:my|our|current|latest|today|tomorrow|live|account|email|inbox|calendar|file|repository|github|railway|send|delete|book|buy|schedule|deploy|merge|cancel|upload|download|search|look up|check|verify|update|change|create|run|execute|install)\b",re.I)
 
+_GENERAL_QUESTION=re.compile(r"^(?:what (?:is|are|does|do)|why (?:is|are|does|do)|how (?:does|do|is|are)|can you explain|could you explain|explain|tell me about|define|describe the concept of)\b",re.I)
+_MULTI_QUESTION=re.compile(r"^(?:क्या है|क्या होता है|क्यों|कैसे|बताइए|समझाइए|के हो|किन|कसरी|भन्नुहोस्|सम्झाउनुहोस्|什么是|为什么|如何理解|解释|とは何|なぜ|説明して|ما هو|لماذا|اشرح)",re.UNICODE)
+_MULTI_EXTERNAL=re.compile(r"मेरे|मेरा|आज|नवीनतम|भेज|हटा|फाइल|ईमेल|मेरो|पठाउ|मेटाउ|आजको|我的|最新|今天|发送|删除|文件|メール|最新|削除|أرسل|احذف|حسابي|اليوم")
+_SOCIAL={"hi","hello","hey","how are you","good morning","good evening","namaste","नमस्ते","नमस्कार","你好","こんにちは","مرحبا"}
+def canonical_readonly_request(transcript):
+    if not isinstance(transcript,str) or len(transcript)>MAX_INPUT:return False
+    clean=unicodedata.normalize("NFKC",transcript).strip()
+    if _EXTERNAL.search(clean) or _MULTI_EXTERNAL.search(clean):return False
+    if clean.rstrip("!.?。！？").casefold() in _SOCIAL:return True
+    return bool(_GENERAL_QUESTION.match(clean) or _MULTI_QUESTION.match(clean))
 def discussion_request(transcript,*,working=False,history=(),automatic=False):
     if not isinstance(transcript,str) or len(transcript)>MAX_INPUT:return None
     match=_PREFIX.fullmatch(transcript.strip())
@@ -30,9 +40,9 @@ def discussion_request(transcript,*,working=False,history=(),automatic=False):
     clean=transcript.strip()
     # Ambiguous operational requests stay in the canonical lane. Read-only
     # routing cannot grant tools or silently execute any requested action.
-    if _EXTERNAL.search(clean):return None
+    if _EXTERNAL.search(clean) or _MULTI_EXTERNAL.search(clean):return None
     if history and _FOLLOWUP.fullmatch(clean):return clean
-    if (working or history) and _QUESTION.match(clean):return clean
+    if (working or history) and (_QUESTION.match(clean) or _MULTI_QUESTION.match(clean)):return clean
     return None
 
 def enabled():
