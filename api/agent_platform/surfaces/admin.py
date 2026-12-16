@@ -163,7 +163,9 @@ def build_admin_surface_tools():
             ctx.sources.append({"label":"Operations: "+source,"route":"#"+source,"observed_at":result.get("retrieved_at")})
             projection=bounded_projection(result,maximum=12000)
             await ctx.retain("operations","#"+source,projection)
-            return projection source unavailable or invalid filters."}
+            return projection
+        except Exception:
+            return {"state":"unavailable","reason":"Operations source unavailable or invalid filters."}
 
     @tool
     async def surface_admin_saved_investigations(investigation_id: str = "") -> dict:
