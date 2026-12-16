@@ -381,6 +381,11 @@ def test_fish_free_speech_evaluation_uses_exact_model_and_never_falls_back(monke
             assert req.url.path.endswith("/key")
             assert req.headers["authorization"]=="Bearer capped-"+"x"*32
             return httpx.Response(200,json={"data":{"limit":0.5,"limit_remaining":0.4,"limit_reset":None}})
+        if req.url.path=="/apikey/self":
+            assert req.url.host=="api.fish.audio"
+            return httpx.Response(200,json={"key_type":"scoped","effective_scopes":["tts:write"],
+                "spend_limit_reset":"never","spend_limit_usd":"0.50","spend_current_usd":"0.10",
+                "spend_remaining_usd":"0.40","spend_limit_exceeded":False})
         assert str(req.url)=="https://api.fish.audio/v1/tts"
         assert req.headers["authorization"]=="Bearer fish-test-"+"y"*32
         assert req.headers["model"]=="s3-pro-free"
@@ -395,7 +400,7 @@ def test_fish_free_speech_evaluation_uses_exact_model_and_never_falls_back(monke
             assert exc.value.status_code==429
             assert exc.value.detail["outcome"]=="committed"
     asyncio.run(run())
-    assert len(calls)==2 and len(events)==1
+    assert len(calls)==3 and len(events)==1
     assert events[0]["requested_model"]=="fish-audio/s3-pro-free"
     assert events[0]["response"]["provider"]=="fish-audio"
     assert "नमस्ते" not in str(events) and "private provider rejection" not in str(events)
@@ -443,6 +448,11 @@ def test_fish_pcm_stream_finishes_only_after_accounting(monkeypatch,persisted):
         if req.url.host=="openrouter.ai":
             assert req.url.path.endswith("/key")
             return httpx.Response(200,json={"data":{"limit":0.5,"limit_remaining":0.4,"limit_reset":None}})
+        if req.url.path=="/apikey/self":
+            assert req.url.host=="api.fish.audio"
+            return httpx.Response(200,json={"key_type":"scoped","effective_scopes":["tts:write"],
+                "spend_limit_reset":"never","spend_limit_usd":"0.50","spend_current_usd":"0.10",
+                "spend_remaining_usd":"0.40","spend_limit_exceeded":False})
         assert str(req.url)=="https://api.fish.audio/v1/tts"
         assert req.headers["model"]=="s3-pro-free"
         assert json.loads(req.content)=={"text":"नमस्ते, hello","reference_id":"test-voice","format":"pcm","sample_rate":24000,"latency":"balanced"}
@@ -461,6 +471,6 @@ def test_fish_pcm_stream_finishes_only_after_accounting(monkeypatch,persisted):
             assert decoded==audio
             assert rest[-1]==({"type":"done"} if persisted else {"type":"error","code":"accounting_unavailable"})
     asyncio.run(run())
-    assert len(calls)==2 and len(events)==1 and len(releases)==1
+    assert len(calls)==3 and len(events)==1 and len(releases)==1
     assert events[0]["requested_model"]=="fish-audio/s3-pro-free"
     assert "नमस्ते" not in str(events)
