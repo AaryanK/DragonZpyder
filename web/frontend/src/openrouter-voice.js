@@ -79,7 +79,40 @@ export function voiceFailureMessage(detail){
   }
   return "Request outcome unconfirmed. Check your chat before repeating.";
 }
-export async function connectOpenRouterVoice({stream,sessionId,csrf,onData,onState,onRemote}){
+// Parse only our bounded SSE envelope; provider credentials and raw errors
+// never reach the browser. A terminal receipt is required for completion.
+export async function readPcmSpeech(response,onPcm,valid=()=>true){
+  if(response.headers.get("x-dz-voice-stream")!=="pcm-v1"||!response.headers.get("content-type")?.startsWith("text/event-stream")||!response.body)throw Error("Invalid PCM stream");
+  const reader=response.body.getReader(),decoder=new TextDecoder("utf-8",{fatal:true});
+  let pending="",total=0,done=false;
+  try{
+    while(valid()){
+      const part=await reader.read();
+      pending+=decoder.decode(part.value,{stream:!part.done});
+      // The relay emits small SSE records. Bound incomplete records, not
+      // the number of records a network read may coalesce.
+      let end;
+      while((end=pending.indexOf("\n\n"))>=0){
+        const line=pending.slice(0,end);pending=pending.slice(end+2);
+        if(!valid())return false;
+        if(done||!line.startsWith("data: ")||line.length>8192)throw Error("Invalid speech frame");
+        const event=JSON.parse(line.slice(6));
+        if(event.type==="done"){if(total<16)throw Error("Empty speech");done=true;continue;}
+        if(event.type!=="pcm"||typeof event.data!=="string"||event.data.length>6400)throw Error("Speech stream failed");
+        const raw=atob(event.data);
+        if(!raw.length||raw.length%2||raw.length>4800)throw Error("Invalid PCM frame");
+        total+=raw.length;if(total>5*1024*1024)throw Error("Speech stream exceeds bound");
+        const samples=new Float32Array(raw.length/2);
+        for(let i=0;i<samples.length;i++){const n=raw.charCodeAt(i*2)|(raw.charCodeAt(i*2+1)<<8);samples[i]=(n>=32768?n-65536:n)/32768;}
+        await onPcm(samples);
+      }
+      if(pending.length>8192)throw Error("Speech frame exceeds bound");
+      if(part.done){if(!done||pending)throw Error("Speech completion unconfirmed");return true;}
+    }
+    return false;
+  }finally{try{await reader.cancel();}catch{}reader.releaseLock();}
+}
+export async function connectOpenRouterVoice({stream,sessionId,csrf,onData,onState,onRemote,speechStream=false}){
   const Audio=window.AudioContext||window.webkitAudioContext;
   if(!Audio)throw Error("Browser audio unavailable");
   const ctx=new Audio();
@@ -94,11 +127,11 @@ export async function connectOpenRouterVoice({stream,sessionId,csrf,onData,onSta
   onRemote(sink.stream);
   const playback=ctx.createGain();playback.connect(ctx.destination);
   let closed=false,muted=false,busy=false,failed=false,speech=null,playing=null,speechVersion=0,resumeAfter=0,queued=null;
-  const life=new AbortController();
+  const life=new AbortController(),streamNodes=new Set();
   const root="/dz/v2/personal/voice/sessions/"+sessionId;
-  async function post(path,body,signal){
+  async function post(path,body,signal,pcm=false){
     const response=await fetch(root+path,{method:"POST",credentials:"same-origin",redirect:"error",cache:"no-store",
-      headers:{"Content-Type":"application/json","X-DZ-CSRF":csrf,"X-DZ-Client-Timezone":Intl.DateTimeFormat().resolvedOptions().timeZone||""},body:JSON.stringify(body),signal});
+      headers:{"Content-Type":"application/json","X-DZ-CSRF":csrf,...(pcm?{"X-DZ-Voice-Stream":"pcm-v1"}:{}),"X-DZ-Client-Timezone":Intl.DateTimeFormat().resolvedOptions().timeZone||""},body:JSON.stringify(body),signal});
     if(!response.ok){
       const result=await response.json().catch(()=>null);
       const error=Error("Voice request unavailable ("+response.status+")");
@@ -109,6 +142,8 @@ export async function connectOpenRouterVoice({stream,sessionId,csrf,onData,onSta
   function stopSpeech(){
     speechVersion++;speech?.abort();speech=null;
     if(playing){try{playing.stop()}catch{}playing=null;}
+    for(const entry of streamNodes){try{entry.node.stop();}catch{}entry.finish();}
+    streamNodes.clear();
   }
   async function speak(data){
     stopSpeech();detector.reset();const v=speechVersion;const controller=new AbortController();speech=controller;
@@ -124,6 +159,30 @@ export async function connectOpenRouterVoice({stream,sessionId,csrf,onData,onSta
     try{
       const count=Math.min(4,Math.max(0,Number(data.speech_segments)||0));
       if(!count){onState("Answer is in chat — listening","listening");return;}
+      if(speechStream){
+        for(let i=0;i<count&&valid();i++){
+          const res=await post("/speech/"+data.event_id+"/"+i,{},controller.signal,true);
+          let nextAt=ctx.currentTime+.04;
+          const complete=await readPcmSpeech(res,async samples=>{
+            // Backpressure: keep no more than five 100ms chunks scheduled.
+            while(streamNodes.size>=5&&valid())await streamNodes.values().next().value.ended;
+            if(!valid())return;
+            const buffer=ctx.createBuffer(1,samples.length,24000);
+            buffer.copyToChannel(samples,0);
+            const node=ctx.createBufferSource();node.buffer=buffer;node.connect(playback);node.connect(sink);
+            let resolve;const ended=new Promise(r=>{resolve=r;});
+            const entry={node,ended,finish:()=>{streamNodes.delete(entry);node.disconnect();resolve();}};
+            streamNodes.add(entry);node.onended=entry.finish;
+            nextAt=Math.max(nextAt,ctx.currentTime+.015);
+            onState("Speaking…","speaking");node.start(nextAt);nextAt+=buffer.duration;
+          },valid);
+          await Promise.all([...streamNodes].map(x=>x.ended));
+          if(!complete||!valid())return;
+          void post("/playback/"+data.event_id+"/"+i,{},life.signal).catch(()=>{});
+        }
+        if(valid())onState("Listening — speak naturally","listening");
+        return;
+      }
       let next=load(0);
       for(let i=0;i<count&&valid();i++){
         const buffer=await next;if(!valid())return;
@@ -141,7 +200,7 @@ export async function connectOpenRouterVoice({stream,sessionId,csrf,onData,onSta
         if(valid())void post("/playback/"+data.event_id+"/"+i,{},life.signal).catch(()=>{});
       }
       if(valid())onState("Listening — speak naturally","listening");
-    }catch(error){if(valid()){failed=true;onState("Speech unavailable. The completed answer is in chat. Return to chat to continue.","error");}}
+    }catch(error){if(valid()){stopSpeech();failed=true;onState("Speech unavailable. The completed answer is in chat. Return to chat to continue.","error");}}
     finally{if(speech===controller){speech=null;detector.reset();resumeAfter=performance.now()+350;}}
   }
   async function submit(frames){
