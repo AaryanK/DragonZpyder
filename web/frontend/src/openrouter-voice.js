@@ -152,13 +152,13 @@ export async function connectOpenRouterVoice({stream,sessionId,csrf,onData,onSta
   const captureTracks=stream.getAudioTracks?.()||[];
   const acousticDuplex=captureTracks.length>0&&captureTracks.every(t=>t.getSettings?.().echoCancellation===true);
   let recognitionEnded=false;
-  function endRecognition(message){
+  function endRecognition(message,resumable=false){
     if(closed||recognitionEnded)return;
     recognitionEnded=true;recognitionReady=false;failed=true;
     stopSpeech();onDraft("");
     for(const track of captureTracks){try{track.stop()}catch{}}
     recognition?.close();
-    onState(message,"error");onRecognitionEnd({message,pending:[...activeTurns]});
+    onState(message,"error");onRecognitionEnd({message,pending:[...activeTurns],resumable:resumable&&!activeTurns.size});
   }
   let previewId=null,previewNext=0,previewComplete=false;
   function interruptPreview(){
@@ -341,7 +341,7 @@ export async function connectOpenRouterVoice({stream,sessionId,csrf,onData,onSta
             onDraft("");awaitingVoiceTurn=false;
             onState("Recognition recovering — please repeat if needed","listening");
           }else if(event.kind==="idle_timeout"){
-            endRecognition("Voice paused after inactivity to save usage. Start a new voice session when ready.");
+            endRecognition("Voice paused after inactivity to save usage. Tap the microphone to continue.",event.resumable===true);
           }else if(event.kind==="user_turn"){
             if(!muted){awaitingVoiceTurn=true;for(const id of activeTurns)interruptedTurns.add(id);interruptPreview();stopSpeech();onState("Listening…","listening");}
           }else if(event.kind==="ignored"){
