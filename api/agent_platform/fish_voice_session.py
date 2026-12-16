@@ -20,6 +20,8 @@ from .fish_voice_preview import Preview, eligible
 from .fish_voice_progress import VoiceProgress, StatusSpeech, status_question
 from .fish_voice_discussion import DiscussionSpeech, discussion_request, generate as generate_discussion, enabled as discussion_enabled
 from .fish_key_budget import verify_fish_budget
+from . import fish_voice_policy as policy
+from .fish_voice_discussion import SpokenPhrases
 from usage_ledger import ledger
 
 
@@ -134,6 +136,8 @@ async def run(ws,session_id):
     audio_lag_ms=0
     discussion_task=None;discussion_speech=None;discussion_history=[]
     active_eid=None;status_eid=None;discussion_eid=None
+    committed_speech=None;committed_task=None;committed_eid=None
+    enhanced=policy.enhanced();shared_history=[];resumed_count=0;last_pause_update=-1
     lock=asyncio.Lock();speech_lock=asyncio.Lock()
     resources=AsyncExitStack()
     async def publish(event):
@@ -150,6 +154,10 @@ async def run(ws,session_id):
         req=Request({**ws.scope,"type":"http","method":"POST","headers":headers})
         owner=await voice._owner(req,changing=True)
         await voice.authority(owner,session_id)
+        if enhanced:
+            if not await policy.ready(voice._conversation_db):raise ValueError("Enhanced voice storage unavailable")
+            shared_history=await policy.exchanges(voice._conversation_db,owner,session_id)
+            discussion_history=[(q,a) for kind,q,a in shared_history if kind=="discussion"][-4:]
         if not await voice.speech_budget_ready(ws.app.state.http):raise ValueError("Admission unavailable")
         # Allow for the default model's higher per-hour rate and close overhead.
         reserve=(Decimal(max_seconds+5)*Decimal("0.36")/Decimal(3600)).quantize(Decimal("0.01"),rounding=ROUND_UP)
@@ -163,6 +171,7 @@ async def run(ws,session_id):
             raise HTTPException(409,"Recognition already connected")
         reserved,remaining=await _reserve(owner,session_id,media_db)
         max_seconds=min(max_seconds,remaining)
+        await policy.reserve(voice._conversation_db,owner,session_id,reserved,"asr",policy.asr_reservation(max_seconds))
         # Require durable admission before opening any billable connection.
         from .inference_telemetry import origin_headers,read_correlation
         corr=read_correlation({k.lower():v for k,v in origin_headers(owner,reserved,role="media").items()},trusted=True,operation="transcription")
@@ -172,7 +181,9 @@ async def run(ws,session_id):
             raise ValueError("Accounting unavailable")
         started=time.monotonic()
         async with asyncio.timeout(max_seconds):
-            async with asr_socket(key) as (provider,state):
+            # Preserve vocabulary and auto language detection across media windows.
+            # Historical transcripts are not transmitted to Fish ASR on reconnect.
+            async with asr_socket(key,terms=policy.vocabulary() if enhanced else ()) as (provider,state):
                 last_activity=time.monotonic()
                 await publish({"kind":"ready","max_seconds":max_seconds,"idle_seconds":idle_seconds})
                 async def capture():
@@ -206,10 +217,12 @@ async def run(ws,session_id):
                                 # ended response. Never apply it to a newer turn.
                                 if active_preview and target==str(active_eid):active_preview.cancel()
                                 if status_speech and target==str(status_eid):status_speech.cancel()
+                                if committed_speech and target==str(committed_eid):committed_speech.cancel()
                                 if discussion_speech and target==str(discussion_eid):
                                     discussion_speech.cancel()
                                     if discussion_task and not discussion_task.done():discussion_task.cancel()
                             elif control=={"interrupt":True}:
+                                if committed_speech:committed_speech.cancel()
                                 if active_preview:active_preview.cancel()
                                 if status_speech:status_speech.cancel()
                                 if discussion_speech:discussion_speech.cancel()
@@ -220,7 +233,7 @@ async def run(ws,session_id):
                                 await send(provider,{"type":"agent_speaking","speaking":speaking})
                             else:raise ValueError("Invalid voice control")
                 async def recognize():
-                    nonlocal open_turn,discard_through,last_activity,speech_open,audio_lag_ms,status_speech,status_task,status_count,last_status,discussion_task,discussion_speech,discussion_eid,status_eid
+                    nonlocal open_turn,discard_through,last_activity,speech_open,audio_lag_ms,status_speech,status_task,status_count,last_status,discussion_task,discussion_speech,discussion_eid,status_eid,resumed_count,last_pause_update
                     last_check=0.0
                     async for raw in provider:
                         if time.monotonic()>=last_check:
@@ -246,14 +259,20 @@ async def run(ws,session_id):
                         if event["kind"] in ("speech_start","draft","preview","user_turn","final","resume"):
                             last_activity=time.monotonic()
                             if event["kind"]!="final":speech_open=True
+                        if event["kind"]=="resume" and enhanced:resumed_count=min(7,resumed_count+1)
                         if event["kind"]=="user_turn":
+                            if committed_speech:committed_speech.cancel()
                             if active_preview:active_preview.cancel()
                             if status_speech:status_speech.cancel()
                             if discussion_speech:discussion_speech.cancel()
                             if discussion_task and not discussion_task.done():discussion_task.cancel()
                         if event["kind"]=="final":
                             eid=uuid5(reserved,"fish-turn:"+str(event["turn"]))
-                            topic=discussion_request(event["text"]) if discussion_enabled() else None
+                            if enhanced and resumed_count!=last_pause_update:
+                                await send(provider,policy.pause_update(resumed_count))
+                                last_pause_update=resumed_count
+                            topic=discussion_request(event["text"],working=working,history=discussion_history,
+                                automatic=enhanced) if discussion_enabled() else None
                             if topic:
                                 if discussion_task and not discussion_task.done():
                                     await publish({"kind":"discussion_unavailable","event_id":str(eid),"reason":"previous_discussion_ending"})
@@ -262,7 +281,7 @@ async def run(ws,session_id):
                                 if status_speech:status_speech.cancel()
                                 discussion_eid=eid
                                 discussion_speech=DiscussionSpeech()
-                                discussion_task=asyncio.create_task(discuss(eid,topic,discussion_speech))
+                                discussion_task=asyncio.create_task(discuss(eid,topic,discussion_speech,event.get("language_code")))
                                 discussion_task.add_done_callback(lambda done:None if done.cancelled() else done.exception())
                                 continue
                             if working and progress is not None and status_question(event["text"]):
@@ -304,21 +323,26 @@ async def run(ws,session_id):
                     while not preview.invalid and not preview.ended and preview.phrases.empty():
                         await asyncio.sleep(.025)
                     if preview.invalid or preview.phrases.empty():return False
-                    reserve=Decimal("0.06") if channel=="discussion" else Decimal("0.02")
+                    reserve=Decimal("0.06") if channel in ("discussion","canonical") else Decimal("0.02")
                     if not await verify_fish_budget(ws.app.state.http,config[0],"tts:write",reserve):
                         return False
                     if preview.invalid:return False
                     usage_id=uuid5(eid,"fish-"+channel+"-speech")
+                    try:await policy.reserve(voice._conversation_db,owner,session_id,usage_id,"speech",int(reserve*1000000))
+                    except Exception:return False
                     preview_corr=read_correlation({k.lower():v for k,v in origin_headers(owner,uuid5(session_id,str(eid)),role="media").items()},
                                                   trusted=True,operation="speech")
                     if not await ledger.record(request_id=str(usage_id),app_id="agent-voice",trace_id=usage_id.hex,
                         requested_model="fish-audio/s3-pro-free",served_model=None,generation_id=None,status="reserved",duration_ms=0,
-                        response=None,request_payload={"model":"s3-pro-free","max_chars":1200 if channel=="discussion" else 240},**preview_corr):
+                        response=None,request_payload={"model":"s3-pro-free","max_chars":3000 if channel=="canonical" else 1200 if channel=="discussion" else 240},**preview_corr):
                         return False
                     start=time.monotonic();total=0;success=False;first_audio=None
+                    async def phrases():
+                        async for phrase in preview.input():
+                            yield policy.pronunciation(phrase) if enhanced else phrase
                     async def relay():
                         nonlocal total,first_audio
-                        async for audio in stream_tts(preview.input(),configuration=config):
+                        async for audio in stream_tts(phrases(),configuration=config):
                             if preview.invalid:return False
                             await voice.authority(owner,session_id)
                             for offset in range(0,len(audio),4800):
@@ -354,7 +378,7 @@ async def run(ws,session_id):
                             except Exception:success=False
                     return success
 
-                async def discuss(eid,topic,utterance):
+                async def discuss(eid,topic,utterance,language=None):
                     nonlocal last_activity
                     player=None
                     started_discussion=False
@@ -374,10 +398,13 @@ async def run(ws,session_id):
                             await publish({"kind":"discussion_delta","event_id":str(eid),"text":delta})
                         result=await generate_discussion(owner=owner,event_id=rid,question=topic,
                             history=list(discussion_history),progress=progress.projection() if progress else None,
-                            speech=utterance,authorize=authorize,on_text=on_text)
+                            speech=utterance,authorize=authorize,on_text=on_text,language=language,
+                            canonical_context=[(q,a) for kind,q,a in shared_history if kind=="canonical"][-4:])
                         spoken=await player
                         if result and not utterance.invalid:
+                            await policy.save_exchange(voice._conversation_db,owner,session_id,eid,"discussion",topic,result)
                             discussion_history.append((topic,result))
+                            shared_history.append(("discussion",topic,result));del shared_history[:-8]
                             del discussion_history[:-4]
                             await publish({"kind":"discussion_done","event_id":str(eid),"text":result,"spoken":bool(spoken)})
                         else:
@@ -397,8 +424,47 @@ async def run(ws,session_id):
                             await asyncio.gather(player,return_exceptions=True)
                         last_activity=time.monotonic()
 
+                async def committed_audio(eid,answer,utterance):
+                    # Canonical result must already have committed; the socket never
+                    # speaks provisional tool claims. Fence all existing segment
+                    # attempts so legacy HTTP cannot replay this audio generation.
+                    try:
+                        parts=voice.segments(answer)
+                        if not parts:return
+                        async with voice._conversation_db() as db:
+                            async with db.transaction():
+                                exists=await db.fetchval("""SELECT EXISTS(SELECT 1 FROM dz_openrouter_voice_turns v
+                                    JOIN dz_first_party_chat_requests c ON c.owner_id=v.owner_id AND c.request_id=v.request_id
+                                    WHERE v.owner_id=$1 AND v.session_id=$2 AND v.event_id=$3 AND c.status='completed')""",owner,session_id,eid)
+                                if not exists:raise ValueError("Missing committed answer")
+                                for index in range(len(parts)):
+                                    saved=await db.fetchval("""INSERT INTO dz_openrouter_voice_speech(owner_id,session_id,event_id,segment)
+                                        VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING segment""",owner,session_id,eid,index)
+                                    if saved is None:raise ValueError("Speech already attempted")
+                        # Supply the entire committed projection incrementally
+                        # through one TTS stream rather than four HTTP dispatches.
+                        async def feed():
+                            try:
+                                buffer=SpokenPhrases()
+                                for part in parts:
+                                    for phrase in buffer.push(part+" "):await utterance.put(phrase)
+                                tail=buffer.finish()
+                                if tail.strip():await utterance.put(tail)
+                            finally:utterance.ended=True
+                        feeder=asyncio.create_task(feed())
+                        try:
+                            ok=await play_preview(eid,utterance,channel="canonical")
+                            if not ok:utterance.cancel()
+                            await publish({"kind":"canonical_done" if ok and utterance.audio_available else "canonical_reset","event_id":str(eid)})
+                        finally:
+                            feeder.cancel();await asyncio.gather(feeder,return_exceptions=True)
+                    except Exception:
+                        try:await publish({"kind":"canonical_reset","event_id":str(eid)})
+                        except Exception:pass
+                    finally:utterance.cancel()
+
                 async def execute():
-                    nonlocal active_preview,active_eid,working,last_activity,progress,status_speech
+                    nonlocal active_preview,active_eid,working,last_activity,progress,status_speech,committed_speech,committed_task,committed_eid
                     while True:
                         eid,transcript,language=await turns.get()
                         working=True
@@ -434,7 +500,22 @@ async def run(ws,session_id):
                                 else:
                                     early=bool(await player) and preview.matches(result["message"])
                                 await publish({"kind":"preview_done" if early else "preview_reset","event_id":str(eid)})
-                            await publish({"kind":"answer","data":{**result,"preview_spoken":early}})
+                            if enhanced:
+                                # A storage failure cannot hide a committed task result.
+                                try:
+                                    await policy.save_exchange(voice._conversation_db,owner,session_id,eid,"canonical",transcript,result["message"])
+                                    shared_history.append(("canonical",transcript,result["message"]));del shared_history[:-8]
+                                except Exception:pass
+                            canonical_audio=bool(enhanced and not early and tts_config() and
+                                not (discussion_task and not discussion_task.done()) and turns.empty() and not speech_open)
+                            if canonical_audio and committed_task and not committed_task.done():
+                                committed_speech.cancel()
+                                canonical_audio=False
+                            await publish({"kind":"answer","data":{**result,"preview_spoken":early,"canonical_audio_pending":canonical_audio}})
+                            if canonical_audio:
+                                committed_eid=eid;committed_speech=DiscussionSpeech()
+                                committed_task=asyncio.create_task(committed_audio(eid,result["message"],committed_speech))
+                                committed_task.add_done_callback(lambda done:None if done.cancelled() else done.exception())
                         finally:
                             if preview:preview.cancel()
                             if player:
@@ -446,7 +527,7 @@ async def run(ws,session_id):
                     while True:
                         await asyncio.sleep(1)
                         # Do not interrupt an active turn or ongoing agent task.
-                        safe_to_pause=not (working or speaking or speech_open or not turns.empty() or (discussion_task and not discussion_task.done()))
+                        safe_to_pause=not (working or speaking or speech_open or not turns.empty() or (discussion_task and not discussion_task.done()) or (committed_task and not committed_task.done()))
                         now=time.monotonic()
                         if safe_to_pause and now-started>=max_seconds-4:
                             await publish({"kind":"media_window_ended","resumable":True})
@@ -466,6 +547,8 @@ async def run(ws,session_id):
         if status_task:tasks.append(status_task)
         if discussion_speech:discussion_speech.cancel()
         if discussion_task:tasks.append(discussion_task)
+        if committed_speech:committed_speech.cancel()
+        if committed_task:tasks.append(committed_task)
         for task in tasks:task.cancel()
         with anyio.CancelScope(shield=True):
             with anyio.move_on_after(3):
