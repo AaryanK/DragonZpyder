@@ -338,12 +338,18 @@ async def start(payload:SessionOffer,request:Request):
     if payload.delegate and payload.source not in ("discord","telephony","external"):
         raise HTTPException(422,"Bridge grant requires an explicit external source")
     bridge_token="dzv_"+secrets.token_urlsafe(32) if payload.delegate else None
-    from .fish_realtime_transport import grant_seconds,asr_key
+    from .fish_realtime_transport import grant_seconds,asr_key,asr_limits
     fish_browser=payload.source=="browser" and bool(asr_key())
     from . import fish_voice_policy as fish_policy
     enhanced=payload.source=="browser" and fish_policy.enhanced()
     if enhanced and not await fish_policy.ready(_conversation_db):
         raise HTTPException(503,"Enhanced voice storage or budget unavailable")
+    if enhanced and fish_browser and payload.provider_preference=="auto":
+        from .fish_key_budget import verify_fish_budget
+        from decimal import Decimal
+        media_limits=asr_limits()
+        fish_browser=bool(media_limits and await verify_fish_budget(request.app.state.http,asr_key(),"stt:write",
+            Decimal(fish_policy.asr_reservation(media_limits[0]))/Decimal(1000000)))
     route=fish_policy.select_route(payload.provider_preference,fish_browser) if enhanced else "legacy"
     if not enhanced and payload.provider_preference!="auto":raise HTTPException(403,"Alternate voice transport unavailable")
     if enhanced:fish_browser=route=="fish"
