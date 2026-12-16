@@ -469,7 +469,7 @@ def bounded_inference_recovery(telemetry=None):
     return retry_provider_failure
 
 
-def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthetic_tools=None, delegated_tools=None, computer_run=None, computer_artifacts=None, artifact_tools=None, media_run=None, workflow_tools=None, memory_tools=None, product_tools=None, product_surface="dragonzpyder", interaction_modality="text", telemetry=None, client_surface=None, client_timezone=None):
+def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthetic_tools=None, delegated_tools=None, computer_run=None, computer_artifacts=None, artifact_tools=None, media_run=None, workflow_tools=None, memory_tools=None, product_tools=None, product_surface="dragonzpyder", interaction_modality="text", telemetry=None, client_surface=None, client_timezone=None, research_source_records=None):
     """Compose real LangChain primitives without making a provider request."""
     virtual_state = StateBackend()
     # Explicit staging/test injection only. Never enable synthetic business tools
@@ -528,7 +528,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
     if allow_search:
         from .web_research import web_search, scoped_research_tools
         read_sources = os.getenv("DRAGONZPYDER_AGENT_WEB_FETCH_ENABLED") == "1"
-        search_tools = scoped_research_tools() if read_sources else [web_search]
+        search_tools = scoped_research_tools(research_source_records) if read_sources else scoped_research_tools(research_source_records)[:1]
         prompt += (
             "\nThe web_search tool retrieves limited source-attributed snippets, "
             "not full web pages. Use it to verify time-sensitive facts; cite exact "
@@ -543,7 +543,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
             prompt += ("\nweb_search automatically reads up to two exact public sources and "
                        "returns source_reads with text, digest and failures. Use these "
                        "before searching again. web_fetch returns more text from the same "
-                       "cached source. Cite only supported claims, mark unread or truncated "
+                       "cached source, or an exact retained source from this objective. Retained excerpts are not fresh reads. Cite only supported claims, mark unread or truncated "
                        "evidence, and synthesize once sufficient evidence is available. "
                        "Shared maximum eight searches and eight distinct reads per graph; use reported remaining budgets. Only bounded transient failures may be retried.")
     if synthetic_tools:
