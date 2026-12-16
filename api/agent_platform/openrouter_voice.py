@@ -547,7 +547,19 @@ async def end(session_id:UUID,request:Request):
         row=await db.fetchval("""UPDATE dz_native_voice_sessions SET state='closed',bridge_token_sha256=NULL,updated_at=now()
             WHERE owner_id=$1 AND session_id=$2 AND transport='openrouter' RETURNING session_id""",owner,session_id)
     if row is None:raise HTTPException(404,"Voice session not found")
+    from .fish_voice_policy import prune_context
+    try:await prune_context(_conversation_db,owner)
+    except Exception:pass
     return {"session_id":str(session_id),"state":"closed"}
+
+
+@router.delete("/v2/personal/voice/sessions/{session_id}/context")
+async def clear_voice_context(session_id:UUID,request:Request):
+    owner=await voice_owner(request,session_id)
+    await authority(owner,session_id)
+    from .fish_voice_policy import clear_context
+    await clear_context(_conversation_db,owner,session_id)
+    return {"cleared":True}
 
 
 @router.websocket("/v2/personal/voice/sessions/{session_id}/recognition")
