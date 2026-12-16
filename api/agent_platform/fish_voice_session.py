@@ -17,6 +17,7 @@ from . import openrouter_voice as voice
 from .fish_realtime_protocol import ASR_MODEL, asr_audio
 from .fish_realtime_transport import asr_key, asr_socket, decode, send, asr_limits, stream_tts, tts_config
 from .fish_voice_preview import Preview, eligible
+from .fish_voice_progress import VoiceProgress, StatusSpeech, status_question
 from .fish_key_budget import verify_fish_budget
 from usage_ledger import ledger
 
@@ -51,7 +52,7 @@ async def _reserve(owner,session_id,db):
     return event,remaining
 
 
-async def final_turn(owner,session_id,event,transcript,request,preview=None):
+async def final_turn(owner,session_id,event,transcript,request,progress=None):
     """Only called with a committed, non-degraded provider user turn."""
     rid=uuid5(session_id,str(event))
     async with voice._conversation_db() as db:
@@ -70,9 +71,11 @@ async def final_turn(owner,session_id,event,transcript,request,preview=None):
             choices=row["mcp_connection_ids"]
             if isinstance(choices,str):choices=json.loads(choices)
             async def reauthorize():await voice.authority(owner,session_id)
+            if progress and progress.preview and not eligible(transcript,choices):
+                progress.preview.cancel()
             result=await voice._chat_owned(voice.ChatInput(message=transcript,interaction_modality="voice",
                 request_id=rid,conversation_id=row["conversation_id"],mcp_connection_ids=choices),
-                request,owner,emit=preview.emit if preview is not None and eligible(transcript,choices) else None,authority=reauthorize)
+                request,owner,emit=progress.emit if progress is not None else None,authority=reauthorize)
             from uuid import UUID
             await db.execute("""UPDATE dz_native_voice_sessions SET conversation_id=$3
                 WHERE owner_id=$1 AND session_id=$2 AND state='active'""",owner,session_id,UUID(result["conversation_id"]))
@@ -95,6 +98,7 @@ async def run(ws,session_id):
     tasks=[];turns=asyncio.Queue(maxsize=1);active_preview=None
     muted=False;discard_through=-1;open_turn=-1
     working=False;speaking=False;last_activity=time.monotonic();speech_open=False
+    progress=None;status_speech=None;status_task=None;status_count=0;last_status=0.0
     audio_lag_ms=0
     lock=asyncio.Lock()
     resources=AsyncExitStack()
@@ -164,13 +168,14 @@ async def run(ws,session_id):
                                     while not turns.empty():turns.get_nowait()
                             elif control=={"interrupt":True}:
                                 if active_preview:active_preview.cancel()
+                                if status_speech:status_speech.cancel()
                             elif set(control)=={"speaking"} and type(control["speaking"]) is bool:
                                 speaking=control["speaking"]
                                 last_activity=time.monotonic()
                                 await send(provider,{"type":"agent_speaking","speaking":speaking})
                             else:raise ValueError("Invalid voice control")
                 async def recognize():
-                    nonlocal open_turn,discard_through,last_activity,speech_open,audio_lag_ms
+                    nonlocal open_turn,discard_through,last_activity,speech_open,audio_lag_ms,status_speech,status_task,status_count,last_status
                     last_check=0.0
                     async for raw in provider:
                         if time.monotonic()>=last_check:
@@ -195,16 +200,35 @@ async def run(ws,session_id):
                         if event["kind"] in ("speech_start","draft","preview","user_turn","final","resume"):
                             last_activity=time.monotonic()
                             if event["kind"]!="final":speech_open=True
-                        if event["kind"]=="user_turn" and active_preview:active_preview.cancel()
+                        if event["kind"]=="user_turn":
+                            if active_preview:active_preview.cancel()
+                            if status_speech:status_speech.cancel()
                         if event["kind"]=="final":
                             eid=uuid5(reserved,"fish-turn:"+str(event["turn"]))
+                            if working and progress is not None and status_question(event["text"]):
+                                # A genuine read-only question does not enter the
+                                # mutation queue or launch another model run.
+                                report=progress.projection(queued=not turns.empty())
+                                await publish({"kind":"task_status","event_id":str(eid),**report})
+                                if status_count<4 and time.monotonic()-last_status>=3 and tts_config():
+                                    status_count+=1;last_status=time.monotonic()
+                                    if status_speech:status_speech.cancel()
+                                    if status_task and not status_task.done():
+                                        # Do not overlap metered speech streams.
+                                        continue
+                                    status_speech=StatusSpeech(report["text"])
+                                    async def speak_status(sid,utterance):
+                                        ok=await play_preview(sid,utterance,channel="status")
+                                        await publish({"kind":"status_done" if ok else "status_reset","event_id":str(sid)})
+                                    status_task=asyncio.create_task(speak_status(eid,status_speech))
+                                continue
                             if turns.full():
-                                await publish({"kind":"error","code":"follow_up_queue_full"})
-                                return
+                                await publish({"kind":"follow_up_rejected","code":"follow_up_queue_full"})
+                                continue
                             turns.put_nowait((eid,event["text"],event.get("language_code")))
                         else:
                             await publish(event)
-                async def play_preview(eid,preview):
+                async def play_preview(eid,preview,channel='preview'):
                     # Wait for the first admitted phrase before opening synthesis.
                     config=tts_config()
                     if not config:return False
@@ -214,7 +238,7 @@ async def run(ws,session_id):
                     if not await verify_fish_budget(ws.app.state.http,config[0],"tts:write",Decimal("0.02")):
                         return False
                     if preview.invalid:return False
-                    usage_id=uuid5(eid,"fish-token-preview")
+                    usage_id=uuid5(eid,"fish-"+channel+"-speech")
                     preview_corr=read_correlation({k.lower():v for k,v in origin_headers(owner,uuid5(session_id,str(eid)),role="media").items()},
                                                   trusted=True,operation="speech")
                     if not await ledger.record(request_id=str(usage_id),app_id="agent-voice",trace_id=usage_id.hex,
@@ -229,7 +253,7 @@ async def run(ws,session_id):
                             await voice.authority(owner,session_id)
                             for offset in range(0,len(audio),4800):
                                 chunk=audio[offset:offset+4800];total+=len(chunk)
-                                await publish({"kind":"preview_pcm","event_id":str(eid),"data":base64.b64encode(chunk).decode("ascii")})
+                                await publish({"kind":channel+"_pcm","event_id":str(eid),"data":base64.b64encode(chunk).decode("ascii")})
                         return not preview.invalid and total>=16
                     player=asyncio.create_task(relay());cancel=asyncio.create_task(preview.cancelled.wait())
                     try:
@@ -253,7 +277,7 @@ async def run(ws,session_id):
                     return success
 
                 async def execute():
-                    nonlocal active_preview,working,last_activity
+                    nonlocal active_preview,working,last_activity,progress,status_speech
                     while True:
                         eid,transcript,language=await turns.get()
                         working=True
@@ -263,9 +287,10 @@ async def run(ws,session_id):
                         preview=Preview() if (os.getenv("DRAGONZPYDER_FISH_TOKEN_TTS_EVALUATION")=="1"
                             and tts_config() and eligible(transcript,[])) else None
                         active_preview=preview
+                        progress=VoiceProgress(preview)
                         player=asyncio.create_task(play_preview(eid,preview)) if preview else None
                         try:
-                            task=asyncio.create_task(final_turn(owner,session_id,eid,transcript,req,preview))
+                            task=asyncio.create_task(final_turn(owner,session_id,eid,transcript,req,progress))
                             retained=getattr(ws.app.state,"native_stream_tasks",None)
                             if retained is None:
                                 retained=set();ws.app.state.native_stream_tasks=retained
@@ -277,6 +302,7 @@ async def run(ws,session_id):
                             # Loss of the media socket must not replay or cancel
                             # a canonical operation already accepted by the ledger.
                             result=await asyncio.shield(task)
+                            if status_speech:status_speech.cancel()
                             early=False
                             if preview:
                                 preview.finish()
@@ -289,7 +315,7 @@ async def run(ws,session_id):
                             if player:
                                 player.cancel()
                                 await asyncio.gather(player,return_exceptions=True)
-                            active_preview=None
+                            active_preview=None;progress=None
                             working=False;last_activity=time.monotonic()
                 async def idle_watch():
                     while True:
@@ -306,6 +332,8 @@ async def run(ws,session_id):
         try:await publish({"kind":"error","code":"voice_stream_closed_check_chat"})
         except Exception:pass
     finally:
+        if status_speech:status_speech.cancel()
+        if status_task:tasks.append(status_task)
         for task in tasks:task.cancel()
         with anyio.CancelScope(shield=True):
             with anyio.move_on_after(3):
