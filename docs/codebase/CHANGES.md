@@ -5236,3 +5236,36 @@ Production acceptance after PR #387 showed repeated schema failures, including p
 
 ### PI06 / PI07 — native Android provider continuation review
 - Android now presents bounded boolean, integer and enumerated provider questions (maximum eight fields, three rounds), reviews exact answers separately, and rechecks account, schema, question and approval digest before submission through the canonical broker. Unknown fields, arbitrary text, stale questions and out-of-range answers fail closed. Rejection remains available. Instrumentation covers answer and stale-question validation. Android and integrated release qualification remain required.
+
+### PR 411 — conversational voice and release corrections
+- `api/agent_platform/first_party_chat.py`: Authorize canonical read-only voice and scope discussion references outside checkpoints. Evaluation remains gated.
+- `api/agent_platform/fish_key_budget.py`: Integrate and qualify bounded conversational voice transport, protocol, policy or regression coverage. Evaluation remains gated.
+- `api/agent_platform/fish_realtime_protocol.py`: Integrate and qualify bounded conversational voice transport, protocol, policy or regression coverage. Evaluation remains gated.
+- `api/agent_platform/fish_realtime_transport.py`: Integrate and qualify bounded conversational voice transport, protocol, policy or regression coverage. Evaluation remains gated.
+- `api/agent_platform/fish_voice_discussion.py`: Integrate and qualify bounded conversational voice transport, protocol, policy or regression coverage. Evaluation remains gated.
+- `api/agent_platform/fish_voice_policy.py`: Integrate and qualify bounded conversational voice transport, protocol, policy or regression coverage. Evaluation remains gated.
+- `api/agent_platform/fish_voice_preview.py`: Integrate and qualify bounded conversational voice transport, protocol, policy or regression coverage. Evaluation remains gated.
+- `api/agent_platform/fish_voice_progress.py`: Integrate and qualify bounded conversational voice transport, protocol, policy or regression coverage. Evaluation remains gated.
+- `api/agent_platform/fish_voice_session.py`: Integrate and qualify bounded conversational voice transport, protocol, policy or regression coverage. Evaluation remains gated.
+- `api/agent_platform/harness.py`: Retain canonical graph and guard conversational inference from tool dispatch. Evaluation remains gated.
+- `api/agent_platform/migrations/20261216_fish_voice_continuity.sql`: Integrate and qualify bounded conversational voice transport, protocol, policy or regression coverage. Evaluation remains gated.
+- `api/agent_platform/openrouter_voice.py`: Enforce authenticated provider choice, session and media authorization, context clearing. Evaluation remains gated.
+- `api/provider_gateway.py`: Validate media provider admission and explicit buffered fallback. Evaluation remains gated.
+- `api/requirements.txt`: Pin reviewed streaming transport dependencies and MessagePack support as applicable. Evaluation remains gated.
+- `api/tests/test_fish_key_budget.py`: Integrate and qualify bounded conversational voice transport, protocol, policy or regression coverage. Evaluation remains gated.
+- `api/tests/test_fish_realtime_protocol.py`: Integrate and qualify bounded conversational voice transport, protocol, policy or regression coverage. Evaluation remains gated.
+- `api/tests/test_fish_realtime_transport.py`: Integrate and qualify bounded conversational voice transport, protocol, policy or regression coverage. Evaluation remains gated.
+- `api/tests/test_fish_voice_discussion.py`: Integrate and qualify bounded conversational voice transport, protocol, policy or regression coverage. Evaluation remains gated.
+- `api/tests/test_fish_voice_policy.py`: Integrate and qualify bounded conversational voice transport, protocol, policy or regression coverage. Evaluation remains gated.
+- `api/tests/test_mcp_host.py`: Expect typed schema-drift rejection and retain no additional invocation assertion. Evaluation remains gated.
+- `api/tests/test_openrouter_voice.py`: Exercise provider admission and session endpoint compatibility. Evaluation remains gated.
+- `web/companion.js`: Manage voice grants, bounded recovery, receipt reconciliation and authorization-safe retry controls. Evaluation remains gated.
+- `web/frontend/scripts/test-openrouter-voice.mjs`: Exercise capture, streaming PCM and acoustic gain behavior. Evaluation remains gated.
+- `web/frontend/src/PersonalTemplate.jsx`: Support compact nonmodal presentation without disconnecting voice. Evaluation remains gated.
+- `web/frontend/src/VoiceOrb.jsx`: Render compact voice, context clearing and explicit provider fallback; disable retry on access denial. Evaluation remains gated.
+- `web/frontend/src/openrouter-voice.js`: Stream recognition and speech, arbitrate event identity and suppress coherent residual echo. Evaluation remains gated.
+- `web/frontend/src/voice-orb.css`: Style compact voice presentation and transcript controls. Evaluation remains gated.
+- `web/frontend/src/workspace-controller.js`: Guard overlapping canonical text and voice dispatch. Evaluation remains gated.
+- `web/frontend/tests/voice-orb.spec.js`: Exercise microphone failure recovery and presentation controls. Evaluation remains gated.
+- `web/main.py`: Relay bounded authenticated recognition WebSockets. Evaluation remains gated.
+- `web/requirements.txt`: Pin reviewed streaming transport dependencies and MessagePack support as applicable. Evaluation remains gated.
