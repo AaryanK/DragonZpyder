@@ -7,6 +7,7 @@ the preview; audio already heard cannot be retracted.
 import asyncio
 import unicodedata
 from .voice_presentation import PhraseBuffer
+from .fish_voice_discussion import SpokenPhrases, canonical_readonly_request
 
 _SAFE_INPUT={"hi","hello","hey","good morning","good evening","namaste","नमस्ते","नमस्कार"}
 _SAFE_PHRASES={"hi","hello","hey","hi there","hello there","hey there",
@@ -25,9 +26,11 @@ def eligible(transcript,choices):
 
 
 class Preview:
-    def __init__(self):
-        self.phrases=asyncio.Queue(maxsize=4)
-        self.buffer=PhraseBuffer()
+    def __init__(self,general=False):
+        self.general=general
+        self.limit=1200 if general else 240
+        self.phrases=asyncio.Queue(maxsize=16 if general else 4)
+        self.buffer=SpokenPhrases() if general else PhraseBuffer()
         self.text=""
         self.invalid=False
         self.ended=False
@@ -38,6 +41,16 @@ class Preview:
         self.invalid=True
         self.cancelled.set()
 
+    def permits(self,transcript,choices):
+        return not choices and (canonical_readonly_request(transcript) if self.general else eligible(transcript,choices))
+
+    def safe_phrase(self,phrase):
+        # General preview is only used with a tool-free graph; suppress markup,
+        # URLs, code and obvious execution claims even in that graph.
+        if not self.general:return normalized(phrase) in {normalized(s) for s in _SAFE_PHRASES}
+        import re
+        return bool(phrase.strip()) and not re.search(r'https?://|sandbox:|[\x60|<>]|\b(?:I (?:have |just )?(?:sent|deleted|uploaded|deployed|scheduled|booked|verified|checked|executed|completed)|payment completed|successfully (?:sent|deployed|deleted))\b',phrase,re.I)
+
     def emit(self,event):
         if self.invalid or self.ended:return
         kind=event.get("type")
@@ -45,14 +58,14 @@ class Preview:
             if self.reset_seen or self.text or self.buffer.pending:self.cancel()
             else:self.reset_seen=True
             return
-        if kind=="tool_status":
+        if kind=="tool_status" or kind=="phase" and event.get("message") in ("Using authorized tools","Execution stopped; recovering checkpoint"):
             self.cancel();return
         if kind!="delta":return
         delta=event.get("text")
-        if not isinstance(delta,str) or len(self.text)+len(self.buffer.pending)+len(delta)>240:
+        if not isinstance(delta,str) or len(self.text)+len(self.buffer.pending)+len(delta)>self.limit:
             self.cancel();return
         for phrase in self.buffer.push(delta):
-            if normalized(phrase) not in {normalized(s) for s in _SAFE_PHRASES} or self.phrases.full():
+            if not self.safe_phrase(phrase) or self.phrases.full():
                 self.cancel();return
             self.text+=phrase
             self.phrases.put_nowait(phrase)
@@ -61,7 +74,7 @@ class Preview:
         self.ended=True
         remaining=self.buffer.finish()
         if remaining.strip():
-            if normalized(remaining) not in {normalized(s) for s in _SAFE_PHRASES} or self.phrases.full():
+            if not self.safe_phrase(remaining) or self.phrases.full():
                 self.cancel()
             else:
                 self.text+=remaining
