@@ -2954,13 +2954,14 @@ async def recover_interrupted_request(db, *, owner, request_id, row, runtime):
                     controls={"termination_reason":control,key:{**item,"resume_id":str(_connection_resume_id(request_id))},
                               "connection_resume":{"root_request_id":admission["root_request_id"],
                                                    "payload":{**admission["payload"],"message":original}}}
-        from .web_research import checkpoint_source_records
+        from .web_research import checkpoint_source_records,merge_source_records
         source_records=checkpoint_source_records(current["messages"]) if current is not None else {}
         from .research_evidence_store import load_source_records
         durable_sources=await load_source_records(db,owner=owner,conversation_id=cid,run_id=request_id)
         # Durable observations include specialist receipts committed before handoff.
-        source_records.update(durable_sources)
-        source_records=dict(list(source_records.items())[:16])
+        source_records={**source_records,**{url:merge_source_records(record,source_records.get(url)) for url,record in durable_sources.items()}}
+        # Prefer durable rows before the bounded checkpoint-only remainder.
+        source_records={url:source_records[url] for url in list(dict.fromkeys([*durable_sources,*source_records]))[:16]}
         response={"conversation_id":str(cid),"request_id":str(request_id),
                   **({"recovery_source_records":list(source_records.values())} if source_records else {}),
                   "message":"Execution was interrupted. Recovered the persisted checkpoint and available files. "
@@ -3920,14 +3921,14 @@ async def _continuation_context(db, *, owner, conversation_id, previous_id, sele
                     and (item.get("format") in ("pdf","docx","xlsx","pptx") or item.get("decode_checked") is True)):
                 recovered_quality.setdefault(item["id"],item)
     retain_quality(report)
-    from .web_research import retained_source_record
+    from .web_research import retained_source_record,merge_source_records
     retained_sources={}
     def retain_sources(value):
         items=value.get("recovery_source_records",[])
         for item in items[:16] if isinstance(items,list) else []:
             record=retained_source_record(item)
-            if record and len(retained_sources)<16:
-                retained_sources.setdefault(record["url"],record)
+            if record and (record["url"] in retained_sources or len(retained_sources)<16):
+                retained_sources[record["url"]]=merge_source_records(retained_sources.get(record["url"]),record)
     retain_sources(report)
     origin=report.get("incomplete_resume")
     requires_reconciliation=(report.get("recovery_requires_reconciliation") is True or

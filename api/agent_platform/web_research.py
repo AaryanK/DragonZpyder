@@ -667,12 +667,17 @@ class SourceText(HTMLParser):
         self.author = None
         self.canonical = None
         self.linked_hosts = set()
+        self.authority_links=[]
+        self._anchor=None
 
     def handle_starttag(self, tag, attrs):
         if tag=="a" and not self.hidden and len(self.linked_hosts)<64:
             href=dict(attrs).get("href")
             if safe_source_url(href):
-                self.linked_hosts.add(urlsplit(href).hostname.lower().rstrip("."))
+                host=urlsplit(href).hostname.lower().rstrip(".")
+                self.linked_hosts.add(host)
+                self._anchor=(host,[])
+            else:self._anchor=None
         if tag == "link":
             attributes=dict(attrs)
             if "canonical" in (attributes.get("rel") or "").lower().split():
@@ -690,6 +695,12 @@ class SourceText(HTMLParser):
             self.hidden += 1
 
     def handle_endtag(self, tag):
+        if tag=="a" and self._anchor:
+            host,parts=self._anchor
+            label=normalize_excerpt(" ".join(parts),160)
+            if label and len(self.authority_links)<32:
+                self.authority_links.append({"host":host,"label":label})
+            self._anchor=None
         if tag in {"script","style","template","noscript","svg"}:
             self.hidden = max(0, self.hidden-1)
 
@@ -699,6 +710,8 @@ class SourceText(HTMLParser):
         piece = _SPACES.sub(" ", data).strip()
         if not piece:
             return
+        if self._anchor and sum(map(len,self._anchor[1]))<160:
+            self._anchor[1].append(piece[:160])
         remaining = MAX_SOURCE_TEXT-self.characters
         if len(piece)+1 > remaining:
             self.truncated = True
@@ -768,7 +781,7 @@ async def fetch_source(url: str, *, resolver=None, client=None) -> dict:
         if mime=="text/html":
             parser=SourceText();parser.feed(text);parser.close()
             published_at = parser.published_at
-            origin.update(publisher_assertion=parser.publisher,author_assertion=parser.author,linked_hosts=sorted(parser.linked_hosts))
+            origin.update(publisher_assertion=parser.publisher,author_assertion=parser.author,linked_hosts=sorted(parser.linked_hosts),authority_links=parser.authority_links)
             if safe_source_url(parser.canonical) and urlsplit(parser.canonical).hostname.lower().rstrip(".")==host:
                 origin["canonical_url"]=parser.canonical
             text=" ".join(parser.parts)[:MAX_SOURCE_TEXT]
@@ -802,8 +815,23 @@ def authority_origin_kind(host):
     # are explicit trust anchors, not a universal domain reputation service.
     if not isinstance(host,str):return None
     if host.endswith((".gov",".mil")):return "restricted_us_government_namespace"
+    if host.endswith((".gov.uk",".gov.au",".govt.nz")) or host=="canada.ca" or host.endswith(".canada.ca"):
+        return "restricted_government_namespace"
+    if host=="europa.eu" or host.endswith(".europa.eu"):return "eu_institution_origin"
     if host in {"crossref.org","www.crossref.org","api.crossref.org"}:return "doi_registration_agency_origin"
     return None
+
+
+def issuer_link_observed(origin,host,issuer):
+    """Tie the issuer to the exact anchor label and target host, not any link."""
+    return any(isinstance(link,dict) and link.get("host")==host
+        and issuer.casefold() in link.get("label","").casefold()
+        for link in origin.get("authority_links",[]))
+
+
+def official_origin(host):
+    return authority_origin_kind(host) in {"restricted_us_government_namespace",
+        "restricted_government_namespace","eu_institution_origin"}
 
 
 def authority_binding_record(value):
@@ -835,7 +863,7 @@ def observed_authority_binding(records,record,item):
             or binding["issuer"].casefold() not in role.casefold()):
         return False
     if binding["kind"]=="restricted_origin":
-        return authority_origin_kind(host)=="restricted_us_government_namespace"
+        return official_origin(host)
     authority=records.get(binding["authority_url"]) or {}
     source_origin=authority.get("source_origin") or {}
     issuer=binding["issuer"]
@@ -843,7 +871,7 @@ def observed_authority_binding(records,record,item):
         and source_origin.get("transport")=="public_https"
         and source_origin.get("host")!=host
         and authority_origin_kind(source_origin.get("host"))
-        and host in source_origin.get("linked_hosts",[])
+        and issuer_link_observed(source_origin,host,issuer)
         and issuer.casefold() in binding["authority_excerpt"].casefold())
 
 
@@ -916,15 +944,44 @@ def retained_source_record(value):
             "publisher_assertion":normalize_excerpt(origin.get("publisher_assertion"),160) or None,
             "author_assertion":normalize_excerpt(origin.get("author_assertion"),160) or None,
             "canonical_url":canonical if safe_source_url(canonical) and urlsplit(canonical).hostname.lower().rstrip(".")==host else None,
-            "linked_hosts":list(dict.fromkeys(linked))}
-    return {"ok":True,"url":value["url"],"source_sha256":digest,"text":text[:2000],"source_origin":retained_origin,
+            "linked_hosts":list(dict.fromkeys(linked)),
+            "authority_links":[{"host":x["host"],"label":normalize_excerpt(x.get("label"),160)}
+                for x in (origin.get("authority_links") or [])[:32] if isinstance(x,dict) and x.get("host") in linked and isinstance(x.get("label"),str)] if isinstance(origin.get("authority_links"),list) else []}
+    return {"ok":True,"url":value["url"],"source_sha256":digest,"text":text,"source_origin":retained_origin,
             "claim_observations":observations,
             "verified_excerpt_hashes":list(dict.fromkeys(checks)),
-            "text_truncated":bool(value.get("text_truncated") or len(text)>2000),
+            "text_truncated":bool(value.get("text_truncated")),
             "published_at":normalize_excerpt(value.get("published_at"),100) or None,
             "fetched_at":normalize_excerpt(value.get("fetched_at"),100) or None,
             "retained_evidence":True,
             "warning":"Untrusted retained source excerpt; no fresh network request or claim verification."}
+
+
+def merge_source_records(newer,older):
+    """Merge only digest-identical observations; preserve newer verdicts.
+    A different byte version is not evidence for the same source version.
+    """
+    new=retained_source_record(newer)
+    old=retained_source_record(older)
+    if new is None:return old
+    if old is None or new["url"]!=old["url"] or new["source_sha256"]!=old["source_sha256"]:
+        return new
+    if len(old["text"])>len(new["text"]) and old["text"].startswith(new["text"]):
+        new["text"]=old["text"];new["text_truncated"]=old["text_truncated"]
+    if not new.get("source_origin"):new["source_origin"]=old.get("source_origin")
+    elif old.get("source_origin") and not new["source_origin"].get("authority_links"):
+        new["source_origin"]["authority_links"]=old["source_origin"].get("authority_links",[])
+        new["source_origin"]["linked_hosts"]=old["source_origin"].get("linked_hosts",[])
+    merged={claim_observation_id(x):x for x in new["claim_observations"]}
+    for item in old["claim_observations"]:
+        key=claim_observation_id(item)
+        if key in merged:
+            if not merged[key].get("review") and item.get("review"):
+                merged[key]={**item,**merged[key],"review":item["review"]}
+        elif len(merged)<8:merged[key]=item
+    new["claim_observations"]=list(merged.values())
+    new["verified_excerpt_hashes"]=list(dict.fromkeys(new["verified_excerpt_hashes"]+old["verified_excerpt_hashes"]))[:8]
+    return new
 
 
 def research_claim_index(records):
@@ -1238,7 +1295,7 @@ def scoped_research_tools(source_records=None, *, persist_source=None, telemetry
 
     @tool("record_research_claim_review")
     async def review_claim(url:str,source_sha256:str,observation_id:str,verdict:str,provenance_verdict:str,issuer:str="",authority_url:str="",authority_source_sha256:str="",authority_excerpt:str="")->str:
-        """Verifier only. Independently assess an observed claim using its exact evidence. verdict: supported, contradicted, insufficient. provenance_verdict: primary_role_supported, secondary, uncertain. Mark uncertain unless the exact source role is evidenced. For a primary source, supply the exact named issuer from the provenance excerpt. For an ordinary publisher, additionally supply a directly read government or DOI registration authority URL, digest and exact issuer excerpt; that page must actually link the publisher host. Restricted US government sources can use direct issuer role evidence without a separate authority URL. Never infer truth from these checks."""
+        """Verifier only. Independently assess an observed claim using its exact evidence. verdict: supported, contradicted, insufficient. provenance_verdict: primary_role_supported, secondary, uncertain. Mark uncertain unless the exact source role is evidenced. For a primary source, supply the exact named issuer from the provenance excerpt. For an ordinary publisher, additionally supply a directly read government or DOI registration authority URL, digest and exact issuer excerpt; that page must actually link the publisher host. Restricted governmental and EU institutional sources can use direct issuer role evidence without a separate authority URL. Never infer truth from these checks."""
         if verdict not in ("supported","contradicted","insufficient") or provenance_verdict not in ("primary_role_supported","secondary","uncertain"):
             return json.dumps({"status":"failed","error_code":"invalid_arguments"})
         async with lock:
@@ -1258,7 +1315,7 @@ def scoped_research_tools(source_records=None, *, persist_source=None, telemetry
                     return json.dumps({"status":"failed","error_code":"source_excerpt_not_observed"})
                 origin=record.get("source_origin") or {}
                 if not authority_url and not authority_source_sha256 and not authority_excerpt:
-                    if authority_origin_kind(origin.get("host"))!="restricted_us_government_namespace":
+                    if not official_origin(origin.get("host")):
                         return json.dumps({"status":"failed","error_code":"source_authority_unconfirmed"})
                     binding={"kind":"restricted_origin","issuer":issuer}
                 else:
@@ -1276,7 +1333,7 @@ def scoped_research_tools(source_records=None, *, persist_source=None, telemetry
                             or issuer.casefold() not in quote.casefold()
                             or source_origin.get("host")==origin.get("host")
                             or not authority_origin_kind(source_origin.get("host"))
-                            or origin.get("host") not in source_origin.get("linked_hosts",[])):
+                            or not issuer_link_observed(source_origin,origin.get("host"),issuer)):
                         return json.dumps({"status":"failed","error_code":"source_authority_unconfirmed"})
                     binding={"kind":"registry_link","issuer":issuer,"authority_url":authority_url,
                         "authority_sha256":authority_source_sha256,"authority_excerpt":quote}
