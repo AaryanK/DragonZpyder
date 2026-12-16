@@ -288,3 +288,6 @@
 @media(prefers-reduced-motion:reduce){
   .dz-voice-orb-circle{transition:none}
 }
+
+.dz-voice-orb-ui .dz-voice-interrupt{align-self:center;min-height:44px;padding:8px 14px;border:1px solid #5e6b80;border-radius:24px;background:#111925;color:#e7edf6;font-size:13px;}
+.dz-voice-orb-ui .dz-voice-interrupt:hover{border-color:#f2ad80;color:#f2ad80;}
