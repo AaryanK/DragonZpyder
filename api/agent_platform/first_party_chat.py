@@ -4127,6 +4127,11 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             **({"delivery_roles":True,"review_objective":objective_message,"research_source_records":research_source_records} if authority is None and payload.interaction_modality=="text" else {}),
             **conversation_artifact_scope,
             **({"authorize":recovery_authority or authority} if recovery_authority or authority else {}))
+    from .research_claim_review import research_requirements
+    from .execution_contract import explicit_artifact_requirements
+    answer_primary,answer_factual=research_requirements(objective_message,True)
+    research_answer_review=({"primary_required":answer_primary} if (answer_primary or answer_factual)
+        and not explicit_artifact_requirements(objective_message) else None)
     automatic = _server_automatic_tools(payload, authority) and recovery_authority is None
     workflow_eligible=(automatic or bool(recovery_scope and recovery_scope.get("durable"))) and payload.interaction_modality=="text"
     workflow_origin=UUID(recovery_scope["root"]) if recovery_scope and recovery_scope.get("durable") else payload.request_id
@@ -4599,6 +4604,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 selected_model, runtime._checkpointer, telemetry=run_telemetry,
                 research_source_records=research_source_records,
                 research_source_persist=research_source_persist,
+                research_answer_review=research_answer_review,
                 **({"client_timezone":client_timezone} if client_timezone else {}),
                 **({"memory_tools":memory_tools} if memory_tools else {}),
                 **({"product_tools":product_tools} if product_tools else {}),
@@ -4939,6 +4945,20 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     for info in generated:
         if info["id"] in artifact_research["missing"]:
             info["delivery_state"]="draft_or_unconfirmed"
+    if not deferred_request and (primary_required or checks_required) and research_answer_review is not None:
+        from .research_claim_review import validate_claim_inventory
+        receipt=research_answer_review.get("receipt")
+        normalized=" ".join(report.get("answer","").split())
+        answer_reviewed=(validate_claim_inventory(receipt,research_source_records,primary_required)
+            and receipt["text_sha256"]==_source_hash(normalized.encode()).hexdigest()
+            and bool(receipt["claims"]))
+        research["answer_claim_review"]={"observed":answer_reviewed,
+            "claim_count":len(receipt["claims"]) if answer_reviewed else 0,"semantic_verified":False}
+        if not answer_reviewed and report["status"]=="completed":
+            from .runtime import reconcile_failure_response
+            reconcile_failure_response(report,"research_evidence_missing",
+                "The exact final answer has not received complete independent material-claim review.")
+            if emit is not None:emit({"type":"reset"})
     if artifact_research["missing"] and report["status"]=="completed":
         from .runtime import reconcile_failure_response
         reconcile_failure_response(report,"research_evidence_missing",

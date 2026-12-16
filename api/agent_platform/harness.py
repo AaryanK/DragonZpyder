@@ -540,7 +540,7 @@ def bounded_inference_recovery(telemetry=None):
     return retry_provider_failure
 
 
-def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthetic_tools=None, delegated_tools=None, computer_run=None, computer_artifacts=None, artifact_tools=None, media_run=None, workflow_tools=None, memory_tools=None, product_tools=None, product_surface="dragonzpyder", interaction_modality="text", telemetry=None, client_surface=None, client_timezone=None, research_source_records=None, research_source_persist=None):
+def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthetic_tools=None, delegated_tools=None, computer_run=None, computer_artifacts=None, artifact_tools=None, media_run=None, workflow_tools=None, memory_tools=None, product_tools=None, product_surface="dragonzpyder", interaction_modality="text", telemetry=None, client_surface=None, client_timezone=None, research_source_records=None, research_source_persist=None, research_answer_review=None):
     """Compose real LangChain primitives without making a provider request."""
     virtual_state = StateBackend()
     # Explicit staging/test injection only. Never enable synthetic business tools
@@ -600,7 +600,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
     if allow_search:
         from .web_research import web_search, scoped_research_tools
         read_sources = os.getenv("DRAGONZPYDER_AGENT_WEB_FETCH_ENABLED") == "1"
-        bound_research=scoped_research_tools(research_source_records,persist_source=research_source_persist,telemetry=telemetry)
+        bound_research=scoped_research_tools(research_source_records,persist_source=research_source_persist,telemetry=telemetry,answer_review=research_answer_review)
         search_tools=bound_research[:4] if read_sources else bound_research[:1]
         research_review_tools=bound_research[4:] if read_sources else []
         prompt += (
@@ -795,6 +795,8 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
     if research_review_tools:
         verifier_tools.extend(research_review_tools)
         prompt += "\nFor requested primary-source or independently verified research, record material claim observations, then delegate a verifier to inspect_research_claims_for_review and record_research_claim_review. Report any contradictory or insufficient evidence. Retrieve the official issuer or registration authority when identity is material; the verifier checks exact source role, issuer, authoritative host link and numeric literal agreement. For explicit factual verification or primary-source work involving files, keep material claim statements identical to their recorded reviewed claims. Delegate full file text inspection, criterion review, and record_artifact_research_review for every requested file revision before delivery. Resolve unsupported claims or regenerate and recheck the exact new revision. Do not repeat unsupported facts in final deliverables. A reviewer opinion is not proof of external truth."
+    if any(t.name=="record_research_answer_review" for t in research_review_tools):
+        prompt += "\nFor this answer-only factual verification request, delegate the complete proposed final answer to the verifier after source claim review. Ask the verifier to use record_research_answer_review and report unsupported statements. Return the exact reviewed answer, including citations, without adding unreviewed claims; any change requires review again."
     if artifact_tools:
         from .file_skills import authoring_skill_tool
         artifact_tools.append(authoring_skill_tool())

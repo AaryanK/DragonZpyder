@@ -1008,7 +1008,7 @@ def checkpoint_source_records(messages):
     return records
 
 
-def scoped_research_tools(source_records=None, *, persist_source=None, telemetry=None):
+def scoped_research_tools(source_records=None, *, persist_source=None, telemetry=None, answer_review=None):
     """Per-graph source grants, automatic reads, shared cache and recovery evidence."""
     records=source_records if isinstance(source_records,dict) else {}
     recovered={url:record for url,value in list(records.items())[:16]
@@ -1286,4 +1286,19 @@ def scoped_research_tools(source_records=None, *, persist_source=None, telemetry
             return json.dumps({"status":"returned","observation_id":observation_id,
                 "review":item["review"],"durable_evidence_saved":durable,
                 "semantic_claim_verified":False,"primary_source_verified":False})
-    return [search,fetch,verify_excerpt,observe_claim,inspect_claims,review_claim]
+    @tool("record_research_answer_review")
+    async def review_answer(draft:str,assessments:list[dict],material_claims_complete:bool,no_external_claims:bool=False)->str:
+        """Verifier only. Independently inspect the complete proposed final answer. Enumerate every material external factual statement using its exact reviewed claim_sha256 and exact draft excerpt. Reject unsupported statements and request correction. The root must return the same reviewed draft; changed text requires renewed review. This is reviewer coverage, not proof of truth."""
+        from .research_claim_review import make_claim_inventory
+        try:
+            if not isinstance(answer_review,dict) or len(draft)>32000:
+                raise ValueError("Review unavailable")
+            async with lock:
+                receipt=make_claim_inventory(draft,assessments,material_claims_complete,no_external_claims,
+                    records,answer_review["primary_required"])
+                answer_review["receipt"]=receipt
+            return json.dumps({"status":"returned","reviewed_claims":len(receipt["claims"]),
+                "text_sha256":receipt["text_sha256"],"semantic_verified":False})
+        except (TypeError,ValueError,KeyError):
+            return json.dumps({"status":"failed","error_code":"source_evidence_unavailable"})
+    return [search,fetch,verify_excerpt,observe_claim,inspect_claims,review_claim]+([review_answer] if isinstance(answer_review,dict) else [])
