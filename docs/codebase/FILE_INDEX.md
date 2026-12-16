@@ -1135,3 +1135,20 @@ Existing paths: `web/main.py`, `web/frontend/src/runtime.jsx`, `web/frontend/src
 - [`web/frontend/src/PersonalMemoryControls.jsx`](../../web/frontend/src/PersonalMemoryControls.jsx) — Account memory consent controls, digest-bound correction, explicit preference review; no silent storage or automatic execution.
 - [`api/tests/test_personal_knowledge.py`](../../api/tests/test_personal_knowledge.py) — Two-owner memory, correction, consent, conflict and bounded history search fixtures.
 - [`android/app/src/main/java/xyz/dragonzpyder/android/PersonalMemoryContract.java`](../../android/app/src/main/java/xyz/dragonzpyder/android/PersonalMemoryContract.java) — Native account memory settings, exact correction and readback receipt validation.
+
+### Conversational voice runtime
+- [`api/agent_platform/fish_key_budget.py`](../../api/agent_platform/fish_key_budget.py) — Provider key scope and credit admission.
+- [`api/agent_platform/fish_realtime_protocol.py`](../../api/agent_platform/fish_realtime_protocol.py) — Bounded MessagePack media protocol.
+- [`api/agent_platform/fish_realtime_transport.py`](../../api/agent_platform/fish_realtime_transport.py) — Metered WebSocket recognition and synthesis.
+- [`api/agent_platform/fish_voice_discussion.py`](../../api/agent_platform/fish_voice_discussion.py) — Read-only conversation and semantic routing.
+- [`api/agent_platform/fish_voice_policy.py`](../../api/agent_platform/fish_voice_policy.py) — Durable budget and encrypted context policy.
+- [`api/agent_platform/fish_voice_preview.py`](../../api/agent_platform/fish_voice_preview.py) — Canonical conversational speech previews.
+- [`api/agent_platform/fish_voice_progress.py`](../../api/agent_platform/fish_voice_progress.py) — Read-only execution progress projection.
+- [`api/agent_platform/fish_voice_session.py`](../../api/agent_platform/fish_voice_session.py) — Authenticated recognition and speech orchestration.
+- [`api/agent_platform/migrations/20261216_fish_voice_continuity.sql`](../../api/agent_platform/migrations/20261216_fish_voice_continuity.sql) — Enhanced voice context and budget schema.
+- [`api/tests/test_fish_key_budget.py`](../../api/tests/test_fish_key_budget.py) — Provider budget regression cases.
+- [`api/tests/test_fish_realtime_protocol.py`](../../api/tests/test_fish_realtime_protocol.py) — Protocol event regression cases.
+- [`api/tests/test_fish_realtime_transport.py`](../../api/tests/test_fish_realtime_transport.py) — Transport and cancellation regression cases.
+- [`api/tests/test_fish_voice_discussion.py`](../../api/tests/test_fish_voice_discussion.py) — Discussion concurrency regression cases.
+- [`api/tests/test_fish_voice_policy.py`](../../api/tests/test_fish_voice_policy.py) — Policy and routing regression cases.
+- [`docs/voice-conversational-rollout.md`](../../docs/voice-conversational-rollout.md) — Evaluation controls and release gates.
