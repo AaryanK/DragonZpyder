@@ -4913,6 +4913,10 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     research["distinct_observed_claims"]=len({item["claim_sha256"] for item in observations})
     research["primary_provenance_observations"]=sum(item["provenance"] in ("direct_statement","original_research","official_record") for item in observations)
     research["contradictory_claim_observations"]=sum(item["relationship"]=="contradicts" for item in observations)
+    reviewed=[item for item in observations if isinstance(item.get("review"),dict)]
+    research["independent_claim_reviews"]=len(reviewed)
+    research["independent_support_observations"]=sum(item["review"]["verdict"]=="supported" for item in reviewed)
+    research["independent_primary_role_observations"]=sum(item["review"]["provenance_verdict"]=="primary_role_supported" and item["review"]["verdict"]=="supported" for item in reviewed)
     research["primary_source_status_verified"]=False
     methods = report.get("execution_methods", {})
     if (not deferred_request and "web_retrieval" in methods.get("expected",[]) and research["unique_sources"]==0
