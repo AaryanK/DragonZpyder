@@ -32,11 +32,15 @@ _REASONS = frozenset({"graph_recursion_limit","model_call_limit","tool_call_limi
 
 
 _DIAGNOSTIC_CODES=frozenset(["mcp_action_not_advertised","action_policy_denied","local_permission_denied","invalid_arguments","http_auth_denied","http_not_found","http_rate_limited","http_client_error","http_server_error","http_redirect","transport_connect","transport_timeout","transport_protocol","provider_timeout","sdk_validation","sdk_protocol","tool_unavailable","endpoint_rejected","child_rejected","schema_changed","output_schema","connection_failure","approval_required","source_url_not_granted","source_read_quota_exhausted","research_search_quota_exhausted","source_read_denied","research_provider_unavailable","agent_tool_batch_rejected","filesystem_namespace_mismatch","filesystem_not_found","strategy_change_required","source_excerpt_not_observed","artifact_quality_requirements_unmet"])
+_DIAGNOSTIC_CODES=_DIAGNOSTIC_CODES | frozenset(["source_read_failed","source_evidence_unavailable","computer_cleanup_unconfirmed","computer_operation_unconfirmed","owner_concurrency_exhausted","global_concurrency_exhausted","owner_spend_reservation_exhausted","global_spend_reservation_exhausted","graph_recursion_limit","model_call_limit","tool_call_limit","tool_exposure_limit","cancelled","deadline_exceeded","permission_denied","internal_error","output_limit","provider_unavailable","rate_limited","provider_rejected","authorization_required","effect_unconfirmed","missing_receipt","resource_exhausted","connection_required","retry_exhausted","policy_denied"])
 _DIAGNOSTIC_TOOLS=frozenset({"prepare_mcp_action","create_workspace_document","describe_mcp_action","invoke_tool","describe_tool","web_search","web_fetch","verify_source_excerpt","inspect_workspace_document","ls","glob","grep","read_file","write_file","edit_file"})
 
 def safe_tool_error_code(output):
     """Retain only known fixed codes from trusted top-level tool envelopes."""
-    if getattr(output,"type",None)!="tool" or getattr(output,"name",None) not in _DIAGNOSTIC_TOOLS:
+    from .tool_outcomes import NATIVE_CONTROL
+    name=getattr(output,"name",None)
+    if getattr(output,"type",None)!="tool" or not isinstance(name,str) or (
+            name not in _DIAGNOSTIC_TOOLS and name not in NATIVE_CONTROL and not name.startswith("computer_")):
         return None
     import json
     value=getattr(output,"content",None)
@@ -49,15 +53,48 @@ def safe_tool_error_code(output):
             return None
     if not isinstance(value,dict):
         return None
-    code=value.get("error_code")
+    code=value.get("error_code") or value.get("code")
     if code is None and isinstance(value.get("receipt"),dict):
         code=value["receipt"].get("error_code")
-    return code if isinstance(code,str) and code in _DIAGNOSTIC_CODES else None
+    if isinstance(code,str) and code in _DIAGNOSTIC_CODES:return code
+    if name.startswith("computer_"):
+        if value.get("timed_out") is True:return "transport_timeout"
+        if value.get("exit_code") not in (None,0):return "child_rejected"
+        reason=value.get("reason")
+        if isinstance(reason,str) and reason in _DIAGNOSTIC_CODES:return reason
+    return None
+
+
+def safe_exception_code(error):
+    """Classify typed exceptions only; never inspect exception text."""
+    import asyncio
+    import httpx
+    from .gateway_protocol import AgentProtocolError
+    from .computer_run import ComputerAdmissionDenied
+    if isinstance(error,(AgentProtocolError,ComputerAdmissionDenied)):
+        code=error.code
+        if isinstance(code,str) and code in _DIAGNOSTIC_CODES:return code
+    if isinstance(error,asyncio.CancelledError):return "cancelled"
+    if isinstance(error,(TimeoutError,httpx.TimeoutException)):return "transport_timeout"
+    if isinstance(error,httpx.ConnectError):return "transport_connect"
+    if isinstance(error,httpx.ProtocolError):return "transport_protocol"
+    if isinstance(error,httpx.HTTPStatusError):
+        status=error.response.status_code
+        if status in (401,403):return "http_auth_denied"
+        if status==429:return "http_rate_limited"
+        if status==404:return "http_not_found"
+        return "http_server_error" if status>=500 else "http_client_error"
+    if isinstance(error,PermissionError):return "permission_denied"
+    if isinstance(error,(ValueError,TypeError)):return "invalid_arguments"
+    return {"GraphRecursionError":"graph_recursion_limit",
+        "ModelCallLimitExceededError":"model_call_limit",
+        "ToolCallLimitExceededError":"tool_call_limit"}.get(type(error).__name__,"internal_error")
+
 
 def tool_family(name):
     if not isinstance(name,str):
         return "other"
-    if name in _NATIVE or name in {"select_capabilities","memory_search","discover_workflow_tools","discover_mcp_actions","describe_mcp_action","prepare_mcp_action","discover_events"}:
+    if name in _NATIVE or name in {"verify_source_excerpt","observe_source_claim","select_capabilities","memory_search","discover_workflow_tools","discover_mcp_actions","describe_mcp_action","prepare_mcp_action","discover_events"}:
         return name
     if name in {"search_apps","search_tools","describe_tool","invoke_tool","operly_search","operly_execute"}:
         return name
@@ -100,11 +137,24 @@ class RunTelemetry(BaseCallbackHandler):
         self._retry_history=[]
         self._execution_limits={}
         self._execution_started=None
+        self._scoped_limits={}
+
 
     def record_execution_limits(self,*,deadline_seconds,graph_supersteps):
         with self._lock:
             self._execution_started=self._clock()
             self._execution_limits={"deadline_ms":int(deadline_seconds*1000),"recursion":int(graph_supersteps)}
+
+    def record_scoped_limits(self,scope,limits):
+        # Distinguish per-agent limits from global budgets. Do not guess which
+        # specialist exhausted its limit from a top-level exception.
+        if scope not in {"supervisor","analyst","verifier","builder","researcher","computer","shared_research"}:
+            return
+        keys={"model_calls","delegations","web_search_calls","eval_calls","memory_search_calls",
+              "user_history_search_calls","appearance_update_calls","user_context_get_calls","user_chats_search_calls",
+              "computer_calls","deadline_ms","source_reads"}
+        bounded={k:v for k,v in limits.items() if k in keys and type(v) is int and 0<v<=1000000}
+        with self._lock:self._scoped_limits[scope]=bounded
 
     def _remember_parent(self,run_id,parent_run_id,index=None,is_task=False):
         if run_id in self._relationships:
@@ -155,7 +205,7 @@ class RunTelemetry(BaseCallbackHandler):
                 "available":number(available),"requested":number(requested),
                 "exposed":number(exposed),"capacity":number(capacity)})
 
-    def record_boundary(self,stage,outcome,*,duration_ms=None,result_count=None,connection_key=None,score_count=None,mean_score=None,resource_id=None):
+    def record_boundary(self,stage,outcome,*,duration_ms=None,result_count=None,connection_key=None,score_count=None,mean_score=None,resource_id=None,error_code=None):
         # Fixed operational codes only. No raw errors, content, account IDs,
         # connector aliases, computer commands, or model-generated labels.
         if stage not in {"model_escalation","model_provider_fallback","model_provider_retry","pure_discovery_cache",
@@ -181,6 +231,7 @@ class RunTelemetry(BaseCallbackHandler):
                 "duration_ms":round(duration,3) if duration is not None else None,"result_count":count,"connection_key":key,
                 "score_count":scored,"mean_backend_score":round(score,6) if score is not None else None,
                 "operation_id":current_operation_id(),
+                "error_code":error_code if isinstance(error_code,str) and error_code in _DIAGNOSTIC_CODES else None,
                 "resource_id":resource_id if isinstance(resource_id,str) and re.fullmatch(r"[0-9a-f]{32}",resource_id) else None})
 
     def record_retry(self,operation_id,attempt,outcome,reason_code,effect_certainty):
@@ -357,7 +408,7 @@ class RunTelemetry(BaseCallbackHandler):
         self._finish(run_id,"returned",usage,proposed_count)
 
     def on_llm_error(self,error,*,run_id,**kwargs):
-        self._finish(run_id,"failed")
+        self._finish(run_id,"failed",error_code=safe_exception_code(error))
 
     def on_tool_end(self,output,*,run_id,**kwargs):
         outcome=tool_outcome(output)
@@ -431,7 +482,7 @@ class RunTelemetry(BaseCallbackHandler):
                     "semantic_claims_verified":False}
 
     def on_tool_error(self,error,*,run_id,**kwargs):
-        self._finish(run_id,"failed")
+        self._finish(run_id,"failed",error_code=safe_exception_code(error))
 
     def journal_observations(self):
         # Only fixed callback fields, no ancestry IDs or content. The writer
@@ -461,8 +512,19 @@ class RunTelemetry(BaseCallbackHandler):
                 details.append({"sequence":len(details)+1,"call_sequence":event["sequence"],
                     "operation_id":event.get("operation_id"),"stage":"admission" if event.get("error_code") in {"filesystem_namespace_mismatch","strategy_change_required"} else "execution","tool_family":category,"reason_code":event.get("error_code","other"),
                     "effect_certainty":"not_dispatched" if event.get("error_code") in {"filesystem_namespace_mismatch","strategy_change_required"} else "unknown"})
+            for boundary in self._boundaries:
+                if boundary["outcome"] not in ("failed","denied","unconfirmed","cancelled") or not boundary.get("error_code"):
+                    continue
+                stage=boundary["stage"]
+                if not stage.startswith("computer_"):continue
+                details.append({"sequence":len(details)+1,"call_sequence":None,
+                    "operation_id":boundary.get("operation_id"),"tool_family":"computer",
+                    "stage":"admission" if stage=="computer_admission" else "cleanup" if stage=="computer_cleanup" else "execution",
+                    "reason_code":boundary["error_code"],
+                    "effect_certainty":"not_dispatched" if stage=="computer_admission" else "unknown"})
             diagnostics={}
             if details: diagnostics["tool_failure_details"]=details[:256]
+            diagnostics["tool_failure_details_omitted"]=max(0,len(details)-256)
             if self._context_attribution: diagnostics["context_attribution"]=[dict(row) for row in self._context_attribution]
             diagnostics["context_attribution_omitted"]=self._context_omitted
             retry=[{"sequence":i+1,"kind":"retry" if b["stage"]=="model_provider_retry" else "fallback",
@@ -480,6 +542,20 @@ class RunTelemetry(BaseCallbackHandler):
                     "graph_recursion_limit":("graph_recursion_limit","harness",None),
                     "model_call_limit":("model_call_limit","harness","inference"),
                     "tool_call_limit":("tool_call_limit","harness","tool_execution"),
+                    "inference_limit_reached":("rate_limited","provider","inference"),
+                    "inference_payment_required":("provider_rejected","provider","inference"),
+                    "inference_provider_access_denied":("authorization_required","provider","inference"),
+                    "inference_request_rejected":("provider_rejected","provider","inference"),
+                    "inference_tool_selection_rejected":("policy_denied","provider","inference"),
+                    "tool_exposure_limit":("tool_exposure_limit","harness","admission"),
+                    "external_approval_required":("approval_required","policy","admission"),
+                    "external_connection_required":("connection_required","policy","admission"),
+                    "external_outcome_unconfirmed":("effect_unconfirmed","provider","tool_execution"),
+                    "computer_execution_unconfirmed":("computer_operation_unconfirmed","harness","tool_execution"),
+                    "research_evidence_missing":("missing_receipt","harness","verification"),
+                    "artifact_not_delivered":("missing_receipt","harness","verification"),
+                    "media_not_delivered":("missing_receipt","harness","verification"),
+                    "execution_requirements_unmet":("missing_receipt","harness","verification"),
                     "cancelled":("cancelled","user",None),
                     "artifact_requirements_unmet":("artifact_quality_requirements_unmet","harness","verification")}
                 code,source,phase=reasons.get(termination_reason,("other",None,None))
@@ -496,6 +572,7 @@ class RunTelemetry(BaseCallbackHandler):
                     "limit":limit,"configured":configured,"consumed":consumed,
                     "outstanding_calls":len(self._active),"effect_certainty":"unknown"}]
             if self._execution_limits:diagnostics["configured_execution_limits"]=dict(self._execution_limits)
+            if self._scoped_limits:diagnostics["configured_scoped_limits"]={k:dict(v) for k,v in self._scoped_limits.items()}
             import os,re
             sha=os.getenv("RAILWAY_GIT_COMMIT_SHA","")
             if re.fullmatch(r"[a-f0-9]{40}",sha):

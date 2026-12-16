@@ -373,7 +373,7 @@ async def _qualify_selected_document(binding,media_run,file_id,requirements,repa
         prepared=await _layout_repair_source(binding,fid=fid,kind=kind,digest=digest,row=row,issues=issues)
         if prepared is None:return None
         data,spec,structural=prepared
-        if structural["requirements_missing"]:return None
+        if structural.get("requirements_missing"):return None
         candidate_digest=hashlib.sha256(data).hexdigest()
         if candidate_digest==digest:return None
         name=info["filename"].rsplit(".",1)[0][:155]+" - repaired."+kind
@@ -451,7 +451,7 @@ async def _durable_document_repair(binding,media_run,*,fid,info,kind,source_revi
     if existing is None:
         data,structural=prepared_data,prepared_structure
         candidate_digest=hashlib.sha256(data).hexdigest()
-        if structural["requirements_missing"] or candidate_digest==digest:
+        if structural.get("requirements_missing") or candidate_digest==digest:
             return {"status":"needs_repair","reason":"candidate_structural_check_failed","repaired_artifact":None}
         await media_run.authorize()
         async with binding.db_factory() as db:
@@ -476,7 +476,7 @@ async def _durable_document_repair(binding,media_run,*,fid,info,kind,source_revi
         structural=prepared_structure
     else:
         structural=await asyncio.to_thread(native_quality_evidence,kind,data,spec)
-    if structural["requirements_missing"]:
+    if structural.get("requirements_missing"):
         return {"status":"needs_repair","reason":"candidate_structural_check_failed","repaired_artifact":None}
     if defer_review:
         return {"status":"incomplete","reason":"candidate_staged","repaired_artifact":None}

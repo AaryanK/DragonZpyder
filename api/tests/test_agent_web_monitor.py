@@ -261,7 +261,7 @@ def test_source_grants_are_run_scoped_and_single_attempt(monkeypatch):
     async def fetch(value):calls.append(value);return {"ok":True,"url":value,"text":"Synthetic source"}
     monkeypatch.setattr(w,"search_sources",search);monkeypatch.setattr(w,"fetch_source",fetch)
     async def run():
-        a,b=w.scoped_research_tools();_,other=w.scoped_research_tools()
+        a,b=w.scoped_research_tools()[:2];_,other=w.scoped_research_tools()[:2]
         assert "error" in json.loads(await b.ainvoke({"url":url}))
         report=json.loads(await a.ainvoke({"query":"synthetic source"}))
         assert report["sources_read"]==1 and report["source_reads"][0]["text"]=="Synthetic source"
@@ -407,7 +407,7 @@ def test_ollama_is_selected_by_both_agent_search_entrypoints(monkeypatch):
     monkeypatch.setattr(w, "research_sources", research)
     async def run():
         await w.web_search.ainvoke({"query": "public research"})
-        search, _ = w.scoped_research_tools()
+        search, _ = w.scoped_research_tools()[:2]
         await search.ainvoke({"query": "public research"})
     asyncio.run(run())
     assert calls == ["ollama", "ollama"]
@@ -520,7 +520,7 @@ def test_shared_research_budget_preserves_explicit_reads_and_rate_limit_repair(m
     monkeypatch.setattr(w,"fetch_source",fetch)
     monkeypatch.setattr(w.asyncio,"sleep",sleep)
     async def run():
-        search, read = w.scoped_research_tools()
+        search, read = w.scoped_research_tools()[:2]
         report=json.loads(await search.ainvoke({"query":"first research"}))
         assert report["search_retry_count"]==1 and report["source_reads_remaining"]==6
         assert len(reads)==2 and sleeps==[1.0]
@@ -544,7 +544,7 @@ def test_recovered_source_excerpt_is_reused_without_network_or_new_grant(monkeyp
     monkeypatch.setattr(w,"fetch_source",unexpected)
     async def run():
         records={url:record,"https://example.org/bad":{"ok":True}}
-        _,fetch=w.scoped_research_tools(records)
+        _,fetch=w.scoped_research_tools(records)[:2]
         result=json.loads(await fetch.ainvoke({"url":url}))
         assert result["retained_evidence"] and result["source_sha256"]=="a"*64
         assert result["text"]=="Prior exact source excerpt"

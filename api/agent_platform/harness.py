@@ -271,6 +271,9 @@ def specialist_specs(models: dict | None = None, search_tools=None, client_timez
         })
     from .client_clock import clock_guidance
     for spec in specs:
+        if telemetry is not None and hasattr(telemetry,"record_scoped_limits"):
+            telemetry.record_scoped_limits(spec["name"],{"model_calls":specialist_limit,
+                **({"web_search_calls":20 if os.getenv("RAILWAY_ENVIRONMENT_NAME")=="production" else 2} if spec["name"]=="researcher" else {})})
         spec["middleware"]=[correlated_tool_dispatch(telemetry),failure_aware_tool_strategy(),*spec["middleware"]]
         spec["system_prompt"] += "\n" + TOOL_BATCH_GUIDANCE + clock_guidance(client_timezone)
         if os.getenv("DRAGONZPYDER_AGENT_USE_GATEWAY") == "1":
@@ -1027,6 +1030,22 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
         "surface": surface_tools,
         "verification": [check_quadratic_gradient_step, check_trilinear_interpolation, *clock_tools(client_timezone)],
     })
+    if telemetry is not None and hasattr(telemetry,"record_scoped_limits"):
+        production=os.getenv("RAILWAY_ENVIRONMENT_NAME")=="production"
+        limits={"model_calls":16 if product_surface=="admin" else PRODUCTION_MODEL_TURNS if production else (24 if stress_mode else 16),
+            "delegations":24 if production else (4 if stress_mode else 3)}
+        if allow_search:limits["web_search_calls"]=40 if production else 5
+        if quickjs_enabled:limits["eval_calls"]=24 if production else 4
+        if memory_tools:limits["memory_search_calls"]=3
+        for name,limit in (("user_history_search",3),("appearance_update",3),("user_context_get",5),("user_chats_search",3)):
+            if any(t.name==name for t in product_tools):limits[name+"_calls"]=limit
+        telemetry.record_scoped_limits("supervisor",limits)
+        if allow_search:
+            from .web_research import MAX_SEARCHES_PER_RUN,MAX_FETCHES_PER_RUN
+            telemetry.record_scoped_limits("shared_research",{"web_search_calls":MAX_SEARCHES_PER_RUN,"source_reads":MAX_FETCHES_PER_RUN})
+        if computer_run is not None:
+            grant=getattr(computer_run,"_grant",None)
+            if grant is not None:telemetry.record_scoped_limits("computer",{"computer_calls":grant.max_calls,"deadline_ms":grant.deadline_seconds*1000})
     return create_deep_agent(
         model=model,
         tools=root_tools,
