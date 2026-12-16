@@ -194,7 +194,7 @@ Return actionable corrections and a clear pass/fail/unknown.
 """
 
 
-def specialist_specs(models: dict | None = None, search_tools=None, client_timezone=None, *, backend=None, default_model=None) -> list[dict]:
+def specialist_specs(models: dict | None = None, search_tools=None, client_timezone=None, *, backend=None, default_model=None, telemetry=None) -> list[dict]:
     """Delegation profiles. Optional operator-approved model specialization."""
     models = models or {}
     # Extended reasoning budgets require explicit metered-operator opt-in.
@@ -273,7 +273,7 @@ def specialist_specs(models: dict | None = None, search_tools=None, client_timez
     for spec in specs:
         spec["system_prompt"] += "\n" + TOOL_BATCH_GUIDANCE + clock_guidance(client_timezone)
         if os.getenv("DRAGONZPYDER_AGENT_USE_GATEWAY") == "1":
-            spec["middleware"] = [bounded_inference_recovery(), *spec["middleware"]]
+            spec["middleware"] = [bounded_inference_recovery(telemetry), *spec["middleware"]]
         if spec["name"] in models:
             spec["model"] = models[spec["name"]]
         if backend is not None:
@@ -369,6 +369,32 @@ def early_gateway_compaction(model, backend):
     return [SummarizationMiddleware(**options)]
 
 
+def correlated_tool_dispatch(telemetry):
+    """Bind a single actual tool call to its authorized request; no replay."""
+    from langchain.agents.middleware import wrap_tool_call
+    from .inference_telemetry import operation_context,tool_operation_id
+    from .tool_outcomes import tool_outcome
+    @wrap_tool_call
+    async def correlate(request,handler):
+        operation=tool_operation_id(request.tool_call.get("id"))
+        token=operation_context.set(operation)
+        try:
+            if telemetry is not None:
+                telemetry.record_boundary("tool_dispatch","attempted")
+            result=await handler(request)
+            if telemetry is not None:
+                outcome=tool_outcome(result)
+                telemetry.record_boundary("tool_dispatch",outcome if outcome in {"returned","failed","unknown"} else "unknown")
+            return result
+        except BaseException:
+            if telemetry is not None:
+                telemetry.record_boundary("tool_dispatch","unconfirmed")
+            raise
+        finally:
+            operation_context.reset(token)
+    return correlate
+
+
 def adaptive_output_schedule(request):
     """Use the already configured model ceiling, never grant more spending authority."""
     model=getattr(request,"model",None)
@@ -402,9 +428,9 @@ def adaptive_output_schedule(request):
         # Short answers and discovery calls have no reason to reserve the
         # full authoring budget. A genuinely truncated output can grow below.
         preferred=min(int(raw),3072 if synthesis else 4096)
+    from .inference_telemetry import role_context
+    ceiling=min(ceiling,16384 if role_context.get()=="supervisor" else 4096)
     initial=min(ceiling,preferred)
-    if initial==ceiling:
-        return None
     return initial,ceiling,settings
 
 
@@ -439,12 +465,23 @@ def bounded_inference_recovery(telemetry=None):
         attempt = with_budget(request)
         repairs = 0
         retrying = False
+        from uuid import uuid4
+        from .inference_telemetry import operation_context
+        operation=uuid4().hex
+        retry_number=1
+        retry_reason=None
+        certainty="unknown"
         while True:
             try:
-                result = await handler(attempt)
+                token=operation_context.set(operation)
+                try:
+                    result = await handler(attempt)
+                finally:
+                    operation_context.reset(token)
             except Exception as exc:
                 if retrying and telemetry is not None:
                     telemetry.record_boundary("model_provider_retry","unconfirmed")
+                    telemetry.record_retry(operation,retry_number,"unconfirmed",retry_reason,certainty)
                 code = inference_failure_code(exc)
                 repair = code in {"INFERENCE_OUTPUT_LIMIT_REACHED", "INFERENCE_INVALID_TOOL_ARGUMENTS",
                                   "INFERENCE_TOOL_BATCH_REJECTED"}
@@ -481,11 +518,16 @@ def bounded_inference_recovery(telemetry=None):
                 else:
                     raise
                 retrying = True
+                retry_number += 1
+                retry_reason={"INFERENCE_OUTPUT_LIMIT_REACHED":"output_limit","INFERENCE_INVALID_TOOL_ARGUMENTS":"invalid_arguments","INFERENCE_TOOL_BATCH_REJECTED":"agent_tool_batch_rejected","INFERENCE_PROVIDER_UNAVAILABLE":"provider_unavailable"}[code]
+                certainty="not_dispatched" if repair else "unknown"
                 if telemetry is not None:
+                    telemetry.record_retry(operation,retry_number,"attempted",retry_reason,certainty)
                     telemetry.record_boundary("model_provider_retry","attempted")
                 continue
             if retrying and telemetry is not None:
                 telemetry.record_boundary("model_provider_retry","returned")
+                telemetry.record_retry(operation,retry_number,"returned",retry_reason,certainty)
             return result
 
     return retry_provider_failure
@@ -1005,6 +1047,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
                 tool_token_limit_before_evict=16000 if os.getenv("RAILWAY_ENVIRONMENT_NAME")=="production" else 8000,
             ),
             TodoListMiddleware(),
+            correlated_tool_dispatch(telemetry),
             virtual_filesystem_preflight(computer_bound=computer_run is not None, artifacts_bound=bool(artifact_tools)),
             failure_aware_tool_strategy(),
             stop_repeating_agent,
@@ -1033,6 +1076,6 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
             ] if allow_search else []),
         ],
         subagents=[] if product_surface=="admin" else specialist_specs(specialist_models, search_tools=search_tools,
-                                   client_timezone=client_timezone, backend=virtual_state, default_model=model),
+                                   client_timezone=client_timezone, backend=virtual_state, default_model=model, telemetry=telemetry),
         system_prompt=prompt + "\n" + TOOL_BATCH_GUIDANCE,
     )

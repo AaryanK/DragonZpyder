@@ -14,6 +14,7 @@ from time import monotonic_ns
 from langchain_core.callbacks import BaseCallbackHandler
 
 from .tool_outcomes import tool_outcome
+from .inference_telemetry import current_operation_id
 
 _MAX_ACTIVE = 256
 _MAX_OBSERVATIONS = 256
@@ -96,6 +97,7 @@ class RunTelemetry(BaseCallbackHandler):
         self._direct_sources=set()
         self._context_attribution=[]
         self._context_omitted=0
+        self._retry_history=[]
 
     def _remember_parent(self,run_id,parent_run_id,index=None,is_task=False):
         if run_id in self._relationships:
@@ -146,13 +148,13 @@ class RunTelemetry(BaseCallbackHandler):
                 "available":number(available),"requested":number(requested),
                 "exposed":number(exposed),"capacity":number(capacity)})
 
-    def record_boundary(self,stage,outcome,*,duration_ms=None,result_count=None,connection_key=None,score_count=None,mean_score=None):
+    def record_boundary(self,stage,outcome,*,duration_ms=None,result_count=None,connection_key=None,score_count=None,mean_score=None,resource_id=None):
         # Fixed operational codes only. No raw errors, content, account IDs,
         # connector aliases, computer commands, or model-generated labels.
         if stage not in {"model_escalation","model_provider_fallback","model_provider_retry","pure_discovery_cache",
                          "memory_retrieval","mcp_describe","mcp_invoke","mcp_discovery",
                          "computer_admission","computer_allocate","computer_execute","computer_cleanup",
-                         "computer_warm_claim","memory_context_exposure","semantic_memory_retrieval"}:
+                         "computer_warm_claim","memory_context_exposure","semantic_memory_retrieval","tool_dispatch"}:
             return
         if outcome not in {"attempted","returned","failed","cancelled","denied","unknown","retained","confirmed","unconfirmed"}:
             return
@@ -170,7 +172,27 @@ class RunTelemetry(BaseCallbackHandler):
             self._boundaries.append({"sequence":len(self._boundaries)+1,"stage":stage,"outcome":outcome,
                 "offset_ms":round(max(0,self._clock()-self._origin)/1_000_000,3),
                 "duration_ms":round(duration,3) if duration is not None else None,"result_count":count,"connection_key":key,
-                "score_count":scored,"mean_backend_score":round(score,6) if score is not None else None})
+                "score_count":scored,"mean_backend_score":round(score,6) if score is not None else None,
+                "operation_id":current_operation_id(),
+                "resource_id":resource_id if isinstance(resource_id,str) and re.fullmatch(r"[0-9a-f]{32}",resource_id) else None})
+
+    def record_retry(self,operation_id,attempt,outcome,reason_code,effect_certainty):
+        import re
+        if not isinstance(operation_id,str) or not re.fullmatch(r"[0-9a-f]{32}",operation_id):
+            return
+        if type(attempt) is not int or not 2<=attempt<=4 or outcome not in {"attempted","returned","failed","cancelled","unconfirmed"}:
+            return
+        if reason_code not in {"output_limit","invalid_arguments","agent_tool_batch_rejected","provider_unavailable"}:
+            return
+        with self._lock:
+            if len(self._retry_history)>=128:
+                return
+            self._retry_history.append({"sequence":len(self._retry_history)+1,
+                "operation_id":operation_id,"attempt":attempt,"parent_attempt":attempt-1,
+                "kind":"retry","outcome":outcome,"reason_code":reason_code,
+                "offset_ms":int(max(0,self._clock()-self._origin)/1_000_000),
+                "backoff_ms":0 if outcome=="attempted" else None,
+                "effect_certainty":effect_certainty if effect_certainty in {"not_dispatched","unknown"} else "unknown"})
 
     def record_route(self,route):
         tier=getattr(route,"tier",None)
@@ -205,7 +227,7 @@ class RunTelemetry(BaseCallbackHandler):
             if len(self._observations)<_MAX_OBSERVATIONS:
                 index=len(self._observations)
                 self._observations.append({
-                    "sequence":index+1,"kind":kind,"family":family,
+                    "sequence":index+1,"kind":kind,"family":family,"operation_id":current_operation_id(),
                     "started_offset_ms":round(max(0,started-self._origin)/1_000_000,3),
                     "duration_ms":None,"outcome":"unfinished",
                     "exposed_tool_count":exposed_count,"proposed_tool_count":None,
@@ -430,8 +452,8 @@ class RunTelemetry(BaseCallbackHandler):
                 family=event.get("family","other")
                 category=("computer" if family=="computer_capability" else "mcp" if family=="mcp_capability" or family in ("invoke_tool","prepare_mcp_action","describe_mcp_action") else "native" if family in ("ls","glob","grep","read_file","write_file","edit_file","web_search","web_fetch","artifact_capability") else "other")
                 details.append({"sequence":len(details)+1,"call_sequence":event["sequence"],
-                    "stage":"admission" if event.get("error_code")=="filesystem_namespace_mismatch" else "execution","tool_family":category,"reason_code":event.get("error_code","other"),
-                    "effect_certainty":"not_dispatched" if event.get("error_code")=="filesystem_namespace_mismatch" else "unknown"})
+                    "operation_id":event.get("operation_id"),"stage":"admission" if event.get("error_code") in {"filesystem_namespace_mismatch","strategy_change_required"} else "execution","tool_family":category,"reason_code":event.get("error_code","other"),
+                    "effect_certainty":"not_dispatched" if event.get("error_code") in {"filesystem_namespace_mismatch","strategy_change_required"} else "unknown"})
             diagnostics={}
             if details: diagnostics["tool_failure_details"]=details[:256]
             if self._context_attribution: diagnostics["context_attribution"]=[dict(row) for row in self._context_attribution]
@@ -440,7 +462,8 @@ class RunTelemetry(BaseCallbackHandler):
                     "outcome":b["outcome"] if b["outcome"] in ("attempted","returned","failed","cancelled","denied","unconfirmed") else "unconfirmed",
                     "offset_ms":int(b["offset_ms"]),"effect_certainty":"unknown"}
                    for i,b in enumerate(self._boundaries) if b["stage"] in ("model_provider_retry","model_provider_fallback")]
-            if retry: diagnostics["retry_history"]=retry
+            if self._retry_history: diagnostics["retry_history"]=[dict(r) for r in self._retry_history]
+            elif retry: diagnostics["retry_history"]=retry
             if termination_reason:
                 reasons={"execution_deadline":("deadline_exceeded","harness","tool_execution"),
                     "inference_output_limit_reached":("output_limit","provider","inference"),

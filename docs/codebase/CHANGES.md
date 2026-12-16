@@ -1,5 +1,10 @@
 # Codebase change records
 
+## Incident remediation — correlated dispatch and inference repair
+- `api/agent_platform/inference_telemetry.py`, `api/agent_platform/run_telemetry.py`, `api/agent_platform/harness.py`: bind authorized tool calls to opaque operation IDs, capture real dispatch observations and inference retry attempt/reason/certainty, retain specialist telemetry and scoped output reservations. No change to provider permissions or billing ceilings.
+- `api/agent_platform/progress_guard.py`: fence repeated permanent rejections including returned structured failure envelopes.
+- `api/admin_evidence.py`: expose allowlisted operation/resource references and correlated boundary history.
+
 ## 2026-12-15 — Deterministic conversation diagnostics
 
 - `api/admin_evidence.py`: exact conversation request index across retained history, fixed export cutoff, bounded pagination and source availability.

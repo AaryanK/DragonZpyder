@@ -492,7 +492,7 @@ def virtual_filesystem_preflight(*, computer_bound=False, artifacts_bound=False)
 # their existing approval/reconciliation boundaries.
 _PERMANENT_READ_CODES=frozenset({"filesystem_namespace_mismatch","local_permission_denied",
     "source_url_not_granted","source_read_quota_exhausted","research_search_quota_exhausted",
-    "http_auth_denied","action_policy_denied","tool_unavailable","invalid_arguments"})
+    "http_auth_denied","action_policy_denied","tool_unavailable","invalid_arguments","strategy_change_required"})
 _STRATEGY_READS=frozenset({"ls","glob","grep","read_file","web_search","web_fetch",
     "inspect_attachment","computer_list_files","computer_search_files","computer_read_file",
     "computer_inspect_attachment","describe_tool","describe_mcp_action","inspect_workspace_document",
@@ -530,7 +530,8 @@ def failure_aware_tool_strategy():
                 if not prior:break
                 if prior.get("name") not in _STRATEGY_READS:break
                 if digest([prior.get("name"),prior.get("args",{})])!=identity:continue
-                if getattr(message,"status",None)!="error":break
+                from .tool_outcomes import tool_outcome
+                if tool_outcome(message)!="failed":break
                 value=json.loads(message.content) if isinstance(message.content,str) and len(message.content)<16000 else {}
                 code=value.get("error_code") if isinstance(value,dict) else None
                 if code not in _PERMANENT_READ_CODES:break
