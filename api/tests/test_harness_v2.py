@@ -575,3 +575,28 @@ def test_authenticated_harness_accepts_actual_workspace_product_binding(monkeypa
             harness.build_frontier_agent(object(),object(),product_tools=invalid)
     with pytest.raises(ValueError,match="Trusted Personal product binding required"):
         harness.build_frontier_agent(object(),object(),product_tools=context+workspace,product_surface="operly")
+
+
+def test_monthly_workbook_evidence_rejects_empty_or_formula_free_periods():
+    from io import BytesIO
+    from openpyxl import Workbook
+    from agent_platform.artifact_formats import computer_workbook_evidence
+    from agent_platform.execution_contract import native_structure_evidence
+    book=Workbook(); sheet=book.active
+    sheet.append(["Month","Revenue","Total"])
+    for month in range(1,37): sheet.append([month,month*100,f"=B{month+1}*2" if month<=12 else None])
+    def quality():
+        stream=BytesIO(); book.save(stream)
+        return computer_workbook_evidence(stream.getvalue())
+    q=quality()
+    assert q["populated_months"]==36 and q["monthly_formula_periods"]==12
+    req=[{"format":"xlsx","filename":"model.xlsx"}]
+    files=[{"id":"a","filename":"model.xlsx","sha256":"a"*64}]
+    prompt="Create a 36-month XLSX workbook with formulas."
+    assert native_structure_evidence(prompt,req,files,{"a":dict(q,sha256="a"*64)})["missing"]
+    for month in range(13,37): sheet.cell(month+1,3,f"=B{month+1}*2")
+    q=quality()
+    assert q["all_formula_results_calculated"] and q["monthly_formula_periods"]==36
+    assert not native_structure_evidence(prompt,req,files,{"a":dict(q,sha256="a"*64)})["missing"]
+    assert native_structure_evidence(prompt,req,files,{"a":dict(q,sha256="b"*64)})["missing"]
+    book.close()
