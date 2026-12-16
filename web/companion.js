@@ -244,6 +244,7 @@ async function start(){
       if(v!==version){await room.disconnect();return;}
       nativeRoom=room;room.setPlaybackMuted?.(audio.muted);live=true;starting=false;
       browserEvent("voice-mode",{mode:"openrouter"});
+      browserEvent("voice-recognition",{streaming:grant.recognition_stream==="fish-asr-v1"});
       browserEvent("voice-session",{connected:true});setStatus("Listening — speak naturally","listening");return;
     }
     peer=new RTCPeerConnection();peer.ontrack=e=>{
