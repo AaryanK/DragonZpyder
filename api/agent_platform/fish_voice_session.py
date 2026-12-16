@@ -133,6 +133,7 @@ async def run(ws,session_id):
     progress=None;status_speech=None;status_task=None;status_count=0;last_status=0.0
     audio_lag_ms=0
     discussion_task=None;discussion_speech=None;discussion_history=[]
+    active_eid=None;status_eid=None;discussion_eid=None
     lock=asyncio.Lock();speech_lock=asyncio.Lock()
     resources=AsyncExitStack()
     async def publish(event):
@@ -199,6 +200,15 @@ async def run(ws,session_id):
                                 if muted:
                                     discard_through=max(discard_through,open_turn)
                                     while not turns.empty():turns.get_nowait()
+                            elif set(control)=={"interrupt_event"} and isinstance(control["interrupt_event"],str):
+                                target=control["interrupt_event"]
+                                # A delayed client stop may refer to an already
+                                # ended response. Never apply it to a newer turn.
+                                if active_preview and target==str(active_eid):active_preview.cancel()
+                                if status_speech and target==str(status_eid):status_speech.cancel()
+                                if discussion_speech and target==str(discussion_eid):
+                                    discussion_speech.cancel()
+                                    if discussion_task and not discussion_task.done():discussion_task.cancel()
                             elif control=={"interrupt":True}:
                                 if active_preview:active_preview.cancel()
                                 if status_speech:status_speech.cancel()
@@ -210,7 +220,7 @@ async def run(ws,session_id):
                                 await send(provider,{"type":"agent_speaking","speaking":speaking})
                             else:raise ValueError("Invalid voice control")
                 async def recognize():
-                    nonlocal open_turn,discard_through,last_activity,speech_open,audio_lag_ms,status_speech,status_task,status_count,last_status,discussion_task,discussion_speech
+                    nonlocal open_turn,discard_through,last_activity,speech_open,audio_lag_ms,status_speech,status_task,status_count,last_status,discussion_task,discussion_speech,discussion_eid,status_eid
                     last_check=0.0
                     async for raw in provider:
                         if time.monotonic()>=last_check:
@@ -250,6 +260,7 @@ async def run(ws,session_id):
                                     continue
                                 if active_preview:active_preview.cancel()
                                 if status_speech:status_speech.cancel()
+                                discussion_eid=eid
                                 discussion_speech=DiscussionSpeech()
                                 discussion_task=asyncio.create_task(discuss(eid,topic,discussion_speech))
                                 discussion_task.add_done_callback(lambda done:None if done.cancelled() else done.exception())
@@ -265,6 +276,7 @@ async def run(ws,session_id):
                                     if status_task and not status_task.done():
                                         # Do not overlap metered speech streams.
                                         continue
+                                    status_eid=eid
                                     status_speech=StatusSpeech(report["text"])
                                     async def speak_status(sid,utterance):
                                         ok=await play_preview(sid,utterance,channel="status")
@@ -280,7 +292,9 @@ async def run(ws,session_id):
                             await publish(event)
                 async def play_preview(eid,preview,channel='preview'):
                     # All provider speech streams share one audio admission lane.
+                    if preview.invalid:return False
                     async with speech_lock:
+                        if preview.invalid:return False
                         return await play_speech(eid,preview,channel)
 
                 async def play_speech(eid,preview,channel):
@@ -382,7 +396,7 @@ async def run(ws,session_id):
                         last_activity=time.monotonic()
 
                 async def execute():
-                    nonlocal active_preview,working,last_activity,progress,status_speech
+                    nonlocal active_preview,active_eid,working,last_activity,progress,status_speech
                     while True:
                         eid,transcript,language=await turns.get()
                         working=True
@@ -390,8 +404,9 @@ async def run(ws,session_id):
                         # A narrow, opt-in conversational fast path uses the
                         # canonical root stream. Tool-bearing replies stay committed-only.
                         preview=Preview() if (os.getenv("DRAGONZPYDER_FISH_TOKEN_TTS_EVALUATION")=="1"
-                            and tts_config() and eligible(transcript,[])) else None
-                        active_preview=preview
+                            and tts_config() and eligible(transcript,[])
+                            and not (discussion_task and not discussion_task.done())) else None
+                        active_preview=preview;active_eid=eid
                         progress=VoiceProgress(preview)
                         player=asyncio.create_task(play_preview(eid,preview)) if preview else None
                         try:
@@ -411,8 +426,11 @@ async def run(ws,session_id):
                             early=False
                             if preview:
                                 preview.finish()
-                                if not preview.matches(result["message"]):preview.cancel()
-                                early=bool(await player) and preview.matches(result["message"])
+                                if not preview.matches(result["message"]) or preview.invalid:
+                                    preview.cancel();player.cancel()
+                                    await asyncio.gather(player,return_exceptions=True)
+                                else:
+                                    early=bool(await player) and preview.matches(result["message"])
                                 await publish({"kind":"preview_done" if early else "preview_reset","event_id":str(eid)})
                             await publish({"kind":"answer","data":{**result,"preview_spoken":early}})
                         finally:
@@ -420,7 +438,7 @@ async def run(ws,session_id):
                             if player:
                                 player.cancel()
                                 await asyncio.gather(player,return_exceptions=True)
-                            active_preview=None;progress=None
+                            active_preview=None;active_eid=None;progress=None
                             working=False;last_activity=time.monotonic()
                 async def idle_watch():
                     while True:
