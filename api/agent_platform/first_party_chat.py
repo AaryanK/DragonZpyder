@@ -2924,6 +2924,12 @@ async def recover_interrupted_request(db, *, owner, request_id, row, runtime):
         delivery["structure"]=native_structure_evidence(original,requirements,verified,
             {q["id"]:q for q in quality})
         quality_map={q["id"]:q for q in quality}
+        from .workspace_document_review import restore_generated_document_quality
+        try:
+            async with asyncio.timeout(15):
+                await restore_generated_document_quality(db,owner=owner,verified=verified,quality_receipts=quality_map)
+        except TimeoutError:
+            pass
         from .artifact_content_review import restore_content_reviews,required_content_review
         await restore_content_reviews(db,owner=owner,run_id=request_id,objective=original,verified=verified,quality_receipts=quality_map)
         quality=list(quality_map.values())

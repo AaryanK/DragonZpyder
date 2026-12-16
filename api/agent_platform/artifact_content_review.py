@@ -341,13 +341,29 @@ def bound_review_tools(db_factory,*,owner,allowed,run_id,conversation_id,authori
             return {"status":"failed","error_code":"artifact_correction_unconfirmed",
                 "requires_reconciliation":True,"independent_requalification_required":True}
 
+    @tool
+    async def inspect_artifact_correction_plans(parent_id:str,parent_sha256:str)->dict:
+        """Find already-persisted verifier correction plans for an exact authorized generated artifact and this objective, including after interruption. Returns plan IDs and candidate digests, not private correction text. Reuse an existing candidate instead of regenerating it."""
+        try:
+            info,_=await read(parent_id,parent_sha256)
+            await authorize()
+            async with db_factory() as db:
+                rows=await db.fetch("""SELECT plan_id,candidate_sha256 FROM dz_agent_artifact_correction_plans
+                    WHERE owner_id=$1 AND parent_id=$2 AND source_sha256=$3 AND objective_sha256=$4
+                    ORDER BY updated_at DESC LIMIT 16""",owner,UUID(parent_id),parent_sha256,objective_digest)
+            return {"status":"returned","parent_id":parent_id,"parent_sha256":parent_sha256,
+                "plans":[{"plan_id":r["plan_id"].strip(),"candidate_sha256":r["candidate_sha256"].strip() if r["candidate_sha256"] else None} for r in rows]}
+        except Exception:
+            return {"status":"failed","error_code":"artifact_correction_unconfirmed"}
+
+    inspect_artifact_correction_plans.handle_tool_error=True
     record_artifact_correction_plan.handle_tool_error=True
     apply_reviewed_artifact_correction.handle_tool_error=True
     record_artifact_research_review.handle_tool_error=True
     inspect_generated_artifact_for_review.handle_tool_error=True
     record_generated_artifact_review.handle_tool_error=True
     reconcile_generated_revision.handle_tool_error=True
-    return [inspect_generated_artifact_for_review,record_generated_artifact_review,reconcile_generated_revision,record_artifact_correction_plan,apply_reviewed_artifact_correction]+([record_artifact_research_review] if isinstance(research_source_records,dict) else [])
+    return [inspect_generated_artifact_for_review,record_generated_artifact_review,reconcile_generated_revision,record_artifact_correction_plan,apply_reviewed_artifact_correction,inspect_artifact_correction_plans]+([record_artifact_research_review] if isinstance(research_source_records,dict) else [])
 
 def required_content_review(prompt,revisions,quality_receipts):
     """Acknowledge observed specialist review, not universal semantic truth."""
