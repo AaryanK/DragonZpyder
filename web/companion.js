@@ -191,6 +191,14 @@ async function attachNativeRoom(v,call,grant,context){
         recognitionStream:grant.recognition_stream==="fish-asr-v1",
         onDraft:text=>{if(v===version)browserEvent("voice-draft",{text});},
         onTaskStatus:report=>{if(v===version)row("status-"+report.id,"DragonZpyder · task status",report.text);},
+        onDiscussion:report=>{
+          if(v!==version)return;
+          const id="discussion-"+report.id,label="DragonZpyder · discussion only";
+          if(report.state==="started")row("topic-"+report.id,"You · discussion",report.topic);
+          else if(report.state==="delta")row(id,label,report.text,true);
+          else if(report.state==="done")row(id,label,report.text);
+          else if(report.state==="interrupted")row(id,label," [Discussion interrupted]",true);
+        },
         onRecognitionEnd:({message,pending,resumable})=>{
           if(v!==version)return;
           // A terminal recognition event owns microphone cleanup. Do not
