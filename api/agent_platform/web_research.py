@@ -812,6 +812,23 @@ def checkpoint_source_records(messages):
                     records[record["url"]]=record
         except (ValueError,TypeError,RecursionError,AttributeError):
             continue
+    # Restore excerpt observations only from actual successful tool receipts
+    # bound to a matching retained URL and source digest.
+    for msg in messages[-1000:]:
+        if getattr(msg,"name",None)!="verify_source_excerpt" or tool_outcome(msg)!="returned":
+            continue
+        try:
+            raw=msg.content
+            if not isinstance(raw,str) or len(raw)>10000:continue
+            packet=json.loads(raw)
+            if not isinstance(packet,dict) or packet.get("exact_excerpt_observed") is not True:continue
+            record=records.get(packet.get("url"))
+            key=packet.get("excerpt_sha256")
+            if not record or record["source_sha256"]!=packet.get("source_sha256") or not isinstance(key,str) or not re.fullmatch(r"[a-f0-9]{64}",key):continue
+            hashes=record.setdefault("verified_excerpt_hashes",[])
+            if key not in hashes and len(hashes)<8:hashes.append(key)
+        except (TypeError,ValueError,AttributeError,RecursionError):
+            continue
     return records
 
 

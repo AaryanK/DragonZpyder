@@ -2918,7 +2918,11 @@ async def recover_interrupted_request(db, *, owner, request_id, row, runtime):
         delivery["structure"]=native_structure_evidence(original,requirements,verified,
             {q["id"]:q for q in quality})
         quality_map={q["id"]:q for q in quality}
+        from .artifact_content_review import restore_content_reviews,required_content_review
+        await restore_content_reviews(db,owner=owner,run_id=request_id,objective=original,verified=verified,quality_receipts=quality_map)
+        quality=list(quality_map.values())
         delivery["authoritative_revisions"]=authoritative_artifact_selection(original,requirements,verified,quality_map)
+        delivery["content_review"]=required_content_review(original,delivery["authoritative_revisions"],quality_map)
         delivery["numeric_consistency"]=numeric_consistency_requirement(original,requirements,delivery["authoritative_revisions"],quality_map)
         delivery["interactive_scenario"]=interactive_scenario_evidence(original,"")
         report["objective_checks"]=objective_checks(delivery,{})

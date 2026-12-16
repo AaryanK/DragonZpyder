@@ -130,6 +130,24 @@ def bound_review_tools(db_factory,*,owner,allowed,run_id,conversation_id,authori
                 "criteria":observations,"reviewer":"verifier_specialist","text_truncated":truncated,
                 "semantic_verified":False}
             await authorize()
+            async with db_factory() as db:
+                try:
+                    stored=await db.fetchval("""INSERT INTO dz_agent_artifact_content_reviews
+                        (owner_id,artifact_id,source_sha256,objective_sha256,run_id,review)
+                        SELECT $1,$2,$3,$4,$5,$6::jsonb
+                        WHERE EXISTS (SELECT 1 FROM dz_agent_artifacts a
+                            WHERE a.owner_id=$1 AND a.id=$2 AND a.sha256=$3)
+                        AND EXISTS (SELECT 1 FROM dz_first_party_chat_requests r
+                            WHERE r.owner_id=$1 AND r.request_id=$5
+                            AND r.status='accepted' AND NOT r.cancel_requested)
+                        ON CONFLICT (owner_id,artifact_id,source_sha256,objective_sha256,run_id)
+                        DO UPDATE SET review=EXCLUDED.review,updated_at=now()
+                        RETURNING artifact_id""",owner,UUID(file_id),source_sha256,
+                        objective_digest,run_id,json.dumps(review))
+                except Exception:
+                    raise ToolException("Durable content review evidence unavailable; review remains unconfirmed.") from None
+            if stored!=UUID(file_id):
+                raise ValueError("Review admission or revision changed")
             quality_receipts[file_id]={**prior,"content_review":review}
             return {"status":"returned","review":review,"review_observed":True,"semantic_verified":False}
         except (ValueError,TypeError,KeyError,AttributeError,UnicodeError,RecursionError,PermissionError):
@@ -156,7 +174,7 @@ def required_content_review(prompt,revisions,quality_receipts):
         criteria=review.get("criteria")
         if (quality.get("sha256")==item.get("sha256") and review.get("source_sha256")==item.get("sha256")
             and review.get("artifact_id")==fid and review.get("objective_sha256")==objective_digest
-            and review.get("reviewer")=="verifier_specialist" and isinstance(criteria,list)
+            and review.get("reviewer")=="verifier_specialist" and review.get("text_truncated") is False and isinstance(criteria,list)
             and len(criteria)==len(expected) and all(isinstance(c,dict) for c in criteria)
             and {c.get("criterion_id") for c in criteria}==expected
             and any(c.get("status")=="supported" for c in criteria)
@@ -165,3 +183,27 @@ def required_content_review(prompt,revisions,quality_receipts):
             reviewed.append(fid)
         else:missing.append(fid)
     return {"required":True,"missing":missing,"reviewed":reviewed,"semantic_verified":False}
+
+
+async def restore_content_reviews(db,*,owner,run_id,objective,verified,quality_receipts):
+    """Restore only observations for this admitted run and exact verified bytes."""
+    if not isinstance(objective,str) or not objective.strip():return
+    digest=hashlib.sha256(objective.encode()).hexdigest()
+    try:
+        rows=await db.fetch("""SELECT artifact_id,source_sha256,review
+            FROM dz_agent_artifact_content_reviews WHERE owner_id=$1 AND run_id=$2
+            AND objective_sha256=$3 ORDER BY updated_at DESC LIMIT 40""",owner,run_id,digest)
+    except Exception:
+        return
+    by_id={f.get("id"):f.get("sha256") for f in verified}
+    for row in rows:
+        fid=str(row["artifact_id"])
+        sha=row["source_sha256"].strip()
+        prior=quality_receipts.get(fid)
+        if by_id.get(fid)!=sha or not isinstance(prior,dict) or prior.get("sha256")!=sha or prior.get("structural_readback") is not True:
+            continue
+        value=row["review"]
+        try:review=json.loads(value) if isinstance(value,str) else value
+        except (TypeError,ValueError):continue
+        if isinstance(review,dict) and review.get("artifact_id")==fid and review.get("source_sha256")==sha and review.get("objective_sha256")==digest:
+            quality_receipts[fid]={**prior,"content_review":review}
