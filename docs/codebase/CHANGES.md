@@ -5366,3 +5366,57 @@ Production acceptance after PR #387 showed repeated schema failures, including p
 - PR #410: retain exact bounded claim and provenance excerpts plus hashes; bind independent inspection/review tools exclusively to the verifier specialist, persist its verdict on exact claim evidence, and expose aggregate independent review counts. Source authority and semantic truth remain separate from specialist opinion.
 
 - PR #410: `api/admin_evidence.py`, `api/agent_platform/surfaces/admin.py` and `web/frontend/src/admin.jsx` expose configured execution limits by reviewed scope through the existing request evidence API, admin agent and diagnostic inspector. Fixed whitelist and numeric-only projection; missing observations remain unknown.
+
+## PR 410 — exact path records for incident remediation and CI fixes
+
+- `api/admin_evidence.py`: Project bounded runtime failure, limit and usage observations into admin evidence. Qualification requires fresh CI.
+- `api/admin_records.py`: Persist actor-scoped investigation checkpoints and completed reports. Qualification requires fresh CI.
+- `api/agent_platform/admin_assistant.py`: Retain resumable investigation checkpoints and fix checkpoint call syntax. Qualification requires fresh CI.
+- `api/agent_platform/artifact_content_review.py`: Bind independent content review and correction plans to exact immutable artifact bytes. Qualification requires fresh CI.
+- `api/agent_platform/artifact_corrections.py`: Apply verifier-issued corrections to native and supported Office content. Qualification requires fresh CI.
+- `api/agent_platform/artifact_formats.py`: Preflight rendering and qualify bounded native layout repairs. Qualification requires fresh CI.
+- `api/agent_platform/artifacts.py`: Reconcile native artifact quality, schema preflight and workbook evidence. Qualification requires fresh CI.
+- `api/agent_platform/capability_hub.py`: Constrain capability discovery and exposure to the current execution context. Qualification requires fresh CI.
+- `api/agent_platform/computer_admission.py`: Record typed computer admission and resource limit failures. Qualification requires fresh CI.
+- `api/agent_platform/computer_artifacts.py`: Retain original computer files and qualify immutable repaired revisions. Qualification requires fresh CI.
+- `api/agent_platform/computer_run.py`: Correlate allocation cleanup, grant consumption and execution receipts. Qualification requires fresh CI.
+- `api/agent_platform/effect_reconciliation.py`: Extend durable effect reconciliation and recovery boundaries. Qualification requires fresh CI.
+- `api/agent_platform/execution_contract.py`: Enforce objective acceptance criteria and exact artifact revision selection. Qualification requires fresh CI.
+- `api/agent_platform/first_party_chat.py`: Persist source and objective evidence, restore receipts and enforce completion gates. Qualification requires fresh CI.
+- `api/agent_platform/foreground_recovery.py`: Extend fenced foreground recovery for incomplete objectives and safe read tools. Qualification requires fresh CI.
+- `api/agent_platform/gateway_protocol.py`: Handle typed oversized batches and bounded recovery without changing model policy. Qualification requires fresh CI.
+- `api/agent_platform/harness.py`: Integrate verifier-only tools, scoped budgets, capability selection and recovery evidence. Qualification requires fresh CI.
+- `api/agent_platform/inference_telemetry.py`: Record bounded context and inference attribution observations. Qualification requires fresh CI.
+- `api/agent_platform/migrations/20261215_artifact_content_reviews.sql`: Add durable owner-scoped artifact content review schema. Qualification requires fresh CI.
+- `api/agent_platform/migrations/20261215_artifact_correction_plans.sql`: Add durable correction plan and candidate identity schema. Qualification requires fresh CI.
+- `api/agent_platform/migrations/20261215_research_evidence.sql`: Add request-scoped research evidence persistence schema. Qualification requires fresh CI.
+- `api/agent_platform/migrations/20261216_research_answer_reviews.sql`: Add objective-bound independent research answer review persistence. Qualification requires fresh CI.
+- `api/agent_platform/observed_limits.py`: Capture actual middleware execution limits and consumption observations. Qualification requires fresh CI.
+- `api/agent_platform/office_layout_repair.py`: Repair bounded static Office layouts while retaining original content. Qualification requires fresh CI.
+- `api/agent_platform/pdf_layout_repair.py`: Support conservative PDF crop correction while retaining page inventory. Qualification requires fresh CI.
+- `api/agent_platform/progress_guard.py`: Extend progress guards and typed failure-aware execution limits. Qualification requires fresh CI.
+- `api/agent_platform/research_claim_review.py`: Validate exact claim inventories, contradiction and disposition coverage. Qualification requires fresh CI.
+- `api/agent_platform/research_evidence_store.py`: Persist and restore digest-bound source and answer review records. Qualification requires fresh CI.
+- `api/agent_platform/run_telemetry.py`: Attribute invocation consumption, retries and failures with bounded retention. Qualification requires fresh CI.
+- `api/agent_platform/runtime.py`: Pass scoped research and execution context through the runtime. Qualification requires fresh CI.
+- `api/agent_platform/surfaces/admin.py`: Retain scoped evidence and restore valid operations exception boundary. Qualification requires fresh CI.
+- `api/agent_platform/surfaces/web.py`: Integrate web surface delivery and workspace execution contracts. Qualification requires fresh CI.
+- `api/agent_platform/tool_outcomes.py`: Classify typed tool failures and review outcomes conservatively. Qualification requires fresh CI.
+- `api/agent_platform/web_research.py`: Verify exact source excerpts, authority evidence and independent claim assessments. Qualification requires fresh CI.
+- `api/agent_platform/workspace_document_review.py`: Extend artifact review evidence and native workspace qualification. Qualification requires fresh CI.
+- `api/agent_platform/workspace_local_formula.py`: Extend bounded spreadsheet evaluation and numeric quality checks. Qualification requires fresh CI.
+- `api/main.py`: Expose authenticated admin evidence and diagnostic execution routes. Qualification requires fresh CI.
+- `api/tests/test_admin_evidence.py`: Exercise admin evidence projection, diagnostics and source boundaries. Qualification requires fresh CI.
+- `api/tests/test_agent_gateway_protocol.py`: Exercise typed gateway batch rejection and recovery contracts. Qualification requires fresh CI.
+- `api/tests/test_agent_web_monitor.py`: Exercise scoped web research and source verification behavior. Qualification requires fresh CI.
+- `api/tests/test_capability_hub.py`: Exercise bounded capability discovery and exposure contracts. Qualification requires fresh CI.
+- `api/tests/test_core_harness_reliability.py`: Exercise core harness reliability and failure recovery contracts. Qualification requires fresh CI.
+- `api/tests/test_first_party_request_ledger_postgres.py`: Exercise durable first-party ledger and recovery evidence contracts. Qualification requires fresh CI.
+- `api/tests/test_harness_v2.py`: Exercise harness middleware, verifier exposure and scoped execution contracts. Qualification requires fresh CI.
+- `api/tests/test_incident_claim_inventory.py`: Cover exact claim inventory validation and unresolved assertion handling. Qualification requires fresh CI.
+- `api/tests/test_incident_completion.py`: Cover durable evidence, correction plans and invocation diagnostics. Qualification requires fresh CI.
+- `api/tests/test_shared_artifacts.py`: Exercise immutable artifact quality evidence and repair contracts. Qualification requires fresh CI.
+- `web/frontend/src/GenerativeUI.jsx`: Render assumption-linked interactive scenario projections. Qualification requires fresh CI.
+- `web/frontend/src/PersonalTemplate.jsx`: Preserve interactive scenario behavior through the shared workspace surface. Qualification requires fresh CI.
+- `web/frontend/src/admin.jsx`: Present resumable investigations and request diagnostic evidence. Qualification requires fresh CI.
+- `web/main.py`: Proxy authenticated admin investigation and diagnostic routes. Qualification requires fresh CI.
