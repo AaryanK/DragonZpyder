@@ -7519,6 +7519,25 @@ TERMINATION_DETAILS = _diagnostic_query("termination_details", ",\n".join((
     _enum("limit","'model_calls','tool_calls','recursion','deadline_ms','context_tokens','output_tokens'","limit_kind"),
     _number("consumed"), _number("configured"), _number("outstanding_calls"), _EFFECT,
 )))
+SCOPED_EXECUTION_LIMITS = _DIAGNOSTIC_RECEIPTS + """
+SELECT r.source,r.goal_id,r.phase,r.recorded_at,s.scope AS limit_scope,k.key AS limit_kind,
+       CASE WHEN jsonb_typeof(k.value)='number' AND k.value::text ~ '^[0-9]{1,12}$'
+            THEN k.value::text::bigint END AS configured
+FROM combined r
+CROSS JOIN LATERAL jsonb_each(
+    (CASE WHEN jsonb_typeof(r.telemetry->'configured_scoped_limits')='object'
+          THEN r.telemetry->'configured_scoped_limits' ELSE '{}'::jsonb END)
+    || jsonb_build_object('global',CASE WHEN jsonb_typeof(r.telemetry->'configured_execution_limits')='object'
+          THEN r.telemetry->'configured_execution_limits' ELSE '{}'::jsonb END)
+) AS s(scope,limits)
+CROSS JOIN LATERAL jsonb_each(CASE WHEN jsonb_typeof(s.limits)='object' THEN s.limits ELSE '{}'::jsonb END) AS k(key,value)
+WHERE s.scope IN ('global','supervisor','analyst','verifier','builder','researcher','computer','shared_research')
+AND k.key IN ('deadline_ms','recursion','model_calls','delegations','web_search_calls','source_reads',
+    'eval_calls','memory_search_calls','user_history_search_calls','appearance_update_calls',
+    'user_context_get_calls','user_chats_search_calls','computer_calls')
+AND jsonb_typeof(k.value)='number' AND k.value::text ~ '^[0-9]{1,12}$'
+ORDER BY r.recorded_at,r.source,r.goal_id,r.phase,s.scope,k.key LIMIT 257
+"""
 # Expose receipt coverage explicitly even when producers are not yet emitting.
 DIAGNOSTIC_COVERAGE = _DIAGNOSTIC_RECEIPTS + """
 SELECT count(*) AS retained_receipts,
@@ -7527,7 +7546,7 @@ SELECT count(*) AS retained_receipts,
     ",count(*) FILTER (WHERE CASE WHEN jsonb_typeof(telemetry->'"+field+"')='array' "
     "THEN jsonb_array_length(telemetry->'"+field+"')>256 ELSE false END) AS capped_"+field
     for field in ("tool_failure_details","context_attribution","retry_history","deployed_revisions","termination_details")
-) + " FROM combined"
+) + """,count(*) FILTER (WHERE jsonb_typeof(telemetry->'configured_scoped_limits')='object' OR jsonb_typeof(telemetry->'configured_execution_limits')='object') AS with_configured_scoped_limits FROM combined"""
 
 # Query only the already retained callback observations. A reported failure
 # does not establish dispatch or effect certainty; old or unclassified codes
@@ -8334,11 +8353,11 @@ async def evidence(ledger, view, request_id=None, *, filters=None, request=None)
                 _read(_conversation_db, JOURNAL_EVENTS,request_id,limit=1024))
             result["sources"].update(zip(names, reports))
             diagnostic_names = ("tool_failure_details","context_attribution","retry_history",
-                                "deployed_revisions","termination_details","diagnostic_coverage","callback_tool_failures")
+                                "deployed_revisions","termination_details","diagnostic_coverage","callback_tool_failures","configured_scoped_limits")
             diagnostic_reports = await asyncio.gather(*(
                 _read(_conversation_db,sql,request_id,limit=limit) for sql,limit in (
                     (TOOL_FAILURE_DETAILS,256),(CONTEXT_ATTRIBUTION,256),(RETRY_HISTORY,256),
-                    (DEPLOYED_REVISIONS,256),(TERMINATION_DETAILS,256),(DIAGNOSTIC_COVERAGE,1),(CALLBACK_TOOL_FAILURES,512))))
+                    (DEPLOYED_REVISIONS,256),(TERMINATION_DETAILS,256),(DIAGNOSTIC_COVERAGE,1),(CALLBACK_TOOL_FAILURES,512),(SCOPED_EXECUTION_LIMITS,256))))
             result["sources"].update(zip(diagnostic_names,diagnostic_reports))
             result["sources"]["gateway_context_sizes"]={"state":"unavailable","rows":[],"truncated":False}
             try:
