@@ -228,8 +228,32 @@ def initial_capability_names(groups, messages, *, capacity: int, maximum: int = 
                        if isinstance(t,dict) and t.get("status")=="in_progress" and isinstance(t.get("content"),str)]
     if phase:
         query=(" ".join(phase)+" "+query[:4000])[:12000]
-    if not query.strip() or capacity <= 0:
+    if capacity <= 0:
         return set()
+    # Only trusted fixed native-tool failure envelopes affect automatic
+    # alternatives; never treat arbitrary provider content as instructions.
+    import json
+    from .tool_outcomes import tool_outcome
+    alternatives=[]
+    for message in reversed(messages[max(start+1,len(messages)-8):]):
+        if getattr(message,"type",None)!="tool" or getattr(message,"name",None) not in {"ls","glob","grep","read_file"}:
+            continue
+        if tool_outcome(message)!="failed":
+            break
+        try:
+            content=message.content
+            if not isinstance(content,str) or len(content)>16000:continue
+            envelope=json.loads(content)
+            code=envelope.get("previous_error_code") if envelope.get("error_code")=="strategy_change_required" else envelope.get("error_code")
+        except (AttributeError,TypeError,ValueError,RecursionError):
+            continue
+        if code in {"filesystem_namespace_mismatch","local_permission_denied","filesystem_not_found"}:
+            alternatives=["computer_list_files","computer_read_file","computer_search_files","inspect_attachment"]
+            break
+    live={_capability_name(t) for items in groups.values() for t in items}
+    suggested=[n for n in alternatives if n in live][:min(capacity,maximum)]
+    if not query.strip():
+        return set(suggested)
     entries, descriptions = [], {}
     for family, items in groups.items():
         names = []
@@ -243,8 +267,8 @@ def initial_capability_names(groups, messages, *, capacity: int, maximum: int = 
                 descriptions[(family, name)] = description
         entries.append((family, _CAPABILITY_DESCRIPTIONS.get(family, ""), names))
     ranked = rank_candidates(query[:12000], entries, capability_descriptions=descriptions)
-    return {candidate.tool_name for candidate in
-            [c for c in ranked if c.substantive_overlap and c.score >= 5][:min(capacity, maximum)]}
+    ranked_names=[c.tool_name for c in ranked if c.substantive_overlap and c.score >= 5]
+    return set(list(dict.fromkeys(suggested+ranked_names))[:min(capacity,maximum)])
 
 
 def model_capability_selector(groups, *, telemetry=None):

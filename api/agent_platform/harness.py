@@ -271,6 +271,7 @@ def specialist_specs(models: dict | None = None, search_tools=None, client_timez
         })
     from .client_clock import clock_guidance
     for spec in specs:
+        spec["middleware"]=[correlated_tool_dispatch(telemetry),failure_aware_tool_strategy(),*spec["middleware"]]
         spec["system_prompt"] += "\n" + TOOL_BATCH_GUIDANCE + clock_guidance(client_timezone)
         if os.getenv("DRAGONZPYDER_AGENT_USE_GATEWAY") == "1":
             spec["middleware"] = [bounded_inference_recovery(telemetry), *spec["middleware"]]

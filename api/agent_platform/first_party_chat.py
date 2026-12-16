@@ -3130,7 +3130,10 @@ async def cancel_request(request_id: UUID, request: Request):
         row = await db.fetchrow(
             """UPDATE dz_first_party_chat_requests SET cancel_requested=true, updated_at=now()
                WHERE owner_id=$1 AND request_id=$2 AND (status='accepted' OR (status='completed' AND response->>'status'='incomplete'
-                    AND response->>'termination_reason' IN ('interrupted_execution_recovered','execution_deadline','external_approval_required','external_connection_required','external_outcome_unconfirmed')))
+                    AND response->>'termination_reason' IN ('interrupted_execution_recovered','execution_deadline','external_approval_required','external_connection_required','external_outcome_unconfirmed',
+                    'inference_provider_unavailable','inference_output_limit_reached','inference_invalid_tool_arguments','inference_tool_batch_rejected',
+                    'artifact_requirements_unmet','research_evidence_missing','execution_requirements_unmet','recovery_requirements_unconfirmed',
+                    'workflow_outcome_unconfirmed','workflow_not_scheduled','cron_outcome_unconfirmed','event_subscription_unconfirmed','computer_execution_unconfirmed')))
                RETURNING request_id, fingerprint, conversation_id, status, response, cancel_requested""",
             user, request_id)
         if row is None:

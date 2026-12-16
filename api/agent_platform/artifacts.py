@@ -518,7 +518,7 @@ def native_tools(db_factory, *, owner, allowed_ids, run_id, authorize=None, qual
     async def create_document_artifact(name: str, kind: str, specification: dict) -> str:
         """Create a real PDF, DOCX, XLSX or PPTX. PDF/DOCX: title, paragraphs, sections=[{"heading":"Results","paragraphs":["Analysis"],"table":[["Metric","Value"],["Profit","500"]]}]. Tables are native, not Markdown. Each document section optionally accepts level (1–3), list_items, list_style (bullet or numbered), and page_break_before. XLSX: optional sheet_name for the primary worksheet, rows, formulas, number_formats={"B":"currency","D":"percent"}, expected_values={"C2":500}. PPTX: slides=[{"title":"Results","bullets":["Finding"],"chart":{"categories":["Q1","Q2"],"series":[{"name":"Revenue","values":[10,20]}],"title":"Revenue"}}]. Chart optional; use concise bullets. Optional quality_requirements: min_words, min_tables (DOCX), min_sections (DOCX), min_slides, min_charts (PPTX), all_formula_values_checked (XLSX). Use only applicable metrics and user-relevant thresholds. Output includes structural quality evidence; expected workbook values use the supported local arithmetic subset. Optional template_id chooses a versioned built-in design profile; use load_authoring_skill to discover IDs and suitable sections. Visual and semantic checks remain separate. Use computer_review_render with file_id, source hash and repair=true for an authorized bounded review and repair of the generated file."""
         import asyncio
-        from .artifact_formats import MIME, render_document, PdfGlyphUnsupported, native_quality_evidence
+        from .artifact_formats import MIME, render_document_with_repair, PdfGlyphUnsupported, native_quality_evidence
         if kind not in MIME or not name.lower().endswith("."+kind):
             raise ToolException("Filename must match the supported format (pdf/docx/xlsx/pptx).")
         # Scope renderer repair attempts to this filename and this bound run.
@@ -527,7 +527,7 @@ def native_tools(db_factory, *, owner, allowed_ids, run_id, authorize=None, qual
         if render_failures.get(key,0)>=2:
             raise ToolException("ARTIFACT_REPAIR_EXHAUSTED: Native renderer rejected this filename twice. Proceed with other requested files or use a separately authorized compatible renderer.") from None
         try:
-            data=await asyncio.to_thread(render_document,kind,specification)
+            data,repair=await asyncio.to_thread(render_document_with_repair,kind,specification)
             quality=await asyncio.to_thread(native_quality_evidence,kind,data,specification)
             if quality["requirements_missing"]:
                 raise ValueError("Native quality requirements unmet")
@@ -571,7 +571,7 @@ def native_tools(db_factory, *, owner, allowed_ids, run_id, authorize=None, qual
                 # Older deployments may not yet have the additive editor schema.
                 # The independently verified file still exists.
                 pass
-        quality={**quality,"sha256":info["sha256"]}
+        quality={**quality,"sha256":info["sha256"],"automatic_layout_repair":repair}
         if quality_receipts is not None:
             quality_receipts[info["id"]]=quality
         from .effect_reconciliation import record_observation
@@ -608,7 +608,7 @@ def native_tools(db_factory, *, owner, allowed_ids, run_id, authorize=None, qual
 
         @tool
         async def verify_artifact_consistency(workbook_id:str,checks:list[dict])->dict:
-            """Independently recalculate an authorized XLSX and compare numeric claims in authorized DOCX/PPTX outputs. Supply 1–24 checks with exact target_file_id, sheet, cell, label and scale (number, percent, thousands or millions). A label must immediately precede the displayed value in the document or slide, and percent/scaled values need their matching suffix. Check formula-backed forecast values in each deliverable. Report mismatches before revising. This is narrow numerical agreement evidence, not general factual validation."""
+            """Independently recalculate an authorized XLSX and compare numeric claims in authorized DOCX/PPTX/PDF outputs. Supply 1–24 checks with exact target_file_id, sheet, cell, label and scale (number, percent, thousands or millions). A label must immediately precede the displayed value in the document or slide, and percent/scaled values need their matching suffix. Check formula-backed forecast values in each deliverable. Report mismatches before revising. This is narrow numerical agreement evidence, not general factual validation."""
             import asyncio
             from .artifact_formats import verify_numeric_artifact_claims
             try:
@@ -626,7 +626,7 @@ def native_tools(db_factory, *, owner, allowed_ids, run_id, authorize=None, qual
                         info,data=await get_for_run(db,owner=owner,file_id=fid,
                             selected_ids=allowed,run_id=run_id,conversation_id=conversation_id)
                         kind=info["filename"].rsplit(".",1)[-1].lower()
-                        if kind not in ("docx","pptx"):raise ValueError("Office target required")
+                        if kind not in ("docx","pptx","pdf"):raise ValueError("Document target required")
                         targets[str(fid)]=(kind,data)
                         infos[str(fid)]=info
                 results=await asyncio.to_thread(verify_numeric_artifact_claims,raw,targets,checks)

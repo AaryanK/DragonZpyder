@@ -318,6 +318,29 @@ def _verify_slide_elements(slide,expected):
 
 
 def render_document(kind: str, spec: dict) -> bytes:
+    return render_document_with_repair(kind,spec)[0]
+
+
+def render_document_with_repair(kind,spec):
+    """One bounded content-preserving renderer repair, before publication.
+
+    No formula, requested content, evidence threshold, or unsupported glyph
+    is rewritten. Retain the original specification identity so that a
+    deterministic renderer policy also applies during editing/reconciliation.
+    """
+    try:
+        data=_render_document_once(kind,spec)
+    except ValueError as error:
+        if (kind!="pptx" or not isinstance(spec,dict) or spec.get("layout_repair") is not None
+                or str(error)!="Slide text exceeds readable layout capacity; split or enlarge the element"):
+            raise
+        profile="reflow" if any(isinstance(slide,dict) and slide.get("elements") for slide in spec.get("slides",[])) else "compact"
+        data=_render_document_once(kind,{**spec,"layout_repair":profile})
+        return data,profile
+    return data,None
+
+
+def _render_document_once(kind: str, spec: dict) -> bytes:
     if kind not in MIME or not isinstance(spec,dict):
         raise ValueError("Unsupported document type or invalid specification")
     if len(json.dumps(spec,ensure_ascii=False).encode())>100_000:
@@ -1044,7 +1067,25 @@ def native_quality_evidence(kind, data, spec):
 def office_text_blocks(kind,data):
     """Bounded static extraction of generated Office text; no external resolution."""
     from xml.etree import ElementTree as ET
-    if kind not in ("docx","pptx"): raise ValueError("Supported Office text required")
+    if kind=="pdf":
+        # Static local text extraction only; no file attachments or actions.
+        from pypdf import PdfReader
+        if len(data)>10*1024*1024:raise ValueError("PDF text bounds exceeded")
+        reader=PdfReader(BytesIO(data))
+        if reader.is_encrypted or not 1<=len(reader.pages)<=100:raise ValueError("PDF text bounds exceeded")
+        blocks=[]
+        total=0
+        for page in reader.pages:
+            content=page.get_contents()
+            if content is not None and len(content.get_data())>2*1024*1024:
+                raise ValueError("PDF text bounds exceeded")
+            for line in (page.extract_text() or "").splitlines():
+                if line.strip():
+                    total+=len(line)
+                    if total>250000 or len(blocks)>=4000:raise ValueError("PDF text bounds exceeded")
+                    blocks.append(line[:4000])
+        return blocks
+    if kind not in ("docx","pptx"): raise ValueError("Supported document text required")
     validate_generated_format("generated."+kind,MIME[kind],data)
     blocks=[]
     with zipfile.ZipFile(BytesIO(data)) as z:

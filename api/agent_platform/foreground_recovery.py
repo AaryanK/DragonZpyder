@@ -603,7 +603,7 @@ async def resume_one(request, *, db_factory=None):
             AND r.response->>'status'='incomplete'
             AND r.response->>'termination_reason' IN ('interrupted_execution_recovered','execution_deadline',
                 'inference_provider_unavailable','inference_output_limit_reached','inference_invalid_tool_arguments','inference_tool_batch_rejected',
-                'artifact_requirements_unmet','research_evidence_missing','execution_requirements_unmet',
+                'artifact_requirements_unmet','research_evidence_missing','execution_requirements_unmet','recovery_requirements_unconfirmed',
                 'external_outcome_unconfirmed','external_approval_required','external_connection_required',
                 'workflow_outcome_unconfirmed','workflow_not_scheduled','cron_outcome_unconfirmed','event_subscription_unconfirmed','computer_execution_unconfirmed')
             AND r.objective_admission->>'recovery_session_hash' ~ '^[0-9a-f]{64}$'
@@ -694,7 +694,7 @@ async def resume_one(request, *, db_factory=None):
                 scope["control_reconciled"]=True
             if (row["termination_reason"] not in ("interrupted_execution_recovered","execution_deadline",
                     "inference_provider_unavailable","inference_output_limit_reached","inference_invalid_tool_arguments","inference_tool_batch_rejected",
-                    "artifact_requirements_unmet","research_evidence_missing","execution_requirements_unmet") or row["recovery_blocked"]=="true") and not scope["control_reconciled"]:
+                    "artifact_requirements_unmet","research_evidence_missing","execution_requirements_unmet","recovery_requirements_unconfirmed") or row["recovery_blocked"]=="true") and not scope["control_reconciled"]:
                 proof={**proof,"state":"waiting" if proof["state"]=="waiting" else "blocked","reason":"original_control_unsettled"}
             if scope["computer"] and not scope["computer_isolated"] and not scope.get("computer_persistent"):
                 if any(item["tool"] in COMPUTER_LOCAL for item in proof.get("operations",[])):

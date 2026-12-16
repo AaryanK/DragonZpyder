@@ -374,7 +374,7 @@ def authoritative_artifact_selection(prompt, requirements, verified_files, quali
 def numeric_consistency_requirement(prompt,requirements,revisions,quality_receipts):
     """Require observed numeric consistency checks when explicitly requested."""
     kinds={req.get("format") or req.get("filename","").rsplit(".",1)[-1].lower() for req in requirements}
-    requested=("xlsx" in kinds and bool(kinds & {"document","docx","pptx"}) and isinstance(prompt,str)
+    requested=("xlsx" in kinds and bool(kinds & {"document","docx","pptx","pdf"}) and isinstance(prompt,str)
         and bool(re.search(r"\b(?:cross[- ]artifact|inconsisten\w*\s+across|consisten\w*\s+across|reconcile\s+all)\b",prompt,re.I)))
     if not requested:return {"required":False,"missing":[],"verified":[]}
     selected=revisions.get("selected",[])
@@ -383,7 +383,7 @@ def numeric_consistency_requirement(prompt,requirements,revisions,quality_receip
         return req.get("format") or req.get("filename","").rsplit(".",1)[-1].lower()
     workbooks=[item for item in selected if kind(item)=="xlsx"]
     missing=[]; verified=[]
-    for target in (item for item in selected if kind(item) in ("docx","pptx","document")):
+    for target in (item for item in selected if kind(item) in ("docx","pptx","pdf","document")):
         q=quality_receipts.get(target["id"],{})
         record=q.get("numeric_consistency",{})
         checks=record.get("checks",[])

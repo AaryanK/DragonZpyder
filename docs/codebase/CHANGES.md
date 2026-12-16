@@ -1,5 +1,10 @@
 # Codebase change records
 
+## Incident remediation — recovery controls and document preparation
+- `api/agent_platform/first_party_chat.py`, `api/agent_platform/foreground_recovery.py`: extend cancellation and successor eligibility to typed unmet/rejected execution states while preserving the existing authority, checkpoint and lineage fences.
+- `api/agent_platform/harness.py`, `api/agent_platform/capability_hub.py`: apply specialist correlation/strategy guards; promote only already-bound computer and attachment reads after typed virtual filesystem failures.
+- `api/agent_platform/artifact_formats.py`, `api/agent_platform/artifacts.py`, `api/agent_platform/execution_contract.py`: bounded native layout repair before publication without changing source content or formula expectations; add PDF numeric claim comparison and exact-revision gate.
+
 ## Incident remediation — correlated dispatch and inference repair
 - `api/agent_platform/inference_telemetry.py`, `api/agent_platform/run_telemetry.py`, `api/agent_platform/harness.py`: bind authorized tool calls to opaque operation IDs, capture real dispatch observations and inference retry attempt/reason/certainty, retain specialist telemetry and scoped output reservations. No change to provider permissions or billing ceilings.
 - `api/agent_platform/progress_guard.py`: fence repeated permanent rejections including returned structured failure envelopes.
