@@ -128,7 +128,7 @@ export function recognitionPcm(frame){
   }
   return bytes;
 }
-export async function connectOpenRouterVoice({stream,sessionId,csrf,onData,onState,onRemote,speechStream=false,recognitionStream=false,onDraft=()=>{}}){
+export async function connectOpenRouterVoice({stream,sessionId,csrf,onData,onState,onRemote,speechStream=false,recognitionStream=false,onDraft=()=>{},onRecognitionEnd=()=>{}}){
   const Audio=window.AudioContext||window.webkitAudioContext;
   if(!Audio)throw Error("Browser audio unavailable");
   const ctx=new Audio();
@@ -146,6 +146,20 @@ export async function connectOpenRouterVoice({stream,sessionId,csrf,onData,onSta
   const life=new AbortController(),streamNodes=new Set();
   let recognition=null,recognitionReady=false,reportedSpeaking=false,awaitingVoiceTurn=false;
   const activeTurns=new Set(),interruptedTurns=new Set();
+  // Unknown/disabled browser AEC is not a safe full-duplex audio path.
+  // Keep recognition connected but suppress mic frames during playback in
+  // that case; the existing explicit interruption button remains available.
+  const captureTracks=stream.getAudioTracks?.()||[];
+  const acousticDuplex=captureTracks.length>0&&captureTracks.every(t=>t.getSettings?.().echoCancellation===true);
+  let recognitionEnded=false;
+  function endRecognition(message){
+    if(closed||recognitionEnded)return;
+    recognitionEnded=true;recognitionReady=false;failed=true;
+    stopSpeech();onDraft("");
+    for(const track of captureTracks){try{track.stop()}catch{}}
+    recognition?.close();
+    onState(message,"error");onRecognitionEnd({message,pending:[...activeTurns]});
+  }
   let previewId=null,previewNext=0,previewComplete=false;
   function interruptPreview(){
     if(previewId)interruptedTurns.add(previewId);
@@ -171,6 +185,7 @@ export async function connectOpenRouterVoice({stream,sessionId,csrf,onData,onSta
     if(playing){try{playing.stop()}catch{}playing=null;}
     for(const entry of streamNodes){try{entry.node.stop();}catch{}entry.finish();}
     streamNodes.clear();previewId=null;previewComplete=false;previewNext=0;reportSpeaking(false);
+    resumeAfter=performance.now()+350;
   }
   async function speak(data){
     stopSpeech();detector.reset();const v=speechVersion;const controller=new AbortController();speech=controller;
@@ -186,6 +201,7 @@ export async function connectOpenRouterVoice({stream,sessionId,csrf,onData,onSta
     try{
       const count=Math.min(4,Math.max(0,Number(data.speech_segments)||0));
       if(!count){onState("Answer is in chat — listening","listening");return;}
+      reportSpeaking(true);
       if(speechStream){
         for(let i=0;i<count&&valid();i++){
           const res=await post("/speech/"+data.event_id+"/"+i,{},controller.signal,true);
@@ -227,7 +243,10 @@ export async function connectOpenRouterVoice({stream,sessionId,csrf,onData,onSta
         if(valid())void post("/playback/"+data.event_id+"/"+i,{},life.signal).catch(()=>{});
       }
       if(valid())onState("Listening — speak naturally","listening");
-    }catch(error){if(valid()){stopSpeech();failed=true;onState("Speech unavailable. The completed answer is in chat. Return to chat to continue.","error");}}
+    }catch(error){if(valid()){
+      if(recognitionStream)endRecognition("Speech unavailable. The completed answer is in chat. Start a new voice session when ready.");
+      else{stopSpeech();failed=true;onState("Speech unavailable. The completed answer is in chat. Return to chat to continue.","error");}
+    }}
     finally{if(speech===controller){speech=null;reportSpeaking(false);detector.reset();resumeAfter=performance.now()+350;}}
   }
   async function submit(frames){
@@ -321,8 +340,7 @@ export async function connectOpenRouterVoice({stream,sessionId,csrf,onData,onSta
             onDraft("");awaitingVoiceTurn=false;
             onState("Recognition recovering — please repeat if needed","listening");
           }else if(event.kind==="idle_timeout"){
-            failed=true;stopSpeech();onDraft("");recognition.close();
-            onState("Voice paused after inactivity to save usage. Return to chat and restart voice.","error");
+            endRecognition("Voice paused after inactivity to save usage. Start a new voice session when ready.");
           }else if(event.kind==="user_turn"){
             if(!muted){awaitingVoiceTurn=true;for(const id of activeTurns)interruptedTurns.add(id);interruptPreview();stopSpeech();onState("Listening…","listening");}
           }else if(event.kind==="ignored"){
@@ -366,13 +384,12 @@ export async function connectOpenRouterVoice({stream,sessionId,csrf,onData,onSta
             throw Error("Recognition stream closed");
           }
         }catch{
-          failed=true;stopSpeech();recognition.close();
-          onState("Live recognition stopped. Check chat before repeating any instruction.","error");
+          endRecognition("Live recognition stopped. Check chat before repeating any instruction.");
         }
       };
       recognition.onclose=()=>{
         recognitionReady=false;onDraft("");
-        if(!closed&&!failed){failed=true;stopSpeech();onState("Live recognition ended. Check chat before repeating any instruction.","error");}
+        if(!closed&&!failed)endRecognition("Live recognition ended. Check chat before repeating any instruction.");
       };
       recognition.onerror=()=>recognition.close();
     }catch(error){recognition?.close();source.disconnect();worklet.disconnect();playback.disconnect();await ctx.close();throw error;}
@@ -384,13 +401,15 @@ export async function connectOpenRouterVoice({stream,sessionId,csrf,onData,onSta
       // Fail closed rather than buffer microphone audio indefinitely.
       if(recognition.bufferedAmount>640*25){recognition.close();return;}
       // A muted microphone sends silence only; no raw user audio.
-      recognition.send(muted?new Uint8Array(640):recognitionPcm(e.data));
+      const suppress=muted||(!acousticDuplex&&(Boolean(speech)||Boolean(previewId)||reportedSpeaking||performance.now()<resumeAfter));
+      recognition.send(suppress?new Uint8Array(640):recognitionPcm(e.data));
       return;
     }
     if(muted||queued||speech||performance.now()<resumeAfter)return;
     detector.push(e.data);
   };
   return {
+    acousticDuplex,
     interruptSpeech(){
       if(closed||failed||(!speech&&!previewId))return false;
       interruptPreview();stopSpeech();detector.reset();
