@@ -430,3 +430,58 @@ def execution_receipt_tool(cache):
                 "next_offset":end if end<len(value) else None,"characters":len(value)}
     read_execution_receipt.handle_tool_error=True
     return read_execution_receipt
+
+
+def virtual_namespace_error(name, args):
+    """Reject explicit paths outside the virtual workspace before dispatch.
+    
+    Do not infer which filesystem owns an ambiguous path or grant a new tool.
+    The existing Deep Agents permission middleware remains authoritative.
+    """
+    from pathlib import PurePosixPath
+    if name not in {"ls","glob","grep","read_file","write_file","edit_file"} or not isinstance(args,dict):
+        return None
+    for key in ("path","file_path"):
+        raw=args.get(key)
+        if not isinstance(raw,str):
+            continue
+        if "\x00" in raw or ".." in PurePosixPath(raw).parts:
+            return "local_permission_denied"
+        if raw.startswith("/") and raw!="/workspace" and not raw.startswith("/workspace/"):
+            return "filesystem_namespace_mismatch"
+    return None
+
+
+def virtual_filesystem_preflight(*, computer_bound=False, artifacts_bound=False):
+    from langchain.agents.middleware import wrap_tool_call
+    from langchain_core.messages import ToolMessage
+
+    @wrap_tool_call
+    async def preflight(request,handler):
+        call=request.tool_call
+        name=call.get("name")
+        if name not in {"ls","glob","grep","read_file","write_file","edit_file"}:
+            return await handler(request)
+        code=virtual_namespace_error(name,call.get("args",{}))
+        result=None
+        if code is None:
+            result=await handler(request)
+            if not isinstance(result,ToolMessage) or not isinstance(result.content,str):
+                return result
+            content=result.content.lstrip().casefold()
+            if content.startswith(("error: permission denied","permission denied")):
+                code="local_permission_denied"
+            elif content.startswith(("error: file not found","file not found")):
+                code="filesystem_not_found"
+            else:
+                return result
+        alternatives=["Use ls with /workspace to discover virtual drafts."]
+        if computer_bound and name in {"ls","glob","grep","read_file"}:
+            alternatives.append("For real computer files, use authorized computer_list_files and computer_read_file with relative paths.")
+        if artifacts_bound and name in {"ls","glob","grep","read_file"}:
+            alternatives.append("For selected or published artifacts, use exact authorized artifact IDs with inspect_attachment.")
+        return ToolMessage(name=name,tool_call_id=call["id"],status="error",
+            content=json.dumps({"status":"failed","error_code":code,"namespace":"virtual_workspace",
+                                "effect_certainty":"not_dispatched" if result is None else "unknown",
+                                "guidance":" ".join(alternatives)}))
+    return preflight
