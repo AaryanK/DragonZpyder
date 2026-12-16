@@ -123,6 +123,7 @@ def workflow_engine_guide(bound_tools):
 
 # Compatibility import: existing callers and tests use this name.
 from .capability_hub import model_capability_selector, collect_authorized_tools
+from .gateway_protocol import TOOL_BATCH_GUIDANCE
 
 
 def current_research_context() -> str:
@@ -268,7 +269,6 @@ def specialist_specs(models: dict | None = None, search_tools=None, client_timez
             ],
         })
     from .client_clock import clock_guidance
-    from .gateway_protocol import TOOL_BATCH_GUIDANCE
     for spec in specs:
         spec["system_prompt"] += "\n" + TOOL_BATCH_GUIDANCE + clock_guidance(client_timezone)
         if os.getenv("DRAGONZPYDER_AGENT_USE_GATEWAY") == "1":
@@ -923,7 +923,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
         }, telemetry=telemetry)
         workflow_docs_tools.append(selector)
         capability_middleware.append(exposure)
-        prompt += ("\nAll authorized tools are directly exposed when they fit the provider limit. Otherwise select optional capabilities yourself with select_capabilities whenever a task "
+        prompt += ("\nThe initial optional tool schemas are shortlisted for the objective. All authorized candidates remain discoverable. Select optional capabilities yourself with select_capabilities whenever a task "
                    "needs tools not currently visible. Select relevant families or exact candidate tool names together. If a selection exceeds available schema slots, use replace=true and select fewer exact names. A changed core tool set may require selecting again. "
                    "Do not require a user keyword or toggle; use semantic intent. "
                    "Do not call select_capabilities for a simple response or a direct tool already visible. "
@@ -1007,5 +1007,5 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
         ],
         subagents=[] if product_surface=="admin" else specialist_specs(specialist_models, search_tools=search_tools,
                                    client_timezone=client_timezone, backend=virtual_state, default_model=model),
-        system_prompt=prompt + "\n" + __import__("agent_platform.gateway_protocol", fromlist=["TOOL_BATCH_GUIDANCE"]).TOOL_BATCH_GUIDANCE,
+        system_prompt=prompt + "\n" + TOOL_BATCH_GUIDANCE,
     )
