@@ -1353,7 +1353,7 @@ async def _inference(prefix: str, request: Request, stream_sink=None):
                             request_id,
                         )
                     # Only preserve a fixed, gateway-authored truncation label.
-                    from agent_platform.gateway_protocol import OUTPUT_LIMIT_CODE, TOOL_SELECTION_CODE, INVALID_TOOL_ARGUMENTS_CODE
+                    from agent_platform.gateway_protocol import OUTPUT_LIMIT_CODE, TOOL_SELECTION_CODE, INVALID_TOOL_ARGUMENTS_CODE, TOOL_BATCH_CODE
                     if agent_protocol and isinstance(error, AgentProtocolError):
                         if error.code == OUTPUT_LIMIT_CODE:
                             raise GatewayError(502, "Model response stopped at output limit", code=OUTPUT_LIMIT_CODE) from None
@@ -1361,6 +1361,8 @@ async def _inference(prefix: str, request: Request, stream_sink=None):
                             raise GatewayError(502, "Model tool selection rejected before dispatch", code=TOOL_SELECTION_CODE) from None
                         if error.code == INVALID_TOOL_ARGUMENTS_CODE:
                             raise GatewayError(502, "Invalid model tool arguments rejected before dispatch", code=INVALID_TOOL_ARGUMENTS_CODE) from None
+                        if error.code == TOOL_BATCH_CODE:
+                            raise GatewayError(502, "Model tool batch rejected before dispatch", code=TOOL_BATCH_CODE) from None
                     raise GatewayError(502, "Model provider returned unexpected content")
                 served_model = served_model or body["model"]
                 response = JSONResponse(payload)
