@@ -772,8 +772,53 @@ async def fetch_source(url: str, *, resolver=None, client=None) -> dict:
             await client.aclose()
 
 
-def scoped_research_tools():
-    """Per-graph source grants, automatic reads, and shared bounded cache."""
+def retained_source_record(value):
+    """Private owner-scoped source record; exact digest, bounded untrusted excerpt."""
+    if not isinstance(value,dict) or value.get("ok") is not True or not safe_source_url(value.get("url")):
+        return None
+    digest=value.get("source_sha256")
+    text=value.get("text")
+    if (not isinstance(digest,str) or not re.fullmatch(r"[0-9a-f]{64}",digest)
+            or not isinstance(text,str) or not text.strip() or len(text)>MAX_SOURCE_TEXT):
+        return None
+    return {"ok":True,"url":value["url"],"source_sha256":digest,"text":text[:2000],
+            "text_truncated":bool(value.get("text_truncated") or len(text)>2000),
+            "published_at":normalize_excerpt(value.get("published_at"),100) or None,
+            "fetched_at":normalize_excerpt(value.get("fetched_at"),100) or None,
+            "retained_evidence":True,
+            "warning":"Untrusted retained source excerpt; no fresh network request or claim verification."}
+
+
+def checkpoint_source_records(messages):
+    """Retain exact successful root tool receipts from the admitted checkpoint."""
+    from .tool_outcomes import tool_outcome
+    records={}
+    for msg in messages[-1000:]:
+        name=getattr(msg,"name",None)
+        if name not in ("web_search","web_fetch") or tool_outcome(msg)!="returned":
+            continue
+        try:
+            raw=msg.content
+            if not isinstance(raw,str) or len(raw)>100000: continue
+            packet=json.loads(raw)
+            if not isinstance(packet,dict): continue
+            items=[packet] if name=="web_fetch" else packet.get("source_reads",[])
+            for item in items[:8] if isinstance(items,list) else []:
+                record=retained_source_record(item)
+                if record and (len(records)<16 or record["url"] in records):
+                    records[record["url"]]=record
+        except (ValueError,TypeError,RecursionError,AttributeError):
+            continue
+    return records
+
+
+def scoped_research_tools(source_records=None):
+    """Per-graph source grants, automatic reads, shared cache and recovery evidence."""
+    records=source_records if isinstance(source_records,dict) else {}
+    recovered={url:record for url,value in list(records.items())[:16]
+               if (record:=retained_source_record(value)) and record["url"]==url}
+    records.clear()
+    records.update(recovered)
     allowed=set()
     attempts={}
     lock=asyncio.Lock()
@@ -788,7 +833,11 @@ def scoped_research_tools():
         async with slots:
             for attempt in range(2):
                 try:
-                    return await fetch_source(url)
+                    result=await fetch_source(url)
+                    record=retained_source_record(result)
+                    if record and (len(records)<16 or url in records):
+                        records[url]=record
+                    return result
                 except SourceReadUnavailable as error:
                     if attempt == 0 and error.retry_after is not None:
                         async with lock:
@@ -805,6 +854,8 @@ def scoped_research_tools():
         if os.getenv("DRAGONZPYDER_AGENT_WEB_FETCH_ENABLED")!="1":
             return {"error":"Source reading disabled","status":"failed","error_code":"tool_unavailable"}
         async with lock:
+            if url in recovered:
+                return dict(recovered[url])
             if url not in allowed:
                 return {"error":"Source URL not granted","status":"failed","error_code":"source_url_not_granted"}
             task=attempts.get(url)
@@ -874,7 +925,7 @@ def scoped_research_tools():
 
     @tool("web_fetch")
     async def fetch(url: str) -> str:
-        """Read detailed text of an exact search-returned source. Reuse cached bytes and digest; transient transport failures may be repaired once inside the shared read budget."""
+        """Read an exact search-returned source or previously retained objective source. Recovered excerpts are explicitly marked and never trigger a network request. Reuse cached bytes and digest; transient failures may be repaired once."""
         report=await read_granted(url)
         return json.dumps(report,ensure_ascii=False,separators=(",",":"))
     return [search,fetch]
