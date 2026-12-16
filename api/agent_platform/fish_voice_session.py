@@ -21,7 +21,7 @@ from .fish_voice_progress import VoiceProgress, StatusSpeech, status_question
 from .fish_voice_discussion import DiscussionSpeech, discussion_request, generate as generate_discussion, enabled as discussion_enabled
 from .fish_key_budget import verify_fish_budget
 from . import fish_voice_policy as policy
-from .fish_voice_discussion import SpokenPhrases
+from .fish_voice_discussion import SpokenPhrases, canonical_readonly_request
 from usage_ledger import ledger
 
 
@@ -86,7 +86,7 @@ async def reserve_discussion(owner,session_id,event_id):
     return rid
 
 
-async def final_turn(owner,session_id,event,transcript,request,progress=None):
+async def final_turn(owner,session_id,event,transcript,request,progress=None,readonly=False):
     """Only called with a committed, non-degraded provider user turn."""
     rid=uuid5(session_id,str(event))
     async with voice._conversation_db() as db:
@@ -105,7 +105,8 @@ async def final_turn(owner,session_id,event,transcript,request,progress=None):
             choices=row["mcp_connection_ids"]
             if isinstance(choices,str):choices=json.loads(choices)
             async def reauthorize():await voice.authority(owner,session_id)
-            if progress and progress.preview and not eligible(transcript,choices):
+            readonly=bool(readonly and policy.enhanced() and not choices and canonical_readonly_request(transcript))
+            if progress and progress.preview and (not progress.preview.permits(transcript,choices) or (progress.preview.general and not readonly)):
                 progress.preview.cancel()
             context=()
             if policy.enhanced():
@@ -113,7 +114,7 @@ async def final_turn(owner,session_id,event,transcript,request,progress=None):
                 except Exception:context=()
             result=await voice._chat_owned(voice.ChatInput(message=transcript,interaction_modality="voice",
                 request_id=rid,conversation_id=row["conversation_id"],mcp_connection_ids=choices),
-                request,owner,emit=progress.emit if progress is not None else None,authority=reauthorize,**({"voice_context":context} if context else {}))
+                request,owner,emit=progress.emit if progress is not None else None,authority=reauthorize,**({"voice_context":context} if context else {}),**({"voice_readonly":True} if readonly else {}))
             from uuid import UUID
             await db.execute("""UPDATE dz_native_voice_sessions SET conversation_id=$3
                 WHERE owner_id=$1 AND session_id=$2 AND state='active'""",owner,session_id,UUID(result["conversation_id"]))
@@ -278,7 +279,7 @@ async def run(ws,session_id):
                                 last_pause_update=resumed_count
                             topic=discussion_request(event["text"],working=working,history=discussion_history,
                                 automatic=enhanced) if discussion_enabled() else None
-                            if topic:
+                            if topic and not (working and progress is not None and status_question(event["text"])):
                                 if discussion_task and not discussion_task.done():
                                     await publish({"kind":"discussion_unavailable","event_id":str(eid),"reason":"previous_discussion_ending"})
                                     continue
@@ -328,7 +329,7 @@ async def run(ws,session_id):
                     while not preview.invalid and not preview.ended and preview.phrases.empty():
                         await asyncio.sleep(.025)
                     if preview.invalid or preview.phrases.empty():return False
-                    reserve=Decimal("0.06") if channel in ("discussion","canonical") else Decimal("0.02")
+                    reserve=Decimal("0.06") if channel in ("discussion","canonical") or getattr(preview,"general",False) else Decimal("0.02")
                     if not await verify_fish_budget(ws.app.state.http,config[0],"tts:write",reserve):
                         return False
                     if preview.invalid:return False
@@ -339,7 +340,7 @@ async def run(ws,session_id):
                                                   trusted=True,operation="speech")
                     if not await ledger.record(request_id=str(usage_id),app_id="agent-voice",trace_id=usage_id.hex,
                         requested_model="fish-audio/s3-pro-free",served_model=None,generation_id=None,status="reserved",duration_ms=0,
-                        response=None,request_payload={"model":"s3-pro-free","max_chars":3000 if channel=="canonical" else 1200 if channel=="discussion" else 240},**preview_corr):
+                        response=None,request_payload={"model":"s3-pro-free","max_chars":3000 if channel=="canonical" else 1200 if channel=="discussion" or getattr(preview,"general",False) else 240},**preview_corr):
                         return False
                     start=time.monotonic();total=0;success=False;first_audio=None
                     async def phrases():
@@ -476,14 +477,18 @@ async def run(ws,session_id):
                         await publish({"kind":"accepted","event_id":str(eid),"transcript":transcript,"language_code":language})
                         # A narrow, opt-in conversational fast path uses the
                         # canonical root stream. Tool-bearing replies stay committed-only.
-                        preview=Preview() if (os.getenv("DRAGONZPYDER_FISH_TOKEN_TTS_EVALUATION")=="1"
-                            and tts_config() and eligible(transcript,[])
+                        admission=await voice.authority(owner,session_id)
+                        choices=admission["mcp_connection_ids"]
+                        if isinstance(choices,str):choices=json.loads(choices)
+                        readonly=bool(enhanced and not choices and canonical_readonly_request(transcript))
+                        preview=Preview(general=readonly) if (os.getenv("DRAGONZPYDER_FISH_TOKEN_TTS_EVALUATION")=="1"
+                            and tts_config() and (readonly or eligible(transcript,choices))
                             and not (discussion_task and not discussion_task.done())) else None
                         active_preview=preview;active_eid=eid
                         progress=VoiceProgress(preview)
                         player=asyncio.create_task(play_preview(eid,preview)) if preview else None
                         try:
-                            task=asyncio.create_task(final_turn(owner,session_id,eid,transcript,req,progress))
+                            task=asyncio.create_task(final_turn(owner,session_id,eid,transcript,req,progress,readonly))
                             retained=getattr(ws.app.state,"native_stream_tasks",None)
                             if retained is None:
                                 retained=set();ws.app.state.native_stream_tasks=retained
