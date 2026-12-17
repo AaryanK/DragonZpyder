@@ -6,7 +6,7 @@ from http.cookiejar import CookieJar, DefaultCookiePolicy
 from pathlib import Path
 
 import httpx
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, WebSocket
 from fastapi.responses import FileResponse, JSONResponse, Response, RedirectResponse, HTMLResponse, StreamingResponse
 
 from backend.voice import realtime
@@ -214,7 +214,12 @@ async def proxy(request: Request, destination: str, rewrite_origin=False, upstre
         body = bytes(data)
     else:
         body = await request.body()
-    if upstream_path == "/v2/personal/chat/stream":
+    voice_stream = bool(destination==API and not proof_only and request.method=="POST"
+        and upstream_path and re.fullmatch(r"/v2/personal/voice/sessions/[0-9a-f-]{36}/speech/[0-9a-f-]{36}/[0-3]",upstream_path)
+        and headers.get("x-dz-voice-stream")=="pcm-v1")
+    if not voice_stream:
+        headers.pop("x-dz-voice-stream",None)
+    if upstream_path == "/v2/personal/chat/stream" or voice_stream:
         client = request.app.state.http
         try:
             outgoing = client.build_request(request.method, destination + upstream_path,
@@ -234,8 +239,11 @@ async def proxy(request: Request, destination: str, rewrite_origin=False, upstre
                     yield chunk
             finally:
                 await streamed.aclose()
+        stream_headers={"Cache-Control":"no-store","X-Accel-Buffering":"no"}
+        if voice_stream and streamed.headers.get("x-dz-voice-stream")=="pcm-v1":
+            stream_headers["x-dz-voice-stream"]="pcm-v1"
         return StreamingResponse(body_stream(), media_type="text/event-stream",
-                                 headers={"Cache-Control":"no-store","X-Accel-Buffering":"no"})
+                                 headers=stream_headers)
     try:
         upstream = await request.app.state.http.request(
             request.method, destination + (upstream_path or request.url.path) +
@@ -260,6 +268,56 @@ async def proxy(request: Request, destination: str, rewrite_origin=False, upstre
     return response
 
 
+
+
+@app.websocket("/dz/v2/personal/voice/sessions/{session_id}/recognition")
+async def recognition_proxy(ws:WebSocket,session_id:str):
+    # Exact same-origin path; do not expose a generic WebSocket proxy.
+    import asyncio
+    from websockets.asyncio.client import connect
+    if (os.getenv("RAILWAY_ENVIRONMENT_NAME") not in ("development","test")
+        or os.getenv("DRAGONZPYDER_FISH_STREAM_ASR_EVALUATION")!="1"
+        or ws.url.hostname==CHAT_HOST or ws.url.query
+        or ws.headers.get("origin")!="https://"+(ws.url.hostname or "").lower()
+        or not re.fullmatch(r"[0-9a-f-]{36}",session_id)
+        or not ws.cookies.get("__Host-dz_identity")):
+        await ws.close(code=4403);return
+    cookie="; ".join(part.strip() for part in ws.headers.get("cookie","").split(";")
+                    if part.strip().partition("=")[0] in {"__Host-dz_identity","__Host-dz_csrf"})
+    target=("wss://"+API[8:] if API.startswith("https://") else "ws://"+API[7:])+"/v2/personal/voice/sessions/"+session_id+"/recognition"
+    tasks=[]
+    await ws.accept()
+    try:
+        async with asyncio.timeout(310):
+            async with connect(target,additional_headers={"cookie":cookie},
+                origin=IDENTITY_PUBLIC_ORIGIN,open_timeout=5,close_timeout=2,
+                max_size=1024*1024,max_queue=8,compression=None,proxy=None) as upstream:
+                async def upload():
+                    while True:
+                        message=await ws.receive()
+                        if message["type"]=="websocket.disconnect":return
+                        if message.get("bytes") is not None:
+                            raw=message["bytes"]
+                            if not 640<=len(raw)<=1280 or len(raw)%2:raise ValueError("Invalid audio")
+                            await upstream.send(raw)
+                        else:
+                            text=message.get("text","")
+                            if not 0<len(text)<=512:raise ValueError("Invalid control")
+                            await upstream.send(text)
+                async def download():
+                    async for event in upstream:
+                        if not isinstance(event,str):raise ValueError("Invalid voice response")
+                        await ws.send_text(event)
+                tasks=[asyncio.create_task(fn()) for fn in (upload,download)]
+                done,_=await asyncio.wait(tasks,return_when=asyncio.FIRST_COMPLETED)
+                for task in done:task.result()
+    except Exception:
+        pass
+    finally:
+        for task in tasks:task.cancel()
+        await asyncio.gather(*tasks,return_exceptions=True)
+        try:await ws.close(code=1000)
+        except Exception:pass
 
 
 async def admin_auth_status(request: Request) -> str:

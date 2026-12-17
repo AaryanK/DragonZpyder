@@ -169,7 +169,12 @@ async def change_memory_settings(payload:MemorySettingsInput,request:Request):
     from .memory import update_memory_settings
     try:
         async with _conversation_db() as db:
-            return await update_memory_settings(db,owner=owner,**payload.model_dump())
+            result=await update_memory_settings(db,owner=owner,**payload.model_dump())
+        if not result["recall_enabled"] or not result["history_enabled"]:
+            from .fish_voice_policy import prune_context
+            try:await prune_context(_conversation_db,owner)
+            except Exception:logging.getLogger("uvicorn.error").warning("Voice context retention cleanup deferred")
+        return result
     except ValueError as exc:
         raise HTTPException(409,str(exc)) from None
 
@@ -2071,7 +2076,7 @@ async def messages(conversation_id: UUID, request: Request):
     history_turn_id=None
     for item in (state.values or {}).get("messages", [])[-200:]:
         # Background outputs are projected directly from their durable receipts.
-        if str(getattr(item, "id", "")).startswith(("workflow-result:","mcp-action-status:")):
+        if str(getattr(item, "id", "")).startswith(("workflow-result:","mcp-action-status:","voice-discussion-context:")):
             continue
         role = getattr(item, "type", None)
         content = getattr(item, "content", None)
@@ -2994,6 +2999,9 @@ async def recover_interrupted_request(db, *, owner, request_id, row, runtime):
 
 async def reconcile_interrupted_requests(runtime, *, db_factory=_conversation_db):
     """Existing maintenance worker: recover evidence, never issue inference or tools."""
+    from .fish_voice_policy import prune_context
+    try:await prune_context(db_factory)
+    except Exception:logging.getLogger("uvicorn.error").warning("Voice context retention cleanup deferred")
     if (runtime is None or runtime._checkpointer is None or
             os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED")!="1"):
         return 0
@@ -3409,7 +3417,13 @@ def _resume_payload(incoming: ChatInput, saved: dict) -> tuple[ChatInput, UUID]:
         "resume_incomplete_request_id":None}),root
 
 
-async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None, *, authority=None, recovery_authority=None):
+async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None, *, authority=None, recovery_authority=None, voice_context=(), voice_readonly=False):
+    if voice_readonly:
+        from .fish_voice_policy import enhanced
+        if not enhanced() or authority is None or recovery_authority is not None or payload.interaction_modality!="voice" or payload.mcp_connection_ids or payload.attachment_ids:
+            raise HTTPException(403,"Read-only voice outside granted scope")
+    if voice_context and (authority is None or recovery_authority is not None or payload.interaction_modality!="voice"):
+        raise HTTPException(403,"Voice discussion context outside granted scope")
     if recovery_authority is not None:
         from .foreground_recovery import child_id, active_scope
         scope=active_scope.get()
@@ -3604,7 +3618,7 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
             if recovery_authority is not None:
                 result=await _execute_chat(payload,request,user,conversation_id,emit,recovery_authority=recovery_authority)
             elif authority is not None:
-                result = await _execute_chat(payload, request, user, conversation_id, emit, authority=authority)
+                result = await _execute_chat(payload, request, user, conversation_id, emit, authority=authority, **({"voice_context":voice_context} if voice_context else {}), **({"voice_readonly":True} if voice_readonly else {}))
             else:
                 result = await (_execute_chat(payload, request, user, conversation_id, emit) if emit is not None else _execute_chat(payload, request, user, conversation_id))
         capture["stage"] = "persistence"
@@ -3723,7 +3737,7 @@ async def _stream_agent(agent, inputs, config, emit):
     final = None
     step = None
     suppressed = False
-    turn = (inputs.get("messages") or [{}])[0]
+    turn = (inputs.get("messages") or [{}])[-1]
     turn_id = turn.get("id") if isinstance(turn, dict) else None
     calls = {}
     settled = set()
@@ -4051,7 +4065,7 @@ def reconciled_artifact_quality(files, receipts):
     return list(result.values())
 
 
-async def _execute_chat(payload: ChatInput, request: Request, user: str, conversation_id: UUID, emit=None, *, authority=None, recovery_authority=None):
+async def _execute_chat(payload: ChatInput, request: Request, user: str, conversation_id: UUID, emit=None, *, authority=None, recovery_authority=None, voice_context=(), voice_readonly=False):
     # The device timezone is optional presentation context for this execution.
     from .client_clock import HEADER, valid_timezone
     client_timezone = valid_timezone(getattr(request, "headers", {}).get(HEADER))
@@ -4620,7 +4634,10 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                         objective_admission || $3::jsonb WHERE owner_id=$1 AND request_id=$2
                         AND status='accepted' AND objective_admission->>'recovery_session_hash' IS NOT NULL""",
                         user,payload.request_id,json.dumps({"recovery_scope":frozen}))
-            agent = build_agent(
+            if voice_readonly:
+                # Never attach artifact helpers or other capabilities to this turn.
+                agent=build_agent(selected_model,runtime._checkpointer,interaction_modality='voice',voice_readonly=True,voice_context=voice_context)
+            else:agent = build_agent(
                 selected_model, runtime._checkpointer, telemetry=run_telemetry,
                 research_source_records=research_source_records,
                 research_source_persist=research_source_persist,
@@ -4631,6 +4648,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 # Presentation context is not an authorization or capability grant.
                 **({"client_surface":request.headers.get("x-dz-client-surface")} if authority is None and SURFACES.recognizes("dragonzpyder", request.headers.get("x-dz-client-surface")) else {}),
                 delegated_tools=tools if tools else None,
+                **({"voice_context":voice_context} if voice_context else {}),
                 **({"interaction_modality":"voice"} if payload.interaction_modality == "voice" else {}),
                 **({"artifact_tools":artifact_tools} if artifact_tools else {}),
                 **({"media_run":media_run} if media_run else {}),

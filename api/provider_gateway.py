@@ -9,6 +9,8 @@ allowlist, caller identity, bounds, tracing and usage accounting.
 from __future__ import annotations
 
 import hashlib
+import asyncio
+import base64
 import json
 import logging
 import os
@@ -17,6 +19,7 @@ import time
 from uuid import uuid4
 
 import httpx
+import anyio
 from fastapi import Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from opentelemetry import trace
@@ -27,6 +30,8 @@ from usage_ledger import ledger, token_usage
 
 log = logging.getLogger(__name__)
 OPENROUTER = "https://openrouter.ai/api/v1"
+FISH_FREE_TTS_URL = "https://api.fish.audio/v1/tts"
+FISH_FREE_TTS_MODEL = "s3-pro-free"
 PAID_PATHS = {"/chat/completions", "/images", "/audio/transcriptions", "/audio/speech", "/videos"}
 CATALOG_PATHS = {"/models", "/images/models", "/videos/models"}
 VIDEO_PATH = re.compile(r"^/videos/[-\w]{1,150}(?:/content)?$")
@@ -142,7 +147,7 @@ def _finish_span(span, result, code, duration_ms):
     span.end()
 
 
-async def provider_request(request: Request, path: str, *, app_id: str, runtime, agent_media: bool = False, voice_payload: dict | None = None, voice_origin: tuple | None = None):
+async def provider_request(request: Request, path: str, *, app_id: str, runtime, agent_media: bool = False, voice_payload: dict | None = None, voice_origin: tuple | None = None, voice_provider: str | None = None):
     """Called only after the central gateway validates the app-specific key."""
     op = _operation(request.method, path)
     if op is None:
@@ -168,11 +173,32 @@ async def provider_request(request: Request, path: str, *, app_id: str, runtime,
             }:
                 return error_response(400, "Unsupported model catalogue filter")
             model_filter = filters[0][1]
+    if voice_provider is not None:
+        from agent_platform.fish_voice_policy import buffered_allowed
+        if not (voice_audio and path=="/audio/speech" and voice_provider=="openrouter" and buffered_allowed()):
+            return error_response(403,"Alternate voice provider not approved")
+    fish_evaluation = voice_provider is None and voice_audio and path == "/audio/speech" and os.getenv("DRAGONZPYDER_FISH_FREE_TTS_EVALUATION") == "1"
+    fish_reference = None
+    fish_stream = fish_evaluation and request.headers.get('x-dz-voice-stream') == 'pcm-v1'
     if voice_audio:
         from agent_platform.openrouter_voice import provider_key as voice_key, speech_budget_ready
         provider_key=voice_key()
         if not await speech_budget_ready(request.app.state.http):
             return error_response(503,"Voice admission or accounting unavailable")
+        if fish_evaluation:
+            # The provider explicitly limits the free model to development use.
+            # Do not route production or staging requests, even with credentials.
+            provider_key=os.getenv("DRAGONZPYDER_FISH_FREE_TTS_API_KEY","")
+            fish_reference=os.getenv("DRAGONZPYDER_FISH_FREE_TTS_REFERENCE_ID","")
+            if (os.getenv("RAILWAY_ENVIRONMENT_NAME") not in ("development","test")
+                or len(provider_key)<20 or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}",fish_reference)):
+                return error_response(503,"Free speech evaluation is not configured")
+            from decimal import Decimal
+            from agent_platform.fish_key_budget import verify_fish_budget
+            # Reserve for the worst-case paid equivalent, even though we request
+            # the free model. A typo or provider fallback must not open unbounded spend.
+            if not await verify_fish_budget(request.app.state.http,provider_key,"tts:write",Decimal("0.06")):
+                return error_response(503,"Fish speech key or budget unavailable")
     elif agent_media:
         from agent_platform.media_policy import media_provider_key,configured_operations,media_key_ceiling
         from agent_platform.inference_telemetry import read_correlation,span_correlation
@@ -246,8 +272,10 @@ async def provider_request(request: Request, path: str, *, app_id: str, runtime,
                 if not await admit_production_speech():
                     return error_response(429,"Shared speech admission unavailable or exhausted")
             is_stream = payload.get("stream") is True
-        model = str((payload or {}).get("model") or "catalog")
+        model = "fish-audio/"+FISH_FREE_TTS_MODEL if fish_evaluation else str((payload or {}).get("model") or "catalog")
         span, trace_id = _start_span(request, app_id, path, request_id, model)
+        if fish_evaluation:
+            span.set_attribute("gen_ai.system","fish-audio")
         from agent_platform.inference_telemetry import read_correlation,span_correlation
         operation={"/images":"image","/audio/speech":"speech","/audio/transcriptions":"transcription","/chat/completions":"vision"}.get(path)
         correlation=read_correlation(request.headers,trusted=agent_media,operation=operation)
@@ -266,6 +294,73 @@ async def provider_request(request: Request, path: str, *, app_id: str, runtime,
             headers["content-type"] = "application/json"
         query = ({"index": "0"} if path.endswith("/content") else
                  {"output_modalities": model_filter} if model_filter else None)
+        if fish_stream:
+            # Stream only canonical committed answer text with the exact free
+            # developer model. A terminal event follows persistent accounting.
+            if voice_origin is None:
+                _finish_span(span,None,403,int((time.monotonic()-started)*1000))
+                return error_response(403,"Voice stream origin required")
+            try:
+                outgoing=request.app.state.http.build_request(
+                    "POST",FISH_FREE_TTS_URL,
+                    headers={"authorization":"Bearer "+provider_key,"content-type":"application/json","model":FISH_FREE_TTS_MODEL},
+                    json={"text":payload["input"],"reference_id":fish_reference,"format":"pcm","sample_rate":24000,"latency":"balanced"},
+                    timeout=25)
+                upstream=await request.app.state.http.send(outgoing,stream=True,follow_redirects=False)
+            except httpx.HTTPError:
+                _finish_span(span,None,502,int((time.monotonic()-started)*1000))
+                return error_response(502,"Speech stream unavailable")
+            release=False
+            async def fish_relay():
+                total=0;digest=hashlib.sha256();pending=b"";failure="stream_interrupted";recorded=False
+                def event(value):
+                    return ("data: "+json.dumps(value,separators=(",",":"))+"\n\n").encode()
+                try:
+                    media=upstream.headers.get("content-type","").split(";",1)[0].strip().lower()
+                    if upstream.status_code!=200 or media not in {"audio/pcm","audio/raw","application/octet-stream","audio/x-pcm"}:
+                        failure="provider_rejected" if upstream.status_code!=200 else "invalid_audio_type"
+                    else:
+                        async with asyncio.timeout(60):
+                            async for block in upstream.aiter_bytes(chunk_size=4800):
+                                if not block:continue
+                                total+=len(block)
+                                if total>5*1024*1024:
+                                    failure="audio_bound_exceeded";break
+                                digest.update(block)
+                                data=pending+block
+                                size=len(data)-(len(data)%2)
+                                pending=data[size:]
+                                if size:
+                                    yield event({"type":"pcm","data":base64.b64encode(data[:size]).decode("ascii")})
+                            else:
+                                failure=None if total>=16 and not pending else "invalid_pcm_length"
+                except (httpx.HTTPError,TimeoutError,OSError):
+                    failure="stream_interrupted"
+                finally:
+                    # Cancellation still closes upstream and releases capacity.
+                    # Never mark the stream complete on cancellation or a failed ledger write.
+                    # Starlette cancels the streaming task on client disconnect;
+                    # shield only bounded cleanup, never continued synthesis.
+                    with anyio.CancelScope(shield=True):
+                        elapsed=int((time.monotonic()-started)*1000)
+                        report={"provider":"fish-audio","media_bytes":total,"media_sha256":digest.hexdigest(),"content_type":"audio/pcm"}
+                        try:
+                            with anyio.move_on_after(3):
+                                await upstream.aclose()
+                            with anyio.move_on_after(5):
+                                recorded=await ledger.record(request_id=request_id,app_id=app_id,trace_id=trace_id,
+                                    requested_model=model,served_model=model,generation_id=None,status="error" if failure else "ok",
+                                    duration_ms=elapsed,response=report,request_payload={"model":model,"operation":path},
+                                    failure_code=failure,**correlation)
+                        except Exception:
+                            recorded=False
+                        finally:
+                            _finish_span(span,report,200 if recorded and not failure else 502,elapsed)
+                            with anyio.move_on_after(3):
+                                await runtime.leave()
+                yield event({"type":"done"} if recorded and not failure else {"type":"error","code":failure or "accounting_unavailable"})
+            return StreamingResponse(fish_relay(),media_type="text/event-stream",
+                headers={"cache-control":"no-store, no-transform","x-accel-buffering":"no","x-dz-voice-stream":"pcm-v1"})
         if is_stream:
             try:
                 upstream = await request.app.state.http.send(
@@ -362,9 +457,19 @@ async def provider_request(request: Request, path: str, *, app_id: str, runtime,
                           "x-accel-buffering": "no", "x-dragonzpyder-request-id": request_id,
                           "x-dragonzpyder-trace-id": trace_id})
         try:
-            upstream = await request.app.state.http.request(
-                request.method, OPENROUTER + path, headers=headers,
-                json=payload, params=query, timeout=25 if voice_audio else 120)
+            if fish_evaluation:
+                # Only canonical answer text reaches this exact developer model.
+                # Mixed-language text leaves language unset for chunk detection.
+                # Never redirect, retry with a paid model, or expose a credential.
+                upstream = await request.app.state.http.request(
+                    "POST", FISH_FREE_TTS_URL,
+                    headers={"authorization":"Bearer "+provider_key,"content-type":"application/json","model":FISH_FREE_TTS_MODEL},
+                    json={"text":payload["input"],"reference_id":fish_reference,"format":"mp3","latency":"normal"},
+                    timeout=25,follow_redirects=False)
+            else:
+                upstream = await request.app.state.http.request(
+                    request.method, OPENROUTER + path, headers=headers,
+                    json=payload, params=query, timeout=25 if voice_audio else 120)
         except httpx.HTTPError as exc:
             if voice_audio:
                 logging.getLogger(__name__).warning("Voice provider transport failure operation=%s kind=%s",path,type(exc).__name__)
@@ -375,6 +480,7 @@ async def provider_request(request: Request, path: str, *, app_id: str, runtime,
             return error_response(502, "Provider response size exceeded")
         is_binary = path.endswith("/content") or path == "/audio/speech"
         report = _metadata(upstream, binary=is_binary)
+        if fish_evaluation:report["provider"]="fish-audio"
         # The media response is returned only to the authenticated agent
         # transport. Persist accounting metadata, never media bytes, prompts,
         # source image URLs or transcription/speech content in the usage log.

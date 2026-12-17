@@ -73,31 +73,31 @@ def test_required_mcp_tool_missing_fails_closed(monkeypatch):
         asyncio.run(bind_reviewed_remote_mcp(CapabilityHub(), [reviewed()]))
 
 
-def test_consensus_specialist_preset_requires_reviewed_host_and_explicit_opt_in(monkeypatch):
+def test_consensus_public_preset_is_retired_even_with_stale_opt_in(monkeypatch):
+    import json
     from agent_platform.mcp_adapter import reviewed_public_catalog_entries
     flags(monkeypatch)
     monkeypatch.setenv("DRAGONZPYDER_MCP_PERSONAL_PUBLIC_CATALOG_ENABLED","1")
     monkeypatch.setenv("DRAGONZPYDER_MCP_PUBLIC_CATALOG_JSON","[]")
     monkeypatch.setenv("DRAGONZPYDER_MCP_CONSENSUS_PUBLIC_SEARCH_ENABLED","1")
-    with pytest.raises(CapabilityHubError):
-        reviewed_public_catalog_entries()
-    monkeypatch.setenv("DRAGONZPYDER_MCP_TRUSTED_HOSTS","mcp.consensus.app")
-    monkeypatch.setattr("agent_platform.mcp_host.sdk_auto_ready",lambda:False)
-    with pytest.raises(CapabilityHubError):
-        reviewed_public_catalog_entries()
+    monkeypatch.setenv("DRAGONZPYDER_MCP_TRUSTED_HOSTS","mcp.consensus.app,mcp.example.com")
     monkeypatch.setattr("agent_platform.mcp_host.sdk_auto_ready",lambda:True)
-    entries=reviewed_public_catalog_entries()
-    assert len(entries)==1
-    entry=entries[0]
-    assert entry.grant.url=="https://mcp.consensus.app/mcp"
-    assert entry.grant.headers=={} and entry.readonly_ids==frozenset({"search"}) and entry.grant.sdk_mode=="sdk_auto"
-    from agent_platform.mcp_broker import McpRunCatalog
-    catalog=McpRunCatalog(entries)
-    assert catalog.search("scholarly literature research")[0]["provider_id"]=="consensus"
-    with pytest.raises(PermissionError):
-        catalog._one("consensus","create_thread")
-    monkeypatch.delenv("DRAGONZPYDER_MCP_PERSONAL_PUBLIC_CATALOG_ENABLED")
     assert reviewed_public_catalog_entries()==[]
+    # The retired flag must not disrupt independently reviewed public providers.
+    other={"provider_id":"archive","url":"https://mcp.example.com/mcp","readonly_tools":["lookup"]}
+    monkeypatch.setenv("DRAGONZPYDER_MCP_PUBLIC_CATALOG_JSON",json.dumps([other]))
+    assert [entry.grant.provider_id for entry in reviewed_public_catalog_entries()]==["archive"]
+    # Generic catalog rows and the old explicit direct-binding path cannot
+    # resurrect the retired anonymous provider under an alias.
+    for provider,url in (("consensus","https://mcp.example.com/mcp"),
+                         ("alias","https://mcp.consensus.app/mcp")):
+        monkeypatch.setenv("DRAGONZPYDER_MCP_PUBLIC_CATALOG_JSON",json.dumps([
+            {"provider_id":provider,"url":url,"readonly_tools":["search"]}]))
+        with pytest.raises(CapabilityHubError):
+            reviewed_public_catalog_entries()
+        with pytest.raises(CapabilityHubError,match="qualified authenticated"):
+            asyncio.run(bind_reviewed_remote_mcp(CapabilityHub(),[
+                ApprovedMCPServer(provider,url,frozenset({provider+"_search"}))]))
 
 
 def test_microsoft_learn_specialist_requires_opt_in_egress_host_and_sdk(monkeypatch):

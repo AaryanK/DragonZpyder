@@ -413,7 +413,13 @@ class McpRunCatalog:
         }
 
     async def invoke(self, provider_id: str, tool_name: str, arguments: dict,
-                     schema_sha256: str) -> dict:
+                     schema_sha256: str, *, _verify_full_result=None) -> dict:
+        """Invoke an exact read; model-facing projection stays capped at 32KB.
+
+        Trusted Python qualification code may supply a synchronous verifier of
+        the complete bounded serialized receipt. This hook is not part of the
+        model tool schema, and cannot request a higher transport/display limit.
+        """
         if not isinstance(schema_sha256, str) or not re.fullmatch(
                 r"[a-f0-9]{64}", schema_sha256):
             raise ValueError("Exact schema hash from describe_tool is required")
@@ -440,9 +446,19 @@ class McpRunCatalog:
             )
         from dataclasses import asdict
         data = _json_bytes(outcome.result)
+        receipt = asdict(outcome.receipt)
+        if _verify_full_result is not None:
+            from .mcp_host import MAX_RESULT_BYTES
+            from .mcp_network_boundary import MAX_OUTPUT
+            # Never widen either transport boundary; the hook fails closed and
+            # receives immutable bytes, not a mutable provider object.
+            limit = min(MAX_RESULT_BYTES, MAX_OUTPUT) if grant.isolated else MAX_RESULT_BYTES
+            if len(data) > limit:
+                raise ValueError("MCP complete evidence exceeds transport bound")
+            _verify_full_result(data, dict(receipt))
         truncated = len(data) > 32000
         return {
-            "receipt": asdict(outcome.receipt),
+            "receipt": receipt,
             "result": data[:32000].decode("utf-8", errors="replace") if truncated
                       else json.loads(data),
             "result_truncated": truncated,

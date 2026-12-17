@@ -42,6 +42,10 @@ def safe_tool_error_code(output):
     if getattr(output,"type",None)!="tool" or not isinstance(name,str) or (
             name not in _DIAGNOSTIC_TOOLS and name not in NATIVE_CONTROL and not name.startswith("computer_")):
         return None
+    # A filesystem read can legitimately return JSON that resembles a policy
+    # denial. Only a trusted error-status filesystem envelope is diagnostic.
+    if name in {"ls","glob","grep","read_file","write_file","edit_file"} and getattr(output,"status",None)!="error":
+        return None
     import json
     value=getattr(output,"content",None)
     if isinstance(value,str):

@@ -170,7 +170,7 @@ def test_real_postgres_operational_projections():
         BOUNDARY_EVENTS, FAILED_BOUNDARY_EVENTS, RECEIPT_INTEGRITY,
         TOOL_FAILURE_DETAILS, CONTEXT_ATTRIBUTION, RETRY_HISTORY, DEPLOYED_REVISIONS,
         TERMINATION_DETAILS, DIAGNOSTIC_COVERAGE, CALLBACK_TOOL_FAILURES,
-        RECENT_CALLBACK_FAILURE_GROUPS)
+        RECENT_CALLBACK_FAILURE_GROUPS, SCOPED_EXECUTION_LIMITS, INVOCATION_LIMITS)
     dsn=os.getenv("DRAGONZPYDER_BUDGET_TEST_DSN")
     if not dsn:
         pytest.skip("Requires disposable CI PostgreSQL")
@@ -204,13 +204,18 @@ def test_real_postgres_operational_projections():
               "call_observations_omitted":0,"call_observations":[{"sequence":1,"kind":"tool",
               "family":"secret_dynamic_account","outcome":"returned","started_offset_ms":1.2,
               "duration_ms":3.4,"arguments":"private","parent_sequence":1,"delegation_sequence":1,
-              "ancestry_observed":True,"exposed_tool_count":7,"proposed_tool_count":2}],
+              "ancestry_observed":True,"exposed_tool_count":7,"proposed_tool_count":2,"operation_id":"a"*32}],
               "relationship_tracking_complete":True,"initial_route":{"tier":"reasoning","reason":"complex_or_recovery"},
               "selection_events":[{"sequence":1,"action":"exposure_selected","offset_ms":1.25,"available":9,
               "requested":2,"exposed":4,"capacity":5,"private_alias":"secret"}], "selection_events_omitted":0,
               "boundary_events":[{"sequence":1,"stage":"memory_retrieval","outcome":"returned",
-              "duration_ms":12.0,"offset_ms":13.0,"result_count":2,"private":"secret"}],
+              "duration_ms":12.0,"offset_ms":13.0,"result_count":2,"private":"secret",
+              "operation_id":"a"*32,"resource_id":"secret","error_code":"private_provider_secret"}],
               "boundary_events_omitted":0,
+              "configured_scoped_limits":{"supervisor":{"model_calls":12}},
+              "observed_scoped_consumption":{"supervisor":{"model_calls":3}},
+              "observed_invocation_limits":[{"scope":"supervisor","metric":"model_calls","invocation_id":"b"*32,
+                "configured":12,"consumed":3,"observations":3,"hit_count":0,"terminating":False}],
               "tool_failure_details":[{"sequence":1,"call_sequence":1,"stage":"provider","reason_code":"rate_limited",
                 "tool_family":"mcp","http_status":429,"effect_certainty":"not_dispatched","private":"secret"},
                 {"sequence":2,"reason_code":"private_provider_secret","http_status":"private","effect_certainty":"secret"}],
@@ -253,7 +258,7 @@ def test_real_postgres_operational_projections():
             assert len(observations)==2 and all(r["family"]=="other" for r in observations)
             assert all(r["delegation_sequence"]==1 and r["ancestry_observed"] is True for r in observations)
             assert all(r["callback_exposed_tool_count"]==7 and r["model_proposed_tool_count"]==2 for r in observations)
-            assert all(r["error_code"] is None for r in observations)
+            assert all(r["error_code"] is None and r["kind"]=="tool" and r["operation_id"]=="a"*32 for r in observations)
             # Use the exact existing collector receipt shape, not a proposed
             # parallel failure array. Unknown provider strings must not leak.
             emitted={**telemetry,"call_observations":[
@@ -282,6 +287,12 @@ def test_real_postgres_operational_projections():
             boundaries=await db.fetch(BOUNDARY_EVENTS,rid)
             assert len(boundaries)==2 and all(r["result_count"]==2 for r in boundaries)
             assert "secret" not in str(boundaries)
+            assert all(r["operation_id"]=="a"*32 and r["resource_id"] is None and r["error_code"] is None
+                       and r["stage"]=="memory_retrieval" for r in boundaries)
+            scoped=await db.fetch(SCOPED_EXECUTION_LIMITS,rid)
+            assert len(scoped)==2 and all(r["configured"]==12 and r["observed_consumed"]==3 for r in scoped)
+            invocations=await db.fetch(INVOCATION_LIMITS,rid)
+            assert len(invocations)==2 and all(r["invocation_id"]=="b"*32 and r["observed_consumed"]==3 for r in invocations)
             assert (await db.fetchrow(RECEIPT_INTEGRITY))["with_boundary_field"]==1
             assert "private" not in str(observations) and "secret" not in str(observations)
             details=await db.fetch(TOOL_FAILURE_DETAILS,rid)

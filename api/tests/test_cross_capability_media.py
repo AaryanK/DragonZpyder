@@ -133,6 +133,17 @@ def test_adaptive_output_budget_never_exceeds_configured_model_cap(monkeypatch):
     assert adaptive_output_schedule(request)==(4096,8192,{"max_tokens":8192})
     request.model_settings={"max_tokens":2048}
     assert adaptive_output_schedule(request) is None
+    # A real observed tool-free turn uses the cheaper synthesis budget; an
+    # explicit low request cap is never enlarged or overridden.
+    request.model_settings={}
+    request.tools=[]
+    request.messages=[SimpleNamespace(type="human",content="Say hello")]
+    assert adaptive_output_schedule(request)==(3072,16384,{})
+    request.messages=[SimpleNamespace(type="human",content="Write a detailed report")]
+    assert adaptive_output_schedule(request)==(8192,16384,{})
+    request.model=SimpleNamespace(max_tokens=1024)
+    request.model_settings={"max_tokens":2048}
+    assert adaptive_output_schedule(request)[0]==1024
 
 
 
@@ -283,6 +294,7 @@ def test_local_action_denial_diagnostics_are_bounded():
     assert safe_tool_error_code(ToolMessage(content=json.dumps(info),tool_call_id="a",name="prepare_mcp_action"))=="action_policy_denied"
     assert safe_tool_error_code(ToolMessage(content='{"error_code":"private-value"}',tool_call_id="b",name="prepare_mcp_action")) is None
     assert safe_tool_error_code(ToolMessage(content=json.dumps(info),tool_call_id="c",name="read_file")) is None
+    assert safe_tool_error_code(ToolMessage(content=json.dumps(info),tool_call_id="d",name="read_file",status="error"))=="action_policy_denied"
 
 
 def test_exact_predispatch_recovery_does_not_clear_unrelated_action():

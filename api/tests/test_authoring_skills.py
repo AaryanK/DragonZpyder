@@ -19,13 +19,19 @@ def test_inline_multi_document_obligations_and_missing_native_structure():
             "Include a table in PDF/Word, numeric cells in Excel and two widescreen slides with a native chart in PowerPoint.")
     reqs=explicit_artifact_requirements(prompt)
     assert len(reqs)==4
-    files=[{"filename":r["filename"],"id":str(i)} for i,r in enumerate(reqs)]
-    quality={"0":{"structural_readback":True,"table_sections_requested":0},
-             "1":{"structural_readback":True,"tables":0},
-             "3":{"structural_readback":True,"slides":1,"charts":1,"widescreen":True}}
+    files=[{"filename":r["filename"],"id":str(i),"sha256":str(i)*64} for i,r in enumerate(reqs)]
+    quality={"0":{"sha256":"0"*64,"structural_readback":True,"table_sections_requested":0},
+             "1":{"sha256":"1"*64,"structural_readback":True,"tables":0},
+             "3":{"sha256":"3"*64,"structural_readback":True,"slides":1,"charts":1,"widescreen":True}}
     result=native_structure_evidence(prompt,reqs,files,quality)
     assert {(x["output"],x["metric"]) for x in result["missing"]}=={
-        ("pack-1.pdf","table_sections_requested"),("pack-1.docx","tables"),("pack-1.pptx","slides")}
+        ("pack-1.pdf","table_sections_requested"),("pack-1.docx","tables"),
+        ("pack-1.pptx","slides"),("pack-1.pptx","charts"),("pack-1.pptx","widescreen")}
+    # The whole slide obligation remains incomplete; a second incomplete
+    # revision must not be used to combine passing metrics across drafts.
+    other={"filename":"pack-1.pptx","id":"other","sha256":"a"*64}
+    quality["other"]={"sha256":"a"*64,"structural_readback":True,"slides":2,"charts":0,"widescreen":True}
+    assert native_structure_evidence(prompt,reqs,[*files,other],quality)["missing"]==result["missing"]
     quality["0"]["table_sections_requested"]=1
     quality["1"]["tables"]=1
     quality["3"]["slides"]=2

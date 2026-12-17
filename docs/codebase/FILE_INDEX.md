@@ -62,9 +62,9 @@
 | [`mcp_github_boundary_live.py`](../../api/tests/mcp_github_boundary_live.py) | Credential-free live OAuth discovery through actual production transport. | Railway smoke pending |
 | [`mcp_egress_railway_probe.py`](../../api/tests/mcp_egress_railway_probe.py) | One-shot Railway staging namespace and Unix socket relay feasibility probe; no credentials. | Pending live test |
 | [`Dockerfile.mcp-egress-probe`](../../api/tests/Dockerfile.mcp-egress-probe) | Minimal image for disposable staging probe, not an application service. | Pending build |
-| [`mcp_egress_authenticated_ci.py`](../../api/tests/mcp_egress_authenticated_ci.py) | Real GitHub metadata and catalog read using ephemeral CI token through restricted namespace. | CI pending; not user OAuth |
+| [`mcp_egress_authenticated_ci.py`](../../api/tests/mcp_egress_authenticated_ci.py) | Real GitHub metadata and restricted catalog reads; Microsoft Learn complete receipt, content and display-bound verification. | CI pending; not user OAuth |
 | [`mcp_egress_ci_fixture.py`](../../api/tests/mcp_egress_ci_fixture.py) | Disposable CI canaries and pinned allowlisted HTTPS relay; not production proxy. | CI pending |
-| [`mcp_egress_linux_canary.sh`](../../api/tests/mcp_egress_linux_canary.sh) | Linux namespace direct IPv4/IPv6 deny counters and public GitHub TLS checks. | CI pending |
+| [`mcp_egress_linux_canary.sh`](../../api/tests/mcp_egress_linux_canary.sh) | Linux namespace IPv4/IPv6 denial, enabled-provider reads and disabled Consensus admission. | CI pending |
 | [`mcp_egress_probe.py`](../../api/agent_platform/mcp_egress_probe.py) | Operator-only controlled TCP canary probe; never certifies firewall enforcement. | Offline tests |
 | [`test_mcp_egress_probe.py`](../../api/tests/test_mcp_egress_probe.py) | No-network tests for canary validation and inconclusive denial semantics. | CI pending |
 | [`docs/codebase/LATEST_FINDINGS.md`](../../docs/codebase/LATEST_FINDINGS.md) | Dated engineering findings, observed failures and next capability-layer acceptance priorities. | Assessment; not runtime verification |
@@ -176,15 +176,15 @@ Shared harness, runtime, capabilities, MCP, bridges, scheduling, budgets, memory
 | [`local_monitor.py`](../../api/agent_platform/local_monitor.py) | Worker-health monitor with local tools, policy decisions and PostgreSQL deduplication/history; no model or remote accounts. | Reviewed |
 | [`local_monitor_cli.py`](../../api/agent_platform/local_monitor_cli.py) | Navigation hint: local monitor cli; source behavior not independently reviewed. | Indexed |
 | [`local_tools.py`](../../api/agent_platform/local_tools.py) | Operator-defined read-only worker observations (memory/disk/time); not user's computer or arbitrary shell. | Reviewed |
-| [`mcp_adapter.py`](../../api/agent_platform/mcp_adapter.py) | ApprovedMCPServer and reviewed remote bindings; allowlisted hosts/tools, no arbitrary stdio or user endpoints. | Reviewed |
+| [`mcp_adapter.py`](../../api/agent_platform/mcp_adapter.py) | ApprovedMCPServer and reviewed remote bindings; allowlisted hosts/tools, retired anonymous Consensus, no arbitrary stdio or user endpoints. | Reviewed |
 | [`mcp_interactive.py`](../../api/agent_platform/mcp_interactive.py) | Restricted modern form continuation adapter, typed answer validation and explicit round dispatch. | Pending qualification |
 | [`mcp_host.py`](../../api/agent_platform/mcp_host.py) | Version-aware MCP host adapter, capability profile, bounded official SDK discovery and invocation. | Reviewed source; pending conformance |
 | [`MCP_HOST_ARCHITECTURE.md`](../../api/agent_platform/MCP_HOST_ARCHITECTURE.md) | Protocol and provider-independent host requirements, existing code reuse and staged acceptance. | Architecture |
 | [`mcp_actions.py`](../../api/agent_platform/mcp_actions.py) | Encrypted exact action approvals, owner-scoped claim and one-shot execution receipts. | Pending qualification |
 | [`mcp_durable_grants.py`](../../api/agent_platform/mcp_durable_grants.py) | Explicit finite workflow MCP grants, immutable scoped read authorization, expiry and revocation. | Pending qualification |
-| [`mcp_broker.py`](../../api/agent_platform/mcp_broker.py) | Provider-neutral grant-scoped discovery, tool schema validation, invocation receipts, lazy catalog tools. | Reviewed |
+| [`mcp_broker.py`](../../api/agent_platform/mcp_broker.py) | Provider-neutral grant-scoped discovery, schema validation, invocation receipts, lazy catalog tools, and trusted bounded complete-evidence verification. | Reviewed |
 | [`mcp_connection_http.py`](../../api/agent_platform/mcp_connection_http.py) | Browser/native connection start, callback, completion, listing and disconnect routes; session/CSRF boundary. | Reviewed |
-| [`mcp_connections.py`](../../api/agent_platform/mcp_connections.py) | Reviewed provider OAuth discovery and encrypted user-scoped connection lifecycle; not MCP protocol transport. | Reviewed |
+| [`mcp_connections.py`](../../api/agent_platform/mcp_connections.py) | Reviewed OAuth discovery and encrypted user connection lifecycle; unqualified Consensus omitted; not MCP protocol transport. | Reviewed |
 | [`mcp_managed_catalog.py`](../../api/agent_platform/mcp_managed_catalog.py) | ManagedMcpRunCatalog rechecks account authorization and token freshness on describe/invoke without checkpoint credentials. | Reviewed |
 | [`memory.py`](../../api/agent_platform/memory.py) | Native saved memory, consent settings, exact corrections, reviewed preference confirmation, bounded recall and optional Mem0 configuration; caller owns consent. | Implemented; live qualification pending |
 | [`personal_knowledge.py`](../../api/agent_platform/personal_knowledge.py) | Bounded lexical/concept ranking, reviewed explicit preference candidates and conflict-aware preference projection. No external embeddings or transcript ingestion. | Implemented; live qualification pending |
@@ -1153,3 +1153,20 @@ Existing paths: `web/main.py`, `web/frontend/src/runtime.jsx`, `web/frontend/src
 - [`web/frontend/src/PersonalMemoryControls.jsx`](../../web/frontend/src/PersonalMemoryControls.jsx) — Account memory consent controls, digest-bound correction, explicit preference review; no silent storage or automatic execution.
 - [`api/tests/test_personal_knowledge.py`](../../api/tests/test_personal_knowledge.py) — Two-owner memory, correction, consent, conflict and bounded history search fixtures.
 - [`android/app/src/main/java/xyz/dragonzpyder/android/PersonalMemoryContract.java`](../../android/app/src/main/java/xyz/dragonzpyder/android/PersonalMemoryContract.java) — Native account memory settings, exact correction and readback receipt validation.
+
+### Conversational voice runtime
+- [`api/agent_platform/fish_key_budget.py`](../../api/agent_platform/fish_key_budget.py) — Provider key scope and credit admission.
+- [`api/agent_platform/fish_realtime_protocol.py`](../../api/agent_platform/fish_realtime_protocol.py) — Bounded MessagePack media protocol.
+- [`api/agent_platform/fish_realtime_transport.py`](../../api/agent_platform/fish_realtime_transport.py) — Metered WebSocket recognition and synthesis.
+- [`api/agent_platform/fish_voice_discussion.py`](../../api/agent_platform/fish_voice_discussion.py) — Read-only conversation and semantic routing.
+- [`api/agent_platform/fish_voice_policy.py`](../../api/agent_platform/fish_voice_policy.py) — Durable budget and encrypted context policy.
+- [`api/agent_platform/fish_voice_preview.py`](../../api/agent_platform/fish_voice_preview.py) — Canonical conversational speech previews.
+- [`api/agent_platform/fish_voice_progress.py`](../../api/agent_platform/fish_voice_progress.py) — Read-only execution progress projection.
+- [`api/agent_platform/fish_voice_session.py`](../../api/agent_platform/fish_voice_session.py) — Authenticated recognition and speech orchestration.
+- [`api/agent_platform/migrations/20261216_fish_voice_continuity.sql`](../../api/agent_platform/migrations/20261216_fish_voice_continuity.sql) — Enhanced voice context and budget schema.
+- [`api/tests/test_fish_key_budget.py`](../../api/tests/test_fish_key_budget.py) — Provider budget regression cases.
+- [`api/tests/test_fish_realtime_protocol.py`](../../api/tests/test_fish_realtime_protocol.py) — Protocol event regression cases.
+- [`api/tests/test_fish_realtime_transport.py`](../../api/tests/test_fish_realtime_transport.py) — Transport and cancellation regression cases.
+- [`api/tests/test_fish_voice_discussion.py`](../../api/tests/test_fish_voice_discussion.py) — Discussion concurrency regression cases.
+- [`api/tests/test_fish_voice_policy.py`](../../api/tests/test_fish_voice_policy.py) — Policy and routing regression cases.
+- [`docs/voice-conversational-rollout.md`](../../docs/voice-conversational-rollout.md) — Evaluation controls and release gates.

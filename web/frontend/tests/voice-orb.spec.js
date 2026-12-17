@@ -180,3 +180,38 @@ test("short phone viewport preserves a usable exit from voice error", async ({ p
   expect(globe.bottom - alert.y).toBeLessThan(40);
   await exit.click();
 });
+
+test("missing microphone is recoverable without leaving the orb", async ({ page }) => {
+  await page.evaluate(() => {
+    window.__microphoneAttempts=0;
+    navigator.mediaDevices.getUserMedia=()=>{
+      window.__microphoneAttempts++;
+      if(window.__microphoneAttempts===1)return Promise.reject(new DOMException("Requested device not found","NotFoundError"));
+      return new Promise(()=>{});
+    };
+  });
+  await page.locator("#companion-open").click();
+  const panel=page.getByRole("dialog",{name:"Live companion"});
+  await expect(panel.getByRole("alert")).toContainText("No microphone detected");
+  await panel.getByRole("button",{name:"Retry microphone"}).click();
+  await expect.poll(()=>page.evaluate(()=>window.__microphoneAttempts)).toBe(2);
+  await expect(panel.locator("#companion-status")).toHaveText("Requesting microphone…");
+  await panel.getByRole("button",{name:"End conversation"}).click();
+});
+
+test("native voice interruption is exposed only when speaking", async ({ page }) => {
+  await page.locator("#companion-open").click();
+  const panel=page.getByRole("dialog",{name:"Live companion"});
+  await page.evaluate(()=>{
+    window.__interrupts=0;
+    window.addEventListener("dragonzpyder:voice-interrupt",()=>window.__interrupts++);
+    window.dispatchEvent(new CustomEvent("dragonzpyder:voice-mode",{detail:{mode:"openrouter"}}));
+    window.dispatchEvent(new CustomEvent("dragonzpyder:voice-session",{detail:{connected:true}}));
+    window.dispatchEvent(new CustomEvent("dragonzpyder:voice-state",{detail:{kind:"speaking",message:"Speaking…"}}));
+  });
+  await panel.getByRole("button",{name:"Stop speaking"}).click();
+  await expect.poll(()=>page.evaluate(()=>window.__interrupts)).toBe(1);
+  await page.evaluate(()=>window.dispatchEvent(new CustomEvent("dragonzpyder:voice-state",{detail:{kind:"listening",message:"Listening…"}})));
+  await expect(panel.getByRole("button",{name:"Stop speaking"})).toHaveCount(0);
+  await panel.getByRole("button",{name:"End conversation"}).click();
+});

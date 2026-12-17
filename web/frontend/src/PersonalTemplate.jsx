@@ -184,8 +184,21 @@ export function PersonalTemplate() {
   const [providerFocus,setProviderFocus]=React.useState("");
   const secondaryRef=React.useRef(null),voiceDialogRef=React.useRef(null);
   const [voiceDialogOpen,setVoiceDialogOpen]=React.useState(false);
-  useModalFocus(voiceDialogRef,voiceDialogOpen);
-  React.useEffect(()=>{const opened=()=>setVoiceDialogOpen(true),closed=()=>setVoiceDialogOpen(false);window.addEventListener("dragonzpyder:voice-open",opened);window.addEventListener("dragonzpyder:voice-closed",closed);return()=>{window.removeEventListener("dragonzpyder:voice-open",opened);window.removeEventListener("dragonzpyder:voice-closed",closed);};},[]);
+  const [voiceCompact,setVoiceCompact]=React.useState(false);
+  useModalFocus(voiceDialogRef,voiceDialogOpen&&!voiceCompact);
+  React.useEffect(()=>{
+    const opened=()=>{setVoiceDialogOpen(true);setVoiceCompact(false);};
+    const closed=()=>{setVoiceDialogOpen(false);setVoiceCompact(false);};
+    const presentation=e=>{if(typeof e.detail?.compact==="boolean")setVoiceCompact(e.detail.compact);};
+    window.addEventListener("dragonzpyder:voice-open",opened);
+    window.addEventListener("dragonzpyder:voice-closed",closed);
+    window.addEventListener("dragonzpyder:voice-presentation",presentation);
+    return()=>{
+      window.removeEventListener("dragonzpyder:voice-open",opened);
+      window.removeEventListener("dragonzpyder:voice-closed",closed);
+      window.removeEventListener("dragonzpyder:voice-presentation",presentation);
+    };
+  },[]);
   React.useEffect(()=>{if(v4&&surface!=="chat")secondaryRef.current?.focus();},[v4,surface]);
   const showChat=()=>{setSurface("chat");setContextOpen(false);patchWorkspace({sidebarOpen:false});requestAnimationFrame(()=>document.getElementById("message-input")?.focus());};
   React.useEffect(()=>{setSurface("chat");setContextOpen(false);},[state.profile?.id,state.firstParty,state.session]);
@@ -336,8 +349,8 @@ export function PersonalTemplate() {
   <CommandPalette />
   <WorkspaceCenter />
   <ModeSwitchConfirm />
-  <section ref={voiceDialogRef} className="companion-panel dz-voice-orb-panel" id="companion-panel" role="dialog" aria-modal="true" aria-label="Live companion" hidden>
-    <VoiceOrb />
+  <section ref={voiceDialogRef} className={"companion-panel dz-voice-orb-panel"+(voiceCompact?" dz-voice-compact":"")} id="companion-panel" role={voiceCompact?"region":"dialog"} aria-modal={voiceCompact?undefined:true} aria-label="Live companion" hidden>
+    <VoiceOrb compact={voiceCompact} />
   </section>
   <div className="modal-backdrop" id="auth-modal" hidden={!state.authError}><section className="modal auth-card dz-session-error" role="dialog" aria-modal="true" aria-labelledby="auth-title"><img className="dz-session-mark" src="/brand-icon.png" alt="DragonZpyder"/><h2 id="auth-title">Unable to connect</h2><p className="form-error" id="login-error" role="alert" hidden={!state.authError}>{state.authError}</p><button type="button" id="retry-session" className="primary-btn" onClick={()=>window.location.reload()}>Try again</button><a id="dragonzpyder-central-signin-modal" href="/login">Go to sign in</a></section></div>
   <ApprovalDrawer/>

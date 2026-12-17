@@ -53,3 +53,22 @@ class VoiceProgress:
         return {"text":text,"elapsed_seconds":elapsed,"active_tools":active,
                 "returned_tools":returned,"plan":list(self.plan) if self.plan else None,
                 "queued":bool(queued),"state":"in_progress"}
+
+
+class StatusSpeech:
+    """A single server-generated read-only progress response."""
+    def __init__(self,text):
+        import asyncio
+        self.phrases=asyncio.Queue(maxsize=1)
+        self.phrases.put_nowait(text)
+        self.invalid=False
+        self.ended=True
+        self.cancelled=asyncio.Event()
+
+    def cancel(self):
+        self.invalid=True
+        self.cancelled.set()
+
+    async def input(self):
+        if not self.invalid:
+            yield self.phrases.get_nowait()

@@ -359,3 +359,118 @@ def test_canonical_session_offer_keeps_transport_neutral_fields():
     offer=voice.SessionOffer(session_id=session)
     assert offer.session_id==session and offer.conversation_id is None
     assert offer.mcp_connection_ids==[] and offer.source=="browser"
+
+
+def test_fish_free_speech_evaluation_uses_exact_model_and_never_falls_back(monkeypatch):
+    configured(monkeypatch)
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME","development")
+    monkeypatch.setenv("DRAGONZPYDER_FISH_FREE_TTS_EVALUATION","1")
+    monkeypatch.setenv("DRAGONZPYDER_FISH_FREE_TTS_API_KEY","fish-test-"+"y"*32)
+    monkeypatch.setenv("DRAGONZPYDER_FISH_FREE_TTS_REFERENCE_ID","test-voice")
+    monkeypatch.setattr(ledger,"pool",object())
+    events=[];calls=[]
+    async def record(**kw):events.append(kw);return True
+    monkeypatch.setattr(ledger,"record",record)
+    class Runtime:
+        async def enter(self):return True
+        async def charge(self):return True
+        async def leave(self):pass
+    def handle(req):
+        calls.append(req)
+        if req.url.host=="openrouter.ai":
+            assert req.url.path.endswith("/key")
+            assert req.headers["authorization"]=="Bearer capped-"+"x"*32
+            return httpx.Response(200,json={"data":{"limit":0.5,"limit_remaining":0.4,"limit_reset":None}})
+        if req.url.path=="/apikey/self":
+            assert req.url.host=="api.fish.audio"
+            return httpx.Response(200,json={"key_type":"scoped","effective_scopes":["tts:write"],
+                "spend_limit_reset":"never","spend_limit_usd":"0.50","spend_current_usd":"0.10",
+                "spend_remaining_usd":"0.40","spend_limit_exceeded":False})
+        assert str(req.url)=="https://api.fish.audio/v1/tts"
+        assert req.headers["authorization"]=="Bearer fish-test-"+"y"*32
+        assert req.headers["model"]=="s3-pro-free"
+        assert json.loads(req.content)=={"text":"नमस्ते, hello","reference_id":"test-voice","format":"mp3","latency":"normal"}
+        return httpx.Response(429,json={"message":"private provider rejection"})
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http:
+            app=SimpleNamespace(state=SimpleNamespace(http=http,provider_runtime=Runtime()))
+            req=Request({"type":"http","method":"POST","path":"/test","headers":[(b"content-type",b"application/json")],"app":app})
+            with pytest.raises(HTTPException) as exc:
+                await voice.gateway(req,"/audio/speech",{"model":voice.TTS,"input":"नमस्ते, hello","voice":voice.VOICE,"response_format":"mp3"})
+            assert exc.value.status_code==429
+            assert exc.value.detail["outcome"]=="committed"
+    asyncio.run(run())
+    assert len(calls)==3 and len(events)==1
+    assert events[0]["requested_model"]=="fish-audio/s3-pro-free"
+    assert events[0]["response"]["provider"]=="fish-audio"
+    assert "नमस्ते" not in str(events) and "private provider rejection" not in str(events)
+
+@pytest.mark.parametrize("environment",["production","staging",""])
+def test_fish_free_speech_evaluation_is_not_a_production_fallback(monkeypatch,environment):
+    configured(monkeypatch)
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME",environment)
+    monkeypatch.setenv("DRAGONZPYDER_FISH_FREE_TTS_EVALUATION","1")
+    monkeypatch.setenv("DRAGONZPYDER_FISH_FREE_TTS_API_KEY","fish-test-"+"y"*32)
+    monkeypatch.setenv("DRAGONZPYDER_FISH_FREE_TTS_REFERENCE_ID","test-voice")
+    async def admitted(http):return True
+    monkeypatch.setattr(voice,"speech_budget_ready",admitted)
+    async def run():
+        app=SimpleNamespace(state=SimpleNamespace(http=None,provider_runtime=None))
+        req=Request({"type":"http","method":"POST","path":"/test","headers":[(b"content-type",b"application/json")],"app":app})
+        response=await provider_request(req,"/audio/speech",app_id="agent-voice",runtime=None,
+            voice_payload={"model":voice.TTS,"input":"Hello","voice":voice.VOICE,"response_format":"mp3"})
+        assert response.status_code==503
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("persisted",[True,False])
+def test_fish_pcm_stream_finishes_only_after_accounting(monkeypatch,persisted):
+    configured(monkeypatch)
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME","development")
+    monkeypatch.setenv("DRAGONZPYDER_FISH_FREE_TTS_EVALUATION","1")
+    monkeypatch.setenv("DRAGONZPYDER_FISH_FREE_TTS_API_KEY","fish-test-"+"y"*32)
+    monkeypatch.setenv("DRAGONZPYDER_FISH_FREE_TTS_REFERENCE_ID","test-voice")
+    monkeypatch.setattr(ledger,"pool",object())
+    events=[];calls=[];releases=[]
+    async def record(**kw):events.append(kw);return persisted
+    monkeypatch.setattr(ledger,"record",record)
+    class Runtime:
+        async def enter(self):return True
+        async def charge(self):return True
+        async def leave(self):releases.append(True)
+    audio=b"\x00\x01"*2408
+    class Audio(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield audio[:4801]
+            yield audio[4801:]
+    def handle(req):
+        calls.append(req)
+        if req.url.host=="openrouter.ai":
+            assert req.url.path.endswith("/key")
+            return httpx.Response(200,json={"data":{"limit":0.5,"limit_remaining":0.4,"limit_reset":None}})
+        if req.url.path=="/apikey/self":
+            assert req.url.host=="api.fish.audio"
+            return httpx.Response(200,json={"key_type":"scoped","effective_scopes":["tts:write"],
+                "spend_limit_reset":"never","spend_limit_usd":"0.50","spend_current_usd":"0.10",
+                "spend_remaining_usd":"0.40","spend_limit_exceeded":False})
+        assert str(req.url)=="https://api.fish.audio/v1/tts"
+        assert req.headers["model"]=="s3-pro-free"
+        assert json.loads(req.content)=={"text":"नमस्ते, hello","reference_id":"test-voice","format":"pcm","sample_rate":24000,"latency":"balanced"}
+        return httpx.Response(200,stream=Audio(),headers={"content-type":"application/octet-stream"})
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http:
+            app=SimpleNamespace(state=SimpleNamespace(http=http,provider_runtime=Runtime()))
+            req=Request({"type":"http","method":"POST","path":"/test","headers":[(b"content-type",b"application/json"),(b"x-dz-voice-stream",b"pcm-v1")],"app":app})
+            res=await voice.gateway(req,"/audio/speech",{"model":voice.TTS,"input":"नमस्ते, hello","voice":voice.VOICE,"response_format":"mp3"},voice_origin=(str(uuid4()),uuid4()))
+            assert res.headers["x-dz-voice-stream"]=="pcm-v1"
+            iterator=res.body_iterator
+            first=json.loads((await anext(iterator)).decode().removeprefix("data: "))
+            assert first["type"]=="pcm" and not events
+            rest=[json.loads(x.decode().removeprefix("data: ")) async for x in iterator]
+            decoded=b"".join(base64.b64decode(x["data"]) for x in [first,*rest] if x["type"]=="pcm")
+            assert decoded==audio
+            assert rest[-1]==({"type":"done"} if persisted else {"type":"error","code":"accounting_unavailable"})
+    asyncio.run(run())
+    assert len(calls)==3 and len(events)==1 and len(releases)==1
+    assert events[0]["requested_model"]=="fish-audio/s3-pro-free"
+    assert "नमस्ते" not in str(events)

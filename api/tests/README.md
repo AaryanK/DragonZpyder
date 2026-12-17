@@ -82,9 +82,9 @@ Read [repository instructions](../../AGENTS.md) and [codebase navigation](../../
 | [`mcp_github_boundary_live.py`](mcp_github_boundary_live.py) | Actual unprivileged namespace transport OAuth metadata smoke. | Live test pending |
 | [`mcp_egress_railway_probe.py`](mcp_egress_railway_probe.py) | One-shot staging network namespace feasibility, no credentials. | Pending live test |
 | [`Dockerfile.mcp-egress-probe`](Dockerfile.mcp-egress-probe) | One-shot staging probe image. | Pending build |
-| [`mcp_egress_authenticated_ci.py`](mcp_egress_authenticated_ci.py) | Real GitHub OAuth metadata and catalog read from restricted CI; ephemeral token only. | CI pending |
+| [`mcp_egress_authenticated_ci.py`](mcp_egress_authenticated_ci.py) | Restricted live provider checks, complete Microsoft Learn receipt, disabled Consensus admission, and explicit disposable-key scholarly qualification. | CI pending |
 | [`mcp_egress_ci_fixture.py`](mcp_egress_ci_fixture.py) | Credential-free relay/canaries for disposable CI only. | CI pending |
-| [`mcp_egress_linux_canary.sh`](mcp_egress_linux_canary.sh) | Actual namespace firewall and public GitHub TLS checks; no staging attestation. | CI pending |
+| [`mcp_egress_linux_canary.sh`](mcp_egress_linux_canary.sh) | Actual namespace firewall, enabled-provider live checks and unqualified Consensus admission denial; no staging attestation. | CI pending |
 | [`test_mcp_egress_probe.py`](test_mcp_egress_probe.py) | Offline canary validation and inconclusive-denial contracts; no actual network enforcement test. | CI pending |
 | [`test_mcp_adapter.py`](test_mcp_adapter.py) | Test target: mcp adapter; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_mcp_broker.py`](test_mcp_broker.py) | Test target: mcp broker; inspect assertions and fixtures for the exact contract. | Indexed |

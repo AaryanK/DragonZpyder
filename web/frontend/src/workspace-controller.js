@@ -675,6 +675,12 @@ async function submitViaClientAdapter(message,requestId,{files=[],allowComputer=
 
 async function sendMessage(message, { companion = false, fromComposer = false, workflowConfirmation = false, resumeRequestId, resumeIncompleteRequestId, continuationId } = {}) {
   if (state.archiveSelected) { showToast("Start a new chat to continue.", 4000); return; }
+  const voiceBinding=window.dragonzpyderVoiceBinding?.();
+  if(!companion&&voiceBinding?.session===state.session&&state.session&&
+      (voiceBinding.conversationId??null)===(state.conversationId??null)){
+    showToast("This conversation has an active voice session. Speak to continue it, or end voice before submitting text.");
+    return;
+  }
   const selectedFiles=state.firstParty&&fromComposer?[...state.agentFiles]:[];
   const automatic=state.nativeCapabilities.automatic_tools_enabled===true&&state.nativeCapabilities.request_ledger_enabled===true&&state.nativeCapabilities.agent_stream_enabled===true;
   const allowComputer=Boolean(!automatic&&state.firstParty&&fromComposer&&state.consent.computer&&state.nativeCapabilities.computer_enabled===true);
