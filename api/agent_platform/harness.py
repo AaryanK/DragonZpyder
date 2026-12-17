@@ -409,6 +409,10 @@ def adaptive_output_schedule(request):
         return None
     existing=settings.get("max_tokens")
     if type(existing) is int and existing>0:
+        # Leave an explicitly smaller valid budget untouched; do not upgrade
+        # it merely to qualify for adaptive scheduling or output repairs.
+        if existing<4096 and existing<=ceiling:
+            return None
         ceiling=min(ceiling,existing)
     raw=os.getenv("DRAGONZPYDER_AGENT_GATEWAY_INITIAL_OUTPUT_TOKENS","8192")
     if not raw.isascii() or not raw.isdecimal() or len(raw)>6 or int(raw)<768:
@@ -424,7 +428,8 @@ def adaptive_output_schedule(request):
     names={c.get("name") for c in pending if isinstance(c,dict)}
     drafting=bool(names & {"write_file","edit_file","create_document_artifact","create_document_from_workspace","create_spreadsheet_artifact","computer_write_file"})
     complex_task=bool(re.search(r"\b(?:document|spreadsheet|workbook|presentation|report|research|financial model|implement|code|analy[sz]e|dashboard)\b",prompt,re.I))
-    synthesis=not getattr(request,"tools",None) or getattr(request,"tool_choice",None)=="none"
+    synthesis=(getattr(request,"tool_choice",None)=="none" or
+               (getattr(request,"tools",None) is not None and not request.tools))
     if drafting or (synthesis and complex_task):
         preferred=max(8192,int(raw))
     elif complex_task:
@@ -432,7 +437,7 @@ def adaptive_output_schedule(request):
     else:
         # Short answers and discovery calls have no reason to reserve the
         # full authoring budget. A genuinely truncated output can grow below.
-        preferred=min(int(raw),3072 if synthesis else 4096)
+        preferred=min(int(raw),3072 if synthesis and prompt else 4096)
     headers=getattr(model,"default_headers",None) or {}
     parent=bool(headers.get("X-DragonZpyder-Parent-Job-Id"))
     if parent or os.getenv("RAILWAY_ENVIRONMENT_NAME")!="production":

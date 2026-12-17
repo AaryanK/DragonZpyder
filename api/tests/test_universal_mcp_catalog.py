@@ -55,7 +55,7 @@ def sdk(monkeypatch):
 
         async def get_tools(self):
             return [FakeTool(self.provider, name, calls, state["schema"], state["result"])
-                    for name in ("lookup", "get.item", "get_item", "GetRecord", "delete")]
+                    for name in ("lookup", "get.item", "get_item", "GetRecord", "delete", "microsoft_docs_search")]
     monkeypatch.setattr("langchain_mcp_adapters.client.MultiServerMCPClient", Client)
     return discoveries, calls, state
 
@@ -321,7 +321,7 @@ def test_ci_engineering_read_refreshes_only_proven_pre_dispatch_schema_drift(dri
             self.digest=schema_digest(schema)
             return {"provider_id":provider,"tool_name":tool,"permission":"reviewed_read_only",
                     "input_schema":schema,"schema_sha256":self.digest}
-        async def invoke(self,provider,tool,arguments,digest):
+        async def invoke(self,provider,tool,arguments,digest,*,_verify_full_result):
             assert digest==self.digest
             self.attempts+=1
             if self.attempts==1:
@@ -330,10 +330,11 @@ def test_ci_engineering_read_refreshes_only_proven_pre_dispatch_schema_drift(dri
                 raise McpHostUnavailable("MCP schema changed before invocation")
             self.dispatched+=1
             data={"url":"https://learn.microsoft.com/example","title":"Azure Functions"}
-            return {"receipt":{"status":"completed","provider_id":provider,"capability_id":tool,
+            receipt={"status":"completed","provider_id":provider,"capability_id":tool,
                         "schema_sha256":digest,"arguments_sha256":hashlib.sha256(_json_bytes(arguments)).hexdigest(),
-                        "result_sha256":hashlib.sha256(_json_bytes(data)).hexdigest()},
-                    "result":data,"result_truncated":False}
+                        "result_sha256":hashlib.sha256(_json_bytes(data)).hexdigest()}
+            _verify_full_result(_json_bytes(data),receipt)
+            return {"receipt":receipt,"result":data,"result_truncated":False}
     catalog=Catalog()
     schema,result=asyncio.run(reviewed_engineering_read(catalog))
     assert catalog.descriptions==catalog.attempts==2
@@ -351,7 +352,7 @@ def test_ci_engineering_read_never_retries_unclassified_or_dispatched_failure(fa
         async def describe(self,provider,tool):
             return {"provider_id":provider,"tool_name":tool,"permission":"reviewed_read_only",
                     "input_schema":{"properties":{"query":{}}},"schema_sha256":"a"*64}
-        async def invoke(self,*args):
+        async def invoke(self,*args,**kwargs):
             self.attempts+=1
             raise failure
     catalog=Catalog()
@@ -359,3 +360,34 @@ def test_ci_engineering_read_never_retries_unclassified_or_dispatched_failure(fa
         asyncio.run(reviewed_engineering_read(catalog))
     assert catalog.attempts==1
     assert "untrusted provider content" not in capsys.readouterr().out
+
+
+def test_full_evidence_verifier_preserves_exact_receipt_and_model_display_bound(sdk):
+    from agent_platform.mcp_broker import _json_bytes
+    import hashlib
+    _,calls,state=sdk
+    # Put the oracle beyond the display prefix; the full verifier must observe it.
+    state["result"]={"a":"z"*40000,"z":"https://learn.microsoft.com/ Azure Functions"}
+    catalog=McpRunCatalog([entry("microsoftlearn","microsoft_docs_search")])
+    async def run():
+        from mcp_egress_authenticated_ci import reviewed_engineering_read
+        schema,result=await reviewed_engineering_read(catalog)
+        assert result["result_truncated"] is True
+        assert len(result["result"].encode("utf-8"))==32000
+        assert "learn.microsoft.com" not in result["result"]
+        assert result["receipt"]["result_sha256"]==hashlib.sha256(_json_bytes(state["result"])).hexdigest()
+        assert len(calls)==1
+        # Same full payload with an invalid oracle must remain a failed canary.
+        state["result"]["z"]="unrelated provider data"
+        with pytest.raises(AssertionError,match="engineering_content_oracle"):
+            await reviewed_engineering_read(catalog)
+        assert len(calls)==2
+        state["result"]["z"]="https://learn.microsoft.com/ Azure Functions secret-token"
+        with pytest.raises(AssertionError,match="engineering_provider_isolation"):
+            await reviewed_engineering_read(catalog, forbidden_token="secret-token")
+        assert len(calls)==3
+        state["result"]["a"]="z"*600000
+        with pytest.raises(ValueError,match="transport bound"):
+            await reviewed_engineering_read(catalog)
+        assert len(calls)==4
+    asyncio.run(run())

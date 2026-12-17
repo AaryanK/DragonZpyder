@@ -49,7 +49,7 @@ def failure_code(exc):
     return child_failure(exc)
 
 
-async def reviewed_engineering_read(catalog):
+async def reviewed_engineering_read(catalog, *, forbidden_token=None):
     """Fixed synthetic read only; one fresh description after proven pre-dispatch drift.
 
     The broker and SDK each check the complete exact schema before invoking.
@@ -71,8 +71,27 @@ async def reviewed_engineering_read(catalog):
             print("BLOCKED Microsoft Learn discovery:",failure_code(exc),flush=True)
             raise
         print("BEGIN Microsoft Learn exact read invocation",flush=True)
+        from agent_platform.mcp_broker import _json_bytes
+        import hashlib
+        verified = []
+        def verify_full_result(data,receipt):
+            # Verify complete bytes inside this isolated trusted process, before
+            # the model-facing display limit. Never log provider payloads.
+            assert receipt["status"]=="completed", "engineering_receipt_status"
+            assert receipt["provider_id"]==provider, "engineering_provider_identity"
+            assert receipt["capability_id"]==tool, "engineering_tool_identity"
+            assert receipt["schema_sha256"]==schema["schema_sha256"], "engineering_schema_identity"
+            assert receipt["arguments_sha256"]==hashlib.sha256(_json_bytes(arguments)).hexdigest(), "engineering_arguments_identity"
+            assert receipt["result_sha256"]==hashlib.sha256(data).hexdigest(), "engineering_result_identity"
+            if forbidden_token:
+                assert forbidden_token.encode("utf-8") not in data, "engineering_provider_isolation"
+            serialized=data.decode("utf-8").lower()
+            assert "https://learn.microsoft.com/" in serialized and "azure functions" in serialized, "engineering_content_oracle"
+            verified.append((receipt, len(data)>32000,
+                             data[:32000].decode("utf-8",errors="replace") if len(data)>32000 else json.loads(data)))
         try:
-            result=await catalog.invoke(provider,tool,arguments,schema["schema_sha256"])
+            result=await catalog.invoke(provider,tool,arguments,schema["schema_sha256"],
+                                        _verify_full_result=verify_full_result)
         except Exception as exc:
             reason=failure_code(exc)
             print("BLOCKED Microsoft Learn invocation:",reason,flush=True)
@@ -81,22 +100,12 @@ async def reviewed_engineering_read(catalog):
                 continue
             raise
         print("BEGIN Microsoft Learn receipt verification",flush=True)
-        assert result["receipt"]["status"]=="completed", "engineering_receipt_status"
-        assert result["receipt"]["provider_id"]==provider, "engineering_provider_identity"
-        assert result["receipt"]["capability_id"]==tool, "engineering_tool_identity"
-        assert result["receipt"]["schema_sha256"]==schema["schema_sha256"], "engineering_schema_identity"
-        if result["result_truncated"] is not False:
-            print("BLOCKED Microsoft Learn: complete payload exceeds catalog display bound",flush=True)
-            raise AssertionError("engineering_result_truncated")
-        from agent_platform.mcp_broker import _json_bytes
-        import hashlib
-        assert result["receipt"]["arguments_sha256"]==hashlib.sha256(_json_bytes(arguments)).hexdigest(), "engineering_arguments_identity"
-        assert result["receipt"]["result_sha256"]==hashlib.sha256(_json_bytes(result["result"])).hexdigest(), "engineering_result_identity"
-        print("PASS Microsoft Learn exact full receipt",flush=True)
-        serialized=json.dumps(result["result"],ensure_ascii=False).lower()
-        if not ("https://learn.microsoft.com/" in serialized and "azure functions" in serialized):
-            print("BLOCKED Microsoft Learn: independent content oracle failed",flush=True)
-            raise AssertionError("engineering_content_oracle")
+        assert len(verified)==1, "engineering_complete_evidence_missing"
+        receipt,truncated,projection=verified[0]
+        assert result["receipt"]==receipt, "engineering_receipt_projection_identity"
+        assert result["result_truncated"] is truncated, "engineering_display_bound"
+        assert result["result"]==projection, "engineering_projection_identity"
+        print("PASS Microsoft Learn exact full receipt and bounded display projection",flush=True)
         print("PASS Microsoft Learn official engineering read and documentation evidence",flush=True)
         return schema,result
     raise AssertionError("Unreachable engineering qualification state")
@@ -185,13 +194,11 @@ async def main(token):
             pass
         else:
             raise AssertionError("Cross-provider capability substitution accepted")
-        technical_schema,technical=await reviewed_engineering_read(catalog)
+        technical_schema,technical=await reviewed_engineering_read(catalog, forbidden_token=token)
         assert result["receipt"]["provider_id"]=="github"
         assert result["receipt"]["schema_sha256"]==schema["schema_sha256"]
         assert technical["receipt"]["result_sha256"]!=result["receipt"]["result_sha256"]
-        data=json.dumps(technical["result"],ensure_ascii=False).lower()
-        assert "https://learn.microsoft.com/" in data and "azure functions" in data
-        assert token not in data
+        # Content and credential isolation were checked against the complete receipt above.
         print("PASS one run catalog: authenticated GitHub and independent Microsoft Learn read; exact provider isolation",flush=True)
         server.shutdown();server.server_close()
 

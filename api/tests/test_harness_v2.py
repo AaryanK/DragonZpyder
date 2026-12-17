@@ -16,15 +16,25 @@ def test_harness_uses_real_deepagents_and_is_agentic():
     assert hasattr(agent, "aget_state")
 
 
-def test_specialists_cannot_inherit_external_tools():
+def test_specialists_cannot_inherit_external_tools(monkeypatch):
     from agent_platform.harness import specialist_specs, VIRTUAL_TOOLS
+    from agent_platform.observed_limits import ObservedModelCallLimitMiddleware
+    monkeypatch.delenv("DRAGONZPYDER_AGENT_USE_GATEWAY",raising=False)
     specs = specialist_specs()
     assert {p["name"] for p in specs} == {"analyst", "verifier", "builder"}
     assert specs[0]["tools"] == []
     assert {tool.name for tool in specs[1]["tools"]} == {
         "check_quadratic_gradient_step", "check_trilinear_interpolation"}
     assert specs[2]["tools"] == []
-    assert all(len(p["middleware"]) == 3 for p in specs)
+    # The original three safety middlewares remain ordered; correlation and
+    # failure-aware dispatch are required guards, not extra specialist tools.
+    for spec in specs:
+        guards=spec["middleware"]
+        assert [guard.name for guard in guards]==[
+            "correlate","route","stop_repeating_specialist","ModelCallLimitMiddleware","finalize_or_repair"]
+        assert isinstance(guards[3],ObservedModelCallLimitMiddleware)
+        assert guards[3].exit_behavior=="error"
+        assert guards[3].run_limit>0
     assert all(callable(getattr(p["middleware"][-1], "awrap_model_call", None)) for p in specs)
     supplied = object()
     overridden = specialist_specs({"verifier": supplied})

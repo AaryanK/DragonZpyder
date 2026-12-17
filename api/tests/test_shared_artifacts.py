@@ -184,23 +184,24 @@ def test_renderer_repair_cap_is_per_filename(monkeypatch):
     import asyncio
     from uuid import uuid4
     from langchain_core.tools import ToolException
-    from agent_platform.artifact_formats import render_document as original
+    from agent_platform.artifact_formats import _render_document_once as original
     from agent_platform import artifact_formats
     calls=[]
     def render(kind,spec):
         calls.append(kind)
-        raise ValueError("Circular spreadsheet formula")
-    monkeypatch.setattr(artifact_formats,"render_document",render)
+        return original(kind,spec)
+    monkeypatch.setattr(artifact_formats,"_render_document_once",render)
     tools=artifacts.native_tools(lambda:None,owner="test-owner",allowed_ids=[],run_id=uuid4())
     document=next(t for t in tools if t.name=="create_document_artifact")
+    specification={"rows":[[0,0]],"formulas":{"A1":"=B1","B1":"=A1"}}
     async def run():
         for _ in range(2):
             with pytest.raises(ToolException,match="Circular spreadsheet formula"):
-                await document.coroutine(name="one.xlsx",kind="xlsx",specification={})
+                await document.coroutine(name="one.xlsx",kind="xlsx",specification=specification)
         with pytest.raises(ToolException,match="ARTIFACT_REPAIR_EXHAUSTED"):
-            await document.coroutine(name="one.xlsx",kind="xlsx",specification={})
+            await document.coroutine(name="one.xlsx",kind="xlsx",specification=specification)
         with pytest.raises(ToolException,match="Circular spreadsheet formula"):
-            await document.coroutine(name="other.xlsx",kind="xlsx",specification={})
+            await document.coroutine(name="other.xlsx",kind="xlsx",specification=specification)
     asyncio.run(run())
     assert calls==["xlsx","xlsx","xlsx"]
 

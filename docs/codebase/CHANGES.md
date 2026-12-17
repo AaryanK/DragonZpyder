@@ -1,5 +1,20 @@
 # Codebase change records
 
+## PR 411 exact-revision CI remediation (2026-12-17)
+
+- `api/admin_evidence.py`: reconstruct the malformed repeated SQL/module tails inherited from develop, retaining one read-only evidence function and the union of scoped-limit, invocation, allocation, operation and boundary diagnostics. Preserve existing owner correlation, bounded allowlists, parameterization and unavailable-state handling. Full-module compilation and complete query syntax parsing passed locally; database semantics remain subject to CI.
+- `api/agent_platform/harness.py`: keep phase-aware output budgets while treating missing phase metadata as unknown rather than confirmed synthesis; preserve smaller explicit request limits and the configured provider ceiling. Existing bounded inference repair and serial retry are unchanged.
+- `api/agent_platform/run_telemetry.py`: require a trusted error-status filesystem tool message before interpreting JSON diagnostic codes; ordinary file content cannot forge operational policy failures. Native broker diagnostics still retain known codes.
+- `api/agent_platform/mcp_broker.py`: allow trusted synchronous qualification code to verify complete bytes and exact receipts before the unchanged 32,000-byte model-facing projection. Complete evidence above the existing transport bounds is rejected; grants, schema validation, dispatch and provider authorization are unchanged. The verifier is not exposed through agent tools.
+- `api/tests/mcp_egress_authenticated_ci.py`: Microsoft Learn live canary verifies complete digest, exact schema, arguments, provider, capability, content oracle and GitHub credential isolation before checking the actual bounded catalog projection. Do not print payloads, accept truncated evidence or retry dispatched failures. Consensus authentication and all live qualification gates remain mandatory and unchanged.
+- `api/tests/test_admin_evidence.py`: extend real PostgreSQL regression assertions for operation ID, redacted resource/error codes, configured scoped and observed invocation limits, in addition to existing request diagnostics.
+- `api/tests/test_cross_capability_media.py`: verify unknown phase budgets, explicit lower ceilings, short synthesis and complex authoring budgets; reject false filesystem diagnostics while retaining trusted errors.
+- `api/tests/test_universal_mcp_catalog.py`: exercise full-payload evidence beyond the model display prefix, correct digest, rejected content, credential isolation, hard transport bound, and existing pre-dispatch-only schema refresh/no retry rules.
+- `api/tests/test_harness_v2.py`: replace the obsolete three-middleware count with an exact ordered assertion that includes correlation, failure-aware dispatch, observed model limit and existing finalization. Preserve all existing no-external-tool and virtual filesystem assertions.
+- `api/tests/test_authoring_skills.py`: assert the existing same-revision structural gate reports the whole incomplete slide obligation and cannot combine complementary partial drafts; use digest-bound fixture evidence.
+- `api/tests/test_shared_artifacts.py`: use a real circular workbook and spy on the current renderer entrypoint to prove the existing per-filename repair cap without bypassing validation or changing renderer code.
+- No provider calls with paid credentials, deployment, or production configuration changes; Consensus returned HTTP 401 for anonymous initialize on the previous revision, and its manually authorized disposable credential remains a separate release blocker until live success is demonstrated.
+
 ## Incident remediation: actual execution limit observations
 - First-party and internal execution bind the actual configured deadline and graph superstep cap to the request telemetry. Termination diagnostics report applicable configured values and elapsed execution time where observed; unknown recursion usage or scoped model/tool caps are not fabricated.
 
