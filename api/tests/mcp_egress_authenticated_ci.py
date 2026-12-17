@@ -241,76 +241,50 @@ async def workspace_public():
         server.server_close()
 
 
-async def specialist_public(token=None):
-    """Execute one official scholarly read through the existing broker.
+def specialist_disabled():
+    """Prove the exact checkout cannot publish the unqualified public provider.
 
-    Anonymous probe by default. An explicitly authorized disposable CI API
-    key may be passed on stdin only. No user OAuth, personal query or account
-    actions. Validate returned paper metadata independently of the receipt.
+    No credentials or network requests; run inside the same restricted guest.
+    Even stale opt-in and explicitly trusted host cannot authorize Consensus.
     """
     from agent_platform.mcp_adapter import reviewed_public_catalog_entries
-    server=socketserver.ThreadingTCPServer(("127.0.0.1",18443),LocalProxy)
-    threading.Thread(target=server.serve_forever,daemon=True).start()
+    from agent_platform.mcp_connections import reviewed_providers
     os.environ.update(
-        DRAGONZPYDER_MCP_SDK_AUTO_ENABLED="1",DRAGONZPYDER_MCP_ISOLATED_CHILD="1",
         DRAGONZPYDER_MCP_EXPERIMENTAL_ENABLED="1",
         DRAGONZPYDER_MCP_EGRESS_FIREWALL_ENFORCED="1",
         DRAGONZPYDER_MCP_PERSONAL_PUBLIC_CATALOG_ENABLED="1",
         DRAGONZPYDER_MCP_CONSENSUS_PUBLIC_SEARCH_ENABLED="1",
         DRAGONZPYDER_MCP_TRUSTED_HOSTS="mcp.consensus.app",
         DRAGONZPYDER_MCP_PUBLIC_CATALOG_JSON="[]",
+        DRAGONZPYDER_CONSENSUS_OAUTH_JSON='{"issuer":"https://login.example.com","registration":"dynamic"}')
+    os.environ.pop("DRAGONZPYDER_CONSENSUS_AUTHENTICATED_QUALIFIED", None)
+    assert reviewed_public_catalog_entries() == []
+    assert "consensus" not in reviewed_providers()
+    print("PASS disabled Consensus admission policy; live scholarly qualification NOT RUN",flush=True)
+
+
+async def specialist_authenticated(token):
+    """Optional real scholarly read with separately authorized disposable key.
+
+    This never enables application registration or certifies end-user OAuth.
+    The token is supplied on stdin only; the grant is search-only.
+    """
+    if not isinstance(token,str) or not 16<=len(token)<=4096 or any(c.isspace() for c in token):
+        raise ValueError("Invalid isolated specialist credential")
+    server=socketserver.ThreadingTCPServer(("127.0.0.1",18443),LocalProxy)
+    threading.Thread(target=server.serve_forever,daemon=True).start()
+    os.environ.update(
+        DRAGONZPYDER_MCP_SDK_AUTO_ENABLED="1",DRAGONZPYDER_MCP_ISOLATED_CHILD="1",
+        DRAGONZPYDER_MCP_EXPERIMENTAL_ENABLED="1",
+        DRAGONZPYDER_MCP_EGRESS_FIREWALL_ENFORCED="1",
+        DRAGONZPYDER_MCP_TRUSTED_HOSTS="mcp.consensus.app",
         HTTPS_PROXY=PROXY,HTTP_PROXY=PROXY,NO_PROXY="")
-    if token:
-        if not isinstance(token,str) or not 16<=len(token)<=4096 or any(c.isspace() for c in token):
-            raise ValueError("Invalid isolated specialist credential")
-        names=frozenset({"search"})
-        # Official Consensus documentation supports a Bearer API key for
-        # headless clients. Never put this key into public/production grants.
-        grant=McpGrant("consensus","https://mcp.consensus.app/mcp",
-            frozenset({"mcp.consensus.app"}),{"Authorization":"Bearer "+token},names,"sdk_auto")
-        catalog=McpRunCatalog([CatalogGrant(grant,names,"Disposable authenticated scholarly qualification")])
-    else:
-        catalog=McpRunCatalog(reviewed_public_catalog_entries())
+    names=frozenset({"search"})
+    grant=McpGrant("consensus","https://mcp.consensus.app/mcp",
+        frozenset({"mcp.consensus.app"}),{"Authorization":"Bearer "+token},names,"sdk_auto")
+    catalog=McpRunCatalog([CatalogGrant(grant,names,"Disposable authenticated scholarly qualification")])
     print("BEGIN specialist exact schema discovery",flush=True)
-    try:
-        schema=await catalog.describe("consensus","search")
-    except Exception:
-        # A separate anonymous initialize probe is diagnostic only. It
-        # cannot make a failed SDK/broker qualification pass or invoke tools.
-        # Fixed origin, same restricted relay, no redirects, no credentials,
-        # no body/headers emitted. Distinguish HTTP from SDK negotiation.
-        try:
-            async with httpx.AsyncClient(proxy=PROXY,timeout=10,
-                                         follow_redirects=False,trust_env=False) as http:
-                async with http.stream("POST","https://mcp.consensus.app/mcp",
-                    headers={"Accept":"application/json, text/event-stream"},
-                    json={"jsonrpc":"2.0","id":1,"method":"initialize",
-                          "params":{"protocolVersion":"2025-11-25","capabilities":{},
-                                    "clientInfo":{"name":"DragonZpyder CI","version":"1"}}}) as response:
-                    mime=response.headers.get("content-type","").split(";",1)[0].strip().lower()
-                    kind={"application/json":"json","text/event-stream":"sse"}.get(mime,"other")
-                    print("SPECIALIST initialize HTTP status:",response.status_code,"content:",kind,flush=True)
-                # Public OAuth resource metadata only. Do not follow an issuer
-                # or register a client until an operator reviews its identity.
-                from agent_platform.mcp_connections import _json_get,_safe_https,_scopes,_resource_metadata_urls,ConnectionDenied
-                for metadata_url in _resource_metadata_urls("https://mcp.consensus.app/mcp"):
-                    try:
-                        metadata=await _json_get(http,metadata_url)
-                        if metadata.get("resource")!="https://mcp.consensus.app/mcp":continue
-                        issuers=metadata.get("authorization_servers",[])
-                        if not isinstance(issuers,list) or not 1<=len(issuers)<=5:continue
-                        pinned=[_safe_https(issuer) for issuer in issuers]
-                        scopes=_scopes(metadata.get("scopes_supported",[]))
-                        print("SPECIALIST protected-resource metadata:",json.dumps({"issuers":pinned,"scopes":scopes}),flush=True)
-                        break
-                    except (ConnectionDenied,ValueError,TypeError,httpx.HTTPError):
-                        continue
-                else:
-                    print("SPECIALIST protected-resource metadata not verified",flush=True)
-        except httpx.HTTPError as exc:
-            from agent_platform.mcp_network_boundary import child_failure
-            print("SPECIALIST initialize transport:",child_failure(exc),flush=True)
-        raise
+    schema=await catalog.describe("consensus","search")
     print("PASS specialist exact schema discovery",flush=True)
     assert "query" in schema["input_schema"].get("properties",{})
     try:
@@ -386,19 +360,22 @@ if __name__ == "__main__":
             print("BLOCKED Microsoft Learn specialist:",type(exc).__name__,failure_code(exc),flush=True)
             raise SystemExit(1) from None
         raise SystemExit(0)
-    if len(sys.argv)>1 and sys.argv[1] in ("specialist-public","specialist-authenticated"):
+    if len(sys.argv)>1 and sys.argv[1]=="specialist-disabled":
+        specialist_disabled()
+        raise SystemExit(0)
+    if len(sys.argv)>1 and sys.argv[1]=="specialist-authenticated":
         try:
-            specialist_token=sys.stdin.readline().strip() if sys.argv[1]=="specialist-authenticated" else None
-            if sys.argv[1]=="specialist-authenticated" and not specialist_token:
+            specialist_token=sys.stdin.readline().strip()
+            if not specialist_token:
                 raise ValueError("Disposable specialist credential required")
-            asyncio.run(asyncio.wait_for(specialist_public(specialist_token),timeout=75))
+            asyncio.run(asyncio.wait_for(specialist_authenticated(specialist_token),timeout=75))
         except Exception as exc:
             from agent_platform.mcp_network_boundary import child_failure
             safe={"Modern MCP HTTP authorization denied":"http_auth_denied","Modern MCP HTTP rate limited":"http_rate_limited",
                   "Unqualified MCP protocol revision":"protocol_revision","Modern MCP HTTP endpoint not found":"http_not_found",
                   "Modern MCP connection or operation unsuccessful":"sdk_transport_or_operation",
                   "Modern MCP HTTP server error":"http_server_error","Modern MCP protocol rejected tool call":"sdk_protocol"}
-            print("BLOCKED specialist public search:",type(exc).__name__,safe.get(str(exc),child_failure(exc)),flush=True)
+            print("BLOCKED specialist authenticated search:",type(exc).__name__,safe.get(str(exc),child_failure(exc)),flush=True)
             raise SystemExit(1) from None
         raise SystemExit(0)
     if len(sys.argv)>1 and sys.argv[1]=="workspace-public":

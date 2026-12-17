@@ -167,7 +167,11 @@ class ReviewedProvider:
             raise ConnectionDenied("Discovery-only onboarding requires the modern third-party SDK")
         if not isinstance(sdk_mode,str) or sdk_mode not in SDK_MODES:
             raise ConnectionDenied("Unsupported MCP SDK mode")
+        if (urlsplit(url).hostname or "").rstrip(".") == "mcp.consensus.app" and provider_id != "consensus":
+            raise ConnectionDenied("Consensus endpoint requires its reviewed provider identity")
         if provider_id=="consensus":
+            if os.getenv("DRAGONZPYDER_CONSENSUS_AUTHENTICATED_QUALIFIED") != "1":
+                raise ConnectionDenied("Consensus authenticated connection is not qualified")
             # Official scholarly search is metered by the provider's account.
             # No thread creation, arbitrary live actions, or unattended grants.
             if (url!="https://mcp.consensus.app/mcp" or sdk_mode!=MODERN or tools!=["search"] or scheduled
@@ -376,15 +380,13 @@ def reviewed_providers() -> dict[str, ReviewedProvider]:
     # The issuer and client registration must be reviewed against actual
     # protected-resource metadata. No guessed issuer or user-entered URL.
     consensus=os.getenv("DRAGONZPYDER_CONSENSUS_OAUTH_JSON","")
-    if consensus:
+    if consensus and os.getenv("DRAGONZPYDER_CONSENSUS_AUTHENTICATED_QUALIFIED") == "1":
         if len(consensus.encode())>8192:
             raise ConnectionDenied("Consensus configuration exceeds bound")
         config=json.loads(consensus)
         allowed={"issuer","registration","client_id","client_secret_env","token_endpoint_auth_method","client_id_metadata_url","requested_scopes"}
         if not isinstance(config,dict) or set(config)-allowed or not config.get("issuer"):
             raise ConnectionDenied("Consensus OAuth requires reviewed issuer and client configuration")
-        if os.getenv("DRAGONZPYDER_MCP_CONSENSUS_PUBLIC_SEARCH_ENABLED")=="1":
-            raise ConnectionDenied("Choose authenticated or public Consensus configuration, not both")
         rows.append({**config,"provider_id":"consensus","mcp_url":"https://mcp.consensus.app/mcp",
             "readonly_tools":["search"],"scheduled_tools":[],"sdk_mode":"sdk_auto",
             "description":"Authorized scholarly literature search, subject to the connected account's usage allowance."})
@@ -392,6 +394,10 @@ def reviewed_providers() -> dict[str, ReviewedProvider]:
     rows.extend(provider_rows())
     if len(rows) > 100:
         raise ConnectionDenied("Invalid operator registry")
+    # A previously configured Consensus account must disappear from the registry
+    # until its authenticated user OAuth path is qualified by an operator.
+    if os.getenv("DRAGONZPYDER_CONSENSUS_AUTHENTICATED_QUALIFIED") != "1":
+        rows = [row for row in rows if not isinstance(row, dict) or row.get("provider_id") != "consensus"]
     providers = [ReviewedProvider.parse(row) for row in rows]
     if len({p.provider_id for p in providers}) != len(providers):
         raise ConnectionDenied("Duplicate reviewed provider")

@@ -1265,7 +1265,11 @@ def test_consensus_oauth_preset_pins_resource_and_rejects_all_action_paths(monke
     monkeypatch.delenv("DRAGONZPYDER_MCP_CONSENSUS_PUBLIC_SEARCH_ENABLED",raising=False)
     monkeypatch.setenv("DRAGONZPYDER_CONSENSUS_OAUTH_JSON",json.dumps({
         "issuer":"https://login.example.com","registration":"dynamic","requested_scopes":["research.read"]}))
-    # Issuer is an offline fixture, not a claim about the live provider.
+    # Even configured OAuth must be unavailable until separately qualified.
+    monkeypatch.delenv("DRAGONZPYDER_CONSENSUS_AUTHENTICATED_QUALIFIED",raising=False)
+    assert "consensus" not in m.reviewed_providers()
+    # Issuer and qualification flag are offline fixtures, not live evidence.
+    monkeypatch.setenv("DRAGONZPYDER_CONSENSUS_AUTHENTICATED_QUALIFIED","1")
     p=m.reviewed_providers()["consensus"]
     assert p.mcp_url=="https://mcp.consensus.app/mcp" and p.sdk_mode=="sdk_auto"
     assert p.readonly_tools==frozenset({"search"}) and not p.scheduled_tools and not p.approval_tools
@@ -1279,6 +1283,13 @@ def test_consensus_oauth_preset_pins_resource_and_rejects_all_action_paths(monke
                     {"sdk_mode":"legacy_adapter"}):
         with pytest.raises(m.ConnectionDenied,match="Consensus"):
             m.ReviewedProvider.parse({**raw,**changed})
+    with pytest.raises(m.ConnectionDenied,match="Consensus"):
+        m.ReviewedProvider.parse({**raw,"provider_id":"alias"})
     monkeypatch.setenv("DRAGONZPYDER_MCP_CONSENSUS_PUBLIC_SEARCH_ENABLED","1")
-    with pytest.raises(m.ConnectionDenied,match="not both"):
-        m.reviewed_providers()
+    assert m.reviewed_providers()["consensus"] == p  # retired public flag is inert
+    monkeypatch.delenv("DRAGONZPYDER_CONSENSUS_AUTHENTICATED_QUALIFIED")
+    with pytest.raises(m.ConnectionDenied,match="not qualified"):
+        m.ReviewedProvider.parse(raw)
+    monkeypatch.setenv("DRAGONZPYDER_MCP_OAUTH_PROVIDERS_JSON",json.dumps([raw]))
+    monkeypatch.delenv("DRAGONZPYDER_CONSENSUS_OAUTH_JSON")
+    assert "consensus" not in m.reviewed_providers()

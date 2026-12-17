@@ -1,5 +1,17 @@
 # Codebase change records
 
+## PR 411: exclude unqualified scholarly provider (2026-12-17)
+
+- `api/agent_platform/mcp_adapter.py`: retire anonymous Consensus preset after observed HTTP 401. Ignore stale public opt-in, reject explicit generic public/direct bindings by ID or origin, and preserve other reviewed providers and enforced egress.
+- `api/agent_platform/mcp_connections.py`: omit unqualified Consensus OAuth configuration from the registry, reject aliases for its exact host, and require explicit independently qualified authenticated OAuth opt-in; retain exact foreground search, account authorization and action denial. No production opt-in is set.
+- `api/tests/test_mcp_adapter.py`: prove stale public flags do not expose Consensus or disrupt other providers and reject generic public/direct-binding aliases without network.
+- `api/tests/test_mcp_connections.py`: prove unqualified OAuth is absent and direct policy parsing denied, while preserving exact reviewed foreground-only policy and alias rejection in synthetic qualified fixtures.
+- `api/tests/mcp_egress_authenticated_ci.py`: verify non-admission in an isolated guest without credentials or network; keep an explicit authenticated-only live scholarly read with exact schema, receipt, mutation denial and paper oracle.
+- `api/tests/mcp_egress_linux_canary.sh`: require admission-denial and all existing enabled provider/kernel checks. An explicitly requested disposable-key live scholarly failure remains fatal; otherwise report NOT_RUN_UNQUALIFIED, not success for the provider.
+- `.github/workflows/mcp-connections.yml`: keep all jobs and mandatory enabled-provider checks, add public adapter regression to offline gate, distinguish opt-in live scholarly qualification from disabled-provider policy checks.
+- No paid calls or deployment authorized. The live scholarly provider and real user OAuth remain unqualified; ordinary CI success validates only the candidate's disabled-provider boundary.
+
+
 ## PR 411 exact-revision CI remediation (2026-12-17)
 
 - `api/admin_evidence.py`: reconstruct the malformed repeated SQL/module tails inherited from develop, retaining one read-only evidence function and the union of scoped-limit, invocation, allocation, operation and boundary diagnostics. Preserve existing owner correlation, bounded allowlists, parameterization and unavailable-state handling. Full-module compilation and complete query syntax parsing passed locally; database semantics remain subject to CI.

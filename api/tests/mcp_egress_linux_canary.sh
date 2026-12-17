@@ -119,15 +119,18 @@ workspace_status=$?
 # Official public engineering documentation, independent of scholarly provider.
 guest env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$fixture_dir/api" /tmp/dz-mcp-ci-sdk2/bin/python "$fixture_dir/api/tests/mcp_egress_authenticated_ci.py" engineering-public </dev/null
 engineering_status=$?
-# Keep the live scholarly gate. A manually approved, disposable API key is
-# sent only to the isolated client on stdin, never to the relay or GitHub.
+# The default candidate excludes Consensus; prove that the retired public
+# preset and unqualified OAuth configuration cannot admit it. This is not
+# live provider qualification. A separately requested key-based probe must
+# still pass, and its credential is confined to the isolated client.
+guest env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$fixture_dir/api" /tmp/dz-mcp-ci-sdk2/bin/python "$fixture_dir/api/tests/mcp_egress_authenticated_ci.py" specialist-disabled </dev/null
+scholarly_policy_status=$?
+scholarly_live_status=NOT_RUN_UNQUALIFIED
 if [[ -n "${PROBE_CONSENSUS_TOKEN:-}" ]]; then
   printf "%s\n" "$PROBE_CONSENSUS_TOKEN" | guest env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$fixture_dir/api" /tmp/dz-mcp-ci-sdk2/bin/python "$fixture_dir/api/tests/mcp_egress_authenticated_ci.py" specialist-authenticated
-  scholarly_status=$?
-else
-  guest env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$fixture_dir/api" /tmp/dz-mcp-ci-sdk2/bin/python "$fixture_dir/api/tests/mcp_egress_authenticated_ci.py" specialist-public </dev/null
-  scholarly_status=$?
+  scholarly_live_status=$?
 fi
 set -e
-printf 'Qualification exit codes: legacy=%s modern_multi_provider=%s workspace=%s engineering=%s scholarly=%s\n' "$legacy_status" "$modern_status" "$workspace_status" "$engineering_status" "$scholarly_status"
-[[ "$legacy_status" == 0 && "$modern_status" == 0 && "$workspace_status" == 0 && "$engineering_status" == 0 && "$scholarly_status" == 0 ]]
+printf 'Qualification exit codes: legacy=%s modern_multi_provider=%s workspace=%s engineering=%s scholarly_admission_policy=%s scholarly_live=%s\n' "$legacy_status" "$modern_status" "$workspace_status" "$engineering_status" "$scholarly_policy_status" "$scholarly_live_status"
+[[ "$legacy_status" == 0 && "$modern_status" == 0 && "$workspace_status" == 0 && "$engineering_status" == 0 && "$scholarly_policy_status" == 0 ]]
+[[ "$scholarly_live_status" == NOT_RUN_UNQUALIFIED || "$scholarly_live_status" == 0 ]]

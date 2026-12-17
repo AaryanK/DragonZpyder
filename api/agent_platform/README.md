@@ -251,10 +251,19 @@ settings are changed by the workflow definition. Automatic PR runs never
 spend on hosted inference. Qwen is retained only as an explicit local
 diagnostic; skipping it is not Luna qualification.
 
-The MCP security workflow retains the real scholarly acceptance gate. Its
-manual `run_scholarly_authenticated` option accepts a separately approved
-disposable Consensus API key via `DZ_CONSENSUS_CI_TOKEN`, passed only on
-stdin into the restricted CI namespace. The official provider documents
-Bearer API-key authentication at https://docs.consensus.app/consensus-mcp.
-This is not end-user OAuth qualification and never installs an account key
-in the public catalog or production. No key or live invocation is implied.
+Consensus anonymous initialization returned HTTP 401, so the unauthenticated
+public preset is retired. The former public flag is inert; generic public and
+direct-binding manifests cannot admit the Consensus endpoint or provider ID.
+The authenticated OAuth provider stays absent from the reviewed registry until
+an operator has independently qualified its real user OAuth flow and explicitly
+sets `DRAGONZPYDER_CONSENSUS_AUTHENTICATED_QUALIFIED=1` in addition to reviewed
+OAuth configuration. All existing account authorization and foreground-only
+search restrictions remain; no flag has been enabled here.
+
+The MCP security workflow still requires network isolation, all other live
+provider checks, and the Consensus admission-denial check. Its separate manual
+`run_scholarly_authenticated` option requires a separately approved disposable
+`DZ_CONSENSUS_CI_TOKEN` API key, delivered on stdin only into the restricted CI
+namespace; a requested live failure is fatal. Ordinary PR runs report live
+scholarly qualification NOT RUN / UNQUALIFIED. API-key success would not
+qualify user OAuth or authorize a production rollout.
