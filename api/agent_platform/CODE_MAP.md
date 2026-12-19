@@ -127,7 +127,7 @@ Source reading (opt-in): `web_research.py` creates a fresh search/fetch grant fo
 | [`personal_goal_tools.py`](personal_goal_tools.py) | Historical Personal goal status and scoped cancellation only. | Reviewed |
 | [`personal_history_http.py`](personal_history_http.py) | Gated read-only archive conversation/message endpoints; archived content never replayed into agents. | Reviewed |
 | [`personal_history_import.py`](personal_history_import.py) | Operator-only transcript export/prepare/seal/open/import with expected counts and approved owners; archive not a checkpoint. | Reviewed |
-| [`progress_guard.py`](progress_guard.py) | Before-model middleware fingerprints current-turn tool actions and terminates repeated cycles as incomplete. | Reviewed |
+| [`progress_guard.py`](progress_guard.py) | Bounds repeated cycles; verifier-only synthesis after one identical successful pure numerical check with matching receipts; other loops remain incomplete. | Candidate regression pending |
 | [`provider_pacing.py`](provider_pacing.py) | Gateway-local admission pacing and capped Retry-After parsing; not cross-replica accounting. | Reviewed |
 | [`router.py`](router.py) | Internal service-authenticated experimental /internal/agents/run route. | Reviewed |
 | [`runtime.py`](runtime.py) | Model selection, LangGraph checkpoint runtime, model client, telemetry and result/termination summaries. | Reviewed |
@@ -183,6 +183,9 @@ Research search-only quota denial permits synthesis without further search execu
 All production entrypoints use runtime.build_agent for role-specific model clients. Native workflow specialists inherit the same parent-budget job ID. The runtime preflight checks the configured supervisor, explicit specialist roles and eligible reviewed profiles. Existing capability arguments remain authority-scoped; no new tools granted by model routing.
 
 ### Bounded synthesis and invalid tool recovery
+
+The verifier profile opts into early tool-free synthesis after two consecutive, identical, successful numerical oracle calls and matching checkpoint receipts. Only pure single-call numerical verifier turns qualify; unsupported, mixed, unmatched, failed or state-changing calls retain normal guard behavior. A numerical verdict is not proof of the complete delegated objective. The candidate has offline trace-replay evidence; full Deep Agents regression and live matched-model replay remain pending.
+
 Normal supervisor has 16 model calls and specialist 7, with the last reserved for text-only synthesis. A typed gateway rejection of an undeclared tool batch permits one text-only, metered inference repair; no tool from that batch is dispatched. Generic errors are not retried. Builder's virtual-only scope is explicit. See progress_guard.py, gateway_protocol.py and test_progress_guard.py.
 
 
