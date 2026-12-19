@@ -26,6 +26,10 @@ Read [repository instructions](../AGENTS.md) and [codebase navigation](../CODEBA
 | [`staging_ui.html`](staging_ui.html) | Navigation hint: staging ui; source behavior not independently reviewed. | Indexed |
 | [`usage_ledger.py`](usage_ledger.py) | Append-only PostgreSQL metering, normalized token/cost usage and optional AES-GCM payload escrow; unknown cost is not zero. | Reviewed |
 
+## API architecture refactor (planning)
+
+See [API domain refactor — implementation plan](../docs/codebase/API_REFACTOR_PLAN.md) for the target package layout, file ownership and migration sequence. Existing runtime paths and service contracts are unchanged.
+
 ## Modular streaming voice
 
 Historical modular LiveKit/Deepgram voice is retired in this review branch. Existing provider-room teardown and expiry reconciliation remain; no new modular admission or transcript dispatch. OpenRouter is the only native session path.
