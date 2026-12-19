@@ -188,8 +188,100 @@ def stop_repeating_specialist(state, runtime):
     return specialist_progress_decision(state)
 
 
-def bounded_finalization(limit: int):
+_NUMERICAL_VERIFICATION_TOOLS = frozenset({
+    "check_quadratic_gradient_step", "check_trilinear_interpolation",
+})
+
+
+def _valid_numerical_receipt(name: str, content) -> bool:
+    """A computed verdict is evidence, including a negative verdict, not a pass."""
+    if not isinstance(content, str) or len(content) > 16384:
+        return False
+    try:
+        result = json.loads(content)
+    except (TypeError, ValueError, RecursionError):
+        return False
+    if not isinstance(result, dict):
+        return False
+    if name == "check_quadratic_gradient_step":
+        return (
+            set(result) == {"arithmetic_valid", "objective_improves", "gradient",
+                            "expected_next", "optimum", "correction_needed", "scope"}
+            and all(type(result[key]) is bool for key in
+                    ("arithmetic_valid", "objective_improves", "correction_needed"))
+            and result["arithmetic_valid"] is not result["correction_needed"]
+            and all(isinstance(result[key], str) for key in
+                    ("gradient", "expected_next", "optimum"))
+            and result["scope"] == "one convex quadratic gradient step only"
+        )
+    if name == "check_trilinear_interpolation":
+        vector = result.get("interpolated_vector")
+        return (
+            set(result) == {"interpolated_vector", "scope"}
+            and isinstance(vector, list) and len(vector) == 3
+            and all(isinstance(value, str) for value in vector)
+            and result["scope"] == "interpolation arithmetic only; no Geant4 or physical units proof"
+        )
+    return False
+
+
+def repeated_successful_numerical_verification(messages: list) -> bool:
+    """Detect one redundant, fully observed numerical check in a pure verifier turn.
+
+    Narrow by design: no mixed tools, parallel batches, unmatched receipts,
+    failed/unsupported checks, or earlier turns. Do not infer objective
+    completion; only request synthesis of the evidence already obtained.
+    """
+    turn = current_turn_messages(messages)
+    if not turn or len(turn) > 80:
+        return False
+    if getattr(turn[0], "type", None) == "human":
+        turn = turn[1:]
+    observed = []
+    seen_ids = set()
+    pending = None
+    for message in turn:
+        kind = getattr(message, "type", None)
+        if kind == "ai":
+            calls = getattr(message, "tool_calls", None) or []
+            if pending is not None or len(calls) != 1 or getattr(message, "invalid_tool_calls", None):
+                return False
+            call = calls[0]
+            if not isinstance(call, dict):
+                return False
+            name, call_id, args = call.get("name"), call.get("id"), call.get("args")
+            if (not isinstance(name, str) or name not in _NUMERICAL_VERIFICATION_TOOLS
+                    or not isinstance(call_id, str) or not call_id or call_id in seen_ids
+                    or not isinstance(args, dict)):
+                return False
+            try:
+                packed = json.dumps(args, sort_keys=True, separators=(",", ":"), allow_nan=False)
+            except (TypeError, ValueError, RecursionError):
+                return False
+            seen_ids.add(call_id)
+            pending = (name, call_id, packed)
+        elif kind == "tool":
+            if pending is None:
+                return False
+            name, call_id, packed = pending
+            content = getattr(message, "content", None)
+            if (getattr(message, "tool_call_id", None) != call_id
+                    or getattr(message, "name", None) != name
+                    or getattr(message, "status", None) != "success"
+                    or not _valid_numerical_receipt(name, content)):
+                return False
+            observed.append((name, packed, content))
+            pending = None
+        else:
+            return False
+    return pending is None and len(observed) >= 2 and observed[-1] == observed[-2]
+
+
+def bounded_finalization(limit: int, *, finalize_repeated_verification: bool = False):
     """Reserve the last model call for synthesis; repair one rejected model batch.
+
+    A verifier-only opt-in also reserves synthesis after a redundant,
+    successfully observed pure numerical check. It never certifies a result.
 
     A typed gateway rejection proves no tool in that response was dispatched.
     A model-only retry is still metered and cannot call any tool. Never retry
@@ -200,8 +292,17 @@ def bounded_finalization(limit: int):
     @wrap_model_call
     async def finalize_or_repair(request, handler):
         nonlocal repaired
-        turns = sum(getattr(m, "type", None) == "ai" for m in
-                    current_turn_messages(request.state.get("messages", [])))
+        messages = request.state.get("messages", [])
+        turns = sum(getattr(m, "type", None) == "ai" for m in current_turn_messages(messages))
+        if (finalize_repeated_verification and turns < limit
+                and repeated_successful_numerical_verification(messages)):
+            # One metered synthesis, not another execution. Remove schemas as
+            # well as tool choice; fail closed if the provider ignores this.
+            response = await handler(request.override(tools=[], tool_choice=None))
+            for message in response.result:
+                if getattr(message, "tool_calls", None) or getattr(message, "invalid_tool_calls", None):
+                    raise ValueError("Verification synthesis emitted an unexpected tool call")
+            return response
         if turns >= limit - 1 and request.tools:
             request = request.override(tool_choice="none")
         try:

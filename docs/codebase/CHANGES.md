@@ -1,5 +1,13 @@
 # Codebase change records
 
+## Verifier numerical-loop synthesis (2026-12-19, review candidate)
+
+- `api/agent_platform/progress_guard.py`: opt-in to the existing bounded finalization middleware for a pure verifier current-turn history of matching successful native numerical receipts. An identical consecutive check triggers one metered tool-free synthesis; reject unexpected tool calls. Unknown or mixed tool histories, failed receipts, duplicate IDs, unsupported numerical inputs and normal hard-stop limits retain existing behavior. No receipt reuse across turns, external effects, provider switch, or automatic verification claim.
+- `api/agent_platform/harness.py`: opt in only the verifier profile, remind it not to repeat successful numerical checks due to representation differences and to mark unchecked criteria unknown. No new tool, model, authorization, scheduler, or budget.
+- `api/tests/test_progress_guard.py`: add exact successful and unsuccessful receipt boundaries, both pure numerical tools, disabled default behavior, tool-free synthesis rejection of unexpected actions, and a real Deep Agents graph with scripted supervisor and verifier models. Compilation and isolated replay of observed numerical callbacks passed; full dependency-backed CI and live matched-model acceptance remain pending.
+- No paid inference, production configuration, deployment or permission changes. The source index could not be generated locally without a full checkout; the existing documentation CI should generate it on the exact candidate.
+
+
 ## PR 411: exclude unqualified scholarly provider (2026-12-17)
 
 - `api/agent_platform/mcp_adapter.py`: retire anonymous Consensus preset after observed HTTP 401. Ignore stale public opt-in, reject explicit generic public/direct bindings by ID or origin, and preserve other reviewed providers and enforced egress.

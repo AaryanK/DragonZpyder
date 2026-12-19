@@ -136,7 +136,7 @@ Read [repository instructions](../../AGENTS.md) and [codebase navigation](../../
 - [test_mcp_connections.py](test_mcp_connections.py): Test direct capability selection, revocation and bounded connection behavior.
 - [test_native_harness_extensions.py](test_native_harness_extensions.py): Exercise voice event idempotency, model escalation, media schema and generic workflow plan checks.
 - [test_native_workflows_postgres.py](test_native_workflows_postgres.py): Test workflow phase recovery and media artifact readback using real PostgreSQL and scripted providers.
-- [test_progress_guard.py](test_progress_guard.py): Exercise stale-turn rejection, unknown effects, progress and telemetry regression fixtures.
+- [test_progress_guard.py](test_progress_guard.py): Exercise stale-turn rejection, unknown effects, progress and telemetry regression fixtures, and verifier-only early synthesis after repeated successful numerical receipts with a real graph and scripted models.
 - [test_shared_artifacts.py](test_shared_artifacts.py): Test deterministic document rendering, encrypted storage policy and object transport.
 - [test_shared_artifacts_postgres.py](test_shared_artifacts_postgres.py): Test real PostgreSQL isolation, immutable publication, object reconciliation and VM admission using simulated external services.
 - [test_universal_mcp_catalog.py](test_universal_mcp_catalog.py): Retain grant-scoped catalog behavior under relevance ranking and direct reads.

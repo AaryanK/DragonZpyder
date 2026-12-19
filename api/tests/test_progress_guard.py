@@ -510,3 +510,144 @@ def test_production_graph_budget_accounts_for_middleware_and_keeps_model_bound(m
     assert stop_reason(state,stress_mode=False,production=True)=="step_budget_exhausted"
     monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME","staging")
     assert graph_superstep_limit()==128
+
+def _numerical_pair(index, proposed_next=6, *, status="success", content=None):
+    from agent_platform.scientific_oracles import quadratic_gradient_audit
+    import json
+    name = "check_quadratic_gradient_step"
+    args = {"x": 5, "slope": 2, "intercept": -20,
+            "learning_rate": 0.1, "proposed_next": proposed_next}
+    receipt = json.dumps(quadratic_gradient_audit(**args), sort_keys=True) if content is None else content
+    return [
+        _model_tool(name, args, index),
+        ToolMessage(name=name, tool_call_id=f"run-{index}",
+                    content=receipt, status=status),
+    ]
+
+
+def test_numerical_verifier_only_finalizes_on_matching_successful_receipts():
+    from langchain_core.messages import HumanMessage
+    from agent_platform.progress_guard import repeated_successful_numerical_verification as ready
+    first, second = _numerical_pair(1), _numerical_pair(2)
+    turn = [HumanMessage(content="Verify steps.")]
+    assert not ready(turn + first)
+    assert ready(turn + first + second)
+    # A negative arithmetic verdict can be valid evidence, not objective success.
+    assert ready(turn + _numerical_pair(1, 7) + _numerical_pair(2, 7))
+    assert not ready(turn + first + _numerical_pair(2, 7))
+    assert not ready(turn + first + _numerical_pair(2, status="error"))
+    assert not ready(turn + first + _numerical_pair(2, content='{"status":"unsupported_or_invalid_numeric_claim"}'))
+    assert not ready(turn + first + second[:1])
+    assert not ready(turn + first + _numerical_pair(1))
+    assert not ready(turn + first + [HumanMessage(content="New objective")] + second)
+    assert not ready(turn + [_model_tool("write_file", {}, 0),
+                            ToolMessage(name="write_file", tool_call_id="run-0", content="ok")] + first + second)
+    wrong = second[1].model_copy(update={"tool_call_id": "another-id"})
+    assert not ready(turn + first + [second[0], wrong])
+    assert not ready(turn + first + [second[0], second[1].model_copy(update={"content": first[1].content + " "})])
+    batch = second[0].model_copy(update={"tool_calls": first[0].tool_calls + second[0].tool_calls})
+    assert not ready(turn + first + [batch, second[1]])
+
+
+def test_trilinear_verifier_repeat_is_evidence_not_physical_validation():
+    from agent_platform.progress_guard import repeated_successful_numerical_verification as ready
+    from agent_platform.scientific_oracles import trilinear_audit
+    import json
+    name = "check_trilinear_interpolation"
+    args = {"weights": [0.5, 0.5, 0.5], "corner_values": [[1, 2, 3]] * 8}
+    content = json.dumps(trilinear_audit(**args), sort_keys=True)
+    messages = []
+    for i in (1, 2):
+        messages += [_model_tool(name, args, i),
+                     ToolMessage(name=name, tool_call_id=f"run-{i}", content=content)]
+    assert ready(messages)
+    assert not ready(messages[:-1] + [messages[-1].model_copy(
+        update={"content": '{"status":"unsupported_or_invalid_numeric_claim"}'})])
+
+
+def test_numerical_verifier_finalization_removes_tools_and_rejects_unexpected_dispatch():
+    import asyncio
+    from types import SimpleNamespace
+    import pytest
+    from agent_platform.progress_guard import bounded_finalization
+
+    class Request:
+        def __init__(self, messages, tools=None, tool_choice=None):
+            self.state = {"messages": messages}
+            self.tools = ["check_quadratic_gradient_step"] if tools is None else tools
+            self.tool_choice = tool_choice
+
+        def override(self, **kwargs):
+            return Request(self.state["messages"], kwargs.get("tools", self.tools),
+                           kwargs.get("tool_choice", self.tool_choice))
+
+    request = Request(_numerical_pair(1) + _numerical_pair(2))
+    observed = []
+
+    async def synthesize(req):
+        observed.append((req.tools, req.tool_choice))
+        return SimpleNamespace(result=[AIMessage(content="Observed checks pass; remaining criteria unknown.")])
+
+    response = asyncio.run(bounded_finalization(7, finalize_repeated_verification=True)
+                           .awrap_model_call(request, synthesize))
+    assert response.result[0].content.startswith("Observed")
+    assert observed == [([], None)]
+    assert request.tools == ["check_quadratic_gradient_step"]
+
+    observed.clear()
+    asyncio.run(bounded_finalization(7).awrap_model_call(request, synthesize))
+    assert observed == [(["check_quadratic_gradient_step"], None)]
+
+    async def unexpected(req):
+        assert req.tools == []
+        return SimpleNamespace(result=[_model_tool("check_quadratic_gradient_step", {}, 3)])
+
+    with pytest.raises(ValueError, match="unexpected tool call"):
+        asyncio.run(bounded_finalization(7, finalize_repeated_verification=True)
+                    .awrap_model_call(request, unexpected))
+
+
+def test_real_deepagents_verifier_returns_evidence_after_one_redundant_check(monkeypatch):
+    """Exercise the actual delegation graph, pure oracle dispatch and synthesis."""
+    import asyncio
+    from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
+    from langgraph.checkpoint.memory import MemorySaver
+    from agent_platform.harness import build_frontier_agent
+
+    class Scripted(FakeMessagesListChatModel):
+        def bind_tools(self, tools, **kwargs):
+            return self
+
+    for flag in ("DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED", "DRAGONZPYDER_AGENT_USE_GATEWAY",
+                 "DRAGONZPYDER_AGENT_QUICKJS_ENABLED"):
+        monkeypatch.setenv(flag, "0")
+    monkeypatch.delenv("RAILWAY_ENVIRONMENT_NAME", raising=False)
+    name = "check_quadratic_gradient_step"
+    first = {"x": 5, "slope": 2, "intercept": -20, "learning_rate": 0.1, "proposed_next": 6}
+    last = {**first, "x": 9.927942405962247, "proposed_next": 9.942353924769798}
+    verifier = Scripted(responses=[
+        _model_tool(name, first, 1),
+        _model_tool(name, last, 2),
+        _model_tool(name, last, 3),
+        AIMessage(content="NATIVE_VERIFIER_RECEIPTS: both observed endpoint checks pass."),
+        AIMessage(content="UNEXPECTED_EXTRA_VERIFIER_INFERENCE"),
+    ])
+    supervisor = Scripted(responses=[
+        _model_tool("task", {"subagent_type": "verifier",
+                             "description": "Independently verify both gradient updates."}, 0),
+        AIMessage(content="Supervisor synthesis"),
+    ])
+    graph = build_frontier_agent(supervisor, MemorySaver(),
+                                 specialist_models={"verifier": verifier})
+    result = asyncio.run(graph.ainvoke(
+        {"messages": [{"role": "user", "content": "Verify both gradient updates."}]},
+        config={"configurable": {"thread_id": "numerical-verifier-synthesis"},
+                "recursion_limit": 128},
+    ))
+    delegated = [m for m in result["messages"] if getattr(m, "type", None) == "tool"
+                 and getattr(m, "name", None) == "task"]
+    assert len(delegated) == 1
+    assert "NATIVE_VERIFIER_RECEIPTS" in str(delegated[0].content)
+    assert STOP_PREFIX not in str(delegated[0].content)
+    assert verifier.i == 4
+
