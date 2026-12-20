@@ -1,5 +1,9 @@
 # Implementation and execution flows
 
+## Production Personal voice synthesis
+
+An authenticated voice session fetches a committed answer segment through the existing speech endpoint. The API fences the attempt in PostgreSQL before invoking the provider gateway. When `DRAGONZPYDER_OPENROUTER_FISH_TTS=1` in production, the gateway maps the validated speech request to `fish-audio/s3-pro` with the Fish provider pinned and returns MP3 after writing the usage record. The existing OpenRouter key, Whisper transcription, canonical agent execution, and voice clients are reused. See the [voice rollout and verification steps](../voice-conversational-rollout.md).
+
 ## Exact-revision voice-branch CI remediation (2026-12-17)
 
 Admin operational evidence uses one bounded read-only module, with owner-correlated allocation queries and fixed operation/resource identifiers plus scoped-limit and invocation projections. Unknown phases keep the ordinary inference starting budget; explicitly smaller model request limits are preserved and verified tool-free short synthesis can use the cheaper phase. A filesystem result must have trusted error status before a JSON diagnostic code enters telemetry. The existing MCP read broker can pass complete, transport-bounded serialized bytes to an internal synchronous evidence verifier during qualification while the agent-facing display remains capped at 32,000 bytes. The Microsoft Learn canary checks the complete digest, provenance, content, credential isolation and the exact projection without changing grants or bypassing live checks. Consensus anonymous authentication returned HTTP 401; the provider is excluded from public admission and authenticated OAuth remains disabled until independently qualified. No production configuration is changed.

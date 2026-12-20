@@ -309,6 +309,81 @@ def test_production_voice_gateway_uses_accounting_without_hourly_quota(monkeypat
     asyncio.run(run())
     assert len(calls)==2
 
+@pytest.mark.parametrize(
+    "environment,setting,has_origin,upstream_status,use_fish",
+    [
+        ("production", "1", True, 200, True),
+        ("production", "1", True, 429, True),
+        ("production", "0", True, 200, False),
+        ("production", "1", False, 200, False),
+        ("staging", "1", True, 200, False),
+    ],
+)
+def test_production_fish_speech_via_openrouter(
+    monkeypatch, environment, setting, has_origin, upstream_status, use_fish
+):
+    configured(monkeypatch)
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME", environment)
+    monkeypatch.setenv("DRAGONZPYDER_OPENROUTER_FISH_TTS", setting)
+    monkeypatch.delenv("DRAGONZPYDER_FISH_FREE_TTS_EVALUATION", raising=False)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "existing-" + "x" * 32)
+    monkeypatch.setattr(ledger, "pool", object())
+    calls, events = [], []
+
+    async def ready(http):
+        return True
+
+    async def record(**event):
+        events.append(event)
+        return True
+
+    monkeypatch.setattr(voice, "speech_budget_ready", ready)
+    monkeypatch.setattr(ledger, "record", record)
+
+    class Runtime:
+        async def enter(self): return True
+        async def charge(self): return True
+        async def leave(self): pass
+
+    text = "This answer has already been committed."
+    canonical = {"model": voice.TTS, "input": text, "voice": voice.VOICE, "response_format": "mp3"}
+    fish = {"model": "fish-audio/s3-pro", "input": text, "response_format": "mp3",
+            "provider": {"only": ["fish-audio"], "allow_fallbacks": False}}
+    voice_origin = (str(uuid4()), uuid4()) if has_origin else None
+    audio = b"ID3" + b"\0" * 20
+
+    def handle(request):
+        calls.append(request)
+        assert str(request.url) == "https://openrouter.ai/api/v1/audio/speech"
+        assert request.headers["authorization"] == "Bearer " + voice.provider_key()
+        assert json.loads(request.content) == (fish if use_fish else canonical)
+        if upstream_status == 429:
+            return httpx.Response(429, json={"error": "Private provider failure"})
+        return httpx.Response(200, content=audio, headers={
+            "content-type": "audio/mpeg", "x-generation-id": "gen-voice-fish-test",
+        })
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http:
+            app = SimpleNamespace(state=SimpleNamespace(http=http, provider_runtime=Runtime()))
+            req = Request({"type": "http", "method": "POST", "path": "/test",
+                           "headers": [(b"content-type", b"application/json")], "app": app})
+            if upstream_status == 429:
+                with pytest.raises(HTTPException) as exc:
+                    await voice.gateway(req, "/audio/speech", canonical, voice_origin=voice_origin)
+                assert exc.value.status_code == 429 and exc.value.detail["outcome"] == "committed"
+            else:
+                response = await voice.gateway(req, "/audio/speech", canonical, voice_origin=voice_origin)
+                assert response.body == audio and response.headers["x-dragonzpyder-audit"] == "persisted"
+
+    asyncio.run(run())
+    assert len(calls) == len(events) == 1
+    assert events[0]["requested_model"] == (fish if use_fish else canonical)["model"]
+    if upstream_status == 200:
+        assert events[0]["generation_id"] == "gen-voice-fish-test"
+    assert text not in str(events)
+
+
 def test_production_schema_failure_does_not_enable_voice(monkeypatch):
     configured(monkeypatch)
     monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME","production")
