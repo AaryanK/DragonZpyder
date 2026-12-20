@@ -26,6 +26,7 @@ OUTPUTS = frozenset({"create_text_artifact","create_document_artifact","create_d
 COMPUTER_LOCAL=frozenset({"computer_shell","computer_python","computer_read_file","computer_write_file",
     "computer_list_files","computer_search_files","computer_import_attachment","computer_inspect_attachment",
     "computer_read_pdf_page"})
+REMOTE_FILE_TOOLS=frozenset({"ls","glob","grep","read_file","write_file","edit_file"})
 MCP_READS=frozenset({"search_tools","describe_tool","discover_mcp_actions","describe_mcp_action",
     "discover_mcp_context","read_mcp_context","get_mcp_action_status","search_apps","list_app_tools","inspect_app_access"})
 active_scope=ContextVar("dz_foreground_recovery_scope",default=None)
@@ -53,14 +54,21 @@ def prior_action_decision(payload,priors,*,provider_read=False):
     return ("review",None) if writes else ("new",None)
 
 
+def computer_only_text_enabled():
+    """Operator rollout for the reduced first-party text harness."""
+    return os.getenv("DRAGONZPYDER_FIRST_PARTY_COMPUTER_HARNESS") == "1"
+
+
 async def admission_capability_scope(request,owner,payload):
     """Record the current server consent ceiling before any paid dispatch."""
     from . import artifacts
     from .media_tools import enabled as media_enabled
     from .native_workflows import enabled as durable_enabled
-    scope={"selected":list(payload.mcp_connection_ids),"automatic":[],"public":[],
+    computer_only = payload.interaction_modality == "text" and computer_only_text_enabled()
+    scope={"selected":[] if computer_only else list(payload.mcp_connection_ids),"automatic":[],"public":[],
         "computer":artifacts.enabled() and os.getenv("DRAGONZPYDER_FIRST_PARTY_COMPUTER_ENABLED")=="1",
-        "computer_isolated":False,"computer_persistent":False,"computer_backend":None,"media":media_enabled(),"durable":durable_enabled()}
+        "computer_isolated":False,"computer_persistent":False,"computer_backend":None,"media":not computer_only and media_enabled(),
+        "durable":not computer_only and durable_enabled(),"computer_only":computer_only}
     # An early admission cannot prove a computer was ever allocated; a fresh
     # isolated successor never inherits personal filesystem authority.
     if scope["computer"]:
@@ -75,7 +83,7 @@ async def admission_capability_scope(request,owner,payload):
         except (KeyError,ValueError,RuntimeError):
             scope["computer"]=False
     manager=getattr(request.app.state,"mcp_connections",None)
-    if manager is not None and os.getenv("DRAGONZPYDER_MCP_USER_CONNECTIONS_ENABLED")=="1":
+    if not computer_only and manager is not None and os.getenv("DRAGONZPYDER_MCP_USER_CONNECTIONS_ENABLED")=="1":
         try:
             from .mcp_managed_catalog import automatic_chat_accounts
             from .mcp_connections import reviewed_providers,require_gate
@@ -105,7 +113,7 @@ def frozen_scope(admission,root,origins):
             "computer_isolated":raw.get("computer_isolated") is True,
             "computer_persistent":raw.get("computer_persistent") is True,
             "computer_backend":raw.get("computer_backend") if isinstance(raw.get("computer_backend"),str) else None,
-            "durable":raw.get("durable") is True,"pending_messages":[]}
+            "durable":raw.get("durable") is True,"computer_only":raw.get("computer_only") is True,"pending_messages":[]}
 
 
 async def lineage(db,owner,cid,parent,root):
@@ -396,6 +404,8 @@ async def reconcile_operations(db,*,owner,parent,root,cid,current,authorize,mana
     safe=True
     pending=[]
     waiting=False
+    remote_files = REMOTE_FILE_TOOLS if scope and scope.get("computer_only") else frozenset()
+    local_computer = COMPUTER_LOCAL | remote_files
     computer_safe=False
     personal_rows=[]
     personal_state=None
@@ -433,7 +443,7 @@ async def reconcile_operations(db,*,owner,parent,root,cid,current,authorize,mana
     workflow_state=scope.get("workflow_state") if scope else None
     if workflow_state and workflow_state["state"]=="blocked":
         safe=False
-    if scope and scope["computer"] and scope["computer_isolated"] and any(name in COMPUTER_LOCAL for _,name,_,_ in operations):
+    if scope and scope["computer"] and scope["computer_isolated"] and any(name in local_computer for _,name,_,_ in operations):
         rows=await db.fetch("""SELECT state FROM dz_computer_allocations WHERE owner_id=$1 AND run_id=ANY($2::uuid[])""",owner,[UUID(x) for x in scope["origins"]])
         computer_safe=bool(rows) and all(row["state"]=="destroyed" for row in rows)
         waiting=bool(rows) and not computer_safe
@@ -446,7 +456,7 @@ async def reconcile_operations(db,*,owner,parent,root,cid,current,authorize,mana
         connection=mcp_connection_request([receipt]) if receipt is not None else None
         if connection is not None and scope and connection==scope.get("settled_connection"):
             item["disposition"]="verified_not_dispatched"
-        elif name in SAFE or name in MCP_READS or (name.startswith("mcp_read_") and outcome=="returned"):
+        elif name in (SAFE - remote_files) or name in MCP_READS or (name.startswith("mcp_read_") and outcome=="returned"):
             item["disposition"]="returned" if outcome=="returned" else "safe_local_or_read_retry"
         elif name=="invoke_tool" and outcome=="returned":
             value=decoded(getattr(receipt,"content",None)) or {}
@@ -480,7 +490,7 @@ async def reconcile_operations(db,*,owner,parent,root,cid,current,authorize,mana
                     if receipt is None:
                         pending.append({"call_id":call_id,"name":name,"status":"error",
                             "content":{"status":"interrupted","message":"No scheduler dispatch was recorded; resume within original grant."}})
-        elif name in COMPUTER_LOCAL and personal_state=="safe":
+        elif name in local_computer and personal_state=="safe":
             ident=personal_process_identity(name,args)
             exact=[r for r in personal_rows if r["foreground_request_id"]==parent and ident
                 and r["foreground_operation_sha256"]==ident and r["dispatch_started"]]
@@ -505,7 +515,7 @@ async def reconcile_operations(db,*,owner,parent,root,cid,current,authorize,mana
                                    "message":"Exact file bytes independently verified; do not replay the write."}})
             elif reads and name in ("computer_read_file","computer_list_files","computer_search_files"):
                 item["disposition"]="safe_local_or_read_retry"
-        elif name in COMPUTER_LOCAL and computer_safe:
+        elif name in local_computer and computer_safe:
             item["disposition"]="safe_local_or_read_retry"
         elif name in ("inspect_image","transcribe_audio","computer_review_render","computer_inspect_pdf_visual") and outcome=="returned":
             item["disposition"]="returned"

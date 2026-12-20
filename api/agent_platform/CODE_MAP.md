@@ -1,5 +1,7 @@
 # api/agent_platform — navigation
 
+The reduced Personal text profile in `harness.py` uses `computer_filesystem.py` so the stock Deep Agents file tools, Python, shell, and artifact transfers share one admitted workspace. `runtime.py` selects it before creating specialist models. `first_party_chat.py` applies the operator rollout setting and `foreground_recovery.py` retains the profile across interrupted requests. See the [execution flow](../../docs/codebase/IMPLEMENTATION.md#reduced-first-party-text-harness).
+
 Core harness qualification follow-up (2026-12-15): `gateway_client.py` distinguishes trusted internal compaction from user text and emits only structural attribution. `progress_guard.py` reads exact current-turn receipts from injected trusted checkpoint state; `orchestration.py` adds dependency-ready Send waves, failure isolation and an optional existing checkpointer. The internal paid runner retains all staging and atomic-budget gates. No new public action surface or replay authority. Actual SDK/mock transport, long-objective graph and real PostgreSQL tests are in the API CI matrix; pending results and integrated #407 acceptance.
 
 
