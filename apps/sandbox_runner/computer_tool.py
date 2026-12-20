@@ -149,6 +149,10 @@ def clean_env(extra: dict[str, Any] | None = None) -> dict[str, str]:
         'LP_NUM_THREADS': '1',
         'MESA_SHADER_CACHE_DISABLE': 'true',
         'MPLBACKEND': 'Agg',
+        # Offline rendering writes audio files; never attempt host sound-server IPC.
+        'PULSE_SERVER': 'unix:/nonexistent',
+        'SDL_AUDIODRIVER': 'dummy',
+        'ALSOFT_DRIVERS': 'null',
         'PYTHONDONTWRITEBYTECODE': '1',
         'OPERLY_COMPUTER_NETWORK_POLICY': network_policy(),
     }

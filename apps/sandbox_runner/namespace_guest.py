@@ -121,9 +121,11 @@ def resource_limits(cpu_seconds=75, persistent=False):
     # Chromium/V8 reserves a very large sparse virtual address range. The
     # writable data-segment bound and Railway aggregate memory cap remain
     # in force; virtual address reservations do not represent RAM usage.
+    # Multimedia libraries use large temporary/shared-memory file mappings.
+    # Snapshot capture and private tmpfs bounds separately constrain storage.
     for kind, value in ((resource.RLIMIT_AS, 2 * 1024**4), (resource.RLIMIT_DATA, 4 * 1024**3),
                         (resource.RLIMIT_NPROC, 128),
-                        (resource.RLIMIT_NOFILE, 512), (resource.RLIMIT_FSIZE, (256 if persistent else 32) * 1024**2),
+                        (resource.RLIMIT_NOFILE, 512), (resource.RLIMIT_FSIZE, 256 * 1024**2),
                         (resource.RLIMIT_CPU, cpu_seconds), (resource.RLIMIT_CORE, 0)):
         resource.setrlimit(kind, (value, value))
 

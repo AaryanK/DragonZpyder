@@ -358,7 +358,7 @@ export class NamespaceComputerBackend{
             capabilities={python:"/opt/operly-py/bin/python",web:"/opt/dz-web/node_modules",
               packages:packages.filter(p=>typeof p.name==="string"&&typeof p.version==="string").map(p=>({name:p.name,version:p.version})),
               workspace:session.ownerKey?"persistent":"snapshot",localNetwork:"loopback",
-              perFileWriteLimitMiB:session.ownerKey?256:32,snapshotLimitBytes:session.ownerKey?null:MAX_WORKSPACE};
+              perFileWriteLimitMiB:256,snapshotLimitBytes:session.ownerKey?null:MAX_WORKSPACE};
             session.capabilitiesSent=true;
           }
         }catch{} // Rollback images need not have the new inventory manifest.
