@@ -312,6 +312,8 @@ async def require_run_artifact(db, *, owner, file_id, selected_ids, run_id, conv
         # Reuse a published output of a settled request in the same chat,
         # not an arbitrary library item, another chat, or an internal draft.
         # Both the artifact row and committed receipt must bind its identity.
+        # Older computer-only turns could omit the final artifact list while
+        # retaining server-authored, digest-verified publication events.
         allowed=await db.fetchval("""SELECT EXISTS(
             SELECT 1 FROM dz_agent_artifacts a
             JOIN dz_first_party_chat_requests r ON r.owner_id=a.owner_id AND r.request_id=a.run_id
@@ -322,8 +324,13 @@ async def require_run_artifact(db, *, owner, file_id, selected_ids, run_id, conv
               AND r.conversation_id=$4 AND r.status='completed' AND NOT r.cancel_requested
               AND a.direction='generated' AND a.storage_state='ready'
               AND COALESCE(to_jsonb(a)->>'delivery_role','unclassified')<>'intermediate'
-              AND r.response->'artifacts' @> jsonb_build_array(
-                  jsonb_build_object('id',a.id::text,'sha256',a.sha256)))""",
+              AND (
+               r.response->'artifacts' @> jsonb_build_array(
+                   jsonb_build_object('id',a.id::text,'sha256',a.sha256))
+               OR r.response->'progress_events' @> jsonb_build_array(
+                   jsonb_build_object('type','artifact_status','status','integrity_verified',
+                       'artifact',jsonb_build_object('id',a.id::text,'sha256',a.sha256)))
+           ))""",
             owner,file_id,run_id,conversation_id)
     if allowed is not True:
         raise PermissionError("Artifact outside authorized run or published conversation")
@@ -340,8 +347,13 @@ async def published_conversation_artifacts(db, *, owner, run_id, conversation_id
           AND r.conversation_id=$3 AND r.status='completed' AND NOT r.cancel_requested
           AND a.direction='generated' AND a.storage_state='ready'
           AND COALESCE(to_jsonb(a)->>'delivery_role','unclassified')<>'intermediate'
-          AND r.response->'artifacts' @> jsonb_build_array(
-              jsonb_build_object('id',a.id::text,'sha256',a.sha256))
+          AND (
+               r.response->'artifacts' @> jsonb_build_array(
+                   jsonb_build_object('id',a.id::text,'sha256',a.sha256))
+               OR r.response->'progress_events' @> jsonb_build_array(
+                   jsonb_build_object('type','artifact_status','status','integrity_verified',
+                       'artifact',jsonb_build_object('id',a.id::text,'sha256',a.sha256)))
+           )
         ORDER BY r.created_at DESC,a.id LIMIT 20""",owner,run_id,conversation_id)
     return [metadata(row) for row in rows]
 
