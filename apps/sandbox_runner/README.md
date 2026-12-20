@@ -1,5 +1,33 @@
 # DragonZpyder isolated computer execution plane
 
+## Extended open-source productivity toolkit (candidate, 2026-12-19)
+
+This additive image increment builds on the prior CPU workstation candidate. It
+adds PDF manipulation/validation and HTML-to-PDF (QPDF, Ghostscript, pikepdf,
+pdfplumber, WeasyPrint); diagrams/vector graphics (Graphviz, Inkscape, CairoSVG,
+SVGWrite); Noto fonts and OCR for Spanish, French, German, Hindi, Nepali, Arabic
+and Simplified Chinese alongside English; EPUB, Markdown, barcode/QR; local
+SQLite/XML/archive and calendar/OFX file processing; statistics, HDF5, NetCDF,
+ROOT, astronomy, sequence processing and medical imaging file parsers;
+GIS raster/vector/coordinate transforms, DXF/mesh exchange and SoX/MIDI/audio
+metadata. See Dockerfile.namespace for actual dependencies and version ranges.
+Formats are not promises of lossless round-trip, clinical advice, or engineering
+qualification.
+
+The existing CPU-workstation CI builds the same image, checks imports and
+commands, then runs the existing extended qualification with small synthetic
+Office/PDF, vector image, SQLite, audio, OCR language, HTML/PDF, EPUB, QR, HDF5,
+ROOT, NetCDF, regression, GeoTIFF, DXF, calendar and MIDI readback cases in the actual offline guest.
+A failed dependency, oracle or receipt blocks qualification. No test is run in
+a customer session. No new sockets, capabilities, secrets, network, writable
+image paths, time/memory quotas or external services are authorized. Test build
+size, cold start and aggregate resource use before operator-approved release.
+Large desktop applications, Blender/ManimGL, full QGIS/R/ROOT toolchains and GPU
+workloads remain deferred; a reviewed specialist runtime is preferable to
+inflating the 1 GiB guest budget or relaxing isolation. Audit dependency
+licenses and vulnerabilities before distribution. Build and live qualification
+are pending.
+
 ## CPU workstation expansion (candidate)
 
 The guest retains the ordinary 1 GiB virtual address-space hard limit. The candidate enlarged CAD/GL profile is deferred together with Blender and ManimGL; no new resource entitlement is introduced.
