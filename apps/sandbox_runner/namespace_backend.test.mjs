@@ -12,6 +12,7 @@ test("fixed namespaces, no writable host binds or forwarded service credentials"
   for(const x of ["--unshare-user","--unshare-pid","--unshare-net","--unshare-ipc","--unshare-uts","--disable-userns","--as-pid-1","--die-with-parent","--new-session","--clearenv","--remount-ro"])assert.ok(args.includes(x),x);
   assert.ok(!args.includes("--bind"));assert.ok(!args.includes("--share-net"));
   assert.ok(!args.includes("/app"));assert.ok(!args.includes("/var/run/docker.sock"));
+  const config=args.indexOf("/etc/chromium.d");assert.ok(config>0);assert.equal(args[config-1],"--ro-bind-try");assert.equal(args[config+1],"/etc/chromium.d");
   assert.equal(args[args.indexOf("--uid")+1],"10001");
   assert.equal(args[args.indexOf("--cap-drop")+1],"ALL");
   assert.notEqual(namespaceId(host,a),namespaceId(host,b));

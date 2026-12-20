@@ -9,7 +9,8 @@
 - `apps/sandbox_runner/Dockerfile.namespace`: Adds immutable Python, JavaScript, Blender and offline speech packages and the build-generated package manifest.
 - `apps/sandbox_runner/computer_tool.py`: Shares the application environment between shell and Python; records exit/signal/deadline evidence and admits local sockets only inside the isolated loopback namespace.
 - `apps/sandbox_runner/namespace_guest.py`: Updates bounded resource ceilings, retains files after confirmed helper termination, and restores the prior snapshot on capture rejection.
-- `apps/sandbox_runner/namespace_backend.mjs`: Reports inventory and sanitized failures and qualifies actual localhost/browser execution and snapshot rejection.
+- `apps/sandbox_runner/namespace_backend.mjs`: Reports inventory and sanitized failures, mounts the image-owned Debian Chromium launcher configuration read-only, and qualifies actual localhost/browser execution and snapshot rejection.
+- `apps/sandbox_runner/namespace_backend.test.mjs`: Verifies the Chromium launcher configuration is mounted read-only without a generic host etc bind.
 - `apps/sandbox_runner/workstation_qualification.mjs`: Checks shared imports and adjusted resource policy.
 - `apps/sandbox_runner/workstation_extended_qualification.mjs`: Checks Blender, offline speech and web packages.
 - `apps/sandbox_runner/test_runtime_expansion.py`: Tests shared interpreter path, exit and signal outcomes, deadlines, limits and the legacy offline policy.
