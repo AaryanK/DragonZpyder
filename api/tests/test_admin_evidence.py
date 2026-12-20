@@ -1315,3 +1315,23 @@ def test_admin_surface_retains_completed_reads_before_next_inference():
         await ctx.retain("usage","#usage",{"data":{"count":3}})
         assert saved==[[{"view":"usage","route":"#usage","projection":{"data":{"count":3}}}]]
     asyncio.run(run())
+
+
+def test_computer_failure_hints_are_bounded_and_admin_exportable():
+    import json
+    from langchain_core.messages import ToolMessage
+    from agent_platform.run_telemetry import safe_tool_error_code
+    from admin_evidence import CALLBACK_ERROR_CODES
+    def message(category, name="computer_python", status="error"):
+        return ToolMessage(name=name, tool_call_id="synthetic",
+                           status=status, content=json.dumps({
+                               "failure_reason":"nonzero_exit", "failure_category":category,
+                               "exit_code":1, "stderr_tail":"private synthetic user content",
+                           }))
+    for category in ("python_module_missing", "browser_binary_missing", "native_library_error", "workspace_capacity"):
+        code = "computer_" + category
+        assert safe_tool_error_code(message(category)) == code
+        assert "'" + code + "'" in CALLBACK_ERROR_CODES
+    assert safe_tool_error_code(message("private synthetic data")) == "computer_nonzero_exit"
+    assert safe_tool_error_code(message("python_module_missing", name="computer_read_file")) == "computer_nonzero_exit"
+    assert safe_tool_error_code(message("python_module_missing", status="success")) != "computer_python_module_missing"

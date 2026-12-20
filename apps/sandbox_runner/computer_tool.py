@@ -60,6 +60,11 @@ for path in ('/opt', '/opt/operly-py', '/opt/operly-py/lib', os.path.dirname(pac
         raise SystemExit(102)
 sys.path.append(package_dir)
 if namespace_image:
+    # Debian FreeCAD is built for the system Python ABI, which also backs
+    # this venv. Only this image-owned, immutable native directory is added.
+    native_dir = '/usr/lib/freecad-python3/lib'
+    if os.path.isdir(native_dir) and os.statvfs(native_dir).f_flag & os.ST_RDONLY:
+        sys.path.append(native_dir)
     sys.prefix = sys.exec_prefix = '/opt/operly-py'
 code = sys.argv[1]
 sys.argv = ['-c', *sys.argv[2:]]
@@ -149,6 +154,8 @@ def clean_env(extra: dict[str, Any] | None = None) -> dict[str, str]:
         'LP_NUM_THREADS': '1',
         'MESA_SHADER_CACHE_DISABLE': 'true',
         'MPLBACKEND': 'Agg',
+        'QT_QPA_PLATFORM': 'offscreen',
+        'PYTHONNOUSERSITE': '1',
         # Offline rendering writes audio files; never attempt host sound-server IPC.
         'PULSE_SERVER': 'unix:/nonexistent',
         'SDL_AUDIODRIVER': 'dummy',
@@ -157,6 +164,10 @@ def clean_env(extra: dict[str, Any] | None = None) -> dict[str, str]:
         'OPERLY_COMPUTER_NETWORK_POLICY': network_policy(),
     }
     (STATE / 'tmp').mkdir(parents=True, exist_ok=True)
+    if session_meta().get('isolation') == 'railway_linux_namespace_v1':
+        native_dir = '/usr/lib/freecad-python3/lib'
+        if os.path.isdir(native_dir) and os.statvfs(native_dir).f_flag & os.ST_RDONLY:
+            env['PYTHONPATH'] = native_dir
     for key, value in (extra or {}).items():
         clean_key = str(key)[:120]
         upper = clean_key.upper()
@@ -164,6 +175,49 @@ def clean_env(extra: dict[str, Any] | None = None) -> dict[str, str]:
             continue
         env[clean_key] = str(value)[:8000]
     return env
+
+
+# An advisory category from bounded *child* output, never a trusted claim about
+# the cause. Only fixed categories and hints leave the scoped result as logs.
+def process_failure_hint(reason: str | None, exit_code: int | None, stderr: str) -> tuple[str | None, str | None]:
+    if not reason:
+        return None, None
+    if reason == "deadline":
+        return "deadline", "Inspect existing outputs; split the work or request an authorized longer deadline."
+    if reason != "nonzero_exit":
+        return reason, "Inspect the termination signal and partial outputs before retrying."
+    lower = stderr.lower()
+    rules = (
+        (("executable doesn't exist at", "playwright install"), "browser_binary_missing",
+         "Use the installed system Chromium via dz_runtime.launch_chromium; no network browser download."),
+        (("qt.qpa", "could not connect to display", "no qt platform plugin"), "headless_display",
+         "Use the headless/offscreen configuration; never require a graphical display."),
+        (("modulenotfounderror", "no module named"), "python_module_missing",
+         "Check the application interpreter and preinstalled package inventory. Do not download offline."),
+        (("cannot open shared object file", "undefined symbol", "wrong elf class", "glibc_"), "native_library_error",
+         "Check the image-owned native binary or library and its ABI; do not install or modify system files."),
+        (("no space left on device", "disk quota exceeded"), "workspace_capacity",
+         "Inspect the workspace and remove only your own disposable intermediates; use smaller batches."),
+        (("temporary failure in name resolution", "network is unreachable", "network is disabled", "failed to establish a new connection"), "offline_network",
+         "External network is disabled; use preinstalled packages and authorized inputs."),
+        (("target page, context or browser has been closed", "targetclosederror", "browser has been closed"), "browser_launch_failed",
+         "Use the qualified system Chromium launcher and inspect the scoped browser stderr."),
+        (("permission denied", "operation not permitted", "read-only file system"), "permission_or_policy",
+         "Use authorized workspace-relative paths and supported operations; do not bypass isolation."),
+        (("memoryerror", "cannot allocate memory", "out of memory"), "memory_allocation",
+         "Reduce peak work size, parallelism or mesh resolution before retrying."),
+        (("syntaxerror", "syntax error"), "syntax_error", "Correct the code or command syntax."),
+        (("importerror",), "python_import_error", "Inspect the exception and use compatible installed packages."),
+        (("filenotfounderror", "no such file or directory"), "path_missing", "List the actual workspace before using a file path."),
+    )
+    for tokens, category, hint in rules:
+        if any(token in lower for token in tokens):
+            return category, hint
+    if exit_code == 127 or "command not found" in lower:
+        return "command_missing", "Check command -v and use the installed CLI or shared application Python."
+    if exit_code == 126:
+        return "command_not_executable", "Check the executable path and permissions."
+    return "unclassified_nonzero", "Inspect the scoped stderr and correct the actual failure before retrying."
 
 
 def run_process(argv: list[str], *, cwd: Path, timeout: int, env: dict[str, str] | None = None) -> dict[str, Any]:
@@ -175,6 +229,7 @@ def run_process(argv: list[str], *, cwd: Path, timeout: int, env: dict[str, str]
         start_new_session=True,bufsize=0)
     selector=selectors.DefaultSelector()
     captures={"stdout":bytearray(),"stderr":bytearray()}
+    stderr_tail=bytearray()
     truncated={"stdout":False,"stderr":False}
     limit = 480 if session_meta().get('isolation') == 'railway_linux_namespace_v1' else 60
     deadline=time.monotonic()+max(1,min(timeout,limit))
@@ -199,6 +254,10 @@ def run_process(argv: list[str], *, cwd: Path, timeout: int, env: dict[str, str]
                 if not chunk:
                     selector.unregister(key.fileobj)
                     continue
+                if key.data == 'stderr':
+                    stderr_tail.extend(chunk)
+                    if len(stderr_tail) > 8192:
+                        del stderr_tail[:-8192]
                 buf=captures[key.data]
                 available=MAX_STDIO-len(buf)
                 buf.extend(chunk[:available])
@@ -227,12 +286,18 @@ def run_process(argv: list[str], *, cwd: Path, timeout: int, env: dict[str, str]
               else "cpu_limit" if signal_number == signal.SIGXCPU
               else "process_killed" if signal_number == signal.SIGKILL
               else "process_signal" if signal_number else "nonzero_exit" if exit_code else None)
+    stderr_text = captures['stderr'].decode('utf-8', 'replace')
+    tail_text = stderr_tail.decode('utf-8', 'replace')
+    category, hint = process_failure_hint(reason, exit_code, stderr_text + '\n' + tail_text)
     return {
         "exit_code":None if timed_out else exit_code,
         "process_returncode":exit_code,
         "termination_signal":terminated_signal,
         "shell_signal_hint":shell_signal_hint,
         "failure_reason":reason,
+        "failure_category":category,
+        "failure_hint":hint,
+        "stderr_tail":tail_text if reason else "",
         "timed_out":timed_out,
         "stdout":captures["stdout"].decode("utf-8","replace"),
         "stderr":captures["stderr"].decode("utf-8","replace"),

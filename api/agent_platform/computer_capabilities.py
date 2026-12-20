@@ -31,8 +31,8 @@ TOOL_DESCRIPTIONS = {
         "and testing code, file processing, archive handling, PDF extraction/rendering, "
         "OCR, audio/video conversion and procedural video rendering with FFmpeg. "
         "Use command -v or version checks when availability is uncertain. "
-        "Python libraries are exposed by computer_python; do not assume shell python3 "
-        "uses the same environment. pip and npm are declared, but network is disabled: "
+        "Use python or python3 from the shared application environment on the namespace runner; "
+        "verify sys.executable for older images. pip and npm are declared, but network is disabled: "
         "do not attempt network downloads or package installation from registries. "
         "On the expanded namespace image, install cached wheels into a task-local directory "
         "with /opt/operly-py/bin/python -m pip --isolated install --no-index "
@@ -83,6 +83,12 @@ Computer capability manifest (declared sandbox template; not live verification):
   videos, captions, audio/video compositions and validate actual streams.
 - Development: Git, build tools, ripgrep (rg), jq, file, zip/unzip.
   Chromium/Playwright are declared dependencies, not a grant of live browsing.
+  On the updated offline image use from dz_runtime import launch_chromium;
+  with sync_playwright() as p, launch_chromium(p), not default p.chromium.launch().
+  For Three.js use launch_chromium(p, software_webgl=True) and verify WebGL.
+  On older images use executable_path='/usr/bin/chromium' and the qualified
+  headless flags --no-sandbox, --disable-dev-shm-usage, --disable-gpu, --no-zygote,
+  --disable-breakpad inside the isolated Computer only. Never install browsers online.
 - Expanded CPU namespace image (availability depends on deployed image; verify first):
   sympy, scikit-learn (sklearn), scikit-image (skimage), opencv-python-headless
   (cv2), seaborn, plotly, networkx, trimesh, moviepy, pydub, xlsxwriter.
@@ -93,9 +99,13 @@ Computer capability manifest (declared sandbox template; not live verification):
   For substantial renders, validate video dimensions, duration, decoding and
   actual visible frames before claiming completion. Headless CPU only; no
   GPU or graphical desktop entitlement. Online package installs remain unavailable.
-- Additional CPU applications: OpenSCAD CLI and FreeCAD's command-line engine.
-  Verify executable availability and actual output before promising results.
-  Blender and ManimGL are deferred and not included in this release.
+- Additional CPU applications: OpenSCAD CLI, FreeCAD, Blender; updated images
+  include CadQuery, build123d, OCP and Manifold3D. Verify imports and actual output.
+  FreeCAD uses offscreen Qt and Debian's native modules at /usr/lib/freecad-python3/lib.
+  On older images invoke /usr/bin/python3 with that directory on sys.path.
+  For Trimesh Boolean operations use engine='manifold' if installed.
+  ManimGL is not included. After a nonzero exit inspect stderr_tail and failure_category;
+  correct the actual failure instead of repeating the same command.
 - For cached Python installation use the exact offline pip command above.
   User-supplied authorized local wheels can be installed into a project directory
   with --no-index. Never install into the image or attempt privileged installation.
