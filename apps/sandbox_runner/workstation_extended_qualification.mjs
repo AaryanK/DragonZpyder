@@ -48,4 +48,30 @@ for(const [name,command] of Object.entries(probes)){
     console.error("DZ_WORKSTATION_EXTENDED "+name+"=fail",String(error).slice(0,2000));
   }
 }
+// Exercise the *other* public execution interface, whose -I/-S bootstrap
+// deliberately does not inherit PYTHONPATH. Shell-only success is insufficient.
+try {
+  const native=await runNamespace({tool:"python.exec",arguments:{code:"import FreeCAD, Part; assert abs(Part.makeBox(2,3,4).Volume-24)<1e-6; print('DZ_FREECAD_PYTHON_PASS')",timeout_seconds:30},workspace:[]},{timeoutSeconds:60});
+  if(native?.cleanup!==true || native.packet?.result?.exit_code!==0 || native.packet.result.stdout.trim()!=="DZ_FREECAD_PYTHON_PASS")
+    throw Error(JSON.stringify(native?.packet?.result??{}));
+  console.log("DZ_WORKSTATION_EXTENDED freecad-python=pass");
+  const code = `import cadquery as cq, build123d as b, OCP, manifold3d, trimesh
+s=cq.Workplane('XY').box(2,3,4).faces('>Z').workplane().hole(1)
+assert s.val().isValid() and 20<s.val().Volume()<21
+assert 20<(b.Box(2,3,4)-b.Cylinder(.5,4)).volume<21
+m=trimesh.creation.box().difference(trimesh.creation.box(extents=(.5,.5,2)),engine='manifold')
+assert m.is_watertight and abs(m.volume-.75)<1e-6
+print('DZ_CAD_PYTHON_PASS')`;
+  const receipt=await runNamespace({tool:"python.exec",arguments:{code,timeout_seconds:90},workspace:[]},{timeoutSeconds:120});
+  if(receipt?.cleanup!==true || receipt.packet?.result?.exit_code!==0 || receipt.packet.result.stdout.trim()!=="DZ_CAD_PYTHON_PASS")
+    throw Error(JSON.stringify(receipt?.packet?.result??{}));
+  console.log("DZ_WORKSTATION_EXTENDED cad-python=pass");
+  const err=await runNamespace({tool:"python.exec",arguments:{code:"import dz_intentionally_missing_qualification_module",timeout_seconds:10},workspace:[]},{timeoutSeconds:40});
+  if(err?.cleanup!==true||err.packet?.result?.exit_code!==1||err.packet.result.failure_category!=="python_module_missing"||!err.packet.result.stderr_tail.includes("ModuleNotFoundError"))
+    throw Error("Missing module failure diagnostics qualification failed");
+  console.log("DZ_WORKSTATION_EXTENDED diagnostics=pass");
+}catch(error){
+  failed++;
+  console.error("DZ_WORKSTATION_EXTENDED cad-python/diagnostics=fail",String(error).slice(0,2000));
+}
 if(failed)process.exitCode=1;
