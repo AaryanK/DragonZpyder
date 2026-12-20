@@ -1,5 +1,13 @@
 # Codebase change records
 
+## 2026-12-20 — Reduced harness MCP primitives
+
+- `api/agent_platform/harness.py`: Allowlist authorized MCP discovery, read, action and context primitives independently of computer availability.
+- `api/agent_platform/first_party_chat.py`: Bind existing scoped MCP catalog to the single-agent profile without restoring specialist or workflow tools.
+- `api/agent_platform/foreground_recovery.py`: Record MCP account and public capability admission scope for reduced-profile recovery.
+
+Existing broker authorization and action approval remain in force. Live acceptance remains pending.
+
 ## 2026-12-20 — Owner-specific artifact storage quotas
 
 - `api/agent_platform/artifacts.py`: Enforces 1 GiB per owner and 10 GiB only for the exact authenticated subject configured in the server-side `DRAGONZPYDER_ARTIFACT_ADMIN_OWNER_ID` variable. Usage reporting and quota admission use the same entitlement; missing configuration fails closed to 1 GiB.
