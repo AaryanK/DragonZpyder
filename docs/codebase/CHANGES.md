@@ -1,5 +1,12 @@
 # Codebase change records
 
+## 2026-12-20 — Owner-specific artifact storage quotas
+
+- `api/agent_platform/artifacts.py`: Enforces 1 GiB per owner and 10 GiB only for the exact authenticated subject configured in the server-side `DRAGONZPYDER_ARTIFACT_ADMIN_OWNER_ID` variable. Usage reporting and quota admission use the same entitlement; missing configuration fails closed to 1 GiB.
+- `api/tests/test_shared_artifacts.py`: Checks ordinary and admin capacity boundaries, count limits, exact subject matching, missing configuration, and consistency between usage and enforcement.
+
+The 10 MiB individual artifact and environment-specific file count limits are unchanged. Local source and targeted smoke checks passed; CI and authenticated production verification remain required.
+
 ## 2026-12-20 — Persistent computer mount initialization
 
 - `apps/sandbox_runner/namespace_guest.py`: Accepts an already-mounted owner workspace directory without removing its contents, rejects non-directories, and classifies OS error subclasses with a sanitized diagnostic.
