@@ -34,7 +34,7 @@ RUN /usr/bin/python3 -m venv --copies /opt/operly-py \
        'python-dateutil>=2.9,<3' 'babel>=2.17,<3' 'markdown-it-py>=3,<5' \
        'statsmodels>=0.14,<1' 'joblib>=1.4,<2' 'psutil>=6,<8' 'pytest-asyncio>=0.26,<2' \
        'python-multipart>=0.0.20,<1' 'websockets>=14,<17' 'pypandoc>=1.15,<2' \
-       'cadquery==2.7.0' 'build123d==0.10.0' 'cadquery-ocp==7.8.1.1.post1' 'manifold3d>=3,<4' \
+       'cadquery==2.7.0' 'build123d==0.10.0' 'cadquery-ocp==7.8.1.1.post1' 'ocp_gordon==0.1.18' 'manifold3d>=3,<4' \
     && chmod -R a+rX,go-w /opt/operly-py
 COPY --chown=0:0 --chmod=0444 apps/sandbox_runner/dz_runtime.py /tmp/dz_runtime.py
 RUN install -m 0444 /tmp/dz_runtime.py "$(/opt/operly-py/bin/python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')/dz_runtime.py" \

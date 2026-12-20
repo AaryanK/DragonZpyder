@@ -2,6 +2,8 @@
 
 ## 2026-12-20 — CAD workstation and nonzero-exit diagnostics
 
+- `apps/sandbox_runner/Dockerfile.namespace`: Pins the locally qualified Gordon interpolation dependency to 0.1.18, preventing the newer transitive release from importing unavailable OCP 8 collections against the required OCP 7.8 ABI.
+
 - `apps/sandbox_runner/Dockerfile.namespace`: Installs compatible immutable CAD B-rep and mesh Boolean engines, provisions the offline browser helper, and gates the image build on actual CAD computations.
 - `apps/sandbox_runner/dz_runtime.py`: Provides the system Chromium launch recipe and explicit software WebGL option; reports fixed native software paths without granting networking.
 - `apps/sandbox_runner/computer_tool.py`: Adds the read-only Debian FreeCAD module path to the shared interpreter, configures offscreen Qt, and preserves a bounded stderr tail plus advisory failure category.
