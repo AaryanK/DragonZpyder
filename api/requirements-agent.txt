@@ -1,7 +1,8 @@
 # Opt-in dependencies for DragonZpyder's internal agent runtime and workers.
 # Not installed in the public inference gateway unless deliberately enabled.
 -r requirements.txt
-deepagents>=0.7,<1
+# FilesystemMiddleware permissions and structured backend results used by Personal Computer.
+deepagents>=0.7.53,<1
 langchain-openrouter>=0.2,<1
 langchain-openai>=0.3,<2
 langgraph-checkpoint-postgres>=2,<5

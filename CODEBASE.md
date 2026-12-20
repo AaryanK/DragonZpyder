@@ -1,5 +1,9 @@
 # DragonZpyder — codebase navigation
 
+## Personal Computer harness
+
+The [reduced Personal text profile](docs/codebase/IMPLEMENTATION.md#reduced-first-party-text-harness) maps Deep Agents file tools to the same authorized workspace used by Python, shell, and file transfer. It is selectable independently of the existing capability-rich profile.
+
 ## Canonical browser request authentication
 
 Start with [api/auth/README.md](api/auth/README.md). The shared browser principal resolver preserves the existing chat compatibility adapter. Service, OIDC and delegated authority remain distinct.

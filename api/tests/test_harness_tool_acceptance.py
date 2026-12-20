@@ -816,3 +816,82 @@ def test_real_graph_mixed_native_mcp_surface_batch_overlaps(monkeypatch):
         denied=await reads[0].ainvoke({"type":"tool_call","id":"over-budget","name":reads[0].name,"args":{"q":"extra"}})
         assert denied.status=="error"
     asyncio.run(run())
+
+
+def test_computer_only_uses_one_workspace_and_exact_model_tools(tmp_path, monkeypatch):
+    """Exercise the real file middleware and graph with a disposable runner fixture."""
+    import subprocess
+
+    from pydantic import Field
+    from agent_platform.computer import ComputerScope
+    from agent_platform.computer_artifacts import ComputerArtifacts
+    from agent_platform.computer_run import ComputerRun, ComputerRunGrant
+    from agent_platform.harness import build_computer_harness
+    from agent_platform.computer_filesystem import ComputerFilesystem
+
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED", "1")
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_QUICKJS_ENABLED", "1")
+    scope = ComputerScope("personal", "owner-computer", "unified-test")
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+
+    class RecordingModel(ToolScript):
+        exposed: list = Field(default_factory=list)
+
+        def bind_tools(self, tools, **kwargs):
+            self.exposed.append({getattr(tool, "name", None) for tool in tools})
+            return self
+
+    class ComputerFixture(ComputerRun):
+        async def execute(self, operation, args):
+            if operation == "files.write":
+                assert args["path"] == "input.txt"
+                (workspace / args["path"]).write_text(args["content"], encoding="utf-8")
+                return {"ok": True}
+            if operation == "files.read":
+                assert args["path"] == "output.txt"
+                return {"ok": True, "content": (workspace / args["path"]).read_text(encoding="utf-8")}
+            assert operation == "python.exec" and args["cwd"] == "."
+            result = subprocess.run([sys.executable, "-I", "-c", args["code"]],
+                                    cwd=workspace, capture_output=True, text=True, timeout=5)
+            return {"ok": True, "exit_code": result.returncode, "stdout": result.stdout, "stderr": result.stderr}
+
+    async def run():
+        computer = ComputerFixture(object(), ComputerRunGrant(scope))
+        files = ComputerFilesystem(computer)
+        assert (await files.awrite("/other/secret.txt", "outside")).error
+        assert (await files.awrite("/workspace/../secret.txt", "outside")).error
+
+        attachment_binding = ComputerArtifacts(
+            run=computer, db_factory=lambda: None, owner=scope.principal_id, run_id=uuid4(), allowed_ids=(),
+        )
+        model = RecordingModel(responses=[
+            scripted_call("write_file", {"file_path": "/workspace/input.txt", "content": "21"}),
+            scripted_call("computer_python", {"code": "from pathlib import Path; "
+                "Path('output.txt').write_text(str(int(Path('input.txt').read_text()) * 2))"}),
+            scripted_call("edit_file", {"file_path": "/workspace/output.txt", "old_string": "42", "new_string": "43"}),
+            scripted_call("read_file", {"file_path": "/workspace/output.txt"}),
+            scripted_call("task", {"description": "Delegate this task", "subagent_type": "general-purpose"}),
+            AIMessage(content="The shared file contains 43."),
+        ])
+        graph = build_computer_harness(model, MemorySaver(), computer_run=computer,
+                                       computer_artifacts=attachment_binding)
+        config = {"configurable": {"thread_id": "computer-only"}}
+        result = await graph.ainvoke({"messages": [("user", "Compute and read the result.")]}, config=config)
+        assert model.exposed and all(names == {
+            "ls", "read_file", "write_file", "edit_file", "glob", "grep",
+            "computer_python", "computer_shell", "computer_import_attachment", "computer_publish_file",
+        } for names in model.exposed)
+        report = summarize_agent_result(result)
+        assert report["successful_tools"] == ["write_file", "computer_python", "edit_file", "read_file"]
+        assert "task" in report["failed_tool_names"]
+        assert "/workspace/input.txt" not in result.get("files", {})
+        assert (workspace / "output.txt").read_text(encoding="utf-8") == "43"
+
+        no_computer_model = RecordingModel(responses=[AIMessage(content="No computer needed.")])
+        no_computer_graph = build_computer_harness(no_computer_model, MemorySaver())
+        await no_computer_graph.ainvoke({"messages": [("user", "Say hello.")]},
+                                        config={"configurable": {"thread_id": "computer-disabled"}})
+        assert all(not names for names in no_computer_model.exposed)
+
+    asyncio.run(run())

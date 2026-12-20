@@ -1,5 +1,17 @@
 # Codebase change records
 
+## 2026-12-20 — Personal Computer harness and shared workspace
+
+- `api/agent_platform/computer_filesystem.py` implements the async Deep Agents backend over the admitted Computer run. It maps file operations under `/workspace` to runner-relative paths, fits inline text to bounded pages, and performs exact edits in a single scoped Computer operation.
+- `api/agent_platform/harness.py` composes one agent for the reduced profile, binds the six stock file tools and the four approved Computer tools, and checks the same allowlist at dispatch. LangGraph state remains separate from user files.
+- `api/agent_platform/runtime.py` selects the reduced profile before creating specialist model clients.
+- `api/agent_platform/first_party_chat.py` routes first-party text through the profile when enabled. It skips constructing unrelated tool groups, retains Computer admission and attachment handling, and avoids attributing older virtual drafts to the current remote file operations.
+- `api/agent_platform/foreground_recovery.py` records the profile in the recovery scope and treats its file tools as remote Computer operations when reconciling interrupted effects. Historical turns keep their original recovery scope.
+- `api/requirements-agent.txt` requires the Deep Agents version with the reviewed structured filesystem results and permission interface.
+- `api/tests/test_harness_tool_acceptance.py` adds an offline graph regression for exact tool exposure, one agent, path scope, and a file round trip between built-in tools and Python using a disposable fixture.
+
+Python source passes compilation. Authenticated Computer and production qualification remain pending. Enable separately with `DRAGONZPYDER_FIRST_PARTY_COMPUTER_HARNESS=1` in the intended test environment.
+
 ## PR 411: exclude unqualified scholarly provider (2026-12-17)
 
 - `api/agent_platform/mcp_adapter.py`: retire anonymous Consensus preset after observed HTTP 401. Ignore stale public opt-in, reject explicit generic public/direct bindings by ID or origin, and preserve other reviewed providers and enforced egress.
