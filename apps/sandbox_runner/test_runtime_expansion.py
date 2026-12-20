@@ -37,6 +37,8 @@ class RuntimeExpansionTests(unittest.TestCase):
     def test_resource_modes(self):
         with patch.object(guest.resource,"setrlimit") as setter:
             guest.resource_limits(persistent=False)
+            self.assertIn(unittest.mock.call(guest.resource.RLIMIT_AS,(2*1024**4,)*2),setter.call_args_list)
+            self.assertIn(unittest.mock.call(guest.resource.RLIMIT_DATA,(4*1024**3,)*2),setter.call_args_list)
             self.assertIn(unittest.mock.call(guest.resource.RLIMIT_FSIZE,(32*1024**2,)*2),setter.call_args_list)
         with patch.object(guest.resource,"setrlimit") as setter:
             guest.resource_limits(persistent=True)

@@ -12,11 +12,11 @@ if(process.env.DRAGONZPYDER_NAMESPACE_QUALIFY_ONLY!=="1")throw new Error("Dedica
 
 // ManimGL remains outside this release.
 const probes={
-  limits: `/usr/bin/python3 -c "import resource; assert resource.getrlimit(resource.RLIMIT_AS)==(8*1024**3,8*1024**3); assert resource.getrlimit(resource.RLIMIT_NPROC)==(128,128); assert resource.getrlimit(resource.RLIMIT_FSIZE)==(32*1024**2,32*1024**2); assert resource.getrlimit(resource.RLIMIT_CORE)==(0,0)"`,
+  limits: `/usr/bin/python3 -c "import resource; assert resource.getrlimit(resource.RLIMIT_AS)==(2*1024**4,2*1024**4); assert resource.getrlimit(resource.RLIMIT_DATA)==(4*1024**3,4*1024**3); assert resource.getrlimit(resource.RLIMIT_NPROC)==(128,128); assert resource.getrlimit(resource.RLIMIT_FSIZE)==(32*1024**2,32*1024**2); assert resource.getrlimit(resource.RLIMIT_CORE)==(0,0)"`,
   wheelhouse: `/opt/operly-py/bin/python -m pip --isolated install --no-index --only-binary=:all: --find-links=/opt/dz-wheelhouse --target ./deps humanize==4.11.0 && /usr/bin/python3 -c "import sys; sys.path.insert(0,'deps'); import humanize; assert humanize.__version__=='4.11.0'"`,
   openscad: `printf 'cube([2,3,4]);' > probe.scad && QT_QPA_PLATFORM=offscreen openscad -o probe.stl probe.scad && test -s probe.stl`,
   freecad: `QT_QPA_PLATFORM=offscreen /usr/bin/python3 -c "import sys; sys.path.insert(0,'/usr/lib/freecad-python3/lib'); import FreeCAD, Part; b=Part.makeBox(2,3,4); assert abs(b.Volume-24)<1e-6; b.exportStep('probe.step')" && test -s probe.step`,
-  blender: `blender -b --factory-startup --python-expr "import bpy; bpy.ops.mesh.primitive_uv_sphere_add(); bpy.ops.wm.save_as_mainfile(filepath='probe.blend')" && test -s probe.blend`,
+  blender: `blender -b -t 2 --factory-startup --python-expr "import bpy; bpy.ops.mesh.primitive_uv_sphere_add(); bpy.ops.wm.save_as_mainfile(filepath='probe.blend')" && test -s probe.blend`,
   speech: `espeak-ng -w probe.wav 'The pendulum oscillates.' && ffprobe -v error -show_entries format=duration probe.wav && test -s probe.wav`,
   web: `node -e "const three=require('three'); const react=require('react'); if(!three.Vector3||!react.createElement)process.exit(1)" && vite --version && tsc --version`,
   extended: `sleep 65 && printf extended-ok`,

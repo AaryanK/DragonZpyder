@@ -130,7 +130,7 @@ server=HTTPServer(('127.0.0.1',0),Handler)
 threading.Thread(target=server.serve_forever,daemon=True).start()
 try:
     with sync_playwright() as p:
-        browser=p.chromium.launch(executable_path='/usr/bin/chromium',headless=True,args=['--no-sandbox','--disable-dev-shm-usage','--disable-gpu'])
+        browser=p.chromium.launch(executable_path='/usr/bin/chromium',headless=True,args=['--no-sandbox','--disable-dev-shm-usage','--disable-gpu','--no-zygote','--disable-breakpad'])
         page=browser.new_page()
         page.goto('http://127.0.0.1:'+str(server.server_port),timeout=10000)
         assert page.locator('body').inner_text()=='42'
@@ -141,7 +141,9 @@ finally:
 print('browser-qualified')`;
   const browser=await execute({tool:"python.exec",arguments:{code:browserCode,timeout_seconds:30},workspace:[]},{timeoutSeconds:60});
   if(browser.packet?.result?.stdout?.trim()!=="browser-qualified"||browser.packet?.result?.exit_code!==0){
-    if(process.env.DRAGONZPYDER_NAMESPACE_QUALIFY_ONLY==="1")console.error("DZ_BROWSER_QUALIFICATION_FAILURE",JSON.stringify(browser.packet?.result||{}).slice(0,3000));
+    if(process.env.DRAGONZPYDER_NAMESPACE_QUALIFY_ONLY==="1")console.error("DZ_BROWSER_QUALIFICATION_FAILURE",JSON.stringify({
+      exitCode:browser.packet?.result?.exit_code,reason:browser.packet?.result?.failure_reason,
+      stderrTail:String(browser.packet?.result?.stderr||"").slice(-12000)}));
     throw fail("Namespace Chromium/Playwright qualification failed");
   }
   console.log("DZ_NAMESPACE_QUALIFIED python=pass cross_user=pass descendant_cleanup=pass workspace=pass browser=pass localhost=pass");
