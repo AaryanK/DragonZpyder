@@ -2,6 +2,8 @@
 
 Browser authentication uses the shared [auth dependency](auth/README.md); identity remains authoritative for sessions.
 
+Production Personal voice can use Fish S3 Pro for committed answers through the existing OpenRouter gateway. See the [voice rollout](../docs/voice-conversational-rollout.md) for the API setting and rollback.
+
 FastAPI (`main.py`) is the sole standalone inference API entrypoint in this proposed cleanup. The former Node HTTP API and its separate package manifest are retired; existing authenticated `/v1` and `/internal/v1` aliases remain unchanged. Web frontend Node tooling and sandbox runner are separate and unaffected.
 
 The canonical Personal chat API is the native first-party chat router in `agent_platform/first_party_chat.py`. The earlier standalone Personal Core staging experiment is retired in this cleanup branch; the private gateway route and its authorization regression remain unchanged. Production deployment and external-client dependency checks are required before merge.

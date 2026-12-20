@@ -32,6 +32,7 @@ log = logging.getLogger(__name__)
 OPENROUTER = "https://openrouter.ai/api/v1"
 FISH_FREE_TTS_URL = "https://api.fish.audio/v1/tts"
 FISH_FREE_TTS_MODEL = "s3-pro-free"
+FISH_OPENROUTER_TTS_MODEL = "fish-audio/s3-pro"
 PAID_PATHS = {"/chat/completions", "/images", "/audio/transcriptions", "/audio/speech", "/videos"}
 CATALOG_PATHS = {"/models", "/images/models", "/videos/models"}
 VIDEO_PATH = re.compile(r"^/videos/[-\w]{1,150}(?:/content)?$")
@@ -177,7 +178,14 @@ async def provider_request(request: Request, path: str, *, app_id: str, runtime,
         from agent_platform.fish_voice_policy import buffered_allowed
         if not (voice_audio and path=="/audio/speech" and voice_provider=="openrouter" and buffered_allowed()):
             return error_response(403,"Alternate voice provider not approved")
-    fish_evaluation = voice_provider is None and voice_audio and path == "/audio/speech" and os.getenv("DRAGONZPYDER_FISH_FREE_TTS_EVALUATION") == "1"
+    fish_openrouter = (
+        voice_provider is None and voice_audio and path == "/audio/speech"
+        and voice_origin is not None
+        and os.getenv("RAILWAY_ENVIRONMENT_NAME") == "production"
+        and os.getenv("DRAGONZPYDER_OPENROUTER_FISH_TTS") == "1"
+    )
+    fish_evaluation = (not fish_openrouter and voice_provider is None and voice_audio
+                       and path == "/audio/speech" and os.getenv("DRAGONZPYDER_FISH_FREE_TTS_EVALUATION") == "1")
     fish_reference = None
     fish_stream = fish_evaluation and request.headers.get('x-dz-voice-stream') == 'pcm-v1'
     if voice_audio:
@@ -271,6 +279,15 @@ async def provider_request(request: Request, path: str, *, app_id: str, runtime,
                 from agent_platform.openrouter_voice import admit_production_speech
                 if not await admit_production_speech():
                     return error_response(429,"Shared speech admission unavailable or exhausted")
+            if fish_openrouter:
+                # Translate validated canonical speech to Fish's OpenRouter
+                # contract and let the provider choose its default voice.
+                payload = {
+                    "model": FISH_OPENROUTER_TTS_MODEL,
+                    "input": payload["input"],
+                    "response_format": "mp3",
+                    "provider": {"only": ["fish-audio"], "allow_fallbacks": False},
+                }
             is_stream = payload.get("stream") is True
         model = "fish-audio/"+FISH_FREE_TTS_MODEL if fish_evaluation else str((payload or {}).get("model") or "catalog")
         span, trace_id = _start_span(request, app_id, path, request_id, model)
@@ -480,7 +497,7 @@ async def provider_request(request: Request, path: str, *, app_id: str, runtime,
             return error_response(502, "Provider response size exceeded")
         is_binary = path.endswith("/content") or path == "/audio/speech"
         report = _metadata(upstream, binary=is_binary)
-        if fish_evaluation:report["provider"]="fish-audio"
+        if fish_evaluation or fish_openrouter:report["provider"]="fish-audio"
         # The media response is returned only to the authenticated agent
         # transport. Persist accounting metadata, never media bytes, prompts,
         # source image URLs or transcription/speech content in the usage log.

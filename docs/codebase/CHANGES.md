@@ -1,5 +1,13 @@
 # Codebase change records
 
+## Fish S3 Pro via OpenRouter in production
+
+- `api/provider_gateway.py`: Maps authenticated production Personal voice speech to Fish S3 Pro when the API flag is enabled. It fixes the upstream model and provider, uses the existing OpenRouter billing key, preserves MP3 playback, and records the provider attempt without exposing committed answer text in the ledger. Existing canonical authority, attempt fences and accounting govern dispatch. Provider failures use the existing committed-answer recovery.
+- `api/tests/test_openrouter_voice.py`: Covers the exact OpenRouter request, flag off, staging isolation, server-derived origin requirement, audio and accounting receipts, and a provider failure without fallback.
+- `api/README.md`, `docs/codebase/FILE_INDEX.md`, `docs/codebase/IMPLEMENTATION.md` and `docs/voice-conversational-rollout.md` describe the production switch, its scope, and rollback.
+
+Offline gateway coverage uses synthetic audio and provider responses. Live acceptance requires an authenticated production voice turn and an S3 Pro accounting receipt.
+
 ## 2026-12-20 — Personal Computer harness and shared workspace
 
 - `api/agent_platform/computer_filesystem.py`: implements the async Deep Agents backend over the admitted Computer run. It maps file operations under `/workspace` to runner-relative paths, fits inline text to bounded pages, and performs exact edits in a single scoped Computer operation.

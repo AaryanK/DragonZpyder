@@ -117,7 +117,7 @@ FastAPI inference/API composition, provider transport, ledgers, service images, 
 | [`api_reference.py`](../../api/api_reference.py) | Live administrator-scoped OpenAPI route inventory and self-contained documentation viewer. | Reviewed |
 | [`main.py`](../../api/main.py) | FastAPI gateway composition root, lifespan, caller auth, inference dispatch and bounded admin native activity aggregates. Retired decision endpoint rejects authenticated calls. | Reviewed |
 | [`observability.py`](../../api/observability.py) | Configures OpenTelemetry/Langfuse OTLP export and redacted inference spans; full encrypted payload storage is separate. | Reviewed |
-| [`provider_gateway.py`](../../api/provider_gateway.py) | Scoped OpenRouter transport, operation classification, provider-key selection, metering and tracing. | Reviewed |
+| [`provider_gateway.py`](../../api/provider_gateway.py) | Scoped OpenRouter transport, operation classification, provider-key selection, metering and tracing, including opt-in production Fish S3 Pro synthesis. | Reviewed |
 | [`requirements-agent.txt`](../../api/requirements-agent.txt) | Navigation hint: requirements agent; source behavior not independently reviewed. | Indexed |
 | [`requirements.txt`](../../api/requirements.txt) | Navigation hint: requirements; source behavior not independently reviewed. | Indexed |
 | [`staging.css`](../../api/staging.css) | Stylesheet: staging; inspect selectors and importing page. | Indexed |
@@ -949,7 +949,7 @@ These entries reconcile paths added after the documented baseline; Indexed descr
 | [`api/agent_platform/openrouter_voice.py`](../../api/agent_platform/openrouter_voice.py) | Browser-owned session admission, bounded mono PCM utterances, canonical chat ledger handoff, exact committed answer segments and replay fences. OpenRouter Whisper Turbo and Kokoro are reviewed fixed defaults. | Reviewed |
 | [`api/agent_platform/migrations/20261126_openrouter_voice.sql`](../../api/agent_platform/migrations/20261126_openrouter_voice.sql) | Durable turn and per-segment attempt fences; no recordings or duplicated transcript storage. | Reviewed |
 | [`web/frontend/src/openrouter-voice.js`](../../web/frontend/src/openrouter-voice.js) | Local AudioWorklet microphone capture, energy VAD with pre-roll, 16 kHz WAV resampling, bounded one-at-a-time turns, prefetch one committed speech segment and stop audio on interruption. | Reviewed |
-| [`api/tests/test_openrouter_voice.py`](../../api/tests/test_openrouter_voice.py) | Offline WAV, modality, session authority, capped key and redacted metering contracts. | Reviewed |
+| [`api/tests/test_openrouter_voice.py`](../../api/tests/test_openrouter_voice.py) | Offline WAV, modality, session authority, capped key, production Fish S3 Pro routing and redacted metering contracts. | Reviewed |
 | [`test-workflow-fixtures.mjs`](../../web/frontend/scripts/test-workflow-fixtures.mjs) | Unit checks for workflow fixture generation, receipt order, recovery and incomplete traces. | Reviewed |
 | [`web/frontend/scripts/test-openrouter-voice.mjs`](../../web/frontend/scripts/test-openrouter-voice.mjs) | Offline WAV encoding, silence/pause and short-noise detector checks. | Reviewed |
 | [`live-acceptance.mjs`](../../web/frontend/scripts/live-acceptance.mjs) | Explicit staging-only real Chromium login, owner isolation, computer artifact and voice provider qualification runner; requires operator test accounts and exact release attestation. | Live run pending |

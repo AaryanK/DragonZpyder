@@ -1,5 +1,9 @@
 # Implementation and execution flows
 
+## Production Personal voice synthesis
+
+An authenticated voice session fetches a committed answer segment through the existing speech endpoint. The API fences the attempt in PostgreSQL before invoking the provider gateway. When `DRAGONZPYDER_OPENROUTER_FISH_TTS=1` in production, the gateway maps the validated speech request to `fish-audio/s3-pro` with the Fish provider pinned and returns MP3 after writing the usage record. The existing OpenRouter key, Whisper transcription, canonical agent execution, and voice clients are reused. See the [voice rollout and verification steps](../voice-conversational-rollout.md).
+
 ## Reduced first-party text harness
 
 `DRAGONZPYDER_FIRST_PARTY_COMPUTER_HARNESS=1` selects a single agent on the existing Personal text endpoint. Admission still checks the existing Computer flag, request ID, artifact readiness, authenticated owner, and live resource limits. Plain text works with zero tools if Computer is unavailable for that request. The profile skips specialist model construction and presents only `ls`, `read_file`, `write_file`, `edit_file`, `glob`, `grep`, `computer_python`, `computer_shell`, `computer_import_attachment`, and `computer_publish_file` when their bindings are present.
