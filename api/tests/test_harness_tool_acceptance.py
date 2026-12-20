@@ -895,3 +895,45 @@ def test_computer_only_uses_one_workspace_and_exact_model_tools(tmp_path, monkey
         assert all(not names for names in no_computer_model.exposed)
 
     asyncio.run(run())
+
+
+def test_foreground_mcp_read_primitives_redirect_actions_without_dispatch():
+    from langchain_core.tools import tool
+    from agent_platform.mcp_broker import catalog_tools
+
+    calls = []
+
+    class Catalog:
+        def search(self, query, *, limit):
+            return [{"provider_id":"alias","tool_name":"read_item"}]
+
+        async def describe(self, provider_id, tool_name):
+            calls.append(("read-describe", provider_id, tool_name))
+            return {"permission":"reviewed_read_only","input_schema":{}}
+
+        async def invoke(self, provider_id, tool_name, arguments, schema_sha256):
+            calls.append(("read-invoke", provider_id, tool_name))
+            return {"result":"read"}
+
+    @tool
+    async def describe_mcp_action(provider_id: str, tool_name: str) -> dict:
+        """Only inspect a mutation schema."""
+        calls.append(("action-describe", provider_id, tool_name))
+        return {"input_schema":{"type":"object"},"permission":"exact_user_approval_required"}
+
+    async def run():
+        bound={t.name:t for t in catalog_tools(Catalog(), action_describe=describe_mcp_action,
+              action_candidate=lambda alias,name:(alias,name)==("alias","write_item"))}
+        args={"provider_id":"alias","tool_name":"write_item"}
+        info=await bound["describe_tool"].ainvoke(args)
+        assert info["execution_route"]=="action"
+        assert info["next_tool"]=="prepare_mcp_action"
+        assert info["permission"]=="exact_user_approval_required"
+        denied=await bound["invoke_tool"].ainvoke({**args,"arguments":{},"schema_sha256":"0"*64})
+        assert denied["executed"] is False and denied["error_code"]=="mcp_action_requires_prepare"
+        assert calls==[("action-describe","alias","write_item")]
+        read={**args,"tool_name":"read_item"}
+        assert (await bound["describe_tool"].ainvoke(read))["permission"]=="reviewed_read_only"
+        assert (await bound["invoke_tool"].ainvoke({**read,"arguments":{},"schema_sha256":"0"*64}))["result"]=="read"
+        assert calls[-2:]==[("read-describe","alias","read_item"),("read-invoke","alias","read_item")]
+    asyncio.run(run())

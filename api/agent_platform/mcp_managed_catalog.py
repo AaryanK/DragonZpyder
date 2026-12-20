@@ -1145,13 +1145,23 @@ async def _managed_catalog_tools(
     )
     catalog._artifact_context = artifact_context if not scheduled and authorize is not None and routine_request is not None else None
     catalog._recovery_scope=recovery_scope
-    bound = catalog_tools(catalog)
+    action_tools = action_catalog_tools(catalog,actions,live_actions=live_actions,live_aliases=frozenset(live_aliases))
+    action_describe = next((t for t in action_tools if t.name == "describe_mcp_action"), None)
+    def action_candidate(alias, name):
+        # Reviewed reads retain the original execution path, including provider
+        # read continuations. Only a currently admitted action alias is eligible
+        # for a schema lookup; resolve_action_pair rechecks live advertisement.
+        entry = catalog._entries.get(alias)
+        if entry is not None and name in entry.readonly_ids:
+            return False
+        return (alias,name) in actions or alias in live_aliases
+    bound = catalog_tools(catalog, action_describe=action_describe, action_candidate=action_candidate) if action_describe is not None else catalog_tools(catalog)
     # No live action or automatic foreground account receives durable authority.
     if scheduled or (selected_account_ids and not automatic and not public_entries):
         bound = [with_workflow_contract(t, MCP_READ_WORKFLOW_CONTRACTS[t.name])
                  if t.name in MCP_READ_WORKFLOW_CONTRACTS else t for t in bound]
     bound.extend(primitive_catalog_tools(catalog,primitives))
-    bound.extend(action_catalog_tools(catalog,actions,live_actions=live_actions,live_aliases=frozenset(live_aliases)))
+    bound.extend(action_tools)
     if not scheduled and objective and authorize is not None:
         cold_prefetch = not automatic and os.getenv("DRAGONZPYDER_MCP_DIRECT_READS_ENABLED") == "1"
         bound.extend(await direct_read_tools(catalog, objective, cached_only=not cold_prefetch))
@@ -1353,6 +1363,10 @@ def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_
                         item["mcp_app_status"]="advertised_reviewed_view_possible" if app_views_enabled() and any(u.startswith("ui://") for u in p.resource_uris) else "advertised_host_unavailable"
                 if status == "available":
                     item["provider_id"] = eligible[0]["connection_id"]
+                    if kind == "action":
+                        item.update(describe_with="describe_mcp_action", invoke_with="prepare_mcp_action")
+                    elif kind == "read":
+                        item.update(describe_with="describe_tool", invoke_with="invoke_tool")
                     if item["mode"]=="routine_if_explicit_else_approval" and eligible[0].get("automatic_actions") is not True:
                         item["mode"]="account_write_consent_required"
                 result.append(item)
@@ -1428,7 +1442,9 @@ def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_
             write_consent=eligible[0].get("automatic_actions") is True
             routine=routine_candidates if write_consent else set()
             missing_consent=set() if write_consent else routine_candidates
-            confirmation=names-reads-routine_candidates if action_enabled() and p.sdk_mode=="sdk_auto" and pid not in {"operly","consensus"} else set()
+            confirmation=(names & set(dict(p.approval_tools)))-reads-routine_candidates if action_enabled() else set()
+            if action_enabled() and p.sdk_mode=="sdk_auto" and pid not in {"operly","consensus"}:
+                confirmation.update(names-reads-routine_candidates)
             from .mcp_connection_http import app_views_enabled
             return {"service":pid,"status":"live","complete":True,"total":len(names),
                     "provider_id":alias,"reviewed_reads":sorted(reads),

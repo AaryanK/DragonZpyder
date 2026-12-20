@@ -4884,7 +4884,9 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     generated = []
     intermediate_artifacts=[]
     preferred_ids=set()
-    if artifact_tools:
+    # Computer-only mode intentionally does not bind native artifact tools.
+    # Its authenticated publication binding must still produce committed receipts.
+    if artifact_tools or computer_artifacts is not None:
         async with _conversation_db() as db:
             # to_jsonb permits older deployments without the additive role column.
             files = await db.fetch("""SELECT id,filename,content_type,byte_count,sha256,direction,
