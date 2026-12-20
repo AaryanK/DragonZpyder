@@ -44,7 +44,15 @@ def enforce_namespace():
         raise RuntimeError("Unexpected host resources")
     if any("TOKEN" in key or "SECRET" in key or "DATABASE_URL" in key for key in os.environ):
         raise RuntimeError("Unexpected credential environment")
-    ROOT.mkdir(parents=True, mode=0o700)
+    initialize_workspace()
+
+
+def initialize_workspace():
+    # Personal mode mounts an existing authorized owner directory before PID 1
+    # starts. Snapshot mode creates the private directory on first use.
+    ROOT.mkdir(parents=True, mode=0o700, exist_ok=True)
+    if not stat.S_ISDIR(ROOT.lstat().st_mode):
+        raise RuntimeError("Invalid workspace mount")
     STATE.mkdir(parents=True, mode=0o700)
 
 
@@ -242,5 +250,5 @@ if __name__ == "__main__":
                    "JSONDecodeError": "invalid_helper_receipt", "ValueError": "invalid_or_oversized_packet",
                    "OSError": "supervisor_os_error", "RuntimeError": "supervisor_policy_or_cleanup"}
         print(json.dumps({"namespace_failure": True,
-                          "reason": reasons.get(type(error).__name__, "supervisor_failure")}), flush=True)
+                          "reason": reasons.get(type(error).__name__, "supervisor_os_error" if isinstance(error, OSError) else "supervisor_failure")}), flush=True)
         sys.exit(1)
