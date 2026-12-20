@@ -1,5 +1,12 @@
 # Codebase change records
 
+## 2026-12-20 — First-party MCP action routing and computer publication continuity
+
+- First-party computer-only text requests collect committed artifact receipts even without native artifact tools. Older same-conversation published files can be rediscovered using exact digest-bound server-authored integrity-verified progress events in completed request receipts.
+- The foreground managed MCP read primitives identify admitted actions and redirect to the existing action schema and preparation paths; discovery advertises the correct route. The read invocation path never dispatches a mutation or bypasses account consent, provider approval or schema validation.
+- Regression coverage includes old streamed publication receipts, cross-conversation and cross-owner denial, incorrect digests, unconfirmed events and action routing without mutation dispatch. Specialist delegation and workflow exposure are unchanged.
+
+
 ## 2026-12-20 — Reduced harness MCP primitives
 
 - `api/agent_platform/harness.py`: Allowlist authorized MCP discovery, read, action and context primitives independently of computer availability.
