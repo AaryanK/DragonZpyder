@@ -46,11 +46,12 @@ jobs:
           npm test
           node --check workstation_qualification.mjs
           node --check workstation_extended_qualification.mjs
+          node --check workstation_heavy_qualification.mjs
 
   image-build:
     # Fixed runner OS: Ubuntu 24.04 AppArmor userns restrictions prevent uid_map writes.
     runs-on: ubuntu-22.04
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
@@ -83,3 +84,4 @@ jobs:
           docker run "${flags[@]}" -e DRAGONZPYDER_NAMESPACE_QUALIFY_ONLY=1 dz-workstation-ci
           docker run "${flags[@]}" -e DRAGONZPYDER_NAMESPACE_QUALIFY_ONLY=1 --entrypoint node dz-workstation-ci workstation_qualification.mjs
           docker run "${flags[@]}" --memory 2g --memory-swap 2g --cpus 2 -e DRAGONZPYDER_NAMESPACE_QUALIFY_ONLY=1 --entrypoint node dz-workstation-ci workstation_extended_qualification.mjs
+          docker run "${flags[@]}" --memory 6g --memory-swap 6g --cpus 2 -e DRAGONZPYDER_NAMESPACE_QUALIFY_ONLY=1 -e DRAGONZPYDER_NAMESPACE_GUEST_MEMORY_MIB=3072 -e DRAGONZPYDER_NAMESPACE_MAX_SESSIONS=1 --entrypoint node dz-workstation-ci workstation_heavy_qualification.mjs

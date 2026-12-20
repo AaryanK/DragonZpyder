@@ -15,7 +15,15 @@ export function namespaceId(host,rawScope){
   if(!HOST.test(host||""))throw fail("Invalid namespace service identity");
   return "ns-"+host+"-"+coordinationScopeHash(parseScope(rawScope));
 }
-export function namespaceArgs(ownerDisk=null){
+// Operator-only candidate profile; not a request parameter or aggregate cgroup.
+export function guestAddressSpaceMiB(raw=process.env.DRAGONZPYDER_NAMESPACE_GUEST_MEMORY_MIB,maxSessions=Number(process.env.DRAGONZPYDER_NAMESPACE_MAX_SESSIONS??"1")){
+  const value=raw===undefined?"1024":raw;
+  if(value!=="1024"&&value!=="3072")throw fail("Unsupported guest address-space setting");
+  if(value==="3072"&&maxSessions!==1)throw fail("Expanded guest requires single-session service");
+  return Number(value);
+}
+export function namespaceArgs(ownerDisk=null,addressSpaceMiB=1024){
+  if(![1024,3072].includes(addressSpaceMiB))throw fail("Invalid guest address-space setting");
   if(ownerDisk!==null&&(typeof ownerDisk!=="string"||!/^\/dz-computer-data\/owners\/[0-9a-f]{64}\/work$/.test(ownerDisk)))throw fail("Invalid personal disk mount");
   // Only image-owned application paths are visible. Never bind /, /app,
   // /run, host /proc, the service environment, sockets or secret directories.
@@ -27,6 +35,8 @@ export function namespaceArgs(ownerDisk=null){
     "--ro-bind","/etc/passwd","/etc/passwd","--ro-bind","/etc/group","/etc/group",
     "--ro-bind","/etc/ld.so.cache","/etc/ld.so.cache","--ro-bind-try","/etc/fonts","/etc/fonts",
     "--ro-bind-try","/etc/alternatives","/etc/alternatives",
+    // R runtime configuration is immutable image-owned data, not generic /etc.
+    "--ro-bind-try","/etc/R","/etc/R",
     // TeX formats and configuration are image-owned and read-only. No generic /etc or /var bind.
     "--ro-bind-try","/etc/texmf","/etc/texmf",
     "--ro-bind-try","/var/lib/texmf","/var/lib/texmf",
@@ -39,7 +49,7 @@ export function namespaceArgs(ownerDisk=null){
     "--size","33554432","--perms","1777","--tmpfs","/tmp",
     "--size","16777216","--perms","1777","--tmpfs","/dev/shm",
     "--setenv","PATH","/usr/bin:/bin","--setenv","HOME","/workspace/work",
-    "--setenv","LANG","C.UTF-8","--setenv","OPENBLAS_NUM_THREADS","1",
+    "--setenv","LANG","C.UTF-8","--setenv","DZ_GUEST_ADDRESS_SPACE_MIB",String(addressSpaceMiB),"--setenv","OPENBLAS_NUM_THREADS","1",
     "--setenv","OMP_NUM_THREADS","1","--setenv","MKL_NUM_THREADS","1",
     "--setenv","NUMEXPR_NUM_THREADS","1",
     ...(ownerDisk?["--dir","/workspace/work","--bind",ownerDisk,"/workspace/work"]:[]),
@@ -71,7 +81,7 @@ export async function runNamespace(input,{timeoutSeconds=90,ownerDisk=null}={}){
   return new Promise((resolve,reject)=>{
     // GNU timeout is a separate watchdog. bwrap ties guest PID 1 to its
     // parent's lifetime. Closing the PID namespace kills all descendants.
-    const child=spawn("/usr/bin/python3",["-I","-B","-S","/opt/dz-namespace-launch.py",String(process.pid),String(timeoutSeconds),...namespaceArgs(ownerDisk)],
+    const child=spawn("/usr/bin/python3",["-I","-B","-S","/opt/dz-namespace-launch.py",String(process.pid),String(timeoutSeconds),...namespaceArgs(ownerDisk,guestAddressSpaceMiB())],
       {uid:10001,gid:10001,detached:true,shell:false,stdio:["pipe","pipe","pipe"],
        env:{PATH:"/usr/bin:/bin",LANG:"C.UTF-8"}});
     let chunks=[],bytes=0,stderr=0,overflow=false;
@@ -169,6 +179,7 @@ export async function preparePersonalDisk(ownerKey){
 export class NamespaceComputerBackend{
   constructor({host,coordination,execute=runNamespace,maxSessions=1,personalFilesKey=null,prepareDisk=preparePersonalDisk}={}){
     if(!HOST.test(host||"")||!coordination||!Number.isInteger(maxSessions)||maxSessions<1||maxSessions>8)throw fail("Namespace service configuration unavailable");
+    this.addressSpaceMiB=guestAddressSpaceMiB(process.env.DRAGONZPYDER_NAMESPACE_GUEST_MEMORY_MIB,maxSessions);
     this.host=host;this.db=coordination;this.executeNamespace=execute;this.boot=crypto.randomUUID();
     if(personalFilesKey!==null&&(!Buffer.isBuffer(personalFilesKey)||personalFilesKey.length!==32))throw fail("Personal filesystem key unavailable");
     this.personalFilesKey=personalFilesKey;this.prepareDisk=prepareDisk;

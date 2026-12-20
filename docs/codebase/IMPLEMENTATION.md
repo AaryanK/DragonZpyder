@@ -1,5 +1,20 @@
 # Implementation and execution flows
 
+## Specialist CPU Computer candidate (2026-12-19)
+
+The existing signed Computer transport still invokes a Node-managed, offline
+Linux namespace. The trusted service accepts only default 1024 MiB or an
+operator-configured 3072 MiB per-process address-space hard limit; the latter
+requires one active session per service replica. The guest receives the
+validated value as a fixed environment argument before launching its existing
+seccomp-protected helper. The Railway service cap remains aggregate; this is
+not per-task resident-memory isolation or dynamic model-selected provisioning.
+Other process, filesystem, time, network, cleanup and identity controls are
+unchanged. An immutable image-owned /etc/R bind supports Debian R. Candidate
+specialist packages and a distinct synthetic namespace qualification are
+described in the runner guide. No normal workflow changes, approval changes,
+production activation or coverage claims are implied.
+
 ## Exact-revision voice-branch CI remediation (2026-12-17)
 
 Admin operational evidence uses one bounded read-only module, with owner-correlated allocation queries and fixed operation/resource identifiers plus scoped-limit and invocation projections. Unknown phases keep the ordinary inference starting budget; explicitly smaller model request limits are preserved and verified tool-free short synthesis can use the cheaper phase. A filesystem result must have trusted error status before a JSON diagnostic code enters telemetry. The existing MCP read broker can pass complete, transport-bounded serialized bytes to an internal synchronous evidence verifier during qualification while the agent-facing display remains capped at 32,000 bytes. The Microsoft Learn canary checks the complete digest, provenance, content, credential isolation and the exact projection without changing grants or bypassing live checks. Consensus anonymous authentication returned HTTP 401; the provider is excluded from public admission and authenticated OAuth remains disabled until independently qualified. No production configuration is changed.

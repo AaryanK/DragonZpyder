@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
-import {namespaceArgs,namespaceId,validateSnapshot,NamespaceComputerBackend,personalFilesIdentity} from "./namespace_backend.mjs";
+import {namespaceArgs,namespaceId,validateSnapshot,NamespaceComputerBackend,personalFilesIdentity,guestAddressSpaceMiB} from "./namespace_backend.mjs";
 import {openCoordination,coordinationScopeHash} from "./coordination.mjs";
 import {parseScope} from "./scope.mjs";
 const host="0123456789abcdef0123456789abcdef";
@@ -19,6 +19,18 @@ test("fixed namespaces, no writable host binds or forwarded service credentials"
   const runtime=new NamespaceComputerBackend({host,coordination:{}});
   assert.throws(()=>runtime.identity(namespaceId(host,a),b),{statusCode:403});
 });
+test("expanded address space is exact, operator-selected and single-session",()=>{
+  assert.equal(guestAddressSpaceMiB("1024",8),1024);
+  assert.equal(guestAddressSpaceMiB("3072",1),3072);
+  for(const value of ["0","2048","4096","3072.0"," 3072","",3072])assert.throws(()=>guestAddressSpaceMiB(value,1));
+  assert.throws(()=>guestAddressSpaceMiB("3072",2));
+  assert.throws(()=>namespaceArgs(null,4096));
+  const env=(args,key)=>args[args.indexOf(key)+1];
+  assert.equal(env(namespaceArgs(),"DZ_GUEST_ADDRESS_SPACE_MIB"),"1024");
+  assert.equal(env(namespaceArgs(null,3072),"DZ_GUEST_ADDRESS_SPACE_MIB"),"3072");
+  assert.deepEqual(namespaceArgs(null,3072).filter(x=>x!=="3072"),namespaceArgs().filter(x=>x!=="1024"));
+});
+
 test("snapshot validation rejects traversal, links, duplicates and oversized bytes",()=>{
   const valid={path:"nested/file.txt",kind:"file",data:"YQ==",executable:false};
   assert.deepEqual(validateSnapshot([valid]),[valid]);
