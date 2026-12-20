@@ -124,6 +124,7 @@ export async function qualifyNamespace(execute=runNamespace){
   const browserCode = `from http.server import HTTPServer, BaseHTTPRequestHandler
 import threading
 from playwright.sync_api import sync_playwright
+from dz_runtime import launch_chromium
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(200); self.end_headers()
@@ -132,7 +133,7 @@ server=HTTPServer(('127.0.0.1',0),Handler)
 threading.Thread(target=server.serve_forever,daemon=True).start()
 try:
     with sync_playwright() as p:
-        browser=p.chromium.launch(executable_path='/usr/bin/chromium',headless=True,args=['--no-sandbox','--disable-dev-shm-usage','--disable-gpu','--no-zygote','--disable-breakpad'])
+        browser=launch_chromium(p)
         page=browser.new_page()
         page.goto('http://127.0.0.1:'+str(server.server_port),timeout=10000)
         assert page.locator('body').inner_text()=='42'
@@ -358,7 +359,8 @@ export class NamespaceComputerBackend{
             capabilities={python:"/opt/operly-py/bin/python",web:"/opt/dz-web/node_modules",
               packages:packages.filter(p=>typeof p.name==="string"&&typeof p.version==="string").map(p=>({name:p.name,version:p.version})),
               workspace:session.ownerKey?"persistent":"snapshot",localNetwork:"loopback",
-              perFileWriteLimitMiB:256,snapshotLimitBytes:session.ownerKey?null:MAX_WORKSPACE};
+              perFileWriteLimitMiB:256,snapshotLimitBytes:session.ownerKey?null:MAX_WORKSPACE,
+              nativeRuntime:{freecadModules:"/usr/lib/freecad-python3/lib",chromium:"/usr/bin/chromium",browserHelper:"from dz_runtime import launch_chromium",webgl:"launch_chromium(p, software_webgl=True)",qtPlatform:"offscreen"}};
             session.capabilitiesSent=true;
           }
         }catch{} // Rollback images need not have the new inventory manifest.
@@ -369,11 +371,16 @@ export class NamespaceComputerBackend{
       if(["python.exec","terminal.exec"].includes(tool)&&packet.ok&&packet.result?.failure_reason){
         const r=packet.result;
         const reasons=new Set(["deadline","file_size_limit","cpu_limit","process_killed","process_signal","nonzero_exit"]);
-        console.warn("DZ_COMPUTER_PROCESS_FAILURE "+JSON.stringify({operation:tool,reason:reasons.has(r.failure_reason)?r.failure_reason:"other",
+        const categories=new Set(["deadline","file_size_limit","cpu_limit","process_killed","process_signal","browser_binary_missing","headless_display","python_module_missing","native_library_error","workspace_capacity","offline_network","browser_launch_failed","permission_or_policy","memory_allocation","syntax_error","python_import_error","path_missing","command_missing","command_not_executable","unclassified_nonzero"]);
+        console.warn("DZ_COMPUTER_PROCESS_FAILURE "+JSON.stringify({operation:tool,reason:reasons.has(r.failure_reason)?r.failure_reason:"other",category:categories.has(r.failure_category)?r.failure_category:"unknown",classification:"output_hint",
           exitCode:Number.isInteger(r.process_returncode)?r.process_returncode:null,signal:Number.isInteger(r.termination_signal)?r.termination_signal:null,
           shellSignalHint:Number.isInteger(r.shell_signal_hint)?r.shell_signal_hint:null}));
       }
-      if(!packet.ok)return {...(capabilities?{capabilities}:{}),runtime_state:"active",ok:false,error:String(packet.error||"Computer tool failed").slice(0,2000),error_type:String(packet.error_type||"ToolError").slice(0,100)};
+      if(!packet.ok){
+        const known=new Set(["WorkspaceSnapshotRejected","HelperDeadline","HelperReceiptUnavailable","FileNotFoundError","PermissionError","ValueError","TimeoutError","MemoryError","IsolationError"]);
+        console.warn("DZ_COMPUTER_TOOL_FAILURE "+JSON.stringify({operation:tool,errorType:known.has(packet.error_type)?packet.error_type:"ToolError"}));
+        return {...(capabilities?{capabilities}:{}),runtime_state:"active",ok:false,error:String(packet.error||"Computer tool failed").slice(0,2000),error_type:String(packet.error_type||"ToolError").slice(0,100)};
+      }
       if(!packet.result||typeof packet.result!=="object"||Array.isArray(packet.result))throw fail("Invalid tool result");
       return {...packet.result,...(capabilities?{capabilities}:{}),runtime_state:"active",ok:true};
     }catch(error){

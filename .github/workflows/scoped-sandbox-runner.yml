@@ -45,7 +45,8 @@ jobs:
           node-version: '22'
       - run: npm ci
       - run: npm test
-      - run: python3 -m py_compile computer_tool.py
+      - run: python3 -m py_compile computer_tool.py dz_runtime.py namespace_guest.py
+      - run: python3 -m unittest -v test_runtime_expansion
       - name: Provision production packages and root-owned guest assets
         run: |
           sudo apt-get update -qq
@@ -84,3 +85,31 @@ jobs:
       - run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends libreoffice-writer libreoffice-calc libreoffice-impress fonts-liberation
       - run: python -m pip install pytest PyMuPDF python-docx python-pptx openpyxl
       - run: python -m pytest -q api/tests/test_office_visual_render.py
+
+  namespace-image-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build the real namespace workstation image
+        run: docker build -f apps/sandbox_runner/Dockerfile.namespace -t dz-namespace-ci .
+      - name: Verify installed CAD imports and offline Chromium rendering
+        run: |
+          docker run --rm -i --network none --user 10001:10001 --security-opt no-new-privileges \
+            -e HOME=/tmp -e QT_QPA_PLATFORM=offscreen -e PYTHONPATH=/usr/lib/freecad-python3/lib \
+            --entrypoint /opt/operly-py/bin/python dz-namespace-ci - <<'PY'
+          import cadquery, build123d, OCP, manifold3d, trimesh
+          import FreeCAD, Part
+          assert abs(Part.makeBox(2,3,4).Volume-24)<1e-6
+          from dz_runtime import launch_chromium
+          from playwright.sync_api import sync_playwright
+          with sync_playwright() as p:
+              b=launch_chromium(p)
+              page=b.new_page()
+              page.set_content('<body><script>document.body.textContent=String(6*7)</script></body>')
+              assert page.locator('body').inner_text()=='42'
+              assert page.screenshot()[:8]==b'\x89PNG\r\n\x1a\n'
+              b.close()
+          PY

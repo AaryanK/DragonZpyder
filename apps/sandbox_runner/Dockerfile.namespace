@@ -34,7 +34,14 @@ RUN /usr/bin/python3 -m venv --copies /opt/operly-py \
        'python-dateutil>=2.9,<3' 'babel>=2.17,<3' 'markdown-it-py>=3,<5' \
        'statsmodels>=0.14,<1' 'joblib>=1.4,<2' 'psutil>=6,<8' 'pytest-asyncio>=0.26,<2' \
        'python-multipart>=0.0.20,<1' 'websockets>=14,<17' 'pypandoc>=1.15,<2' \
+       'cadquery==2.7.0' 'build123d==0.10.0' 'cadquery-ocp==7.8.1.1.post1' 'manifold3d>=3,<4' \
     && chmod -R a+rX,go-w /opt/operly-py
+COPY --chown=0:0 --chmod=0444 apps/sandbox_runner/dz_runtime.py /tmp/dz_runtime.py
+RUN install -m 0444 /tmp/dz_runtime.py "$(/opt/operly-py/bin/python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')/dz_runtime.py" \
+    && rm /tmp/dz_runtime.py
+# CAD build gate: both B-rep engines and the mesh Boolean backend must actually work.
+RUN QT_QPA_PLATFORM=offscreen /opt/operly-py/bin/python -c "import cadquery as cq, build123d as b, manifold3d, trimesh, dz_runtime; assert abs(cq.Workplane('XY').box(2,3,4).val().Volume()-24)<1e-6; assert abs(b.Box(2,3,4).volume-24)<1e-6; assert trimesh.creation.box().difference(trimesh.creation.box(extents=[.5,.5,2]), engine='manifold').is_watertight; assert dz_runtime.native_paths()['chromium']" \
+    && QT_QPA_PLATFORM=offscreen /usr/bin/python3 -c "import sys; sys.path.insert(0,'/usr/lib/freecad-python3/lib'); import FreeCAD, Part; assert abs(Part.makeBox(2,3,4).Volume-24)<1e-6"
 # Manim 0.19 uses PyAV's automatic encoder threading. Bound the encoder
 # explicitly to fit the existing per-process address-space and PID limits.
 # Fail the build if the reviewed writer implementation changes.

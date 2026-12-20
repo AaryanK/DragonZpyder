@@ -483,7 +483,10 @@ def computer_tools(run: ComputerRun) -> list:
         if len(packed) > 32000:
             safe = {"preview": packed[:26000], "truncated": True,
                     "ok": output.get("ok") is True,
-                    **{k: output[k] for k in ("exit_code","process_returncode","termination_signal","shell_signal_hint","failure_reason","timed_out") if k in output}}
+                    **{k: output[k] for k in ("exit_code","process_returncode","termination_signal","shell_signal_hint","failure_reason","failure_category","failure_hint","timed_out") if k in output}}
+            # Large stdout must not hide the error at the end of stderr.
+            if isinstance(output.get("stderr_tail"), str) or isinstance(output.get("stderr"), str):
+                safe["stderr_tail"] = str(output.get("stderr_tail") or output.get("stderr") or "")[-8000:]
             if report_capabilities:
                 safe["capabilities"] = output["capabilities"]
         if (output.get("ok") is not True or output.get("timed_out") is True

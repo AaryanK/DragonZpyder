@@ -4,7 +4,8 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import patch, Mock
+import dz_runtime
 
 import computer_tool as tool
 import namespace_guest as guest
@@ -18,6 +19,7 @@ class RuntimeExpansionTests(unittest.TestCase):
                 self.assertEqual(env["PATH"].split(":")[0], "/opt/operly-py/bin")
                 self.assertEqual(tool.application_argv("pass")[0], "/opt/operly-py/bin/python")
                 self.assertIn("/opt/dz-web/node_modules", env["NODE_PATH"])
+                self.assertEqual(env['QT_QPA_PLATFORM'], 'offscreen')
 
     def test_exit_and_signal_diagnostics(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -33,6 +35,49 @@ class RuntimeExpansionTests(unittest.TestCase):
             result=tool.run_process([sys.executable,"-c","import time; time.sleep(5)"],cwd=cwd,timeout=1,env=env)
             self.assertTrue(result["timed_out"])
             self.assertEqual(result["failure_reason"],"deadline")
+
+    def test_failure_categories_and_stderr_tail(self):
+        examples = {
+            "ModuleNotFoundError: No module named 'cadquery'": "python_module_missing",
+            "BrowserType.launch: Executable doesn't exist at /cache/chromium": "browser_binary_missing",
+            "qt.qpa.xcb: could not connect to display": "headless_display",
+            "ImportError: libGL.so.1: cannot open shared object file": "native_library_error",
+            "OSError: [Errno 28] No space left on device": "workspace_capacity",
+            "TargetClosedError: Target page, context or browser has been closed": "browser_launch_failed",
+            "arbitrary failure": "unclassified_nonzero",
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            for stderr, expected in examples.items():
+                with self.subTest(category=expected):
+                    r = tool.run_process([sys.executable, "-c", f"import sys; print({stderr!r},file=sys.stderr); sys.exit(1)"],
+                                         cwd=Path(tmp), timeout=3, env={"PATH":"/usr/bin:/bin"})
+                    self.assertEqual(r["failure_reason"], "nonzero_exit")
+                    self.assertEqual(r["failure_category"], expected)
+                    self.assertIn(stderr, r["stderr_tail"])
+            with patch.object(tool,"MAX_STDIO",32):
+                r = tool.run_process([sys.executable,"-c","import sys; sys.stderr.write('x'*10000+'\\nModuleNotFoundError: No module named cadquery'); sys.exit(1)"],
+                                     cwd=Path(tmp), timeout=3, env={"PATH":"/usr/bin:/bin"})
+                self.assertTrue(r["stderr_truncated"])
+                self.assertEqual(r["failure_category"],"python_module_missing")
+                self.assertLessEqual(len(r["stderr_tail"]),8192)
+                self.assertIn("ModuleNotFoundError",r["stderr_tail"])
+
+    def test_system_chromium_launcher(self):
+        browser = Mock()
+        with patch.object(dz_runtime.os, "access", return_value=True):
+            dz_runtime.launch_chromium(browser)
+            kwargs = browser.chromium.launch.call_args.kwargs
+            self.assertEqual(kwargs["executable_path"], "/usr/bin/chromium")
+            self.assertTrue(kwargs["headless"])
+            self.assertIn("--no-zygote", kwargs["args"])
+            self.assertIn("--disable-gpu", kwargs["args"])
+            dz_runtime.launch_chromium(browser, software_webgl=True)
+            kwargs = browser.chromium.launch.call_args.kwargs
+            self.assertIn("--use-angle=swiftshader", kwargs["args"])
+            self.assertNotIn("--disable-gpu", kwargs["args"])
+        with patch.object(dz_runtime.os, "access", return_value=False):
+            with self.assertRaises(FileNotFoundError):
+                dz_runtime.launch_chromium(browser)
 
     def test_resource_modes(self):
         with patch.object(guest.resource,"setrlimit") as setter:
