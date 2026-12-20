@@ -23,8 +23,11 @@ from urllib.parse import urljoin, urlparse
 ROOT = Path('/workspace/work').resolve()
 STATE = Path('/workspace/.operly').resolve()
 PYTHON = '/usr/bin/python3'
+APP_PYTHON = '/opt/operly-py/bin/python'
+APP_BIN = '/opt/operly-py/bin'
+WEB_ROOT = '/opt/dz-web'
 
-# The application uses the verified system binary, not the copied venv binary.
+# Both execution interfaces use the image-owned application interpreter.
 # -I -S bypass environment, user-site and automatic .pth/sitecustomize startup.
 # Installed packages are added explicitly only AFTER the parent installs seccomp.
 APPLICATION_STARTUP = r'''
@@ -56,6 +59,8 @@ for path in ('/opt', '/opt/operly-py', '/opt/operly-py/lib', os.path.dirname(pac
     elif info.st_uid != 0:
         raise SystemExit(102)
 sys.path.append(package_dir)
+if namespace_image:
+    sys.prefix = sys.exec_prefix = '/opt/operly-py'
 code = sys.argv[1]
 sys.argv = ['-c', *sys.argv[2:]]
 sys.path.append(os.getcwd())
@@ -64,7 +69,7 @@ exec(compile(code, '<string>', 'exec'), {'__name__':'__main__','__package__':Non
 
 
 def application_argv(code: str) -> list[str]:
-    return [PYTHON, '-I', '-B', '-S', '-c', APPLICATION_STARTUP, code]
+    return [APP_PYTHON if session_meta().get('isolation') == 'railway_linux_namespace_v1' else PYTHON, '-I', '-B', '-S', '-c', APPLICATION_STARTUP, code]
 MAX_STDIO = 2_000_000
 MAX_FILE_BYTES = 5_000_000
 MAX_ARTIFACT_BYTES = 20_000_000
@@ -130,7 +135,8 @@ def bounded_text(value: bytes, limit: int = MAX_STDIO) -> tuple[str, bool]:
 
 def clean_env(extra: dict[str, Any] | None = None) -> dict[str, str]:
     env = {
-        'PATH': os.getenv('PATH', '/usr/local/bin:/usr/bin:/bin'),
+        'PATH': APP_BIN + ':/opt/dz-web/node_modules/.bin:/usr/bin:/bin' if session_meta().get('isolation') == 'railway_linux_namespace_v1' else os.getenv('PATH', '/usr/local/bin:/usr/bin:/bin'),
+        'NODE_PATH': WEB_ROOT + '/node_modules',
         'HOME': str(ROOT),
         'TMPDIR': str(STATE / 'tmp'),
         'LANG': 'C.UTF-8',
@@ -208,8 +214,21 @@ def run_process(argv: list[str], *, cwd: Path, timeout: int, env: dict[str, str]
             process.wait(timeout=2)
         except subprocess.TimeoutExpired:
             timed_out=True
+    exit_code = process.returncode
+    terminated_signal = -exit_code if exit_code is not None and exit_code < 0 else None
+    # Bash reports child signals as 128 + signum; label this as a hint only.
+    shell_signal_hint = exit_code - 128 if argv[0] == '/bin/bash' and exit_code is not None and 128 < exit_code < 193 else None
+    signal_number = terminated_signal or shell_signal_hint
+    reason = ("deadline" if timed_out else "file_size_limit" if signal_number == signal.SIGXFSZ
+              else "cpu_limit" if signal_number == signal.SIGXCPU
+              else "process_killed" if signal_number == signal.SIGKILL
+              else "process_signal" if signal_number else "nonzero_exit" if exit_code else None)
     return {
-        "exit_code":None if timed_out else process.returncode,
+        "exit_code":None if timed_out else exit_code,
+        "process_returncode":exit_code,
+        "termination_signal":terminated_signal,
+        "shell_signal_hint":shell_signal_hint,
+        "failure_reason":reason,
         "timed_out":timed_out,
         "stdout":captures["stdout"].decode("utf-8","replace"),
         "stderr":captures["stderr"].decode("utf-8","replace"),
@@ -232,7 +251,7 @@ def terminal_exec(args: dict[str, Any]) -> dict[str, Any]:
         log_path = process_dir / f'{process_id}.log'
         log_handle = log_path.open('ab', buffering=0)
         process = subprocess.Popen(
-            ['/bin/bash', '-lc', command],
+            ['/bin/bash', '--noprofile', '--norc', '-c', command],
             cwd=str(cwd),
             env=env,
             stdout=log_handle,
@@ -249,7 +268,7 @@ def terminal_exec(args: dict[str, Any]) -> dict[str, Any]:
         }
         (process_dir / f'{process_id}.json').write_text(json.dumps(meta), encoding='utf-8')
         return {'background': True, **meta}
-    return {'background': False, **run_process(['/bin/bash', '-lc', command], cwd=cwd, timeout=timeout, env=env)}
+    return {'background': False, **run_process(['/bin/bash', '--noprofile', '--norc', '-c', command], cwd=cwd, timeout=timeout, env=env)}
 
 
 def python_exec(args: dict[str, Any]) -> dict[str, Any]:
@@ -670,12 +689,16 @@ def artifact_export(args: dict[str, Any]) -> dict[str, Any]:
 
 
 def environment_info(_: dict[str, Any]) -> dict[str, Any]:
-    commands = ['python3', 'node', 'npm', 'git', 'rg', 'jq', 'curl', 'wget', 'chromium', 'ffmpeg', 'docker']
+    commands = ['python', 'manim', 'blender', 'espeak-ng', 'flite', 'freecadcmd', 'openscad', 'ffprobe', 'latex', 'vite', 'python3', 'node', 'npm', 'git', 'rg', 'jq', 'curl', 'wget', 'chromium', 'ffmpeg', 'docker']
     return {
         'workspace': str(ROOT),
         'python': sys.version.split()[0],
+        'application_python': APP_PYTHON,
+        'python_packages': json.loads(Path('/opt/dz-python-packages.json').read_text()) if Path('/opt/dz-python-packages.json').is_file() else [],
+        'web_packages': WEB_ROOT + '/node_modules',
+        'local_network': session_meta().get('localNetwork') is True,
         'network_policy': network_policy(),
-        'commands': {name: shutil.which(name) for name in commands},
+        'commands': {name: shutil.which(name, path=clean_env()['PATH']) for name in commands},
         'profile': session_meta().get('profile'),
     }
 
@@ -734,9 +757,25 @@ _OFFLINE_SYSCALLS = (
     "ptrace", "process_vm_readv", "process_vm_writev", "bpf",
     "unshare", "setns",
 )
+def namespace_local_network() -> bool:
+    meta = session_meta()
+    if meta.get("isolation") != "railway_linux_namespace_v1" or meta.get("localNetwork") is not True:
+        return False
+    if not os.statvfs('/opt/dz-computer-public.json').f_flag & os.ST_RDONLY:
+        raise RuntimeError("Local network image metadata is writable")
+    interfaces = {line.split(":", 1)[0].strip() for line in Path("/proc/net/dev").read_text().splitlines()[2:] if ":" in line}
+    if interfaces != {"lo"}:
+        raise RuntimeError("Private loopback network required")
+    routes = Path("/proc/net/route").read_text().splitlines()[1:]
+    if any(line.split()[0] != "lo" for line in routes if line.strip()):
+        raise RuntimeError("Unexpected network route")
+    return True
+
+
 def install_offline_filter() -> None:
     # Close inherited descriptors other than stdin/stdout/stderr (the runner
     # supplies /dev/null and a root-owned output file). Failure is fatal.
+    local = namespace_local_network()
     for name in os.listdir("/proc/self/fd"):
         fd = int(name)
         if fd > 2:
@@ -761,6 +800,10 @@ def install_offline_filter() -> None:
     lib.seccomp_rule_add.argtypes = [ctypes.c_void_p, ctypes.c_uint32,
                                      ctypes.c_int, ctypes.c_uint]
     lib.seccomp_rule_add.restype = ctypes.c_int
+    class ArgCmp(ctypes.Structure):
+        _fields_ = [("arg", ctypes.c_uint), ("op", ctypes.c_int), ("datum_a", ctypes.c_uint64), ("datum_b", ctypes.c_uint64)]
+    lib.seccomp_rule_add_array.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int, ctypes.c_uint, ctypes.POINTER(ArgCmp)]
+    lib.seccomp_rule_add_array.restype = ctypes.c_int
     lib.seccomp_load.argtypes = [ctypes.c_void_p]
     lib.seccomp_load.restype = ctypes.c_int
     lib.seccomp_release.argtypes = [ctypes.c_void_p]
@@ -772,6 +815,20 @@ def install_offline_filter() -> None:
         if lib.seccomp_attr_set(ctx, 2, 0x80000000) != 0:  # ACT_BADARCH: kill process
             raise RuntimeError("Cannot enforce native syscall architecture")
         for name in _OFFLINE_SYSCALLS:
+            if local and name in _OFFLINE_SYSCALLS[:18]:
+                if name in ("socket", "socketpair"):
+                    nr = lib.seccomp_syscall_resolve_name(name.encode("ascii"))
+                    allowed = {socket.AF_UNIX, socket.AF_INET, socket.AF_INET6} if name == "socket" else {socket.AF_UNIX}
+                    # Reject every other address family, including packet, netlink and vsock.
+                    for family in range(11):
+                        if family not in allowed:
+                            cmp = ArgCmp(0, 4, family, 0) # SCMP_CMP_EQ
+                            if lib.seccomp_rule_add_array(ctx, 0x00050000 | errno.EPERM, nr, 1, ctypes.byref(cmp)) != 0:
+                                raise RuntimeError("Cannot add local socket rule")
+                    cmp = ArgCmp(0, 5, 11, 0) # SCMP_CMP_GE
+                    if lib.seccomp_rule_add_array(ctx, 0x00050000 | errno.EPERM, nr, 1, ctypes.byref(cmp)) != 0:
+                        raise RuntimeError("Cannot add local socket rule")
+                continue
             nr = lib.seccomp_syscall_resolve_name(name.encode("ascii"))
             # A negative pseudo-number denotes a non-native syscall. All
             # modern native syscall names above must resolve except accept
@@ -809,6 +866,24 @@ else:
     a.close(); b.close()
     raise RuntimeError("socketpair unexpectedly allowed")
 """
+    if namespace_local_network():
+        snippet = """import socket, errno
+with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as local:
+    local.bind(('127.0.0.1', 0))
+    local.listen()
+    with socket.create_connection(local.getsockname(), timeout=1) as client:
+        peer, _ = local.accept()
+        with peer:
+            client.sendall(b'local')
+            assert peer.recv(5) == b'local'
+for family in (getattr(socket, 'AF_PACKET', 17), getattr(socket, 'AF_NETLINK', 16)):
+    try:
+        socket.socket(family, socket.SOCK_RAW)
+    except OSError as e:
+        assert e.errno == errno.EPERM
+    else:
+        raise RuntimeError('nonlocal socket unexpectedly allowed')
+"""
     exec(compile(snippet, "<offline-probe>", "exec"), {})
     # Exercise the exact application argv used by python_exec. No arbitrary
     # guest stderr or paths are exposed; use fixed diagnostic categories.
@@ -838,8 +913,11 @@ print('DZ_APPLICATION_PROBE_PASS')
         if b"ModuleNotFoundError" in application.stderr or b"ImportError" in application.stderr:
             raise RuntimeError("Application import failed")
         raise RuntimeError("Application interpreter offline policy failed")
-    shell = subprocess.run(["/bin/bash","--noprofile","--norc","-c","printf DZ_SHELL_PROBE_PASS"],
-                           stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=3,check=False)
+    shell_command = "printf DZ_SHELL_PROBE_PASS"
+    if session_meta().get("isolation") == "railway_linux_namespace_v1":
+        shell_command = "python -c 'import numpy, trimesh, manim; print(\"DZ_SHELL_PROBE_PASS\", end=\"\")'"
+    shell = subprocess.run(["/bin/bash","--noprofile","--norc","-c",shell_command], env=clean_env(),
+                           stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=12,check=False)
     if shell.returncode != 0 or shell.stdout!=b"DZ_SHELL_PROBE_PASS":
         raise RuntimeError("Shell offline policy failed")
 

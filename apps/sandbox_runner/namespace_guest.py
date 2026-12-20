@@ -115,11 +115,11 @@ def capture():
     return entries
 
 
-def resource_limits(cpu_seconds=75):
+def resource_limits(cpu_seconds=75, persistent=False):
     # Railway caps aggregate service CPU/RAM. One invocation at a time; the
     # additional per-process limits are not misrepresented as task cgroups.
-    for kind, value in ((resource.RLIMIT_AS, 1024**3), (resource.RLIMIT_NPROC, 96),
-                        (resource.RLIMIT_NOFILE, 256), (resource.RLIMIT_FSIZE, 32 * 1024**2),
+    for kind, value in ((resource.RLIMIT_AS, 8 * 1024**3), (resource.RLIMIT_NPROC, 128),
+                        (resource.RLIMIT_NOFILE, 512), (resource.RLIMIT_FSIZE, (256 if persistent else 32) * 1024**2),
                         (resource.RLIMIT_CPU, cpu_seconds), (resource.RLIMIT_CORE, 0)):
         resource.setrlimit(kind, (value, value))
 
@@ -149,12 +149,12 @@ def drain_children():
     raise RuntimeError("Namespace descendant cleanup unconfirmed")
 
 
-def call_helper(argv, timeout, cpu_seconds=75):
+def call_helper(argv, timeout, cpu_seconds=75, persistent=False):
     with tempfile.TemporaryFile(dir=STATE) as out, tempfile.TemporaryFile(dir=STATE) as err:
         try:
             child = subprocess.Popen(["/usr/bin/python3", "-I", "-B", "-S", HELPER, *argv],
                                      stdin=subprocess.DEVNULL, stdout=out, stderr=err,
-                                     cwd=ROOT, preexec_fn=lambda: resource_limits(cpu_seconds))
+                                     cwd=ROOT, preexec_fn=lambda: resource_limits(cpu_seconds, persistent))
             code = child.wait(timeout=timeout)
         finally:
             drain_children()
@@ -172,7 +172,7 @@ def main():
         raise ValueError("Namespace request exceeds bound")
     packet = json.loads(raw)
     if packet == {"probe": True}:
-        code, data = call_helper(["--offline-probe"], 25)
+        code, data = call_helper(["--offline-probe"], 32)
         if code or data.strip() != b"DZ_OFFLINE_KERNEL_PROBE_PASS":
             raise RuntimeError("Offline helper qualification failed")
         print(json.dumps({"probe": True, "pid": 1, "uid": os.getuid(), "cleanup": True,
@@ -196,13 +196,33 @@ def main():
     requested = packet["arguments"].get("timeout_seconds", 30)
     if type(requested) is not int or not 1 <= requested <= 480:
         raise ValueError("Invalid guest deadline")
-    code, data = call_helper([packet["tool"], str(request)], max(80, requested+15), max(75, requested+10))
-    result = json.loads(data)
-    if code not in (0, 1) or not isinstance(result, dict) or type(result.get("ok")) is not bool:
-        raise RuntimeError("Tool receipt unavailable")
-    if (code == 0) != result["ok"]:
-        raise RuntimeError("Tool receipt exit mismatch")
-    storage = {"persistent": True} if persistent else {"workspace": capture()}
+    try:
+        code, data = call_helper([packet["tool"], str(request)], max(80, requested+15), max(75, requested+10), persistent=persistent)
+        try:
+            result = json.loads(data)
+        except (ValueError, UnicodeError):
+            result = None
+        if (code not in (0, 1) or not isinstance(result, dict) or
+                type(result.get("ok")) is not bool or (code == 0) != result["ok"]):
+            # call_helper returned only after confirmed descendant cleanup.
+            # Preserve actual files; never imply the interrupted command had no effects.
+            result = {"ok": False, "error_type": "HelperReceiptUnavailable",
+                      "error": f"Computer helper ended with code {code}; descendants stopped. Inspect files before retrying."}
+    except subprocess.TimeoutExpired:
+        # The finally block in call_helper already verified descendants were gone.
+        result = {"ok": False, "error_type": "HelperDeadline",
+                  "error": "Computer helper deadline exceeded; descendants stopped. Inspect files before retrying."}
+    if persistent:
+        storage = {"persistent": True}
+    else:
+        try:
+            storage = {"workspace": capture()}
+        except ValueError:
+            # The transient namespace is discarded. Keep the last confirmed snapshot
+            # rather than invalidating the whole request whenever capture is too large.
+            result = {"ok": False, "error_type": "WorkspaceSnapshotRejected",
+                      "error": "Workspace snapshot exceeds policy or contains unsupported entries. This operation's workspace changes were discarded; the previous snapshot is retained."}
+            storage = {"workspace": packet["workspace"]}
     print(json.dumps({"packet": result, **storage, "cleanup": True},
                      separators=(",", ":"), ensure_ascii=True))
 
@@ -210,7 +230,11 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except BaseException:
-        # Never expose arbitrary guest strings, paths or tracebacks.
-        print('{"namespace_failure":true}', flush=True)
+    except BaseException as error:
+        # Only enumerated categories; no user-controlled strings or arguments.
+        reasons = {"TimeoutExpired": "helper_deadline", "MemoryError": "supervisor_memory_error",
+                   "JSONDecodeError": "invalid_helper_receipt", "ValueError": "invalid_or_oversized_packet",
+                   "OSError": "supervisor_os_error", "RuntimeError": "supervisor_policy_or_cleanup"}
+        print(json.dumps({"namespace_failure": True,
+                          "reason": reasons.get(type(error).__name__, "supervisor_failure")}), flush=True)
         sys.exit(1)
