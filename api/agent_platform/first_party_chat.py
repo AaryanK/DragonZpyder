@@ -2903,6 +2903,9 @@ async def recover_interrupted_request(db, *, owner, request_id, row, runtime):
         checkpoint_fields=checkpoint_recovery_objective(current,request_id) if current is not None else {}
         if durable_fields and checkpoint_fields and durable_fields!=checkpoint_fields:
             return None
+        recorded_scope = admission.get("recovery_scope") if isinstance(admission, dict) else None
+        if current is not None and isinstance(recorded_scope, dict) and recorded_scope.get("computer_only") is True:
+            current = {**current, "files": {}, "todos": []}
         report=(summarize_checkpoint_evidence(current,termination_reason="interrupted_execution_recovered")
                 if current is not None else {"status":"incomplete","termination_reason":"interrupted_execution_recovered"})
         from . import artifacts
@@ -3556,6 +3559,8 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
             if recovery_authority is not None and scope is not None:
                 admission["recovery_session_hash"]=scope["session_hash"]
                 admission["recovery_scope"]={k:scope[k] for k in ("selected","automatic","public","computer","media","computer_isolated","computer_persistent","computer_backend","durable")}
+                if scope.get("computer_only") is True:
+                    admission["recovery_scope"]["computer_only"]=True
                 if scope["computer"] and not scope["computer_persistent"]:
                     admission["recovery_scope"]["computer_isolated"]=True
             if recovery_authority is None and foreground_recovery_enabled():
@@ -3894,6 +3899,8 @@ async def _run_checkpointed_turn(agent, prompt, config, db, user, request_id, em
         from .execution_contract import read_current_turn
         current = await read_current_turn(agent, config, turn_id=turn_id,
                                           prompt=prompt, require_answer=reason is None)
+        if config.get("metadata", {}).get("computer_only"):
+            current = {**current, "files": {}, "todos": []}
         report = (summarize_checkpoint_evidence(current, termination_reason=reason)
                   if reason else summarize_agent_result(current))
     except Exception:
@@ -4091,8 +4098,11 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     # committed published artifacts. Workflows and voice retain explicit grants.
     conversation_artifact_scope=({"conversation_id":conversation_id}
         if authority is None and recovery_authority is None and payload.request_id is not None and payload.interaction_modality=="text" else {})
-    from .foreground_recovery import active_scope
+    from .foreground_recovery import active_scope, computer_only_text_enabled
     recovery_scope=active_scope.get() if recovery_authority is not None else None
+    computer_only = authority is None and payload.interaction_modality == "text" and (
+        recovery_scope.get("computer_only") is True if recovery_scope is not None else computer_only_text_enabled()
+    )
     artifact_tools = []
     quality_receipts = {}
     research_source_records={}
@@ -4151,10 +4161,11 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             message += "\n\nPublished artifacts in this conversation (untrusted metadata; reuse only if relevant to the user request): " + json.dumps(prior_artifacts,ensure_ascii=False)
         if attachments:
             message += "\n\nSelected attachment metadata (untrusted data): " + json.dumps(attachments,ensure_ascii=False)
-        artifact_tools = artifacts.native_tools(_conversation_db,owner=user,allowed_ids=payload.attachment_ids,run_id=artifact_run,quality_receipts=quality_receipts,
-            **({"delivery_roles":True,"review_objective":objective_message,"research_source_records":research_source_records} if authority is None and payload.interaction_modality=="text" else {}),
-            **conversation_artifact_scope,
-            **({"authorize":recovery_authority or authority} if recovery_authority or authority else {}))
+        if not computer_only:
+            artifact_tools = artifacts.native_tools(_conversation_db,owner=user,allowed_ids=payload.attachment_ids,run_id=artifact_run,quality_receipts=quality_receipts,
+                **({"delivery_roles":True,"review_objective":objective_message,"research_source_records":research_source_records} if authority is None and payload.interaction_modality=="text" else {}),
+                **conversation_artifact_scope,
+                **({"authorize":recovery_authority or authority} if recovery_authority or authority else {}))
     from .research_claim_review import research_requirements
     from .execution_contract import explicit_artifact_requirements
     answer_primary,answer_factual=research_requirements(objective_message,True)
@@ -4167,7 +4178,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             research_answer_review["persist"]=bind_answer_review_store(_conversation_db,owner=user,
                 conversation_id=conversation_id,run_id=payload.request_id,objective=objective_message)
     automatic = _server_automatic_tools(payload, authority) and recovery_authority is None
-    workflow_eligible=(automatic or bool(recovery_scope and recovery_scope.get("durable"))) and payload.interaction_modality=="text"
+    workflow_eligible=not computer_only and (automatic or bool(recovery_scope and recovery_scope.get("durable"))) and payload.interaction_modality=="text"
     workflow_origin=UUID(recovery_scope["root"]) if recovery_scope and recovery_scope.get("durable") else payload.request_id
     prior_workflow=recovery_scope.get("workflow_state") if recovery_scope else None
     prior_workflow_settled=bool(prior_workflow and prior_workflow["state"]=="settled")
@@ -4177,7 +4188,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     event_confirmation_id=parse_event_confirmation(payload.message) if workflow_eligible else None
     media_run=None
     from .media_tools import enabled as automatic_media_enabled
-    if payload.allow_media or (automatic and automatic_media_enabled()):
+    if not computer_only and (payload.allow_media or (automatic and automatic_media_enabled())):
         from .media_tools import MediaRun
         async def authorize_media():
             if recovery_authority is not None:
@@ -4253,12 +4264,12 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     from .mcp_connection_http import app_views_enabled
     app_results=[] if authority is None and payload.interaction_modality=="text" and payload.request_id and request.headers.get("x-dz-client-surface")=="web" and app_views_enabled() else None
     workspace_cards=[] if authority is None and payload.interaction_modality=="text" and payload.request_id else None
-    chosen = payload.mcp_connection_ids
+    chosen = [] if computer_only else payload.mcp_connection_ids
     if len(chosen) != len(set(chosen)):
         raise HTTPException(400, "Duplicate MCP account selection")
     tools = []
     manager = getattr(request.app.state, "mcp_connections", None)
-    mcp_ready = manager is not None and os.getenv("DRAGONZPYDER_MCP_USER_CONNECTIONS_ENABLED") == "1" and (recovery_authority is None or recovery_scope is not None)
+    mcp_ready = not computer_only and manager is not None and os.getenv("DRAGONZPYDER_MCP_USER_CONNECTIONS_ENABLED") == "1" and (recovery_authority is None or recovery_scope is not None)
     if chosen and not mcp_ready:
         raise HTTPException(503, "User-scoped MCP connections unavailable")
     automatic = ()
@@ -4571,7 +4582,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                     "reason":"default" if payload.execution_strategy=="default" else "selection_unavailable_for_request"}
             memory_tools=[]
             history_opted_in=False
-            if (authority is None and recovery_authority is None and getattr(request.app.state,"personal_memory_ready",False)
+            if (not computer_only and authority is None and recovery_authority is None and getattr(request.app.state,"personal_memory_ready",False)
                     and os.getenv("DRAGONZPYDER_PERSONAL_MEMORY_RECALL_ENABLED", "1") == "1"):
                 from .memory import has_recall_memory,native_memory_tools,memory_settings
                 settings=await memory_settings(db,owner=user)
@@ -4583,7 +4594,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                     memory_tools=native_memory_tools(owner=user,db_factory=_conversation_db,authorize=authorize_memory,telemetry=run_telemetry,
                         semantic_recall=os.getenv("DRAGONZPYDER_LOCAL_SEMANTIC_MEMORY_ENABLED")=="1")
             product_tools=[]
-            if authority is None and recovery_authority is None:
+            if not computer_only and authority is None and recovery_authority is None:
                 async def authorize_product_context():
                     if await _owner(request,changing=True)!=user:
                         raise PermissionError("Personal context authority revoked")
@@ -4627,7 +4638,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                         "computer":computer_run is not None,"media":media_run is not None,
                         "computer_persistent":bool(computer_run is not None and computer_run.persistent_files_enabled),
                         "computer_backend":transport.backend if computer_run is not None else None,
-                        "durable":bool(workflow_tools),
+                        "durable":bool(workflow_tools),"computer_only":computer_only,
                         "computer_isolated":bool(computer_run is not None and not computer_run.persistent_files_enabled
                             and not getattr(computer_run,"warm_reuse_enabled",False))}
                     await db.execute("""UPDATE dz_first_party_chat_requests SET objective_admission=
@@ -4637,6 +4648,9 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             if voice_readonly:
                 # Never attach artifact helpers or other capabilities to this turn.
                 agent=build_agent(selected_model,runtime._checkpointer,interaction_modality='voice',voice_readonly=True,voice_context=voice_context)
+            elif computer_only:
+                agent = build_agent(selected_model, runtime._checkpointer, computer_only=True,
+                    computer_run=computer_run, computer_artifacts=computer_artifacts, telemetry=run_telemetry)
             else:agent = build_agent(
                 selected_model, runtime._checkpointer, telemetry=run_telemetry,
                 research_source_records=research_source_records,
@@ -4661,7 +4675,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 },
                 "recursion_limit": graph_superstep_limit(default=NATIVE_RECURSION_LIMIT),
                 "callbacks":[run_telemetry],
-                "metadata": {"native_computer":computer_run is not None,
+                "metadata": {"native_computer":computer_run is not None, "computer_only":computer_only,
                              "model_route": model_route,
                              "selected_model": selected_model.model_name if hasattr(selected_model, "model_name") else None},
             }
@@ -4691,9 +4705,11 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                     await asyncio.gather(turn,return_exceptions=True)
             elif authority is None:
                 from .workflow_conversation import results as workflow_results, context_messages
-                background = context_messages(await workflow_results(db, user, conversation_id, limit=12))
-                from .mcp_actions import context_messages as mcp_context_messages
-                background.extend(mcp_context_messages(await _conversation_mcp_updates(request,user,conversation_id)))
+                background = []
+                if not computer_only:
+                    background = context_messages(await workflow_results(db, user, conversation_id, limit=12))
+                    from .mcp_actions import context_messages as mcp_context_messages
+                    background.extend(mcp_context_messages(await _conversation_mcp_updates(request,user,conversation_id)))
                 recovery_objective=({"root_request_id":str(objective_root),"message":objective_message,
                     "parent_request_id":str(continuation_parent) if continuation_parent is not None else None}
                     if original_objective_available and objective_root is not None and payload.request_id is not None else None)

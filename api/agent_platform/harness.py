@@ -1,9 +1,4 @@
-"""Opt-in, bounded Deep Agents harness for the DragonZpyder core.
-
-No network, computer, MCP, or workspace tools are granted here.
-The virtual StateBackend is checkpointed by LangGraph; it does not touch
-the Railway container's host filesystem.
-"""
+"""Compose the bounded Deep Agents graphs and their authorized tool bindings."""
 from __future__ import annotations
 
 import os
@@ -543,6 +538,97 @@ def bounded_inference_recovery(telemetry=None):
             return result
 
     return retry_provider_failure
+
+
+def build_computer_harness(model, checkpointer, *, computer_run=None, computer_artifacts=None, telemetry=None):
+    """Compose the single-agent Personal profile over an admitted workspace."""
+    from langchain.agents.middleware import wrap_model_call, wrap_tool_call
+    from langchain_core.messages import ToolMessage
+    from .computer_run import ComputerRun, computer_tools
+    from .computer_artifacts import ComputerArtifacts, computer_artifact_tools
+    from .computer_filesystem import ComputerFilesystem
+
+    if computer_run is not None and not isinstance(computer_run, ComputerRun):
+        raise ValueError("Trusted computer run required")
+    if computer_artifacts is not None and (
+        not isinstance(computer_artifacts, ComputerArtifacts) or computer_artifacts.run is not computer_run
+    ):
+        raise ValueError("Artifact binding must belong to the authorized computer run")
+
+    tools = [item for item in computer_tools(computer_run)
+             if item.name in {"computer_python", "computer_shell"}] if computer_run is not None else []
+    if computer_artifacts is not None:
+        tools.extend(item for item in computer_artifact_tools(computer_artifacts)
+                     if item.name in {"computer_import_attachment", "computer_publish_file"})
+    allowed = {item.name for item in tools}
+    if computer_run is not None:
+        allowed.update(VIRTUAL_TOOLS)
+
+    # Deep Agents may construct a default general-purpose delegate with an
+    # empty subagents list. Replace its middleware before graph compilation.
+    @wrap_model_call(name="SubAgentMiddleware")
+    async def single_agent_tools(request, handler):
+        visible = [] if computer_run is None or computer_run.failure_code else [
+            item for item in request.tools if getattr(item, "name", None) in allowed
+        ]
+        overrides = {"tools": visible}
+        if not visible:
+            overrides["tool_choice"] = None
+        return await handler(request.override(**overrides))
+
+    @wrap_tool_call
+    async def allow_workspace_dispatch(request, handler):
+        name = request.tool_call["name"]
+        if name not in allowed or computer_run.failure_code:
+            return ToolMessage(content="This tool is unavailable for this request.",
+                               name=name, tool_call_id=request.tool_call["id"], status="error")
+        return await handler(request)
+
+    checkpoint_state = StateBackend()
+    limit = PRODUCTION_MODEL_TURNS if os.getenv("RAILWAY_ENVIRONMENT_NAME") == "production" else 16
+    if telemetry is not None and hasattr(telemetry, "record_scoped_limits"):
+        telemetry.record_scoped_limits("supervisor", {"model_calls": limit})
+        if computer_run is not None:
+            grant = computer_run._grant
+            telemetry.record_scoped_limits("computer", {
+                "computer_calls": grant.max_calls, "deadline_ms": grant.deadline_seconds * 1000,
+            })
+    prompt = (
+        "You are DragonZpyder. Answer directly when tools are unnecessary. "
+        "Use only the tools provided. Report real results and failures, and never "
+        "replay a write with an unconfirmed outcome."
+    )
+    if computer_run is not None:
+        prompt += (
+            "\nUse built-in file tools under /workspace. A file there is the same file "
+            "at the corresponding relative path in computer_python or computer_shell. "
+            "Use Python for computation and file generation, and shell for installed CLI utilities. "
+            "The Computer workspace is isolated and offline. Import authorized attachments by exact "
+            "file ID, inspect the actual results, and publish requested deliverables using their "
+            "workspace-relative paths. A local file becomes downloadable after publication."
+        )
+        if computer_run.persistent_files_enabled:
+            prompt += " Files may persist across conversations. Inspect paths before modifying existing user files."
+
+    return create_deep_agent(
+        model=model, tools=tools, backend=checkpoint_state, checkpointer=checkpointer,
+        system_prompt=prompt, subagents=[],
+        permissions=[
+            FilesystemPermission(operations=["read"], paths=["/"], mode="allow"),
+            FilesystemPermission(operations=["read", "write"], paths=["/workspace", "/workspace/**"], mode="allow"),
+            FilesystemPermission(operations=["read", "write"], paths=["/**"], mode="deny"),
+        ],
+        middleware=[
+            *early_gateway_compaction(model, checkpoint_state),
+            FilesystemMiddleware(backend=ComputerFilesystem(computer_run), tools=list(VIRTUAL_TOOLS),
+                                 tool_token_limit_before_evict=None, offload_binary_content=False),
+            single_agent_tools, allow_workspace_dispatch, correlated_tool_dispatch(telemetry),
+            failure_aware_tool_strategy(), stop_repeating_agent,
+            *([bounded_inference_recovery(telemetry)] if os.getenv("DRAGONZPYDER_AGENT_USE_GATEWAY") == "1" else []),
+            ObservedModelCallLimitMiddleware(telemetry, "supervisor", run_limit=limit, exit_behavior="error"),
+            bounded_finalization(limit),
+        ],
+    )
 
 
 def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthetic_tools=None, delegated_tools=None, computer_run=None, computer_artifacts=None, artifact_tools=None, media_run=None, workflow_tools=None, memory_tools=None, product_tools=None, product_surface="dragonzpyder", interaction_modality="text", telemetry=None, client_surface=None, client_timezone=None, research_source_records=None, research_source_persist=None, research_answer_review=None, voice_readonly=False, voice_context=()):
