@@ -15,6 +15,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     fonts-dejavu fonts-liberation libreoffice-writer libreoffice-calc libreoffice-impress texlive-latex-base texlive-latex-extra \
     texlive-fonts-recommended texlive-science dvisvgm imagemagick pandoc \
     libegl-mesa0 libgl1-mesa-dri libgles2 openscad freecad \
+    libreoffice-draw libreoffice-math qpdf ghostscript graphviz inkscape \
+    fontconfig fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji \
+    tesseract-ocr-spa tesseract-ocr-fra tesseract-ocr-deu tesseract-ocr-hin tesseract-ocr-nep tesseract-ocr-ara tesseract-ocr-chi-sim \
+    sqlite3 xmlstarlet p7zip-full sox libsox-fmt-all libmagic1 gdal-bin proj-bin \
     && rm -rf /var/lib/apt/lists/* \
     && chmod u-s,g-s /usr/bin/bwrap
 RUN /usr/bin/python3 -m venv --copies /opt/operly-py \
@@ -25,6 +29,15 @@ RUN /usr/bin/python3 -m venv --copies /opt/operly-py \
        'scikit-learn>=1.5,<2' 'scikit-image>=0.24,<1' 'seaborn>=0.13,<1' \
        'plotly>=5.24,<7' 'networkx>=3.3,<4' 'trimesh>=4.5,<5' \
        'moviepy>=2.1,<3' 'pydub>=0.25,<1' 'xlsxwriter>=3.2,<4' \
+       'pdfplumber>=0.11,<1' 'pikepdf>=9,<11' 'weasyprint>=62,<70' 'cairosvg>=2.7,<3' \
+       'svgwrite>=1.4,<2' 'qrcode>=7.4,<9' 'python-barcode>=0.15,<1' 'pytesseract>=0.3,<1' \
+       'ebooklib>=0.18,<1' 'markdown>=3.6,<4' 'jinja2>=3.1,<4' 'python-magic>=0.4,<1' \
+       'icalendar>=6,<8' 'vobject>=0.9,<1' 'ofxparse>=0.21,<1' 'rapidfuzz>=3,<4' \
+       'statsmodels>=0.14,<1' 'pyreadstat>=1.2,<2' 'h5py>=3.11,<4' 'xarray>=2024.6,<2027' \
+       'netCDF4>=1.7,<2' 'uproot>=5.3,<6' 'astropy>=6,<8' 'biopython>=1.83,<2' \
+       'pydicom>=3,<4' 'nibabel>=5.2,<6' 'ezdxf>=1.3,<2' 'meshio>=5.3,<6' \
+       'shapely>=2,<3' 'pyproj>=3.6,<4' 'rasterio>=1.3,<2' 'geopandas>=1,<2' \
+       'gpxpy>=1.6,<2' 'mutagen>=1.47,<2' 'mido>=1.3,<2' \
     && chmod -R a+rX,go-w /opt/operly-py
 # Manim 0.19 uses PyAV's automatic encoder threading. Bound the encoder
 # explicitly to fit the existing per-process address-space and PID limits.
@@ -34,6 +47,14 @@ RUN /opt/operly-py/bin/pip check \
     && /opt/operly-py/bin/python -c "import manim, cv2, sympy, sklearn, skimage, seaborn, plotly, networkx, trimesh, moviepy, pydub, xlsxwriter" \
     && command -v latex && command -v dvisvgm && command -v pandoc && command -v ffprobe
 RUN command -v openscad && command -v freecadcmd
+# Check the declared CPU toolkit during image build; the existing guest
+# qualification independently tests representative outputs under isolation.
+RUN /opt/operly-py/bin/pip check \
+    && /opt/operly-py/bin/python -c "import pdfplumber,pikepdf,weasyprint,cairosvg,svgwrite,qrcode,barcode,pytesseract,ebooklib,markdown,jinja2,magic" \
+    && /opt/operly-py/bin/python -c "import icalendar,vobject,ofxparse,rapidfuzz,statsmodels,pyreadstat,h5py,xarray,netCDF4,uproot,astropy" \
+    && /opt/operly-py/bin/python -c "import Bio,pydicom,nibabel,ezdxf,meshio,shapely,pyproj,rasterio,geopandas,gpxpy,mutagen,mido" \
+    && for cli in libreoffice qpdf gs dot inkscape fc-list sqlite3 xmlstarlet 7z sox gdalinfo proj; do command -v "$cli" || exit 1; done \
+    && for lang in eng spa fra deu hin nep ara chi_sim; do tesseract --list-langs | grep -Fx "$lang" || exit 1; done
 # A small reviewed offline package cache. Install into user workspace only.
 RUN mkdir -p /opt/dz-wheelhouse \
     && /opt/operly-py/bin/pip download --only-binary=:all: --dest /opt/dz-wheelhouse \
