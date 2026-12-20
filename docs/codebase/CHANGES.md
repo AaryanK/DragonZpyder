@@ -6,6 +6,15 @@
 - The foreground managed MCP read primitives identify admitted actions and redirect to the existing action schema and preparation paths; discovery advertises the correct route. The read invocation path never dispatches a mutation or bypasses account consent, provider approval or schema validation.
 - Regression coverage includes old streamed publication receipts, cross-conversation and cross-owner denial, incorrect digests, unconfirmed events and action routing without mutation dispatch. Specialist delegation and workflow exposure are unchanged.
 
+- `api/agent_platform/first_party_chat.py`: Collect computer-generated publication receipts even when standalone native artifact tools are not bound.
+- `api/agent_platform/artifacts.py`: Bind previously streamed publication metadata to a completed same-conversation request and exact artifact digest.
+- `api/agent_platform/computer_artifacts.py`: Document the existing authenticated same-conversation import capability.
+- `api/agent_platform/mcp_broker.py`: Safely identify action schema metadata and redirect attempted write calls to the separate approval-aware action path.
+- `api/agent_platform/mcp_managed_catalog.py`: Bind foreground-only action redirects, advertise invocation routes and correctly classify configured approvals.
+- `api/agent_platform/harness.py`: Give the reduced harness explicit read-versus-action tool selection instructions.
+- `api/tests/test_harness_tool_acceptance.py`: Verify action routing never dispatches an action through the read primitive.
+- `api/tests/test_shared_artifacts_postgres.py`: Verify previous streamed publication access and reject invalid digests and out-of-scope references.
+
 
 ## 2026-12-20 — Reduced harness MCP primitives
 
