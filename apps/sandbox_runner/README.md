@@ -1,5 +1,40 @@
 # DragonZpyder isolated computer execution plane
 
+## Specialist CPU workstation (stacked candidate)
+
+The expanded service may use the operator-only variable
+`DRAGONZPYDER_NAMESPACE_GUEST_MEMORY_MIB=3072` **only** with
+`DRAGONZPYDER_NAMESPACE_MAX_SESSIONS=1`. Default remains 1024 MiB. This is the
+hard per-process virtual address-space limit; it is not a per-task cgroup,
+memory reservation, or guarantee of usable resident memory. Operator must
+measure aggregate service memory and leave controller/guest headroom. Existing
+process count, file size, filesystem quotas, timeouts, offline syscall filter,
+UID, cleanup and no-secret mounts remain unchanged. No user/model request can
+set this variable. The guest receives only the bounded value via trusted
+namespace arguments. The only additional configuration bind is the read-only
+image-owned /etc/R directory for Debian R.
+
+The candidate adds Blender (CPU/background), R and ggplot2/data.table/jsonlite,
+QGIS and Debian PyQGIS, KiCad 6 pcbnew plus symbol and footprint data,
+ngspice and Icarus Verilog, CadQuery and build123d, Music21 and MuseScore 3,
+PptxGenJS 4.0.1 under /usr/local/share/dz-js, and pinned experimental PyROOT
+6.42.2a1 (upstream PyPI distribution is alpha; not certified stable ROOT).
+Use /usr/bin/python3 for Debian QGIS/pcbnew bindings; Python package imports
+under computer_python still require actual guest verification. Do not promise
+newer KiCad CLI or broad native desktop support. ManimGL and GPU remain deferred.
+
+CI builds the candidate image, runs the unchanged default-profile gates, then
+runs `DRAGONZPYDER_NAMESPACE_QUALIFY_ONLY=1 DRAGONZPYDER_NAMESPACE_GUEST_MEMORY_MIB=3072 DRAGONZPYDER_NAMESPACE_MAX_SESSIONS=1 node workstation_heavy_qualification.mjs`
+in a separate credential-free container. Each specialist uses a new bounded
+guest and checks actual file or numerical readback. A failure in Blender or
+Qt-based engines under offline/no-socket policy or the unchanged 32 MiB
+per-file resource limit blocks qualification rather than changing those
+boundaries. Prior Blender SIGXFSZ and ManimGL GL/memory failures remain
+historical evidence. Before release verify exact image build, sizes, licenses,
+vulnerabilities, workload limits, cold start, actual Railway deployment and
+signed synthetic readback; do not execute customer work via direct SSH.
+Do not enable the expanded profile until approved following qualification.
+
 ## Extended open-source productivity toolkit (candidate, 2026-12-19)
 
 This additive image increment builds on the prior CPU workstation candidate. It
@@ -22,7 +57,7 @@ A failed dependency, oracle or receipt blocks qualification. No test is run in
 a customer session. No new sockets, capabilities, secrets, network, writable
 image paths, time/memory quotas or external services are authorized. Test build
 size, cold start and aggregate resource use before operator-approved release.
-Large desktop applications, Blender/ManimGL, full QGIS/R/ROOT toolchains and GPU
+Heavy desktop engines are separately covered by the stacked specialist candidate; ManimGL and GPU
 workloads remain deferred; a reviewed specialist runtime is preferable to
 inflating the 1 GiB guest budget or relaxing isolation. Audit dependency
 licenses and vulnerabilities before distribution. Build and live qualification
@@ -47,7 +82,7 @@ and checks dimensions, duration and full decoding. Both checks must pass before
 rollout. Check image size, cold start, memory and existing MCP/Computer regression
 tests before deploying. Build-time imports alone do not prove guest execution.
 
-Additional CPU capabilities are FreeCAD and OpenSCAD. Run `DRAGONZPYDER_NAMESPACE_QUALIFY_ONLY=1 node workstation_extended_qualification.mjs` in the dedicated qualification deployment to test the retained CAD engines, offline packages and extended commands. Blender and ManimGL are intentionally excluded from the image and release gate; earlier failures remain recorded. No relaxation of UNIX socket or network isolation is introduced.
+Additional CPU capabilities are FreeCAD and OpenSCAD. Run `DRAGONZPYDER_NAMESPACE_QUALIFY_ONLY=1 node workstation_extended_qualification.mjs` in the dedicated qualification deployment to test the retained CAD engines, offline packages and extended commands. Blender was excluded from the baseline gate; the specialist candidate adds an independent CPU Blender check. ManimGL remains excluded and earlier failures remain recorded. No relaxation of UNIX socket or network isolation is introduced.
 The candidate wheelhouse supports offline project-local Python installation
 from a small reviewed cache; approved local wheels can also be used. Arbitrary
 online package fetching and system package installation by users are not supported.
