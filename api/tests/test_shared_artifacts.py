@@ -103,11 +103,55 @@ def test_typed_spreadsheet_tool_schema_exposes_rows_and_formula_mapping():
 
 
 def test_production_small_file_count_limit_keeps_byte_budget(monkeypatch):
-    from agent_platform.artifacts import storage_limits,OWNER_QUOTA
+    from agent_platform.artifacts import storage_limits
+    monkeypatch.delenv("DRAGONZPYDER_ARTIFACT_ADMIN_OWNER_ID",raising=False)
     monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME","production")
-    assert storage_limits()==(1000,OWNER_QUOTA)
+    assert storage_limits(owner="regular-owner")== (1000,1024**3)
     monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME","staging")
-    assert storage_limits()==(100,OWNER_QUOTA)
+    assert storage_limits(owner="regular-owner")== (100,1024**3)
+
+
+def test_artifact_admin_quota_requires_exact_configured_owner(monkeypatch):
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME","production")
+    admin="00000000-0000-4000-8000-000000000001"
+    other="00000000-0000-4000-8000-000000000002"
+    monkeypatch.setenv("DRAGONZPYDER_ARTIFACT_ADMIN_OWNER_ID",admin)
+    assert artifacts.storage_limits(owner=admin)==(1000,10*1024**3)
+    for owner in (other,admin+"-other","admin","",None):
+        assert artifacts.storage_limits(owner=owner)==(1000,1024**3)
+    for empty in ("", " "):
+        monkeypatch.setenv("DRAGONZPYDER_ARTIFACT_ADMIN_OWNER_ID",empty)
+        assert artifacts.storage_limits(owner=admin)==(1000,1024**3)
+        assert artifacts.storage_limits(owner="")== (1000,1024**3)
+
+
+@pytest.mark.parametrize("is_admin,limit",[(False,1024**3),(True,10*1024**3)])
+def test_artifact_quota_usage_and_capacity_share_owner_entitlement(monkeypatch,is_admin,limit):
+    import asyncio
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME","production")
+    monkeypatch.setenv("DRAGONZPYDER_ARTIFACT_ADMIN_OWNER_ID","admin-subject")
+    owner="admin-subject" if is_admin else "regular-subject"
+    class DB:
+        files=1
+        used=limit-1
+        async def fetchrow(self,sql,subject):
+            assert subject==owner
+            assert "owner_id=$1" in sql and "storage_state<>'deleted'" in sql
+            return {"files":self.files,"bytes":self.used}
+    async def run():
+        db=DB()
+        usage=await artifacts.storage_usage(db,owner=owner)
+        assert usage=={"files":1,"bytes":limit-1,"file_limit":1000,"byte_limit":limit}
+        assert await artifacts.require_capacity(db,owner=owner,size=1)==usage
+        with pytest.raises(HTTPException) as excess:
+            await artifacts.require_capacity(db,owner=owner,size=2)
+        assert excess.value.status_code==429
+        db.files=1000
+        db.used=1
+        with pytest.raises(HTTPException) as count:
+            await artifacts.require_capacity(db,owner=owner,size=1)
+        assert count.value.status_code==429
+    asyncio.run(run())
 
 
 def test_editor_source_is_encrypted_and_bound_to_file_owner_and_digest(monkeypatch):
