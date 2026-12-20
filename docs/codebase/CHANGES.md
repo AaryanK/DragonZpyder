@@ -1,5 +1,12 @@
 # Codebase change records
 
+## 2026-12-20 — Persistent computer mount initialization
+
+- `apps/sandbox_runner/namespace_guest.py`: Accepts an already-mounted owner workspace directory without removing its contents, rejects non-directories, and classifies OS error subclasses with a sanitized diagnostic.
+- `apps/sandbox_runner/test_runtime_expansion.py`: Checks that guest initialization preserves existing files in an authorized owner workspace.
+
+The real restart qualification must pass before enabling persistent files in Railway production. The currently deployed transient workstation is unaffected.
+
 ## 2026-12-20 — RISC computer workstation expansion candidate
 
 - `api/agent_platform/computer_run.py`: Normalizes isolated workspace cwd aliases, exposes first-command inventory, keeps structured process diagnostics and scopes continuation guidance to a single request.

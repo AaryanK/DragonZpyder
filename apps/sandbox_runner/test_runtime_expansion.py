@@ -44,6 +44,17 @@ class RuntimeExpansionTests(unittest.TestCase):
             guest.resource_limits(persistent=True)
             self.assertIn(unittest.mock.call(guest.resource.RLIMIT_FSIZE,(256*1024**2,)*2),setter.call_args_list)
 
+    def test_workspace_initialization_retains_existing_owner_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "work"
+            root.mkdir(mode=0o700)
+            (root / "build.py").write_text("print(42)")
+            state = Path(tmp) / "state"
+            with patch.object(guest, "ROOT", root), patch.object(guest, "STATE", state):
+                guest.initialize_workspace()
+            self.assertEqual((root / "build.py").read_text(), "print(42)")
+            self.assertTrue(state.is_dir())
+
     def test_local_network_legacy_denied(self):
         with patch.object(tool,"session_meta",return_value={"isolation":"legacy","localNetwork":True}):
             self.assertFalse(tool.namespace_local_network())
