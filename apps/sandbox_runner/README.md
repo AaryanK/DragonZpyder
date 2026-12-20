@@ -1,5 +1,13 @@
 # DragonZpyder isolated computer execution plane
 
+## CAD and browser runtime qualification candidate
+
+- Both computer execution interfaces use the shared application Python. The namespace image exposes Debian FreeCAD modules from the immutable `/usr/lib/freecad-python3/lib` directory and defaults Qt to offscreen. Use separate processes for FreeCAD and Python OCP-based engines.
+- The candidate includes CadQuery 2.7.0, build123d 0.10.0, their compatible OCP runtime, and Manifold3D for Trimesh Boolean operations. Verify real imports and rendered/exported results before claiming a CAD workload succeeded.
+- Use `from dz_runtime import launch_chromium` with Playwright, explicitly selecting the installed Debian browser rather than attempting to download a bundled browser. Use `software_webgl=True` only for local WebGL tests; verify that a WebGL context actually exists. This helper is for the isolated offline Computer, not an online browser entitlement.
+- A nonzero exit now carries a fixed advisory `failure_category`, `failure_hint` and a bounded `stderr_tail` in the authorized tool response. Railway and request evidence logs retain only finite categories and exit/signal metadata, never raw subprocess output. Treat the category as a hint, not proof of cause.
+- The existing CPU workstation workflow builds the exact image, checks the namespace policy, and exercises both shell and Python CAD, browser rendering, WebGL and error receipt probes. Production rollout and authenticated user-workload verification remain separate gates.
+
 ## CPU workstation expansion (candidate)
 
 The expanded candidate uses the same image-owned application Python for shell and Python execution, including child Python processes. It exposes an exact build-generated package inventory on the first command result. Its per-process sparse virtual address-space ceiling is 2 TiB to accommodate Chromium/V8 virtual reservations, with a 4 GiB writable data-segment ceiling, process limit 128 and descriptor limit 512. The sparse address reservation is not a RAM reservation. Railway still enforces aggregate resources; this is not per-user memory accounting. Snapshot mode retains the 20 MB individual snapshot and 32 MB total bounds. All namespace processes have a 256 MiB individual file-write ceiling, including multimedia temporary/shared-memory mappings. Snapshot mode still retains significantly smaller workspace snapshot and tmpfs bounds. Persistent disk mode permits 256 MiB file writes; publication retains the existing artifact transfer limit. Larger media should be compressed or segmented until a separately verified streaming transfer is available.

@@ -1,5 +1,22 @@
 # Codebase change records
 
+## 2026-12-20 — CAD workstation and nonzero-exit diagnostics
+
+- `apps/sandbox_runner/Dockerfile.namespace`: Installs compatible immutable CAD B-rep and mesh Boolean engines, provisions the offline browser helper, and gates the image build on actual CAD computations.
+- `apps/sandbox_runner/dz_runtime.py`: Provides the system Chromium launch recipe and explicit software WebGL option; reports fixed native software paths without granting networking.
+- `apps/sandbox_runner/computer_tool.py`: Adds the read-only Debian FreeCAD module path to the shared interpreter, configures offscreen Qt, and preserves a bounded stderr tail plus advisory failure category.
+- `apps/sandbox_runner/namespace_backend.mjs`: Qualifies the shared Chromium launcher, exposes runtime guidance and logs finite process and helper failure categories without private command or output text.
+- `apps/sandbox_runner/test_runtime_expansion.py`: Verifies fixed error categories, bounded stderr tails, offscreen configuration and Chromium helper options.
+- `apps/sandbox_runner/workstation_extended_qualification.mjs`: Adds real isolated shell and Python CAD Boolean probes, STEP round trips, STL and GLB exports, WebGL and synthetic failure receipts.
+- `api/agent_platform/computer_capabilities.py`: Aligns model-facing package, headless browser and native CAD guidance with the updated offline image.
+- `api/agent_platform/computer_run.py`: Retains structured failure hints and a bounded stderr tail even when verbose output is truncated for the model.
+- `api/agent_platform/harness.py`: Directs the reduced single-agent profile toward verified offline browser and CAD methods and away from retries of the same failed command.
+- `api/agent_platform/run_telemetry.py`: Maps only allowlisted advisory nonzero-exit categories for trusted Python and shell error envelopes into request diagnostics.
+- `api/admin_evidence.py`: Allows those fixed diagnostic categories in sanitized admin request exports without exposing raw process output.
+- `api/tests/test_admin_evidence.py`: Covers allowlisted computer failure hints, unknown category fallback, and scope and error-status checks.
+
+Local Python unit, scope, CAD Boolean and STEP round-trip tests passed. Existing CPU workstation CI builds and qualifies the actual namespace image; production remains unchanged until CI and authenticated qualification. No new network access, specialist delegation, or workspace entitlement.
+
 ## 2026-12-20 — First-party MCP action routing and computer publication continuity
 
 - First-party computer-only text requests collect committed artifact receipts even without native artifact tools. Older same-conversation published files can be rediscovered using exact digest-bound server-authored integrity-verified progress events in completed request receipts.
