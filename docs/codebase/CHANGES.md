@@ -1,5 +1,12 @@
 # Codebase change records
 
+## Extended open-source CPU toolkit (2026-12-19, candidate)
+
+- `apps/sandbox_runner/Dockerfile.namespace`: extend the existing namespace image with office/PDF, fonts and multilingual OCR, vector/diagram, publishing, calendar/finance file parsers, local data utilities, audio/MIDI, GIS/CAD interchange and scientific file dependencies. Build checks importability, CLI and language presence and pip dependency consistency. Installation is build-only, root-owned and read-only in guest execution; no runtime network, permissions, resource or isolation changes. Dependency licensing/security, image size, cold-start and actual guest support require verification.
+- `apps/sandbox_runner/workstation_extended_qualification.mjs`: extend the existing credential-free qualification, invoked by CPU workstation CI, with representative actual namespace output and readback checks for Office→PDF, vector rendering, SQLite, SoX, OCR languages, HTML/PDF, SVG/QR/barcode/EPUB, HDF5/NetCDF/ROOT, regression, GeoTIFF, DXF, ICS and MIDI. Independent bounded invocations preserve the existing isolation and cleanup gates; no failed probe is reported as passed. No medical, financial or engineering correctness claim.
+- `api/agent_platform/computer_capabilities.py`: name the new candidate dependencies in the existing model-facing manifest and insist on availability/readback checks and unchanged offline restrictions. Existing grants, tools and providers are unaffected.
+- Existing `apps/sandbox_runner/README.md` and `docs/codebase/FILE_INDEX.md` record the candidate inventory and qualification boundaries. No new paths or entrypoints. Full build, source-index generation in exact checkout, CI, image size/resource review and actual Railway qualification are pending; no deployment or feature-flag change is authorized by this candidate. Heavy/GPU tools remain deferred.
+
 ## PR 411: exclude unqualified scholarly provider (2026-12-17)
 
 - `api/agent_platform/mcp_adapter.py`: retire anonymous Consensus preset after observed HTTP 401. Ignore stale public opt-in, reject explicit generic public/direct bindings by ID or origin, and preserve other reviewed providers and enforced egress.

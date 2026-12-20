@@ -96,6 +96,20 @@ Computer capability manifest (declared sandbox template; not live verification):
 - Additional CPU applications: OpenSCAD CLI and FreeCAD's command-line engine.
   Verify executable availability and actual output before promising results.
   Blender and ManimGL are deferred and not included in this release.
+- Extended open-source CPU toolkit (candidate image, verify locally first):
+  LibreOffice headless, QPDF, Ghostscript, Inkscape, Graphviz, Noto fonts and
+  multilingual Tesseract (English, Spanish, French, German, Hindi, Nepali,
+  Arabic and Simplified Chinese). Use command -v and a small real output probe.
+  PDF/HTML/SVG/publishing: pdfplumber, pikepdf, WeasyPrint, CairoSVG, SVGWrite,
+  qrcode, python-barcode, EbookLib, Markdown, Jinja2, pytesseract, python-magic.
+  Data/business: statsmodels, pyreadstat, RapidFuzz, sqlite3 CLI, icalendar,
+  vobject, ofxparse, XMLStarlet and 7z. Audio/MIDI: SoX, mutagen, mido.
+  GIS/CAD exchange: GDAL/PROJ CLI, rasterio, geopandas, shapely, pyproj, gpxpy,
+  ezdxf, meshio. Scientific files: h5py, xarray, netCDF4, uproot, astropy,
+  Bio (Biopython), pydicom and nibabel. Use format-specific readback; file
+  access does not certify clinical, engineering or financial conclusions.
+  Keep commands small and offline. These applications may still fail under
+  the current process/memory/socket restrictions; never bypass them.
 - For cached Python installation use the exact offline pip command above.
   User-supplied authorized local wheels can be installed into a project directory
   with --no-index. Never install into the image or attempt privileged installation.
