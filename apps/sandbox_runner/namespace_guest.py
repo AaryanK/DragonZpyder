@@ -116,9 +116,12 @@ def capture():
 
 
 def resource_limits(cpu_seconds=75):
-    # Railway caps aggregate service CPU/RAM. One invocation at a time; the
-    # additional per-process limits are not misrepresented as task cgroups.
-    for kind, value in ((resource.RLIMIT_AS, 1024**3), (resource.RLIMIT_NPROC, 96),
+    # Railway caps the aggregate service. This is an operator-set per-process
+    # address-space limit, not a per-task memory cgroup or RAM reservation.
+    address_space = os.environ.get("DZ_GUEST_ADDRESS_SPACE_MIB", "1024")
+    if address_space not in ("1024", "3072"):
+        raise RuntimeError("Invalid trusted guest address-space setting")
+    for kind, value in ((resource.RLIMIT_AS, int(address_space) * 1024**2), (resource.RLIMIT_NPROC, 96),
                         (resource.RLIMIT_NOFILE, 256), (resource.RLIMIT_FSIZE, 32 * 1024**2),
                         (resource.RLIMIT_CPU, cpu_seconds), (resource.RLIMIT_CORE, 0)):
         resource.setrlimit(kind, (value, value))
