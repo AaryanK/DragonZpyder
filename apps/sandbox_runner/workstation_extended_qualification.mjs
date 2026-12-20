@@ -10,8 +10,9 @@ assert.throws(()=>parseToolArguments("terminal.exec",{background:true},120));
 
 if(process.env.DRAGONZPYDER_NAMESPACE_QUALIFY_ONLY!=="1")throw new Error("Dedicated qualification only");
 
-// Blender and ManimGL are intentionally outside this release; no passing receipt is claimed.
-console.log("DZ_WORKSTATION_DEFERRED blender manimgl");
+// Default-profile gates do not exercise Blender; the specialist profile has
+// a separate real Blender gate. ManimGL remains deferred.
+console.log("DZ_WORKSTATION_DEFAULT_PROFILE_DEFERRED blender manimgl");
 const probes={
 
   // All CLI probes are synthetic, offline, and must succeed inside the real guest.
