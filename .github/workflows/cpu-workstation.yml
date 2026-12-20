@@ -44,6 +44,7 @@ jobs:
         run: |
           npm ci
           npm test
+          python -m unittest -v test_runtime_expansion
           node --check workstation_qualification.mjs
           node --check workstation_extended_qualification.mjs
 
@@ -83,3 +84,11 @@ jobs:
           docker run "${flags[@]}" -e DRAGONZPYDER_NAMESPACE_QUALIFY_ONLY=1 dz-workstation-ci
           docker run "${flags[@]}" -e DRAGONZPYDER_NAMESPACE_QUALIFY_ONLY=1 --entrypoint node dz-workstation-ci workstation_qualification.mjs
           docker run "${flags[@]}" --memory 2g --memory-swap 2g --cpus 2 -e DRAGONZPYDER_NAMESPACE_QUALIFY_ONLY=1 --entrypoint node dz-workstation-ci workstation_extended_qualification.mjs
+      - name: Qualify persistent recovery across container restart
+        run: |
+          volume="dz-workstation-qualification-${{ github.run_id }}-${{ github.run_attempt }}"
+          docker volume create "$volume"
+          trap 'docker volume rm "$volume"' EXIT
+          flags=(--rm --network none --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined --memory 2g --memory-swap 2g --cpus 2)
+          docker run "${flags[@]}" --mount "type=volume,src=$volume,dst=/dz-computer-data" -e DRAGONZPYDER_NAMESPACE_QUALIFY_ONLY=1 --entrypoint node dz-workstation-ci persistent_recovery_qualification.mjs write
+          docker run "${flags[@]}" --mount "type=volume,src=$volume,dst=/dz-computer-data" -e DRAGONZPYDER_NAMESPACE_QUALIFY_ONLY=1 --entrypoint node dz-workstation-ci persistent_recovery_qualification.mjs read

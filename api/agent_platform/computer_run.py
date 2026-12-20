@@ -455,7 +455,10 @@ def computer_tools(run: ComputerRun) -> list:
     if max_deadline not in (60,120,480):
         max_deadline = 60
 
+    capability_reported = False
+
     async def execute(tool_id: str, args: dict):
+        nonlocal capability_reported
         try:
             output = await run.execute(tool_id, args)
         except ComputerAdmissionDenied as denied:
@@ -464,37 +467,54 @@ def computer_tools(run: ComputerRun) -> list:
             raise ToolException("Sandbox bootstrap failed; VM destruction confirmed. No code executed.") from None
         except Exception:
             if run.failure_code:
-                raise ToolException("Computer run blocked: "+run.failure_code+". Do not retry native computer tools for this request.") from None
+                raise ToolException("Computer run blocked: "+run.failure_code+". Only the current request is blocked. A subsequent request has a new execution authorization; inspect its workspace and reconcile any unknown effects before resuming.") from None
             raise ToolException("Computer operation unavailable or unconfirmed; do not replay blindly") from None
         # Preserve useful stdout/stderr for repair while bounding model context.
         if not isinstance(output, dict):
             raise ToolException("Invalid computer response") from None
         safe = {k: v for k, v in output.items() if k not in {"id", "session_id", "sandbox_id"}}
+        report_capabilities = "capabilities" in safe and not capability_reported
+        if "capabilities" in safe:
+            if capability_reported:
+                safe.pop("capabilities", None)
+            else:
+                capability_reported = True
         packed = json.dumps(safe, default=str, ensure_ascii=False)
         if len(packed) > 32000:
-            safe = {"preview": packed[:30000], "truncated": True,
-                    "ok": output.get("ok") is True}
+            safe = {"preview": packed[:26000], "truncated": True,
+                    "ok": output.get("ok") is True,
+                    **{k: output[k] for k in ("exit_code","process_returncode","termination_signal","shell_signal_hint","failure_reason","timed_out") if k in output}}
+            if report_capabilities:
+                safe["capabilities"] = output["capabilities"]
         if (output.get("ok") is not True or output.get("timed_out") is True
                 or ("exit_code" in output and output["exit_code"] != 0)):
             raise ToolException(json.dumps(safe, default=str)) from None
         return safe
 
+    def command_cwd(value: str) -> str:
+        # Absolute aliases refer only to the same isolated workspace root.
+        if value in ("/workspace", "/workspace/work"):
+            return "."
+        if isinstance(value, str) and value.startswith("/workspace/work/"):
+            value = value[len("/workspace/work/"):]
+        return _path(value)
+
     @tool
     async def computer_shell(command: str, cwd: str = ".", timeout_seconds: int = 30) -> dict:
-        """Run a bounded shell command in the isolated task VM, not the API host. Network is off."""
+        """Run a bounded shell command in the isolated computer. Use workspace-relative cwd (default .), python/python3 from the shared application environment, and installed utilities. External network is off."""
         if not isinstance(command, str) or not 1 <= len(command) <= 16000:
             raise ToolException("Invalid bounded shell command")
         if not 1 <= timeout_seconds <= max_deadline:
             raise ToolException("Invalid command deadline")
-        return await execute("terminal.exec", {"command":command, "cwd":_path(cwd),
+        return await execute("terminal.exec", {"command":command, "cwd":command_cwd(cwd),
                                                 "timeout_seconds":timeout_seconds})
 
     @tool
     async def computer_python(code: str, cwd: str = ".", timeout_seconds: int = 30) -> dict:
-        """Execute Python in the isolated task VM; suitable for deterministic computation and tests."""
+        """Execute Python in the isolated computer using the shared application packages. Use workspace-relative cwd (default .); inspect importlib.metadata for installed versions."""
         if not isinstance(code, str) or not 1 <= len(code) <= 32000 or not 1 <= timeout_seconds <= max_deadline:
             raise ToolException("Invalid bounded Python request")
-        return await execute("python.exec", {"code":code, "cwd":_path(cwd),
+        return await execute("python.exec", {"code":code, "cwd":command_cwd(cwd),
                                               "timeout_seconds":timeout_seconds})
 
     @tool

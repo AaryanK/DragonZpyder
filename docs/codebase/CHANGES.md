@@ -1,5 +1,24 @@
 # Codebase change records
 
+## 2026-12-20 — RISC computer workstation expansion candidate
+
+- `api/agent_platform/computer_run.py`: Normalizes isolated workspace cwd aliases, exposes first-command inventory, keeps structured process diagnostics and scopes continuation guidance to a single request.
+- `api/agent_platform/harness.py`: Advertises the shared interpreter, installed capabilities, offline discovery and safe continuation.
+- `api/agent_platform/run_telemetry.py`: Classifies process termination and confirmed recovery failures in request diagnostics.
+- `api/admin_evidence.py`: Exposes the new allowlisted failure categories in exported request evidence.
+- `apps/sandbox_runner/Dockerfile.namespace`: Adds immutable Python, JavaScript, Blender and offline speech packages and the build-generated package manifest.
+- `apps/sandbox_runner/computer_tool.py`: Shares the application environment between shell and Python; records exit/signal/deadline evidence and admits local sockets only inside the isolated loopback namespace.
+- `apps/sandbox_runner/namespace_guest.py`: Updates bounded resource ceilings, retains files after confirmed helper termination, and restores the prior snapshot on capture rejection.
+- `apps/sandbox_runner/namespace_backend.mjs`: Reports inventory and sanitized failures, mounts the image-owned Debian Chromium launcher configuration read-only, and qualifies actual localhost/browser execution and snapshot rejection.
+- `apps/sandbox_runner/namespace_backend.test.mjs`: Verifies the Chromium launcher configuration is mounted read-only without a generic host etc bind.
+- `apps/sandbox_runner/workstation_qualification.mjs`: Checks shared imports and adjusted resource policy.
+- `apps/sandbox_runner/workstation_extended_qualification.mjs`: Checks Blender, offline speech and web packages.
+- `apps/sandbox_runner/test_runtime_expansion.py`: Tests shared interpreter path, exit and signal outcomes, deadlines, limits and the legacy offline policy.
+- `apps/sandbox_runner/persistent_recovery_qualification.mjs`: Qualifies an interrupted synthetic 40 MiB write, owner isolation and recovery across disposable container restarts.
+- `.github/workflows/cpu-workstation.yml`: Runs the new unit tests and real recovery probe in a disposable volume across container restarts.
+
+Local stdlib unit and source syntax checks passed. Full CI image build, real namespace execution and production capacity remain unconfirmed. Production persistence, deployment and artifact transport bounds are unchanged.
+
 ## Fish S3 Pro via OpenRouter in production
 
 - `api/provider_gateway.py`: Maps authenticated production Personal voice speech to Fish S3 Pro when the API flag is enabled. It fixes the upstream model and provider, uses the existing OpenRouter billing key, preserves MP3 playback, and records the provider attempt without exposing committed answer text in the ledger. Existing canonical authority, attempt fences and accounting govern dispatch. Provider failures use the existing committed-answer recovery.

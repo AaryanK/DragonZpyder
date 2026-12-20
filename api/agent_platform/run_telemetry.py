@@ -33,6 +33,7 @@ _REASONS = frozenset({"graph_recursion_limit","model_call_limit","tool_call_limi
 
 _DIAGNOSTIC_CODES=frozenset(["mcp_action_not_advertised","action_policy_denied","local_permission_denied","invalid_arguments","http_auth_denied","http_not_found","http_rate_limited","http_client_error","http_server_error","http_redirect","transport_connect","transport_timeout","transport_protocol","provider_timeout","sdk_validation","sdk_protocol","tool_unavailable","endpoint_rejected","child_rejected","schema_changed","output_schema","connection_failure","approval_required","source_url_not_granted","source_read_quota_exhausted","research_search_quota_exhausted","source_read_denied","research_provider_unavailable","agent_tool_batch_rejected","filesystem_namespace_mismatch","filesystem_not_found","strategy_change_required","source_excerpt_not_observed","artifact_quality_requirements_unmet"])
 _DIAGNOSTIC_CODES=_DIAGNOSTIC_CODES | frozenset(["source_read_failed","source_evidence_unavailable","source_authority_unconfirmed","artifact_correction_unconfirmed","artifact_render_rejected","artifact_storage_quota","artifact_glyph_unsupported","artifact_publication_unconfirmed","database_error","database_timeout","storage_unavailable","computer_cleanup_unconfirmed","computer_operation_unconfirmed","owner_concurrency_exhausted","global_concurrency_exhausted","owner_spend_reservation_exhausted","global_spend_reservation_exhausted","graph_recursion_limit","model_call_limit","tool_call_limit","tool_exposure_limit","cancelled","deadline_exceeded","permission_denied","internal_error","output_limit","provider_unavailable","rate_limited","provider_rejected","authorization_required","effect_unconfirmed","missing_receipt","resource_exhausted","connection_required","retry_exhausted","policy_denied"])
+_DIAGNOSTIC_CODES = _DIAGNOSTIC_CODES | frozenset({"computer_deadline","computer_file_size_limit","computer_cpu_limit","computer_process_killed","computer_process_signal","computer_nonzero_exit","computer_helper_deadline","computer_helper_receipt_unavailable","computer_snapshot_rejected"})
 _DIAGNOSTIC_TOOLS=frozenset({"prepare_mcp_action","create_workspace_document","describe_mcp_action","invoke_tool","describe_tool","web_search","web_fetch","verify_source_excerpt","inspect_workspace_document","ls","glob","grep","read_file","write_file","edit_file"})
 
 def safe_tool_error_code(output):
@@ -72,6 +73,17 @@ def safe_tool_error_code(output):
         code=value["receipt"].get("error_code")
     if isinstance(code,str) and code in _DIAGNOSTIC_CODES:return code
     if name.startswith("computer_"):
+        process_codes = {"deadline": "computer_deadline", "file_size_limit": "computer_file_size_limit",
+                         "cpu_limit": "computer_cpu_limit", "process_killed": "computer_process_killed",
+                         "process_signal": "computer_process_signal", "nonzero_exit": "computer_nonzero_exit"}
+        helper_codes = {"HelperDeadline": "computer_helper_deadline",
+                        "HelperReceiptUnavailable": "computer_helper_receipt_unavailable",
+                        "WorkspaceSnapshotRejected": "computer_snapshot_rejected"}
+        if getattr(output,"status",None) == "error":
+            reason = value.get("failure_reason")
+            if isinstance(reason,str) and reason in process_codes:return process_codes[reason]
+            kind = value.get("error_type")
+            if isinstance(kind,str) and kind in helper_codes:return helper_codes[kind]
         if value.get("timed_out") is True:return "transport_timeout"
         if value.get("exit_code") not in (None,0):return "child_rejected"
         reason=value.get("reason")

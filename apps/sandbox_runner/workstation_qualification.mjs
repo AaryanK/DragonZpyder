@@ -22,8 +22,10 @@ for module, distribution in modules.items():
 
 # Exercise the installed patched writer in the actual constrained guest.
 import resource
-assert resource.getrlimit(resource.RLIMIT_AS)[0] == 1024**3
-assert resource.getrlimit(resource.RLIMIT_NPROC)[0] == 96
+assert subprocess.check_output(["python", "-c", "import trimesh,manim; print(trimesh.__version__)"],text=True).strip()==versions["trimesh"]
+assert resource.getrlimit(resource.RLIMIT_AS)[0] == 2*1024**4
+assert resource.getrlimit(resource.RLIMIT_DATA)[0] == 4*1024**3
+assert resource.getrlimit(resource.RLIMIT_NPROC)[0] == 128
 from manim.scene.scene_file_writer import SceneFileWriter
 import inspect
 assert "stream.codec_context.thread_count = 1" in inspect.getsource(SceneFileWriter.open_partial_movie_stream)
