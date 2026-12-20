@@ -18,19 +18,25 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from fastapi import HTTPException
 
 MAX_BYTES = 10 * 1024 * 1024
-OWNER_QUOTA = 100 * 1024 * 1024
+OWNER_QUOTA = 1024 ** 3
+ADMIN_OWNER_QUOTA = 10 * 1024 ** 3
 MAX_FILES = 100
 PRODUCTION_MAX_FILES = 1000
 
 
-def storage_limits():
-    # Small artifacts must not exhaust the count long before the byte budget.
-    return (PRODUCTION_MAX_FILES if os.getenv("RAILWAY_ENVIRONMENT_NAME")=="production" else MAX_FILES, OWNER_QUOTA)
+def storage_limits(*, owner):
+    # Only the server-authenticated immutable owner subject may match the
+    # deployment's explicitly configured administrator storage entitlement.
+    # An unset/empty setting must not confer elevated quota to any user.
+    admin_owner = os.getenv("DRAGONZPYDER_ARTIFACT_ADMIN_OWNER_ID", "").strip()
+    byte_limit = ADMIN_OWNER_QUOTA if admin_owner and owner == admin_owner else OWNER_QUOTA
+    file_limit = PRODUCTION_MAX_FILES if os.getenv("RAILWAY_ENVIRONMENT_NAME") == "production" else MAX_FILES
+    return file_limit, byte_limit
 
 
 async def storage_usage(db, *, owner):
     row=await db.fetchrow("SELECT count(*) AS files, COALESCE(sum(byte_count),0) AS bytes FROM dz_agent_artifacts WHERE owner_id=$1 AND storage_state<>'deleted'",owner)
-    file_limit,byte_limit=storage_limits()
+    file_limit,byte_limit=storage_limits(owner=owner)
     return {"files":int(row["files"]),"bytes":int(row["bytes"]),"file_limit":file_limit,"byte_limit":byte_limit}
 
 
