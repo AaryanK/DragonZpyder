@@ -117,6 +117,8 @@ export async function qualifyNamespace(execute=runNamespace){
   if(detached.packet?.result?.stdout!=="launched"||detached.packet?.result?.exit_code!==0||detached.cleanup!==true)throw fail("Detached process cleanup qualification failed");
   const restored=await run("from pathlib import Path; assert Path('user-a.txt').read_text()=='synthetic A'; print('restored')",validateSnapshot(detached.workspace));
   if(restored.packet?.result?.stdout?.trim()!=="restored"||restored.packet?.result?.exit_code!==0)throw fail("Workspace handoff qualification failed");
+  const rejected=await run("from pathlib import Path; Path('bad-link').symlink_to('user-a.txt'); Path('user-a.txt').write_text('uncommitted')",snapshot);
+  if(rejected.packet?.ok!==false||rejected.packet.error_type!=="WorkspaceSnapshotRejected"||JSON.stringify(rejected.workspace)!==JSON.stringify(snapshot))throw fail("Snapshot rejection recovery qualification failed");
   const browserCode = `from http.server import HTTPServer, BaseHTTPRequestHandler
 import threading
 from playwright.sync_api import sync_playwright
