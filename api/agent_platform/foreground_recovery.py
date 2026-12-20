@@ -65,7 +65,7 @@ async def admission_capability_scope(request,owner,payload):
     from .media_tools import enabled as media_enabled
     from .native_workflows import enabled as durable_enabled
     computer_only = payload.interaction_modality == "text" and computer_only_text_enabled()
-    scope={"selected":[] if computer_only else list(payload.mcp_connection_ids),"automatic":[],"public":[],
+    scope={"selected":list(payload.mcp_connection_ids),"automatic":[],"public":[],
         "computer":artifacts.enabled() and os.getenv("DRAGONZPYDER_FIRST_PARTY_COMPUTER_ENABLED")=="1",
         "computer_isolated":False,"computer_persistent":False,"computer_backend":None,"media":not computer_only and media_enabled(),
         "durable":not computer_only and durable_enabled(),"computer_only":computer_only}
@@ -83,7 +83,7 @@ async def admission_capability_scope(request,owner,payload):
         except (KeyError,ValueError,RuntimeError):
             scope["computer"]=False
     manager=getattr(request.app.state,"mcp_connections",None)
-    if not computer_only and manager is not None and os.getenv("DRAGONZPYDER_MCP_USER_CONNECTIONS_ENABLED")=="1":
+    if manager is not None and os.getenv("DRAGONZPYDER_MCP_USER_CONNECTIONS_ENABLED")=="1":
         try:
             from .mcp_managed_catalog import automatic_chat_accounts
             from .mcp_connections import reviewed_providers,require_gate

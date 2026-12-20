@@ -4264,12 +4264,12 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     from .mcp_connection_http import app_views_enabled
     app_results=[] if authority is None and payload.interaction_modality=="text" and payload.request_id and request.headers.get("x-dz-client-surface")=="web" and app_views_enabled() else None
     workspace_cards=[] if authority is None and payload.interaction_modality=="text" and payload.request_id else None
-    chosen = [] if computer_only else payload.mcp_connection_ids
+    chosen = payload.mcp_connection_ids
     if len(chosen) != len(set(chosen)):
         raise HTTPException(400, "Duplicate MCP account selection")
     tools = []
     manager = getattr(request.app.state, "mcp_connections", None)
-    mcp_ready = not computer_only and manager is not None and os.getenv("DRAGONZPYDER_MCP_USER_CONNECTIONS_ENABLED") == "1" and (recovery_authority is None or recovery_scope is not None)
+    mcp_ready = manager is not None and os.getenv("DRAGONZPYDER_MCP_USER_CONNECTIONS_ENABLED") == "1" and (recovery_authority is None or recovery_scope is not None)
     if chosen and not mcp_ready:
         raise HTTPException(503, "User-scoped MCP connections unavailable")
     automatic = ()
@@ -4650,7 +4650,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 agent=build_agent(selected_model,runtime._checkpointer,interaction_modality='voice',voice_readonly=True,voice_context=voice_context)
             elif computer_only:
                 agent = build_agent(selected_model, runtime._checkpointer, computer_only=True,
-                    computer_run=computer_run, computer_artifacts=computer_artifacts, telemetry=run_telemetry)
+                    computer_run=computer_run, computer_artifacts=computer_artifacts, telemetry=run_telemetry, delegated_tools=tools)
             else:agent = build_agent(
                 selected_model, runtime._checkpointer, telemetry=run_telemetry,
                 research_source_records=research_source_records,
