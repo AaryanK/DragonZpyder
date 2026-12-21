@@ -3334,6 +3334,8 @@ def _make_workflow_draft(kind,plan,cron=None):
         raise ValueError("Draft cannot carry a virtual workspace")
     if kind not in ("finite","cron") or (kind=="cron")!=(cron is not None):
         raise ValueError("Invalid workflow proposal type")
+    if kind!="cron" and any(p.tool_chain and p.tool_chain.monitor_key for p in plan.phases):
+        raise ValueError("Monitor key requires a recurring cron proposal")
     if kind=="cron":
         from .hatchet_cron import expression_envelope,MAX_RUNS,MAX_DAYS
         if (set(cron)!={"expression_utc","max_runs","days"}
@@ -4178,11 +4180,11 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             research_answer_review["persist"]=bind_answer_review_store(_conversation_db,owner=user,
                 conversation_id=conversation_id,run_id=payload.request_id,objective=objective_message)
     automatic = _server_automatic_tools(payload, authority) and recovery_authority is None
-    workflow_eligible=not computer_only and (automatic or bool(recovery_scope and recovery_scope.get("durable"))) and payload.interaction_modality=="text"
+    workflow_eligible=(automatic or bool(recovery_scope and recovery_scope.get("durable"))) and payload.interaction_modality=="text"
     workflow_origin=UUID(recovery_scope["root"]) if recovery_scope and recovery_scope.get("durable") else payload.request_id
     prior_workflow=recovery_scope.get("workflow_state") if recovery_scope else None
     prior_workflow_settled=bool(prior_workflow and prior_workflow["state"]=="settled")
-    workflow_choice={"kind":None,"draft":None,"confirmed_id":None}
+    workflow_choice={"kind":None,"draft":None,"confirmed_id":None,"attempted_kind":None}
     confirmation_id=_workflow_command(payload.message,"confirm") if workflow_eligible else None
     from .hatchet_library_events import confirmation_id as parse_event_confirmation
     event_confirmation_id=parse_event_confirmation(payload.message) if workflow_eligible else None
@@ -4398,9 +4400,9 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             workflow_tools=[]
             from . import native_workflows as native
             from .execution_contract import explicit_cron_intent, explicit_cron_grant, explicit_library_event_intent
-            event_requested=workflow_eligible and explicit_library_event_intent(payload.message)
+            event_requested=not computer_only and workflow_eligible and explicit_library_event_intent(payload.message)
             direct_consent=_automatic_durable_requested(payload,authority)
-            recurring_consent=explicit_cron_intent(payload.message) if direct_consent else False
+            recurring_consent=explicit_cron_intent(payload.message) if direct_consent and not computer_only else False
             # Candidate construction depends on trusted identity/readiness, not
             # whether an English phrase matches a pattern. No parent budget is
             # reserved just for discovery or foreground model planning.
@@ -4482,7 +4484,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                         recovery_started_at=recovery_scope.get("admitted_at") if recovery_scope else None,
                         attachment_ids=payload.attachment_ids,mcp_connection_ids=payload.mcp_connection_ids,
                         allow_computer=payload.allow_computer,http=request.app.state.http,
-                        dispatch_allowed=direct_consent and not recurring_consent,
+                        dispatch_allowed=direct_consent and not recurring_consent and not computer_only,
                         prepare_draft=prepare_workflow_draft,claim=claim_workflow,
                         cancel_allowed=lambda goal:_workflow_command(payload.message,"cancel")==goal,
                         draft_computer=computer_run is not None,
@@ -4549,6 +4551,34 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                         appearance_ready=bool(getattr(request.app.state,"personal_appearance_ready",False)),
                         media_allowed=media_run is not None,computer_allowed=computer_run is not None)
                     workflow_tools=bound_events if event_confirmation_id else [*workflow_tools,*bound_events]
+                if computer_only and not prior_workflow_settled and confirmation_id is None and event_confirmation_id is None:
+                    if event_ready():
+                        from .hatchet_library_events import status as subscription_status,cancel_owned
+                        @tool
+                        async def inspect_event_workflow(subscription_id:str)->dict:
+                            """Read an owned event subscription's persisted status."""
+                            await native.verify_authority(user,session_hash)
+                            return await subscription_status(user,UUID(subscription_id))
+                        @tool
+                        async def stop_event_workflow(subscription_id:str)->dict:
+                            """Cancel an owned event subscription after exact user authorization."""
+                            parsed=UUID(subscription_id)
+                            if _workflow_command(payload.message,"cancel")!=parsed:
+                                return {"state":"not_cancelled","status":"approval_required","message":"Send: cancel workflow "+str(parsed)}
+                            await native.verify_authority(user,session_hash)
+                            return await cancel_owned(user,parsed)
+                        workflow_tools.extend([inspect_event_workflow,stop_event_workflow])
+                    from .hatchet_cron import ready as cron_control_ready,cancel as cancel_cron
+                    if cron_control_ready():
+                        @tool
+                        async def stop_cron_workflow(cron_id:str)->dict:
+                            """Cancel an owned cron after exact user authorization."""
+                            parsed=UUID(cron_id)
+                            if _workflow_command(payload.message,"cancel")!=parsed:
+                                return {"state":"not_cancelled","status":"approval_required","message":"Send: cancel workflow "+str(parsed)}
+                            await native.verify_authority(user,session_hash)
+                            return await cancel_cron(user,parsed)
+                        workflow_tools.append(stop_cron_workflow)
             from .runtime import configured_model
             from .personal_execution_strategy import decide as decide_execution_strategy, enabled as adaptive_model_enabled, task_tier, resolve_execution_preference
             preference=None
@@ -4649,8 +4679,36 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 # Never attach artifact helpers or other capabilities to this turn.
                 agent=build_agent(selected_model,runtime._checkpointer,interaction_modality='voice',voice_readonly=True,voice_context=voice_context)
             elif computer_only:
+                async def discover_workflow_candidates():
+                    # Only schema discovery; each scheduled occurrence rebinds
+                    # under the immutable approved plan and live owner authority.
+                    from .workflow_providers import REGISTRY, BindingContext
+                    async def authorize_discovery():
+                        if recovery_authority is not None:
+                            await recovery_authority()
+                        elif await _owner(request,changing=True)!=user:
+                            raise PermissionError("Workflow authority revoked")
+                        await native.verify_authority(user,session_hash)
+                    await authorize_discovery()
+                    surface=request.headers.get("x-dz-client-surface")
+                    scope=native.WorkflowPlan(objective="Discover workflow capabilities",
+                        phases=[native.WorkflowPhase(id="discover",objective="Discover capability contracts")],
+                        conversation_id=conversation_id,request_id=workflow_origin,
+                        mcp_connection_ids=payload.mcp_connection_ids,
+                        client_surface=surface if SURFACES.recognizes("dragonzpyder",surface) else None,
+                        allow_appearance=bool(getattr(request.app.state,"personal_appearance_ready",False)),
+                        allow_media=media_run is not None)
+                    candidates=await REGISTRY.bind(scope,BindingContext(
+                        user,authorize_discovery,_conversation_db,request.app.state,payload.request_id,
+                        tuple(payload.attachment_ids),run_telemetry),REGISTRY.declarations(scope),discovery=True)
+                    if artifacts.enabled():
+                        candidates.extend(artifacts.native_tools(_conversation_db,owner=user,
+                            allowed_ids=payload.attachment_ids,run_id=artifact_run,authorize=authorize_discovery))
+                    return candidates
                 agent = build_agent(selected_model, runtime._checkpointer, computer_only=True,
-                    computer_run=computer_run, computer_artifacts=computer_artifacts, telemetry=run_telemetry, delegated_tools=tools)
+                    computer_run=computer_run, computer_artifacts=computer_artifacts, telemetry=run_telemetry, delegated_tools=tools,
+                    workflow_tools=workflow_tools, workflow_discover=discover_workflow_candidates,
+                    workflow_observe=lambda operation,kind:workflow_choice.update(attempted_kind=kind))
             else:agent = build_agent(
                 selected_model, runtime._checkpointer, telemetry=run_telemetry,
                 research_source_records=research_source_records,
@@ -4753,7 +4811,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     workflow_tool_names=report.get("successful_tools",[])+report.get("failed_tool_names",[])
     outcome_request_id=workflow_choice["confirmed_id"] or workflow_origin
     if (workflow_choice["kind"]=="event" or (workflow_choice["kind"] is None and (
-            "prepare_event_workflow" in workflow_tool_names or "confirm_event_workflow" in workflow_tool_names or
+            workflow_choice["attempted_kind"]=="event" or "prepare_event_workflow" in workflow_tool_names or "confirm_event_workflow" in workflow_tool_names or
             (event_confirmation_id is not None and _native_library_events_ready()
              and not report.get("pre_dispatch_rejected"))))):
         from .native_workflows import objective_id
@@ -4784,7 +4842,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         if emit is not None:
             emit({"type":"reset"})
     elif (workflow_choice["kind"]=="cron" or
-            (workflow_choice["kind"] is None and "schedule_cron_workflow" in workflow_tool_names)):
+            (workflow_choice["kind"] is None and (workflow_choice["attempted_kind"]=="cron" or "schedule_cron_workflow" in workflow_tool_names))):
         from .native_workflows import objective_id
         from .hatchet_cron import status as cron_status
         try:
@@ -4801,7 +4859,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         if emit is not None:
             emit({"type":"reset"})
     elif (workflow_choice["kind"]=="finite" or
-            (workflow_choice["kind"] is None and "schedule_workflow" in workflow_tool_names)):
+            (workflow_choice["kind"] is None and (workflow_choice["attempted_kind"]=="finite" or "schedule_workflow" in workflow_tool_names))):
         from .native_workflows import objective_id,workflow_status
         try:
             workflow=await workflow_status(user,objective_id(user,outcome_request_id))

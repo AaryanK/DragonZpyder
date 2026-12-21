@@ -54,6 +54,7 @@ async def prepare():
                         max_runs integer NOT NULL, claimed_runs integer NOT NULL DEFAULT 0,
                         last_goal_id uuid, created_at timestamptz NOT NULL DEFAULT now(),
                         UNIQUE(owner_id,request_id))""")
+                    await db.execute("ALTER TABLE dz_native_crons ADD COLUMN IF NOT EXISTS observed_keys jsonb NOT NULL DEFAULT '{}'::jsonb")
                     await db.execute("""CREATE TABLE IF NOT EXISTS dz_native_cron_runs (
                         cron_id uuid NOT NULL REFERENCES dz_native_crons(id), run_id uuid NOT NULL,
                         state text NOT NULL, goal_id uuid NOT NULL, created_at timestamptz NOT NULL DEFAULT now(),
@@ -178,6 +179,24 @@ async def create(*,owner,session_hash,plan,expression,max_runs,days):
                 if row is None:
                     raise
             return public(row)
+
+
+async def claim_observation(db, *, owner, goal_id, key):
+    """Claim one stable observed identity before an effect, across cron runs.
+
+    Same-goal recovery can resume its durable chain; other occurrences skip it.
+    A claimed key is never released on an ambiguous effect.
+    """
+    from hashlib import sha256
+    cid=await db.fetchval("""SELECT c.id FROM dz_native_crons c JOIN dz_native_cron_runs r ON r.cron_id=c.id
+        WHERE c.owner_id=$1 AND r.goal_id=$2""",owner,goal_id)
+    if cid is None:
+        raise PermissionError("Cron observation has no authorized occurrence")
+    digest=sha256(json.dumps([str(cid),key],separators=(",",":")).encode()).hexdigest()
+    return bool(await db.fetchval("""UPDATE dz_native_crons
+        SET observed_keys=observed_keys || jsonb_build_object($3::text,$4::text)
+        WHERE id=$1 AND owner_id=$2 AND (NOT (observed_keys ? $3::text) OR observed_keys->>$3::text=$4::text)
+        RETURNING TRUE""",cid,owner,digest,str(goal_id)))
 
 
 async def delete_provider(row):

@@ -937,3 +937,103 @@ def test_foreground_mcp_read_primitives_redirect_actions_without_dispatch():
         assert (await bound["invoke_tool"].ainvoke({**read,"arguments":{},"schema_sha256":"0"*64}))["result"]=="read"
         assert calls[-2:]==[("read-describe","alias","read_item"),("read-invoke","alias","read_item")]
     asyncio.run(run())
+
+
+def test_universal_workflow_primitive_is_only_workflow_schema_in_reduced_chat(monkeypatch):
+    from pydantic import Field
+    from langchain_core.tools import tool
+    from agent_platform.harness import build_computer_harness
+    from agent_platform.workflow_primitive import recovery_route
+    from agent_platform.tool_outcomes import tool_outcome
+    from langchain_core.messages import ToolMessage
+
+    monkeypatch.setenv("DRAGONZPYDER_NATIVE_DURABLE_WORKFLOWS_ENABLED","1")
+    monkeypatch.delenv("DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED",raising=False)
+    observed=[]
+    class RecordingModel(ToolScript):
+        exposed: list = Field(default_factory=list)
+        def bind_tools(self,tools,**kwargs):
+            self.exposed.append({getattr(t,"name",None) for t in tools})
+            return self
+
+    @tool
+    async def schedule_cron_workflow(expression_utc: str) -> dict:
+        """Fixture cron proposal."""
+        observed.append(expression_utc)
+        return {"status":"waiting_for_approval","draft_id":"fixture"}
+
+    @tool
+    async def prepare_event_workflow(event_type: str) -> dict:
+        """Fixture event proposal."""
+        observed.append(event_type)
+        return {"state":"draft"}
+
+    async def run():
+        model=RecordingModel(responses=[
+            scripted_call("workflow",{"operation":"discover","kind":"cron","arguments":{"query":"count"}}),
+            scripted_call("workflow",{"operation":"create","kind":"cron","arguments":{"expression_utc":"0 9 * * *"}}),
+            AIMessage(content="Review the proposal."),
+        ])
+        from agent_platform.workflow_state import state_tools
+        async def discover_candidates():
+            return state_tools()
+        graph=build_computer_harness(model,MemorySaver(),workflow_tools=[schedule_cron_workflow,prepare_event_workflow],
+            workflow_discover=discover_candidates)
+        result=await graph.ainvoke({"messages":[("user","Schedule recurring work.")]},
+                                  config={"configurable":{"thread_id":"universal-workflow"}})
+        assert model.exposed and all(names=={"workflow"} for names in model.exposed)
+        assert observed==["0 9 * * *"]
+        receipts=[m for m in result["messages"] if getattr(m,"name",None)=="workflow"]
+        assert len(receipts)==2
+        assert tool_outcome(receipts[-1])=="approval_required"
+        assert "workflow_state_count" in receipts[0].content
+        assert recovery_route({"operation":"create","kind":"cron"})=="schedule_cron_workflow"
+        assert recovery_route({"operation":"discover"})=="discover_workflow_tools"
+        assert recovery_route({"operation":"create","kind":"event"})=="prepare_event_workflow"
+        assert tool_outcome(ToolMessage(name="workflow",tool_call_id="x",content='{"state":"draft"}'))=="approval_required"
+    asyncio.run(run())
+
+
+def test_background_single_agent_does_not_construct_specialists(monkeypatch):
+    from agent_platform import harness,runtime
+    captured={}
+    def build(model,checker,**kwargs):
+        captured.update(kwargs)
+        return "single"
+    def forbidden(**kwargs):
+        raise AssertionError("Specialist model construction is forbidden")
+    monkeypatch.setattr(harness,"build_frontier_agent",build)
+    monkeypatch.setattr(runtime,"model_client",forbidden)
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_ANALYST_MODEL_ID","test-model")
+    assert runtime.build_agent(object(),object(),single_agent=True)=="single"
+    assert captured["single_agent"] is True and captured["specialist_models"] is None
+
+
+def test_universal_finite_preserves_injected_runtime_and_nested_phase_validation():
+    import pytest
+    from langchain.tools import ToolRuntime
+    from langchain_core.tools import tool
+    from agent_platform.native_workflows import DispatchPhase
+    from agent_platform.workflow_primitive import workflow_primitive
+    from types import SimpleNamespace
+    from langchain_core.tools import ToolException
+    marker=SimpleNamespace(state={"files":{"fixture":"value"}})
+    calls=[]
+    async def schedule_workflow(objective: str, phases: list[DispatchPhase], runtime: ToolRuntime) -> dict:
+        """Fixture finite proposal with injected runtime."""
+        assert runtime is marker and isinstance(phases[0],DispatchPhase)
+        calls.append(objective)
+        return {"status":"waiting_for_approval"}
+    # This test module uses postponed annotations; resolve closure-local types before tool compilation.
+    schedule_workflow.__annotations__={"objective":str,"phases":list[DispatchPhase],"runtime":ToolRuntime,"return":dict}
+    primitive=workflow_primitive([tool(schedule_workflow)])
+    args={"objective":"Later","phases":[{"id":"step","objective":"Say hello","required_artifact_names":[],"expected_answer":"hello"}]}
+    async def run():
+        result=await primitive.coroutine(operation="create",kind="finite",arguments=args,runtime=marker)
+        assert result["status"]=="waiting_for_approval"
+        with pytest.raises(ToolException):
+            await primitive.coroutine(operation="create",kind="finite",arguments={**args,"owner_id":"other"},runtime=marker)
+        with pytest.raises(ToolException):
+            await primitive.coroutine(operation="create",kind="event",arguments=args,runtime=marker)
+    asyncio.run(run())
+    assert calls==["Later"]

@@ -133,7 +133,18 @@ def mcp_contracts(plan):
             WORKFLOW_ARTIFACT_ACTION_NAME:WORKFLOW_ARTIFACT_ACTION_CONTRACT}
 
 
+def state_contracts(plan):
+    from .workflow_state import STATE_CONTRACTS
+    return STATE_CONTRACTS
+
+
+async def bind_state(plan,context,names):
+    from .workflow_state import state_tools
+    return state_tools(owner=context.owner,db_factory=context.db_factory,authorize=context.authorize)
+
+
 REGISTRY=DurableCapabilityRegistry((
+    DurableCapabilityProvider("state",state_contracts,bind_state),
     DurableCapabilityProvider("surface",surface_contracts,bind_surface),
     DurableCapabilityProvider("appearance",appearance_contracts,bind_appearance),
     DurableCapabilityProvider("workspace_values",workspace_value_contracts,bind_workspace_values),

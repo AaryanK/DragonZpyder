@@ -138,6 +138,9 @@ def test_dispatch_filters_owner_scope_and_atomic_claim(monkeypatch):
             return wid
         async def execute(self,sql,*args):
             pass
+        @asynccontextmanager
+        async def transaction(self):
+            yield
     db=DB()
     @asynccontextmanager
     async def factory():

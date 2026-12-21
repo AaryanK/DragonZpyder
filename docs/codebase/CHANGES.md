@@ -18,6 +18,38 @@
 - `api/tests/test_admin_evidence.py`: Covers allowlisted computer failure hints, unknown category fallback, and scope and error-status checks.
 
 Local Python unit, scope, CAD Boolean and STEP round-trip tests passed. Existing CPU workstation CI builds and qualifies the actual namespace image; production remains unchanged until CI and authenticated qualification. No new network access, specialist delegation, or workspace entitlement.
+## 2026-12-20 — Universal Personal workflow primitive and conditional polling
+
+The reduced first-party text profile exposes one workflow tool for finite, bounded cron and native event registration, discovery, inspection, cancellation and existing exact confirmations. Existing schedulers, authorization, draft records and external/API compatibility remain; this is not a new queue or permission grant. Reduced finite plans are inert drafts because the real Computer filesystem is not the legacy virtual workspace snapshot. Background agent phases suppress specialist construction and task delegation while retaining authorized artifact and research capabilities. Deterministic cron polling can query a reviewed native/MCP/web capability and evaluate a boolean observation before any effects; false ends the single-phase occurrence and records a non-match without falsely verifying action acceptance or emitting workflow completion. Database observations use fixed owner-bound queries, not raw SQL. Native event and cron subscriptions remain bounded. Provider webhook adapters and indefinite renewable consent require subsequent qualification.
+
+- `api/agent_platform/workflow_primitive.py`: Closed operation/kind routing over trusted existing handlers, schema discovery, runtime injection, exact confirmation and recovery route mapping. Unknown operations/arguments fail closed.
+- `api/agent_platform/workflow_state.py`: Four reviewed owner-bound resource counts and schema-only discovery candidates; live authorization around reads.
+- `api/agent_platform/workflow_providers.py`: Register and rebind the state observation capability in the existing durable registry.
+- `api/agent_platform/workflow_chains.py`: Guard a single deterministic chain with a typed boolean read/pure monitor condition; no-match receipt, no downstream invocation; state count schema.
+- `api/agent_platform/native_workflows.py`: Validate single-phase monitors, preserve old frozen plan digests, record non-match without claiming action acceptance, use nondelegating background agent.
+- `api/agent_platform/harness.py`: Bind exactly one workflow primitive independent of Computer allocation; discover reviewed eligible tool candidates, remove task delegation from scoped background graph.
+- `api/agent_platform/runtime.py`: Explicit single-agent background construction bypasses specialist model clients.
+- `api/agent_platform/first_party_chat.py`: Restore authorized workflow candidates in reduced text profile, retain exact confirmation and receipt reconciliation, add owner-scoped event/cron control.
+- `api/agent_platform/foreground_recovery.py`: Preserve durable scope in reduced text mode; classify universal operation against existing dispatch fence and safe read routes.
+- `api/agent_platform/hatchet_library_events.py`: Extract existing owner-bound cancellation service for reuse by the primitive.
+- `api/agent_platform/tool_outcomes.py`: Classify universal tool draft/approval and uncertain receipts conservatively.
+- `api/agent_platform/run_telemetry.py`: Identify universal workflow and state observation in redacted telemetry.
+- `api/tests/test_harness_tool_acceptance.py`: Real graph fixture asserts single visible schema, discovery, proposal and recovery route; test background construction never creates specialist clients.
+- `api/tests/test_workflow_reference_contract.py`: Owner-specific database count, true/false conditional execution, rejection of effects before the observation, schema-only denial.
+
+Follow-up — shared discovery and distinct occurrences:
+- `api/agent_platform/capability_hub.py`: Reuses reviewed provider binding for on-demand discovery; unavailable providers can be omitted during discovery only, preserving strict runtime binding.
+- `api/agent_platform/first_party_chat.py`: Reduced profile compiles proposals regardless of language-specific scheduling intent heuristics; exact confirmation remains mandatory. Discovers scoped native capability schemas through the existing registry and artifact bindings without exposing additional foreground tools.
+- `api/agent_platform/workflow_primitive.py` and `api/agent_platform/harness.py`: Lazily discover registered provider and MCP action schemas through the same single visible workflow tool; no provider calls or grants are implied.
+- `api/agent_platform/hatchet_library_events.py`: Grants one to ten matching events within the original 30-day/session boundary; each event claims a distinct delivery and immutable goal atomically, with owned inspection and conservative uncertain state.
+- `api/agent_platform/hatchet_cron.py`: Persists a bounded digest-to-goal map for observation identities on the existing cron record; a different occurrence cannot claim the same identity, while same-goal recovery can resume.
+- `api/agent_platform/workflow_chains.py` and `api/agent_platform/native_workflows.py`: Optional stable observation key, validated in the read prefix and claimed before effects; duplicate observation skips later steps. No raw result identity stored in cron metadata. Existing frozen-plan digests remain stable when optional fields are absent.
+- `api/tests/test_hatchet_library_events.py`: Exercises the transaction-bound event delivery receipt.
+- `api/tests/test_native_workflows_postgres.py`: Verifies concurrent duplicate wakes, run caps, owner isolation and persisted cron identity claims and recovery against PostgreSQL.
+- `api/tests/test_workflow_reference_contract.py`: Covers duplicate observation skips and rejected late key references.
+- `api/tests/test_harness_tool_acceptance.py`: Covers lazy discovery without adding model-facing schemas.
+
+Verification: local Python compilation and diff checks; dependency-heavy graph, PostgreSQL and live production acceptance require CI and authorized rollout. An ambiguous event dispatch remains fenced, not silently replayed.
 
 ## 2026-12-20 — First-party MCP action routing and computer publication continuity
 

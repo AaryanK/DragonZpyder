@@ -415,6 +415,8 @@ def validate_plan(plan:WorkflowPlan):
         raise WorkflowPlanRejected("workflow_action_account_not_selected")
     if plan.phases[0].wait_after_previous_minutes:
         raise WorkflowPlanRejected("first_phase_wait_requires_start_trigger")
+    if any(p.tool_chain and p.tool_chain.monitor_condition is not None for p in plan.phases) and len(plan.phases)!=1:
+        raise WorkflowPlanRejected("monitor_condition_requires_single_phase")
     seen=set()
     for phase in plan.phases:
         if (phase.id in seen or not phase.objective.strip() or
@@ -490,6 +492,10 @@ def validate_plan(plan:WorkflowPlan):
     for phase in frozen["phases"]:
         if phase.get("tool_chain") is None:
             phase.pop("tool_chain",None)
+        else:
+            for key in ("monitor_condition","monitor_key"):
+                if phase["tool_chain"].get(key) is None:
+                    phase["tool_chain"].pop(key,None)
         for field in ("required_workspace_paths","required_artifact_names","expected_answer","required_input_artifact_names","wait_after_previous_minutes","wait_for_mcp_action_id","required_tool_steps"):
             if not phase[field]:
                 phase.pop(field)
@@ -602,6 +608,8 @@ async def schedule(*,owner,session_hash,plan,http,origin_budget=None,trigger_fir
     ceiling=require_gate()
     if trigger_fired:
         trigger_scope(plan,dispatched=True)
+    elif any(p.tool_chain and p.tool_chain.monitor_key for p in plan.phases):
+        raise WorkflowPlanRejected("monitor_key_requires_cron")
     plan=plan.model_copy(update={"acceptance_version":2})
     require_acceptance(plan)
     now=datetime.now(timezone.utc)
@@ -1618,7 +1626,7 @@ async def execute_phase(goal_id,app_state):
                                 return {"goal_id":str(goal_id),"state":"inflight","reason":"computer_recovery_cleanup_wait"}
                 if recovering and phase.tool_chain is None:
                     # No replay of an uncertain agent phase: exact final checkpoint only.
-                    agent=build_agent(model,runtime._checkpointer,parent_job_id=str(goal_id))
+                    agent=build_agent(model,runtime._checkpointer,parent_job_id=str(goal_id),single_agent=True)
                     current=await read_current_turn(agent,config,turn_id=str(run_id),prompt=prompt,require_answer=True)
                     if phase_computer:
                         allocation=await db.fetchrow("SELECT state FROM dz_computer_allocations WHERE run_id=$1",run_id)
@@ -1761,17 +1769,21 @@ async def execute_phase(goal_id,app_state):
                                 return await capture_workspace(run)
                         from .effect_reconciliation import native_reconcilers
                         reconcilers=native_reconcilers(db,workspace=checkpoint.workspace if checkpoint else None)
+                        async def claim_observation(key):
+                            from .hatchet_cron import claim_observation as claim
+                            await authorize()
+                            return await claim(db,owner=owner,goal_id=goal_id,key=key)
                         try:
                             chain_result=await asyncio.wait_for(execute_chain(phase.tool_chain,tools=chain_tools,
                                 dependencies=chain_dependencies,origin=origin,authorize=authorize,
                                 allow_computer=phase_computer,telemetry=run_telemetry,checkpoint=checkpoint,
-                                workspace_capture=workspace_capture,reconcilers=reconcilers),timeout=compute_phase_deadline if run else (180 if plan.allow_media else 90))
+                                workspace_capture=workspace_capture,reconcilers=reconcilers,claim_observation=claim_observation),timeout=compute_phase_deadline if run else (180 if plan.allow_media else 90))
                             current={"messages":chain_result["messages"],"files":workspace}
                         finally:
                             if run and not await run.close():
                                 raise RuntimeError("Computer cleanup unconfirmed")
                     else:
-                        agent=build_agent(model,runtime._checkpointer,parent_job_id=str(goal_id),
+                        agent=build_agent(model,runtime._checkpointer,parent_job_id=str(goal_id),single_agent=True,
                             delegated_tools=delegated or None,artifact_tools=native_artifacts,
                             computer_run=run,computer_artifacts=computer_binding,telemetry=run_telemetry,
                             client_surface=plan.client_surface,client_timezone=plan.client_timezone)
@@ -1790,9 +1802,10 @@ async def execute_phase(goal_id,app_state):
                 summary=({"status":"completed",**chain_result} if chain_result is not None else summarize_agent_result(current))
                 if summary["status"]!="completed":
                     return await stop("phase_incomplete")
-                if not required_reads_observed(current["messages"],phase.required_workspace_paths):
+                no_match=chain_result is not None and chain_result.get("condition_matched") is False
+                if not no_match and not required_reads_observed(current["messages"],phase.required_workspace_paths):
                     return await stop("required_workspace_read_unverified")
-                if not required_artifacts_observed(current["messages"],required_inputs):
+                if not no_match and not required_artifacts_observed(current["messages"],required_inputs):
                     return await stop("required_artifact_input_unverified")
                 # Every published output must survive an independent storage
                 # readback; metadata or model text alone does not count.
@@ -1804,16 +1817,16 @@ async def execute_phase(goal_id,app_state):
                 for item in files:
                     meta,_=await artifacts.get(db,owner=owner,file_id=item["id"])
                     outputs.append(meta)
-                if not set(phase.required_artifact_names)<={item["filename"] for item in outputs}:
+                if not no_match and not set(phase.required_artifact_names)<={item["filename"] for item in outputs}:
                     return await stop("required_artifact_missing")
-                if phase.expected_answer is not None and not exact_phase_answer(summary["answer"],phase.expected_answer):
+                if not no_match and phase.expected_answer is not None and not exact_phase_answer(summary["answer"],phase.expected_answer):
                     log.warning("DZ_WORKFLOW_ANSWER_MISMATCH phase=%s expected_chars=%s observed_chars=%s",
                         seq,len(phase.expected_answer),len(summary["answer"]))
                     return await stop("required_answer_mismatch")
-                if phase.required_tool_steps and (chain_result is None or
+                if not no_match and phase.required_tool_steps and (chain_result is None or
                         not set(phase.required_tool_steps)<=set(chain_result["successful_step_ids"])):
                     return await stop("required_tool_step_unverified")
-                acceptance_verified=bool(phase.required_artifact_names or phase.expected_answer is not None
+                acceptance_verified=not no_match and bool(phase.required_artifact_names or phase.expected_answer is not None
                                          or phase.required_tool_steps)
                 snapshot=None
                 if any(phase.id in later.depends_on for later in plan.phases[seq+1:]):
@@ -1827,6 +1840,8 @@ async def execute_phase(goal_id,app_state):
                 if chain_result is not None:
                     report["execution_kind"]="tool_chain"
                     report["chain_output"]=chain_result["output"]
+                    if "condition_matched" in chain_result:
+                        report["condition_matched"]=chain_result["condition_matched"]
                     report["successful_step_ids"]=chain_result["successful_step_ids"]
                 if snapshot:
                     report["workspace_snapshot"]=snapshot.model_dump(mode="json")
@@ -1848,7 +1863,7 @@ async def execute_phase(goal_id,app_state):
                         # The phase is now atomically committed; private recovery
                         # bytes are no longer necessary.
                         await db.execute("UPDATE dz_chain_checkpoints SET workspace=NULL WHERE owner_id=$1 AND run_id=$2",owner,run_id)
-                    if terminal=="completed":
+                    if terminal=="completed" and not no_match:
                         from .hatchet_library_events import publish
                         await publish(db,owner=owner,event_type="workflow.completed",subject=goal_id,data={})
                 journal_outcome="phase_committed"

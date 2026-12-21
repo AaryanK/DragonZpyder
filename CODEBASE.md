@@ -14,6 +14,8 @@ Baseline: [develop at d38aa819af86](https://github.com/AaryanK/DragonZpyder/tree
 
 ## Workflow engine: model-facing capability guide
 
+The reduced Personal text profile now exposes one [workflow primitive](api/agent_platform/workflow_primitive.py) with discovery, registration, exact confirmation and existing owner-scoped controls. It reuses Hatchet and the reviewed capability registry; [state observations](api/agent_platform/workflow_state.py) and conditional chains support bounded cron polling with observation deduplication; native subscriptions support bounded repeated events. Source increment; live qualification pending.
+
 See [the workflow capability and execution guide](docs/codebase/IMPLEMENTATION.md#model-led-workflow-capability-guide) for the concise model contract, current execution modes and limitations, source links, examples, and the review-branch separation of model-led selection from backend execution authorization. The runtime guide and selector in [harness.py](api/agent_platform/harness.py) reveal authorized candidate schemas on demand; they are not scheduling grants. [First-party chat](api/agent_platform/first_party_chat.py) handles exact proposal confirmation, while the existing engine admits budgets at registration.
 
 ## Latest engineering findings

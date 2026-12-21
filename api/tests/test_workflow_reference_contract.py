@@ -370,3 +370,81 @@ def test_cross_provider_chain_requires_complete_exact_read_receipts():
         asyncio.run(run())
     assert failure.value.step_id=="read_a"
     assert calls==[(a,{"query":"start"})]
+
+
+def test_monitor_condition_uses_scoped_database_read_and_skips_actions():
+    from contextlib import asynccontextmanager
+    from unittest.mock import AsyncMock
+    from langchain_core.tools import tool
+    from agent_platform.capability_hub import WorkflowContract, with_workflow_contract
+    from agent_platform.workflow_state import state_tools, QUERIES
+
+    queries = []
+    effects = []
+    async def authorize():
+        return None
+    class DB:
+        async def fetchval(self, sql, owner):
+            queries.append((sql, owner))
+            return len(queries)
+    @asynccontextmanager
+    async def db_factory():
+        yield DB()
+    @tool
+    async def reviewed_action() -> dict:
+        """Fixture-only authorized write."""
+        effects.append("write")
+        return {"ok": True}
+    bound = [*state_tools(owner="owner-a", db_factory=db_factory, authorize=authorize),
+             with_workflow_contract(reviewed_action, WorkflowContract("write receipt", "write"))]
+    chain = ToolChain.model_validate({
+        "steps": [
+            {"id":"count","tool":"workflow_state_count","arguments":{"resource":"uploads"}},
+            {"id":"condition","tool":"workflow_compare","arguments":{"operator":"ge","right":2},
+             "bindings":{"left":{"source":"count","path":["result","count"]}}},
+            {"id":"action","tool":"reviewed_action"},
+        ],
+        "monitor_condition":{"source":"condition","path":["result","value"]},
+        "result":{"source":"action","path":["result"]},
+    })
+    async def run():
+        async def execute():
+            return await execute_chain(chain,tools=bound,dependencies={},origin={},authorize=authorize,allow_computer=False)
+        first=await execute()
+        assert first["condition_matched"] is False and effects==[]
+        assert first["successful_step_ids"]==["count","condition"]
+        assert first["output"]=={"condition_matched":False}
+        second=await execute()
+        assert second["condition_matched"] is True and effects==["write"]
+        assert second["successful_step_ids"]==["count","condition","action"]
+        assert queries==[(QUERIES["uploads"],"owner-a")]*2
+        keyed=ToolChain.model_validate({**chain.model_dump(),"monitor_key":{"source":"count","path":["result","resource"]}})
+        claimed=set()
+        async def claim(key):
+            if key in claimed:
+                return False
+            claimed.add(key)
+            return True
+        async def keyed_execute():
+            return await execute_chain(keyed,tools=bound,dependencies={},origin={},authorize=authorize,
+                allow_computer=False,claim_observation=claim)
+        assert (await keyed_execute())["condition_matched"] is True
+        assert (await keyed_execute())["condition_matched"] is False
+        assert effects==["write","write"] and claimed=={"uploads"}
+        with pytest.raises(ChainRejected,match="chain_monitor_key_not_ready"):
+            await execute_chain(keyed.model_copy(update={"monitor_key":keyed.result}),tools=bound,
+                dependencies={},origin={},authorize=authorize,allow_computer=False,claim_observation=claim)
+        bad=chain.model_copy(update={"monitor_condition":chain.result})
+        with pytest.raises(ChainRejected,match="chain_monitor_observation_requires_read_or_pure"):
+            await execute_chain(bad,tools=bound,dependencies={},origin={},authorize=authorize,allow_computer=False)
+        # The model cannot inject an owner or SQL.
+        with pytest.raises(Exception):
+            await bound[0].ainvoke({"resource":"SELECT * FROM identity_accounts"})
+    asyncio.run(run())
+
+
+def test_monitor_schema_only_state_candidate_cannot_execute():
+    from agent_platform.workflow_state import state_tools
+    from langchain_core.tools import ToolException
+    with pytest.raises(ToolException):
+        asyncio.run(state_tools()[0].ainvoke({"resource":"uploads"}))

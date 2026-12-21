@@ -68,7 +68,7 @@ async def admission_capability_scope(request,owner,payload):
     scope={"selected":list(payload.mcp_connection_ids),"automatic":[],"public":[],
         "computer":artifacts.enabled() and os.getenv("DRAGONZPYDER_FIRST_PARTY_COMPUTER_ENABLED")=="1",
         "computer_isolated":False,"computer_persistent":False,"computer_backend":None,"media":not computer_only and media_enabled(),
-        "durable":not computer_only and durable_enabled(),"computer_only":computer_only}
+        "durable":durable_enabled(),"computer_only":computer_only}
     # An early admission cannot prove a computer was ever allocated; a fresh
     # isolated successor never inherits personal filesystem authority.
     if scope["computer"]:
@@ -240,9 +240,11 @@ async def verify_connection_control(manager,owner,control,scope):
     return True
 
 
+from .workflow_primitive import recovery_route
+
 WORKFLOW_OPERATIONS={"schedule_workflow":"finite","schedule_cron_workflow":"cron",
     "prepare_event_workflow":"event","confirm_event_workflow":"event","confirm_workflow":"confirmation"}
-WORKFLOW_READS=frozenset({"discover_events","discover_workflow_tools","inspect_workflow","inspect_cron_workflow"})
+WORKFLOW_READS=frozenset({"discover_events","discover_workflow_tools","inspect_workflow","inspect_cron_workflow","inspect_event_workflow"})
 
 def personal_process_identity(name,args):
     """Match only directly mapped computer operations, not composite tool guesses."""
@@ -474,10 +476,10 @@ async def reconcile_operations(db,*,owner,parent,root,cid,current,authorize,mana
                         item.update(disposition="external_returned",action_id=action["action_id"],provider_state="completed")
                 except Exception:
                     pass
-        elif name in WORKFLOW_READS:
+        elif (recovery_route(args) if name=="workflow" else name) in WORKFLOW_READS:
             item["disposition"]="returned" if outcome=="returned" else "safe_local_or_read_retry"
-        elif name in WORKFLOW_OPERATIONS and workflow_state:
-            expected=WORKFLOW_OPERATIONS[name]
+        elif (recovery_route(args) if name=="workflow" else name) in WORKFLOW_OPERATIONS and workflow_state:
+            expected=WORKFLOW_OPERATIONS[recovery_route(args) if name=="workflow" else name]
             if expected in (workflow_state.get("kind"),"confirmation"):
                 if workflow_state["state"]=="settled":
                     item["disposition"]="external_returned"

@@ -23,6 +23,7 @@ from .event_registry import discover, validate_data, validate_filters, matches, 
 router=APIRouter(tags=["native-events"])
 EVENT_KEY="dragonzpyder.native.event.v1"
 MAX_ACTIVE=5
+MAX_RUNS=10
 _ready=False
 log=logging.getLogger(__name__)
 
@@ -52,6 +53,13 @@ async def prepare():
                         state text NOT NULL, created_at timestamptz NOT NULL DEFAULT now(), activated_at timestamptz,
                         expires_at timestamptz NOT NULL, event_id uuid, goal_id uuid, UNIQUE(owner_id,request_id))""")
                     await db.execute("ALTER TABLE dz_event_subscriptions ADD COLUMN IF NOT EXISTS include_event_file boolean NOT NULL DEFAULT FALSE")
+                    await db.execute("ALTER TABLE dz_event_subscriptions ADD COLUMN IF NOT EXISTS max_runs integer NOT NULL DEFAULT 1")
+                    await db.execute("ALTER TABLE dz_event_subscriptions ADD COLUMN IF NOT EXISTS claimed_runs integer NOT NULL DEFAULT 0")
+                    await db.execute("UPDATE dz_event_subscriptions SET claimed_runs=1 WHERE event_id IS NOT NULL AND claimed_runs=0")
+                    await db.execute("""CREATE TABLE IF NOT EXISTS dz_event_deliveries (
+                        subscription_id uuid NOT NULL REFERENCES dz_event_subscriptions(id) ON DELETE CASCADE,
+                        event_id uuid NOT NULL, goal_id uuid NOT NULL, state text NOT NULL,
+                        PRIMARY KEY(subscription_id,event_id))""")
                     await db.execute("""CREATE INDEX IF NOT EXISTS dz_event_sub_owner_type
                         ON dz_event_subscriptions(owner_id,event_type,activated_at) WHERE state='active'""")
                     await db.execute("""CREATE TABLE IF NOT EXISTS dz_event_outbox (
@@ -174,7 +182,8 @@ def public(row):
         "filters":native.as_json(row["filters"]),"objective":plan["objective"],"phases":plan["phases"],
         "include_event_file":row["include_event_file"],
         "expires_at":row["expires_at"].isoformat(),"goal_id":str(row["goal_id"]) if row["goal_id"] else None,
-        "authorization":"one_run_original_session"}
+        "max_runs":row["max_runs"],"claimed_runs":row["claimed_runs"],
+        "authorization":"one_run_original_session" if row["max_runs"]==1 else "bounded_runs_original_session"}
 
 
 async def status(owner,subscription_id):
@@ -182,10 +191,15 @@ async def status(owner,subscription_id):
         row=await db.fetchrow("SELECT * FROM dz_event_subscriptions WHERE owner_id=$1 AND id=$2",owner,subscription_id)
         if row is None:
             raise HTTPException(404,"Event subscription not found")
-        return public(row)
+        result=public(row)
+        deliveries=await db.fetch("""SELECT d.event_id,d.goal_id,d.state FROM dz_event_deliveries d
+            JOIN dz_event_subscriptions s ON s.id=d.subscription_id
+            WHERE s.owner_id=$1 AND s.id=$2 LIMIT 10""",owner,subscription_id)
+        return {**result,"deliveries":[{"event_id":str(d["event_id"]),"goal_id":str(d["goal_id"]),
+            "state":d["state"]} for d in deliveries]}
 
 
-async def create_draft(*,owner,session_hash,plan,event_type,filters,include_event_file=False):
+async def create_draft(*,owner,session_hash,plan,event_type,filters,include_event_file=False,max_runs=1):
     if not ready():
         raise HTTPException(503,"Native events unavailable")
     native.require_gate()
@@ -193,6 +207,10 @@ async def create_draft(*,owner,session_hash,plan,event_type,filters,include_even
     if plan.start_at is not None:
         raise ValueError("Event owns start timing")
     native.trigger_scope(plan)
+    if any(p.tool_chain and p.tool_chain.monitor_key for p in plan.phases):
+        raise ValueError("Event delivery already has a unique identity; monitor_key requires cron")
+    if type(max_runs) is not int or not 1<=max_runs<=MAX_RUNS:
+        raise ValueError("Event run limit must be 1 to 10")
     if type(include_event_file) is not bool or (include_event_file and event_type not in ("library.file.uploaded","library.file.generated")):
         raise ValueError("This event does not provide a readable file")
     if plan.phases[0].required_input_artifact_names or plan.phases[0].required_workspace_paths:
@@ -207,7 +225,7 @@ async def create_draft(*,owner,session_hash,plan,event_type,filters,include_even
             await native._require_conversation(db,user=owner,conversation_id=plan.conversation_id)
             existing=await db.fetchrow("SELECT * FROM dz_event_subscriptions WHERE owner_id=$1 AND id=$2",owner,sid)
             if existing:
-                if native.as_json(existing["plan"])!=frozen or existing["event_type"]!=event_type or native.as_json(existing["filters"])!=filters or existing["include_event_file"]!=include_event_file:
+                if native.as_json(existing["plan"])!=frozen or existing["event_type"]!=event_type or native.as_json(existing["filters"])!=filters or existing["include_event_file"]!=include_event_file or existing["max_runs"]!=max_runs:
                     raise HTTPException(409,"Event draft request identity conflict")
                 return public(existing)
             count=await db.fetchval("""SELECT count(*) FROM dz_event_subscriptions
@@ -215,9 +233,9 @@ async def create_draft(*,owner,session_hash,plan,event_type,filters,include_even
             if count>=MAX_ACTIVE:
                 raise HTTPException(429,"Event subscription limit reached")
             row=await db.fetchrow("""INSERT INTO dz_event_subscriptions
-                (id,owner_id,request_id,plan,event_type,filters,include_event_file,state,expires_at)
-                VALUES($1,$2,$3,$4::jsonb,$5,$6::jsonb,$7,'draft',now()+interval '1 hour') RETURNING *""",
-                sid,owner,plan.request_id,json.dumps(frozen),event_type,json.dumps(filters),include_event_file)
+                (id,owner_id,request_id,plan,event_type,filters,include_event_file,max_runs,state,expires_at)
+                VALUES($1,$2,$3,$4::jsonb,$5,$6::jsonb,$7,$8,'draft',now()+interval '1 hour') RETURNING *""",
+                sid,owner,plan.request_id,json.dumps(frozen),event_type,json.dumps(filters),include_event_file,max_runs)
     return public(row)
 
 
@@ -274,8 +292,19 @@ async def dispatch(event_id,http):
         rid=uuid5(row["id"],"native-event:"+str(event_id))
         goal=native.objective_id(owner,rid)
         async with native._conversation_db() as db:
-            claimed=await db.fetchval("""UPDATE dz_event_subscriptions SET state='claimed',event_id=$2,goal_id=$3
-                WHERE id=$1 AND owner_id=$4 AND state='active' AND expires_at>now() RETURNING id""",row["id"],event_id,goal,owner)
+            # Lock and reserve one occurrence in the same statement. Replayed
+            # events cannot consume another slot or dispatch a duplicate goal.
+            claimed=await db.fetchval("""WITH eligible AS (
+                SELECT id FROM dz_event_subscriptions WHERE id=$1 AND owner_id=$4
+                AND state='active' AND expires_at>now() AND claimed_runs<max_runs FOR UPDATE
+            ), delivery AS (
+                INSERT INTO dz_event_deliveries(subscription_id,event_id,goal_id,state)
+                SELECT id,$2,$3,'claimed' FROM eligible ON CONFLICT DO NOTHING RETURNING subscription_id
+            )
+            UPDATE dz_event_subscriptions s SET claimed_runs=claimed_runs+1,
+                state=CASE WHEN claimed_runs+1>=max_runs THEN 'claimed' ELSE 'active' END,
+                event_id=$2,goal_id=$3 FROM delivery
+                WHERE s.id=delivery.subscription_id RETURNING s.id""",row["id"],event_id,goal,owner)
         if claimed is None:
             continue
         try:
@@ -298,7 +327,14 @@ async def dispatch(event_id,http):
         except Exception:
             state="uncertain"
         async with native._conversation_db() as db:
-            await db.execute("UPDATE dz_event_subscriptions SET state=$2 WHERE id=$1 AND state='claimed'",row["id"],state)
+            async with db.transaction():
+                await db.execute("""UPDATE dz_event_deliveries SET state=$3
+                    WHERE subscription_id=$1 AND event_id=$2 AND state='claimed'""",row["id"],event_id,state)
+                # Pause on ambiguity; never reset a cancelled/revoked subscription.
+                await db.execute("""UPDATE dz_event_subscriptions SET state=$2
+                    WHERE id=$1 AND owner_id=$3 AND (state='claimed' AND goal_id=$4
+                    OR $2='uncertain' AND state IN ('active','claimed','scheduled'))""",
+                    row["id"],state,owner,goal)
         scheduled+=state=="scheduled"
     return {"state":"processed","scheduled":scheduled}
 
@@ -340,6 +376,11 @@ async def confirm_subscription(subscription_id:UUID,request:Request):
 @router.post("/v2/personal/event-subscriptions/{subscription_id}/cancel")
 async def cancel_subscription(subscription_id:UUID,request:Request):
     owner=await native._owner(request,changing=True)
+    return await cancel_owned(owner,subscription_id)
+
+
+async def cancel_owned(owner,subscription_id):
+    """Cancel only an owner-scoped unclaimed subscription."""
     async with native._conversation_db() as db:
         row=await db.fetchrow("""UPDATE dz_event_subscriptions SET state='cancelled'
             WHERE owner_id=$1 AND id=$2 AND state IN ('draft','active') RETURNING *""",owner,subscription_id)
@@ -357,8 +398,10 @@ def tools(*,owner,session_hash,conversation_id,request_id,message,claim=None,
         return {"events":discover(query)}
 
     @tool
-    async def prepare_event_workflow(event_type:str,filters:list[EventFilter],objective:str,phases:list[native.DispatchPhase],include_event_file:bool=False)->dict:
-        """Prepare an inert one-shot workflow draft on a discovered event. Use typed filters only.
+    async def prepare_event_workflow(event_type:str,filters:list[EventFilter],objective:str,phases:list[native.DispatchPhase],include_event_file:bool=False,max_runs:int=1)->dict:
+        """Prepare an inert workflow draft on a discovered event. Use typed filters only.
+        max_runs=1 is one-shot; up to 10 matching events may be authorized within 30 days.
+        Do not imply indefinite recurrence or extend the requested scope.
         Specify required artifact names or exact answers. Set include_event_file only if the user
         explicitly requests reading the triggering upload/generated file; it becomes the sole origin
         attachment and the first phase must inspect it. Do not guess a filename or ID. For deterministic
@@ -376,7 +419,7 @@ def tools(*,owner,session_hash,conversation_id,request_id,message,claim=None,
             if authorize_activation is not None:
                 await authorize_activation("event",request_id,"draft")
             return await create_draft(owner=owner,session_hash=session_hash,plan=plan,event_type=event_type,
-                                      filters=[f.model_dump() for f in filters],include_event_file=include_event_file)
+                                      filters=[f.model_dump() for f in filters],include_event_file=include_event_file,max_runs=max_runs)
         except Exception:
             raise ToolException("Event draft unavailable or unsupported; no subscription activated") from None
 

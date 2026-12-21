@@ -629,3 +629,104 @@ def test_workspace_saved_state_real_postgres_concurrency_and_workflow_readback()
             await root.execute('DROP SCHEMA IF EXISTS "'+schema+'" CASCADE')
             await root.close()
     asyncio.run(run())
+
+
+
+def test_recurring_event_delivery_cap_deduplication_and_owner_scope(monkeypatch):
+    from agent_platform import hatchet_library_events as events
+    dsn=os.environ["DRAGONZPYDER_BUDGET_TEST_DSN"]
+    owner="event-test-"+uuid4().hex
+    @asynccontextmanager
+    async def db_factory():
+        db=await asyncpg.connect(dsn)
+        try: yield db
+        finally: await db.close()
+    monkeypatch.setenv("DRAGONZPYDER_NATIVE_EVENTS_ENABLED","1")
+    monkeypatch.setattr(w,"enabled",lambda:True)
+    monkeypatch.setattr(events,"_ready",False)
+    monkeypatch.setattr(w,"_conversation_db",db_factory)
+    monkeypatch.setattr(w,"require_gate",lambda:"0.10")
+    from unittest.mock import AsyncMock
+    authority=AsyncMock()
+    monkeypatch.setattr(w,"verify_authority",authority)
+    monkeypatch.setattr(w,"_require_conversation",AsyncMock())
+    schedule=AsyncMock(return_value={"state":"scheduled"})
+    monkeypatch.setattr(w,"schedule",schedule)
+
+    async def run():
+        await events.prepare()
+        assert events.ready()
+        plan=w.WorkflowPlan(objective="Acknowledge PDFs",request_id=uuid4(),conversation_id=uuid4(),
+            phases=[w.WorkflowPhase(id="ack",objective="Acknowledge upload",expected_answer="Received")])
+        sid=w.objective_id(owner,plan.request_id)
+        try:
+            args=dict(owner=owner,session_hash="session",plan=plan,event_type="library.file.uploaded",filters=[])
+            draft=await events.create_draft(**args,max_runs=2)
+            assert draft["state"]=="draft" and draft["max_runs"]==2
+            with pytest.raises(HTTPException) as conflict:
+                await events.create_draft(**args,max_runs=3)
+            assert conflict.value.status_code==409
+            await events.confirm(owner=owner,session_hash="session",subscription_id=sid)
+            data={"content_type":"application/pdf","size":120,"pdf_header":True}
+            async with db_factory() as db:
+                async with db.transaction():
+                    assert await events.publish(db,owner=owner+"-other",event_type="library.file.uploaded",subject=uuid4(),data=data) is None
+                    ids=[await events.publish(db,owner=owner,event_type="library.file.uploaded",subject=uuid4(),data=data) for _ in range(3)]
+            assert all(ids)
+            # Duplicate wakes racing with a distinct occurrence must consume exactly two slots.
+            await asyncio.gather(*(events.dispatch(eid,None) for eid in [ids[0],ids[0],ids[1],ids[2]]))
+            receipt=await events.status(owner,sid)
+            assert receipt["claimed_runs"]==2 and receipt["state"]=="scheduled"
+            assert len(receipt["deliveries"])==2
+            assert schedule.await_count==2
+            assert len({c.kwargs["plan"].request_id for c in schedule.await_args_list})==2
+            assert all(c.kwargs["owner"]==owner for c in schedule.await_args_list)
+            assert (await events.dispatch(ids[2],None))["scheduled"]==0
+            with pytest.raises(HTTPException) as denied:
+                await events.status(owner+"-other",sid)
+            assert denied.value.status_code==404
+        finally:
+            async with db_factory() as db:
+                await db.execute("DELETE FROM dz_event_subscriptions WHERE owner_id=$1",owner)
+                await db.execute("DELETE FROM dz_event_outbox WHERE owner_id=$1",owner)
+    asyncio.run(run())
+
+
+
+def test_cron_observation_keys_are_scoped_and_recovery_idempotent(monkeypatch):
+    from agent_platform import hatchet_cron as cron
+    dsn=os.environ["DRAGONZPYDER_BUDGET_TEST_DSN"]
+    owner="cron-test-"+uuid4().hex
+    cid,first,second=uuid4(),uuid4(),uuid4()
+    @asynccontextmanager
+    async def db_factory():
+        db=await asyncpg.connect(dsn)
+        try: yield db
+        finally: await db.close()
+    monkeypatch.setattr(cron,"enabled",lambda:True)
+    monkeypatch.setattr(cron,"_ready",False)
+    monkeypatch.setattr(w,"_conversation_db",db_factory)
+
+    async def run():
+        await cron.prepare()
+        assert cron.ready()
+        async with db_factory() as db:
+            try:
+                await db.execute("""INSERT INTO dz_native_crons
+                    (id,owner_id,session_hash,request_id,plan,expression,state,expires_at,max_runs)
+                    VALUES($1,$2,'synthetic',$3,'{}','0 * * * *','active',now()+interval '1 hour',2)""",cid,owner,uuid4())
+                for goal in (first,second):
+                    await db.execute("""INSERT INTO dz_native_cron_runs(cron_id,run_id,state,goal_id)
+                        VALUES($1,$2,'scheduled',$3)""",cid,uuid4(),goal)
+                assert await cron.claim_observation(db,owner=owner,goal_id=first,key="message-1")
+                assert await cron.claim_observation(db,owner=owner,goal_id=first,key="message-1")
+                assert not await cron.claim_observation(db,owner=owner,goal_id=second,key="message-1")
+                assert await cron.claim_observation(db,owner=owner,goal_id=second,key="message-2")
+                raw=await db.fetchval("SELECT observed_keys::text FROM dz_native_crons WHERE id=$1",cid)
+                assert "message-" not in raw and len(json.loads(raw))==2
+                with pytest.raises(PermissionError):
+                    await cron.claim_observation(db,owner=owner+"-other",goal_id=first,key="message-3")
+            finally:
+                await db.execute("DELETE FROM dz_native_cron_runs WHERE cron_id=$1",cid)
+                await db.execute("DELETE FROM dz_native_crons WHERE id=$1",cid)
+    asyncio.run(run())
