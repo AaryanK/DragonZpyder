@@ -16,15 +16,12 @@ import re
 from uuid import UUID, uuid5
 
 import httpx
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict
 
 from . import native_workflows as native
 
 router = APIRouter(tags=["native-cron"])
-MAX_RUNS = 10
-MAX_DAYS = 30
-MAX_ACTIVE = 5
 _ready = False
 
 
@@ -54,11 +51,15 @@ async def prepare():
                         max_runs integer NOT NULL, claimed_runs integer NOT NULL DEFAULT 0,
                         last_goal_id uuid, created_at timestamptz NOT NULL DEFAULT now(),
                         UNIQUE(owner_id,request_id))""")
-                    await db.execute("ALTER TABLE dz_native_crons ADD COLUMN IF NOT EXISTS observed_keys jsonb NOT NULL DEFAULT '{}'::jsonb")
+                    await db.execute("ALTER TABLE dz_native_crons ALTER COLUMN expires_at DROP NOT NULL, ALTER COLUMN max_runs DROP NOT NULL")
                     await db.execute("""CREATE TABLE IF NOT EXISTS dz_native_cron_runs (
                         cron_id uuid NOT NULL REFERENCES dz_native_crons(id), run_id uuid NOT NULL,
                         state text NOT NULL, goal_id uuid NOT NULL, created_at timestamptz NOT NULL DEFAULT now(),
                         PRIMARY KEY(cron_id,run_id))""")
+                    await db.execute("CREATE INDEX IF NOT EXISTS dz_native_cron_runs_goal ON dz_native_cron_runs(goal_id)")
+                    await db.execute("""CREATE TABLE IF NOT EXISTS dz_native_cron_observations (
+                        cron_id uuid NOT NULL REFERENCES dz_native_crons(id) ON DELETE CASCADE,
+                        key_digest text NOT NULL, goal_id uuid NOT NULL, PRIMARY KEY(cron_id,key_digest))""")
         _ready = True
     except Exception:
         pass
@@ -68,6 +69,14 @@ def require_ready():
     if not ready():
         raise HTTPException(503, "Native cron unavailable")
     native.require_gate()
+
+
+def validate_limits(max_runs,days):
+    """None is an explicit unbounded lifetime/count; finite values fit storage."""
+    if max_runs is not None and (type(max_runs) is not int or not 1<=max_runs<=2147483647):
+        raise ValueError("Invalid run limit")
+    if days is not None and (type(days) is not int or not 1<=days<=36500):
+        raise ValueError("Invalid schedule duration")
 
 
 def expression_envelope(expression):
@@ -120,9 +129,10 @@ async def cron_lock(db, cron_id):
 
 
 def public(row):
-    return {"cron_id":str(row["id"]), "hatchet_cron_id":row["provider_id"],
+    plan=native.as_json(row["plan"])
+    return {"cron_id":str(row["id"]), "hatchet_cron_id":row["provider_id"],"objective":plan["objective"],"phases":plan["phases"],
         "state":row["state"], "expression_utc":row["expression"], "max_runs":row["max_runs"],
-        "claimed_runs":row["claimed_runs"], "expires_at":row["expires_at"].isoformat(),
+        "claimed_runs":row["claimed_runs"], "expires_at":row["expires_at"].isoformat() if row["expires_at"] is not None else None,
         "last_goal_id":str(row["last_goal_id"]) if row["last_goal_id"] else None}
 
 
@@ -137,8 +147,7 @@ async def status(owner, cron_id):
 async def create(*,owner,session_hash,plan,expression,max_runs,days):
     require_ready()
     expression = expression_envelope(expression)
-    if not 1 <= max_runs <= MAX_RUNS or not 1 <= days <= MAX_DAYS:
-        raise ValueError("Cron grant bounds exceeded")
+    validate_limits(max_runs,days)
     native.trigger_scope(plan)
     if plan.start_at is not None:
         raise ValueError("Hatchet owns cron timing")
@@ -155,15 +164,11 @@ async def create(*,owner,session_hash,plan,expression,max_runs,days):
                 if existing is not None:
                     # Never repeat an ambiguous provider create.
                     return public(existing)
-                count = await db.fetchval("""SELECT count(*) FROM dz_native_crons WHERE owner_id=$1
-                    AND state IN ('preparing','active','uncertain')""",owner)
-                if count>=MAX_ACTIVE:
-                    raise HTTPException(429,"Cron subscription limit reached")
                 await db.execute("""INSERT INTO dz_native_crons
                     (id,owner_id,session_hash,request_id,plan,expression,state,expires_at,max_runs)
                     VALUES($1,$2,$3,$4,$5::jsonb,$6,'preparing',$7,$8)""",
                     cid,owner,session_hash,plan.request_id,json.dumps(frozen),expression,
-                    datetime.now(timezone.utc)+timedelta(days=days),max_runs)
+                    datetime.now(timezone.utc)+timedelta(days=days) if days is not None else None,max_runs)
             try:
                 from hatchet_sdk import Hatchet
                 cron = await make_cron_task(Hatchet()).aio_create_cron(
@@ -193,10 +198,11 @@ async def claim_observation(db, *, owner, goal_id, key):
     if cid is None:
         raise PermissionError("Cron observation has no authorized occurrence")
     digest=sha256(json.dumps([str(cid),key],separators=(",",":")).encode()).hexdigest()
-    return bool(await db.fetchval("""UPDATE dz_native_crons
-        SET observed_keys=observed_keys || jsonb_build_object($3::text,$4::text)
-        WHERE id=$1 AND owner_id=$2 AND (NOT (observed_keys ? $3::text) OR observed_keys->>$3::text=$4::text)
-        RETURNING TRUE""",cid,owner,digest,str(goal_id)))
+    return bool(await db.fetchval("""INSERT INTO dz_native_cron_observations(cron_id,key_digest,goal_id)
+        SELECT id,$3,$4 FROM dz_native_crons WHERE id=$1 AND owner_id=$2
+        ON CONFLICT (cron_id,key_digest) DO UPDATE SET goal_id=EXCLUDED.goal_id
+        WHERE dz_native_cron_observations.goal_id=EXCLUDED.goal_id
+        RETURNING TRUE""",cid,owner,digest,goal_id))
 
 
 async def delete_provider(row):
@@ -222,31 +228,36 @@ async def cancel(owner,cron_id):
             return {**public(row),"hatchet_delete_confirmed":removed,"inflight_work_may_continue":True}
 
 
-async def dispatch(cron_id,run_id,http):
+async def dispatch(cron_id,run_id,http,*,owner=None):
     require_ready()
     async with native._conversation_db() as db:
         async with cron_lock(db,cron_id):
             row=await db.fetchrow("SELECT * FROM dz_native_crons WHERE id=$1",cron_id)
-            if row is None:
+            if row is None or (owner is not None and row["owner_id"]!=owner):
                 return {"state":"not_found"}
+            prior=await db.fetchrow("SELECT state,goal_id FROM dz_native_cron_runs WHERE cron_id=$1 AND run_id=$2",cron_id,run_id)
+            if prior:
+                return {"state":prior["state"],"goal_id":str(prior["goal_id"])}
             if row["state"]!="active":
                 if row["state"] in ("cancelled","expired","exhausted","revoked","uncertain"):
                     await delete_provider(row)
                 return {"state":row["state"]}
-            if row["expires_at"]<=datetime.now(timezone.utc) or row["claimed_runs"]>=row["max_runs"]:
-                state="expired" if row["expires_at"]<=datetime.now(timezone.utc) else "exhausted"
+            expired=row["expires_at"] is not None and row["expires_at"]<=datetime.now(timezone.utc)
+            exhausted=row["max_runs"] is not None and row["claimed_runs"]>=row["max_runs"]
+            if expired or exhausted:
+                state="expired" if expired else "exhausted"
                 await db.execute("UPDATE dz_native_crons SET state=$2 WHERE id=$1",cron_id,state)
                 await delete_provider(row)
                 return {"state":state}
             try:
-                await native.verify_authority(row["owner_id"],row["session_hash"])
+                if row["expires_at"] is None:
+                    await native.verify_authority(row["owner_id"],row["session_hash"],allow_expired=True)
+                else:
+                    await native.verify_authority(row["owner_id"],row["session_hash"])
             except PermissionError:
                 await db.execute("UPDATE dz_native_crons SET state='revoked' WHERE id=$1",cron_id)
                 await delete_provider(row)
                 return {"state":"revoked"}
-            prior=await db.fetchrow("SELECT state,goal_id FROM dz_native_cron_runs WHERE cron_id=$1 AND run_id=$2",cron_id,run_id)
-            if prior:
-                return {"state":prior["state"],"goal_id":str(prior["goal_id"])}
             if row["last_goal_id"]:
                 previous=await db.fetchval("SELECT state FROM dz_native_workflows WHERE goal_id=$1 AND owner_id=$2",row["last_goal_id"],row["owner_id"])
                 if previous in ("preparing","active","inflight","uncertain") or previous is None:
@@ -260,7 +271,8 @@ async def dispatch(cron_id,run_id,http):
                 await db.execute("""UPDATE dz_native_crons SET claimed_runs=claimed_runs+1,last_goal_id=$2
                     WHERE id=$1""",cron_id,goal)
             try:
-                receipt=await native.schedule(owner=row["owner_id"],session_hash=row["session_hash"],plan=plan,http=http,trigger_fired=True)
+                receipt=await native.schedule(owner=row["owner_id"],session_hash=row["session_hash"],plan=plan,http=http,trigger_fired=True,
+                    **({"trigger_grant_kind":"cron"} if row["expires_at"] is None else {}))
                 state="scheduled" if receipt.get("state") in ("scheduled","active","inflight","completed") else "uncertain"
             except Exception:
                 state="uncertain"
@@ -268,7 +280,7 @@ async def dispatch(cron_id,run_id,http):
             if state=="uncertain":
                 await db.execute("UPDATE dz_native_crons SET state='uncertain' WHERE id=$1",cron_id)
                 await delete_provider(row)
-            elif row["claimed_runs"]+1>=row["max_runs"]:
+            elif row["max_runs"] is not None and row["claimed_runs"]+1>=row["max_runs"]:
                 await db.execute("UPDATE dz_native_crons SET state='exhausted' WHERE id=$1",cron_id)
                 await delete_provider(row)
             return {"state":state,"goal_id":str(goal)}
@@ -283,16 +295,39 @@ async def wake(payload:CronWake,request:Request):
 
 
 @router.get("/v2/personal/crons")
-async def list_crons(request:Request):
+async def list_crons(request:Request,offset:int=Query(0,ge=0)):
     owner=await native._owner(request,changing=False)
     async with native._conversation_db() as db:
-        rows=await db.fetch("SELECT * FROM dz_native_crons WHERE owner_id=$1 ORDER BY created_at DESC LIMIT 100",owner)
-    return {"crons":[public(row) for row in rows]}
+        rows=await db.fetch("SELECT * FROM dz_native_crons WHERE owner_id=$1 ORDER BY created_at DESC,id LIMIT 101 OFFSET $2",owner,offset)
+    return {"crons":[public(row) for row in rows[:100]],"next_offset":offset+100 if len(rows)>100 else None}
 
 
 @router.get("/v2/personal/crons/{cron_id}")
 async def read_cron(cron_id:UUID,request:Request):
     return await status(await native._owner(request,changing=False),cron_id)
+
+
+class ManualRun(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    request_id:UUID
+
+
+async def run_now(owner,cron_id,request_id,http):
+    """Real immediate occurrence of an already approved cron, not a dry run.
+
+    Uses the same claim, quota, condition, effect and budget fences as Hatchet.
+    The caller must be authenticated and explicitly authorize a real run.
+    """
+    rid=uuid5(cron_id,"manual-run:"+str(request_id))
+    receipt=await dispatch(cron_id,rid,http,owner=owner)
+    if receipt["state"]=="not_found":
+        raise HTTPException(404,"Cron not found")
+    return {"cron_id":str(cron_id),**receipt}
+
+
+@router.post("/v2/personal/crons/{cron_id}/run-now")
+async def manual_run(cron_id:UUID,payload:ManualRun,request:Request):
+    return await run_now(await native._owner(request,changing=True),cron_id,payload.request_id,request.app.state.http)
 
 
 @router.post("/v2/personal/crons/{cron_id}/cancel")
@@ -307,13 +342,13 @@ def tools(*,owner,session_hash,conversation_id,request_id,grant,prepare_draft=No
 
     @tool
     async def schedule_cron_workflow(objective:str, phases:list[native.DispatchPhase],
-                                     expression_utc:str,max_runs:int,days:int)->dict:
+                                     expression_utc:str,max_runs:int|None=None,days:int|None=None)->dict:
         """Propose or create a native Hatchet recurring cron in UTC on explicit user request.
-        Use the exact UTC cadence (including DST limitations), max_runs 1-10 and days 1-30.
+        Use the exact UTC cadence (including DST limitations). Set max_runs=null for no run-count limit and days=null for no expiry, unless the user requests a finite bound. Indefinite grants always require exact confirmation; explicit session revocation still stops them.
         If existing explicit authority is absent, the backend creates an inert draft for
-        exact user confirmation. Never convert an indefinite request silently.
+        exact user confirmation. Never convert an indefinite request to a limited one silently.
         Selected private connectors and native mutations require deterministic chains
-        and exact user confirmation of the bounded schedule. Computer and media
+        and exact user confirmation of the schedule. Computer and media
         require explicit deterministic steps, reviewed resource scope and normal
         per-occurrence admission. No initial attached files in this trigger path.
         Each phase requires artifacts, exact answer, or required deterministic receipts.
@@ -325,8 +360,7 @@ def tools(*,owner,session_hash,conversation_id,request_id,grant,prepare_draft=No
             require_ready()
             await native.verify_authority(owner,session_hash)
             expression=expression_envelope(expression_utc)
-            if type(max_runs) is not int or type(days) is not int or not 1<=max_runs<=MAX_RUNS or not 1<=days<=MAX_DAYS:
-                raise ValueError("Cron grant bounds exceeded")
+            validate_limits(max_runs,days)
             plan=native.WorkflowPlan(objective=objective,phases=phases,conversation_id=conversation_id,request_id=request_id,
                 mcp_connection_ids=list(mcp_connection_ids),client_surface=client_surface,client_timezone=client_timezone,
                 allow_appearance=bool(appearance_ready and native.uses_appearance(phases)),

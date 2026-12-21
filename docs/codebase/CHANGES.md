@@ -1,5 +1,26 @@
 # Codebase change records
 
+## 2026-12-21 — Persistent Personal trigger grants and reviewed run-now
+
+- `api/agent_platform/first_party_chat.py`: Validates exact nullable limits, stores trusted grant/lineage columns, exposes the reviewed immediate cron action through the existing primitive, and renders accurate expiry receipts.
+- `api/agent_platform/harness.py`: Guides the single model to propose unbounded recurring/event grants explicitly and distinguish a real run from simulation; specialist delegation remains disabled.
+- `api/agent_platform/hatchet_cron.py`: Removes fixed registration/lifetime ceilings; uses nullable limits, normalized owner-scoped observation claims, paginated reads and idempotent authenticated run-now through ordinary occurrence dispatch.
+- `api/agent_platform/hatchet_library_events.py`: Supports nullable grant lifetime/count, unique delivery claims, full matching subscription fan-out, outbox retry until processed and trusted event lineage cycle prevention; exact activation, owner scopes and revocation remain required.
+- `api/agent_platform/mcp_durable_grants.py`: Routes trusted claimed persistent triggers through native grant authorization without widening MCP policy or mixing connector grant types.
+- `api/agent_platform/migrations/20261126_native_workflows.sql`: Adds trusted parent grant kind and durable causal lineage columns to existing workflow records.
+- `api/agent_platform/native_workflows.py`: Rechecks claimed parent, owner, session revocation and active account for persistent trigger phases; persists trusted lineage, propagates it while executing and clears it afterward.
+- `api/agent_platform/workflow_primitive.py`: Adds a run operation for already-approved cron plans to the sole model-facing workflow tool; exact confirmation and discovery fences remain.
+- `api/tests/test_first_party_request_ledger.py`: Tests exact finite and unlimited reviewed cron limits and invalid caps.
+- `api/tests/test_hatchet_cron.py`: Exercises twelve occurrences, manual request replay, cross-owner denial, persistent grant and revocation with scripted scheduler.
+- `api/tests/test_hatchet_library_events.py`: Verifies publisher lineage, recursive event suppression and persistent claimed dispatch with synthetic adapters.
+- `api/tests/test_native_workflows_postgres.py`: Tests six matching unbounded subscriptions, deduplication, normalized observation keys, and real SQL parent/identity expiry, revocation and owner fences.
+- `web/frontend/src/NativeTriggers.jsx`: Shows null lifetime/count truthfully, paginates owner records and reviews immediate real execution before authenticated POST; no claim of completion.
+- `web/frontend/src/WorkflowReview.jsx`: Displays indefinite reviewed cron plans without misleading date or count strings.
+- `web/frontend/src/transcript-store.js`: Accepts nullable approved cron limit fields while rejecting invalid finite values.
+- `web/frontend/tests/native-routing.spec.js`: Exercises indefinite cron review and real-run confirmation with synthetic API and existing event/cancellation review.
+
+Source increment only. Local syntax/structure checks; provider and CI qualification pending. Existing runtime queue, per-occurrence budget and external capability policies are unchanged.
+
 ## 2026-12-20 — CAD workstation and nonzero-exit diagnostics
 
 - `apps/sandbox_runner/Dockerfile.namespace`: Pins the locally qualified Gordon interpolation dependency to 0.1.18, preventing the newer transitive release from importing unavailable OCP 8 collections against the required OCP 7.8 ABI.

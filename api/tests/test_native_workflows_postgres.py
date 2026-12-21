@@ -8,7 +8,7 @@ import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
-from uuid import uuid4,uuid5
+from uuid import UUID,uuid4,uuid5
 import asyncpg
 import pytest
 from fastapi import HTTPException
@@ -685,6 +685,19 @@ def test_recurring_event_delivery_cap_deduplication_and_owner_scope(monkeypatch)
             with pytest.raises(HTTPException) as denied:
                 await events.status(owner+"-other",sid)
             assert denied.value.status_code==404
+            # All six unbounded subscriptions see a fresh external occurrence.
+            schedule.reset_mock()
+            for _ in range(6):
+                new_plan=plan.model_copy(update={"request_id":uuid4()})
+                draft=await events.create_draft(**{**args,"plan":new_plan},max_runs=None,days=None)
+                confirmed=await events.confirm(owner=owner,session_hash="session",subscription_id=UUID(draft["subscription_id"]))
+                assert confirmed["expires_at"] is None and confirmed["max_runs"] is None
+            async with db_factory() as db:
+                async with db.transaction():
+                    eid=await events.publish(db,owner=owner,event_type="library.file.uploaded",subject=uuid4(),data=data)
+            assert (await events.dispatch(eid,None))["scheduled"]==6
+            assert (await events.dispatch(eid,None))["scheduled"]==0
+            assert schedule.await_count==6
         finally:
             async with db_factory() as db:
                 await db.execute("DELETE FROM dz_event_subscriptions WHERE owner_id=$1",owner)
@@ -706,8 +719,20 @@ def test_cron_observation_keys_are_scoped_and_recovery_idempotent(monkeypatch):
     monkeypatch.setattr(cron,"enabled",lambda:True)
     monkeypatch.setattr(cron,"_ready",False)
     monkeypatch.setattr(w,"_conversation_db",db_factory)
+    from identity import http_bridge
+    revoked=False
+    @asynccontextmanager
+    async def identity_db():
+        async with db_factory() as db:
+            await db.execute("CREATE TEMP TABLE identity_browser_sessions(session_hash text,subject text,revoked_at timestamptz,expires_at timestamptz)")
+            await db.execute("CREATE TEMP TABLE identity_accounts(subject text,status text,source_active boolean)")
+            await db.execute("INSERT INTO identity_browser_sessions VALUES('synthetic',$1,CASE WHEN $2 THEN now() ELSE NULL END,now()-interval '1 day')",owner,revoked)
+            await db.execute("INSERT INTO identity_accounts VALUES($1,'active',true)",owner)
+            yield db
+    monkeypatch.setattr(http_bridge,"_identity_db",identity_db)
 
     async def run():
+        nonlocal revoked
         await cron.prepare()
         assert cron.ready()
         async with db_factory() as db:
@@ -718,12 +743,30 @@ def test_cron_observation_keys_are_scoped_and_recovery_idempotent(monkeypatch):
                 for goal in (first,second):
                     await db.execute("""INSERT INTO dz_native_cron_runs(cron_id,run_id,state,goal_id)
                         VALUES($1,$2,'scheduled',$3)""",cid,uuid4(),goal)
+                # The parent grant must be an exact claimed no-expiry occurrence.
+                with pytest.raises(PermissionError):
+                    await w.verify_authority(owner,"synthetic")
+                with pytest.raises(PermissionError):
+                    await w.verify_trigger_grant(owner,first,"synthetic","cron")
+                await db.execute("UPDATE dz_native_crons SET expires_at=NULL WHERE id=$1",cid)
+                await w.verify_trigger_grant(owner,first,"synthetic","cron")
+                with pytest.raises(PermissionError):
+                    await w.verify_trigger_grant(owner+"-other",first,"synthetic","cron")
+                revoked=True
+                with pytest.raises(PermissionError):
+                    await w.verify_trigger_grant(owner,first,"synthetic","cron")
+                revoked=False
+                await db.execute("UPDATE dz_native_crons SET state='cancelled' WHERE id=$1",cid)
+                with pytest.raises(PermissionError):
+                    await w.verify_trigger_grant(owner,first,"synthetic","cron")
+                await db.execute("UPDATE dz_native_crons SET state='active' WHERE id=$1",cid)
                 assert await cron.claim_observation(db,owner=owner,goal_id=first,key="message-1")
                 assert await cron.claim_observation(db,owner=owner,goal_id=first,key="message-1")
                 assert not await cron.claim_observation(db,owner=owner,goal_id=second,key="message-1")
                 assert await cron.claim_observation(db,owner=owner,goal_id=second,key="message-2")
-                raw=await db.fetchval("SELECT observed_keys::text FROM dz_native_crons WHERE id=$1",cid)
-                assert "message-" not in raw and len(json.loads(raw))==2
+                rows=await db.fetch("SELECT key_digest,goal_id FROM dz_native_cron_observations WHERE cron_id=$1",cid)
+                assert len(rows)==2 and {r["goal_id"] for r in rows}=={first,second}
+                assert all(len(r["key_digest"])==64 for r in rows)
                 with pytest.raises(PermissionError):
                     await cron.claim_observation(db,owner=owner+"-other",goal_id=first,key="message-3")
             finally:

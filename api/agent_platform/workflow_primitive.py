@@ -15,6 +15,7 @@ ROUTES = {
     ("inspect", "event"): "inspect_event_workflow",
     ("cancel", "finite"): "stop_workflow",
     ("cancel", "cron"): "stop_cron_workflow",
+    ("run", "cron"): "run_cron_workflow",
     ("cancel", "event"): "stop_event_workflow",
     ("confirm", "finite"): "confirm_workflow",
     ("confirm", "cron"): "confirm_workflow",
@@ -50,16 +51,16 @@ def workflow_primitive(handlers, *, candidates=(), discover_candidates=None, obs
 
     @tool("workflow")
     async def workflow(
-        operation: Literal["discover", "create", "inspect", "cancel", "confirm"],
+        operation: Literal["discover", "create", "inspect", "cancel", "confirm", "run"],
         runtime: ToolRuntime,
         kind: Literal["finite", "cron", "event"] | None = None,
         arguments: dict[str, Any] | None = None,
     ) -> dict:
-        """Discover, create, inspect, cancel or confirm a Personal workflow.
+        """Discover, create, inspect, cancel, confirm or run an approved Personal workflow.
         Start with operation=discover (arguments={"query":"..."}) for available
         trigger types, precise argument schemas, events and capability contracts.
-        Finite = delayed/staged; cron = bounded recurring or polling using reviewed
-        read tool chains and conditions; event = typed native event subscription (one-shot or bounded repeating).
+        Finite = delayed/staged; cron = recurring or polling using reviewed
+        read tool chains and conditions; event = typed native event subscription. Null run/duration limits mean no fixed limit. Exact confirmation is mandatory. Run now performs real approved effects, not simulation.
         For mutations, use exact user-approved scope and deterministic receipts.
         Confirm requires the matching explicit user confirmation in this turn.
         Never claim a draft is active or a registration is a completed execution.

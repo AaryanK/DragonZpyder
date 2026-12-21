@@ -8,7 +8,7 @@ export function validWorkflowReview(record,requestId,conversationId){
   const plan=record.plan;
   if(!plan||plan.request_id!==requestId||plan.conversation_id!==conversationId||typeof plan.objective!=="string"||!plan.objective.trim()||plan.objective.length>4000||!Array.isArray(plan.phases)||!plan.phases.length||plan.phases.length>20||!plan.phases.every(p=>p&&typeof p.objective==="string"&&p.objective.length<=2000))return false;
   if(!Array.isArray(plan.attachment_ids)||!Array.isArray(plan.mcp_connection_ids)||typeof plan.allow_computer!=="boolean"||typeof record.expires_at!=="string"||!Number.isFinite(Date.parse(record.expires_at)))return false;
-  if(record.kind==="cron"&&(!record.cron||typeof record.cron.expression_utc!=="string"||!Number.isInteger(record.cron.max_runs)||!Number.isInteger(record.cron.days)))return false;
+  if(record.kind==="cron"&&(!record.cron||typeof record.cron.expression_utc!=="string"||!(record.cron.max_runs===null||(Number.isInteger(record.cron.max_runs)&&record.cron.max_runs>0))||!(record.cron.days===null||(Number.isInteger(record.cron.days)&&record.cron.days>0))))return false;
   if(record.kind==="finite"&&(plan.start_at?typeof plan.start_at!=="string"||!Number.isFinite(Date.parse(plan.start_at)):!Number.isInteger(plan.start_after_minutes)||plan.start_after_minutes<1))return false;
   return typeof record.digest==="string"&&/^[a-f0-9]{64}$/.test(record.digest);
 }

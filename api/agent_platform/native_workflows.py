@@ -543,17 +543,43 @@ def as_json(value):
     return json.loads(value) if isinstance(value,str) else value
 
 
-async def verify_authority(owner,session_hash):
+async def verify_authority(owner,session_hash,*,allow_expired=False):
     from identity.http_bridge import _identity_db
     # A keyed digest is a lookup reference, not an API bearer credential.
     async with _identity_db() as db:
         active=await db.fetchval("""SELECT EXISTS(SELECT 1 FROM identity_browser_sessions s
             JOIN identity_accounts a ON a.subject=s.subject
             WHERE s.session_hash=$1 AND s.subject=$2 AND s.revoked_at IS NULL
-            AND s.expires_at>now() AND a.status='active' AND a.source_active=TRUE)""",
-            session_hash,owner)
+            AND ($3::boolean OR s.expires_at>now()) AND a.status='active' AND a.source_active=TRUE)""",
+            session_hash,owner,allow_expired)
     if active is not True:
         raise PermissionError("Original workflow authority expired or revoked")
+
+
+async def verify_trigger_grant(owner,goal_id,session_hash,kind):
+    """An exact confirmed no-expiry trigger, not a general user session.
+    The durable parent and its claimed occurrence must still be authorized.
+    Normal session expiry is irrelevant; explicit revocation remains binding.
+    """
+    if kind=="cron":
+        query="""SELECT EXISTS(SELECT 1 FROM dz_native_crons c
+            JOIN dz_native_cron_runs r ON r.cron_id=c.id
+            WHERE c.owner_id=$1 AND r.goal_id=$2 AND c.session_hash=$3
+            AND c.expires_at IS NULL AND c.state IN ('active','exhausted')
+            AND r.state IN ('claimed','scheduled'))"""
+    elif kind=="event":
+        query="""SELECT EXISTS(SELECT 1 FROM dz_event_subscriptions s
+            JOIN dz_event_deliveries d ON d.subscription_id=s.id
+            WHERE s.owner_id=$1 AND d.goal_id=$2 AND s.session_hash=$3
+            AND s.expires_at IS NULL AND s.state IN ('active','claimed','scheduled')
+            AND d.state IN ('claimed','scheduled'))"""
+    else:
+        raise PermissionError("Unrecognized trigger grant")
+    async with _conversation_db() as db:
+        allowed=await db.fetchval(query,owner,goal_id,session_hash)
+    if allowed is not True:
+        raise PermissionError("Trigger grant cancelled, revoked or unavailable")
+    await verify_authority(owner,session_hash,allow_expired=True)
 
 
 class WorkflowBudgetAdmissionDenied(RuntimeError):
@@ -598,7 +624,7 @@ async def create_budget(goal_id,ceiling,http):
         raise RuntimeError("Parent budget evidence missing")
 
 
-async def schedule(*,owner,session_hash,plan,http,origin_budget=None,trigger_fired=False,recovery_started_at=None):
+async def schedule(*,owner,session_hash,plan,http,origin_budget=None,trigger_fired=False,recovery_started_at=None,trigger_grant_kind=None,event_lineage=()):
     """Admit a durable goal, then dispatch its first wake.
 
     Only trusted cron/event dispatchers pass trigger_fired after claiming a
@@ -606,6 +632,10 @@ async def schedule(*,owner,session_hash,plan,http,origin_budget=None,trigger_fir
     schema. Keep non-default explicit timing and all subsequent phase waits.
     """
     ceiling=require_gate()
+    if (trigger_grant_kind is not None or event_lineage) and not trigger_fired:
+        raise PermissionError("Only a claimed trigger may authorize unattended execution")
+    if len(event_lineage)>16 or len(set(event_lineage))!=len(event_lineage) or any(not isinstance(item,UUID) for item in event_lineage):
+        raise ValueError("Invalid event lineage")
     if trigger_fired:
         trigger_scope(plan,dispatched=True)
     elif any(p.tool_chain and p.tool_chain.monitor_key for p in plan.phases):
@@ -621,7 +651,10 @@ async def schedule(*,owner,session_hash,plan,http,origin_budget=None,trigger_fir
             raise ValueError("Recovery scheduling origin must be timezone aware")
         requested_start=recovery_started_at+timedelta(minutes=plan.start_after_minutes)
     immediate=trigger_fired and requested_start is None and plan.start_after_minutes==1
-    await verify_authority(owner,session_hash)
+    if trigger_grant_kind is None:
+        await verify_authority(owner,session_hash)
+    else:
+        await verify_trigger_grant(owner,objective_id(owner,plan.request_id),session_hash,trigger_grant_kind)
     from . import artifacts
     async with _conversation_db() as db:
         await _require_conversation(db,user=owner,conversation_id=plan.conversation_id)
@@ -660,9 +693,9 @@ async def schedule(*,owner,session_hash,plan,http,origin_budget=None,trigger_fir
                 ceiling=origin_budget[1]
             await db.execute("""INSERT INTO dz_native_workflows
                 (goal_id,owner_id,session_hash,request_id,conversation_id,plan,plan_sha256,
-                 ceiling_usd,state) VALUES($1,$2,$3,$4,$5,$6::jsonb,$7,$8,'preparing')""",
+                 ceiling_usd,state,trigger_grant_kind,event_lineage) VALUES($1,$2,$3,$4,$5,$6::jsonb,$7,$8,'preparing',$9,$10)""",
                 goal_id,owner,session_hash,plan.request_id,plan.conversation_id,
-                json.dumps(frozen),plan_digest(frozen),amount(ceiling))
+                json.dumps(frozen),plan_digest(frozen),amount(ceiling),trigger_grant_kind,list(event_lineage))
     # Persist the trusted scheduling context independently of the immutable
     # plan and authorization state. Delayed wakes form new traces linked to
     # this origin, rather than keeping the original span open indefinitely.
@@ -1417,6 +1450,8 @@ async def execute_phase(goal_id,app_state):
         run=None
         from .inference_telemetry import origin_context
         origin_token=None
+        from .hatchet_library_events import current_event_lineage
+        lineage_token=None
         run_telemetry=None
         journal=None
         journal_outcome="scope_ended_unconfirmed"
@@ -1428,6 +1463,7 @@ async def execute_phase(goal_id,app_state):
             if row["state"] not in ("active","inflight"):
                 return {"goal_id":str(goal_id),"state":row["state"]}
             owner=row["owner_id"]
+            lineage_token=current_event_lineage.set(tuple(row.get("event_lineage") or ()))
             recovering=row["state"]=="inflight"
             from .mcp_durable_grants import verify_authority as verify_workflow_authority
             async def authorize():
@@ -1747,7 +1783,7 @@ async def execute_phase(goal_id,app_state):
                         async def authorize_bound():
                             await authorize()
                             if uses_appearance([phase]) or uses_workspace_values([phase]) or uses_workspace_layout([phase]) or uses_shared_application([phase]):
-                                await verify_authority(owner,row["session_hash"])
+                                await verify_workflow_authority(row,owner,goal_id)
                         chain_tools.extend(await REGISTRY.bind(plan,BindingContext(
                             owner,authorize_bound,_conversation_db,app_state,run_id,tuple(selected),run_telemetry),
                             {step.tool for step in phase.tool_chain.steps}))
@@ -1921,6 +1957,8 @@ async def execute_phase(goal_id,app_state):
             finally:
                 if origin_token is not None:
                     origin_context.reset(origin_token)
+                if lineage_token is not None:
+                    current_event_lineage.reset(lineage_token)
             if run:
                 await run.close()
             await db.execute("SELECT pg_advisory_unlock(hashtextextended($1,0))",key)

@@ -36,7 +36,7 @@ First-party capability admission (2026-12-05): `first_party_chat.py` derives aut
 
 Outage recovery (2026-12-04): signed exact-ID provider absence readback supplements scoped destroy for stale ledger allocations; generic failures and unidentified absent inventory never release holds. Existing Hatchet maintenance leases overdue confirmed dispatches and stale in-flight workflows through the advisory-lock/checkpoint recovery path, not an independent queue. See change records and restart tests; live recovery is not yet verified.
 
-Universal workflow discovery uses the existing provider registry in discovery-only mode. Native event subscriptions claim unique deliveries; cron plans may deduplicate stable observed IDs before actions, within existing owner and budget fences.
+Universal workflow discovery uses the existing provider registry in discovery-only mode. Native event subscriptions claim unique deliveries; cron plans deduplicate stable observed IDs before actions in normalized storage. Exact reviewed persistent cron/event grants have nullable occurrence/duration limits, are checked against the live owner and claimed parent delivery, and survive normal session expiration but not revocation. Event lineage prevents self/cross-subscription recursion. The real immediate cron run uses the same dispatch, claim, budget and effect fences; lists paginate. No additional model tool or provider is enabled.
 
 Native timed workflows: `native_workflows.py` supports offset-bearing one-shot starts and receipt-relative phase waits, via existing Hatchet dispatch and PostgreSQL due leases. Legacy plan hashes and current tool-chain fields are preserved. No live elapsed-time acceptance implied.
 

@@ -57,7 +57,8 @@ def test_publisher_scopes_event_by_owner_and_type(monkeypatch):
     info={"id":str(fid),"direction":"upload","filename":"private.pdf","content_type":"application/pdf","size":123}
     db=SimpleNamespace(execute=AsyncMock(),fetchval=AsyncMock())
     asyncio.run(event.record_upload(db,info,b"%PDF-1.7",owner="owner-a"))
-    sql,eid,owner,kind,subject,data=db.fetchval.await_args.args
+    sql,eid,owner,kind,subject,data,lineage=db.fetchval.await_args.args
+    assert lineage==[]
     assert owner=="owner-a" and kind=="library.file.uploaded" and subject==fid
     assert eid==event.event_identity(owner,kind,subject)
     assert eid!=event.event_identity("owner-b",kind,subject)
@@ -77,7 +78,7 @@ def test_appearance_event_occurrences_and_privacy(monkeypatch):
         await event.record_appearance_change(db,owner="owner-a",revision=1)
         first=db.fetchval.await_args.args
         assert first[2:4]==("owner-a","user.session.surface.ui.changed")
-        assert json.loads(first[-1])=={"revision":1}
+        assert json.loads(first[-2])=={"revision":1}
         await event.record_appearance_change(db,owner="owner-a",revision=1)
         assert db.fetchval.await_args.args[1]==first[1]
         await event.record_appearance_change(db,owner="owner-a",revision=2)
@@ -118,13 +119,14 @@ def test_dispatch_filters_owner_scope_and_atomic_claim(monkeypatch):
     now=datetime.now(timezone.utc)
     kind="library.file.uploaded"
     row={"id":wid,"owner_id":"owner-a","session_hash":"session","plan":native.validate_plan(plan),
-         "filters":[{"field":"pdf_header","op":"eq","value":True}],"include_event_file":False}
+         "filters":[{"field":"pdf_header","op":"eq","value":True}],"include_event_file":False,"expires_at":None}
     class DB:
         claimed=False
         is_pdf=False
+        lineage=[]
         async def fetchrow(self,sql,*args):
             assert "dz_event_outbox" in sql and args==(eid,)
-            return {"owner_id":"owner-a","created_at":now,"event_type":kind,"subject":eid,
+            return {"owner_id":"owner-a","created_at":now,"event_type":kind,"subject":eid,"event_lineage":self.lineage,
                     "data":{"content_type":"application/pdf","size":123,"pdf_header":self.is_pdf}}
         async def fetch(self,sql,*args):
             assert args==("owner-a",kind,now)
@@ -152,11 +154,17 @@ def test_dispatch_filters_owner_scope_and_atomic_claim(monkeypatch):
     assert asyncio.run(event.dispatch(eid,None))=={"state":"processed","scheduled":0}
     schedule.assert_not_awaited()
     db.is_pdf=True
+    db.lineage=[wid]
+    assert asyncio.run(event.dispatch(eid,None))=={"state":"processed","scheduled":0}
+    schedule.assert_not_awaited()
+    db.lineage=[]
     assert asyncio.run(event.dispatch(eid,None))=={"state":"processed","scheduled":1}
     assert asyncio.run(event.dispatch(eid,None))=={"state":"processed","scheduled":0}
     assert schedule.await_count==1
     assert schedule.await_args.kwargs["owner"]=="owner-a"
     assert schedule.await_args.kwargs["trigger_fired"] is True
+    assert schedule.await_args.kwargs["trigger_grant_kind"]=="event"
+    assert schedule.await_args.kwargs["event_lineage"]==(wid,)
     assert schedule.await_args.kwargs["plan"].attachment_ids==[]
     # A separate confirmed subscription may grant only the actual event file.
     from agent_platform import artifacts

@@ -2568,6 +2568,7 @@ async def prepare_execution_progress():
         "ALTER TABLE IF EXISTS dz_native_workflows ADD COLUMN IF NOT EXISTS failure_report jsonb",
         "ALTER TABLE IF EXISTS dz_native_workflows ADD COLUMN IF NOT EXISTS failure_evidence jsonb",
         "ALTER TABLE IF EXISTS dz_native_workflows ADD COLUMN IF NOT EXISTS scheduling_traceparent text",
+        "ALTER TABLE IF EXISTS dz_native_workflows ADD COLUMN IF NOT EXISTS trigger_grant_kind text, ADD COLUMN IF NOT EXISTS event_lineage uuid[] NOT NULL DEFAULT '{}'::uuid[]",
         "ALTER TABLE IF EXISTS dz_personal_mcp_goals ADD COLUMN IF NOT EXISTS scheduled_wakes_at jsonb",
         "ALTER TABLE IF EXISTS dz_agent_artifacts ADD COLUMN IF NOT EXISTS editor_source bytea, ADD COLUMN IF NOT EXISTS parent_artifact_id uuid",
         "ALTER TABLE IF EXISTS dz_agent_artifacts ADD COLUMN IF NOT EXISTS delivery_role text NOT NULL DEFAULT 'unclassified' CHECK (delivery_role IN ('unclassified','final','intermediate'))",
@@ -3337,14 +3338,13 @@ def _make_workflow_draft(kind,plan,cron=None):
     if kind!="cron" and any(p.tool_chain and p.tool_chain.monitor_key for p in plan.phases):
         raise ValueError("Monitor key requires a recurring cron proposal")
     if kind=="cron":
-        from .hatchet_cron import expression_envelope,MAX_RUNS,MAX_DAYS
+        from .hatchet_cron import expression_envelope,validate_limits
         if (set(cron)!={"expression_utc","max_runs","days"}
                 or cron["expression_utc"]!=expression_envelope(cron["expression_utc"])
-                or type(cron["max_runs"]) is not int or type(cron["days"]) is not int
-                or not 1<=cron["max_runs"]<=MAX_RUNS or not 1<=cron["days"]<=MAX_DAYS
                 or plan.start_at is not None or plan.start_after_minutes!=1
                 ):
-            raise ValueError("Invalid bounded recurring proposal")
+            raise ValueError("Invalid recurring proposal")
+        validate_limits(cron["max_runs"],cron["days"])
         native.trigger_scope(plan)
     if plan.start_at is not None and plan.start_at<=datetime.now(timezone.utc)+timedelta(seconds=10):
         raise ValueError("Requested absolute start has passed")
@@ -4568,7 +4568,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                             await native.verify_authority(user,session_hash)
                             return await cancel_owned(user,parsed)
                         workflow_tools.extend([inspect_event_workflow,stop_event_workflow])
-                    from .hatchet_cron import ready as cron_control_ready,cancel as cancel_cron
+                    from .hatchet_cron import ready as cron_control_ready,cancel as cancel_cron,run_now
                     if cron_control_ready():
                         @tool
                         async def stop_cron_workflow(cron_id:str)->dict:
@@ -4578,7 +4578,15 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                                 return {"state":"not_cancelled","status":"approval_required","message":"Send: cancel workflow "+str(parsed)}
                             await native.verify_authority(user,session_hash)
                             return await cancel_cron(user,parsed)
-                        workflow_tools.append(stop_cron_workflow)
+                        @tool
+                        async def run_cron_workflow(cron_id:str)->dict:
+                            """Run a real occurrence of an active owned cron immediately. Requires exact user command run workflow <id>. This can perform approved effects and consume a permitted occurrence."""
+                            parsed=UUID(cron_id)
+                            if _workflow_command(payload.message,"run")!=parsed:
+                                return {"state":"not_run","status":"approval_required","message":"Real run; send: run workflow "+str(parsed)}
+                            await native.verify_authority(user,session_hash)
+                            return await run_now(user,parsed,workflow_origin,request.app.state.http)
+                        workflow_tools.extend([stop_cron_workflow,run_cron_workflow])
             from .runtime import configured_model
             from .personal_execution_strategy import decide as decide_execution_strategy, enabled as adaptive_model_enabled, task_tier, resolve_execution_preference
             preference=None
@@ -4823,12 +4831,12 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         workflow=None
         if event_subscription["state"]=="draft":
             sid=event_subscription["subscription_id"]
-            summary={k:event_subscription[k] for k in ("event_type","filters","objective","phases","include_event_file","authorization")}
+            summary={k:event_subscription[k] for k in ("event_type","filters","objective","phases","include_event_file","authorization","max_runs","duration_days")}
             report["status"]="incomplete"
             report["termination_reason"]="event_confirmation_required"
-            report["answer"]="Event workflow draft (not active): "+sid+"\n\n"+json.dumps(summary,ensure_ascii=False,indent=2)+"\n\nTo activate this exact one-shot draft, send: confirm event workflow "+sid
+            report["answer"]="Event workflow draft (not active): "+sid+"\n\n"+json.dumps(summary,ensure_ascii=False,indent=2)+"\n\nTo activate this exact event draft, send: confirm event workflow "+sid
         elif (event_confirmation_id or prior_workflow_settled) and event_subscription["state"] in ("active","claimed","scheduled"):
-            report["answer"]="Event subscription confirmed. ID: "+event_subscription["subscription_id"]+". State: "+event_subscription["state"]+". Expires: "+event_subscription["expires_at"]+" or when the original session expires. Execution is not yet confirmed."
+            report["answer"]="Event subscription confirmed. ID: "+event_subscription["subscription_id"]+". State: "+event_subscription["state"]+". Expires: "+(event_subscription["expires_at"] or "No fixed expiry; stops on cancellation or authority revocation")+". Execution is not yet confirmed."
         else:
             report["status"]="incomplete"
             report["termination_reason"]="event_subscription_unconfirmed"
@@ -4851,7 +4859,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             cron={"state":"unconfirmed"}
         workflow=None
         if cron["state"] in ("active","exhausted"):
-            report["answer"]="Hatchet cron registered. Cron ID: "+cron["cron_id"]+". UTC expression: "+cron["expression_utc"]+". Maximum occurrences: "+str(cron["max_runs"])+". Expires: "+cron["expires_at"]+". Execution is not yet confirmed."
+            report["answer"]="Hatchet cron registered. Cron ID: "+cron["cron_id"]+". UTC expression: "+cron["expression_utc"]+". Maximum occurrences: "+str(cron["max_runs"] if cron["max_runs"] is not None else "unlimited")+". Expires: "+(cron["expires_at"] or "No fixed expiry; stops on cancellation or authority revocation")+". Execution is not yet confirmed."
         else:
             report["status"]="incomplete"
             report["termination_reason"]="cron_outcome_unconfirmed"
@@ -4913,7 +4921,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 elif payload.attachment_ids or payload.mcp_connection_ids:
                     report["answer"]="Initial cron scope does not include attachments or private connectors. No recurring schedule was created."
                 elif explicit_cron_grant(payload.message) is None:
-                    report["answer"]+="\n\nNo cron was registered. The current pilot requires an approved UTC cadence, 1–10 runs and 1–30 days."
+                    report["answer"]+="\n\nNo cron was registered. Review an exact UTC cadence, optional limits and approved scope before confirming."
                 else:
                     report["answer"]="No persisted cron registration was recorded. No schedule is confirmed."
                 if emit is not None:
