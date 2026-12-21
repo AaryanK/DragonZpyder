@@ -58,7 +58,7 @@ _WORKFLOW_GUIDE = {
     ),
     "recurrence": (
         "The workflow primitive supports gated UTC recurrence. "
-        "Use exact reviewed limits (null for no cap or expiry), five-field "
+        "For indefinite recurrence use exact reviewed limits (null for no cap or expiry), five-field "
         "numeric UTC cron, and current session authority. Selected connectors and writes need exact bounded plan approval; no attached files "
         "or computer. Persistent grants stop on cancellation or revocation. Do not promise local-time DST behavior. "
         "Never silently substitute one-shot execution. inspect_cron_workflow is read-only. "
