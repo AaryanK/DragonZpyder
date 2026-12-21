@@ -4650,7 +4650,8 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 agent=build_agent(selected_model,runtime._checkpointer,interaction_modality='voice',voice_readonly=True,voice_context=voice_context)
             elif computer_only:
                 agent = build_agent(selected_model, runtime._checkpointer, computer_only=True,
-                    computer_run=computer_run, computer_artifacts=computer_artifacts, telemetry=run_telemetry, delegated_tools=tools)
+                    computer_run=computer_run, computer_artifacts=computer_artifacts, telemetry=run_telemetry, delegated_tools=tools,
+                    research_source_records=research_source_records, research_source_persist=research_source_persist)
             else:agent = build_agent(
                 selected_model, runtime._checkpointer, telemetry=run_telemetry,
                 research_source_records=research_source_records,

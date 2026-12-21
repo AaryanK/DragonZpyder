@@ -1,5 +1,15 @@
 # Codebase change records
 
+## 2026-12-21 — Personal web primitives and Fish MP3 response contract
+
+- `api/agent_platform/harness.py`: Restores only `web_search` and `web_fetch` to the reduced Personal profile via the existing independently gated scoped research adapter. Preserves URL grants, shared quotas, no Computer network authority, and the single-agent allowlist. Research stays available after Computer admission or execution failure.
+- `api/agent_platform/first_party_chat.py`: Passes already authorized, owner/conversation/request-bound retained research records and persistence callback to the reduced profile as on the existing rich profile.
+- `api/provider_gateway.py`: On the existing production Fish OpenRouter route, validates the bounded MP3 response signature and normalizes a generic binary MIME type only for matching audio; invalid content is recorded as a failed generation and returns the existing committed-answer failure. No provider, transcription, authentication, quota, or fallback changes.
+- `api/tests/test_harness_tool_acceptance.py`: Covers the exact allowlist with and without Computer, explicit search/fetch flags, search-returned URL grants, and cached source reuse. Mock search/read transport; no external calls.
+- `api/tests/test_openrouter_voice.py`: Covers the integrated gateway's Fish request/rollback and MP3 MIME/invalid response behavior with offline mock transport; no paid provider calls.
+
+Local qualification: 85 related API tests passed (one skipped), 34 additional chat/gateway/voice tests passed, and 10 browser voice unit tests passed. Documentation and source-index gates pass. All provider fixtures are offline. Production activation and authenticated provider/device acceptance are not established by these results.
+
 ## 2026-12-20 — CAD workstation and nonzero-exit diagnostics
 
 - `apps/sandbox_runner/Dockerfile.namespace`: Pins the locally qualified Gordon interpolation dependency to 0.1.18, preventing the newer transitive release from importing unavailable OCP 8 collections against the required OCP 7.8 ABI.

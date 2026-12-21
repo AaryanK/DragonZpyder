@@ -310,17 +310,20 @@ def test_production_voice_gateway_uses_accounting_without_hourly_quota(monkeypat
     assert len(calls)==2
 
 @pytest.mark.parametrize(
-    "environment,setting,has_origin,upstream_status,use_fish",
+    "environment,setting,has_origin,upstream_status,use_fish,media,bad_audio",
     [
-        ("production", "1", True, 200, True),
-        ("production", "1", True, 429, True),
-        ("production", "0", True, 200, False),
-        ("production", "1", False, 200, False),
-        ("staging", "1", True, 200, False),
+        ("production", "1", True, 200, True, "audio/mpeg", False),
+        ("production", "1", True, 200, True, "application/octet-stream", False),
+        ("production", "1", True, 200, True, "application/json", True),
+        ("production", "1", True, 200, True, "audio/mpeg", True),
+        ("production", "1", True, 429, True, "application/json", False),
+        ("production", "0", True, 200, False, "audio/mpeg", False),
+        ("production", "1", False, 200, False, "audio/mpeg", False),
+        ("staging", "1", True, 200, False, "audio/mpeg", False),
     ],
 )
 def test_production_fish_speech_via_openrouter(
-    monkeypatch, environment, setting, has_origin, upstream_status, use_fish
+    monkeypatch, environment, setting, has_origin, upstream_status, use_fish, media, bad_audio
 ):
     configured(monkeypatch)
     monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME", environment)
@@ -350,7 +353,7 @@ def test_production_fish_speech_via_openrouter(
     fish = {"model": "fish-audio/s3-pro", "input": text, "response_format": "mp3",
             "provider": {"only": ["fish-audio"], "allow_fallbacks": False}}
     voice_origin = (str(uuid4()), uuid4()) if has_origin else None
-    audio = b"ID3" + b"\0" * 20
+    audio = b'{"error":"invalid provider response"}' if bad_audio else b"ID3" + b"\0" * 20
 
     def handle(request):
         calls.append(request)
@@ -360,7 +363,7 @@ def test_production_fish_speech_via_openrouter(
         if upstream_status == 429:
             return httpx.Response(429, json={"error": "Private provider failure"})
         return httpx.Response(200, content=audio, headers={
-            "content-type": "audio/mpeg", "x-generation-id": "gen-voice-fish-test",
+            "content-type": media, "x-generation-id": "gen-voice-fish-test",
         })
 
     async def run():
@@ -368,19 +371,23 @@ def test_production_fish_speech_via_openrouter(
             app = SimpleNamespace(state=SimpleNamespace(http=http, provider_runtime=Runtime()))
             req = Request({"type": "http", "method": "POST", "path": "/test",
                            "headers": [(b"content-type", b"application/json")], "app": app})
-            if upstream_status == 429:
+            if upstream_status == 429 or bad_audio:
                 with pytest.raises(HTTPException) as exc:
                     await voice.gateway(req, "/audio/speech", canonical, voice_origin=voice_origin)
-                assert exc.value.status_code == 429 and exc.value.detail["outcome"] == "committed"
+                assert exc.value.status_code == (429 if upstream_status == 429 else 503)
+                assert exc.value.detail["outcome"] == "committed"
             else:
                 response = await voice.gateway(req, "/audio/speech", canonical, voice_origin=voice_origin)
                 assert response.body == audio and response.headers["x-dragonzpyder-audit"] == "persisted"
+                assert response.headers["content-type"] == "audio/mpeg"
 
     asyncio.run(run())
     assert len(calls) == len(events) == 1
     assert events[0]["requested_model"] == (fish if use_fish else canonical)["model"]
     if upstream_status == 200:
         assert events[0]["generation_id"] == "gen-voice-fish-test"
+    if bad_audio:
+        assert events[0]["status"] == "error" and events[0]["failure_code"] == "invalid_audio_type"
     assert text not in str(events)
 
 

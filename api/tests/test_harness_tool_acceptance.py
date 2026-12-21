@@ -830,6 +830,7 @@ def test_computer_only_uses_one_workspace_and_exact_model_tools(tmp_path, monkey
     from agent_platform.computer_filesystem import ComputerFilesystem
 
     monkeypatch.setenv("DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED", "1")
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_WEB_FETCH_ENABLED", "1")
     monkeypatch.setenv("DRAGONZPYDER_AGENT_QUICKJS_ENABLED", "1")
     scope = ComputerScope("personal", "owner-computer", "unified-test")
     workspace = tmp_path / "workspace"
@@ -880,7 +881,7 @@ def test_computer_only_uses_one_workspace_and_exact_model_tools(tmp_path, monkey
         result = await graph.ainvoke({"messages": [("user", "Compute and read the result.")]}, config=config)
         assert model.exposed and all(names == {
             "ls", "read_file", "write_file", "edit_file", "glob", "grep",
-            "computer_python", "computer_shell", "computer_import_attachment", "computer_publish_file",
+            "computer_python", "computer_shell", "computer_import_attachment", "computer_publish_file", "web_search", "web_fetch",
         } for names in model.exposed)
         report = summarize_agent_result(result)
         assert report["successful_tools"] == ["write_file", "computer_python", "edit_file", "read_file"]
@@ -892,8 +893,73 @@ def test_computer_only_uses_one_workspace_and_exact_model_tools(tmp_path, monkey
         no_computer_graph = build_computer_harness(no_computer_model, MemorySaver())
         await no_computer_graph.ainvoke({"messages": [("user", "Say hello.")]},
                                         config={"configurable": {"thread_id": "computer-disabled"}})
-        assert all(not names for names in no_computer_model.exposed)
+        assert all(names == {"web_search", "web_fetch"} for names in no_computer_model.exposed)
 
+    asyncio.run(run())
+
+
+def test_computer_profile_web_tools_are_scoped_and_independent(monkeypatch):
+    """Only two web primitives; no VM, ungranted URL, or specialist dispatch."""
+    import json
+    from langchain_core.messages import ToolMessage
+    from pydantic import Field
+    from agent_platform import web_research as w
+    from agent_platform.computer import ComputerScope
+    from agent_platform.computer_run import ComputerRun, ComputerRunGrant
+    from agent_platform.harness import build_computer_harness
+
+    url = "https://example.org/source"
+    calls = []
+    async def search(query, **kwargs):
+        calls.append(("search", query))
+        return {"results": [{"url": url, "title": "Test evidence source"}]}
+    async def fetch(value):
+        calls.append(("fetch", value))
+        return {"ok": True, "url": value, "text": "Test source says 391."}
+    monkeypatch.setattr(w, "search_sources", search)
+    monkeypatch.setattr(w, "fetch_source", fetch)
+
+    class RecordingModel(ToolScript):
+        exposed: list = Field(default_factory=list)
+        def bind_tools(self, tools, **kwargs):
+            self.exposed.append({getattr(tool, "name", None) for tool in tools})
+            return self
+
+    async def run():
+        for i, (search_on, fetch_on, failed_computer, expected) in enumerate([
+            ("1", "1", False, {"web_search", "web_fetch"}),
+            ("1", "1", True, {"web_search", "web_fetch"}),
+            ("1", "0", False, {"web_search"}),
+            ("0", "1", False, set()),
+        ]):
+            monkeypatch.setenv("DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED", search_on)
+            monkeypatch.setenv("DRAGONZPYDER_AGENT_WEB_FETCH_ENABLED", fetch_on)
+            calls.clear()
+            run = None
+            if failed_computer:
+                run = ComputerRun(object(), ComputerRunGrant(ComputerScope("personal", "owner", "test")))
+                run.failure_code = "computer_operation_unconfirmed"
+            steps = []
+            if "web_search" in expected:
+                steps.append(scripted_call("web_search", {"query": "test evidence"}))
+            if "web_fetch" in expected:
+                steps.extend([scripted_call("web_fetch", {"url": url}),
+                              scripted_call("web_fetch", {"url": "https://other.example.org/ungranted"})])
+            steps.append(AIMessage(content="Done."))
+            model = RecordingModel(responses=steps)
+            state = await build_computer_harness(model, MemorySaver(), computer_run=run).ainvoke(
+                {"messages": [("user", "Research only when permitted.")]},
+                config={"configurable": {"thread_id": f"scoped-web-{i}"}})
+            if expected:
+                assert model.exposed and all(names == expected for names in model.exposed)
+            else:
+                assert all(not names for names in model.exposed)
+            assert calls == ([("search", "test evidence")] if search_on == "1" else []) + (
+                [("fetch", url)] if "web_fetch" in expected else [])
+            if "web_fetch" in expected:
+                reads = [json.loads(m.content) for m in state["messages"] if isinstance(m, ToolMessage) and m.name == "web_fetch"]
+                assert reads[0]["text"] == "Test source says 391."
+                assert reads[1]["error_code"] == "source_url_not_granted"
     asyncio.run(run())
 
 
