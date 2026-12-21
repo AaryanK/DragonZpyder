@@ -87,7 +87,7 @@ class AgentPipelineError(RuntimeError):
         self.phase = phase
 
 
-def build_agent(model, checkpointer, *, parent_job_id: str | None = None, computer_only=False, **capabilities):
+def build_agent(model, checkpointer, *, parent_job_id: str | None = None, computer_only=False, single_agent=False, **capabilities):
     """Single Deep Agents harness for internal API and Hatchet execution.
 
     The historical V1 flag no longer selects a second agent implementation.
@@ -97,6 +97,8 @@ def build_agent(model, checkpointer, *, parent_job_id: str | None = None, comput
     from .harness import build_computer_harness, build_frontier_agent
     if computer_only:
         return build_computer_harness(model, checkpointer, **capabilities)
+    if single_agent:
+        return build_frontier_agent(model, checkpointer, specialist_models=None, single_agent=True, **capabilities)
     models = {}
     for role in ("analyst", "verifier", "researcher", "builder"):
         configured = os.getenv("DRAGONZPYDER_AGENT_" + role.upper() + "_MODEL_ID", "").strip()

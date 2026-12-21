@@ -1,5 +1,10 @@
 # Tracked file inventory
 
+## Universal Personal workflow additions
+
+- [`api/agent_platform/workflow_primitive.py`](../../api/agent_platform/workflow_primitive.py) — Single reduced Personal workflow control and capability/event discovery.
+- [`api/agent_platform/workflow_state.py`](../../api/agent_platform/workflow_state.py) — Reviewed owner-bound resource count observations for durable conditions.
+
 ## PR 410 incident remediation additions
 
 | File | Purpose | Evidence |

@@ -22,7 +22,7 @@ export function WorkflowGraphDraft({record,origin,onClose,onPrepared}){
   const state=useWorkspaceState();
   const [nodes,setNodes]=React.useState(()=>record.plan.phases.map((p,i)=>({id:typeof p.id==="string"?p.id:"phase_"+(i+1),objective:p.objective,depends_on:Array.isArray(p.depends_on)?p.depends_on:[],wait_after_previous_minutes:p.wait_after_previous_minutes||0,chainSource:p.tool_chain?JSON.stringify(p.tool_chain,null,2):"",required_artifact_names:Array.isArray(p.required_artifact_names)?p.required_artifact_names:[],expected_answer:typeof p.expected_answer==="string"?p.expected_answer:""})));
   const [objective,setObjective]=React.useState(record.plan.objective);
-  const [timing,setTiming]=React.useState(record.kind==="cron"?record.cron.expression_utc+" UTC; "+record.cron.max_runs+" runs maximum in "+record.cron.days+" days":record.plan.start_at||record.plan.start_after_minutes+" minutes after confirmation");
+  const [timing,setTiming]=React.useState(record.kind==="cron"?record.cron.expression_utc+" UTC; "+(record.cron.max_runs===null?"unlimited occurrences":record.cron.max_runs+" runs maximum")+(record.cron.days===null?" until cancelled or authority revoked":" in "+record.cron.days+" days"):record.plan.start_at||record.plan.start_after_minutes+" minutes after confirmation");
   const [trigger,setTrigger]=React.useState(record.kind==="cron"?"recurring":record.kind==="event"?"event":"once");
   const [error,setError]=React.useState("");
   const [selected,setSelected]=React.useState(nodes[0]?.id);
@@ -71,7 +71,7 @@ export function WorkflowReview({row,origin,latest}){
     const result=state.confirmWorkflowReview(row.id,origin);
     if(!result?.ok){lock.current=false;setError(result?.message||"Confirmation unavailable.");}
   };
-  const timing=record.kind==="cron"?record.cron.expression_utc+" (UTC), up to "+record.cron.max_runs+" occurrences within "+record.cron.days+" days":plan.start_at?new Date(plan.start_at).toLocaleString():plan.start_after_minutes+" minutes after confirmation";
+  const timing=record.kind==="cron"?record.cron.expression_utc+" (UTC), "+(record.cron.max_runs===null?"unlimited occurrences":"up to "+record.cron.max_runs+" occurrences")+(record.cron.days===null?" until cancelled or authority revoked":" within "+record.cron.days+" days"):plan.start_at?new Date(plan.start_at).toLocaleString():plan.start_after_minutes+" minutes after confirmation";
   return <section className="dz-workflow-review" aria-label="Review workflow proposal">
     <header><UiIcon name="tasks" size={20}/><strong>{record.kind==="cron"?"Review recurring task":"Review scheduled task"}</strong></header>
     <p>Proposal only — nothing has been scheduled by this review.</p>

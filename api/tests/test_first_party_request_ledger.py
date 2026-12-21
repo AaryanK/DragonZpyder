@@ -268,7 +268,7 @@ def test_workflow_draft_digest_scope_and_expiry():
         native._validate_workflow_draft(expired,rid,cid)
 
 
-def test_cron_draft_keeps_exact_bounds_and_rejects_unbounded_scope():
+def test_cron_draft_preserves_explicit_limits_and_unbounded_scope():
     from agent_platform import native_workflows as engine
     rid,cid=uuid4(),uuid4()
     plan=engine.WorkflowPlan(objective="Return test",conversation_id=cid,request_id=rid,
@@ -277,8 +277,11 @@ def test_cron_draft_keeps_exact_bounds_and_rejects_unbounded_scope():
     draft=native._make_workflow_draft("cron",plan,cron)
     assert native._validate_workflow_draft(draft,rid,cid)==plan
     assert draft["cron"]==cron
+    unlimited={**cron,"max_runs":None,"days":None}
+    assert native._make_workflow_draft("cron",plan,unlimited)["cron"]==unlimited
+    assert native._make_workflow_draft("cron",plan,{**cron,"max_runs":100})["cron"]["max_runs"]==100
     with pytest.raises(ValueError):
-        native._make_workflow_draft("cron",plan,{**cron,"max_runs":100})
+        native._make_workflow_draft("cron",plan,{**cron,"max_runs":0})
     with pytest.raises(ValueError):
         native._make_workflow_draft("cron",plan.model_copy(update={"allow_computer":True}),cron)
 

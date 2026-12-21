@@ -51,6 +51,7 @@ MAX_RESULT_BYTES = 64000
 # The addressable step result is an executor envelope, not the raw tool output.
 # Unknown provider payloads stay open rather than inventing output schemas.
 PURE_RESULT_PROPERTIES = {
+    "workflow_state_count": {"resource": {"type": "string"}, "count": {"type": "integer"}},
     "workflow_clock": {"utc": {"type": "string"}},
     "workflow_value": {"value": {}},
     "workflow_compare": {"value": {"type": "boolean"}},
@@ -109,6 +110,8 @@ class ToolChain(BaseModel):
     model_config = ConfigDict(extra="forbid")
     steps: list[ChainStep] = Field(min_length=1, max_length=12)
     result: ChainRef
+    monitor_condition: ChainRef | None = None
+    monitor_key: ChainRef | None = None
 
 class ChainRejected(ValueError):
     pass
@@ -189,10 +192,19 @@ def validate_chain(chain: ToolChain, *, dependencies, allow_computer, available=
         contracts = {**legacy_workflow_contracts(), **APPEARANCE_WORKFLOW_CONTRACTS, **WORKSPACE_VALUE_CONTRACTS, **WORKSPACE_LAYOUT_CONTRACTS, **SHARED_APPLICATION_CONTRACTS}
     seen={"origin",*("phase:"+name for name in dependencies)}
     previous_steps={}
+    condition=chain.monitor_condition
+    if condition is not None and condition.source not in {step.id for step in chain.steps}:
+        raise ChainRejected("chain_monitor_condition_requires_step")
+    if chain.monitor_key is not None and condition is None:
+        raise ChainRejected("chain_monitor_key_requires_condition")
+    observed=False
     for step in chain.steps:
         if step.id in seen or step.tool not in contracts or (available is not None and step.tool not in available):
             raise ChainRejected("chain_tool_or_id_unavailable")
         contract=contracts[step.tool]
+        if condition is not None and not observed:
+            if contract.effect not in {"read","pure"} or step.on_error!="stop" or step.when is not None:
+                raise ChainRejected("chain_monitor_observation_requires_read_or_pure")
         if contract.requires_computer and not allow_computer:
             raise ChainRejected("chain_computer_not_authorized")
         if set(step.arguments)&set(step.bindings) or not set(step.bindings)<=set(contract.bindable_arguments):
@@ -320,6 +332,13 @@ def validate_chain(chain: ToolChain, *, dependencies, allow_computer, available=
             validate_step_reference(ref, previous_steps, require_boolean=ref is step.when)
         seen.add(step.id)
         previous_steps[step.id]=step.tool
+        if condition is not None and step.id==condition.source:
+            validate_step_reference(condition,previous_steps,require_boolean=True)
+            if chain.monitor_key is not None:
+                if chain.monitor_key.source not in previous_steps:
+                    raise ChainRejected("chain_monitor_key_not_ready")
+                validate_step_reference(chain.monitor_key,previous_steps)
+            observed=True
     if chain.result.source not in seen:
         raise ChainRejected("chain_result_not_ready")
     validate_step_reference(chain.result, previous_steps)
@@ -477,7 +496,8 @@ def discovery_tool(tools, *, agent_tools=()):
                           and (not q or any(word in (t.name+" "+t.description).casefold() for word in q.split()))]
         return {"tools":matches,"agent_phase_candidates":agent_candidates,
                 "reference_contract":REFERENCE_HELP,"agent_phase":"Omit tool_chain to invoke the canonical scoped agent; live durable authority is still required.",
-                "wait":"Hatchet schedules the initial wake; in-chain durable waits are not implemented."}
+                "wait":"Hatchet schedules the initial wake; in-chain durable waits are not implemented.",
+                "monitor_condition":"Optional boolean step reference in a single-phase tool_chain. Only read/pure steps before it; false ends the occurrence without invoking subsequent actions. Optional monitor_key is a stable string/integer observation ID from the read prefix; cron claims it once across occurrences."}
     return discover_workflow_tools
 
 class ChainCheckpoint:
@@ -697,7 +717,7 @@ def verify_mcp_chain_result(tool_name,args,result):
         raise ChainFailure("chain_mcp_read_evidence_invalid") from None
 
 
-async def execute_chain(chain:ToolChain,*,tools,dependencies,origin,authorize,allow_computer,telemetry=None,checkpoint=None,workspace_capture=None,reconcilers=None):
+async def execute_chain(chain:ToolChain,*,tools,dependencies,origin,authorize,allow_computer,telemetry=None,checkpoint=None,workspace_capture=None,reconcilers=None,claim_observation=None):
     """Execute bound tools once, collecting real tool receipts and selected output."""
     from langchain_core.messages import AIMessage, ToolMessage
     from langchain_core.tools import ToolException
@@ -712,8 +732,23 @@ async def execute_chain(chain:ToolChain,*,tools,dependencies,origin,authorize,al
     successful=[]
     successful_steps=[]
     failed=0
+    matched=None
+    async def evaluate_monitor():
+        matched=read_ref(chain.monitor_condition,outputs)
+        if type(matched) is not bool:
+            raise ChainFailure("chain_monitor_condition_not_boolean")
+        if matched and chain.monitor_key is not None:
+            key=read_ref(chain.monitor_key,outputs)
+            if claim_observation is None or type(key) not in (str,int) or not str(key).strip() or len(str(key))>512:
+                raise ChainFailure("chain_monitor_key_unavailable")
+            matched=await claim_observation(key)
+        return matched
     for step in chain.steps:
         await authorize()
+        if matched is None and chain.monitor_condition is not None and chain.monitor_condition.source in outputs:
+            matched=await evaluate_monitor()
+            if not matched:
+                break
         if step.when is not None:
             condition=read_ref(step.when,outputs)
             if type(condition) is not bool:
@@ -826,10 +861,14 @@ async def execute_chain(chain:ToolChain,*,tools,dependencies,origin,authorize,al
         except Exception as exc:
             raise ChainOutcomeUnconfirmed("chain_effect_outcome_unconfirmed",step_id=step.id,tool_name=step.tool) from exc
     await authorize()
-    value=read_ref(chain.result,outputs)
+    if matched is None and chain.monitor_condition is not None:
+        matched=await evaluate_monitor()
+    value={"condition_matched":False} if matched is False else read_ref(chain.result,outputs)
     packed(value)
     answer=value if isinstance(value,str) else packed(value)
     result={"answer":answer,"output":value,"messages":messages,"successful_tools":successful,"successful_step_ids":successful_steps,"failed_tool_count":failed}
+    if matched is not None:
+        result["condition_matched"]=matched
     if checkpoint is not None:
         await checkpoint.complete(result)
     return result

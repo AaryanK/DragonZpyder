@@ -1,5 +1,34 @@
 # Codebase change records
 
+## 2026-12-21 — Workflow primitive reconciliation with deployed #424 and #425
+
+- `api/agent_platform/harness.py`: Preserve one workflow, one MCP, and the exact gated web tools simultaneously in the reduced Personal profile; workflow schema discovery sees reviewed underlying broker candidates without exposing them as graph tools. Shared scoped web bindings preserve source grants, persistence and quotas.
+- `api/agent_platform/first_party_chat.py`: Pass both trusted workflow admission/observation callbacks and existing owner-scoped research state into the reduced harness; no new authority or flag.
+- `api/tests/test_harness_tool_acceptance.py`: Retain both original branches' regressions and exercise all four model-facing primitives with a tool-free greeting and an indefinite native-event draft in a real offline graph. Discovery and approval fixtures do not activate a subscription.
+
+Source integration and offline static checks only; combined exact-revision CI required. No new production flag or provider permission is introduced.
+
+## 2026-12-21 — Persistent Personal trigger grants and reviewed run-now
+
+- `api/agent_platform/first_party_chat.py`: Validates exact nullable limits, stores trusted grant/lineage columns, exposes the reviewed immediate cron action through the existing primitive, and renders accurate expiry receipts.
+- `api/agent_platform/harness.py`: Guides the single model to propose unbounded recurring/event grants explicitly and distinguish a real run from simulation; specialist delegation remains disabled.
+- `api/agent_platform/hatchet_cron.py`: Removes fixed registration/lifetime ceilings; uses nullable limits, normalized owner-scoped observation claims, paginated reads and idempotent authenticated run-now through ordinary occurrence dispatch.
+- `api/agent_platform/hatchet_library_events.py`: Supports nullable grant lifetime/count, unique delivery claims, full matching subscription fan-out, outbox retry until processed and trusted event lineage cycle prevention; exact activation, owner scopes and revocation remain required.
+- `api/agent_platform/mcp_durable_grants.py`: Routes trusted claimed persistent triggers through native grant authorization without widening MCP policy or mixing connector grant types.
+- `api/agent_platform/migrations/20261126_native_workflows.sql`: Adds trusted parent grant kind and durable causal lineage columns to existing workflow records.
+- `api/agent_platform/native_workflows.py`: Rechecks claimed parent, owner, session revocation and active account for persistent trigger phases; persists trusted lineage, propagates it while executing and clears it afterward.
+- `api/agent_platform/workflow_primitive.py`: Adds a run operation for already-approved cron plans to the sole model-facing workflow tool; exact confirmation and discovery fences remain.
+- `api/tests/test_first_party_request_ledger.py`: Tests exact finite and unlimited reviewed cron limits and invalid caps.
+- `api/tests/test_hatchet_cron.py`: Exercises twelve occurrences, manual request replay, cross-owner denial, persistent grant and revocation with scripted scheduler.
+- `api/tests/test_hatchet_library_events.py`: Verifies publisher lineage, recursive event suppression and persistent claimed dispatch with synthetic adapters.
+- `api/tests/test_native_workflows_postgres.py`: Tests six matching unbounded subscriptions, deduplication, normalized observation keys, and real SQL parent/identity expiry, revocation and owner fences.
+- `web/frontend/src/NativeTriggers.jsx`: Shows null lifetime/count truthfully, paginates owner records and reviews immediate real execution before authenticated POST; no claim of completion.
+- `web/frontend/src/WorkflowReview.jsx`: Displays indefinite reviewed cron plans without misleading date or count strings.
+- `web/frontend/src/transcript-store.js`: Accepts nullable approved cron limit fields while rejecting invalid finite values.
+- `web/frontend/tests/native-routing.spec.js`: Exercises indefinite cron review and real-run confirmation with synthetic API and existing event/cancellation review.
+
+Source increment only. Local syntax/structure checks; provider and CI qualification pending. Existing runtime queue, per-occurrence budget and external capability policies are unchanged.
+
 ## 2026-12-21 — Unified MCP and web/voice reconciliation (#424 and #425)
 
 - `api/agent_platform/harness.py`: Bind one model-facing `mcp` primitive to authorized connected-app operations while retaining the two independently gated research primitives from #424; retain the unified prompt, source grants, Computer failure isolation and single-agent dispatch.
@@ -42,6 +71,40 @@ Local qualification: 85 related API tests passed (one skipped), 34 additional ch
 - `api/tests/test_admin_evidence.py`: Covers allowlisted computer failure hints, unknown category fallback, and scope and error-status checks.
 
 Local Python unit, scope, CAD Boolean and STEP round-trip tests passed. Existing CPU workstation CI builds and qualifies the actual namespace image; production remains unchanged until CI and authenticated qualification. No new network access, specialist delegation, or workspace entitlement.
+## 2026-12-20 — Universal Personal workflow primitive and conditional polling
+
+The reduced first-party text profile exposes one workflow tool for finite, bounded cron and native event registration, discovery, inspection, cancellation and existing exact confirmations. Existing schedulers, authorization, draft records and external/API compatibility remain; this is not a new queue or permission grant. Reduced finite plans are inert drafts because the real Computer filesystem is not the legacy virtual workspace snapshot. Background agent phases suppress specialist construction and task delegation while retaining authorized artifact and research capabilities. Deterministic cron polling can query a reviewed native/MCP/web capability and evaluate a boolean observation before any effects; false ends the single-phase occurrence and records a non-match without falsely verifying action acceptance or emitting workflow completion. Database observations use fixed owner-bound queries, not raw SQL. Native event and cron subscriptions remain bounded. Provider webhook adapters and indefinite renewable consent require subsequent qualification.
+
+- `api/agent_platform/workflow_primitive.py`: Closed operation/kind routing over trusted existing handlers, schema discovery, runtime injection, exact confirmation and recovery route mapping. Unknown operations/arguments fail closed.
+- `api/agent_platform/workflow_state.py`: Four reviewed owner-bound resource counts and schema-only discovery candidates; live authorization around reads.
+- `api/agent_platform/workflow_providers.py`: Register and rebind the state observation capability in the existing durable registry.
+- `api/agent_platform/workflow_chains.py`: Guard a single deterministic chain with a typed boolean read/pure monitor condition; no-match receipt, no downstream invocation; state count schema.
+- `api/agent_platform/native_workflows.py`: Validate single-phase monitors, preserve old frozen plan digests, record non-match without claiming action acceptance, use nondelegating background agent.
+- `api/agent_platform/harness.py`: Bind exactly one workflow primitive independent of Computer allocation; discover reviewed eligible tool candidates, remove task delegation from scoped background graph.
+- `api/agent_platform/runtime.py`: Explicit single-agent background construction bypasses specialist model clients.
+- `api/agent_platform/first_party_chat.py`: Restore authorized workflow candidates in reduced text profile, retain exact confirmation and receipt reconciliation, add owner-scoped event/cron control.
+- `api/agent_platform/foreground_recovery.py`: Preserve durable scope in reduced text mode; classify universal operation against existing dispatch fence and safe read routes.
+- `api/agent_platform/hatchet_library_events.py`: Extract existing owner-bound cancellation service for reuse by the primitive.
+- `api/agent_platform/tool_outcomes.py`: Classify universal tool draft/approval and uncertain receipts conservatively.
+- `api/agent_platform/run_telemetry.py`: Identify universal workflow and state observation in redacted telemetry.
+- `api/tests/test_harness_tool_acceptance.py`: Real graph fixture asserts single visible schema, discovery, proposal and recovery route; test background construction never creates specialist clients.
+- `api/tests/test_workflow_reference_contract.py`: Owner-specific database count, true/false conditional execution, rejection of effects before the observation, schema-only denial.
+
+Follow-up — shared discovery and distinct occurrences:
+- `api/agent_platform/capability_hub.py`: Reuses reviewed provider binding for on-demand discovery; unavailable providers can be omitted during discovery only, preserving strict runtime binding.
+- `api/agent_platform/first_party_chat.py`: Reduced profile compiles proposals regardless of language-specific scheduling intent heuristics; exact confirmation remains mandatory. Discovers scoped native capability schemas through the existing registry and artifact bindings without exposing additional foreground tools.
+- `api/agent_platform/workflow_primitive.py` and `api/agent_platform/harness.py`: Lazily discover registered provider and MCP action schemas through the same single visible workflow tool; no provider calls or grants are implied.
+- `api/agent_platform/hatchet_library_events.py`: Grants one to ten matching events within the original 30-day/session boundary; each event claims a distinct delivery and immutable goal atomically, with owned inspection and conservative uncertain state.
+- `api/agent_platform/hatchet_cron.py`: Persists a bounded digest-to-goal map for observation identities on the existing cron record; a different occurrence cannot claim the same identity, while same-goal recovery can resume.
+- `api/agent_platform/workflow_chains.py` and `api/agent_platform/native_workflows.py`: Optional stable observation key, validated in the read prefix and claimed before effects; duplicate observation skips later steps. No raw result identity stored in cron metadata. Existing frozen-plan digests remain stable when optional fields are absent.
+- `api/tests/test_hatchet_library_events.py`: Exercises the transaction-bound event delivery receipt.
+- `api/tests/test_native_workflows_postgres.py`: Verifies concurrent duplicate wakes, run caps, owner isolation and persisted cron identity claims and recovery against PostgreSQL.
+- `api/tests/test_workflow_reference_contract.py`: Covers duplicate observation skips and rejected late key references.
+- `api/tests/test_harness_tool_acceptance.py`: Covers lazy discovery without adding model-facing schemas.
+- `web/frontend/src/NativeTriggers.jsx`: Reviews the real typed filter array, displays the exact event run cap and original-session/30-day boundary, and requires a recognized bounded authorization before confirmation.
+- `web/frontend/tests/native-routing.spec.js`: Reviews and activates a bounded recurring event against the backend-shaped filter list and explicit consent UI.
+
+Verification: local Python compilation and diff checks; dependency-heavy graph, PostgreSQL and live production acceptance require CI and authorized rollout. An ambiguous event dispatch remains fenced, not silently replayed.
 
 ## 2026-12-20 — First-party MCP action routing and computer publication continuity
 

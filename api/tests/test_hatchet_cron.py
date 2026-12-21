@@ -178,3 +178,30 @@ def test_native_cron_run_cap(fixture):
         assert (await cron.dispatch(cid,uuid4(),None))["state"]=="exhausted"
         assert native.schedule.await_count==1
     asyncio.run(scenario())
+
+def test_permanent_cron_real_manual_occurrences_and_revocation(fixture):
+    db,plan,provider_id,sdk_create,sdk_delete=fixture
+    async def scenario():
+        result=await cron.create(owner="owner",session_hash="session",plan=plan,
+                                 expression="*/5 * * * *",max_runs=None,days=None)
+        assert result["expires_at"] is None and result["max_runs"] is None
+        cid=db.row["id"]
+        request=uuid4()
+        with pytest.raises(Exception) as denied:
+            await cron.run_now("other",cid,request,None)
+        assert denied.value.status_code==404
+        native.schedule.assert_not_awaited()
+        first=await cron.run_now("owner",cid,request,None)
+        assert first["state"]=="scheduled"
+        assert first==await cron.run_now("owner",cid,request,None)
+        for _ in range(11):
+            assert (await cron.dispatch(cid,uuid4(),None))["state"]=="scheduled"
+        assert native.schedule.await_count==12 and db.row["claimed_runs"]==12
+        assert db.row["state"]=="active"
+        native.verify_authority.assert_awaited_with("owner","session",allow_expired=True)
+        assert native.schedule.await_args.kwargs["trigger_grant_kind"]=="cron"
+        native.verify_authority.side_effect=PermissionError("revoked")
+        assert (await cron.dispatch(cid,uuid4(),None))["state"]=="revoked"
+        assert native.schedule.await_count==12
+        sdk_delete.assert_awaited_once()
+    asyncio.run(scenario())

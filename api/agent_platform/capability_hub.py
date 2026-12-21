@@ -402,7 +402,7 @@ class DurableCapabilityRegistry:
                 result[name] = contract
         return result
 
-    async def bind(self, plan, context, names):
+    async def bind(self, plan, context, names, *, discovery=False):
         requested = set(names)
         self.declarations(plan)
         result = []
@@ -411,7 +411,12 @@ class DurableCapabilityRegistry:
             selected = requested.intersection(declarations)
             if not selected or provider.bind is None:
                 continue
-            tools = await provider.bind(plan, context, selected)
+            try:
+                tools = await provider.bind(plan, context, selected)
+            except PermissionError:
+                if discovery:
+                    continue
+                raise
             bindings = resolve_workflow_bindings({"provider": tools}, legacy_contracts={})
             for name in sorted(selected):
                 if name not in bindings or bindings[name].contract != declarations[name]:

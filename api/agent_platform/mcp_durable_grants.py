@@ -57,7 +57,7 @@ def eligible(row):
         raise ConnectionDenied("Workflow integrity mismatch")
     parsed=WorkflowPlan.model_validate(plan)
     if (row["state"]!="active" or row["next_sequence"]!=0 or row["cancel_requested"]
-            or row.get("connector_grant") is not None or not parsed.mcp_connection_ids
+            or row.get("connector_grant") is not None or row.get("trigger_grant_kind") is not None or not parsed.mcp_connection_ids
             or parsed.allow_computer or parsed.attachment_ids or parsed.workspace_snapshot is not None
             or parsed.origin_artifacts or parsed.allow_appearance or parsed.allow_media or workflow_action_keys(parsed.phases)):
         raise ConnectionDenied("Only unstarted finite MCP workflows without computer or initial files qualify")
@@ -165,7 +165,12 @@ async def verify_identity(owner):
 
 async def verify_authority(row,owner,goal_id):
     grant=checked_grant(row,owner,goal_id)
-    if grant is None:
+    if row.get("trigger_grant_kind") is not None:
+        if grant is not None:
+            raise ConnectionDenied("Conflicting workflow grants")
+        from .native_workflows import verify_trigger_grant
+        await verify_trigger_grant(owner,goal_id,row["session_hash"],row["trigger_grant_kind"])
+    elif grant is None:
         from .native_workflows import verify_authority as original
         await original(owner,row["session_hash"])
     else:

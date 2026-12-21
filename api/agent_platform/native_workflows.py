@@ -415,6 +415,8 @@ def validate_plan(plan:WorkflowPlan):
         raise WorkflowPlanRejected("workflow_action_account_not_selected")
     if plan.phases[0].wait_after_previous_minutes:
         raise WorkflowPlanRejected("first_phase_wait_requires_start_trigger")
+    if any(p.tool_chain and p.tool_chain.monitor_condition is not None for p in plan.phases) and len(plan.phases)!=1:
+        raise WorkflowPlanRejected("monitor_condition_requires_single_phase")
     seen=set()
     for phase in plan.phases:
         if (phase.id in seen or not phase.objective.strip() or
@@ -490,6 +492,10 @@ def validate_plan(plan:WorkflowPlan):
     for phase in frozen["phases"]:
         if phase.get("tool_chain") is None:
             phase.pop("tool_chain",None)
+        else:
+            for key in ("monitor_condition","monitor_key"):
+                if phase["tool_chain"].get(key) is None:
+                    phase["tool_chain"].pop(key,None)
         for field in ("required_workspace_paths","required_artifact_names","expected_answer","required_input_artifact_names","wait_after_previous_minutes","wait_for_mcp_action_id","required_tool_steps"):
             if not phase[field]:
                 phase.pop(field)
@@ -537,17 +543,43 @@ def as_json(value):
     return json.loads(value) if isinstance(value,str) else value
 
 
-async def verify_authority(owner,session_hash):
+async def verify_authority(owner,session_hash,*,allow_expired=False):
     from identity.http_bridge import _identity_db
     # A keyed digest is a lookup reference, not an API bearer credential.
     async with _identity_db() as db:
         active=await db.fetchval("""SELECT EXISTS(SELECT 1 FROM identity_browser_sessions s
             JOIN identity_accounts a ON a.subject=s.subject
             WHERE s.session_hash=$1 AND s.subject=$2 AND s.revoked_at IS NULL
-            AND s.expires_at>now() AND a.status='active' AND a.source_active=TRUE)""",
-            session_hash,owner)
+            AND ($3::boolean OR s.expires_at>now()) AND a.status='active' AND a.source_active=TRUE)""",
+            session_hash,owner,allow_expired)
     if active is not True:
         raise PermissionError("Original workflow authority expired or revoked")
+
+
+async def verify_trigger_grant(owner,goal_id,session_hash,kind):
+    """An exact confirmed no-expiry trigger, not a general user session.
+    The durable parent and its claimed occurrence must still be authorized.
+    Normal session expiry is irrelevant; explicit revocation remains binding.
+    """
+    if kind=="cron":
+        query="""SELECT EXISTS(SELECT 1 FROM dz_native_crons c
+            JOIN dz_native_cron_runs r ON r.cron_id=c.id
+            WHERE c.owner_id=$1 AND r.goal_id=$2 AND c.session_hash=$3
+            AND c.expires_at IS NULL AND c.state IN ('active','exhausted')
+            AND r.state IN ('claimed','scheduled'))"""
+    elif kind=="event":
+        query="""SELECT EXISTS(SELECT 1 FROM dz_event_subscriptions s
+            JOIN dz_event_deliveries d ON d.subscription_id=s.id
+            WHERE s.owner_id=$1 AND d.goal_id=$2 AND s.session_hash=$3
+            AND s.expires_at IS NULL AND s.state IN ('active','claimed','scheduled')
+            AND d.state IN ('claimed','scheduled'))"""
+    else:
+        raise PermissionError("Unrecognized trigger grant")
+    async with _conversation_db() as db:
+        allowed=await db.fetchval(query,owner,goal_id,session_hash)
+    if allowed is not True:
+        raise PermissionError("Trigger grant cancelled, revoked or unavailable")
+    await verify_authority(owner,session_hash,allow_expired=True)
 
 
 class WorkflowBudgetAdmissionDenied(RuntimeError):
@@ -592,7 +624,7 @@ async def create_budget(goal_id,ceiling,http):
         raise RuntimeError("Parent budget evidence missing")
 
 
-async def schedule(*,owner,session_hash,plan,http,origin_budget=None,trigger_fired=False,recovery_started_at=None):
+async def schedule(*,owner,session_hash,plan,http,origin_budget=None,trigger_fired=False,recovery_started_at=None,trigger_grant_kind=None,event_lineage=()):
     """Admit a durable goal, then dispatch its first wake.
 
     Only trusted cron/event dispatchers pass trigger_fired after claiming a
@@ -600,8 +632,14 @@ async def schedule(*,owner,session_hash,plan,http,origin_budget=None,trigger_fir
     schema. Keep non-default explicit timing and all subsequent phase waits.
     """
     ceiling=require_gate()
+    if (trigger_grant_kind is not None or event_lineage) and not trigger_fired:
+        raise PermissionError("Only a claimed trigger may authorize unattended execution")
+    if len(event_lineage)>16 or len(set(event_lineage))!=len(event_lineage) or any(not isinstance(item,UUID) for item in event_lineage):
+        raise ValueError("Invalid event lineage")
     if trigger_fired:
         trigger_scope(plan,dispatched=True)
+    elif any(p.tool_chain and p.tool_chain.monitor_key for p in plan.phases):
+        raise WorkflowPlanRejected("monitor_key_requires_cron")
     plan=plan.model_copy(update={"acceptance_version":2})
     require_acceptance(plan)
     now=datetime.now(timezone.utc)
@@ -613,7 +651,10 @@ async def schedule(*,owner,session_hash,plan,http,origin_budget=None,trigger_fir
             raise ValueError("Recovery scheduling origin must be timezone aware")
         requested_start=recovery_started_at+timedelta(minutes=plan.start_after_minutes)
     immediate=trigger_fired and requested_start is None and plan.start_after_minutes==1
-    await verify_authority(owner,session_hash)
+    if trigger_grant_kind is None:
+        await verify_authority(owner,session_hash)
+    else:
+        await verify_trigger_grant(owner,objective_id(owner,plan.request_id),session_hash,trigger_grant_kind)
     from . import artifacts
     async with _conversation_db() as db:
         await _require_conversation(db,user=owner,conversation_id=plan.conversation_id)
@@ -652,9 +693,9 @@ async def schedule(*,owner,session_hash,plan,http,origin_budget=None,trigger_fir
                 ceiling=origin_budget[1]
             await db.execute("""INSERT INTO dz_native_workflows
                 (goal_id,owner_id,session_hash,request_id,conversation_id,plan,plan_sha256,
-                 ceiling_usd,state) VALUES($1,$2,$3,$4,$5,$6::jsonb,$7,$8,'preparing')""",
+                 ceiling_usd,state,trigger_grant_kind,event_lineage) VALUES($1,$2,$3,$4,$5,$6::jsonb,$7,$8,'preparing',$9,$10)""",
                 goal_id,owner,session_hash,plan.request_id,plan.conversation_id,
-                json.dumps(frozen),plan_digest(frozen),amount(ceiling))
+                json.dumps(frozen),plan_digest(frozen),amount(ceiling),trigger_grant_kind,list(event_lineage))
     # Persist the trusted scheduling context independently of the immutable
     # plan and authorization state. Delayed wakes form new traces linked to
     # this origin, rather than keeping the original span open indefinitely.
@@ -1409,6 +1450,8 @@ async def execute_phase(goal_id,app_state):
         run=None
         from .inference_telemetry import origin_context
         origin_token=None
+        from .hatchet_library_events import current_event_lineage
+        lineage_token=None
         run_telemetry=None
         journal=None
         journal_outcome="scope_ended_unconfirmed"
@@ -1420,6 +1463,7 @@ async def execute_phase(goal_id,app_state):
             if row["state"] not in ("active","inflight"):
                 return {"goal_id":str(goal_id),"state":row["state"]}
             owner=row["owner_id"]
+            lineage_token=current_event_lineage.set(tuple(row.get("event_lineage") or ()))
             recovering=row["state"]=="inflight"
             from .mcp_durable_grants import verify_authority as verify_workflow_authority
             async def authorize():
@@ -1618,7 +1662,7 @@ async def execute_phase(goal_id,app_state):
                                 return {"goal_id":str(goal_id),"state":"inflight","reason":"computer_recovery_cleanup_wait"}
                 if recovering and phase.tool_chain is None:
                     # No replay of an uncertain agent phase: exact final checkpoint only.
-                    agent=build_agent(model,runtime._checkpointer,parent_job_id=str(goal_id))
+                    agent=build_agent(model,runtime._checkpointer,parent_job_id=str(goal_id),single_agent=True)
                     current=await read_current_turn(agent,config,turn_id=str(run_id),prompt=prompt,require_answer=True)
                     if phase_computer:
                         allocation=await db.fetchrow("SELECT state FROM dz_computer_allocations WHERE run_id=$1",run_id)
@@ -1739,7 +1783,7 @@ async def execute_phase(goal_id,app_state):
                         async def authorize_bound():
                             await authorize()
                             if uses_appearance([phase]) or uses_workspace_values([phase]) or uses_workspace_layout([phase]) or uses_shared_application([phase]):
-                                await verify_authority(owner,row["session_hash"])
+                                await verify_workflow_authority(row,owner,goal_id)
                         chain_tools.extend(await REGISTRY.bind(plan,BindingContext(
                             owner,authorize_bound,_conversation_db,app_state,run_id,tuple(selected),run_telemetry),
                             {step.tool for step in phase.tool_chain.steps}))
@@ -1761,17 +1805,21 @@ async def execute_phase(goal_id,app_state):
                                 return await capture_workspace(run)
                         from .effect_reconciliation import native_reconcilers
                         reconcilers=native_reconcilers(db,workspace=checkpoint.workspace if checkpoint else None)
+                        async def claim_observation(key):
+                            from .hatchet_cron import claim_observation as claim
+                            await authorize()
+                            return await claim(db,owner=owner,goal_id=goal_id,key=key)
                         try:
                             chain_result=await asyncio.wait_for(execute_chain(phase.tool_chain,tools=chain_tools,
                                 dependencies=chain_dependencies,origin=origin,authorize=authorize,
                                 allow_computer=phase_computer,telemetry=run_telemetry,checkpoint=checkpoint,
-                                workspace_capture=workspace_capture,reconcilers=reconcilers),timeout=compute_phase_deadline if run else (180 if plan.allow_media else 90))
+                                workspace_capture=workspace_capture,reconcilers=reconcilers,claim_observation=claim_observation),timeout=compute_phase_deadline if run else (180 if plan.allow_media else 90))
                             current={"messages":chain_result["messages"],"files":workspace}
                         finally:
                             if run and not await run.close():
                                 raise RuntimeError("Computer cleanup unconfirmed")
                     else:
-                        agent=build_agent(model,runtime._checkpointer,parent_job_id=str(goal_id),
+                        agent=build_agent(model,runtime._checkpointer,parent_job_id=str(goal_id),single_agent=True,
                             delegated_tools=delegated or None,artifact_tools=native_artifacts,
                             computer_run=run,computer_artifacts=computer_binding,telemetry=run_telemetry,
                             client_surface=plan.client_surface,client_timezone=plan.client_timezone)
@@ -1790,9 +1838,10 @@ async def execute_phase(goal_id,app_state):
                 summary=({"status":"completed",**chain_result} if chain_result is not None else summarize_agent_result(current))
                 if summary["status"]!="completed":
                     return await stop("phase_incomplete")
-                if not required_reads_observed(current["messages"],phase.required_workspace_paths):
+                no_match=chain_result is not None and chain_result.get("condition_matched") is False
+                if not no_match and not required_reads_observed(current["messages"],phase.required_workspace_paths):
                     return await stop("required_workspace_read_unverified")
-                if not required_artifacts_observed(current["messages"],required_inputs):
+                if not no_match and not required_artifacts_observed(current["messages"],required_inputs):
                     return await stop("required_artifact_input_unverified")
                 # Every published output must survive an independent storage
                 # readback; metadata or model text alone does not count.
@@ -1804,16 +1853,16 @@ async def execute_phase(goal_id,app_state):
                 for item in files:
                     meta,_=await artifacts.get(db,owner=owner,file_id=item["id"])
                     outputs.append(meta)
-                if not set(phase.required_artifact_names)<={item["filename"] for item in outputs}:
+                if not no_match and not set(phase.required_artifact_names)<={item["filename"] for item in outputs}:
                     return await stop("required_artifact_missing")
-                if phase.expected_answer is not None and not exact_phase_answer(summary["answer"],phase.expected_answer):
+                if not no_match and phase.expected_answer is not None and not exact_phase_answer(summary["answer"],phase.expected_answer):
                     log.warning("DZ_WORKFLOW_ANSWER_MISMATCH phase=%s expected_chars=%s observed_chars=%s",
                         seq,len(phase.expected_answer),len(summary["answer"]))
                     return await stop("required_answer_mismatch")
-                if phase.required_tool_steps and (chain_result is None or
+                if not no_match and phase.required_tool_steps and (chain_result is None or
                         not set(phase.required_tool_steps)<=set(chain_result["successful_step_ids"])):
                     return await stop("required_tool_step_unverified")
-                acceptance_verified=bool(phase.required_artifact_names or phase.expected_answer is not None
+                acceptance_verified=not no_match and bool(phase.required_artifact_names or phase.expected_answer is not None
                                          or phase.required_tool_steps)
                 snapshot=None
                 if any(phase.id in later.depends_on for later in plan.phases[seq+1:]):
@@ -1827,6 +1876,8 @@ async def execute_phase(goal_id,app_state):
                 if chain_result is not None:
                     report["execution_kind"]="tool_chain"
                     report["chain_output"]=chain_result["output"]
+                    if "condition_matched" in chain_result:
+                        report["condition_matched"]=chain_result["condition_matched"]
                     report["successful_step_ids"]=chain_result["successful_step_ids"]
                 if snapshot:
                     report["workspace_snapshot"]=snapshot.model_dump(mode="json")
@@ -1848,7 +1899,7 @@ async def execute_phase(goal_id,app_state):
                         # The phase is now atomically committed; private recovery
                         # bytes are no longer necessary.
                         await db.execute("UPDATE dz_chain_checkpoints SET workspace=NULL WHERE owner_id=$1 AND run_id=$2",owner,run_id)
-                    if terminal=="completed":
+                    if terminal=="completed" and not no_match:
                         from .hatchet_library_events import publish
                         await publish(db,owner=owner,event_type="workflow.completed",subject=goal_id,data={})
                 journal_outcome="phase_committed"
@@ -1906,6 +1957,8 @@ async def execute_phase(goal_id,app_state):
             finally:
                 if origin_token is not None:
                     origin_context.reset(origin_token)
+                if lineage_token is not None:
+                    current_event_lineage.reset(lineage_token)
             if run:
                 await run.close()
             await db.execute("SELECT pg_advisory_unlock(hashtextextended($1,0))",key)

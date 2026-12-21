@@ -23,3 +23,6 @@ ALTER TABLE dz_native_workflows ADD COLUMN IF NOT EXISTS failure_evidence jsonb;
 
 -- Optional trusted scheduling trace context, independent of plan and execution authority.
 ALTER TABLE dz_native_workflows ADD COLUMN IF NOT EXISTS scheduling_traceparent text;
+
+-- Trusted parent occurrence grant for confirmed no-expiry subscriptions.
+ALTER TABLE dz_native_workflows ADD COLUMN IF NOT EXISTS trigger_grant_kind text, ADD COLUMN IF NOT EXISTS event_lineage uuid[] NOT NULL DEFAULT '{}'::uuid[];
