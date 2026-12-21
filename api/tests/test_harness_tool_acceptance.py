@@ -937,3 +937,50 @@ def test_foreground_mcp_read_primitives_redirect_actions_without_dispatch():
         assert (await bound["invoke_tool"].ainvoke({**read,"arguments":{},"schema_sha256":"0"*64}))["result"]=="read"
         assert calls[-2:]==[("read-describe","alias","read_item"),("read-invoke","alias","read_item")]
     asyncio.run(run())
+
+
+def test_reduced_personal_graph_exposes_only_one_mcp_tool():
+    from langchain_core.tools import tool
+    from pydantic import Field
+    from agent_platform.harness import build_computer_harness
+
+    calls = []
+
+    @tool
+    def search_tools(query: str) -> list:
+        """Search authorized capabilities."""
+        calls.append(query)
+        return [{"provider_id": "account", "tool_name": "get_message"}]
+
+    @tool
+    async def describe_tool(provider_id: str, tool_name: str) -> dict:
+        """Describe authorized capabilities."""
+        return {"permission": "reviewed_read_only", "schema_sha256": "a" * 64}
+
+    class RecordingModel(ToolScript):
+        exposed: list = Field(default_factory=list)
+
+        def bind_tools(self, tools, **kwargs):
+            self.exposed.append({getattr(item, "name", None) for item in tools})
+            return self
+
+    async def run():
+        model = RecordingModel(responses=[AIMessage(content="Hello!")])
+        graph = build_computer_harness(model, MemorySaver(), delegated_tools=[search_tools, describe_tool])
+        await graph.ainvoke({"messages": [("user", "Hi there")]},
+                           config={"configurable": {"thread_id": "mcp-greeting"}})
+        assert model.exposed and all(names == {"mcp"} for names in model.exposed)
+        assert calls == []
+
+        model = RecordingModel(responses=[
+            scripted_call("mcp", {"operation": "search_tools", "arguments": {"query": "gmail"}}),
+            AIMessage(content="I found a capability."),
+        ])
+        graph = build_computer_harness(model, MemorySaver(), delegated_tools=[search_tools, describe_tool])
+        result = await graph.ainvoke({"messages": [("user", "Find my Gmail capabilities.")]},
+                                    config={"configurable": {"thread_id": "mcp-discovery"}})
+        assert model.exposed and all(names == {"mcp"} for names in model.exposed)
+        assert calls == ["gmail"]
+        assert summarize_agent_result(result)["successful_tools"] == ["mcp"]
+
+    asyncio.run(run())

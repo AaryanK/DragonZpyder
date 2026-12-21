@@ -447,7 +447,11 @@ async def reconcile_operations(db,*,owner,parent,root,cid,current,authorize,mana
         rows=await db.fetch("""SELECT state FROM dz_computer_allocations WHERE owner_id=$1 AND run_id=ANY($2::uuid[])""",owner,[UUID(x) for x in scope["origins"]])
         computer_safe=bool(rows) and all(row["state"]=="destroyed" for row in rows)
         waiting=bool(rows) and not computer_safe
+    from .mcp_primitive import MCP_PRIMITIVE_NAMES
     for ordinal,(call_id,name,args,receipt) in enumerate(operations):
+        checkpoint_name = name
+        if name == "mcp" and isinstance(args.get("operation"), str) and args["operation"] in MCP_PRIMITIVE_NAMES and isinstance(args.get("arguments"), dict):
+            name, args = args["operation"], args["arguments"]
         await authorize()
         attempt=EffectAttempt(owner,parent,digest({"root":str(root)}),str(ordinal),name,call_id,args)
         item={"identity":attempt.identity,"tool":name,"disposition":"unknown"}
@@ -586,6 +590,10 @@ async def reconcile_operations(db,*,owner,parent,root,cid,current,authorize,mana
         if receipt is None and item["disposition"]=="safe_local_or_read_retry":
             pending.append({"call_id":call_id,"name":name,"status":"error",
                 "content":{"status":"interrupted","message":"Prior local or read operation did not settle. Reconstruct or read again only within the current grant."}})
+        if checkpoint_name == "mcp":
+            for entry in pending:
+                if entry["call_id"] == call_id:
+                    entry.update(name="mcp", mcp_operation=name)
         evidence.append(item)
     return {"state":"safe" if safe else "waiting" if waiting else "blocked","operations":evidence,"pending":pending}
 
@@ -711,7 +719,8 @@ async def resume_one(request, *, db_factory=None):
                     proof={**proof,"state":"blocked","reason":"persistent_computer_effect_unconfirmed"}
             from langchain_core.messages import ToolMessage
             scope["pending_messages"]=[ToolMessage(content=json.dumps(p["content"]),name=p["name"],
-                tool_call_id=p["call_id"],status=p["status"]) for p in proof.pop("pending",[])]
+                tool_call_id=p["call_id"],status=p["status"],
+                additional_kwargs={"mcp_operation":p["mcp_operation"]} if "mcp_operation" in p else {}) for p in proof.pop("pending",[])]
             # Exact durable root/child reservation, with a lease for crashes
             # BEFORE child admission. Once admitted the child is never replayed.
             async with db.transaction():

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 from typing import Any
+from .mcp_primitive import mcp_operation
 
 APPROVAL = frozenset({"approval_required", "waiting_for_approval", "pending_approval"})
 FAILURE = frozenset({"error", "failed", "denied", "blocked", "cancelled", "timeout"})
@@ -74,7 +75,7 @@ def tool_outcome(message: Any) -> str:
     """Classify actual tool messages; no arbitrary model-created text accepted."""
     if getattr(message, "type", None) != "tool":
         return "unknown"
-    name = getattr(message, "name", None)
+    name = mcp_operation(message)
     status = getattr(message, "status", None)
     if not isinstance(name, str) or not name:
         return "unknown"
@@ -136,7 +137,7 @@ def mcp_connection_request(messages: list) -> dict | None:
     requests=[]
     for message in messages:
         if (getattr(message,"type",None)!="tool" or
-                getattr(message,"name",None) not in {"request_app_connection","prepare_mcp_action","create_workspace_document"}):
+                mcp_operation(message) not in {"request_app_connection","prepare_mcp_action","create_workspace_document"}):
             continue
         try:
             payload=getattr(message,"content",None)
@@ -166,7 +167,7 @@ def mcp_approval_request(messages: list) -> dict | None:
     from uuid import UUID
     ids=set()
     for message in messages:
-        name=getattr(message,"name","") or ""
+        name=mcp_operation(message) or ""
         if getattr(message,"type",None)!="tool" or not (name in ("prepare_mcp_action","invoke_tool","create_workspace_document") or name.startswith("mcp_read_")):
             continue
         try:
