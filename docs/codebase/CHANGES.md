@@ -1,5 +1,13 @@
 # Codebase change records
 
+## 2026-12-21 — Workflow primitive reconciliation with deployed #424 and #425
+
+- `api/agent_platform/harness.py`: Preserve one workflow, one MCP, and the exact gated web tools simultaneously in the reduced Personal profile; workflow schema discovery sees reviewed underlying broker candidates without exposing them as graph tools. Shared scoped web bindings preserve source grants, persistence and quotas.
+- `api/agent_platform/first_party_chat.py`: Pass both trusted workflow admission/observation callbacks and existing owner-scoped research state into the reduced harness; no new authority or flag.
+- `api/tests/test_harness_tool_acceptance.py`: Retain both original branches' regressions and exercise all four model-facing primitives with a tool-free greeting and an indefinite native-event draft in a real offline graph. Discovery and approval fixtures do not activate a subscription.
+
+Source integration and offline static checks only; combined exact-revision CI required. No new production flag or provider permission is introduced.
+
 ## 2026-12-21 — Persistent Personal trigger grants and reviewed run-now
 
 - `api/agent_platform/first_party_chat.py`: Validates exact nullable limits, stores trusted grant/lineage columns, exposes the reviewed immediate cron action through the existing primitive, and renders accurate expiry receipts.
@@ -20,6 +28,30 @@
 - `web/frontend/tests/native-routing.spec.js`: Exercises indefinite cron review and real-run confirmation with synthetic API and existing event/cancellation review.
 
 Source increment only. Local syntax/structure checks; provider and CI qualification pending. Existing runtime queue, per-occurrence budget and external capability policies are unchanged.
+
+## 2026-12-21 — Unified MCP and web/voice reconciliation (#424 and #425)
+
+- `api/agent_platform/harness.py`: Bind one model-facing `mcp` primitive to authorized connected-app operations while retaining the two independently gated research primitives from #424; retain the unified prompt, source grants, Computer failure isolation and single-agent dispatch.
+- `api/agent_platform/first_party_chat.py`: Avoid building discarded direct-read wrappers for the reduced profile; project the server-attached MCP operation when reporting tool outcomes. Owner, connection, approval and evidence bindings remain intact.
+- `api/agent_platform/foreground_recovery.py`: Reconcile interrupted unified MCP calls using their exact nested operation and arguments; preserve original checkpoint call identity, operation metadata and existing uncertain-effect fences.
+- `api/agent_platform/mcp_primitive.py`: Introduce the one `mcp(operation, arguments)` adapter over already bound reviewed broker tools; resolve an absent schema digest only for the exact reviewed read, preserve action redirects and approval receipts, reject unbound operations without dispatch.
+- `api/agent_platform/run_telemetry.py`: Recognize the unified MCP family and extract fixed diagnostic codes from trusted server-attached operation metadata; do not expose provider data or credentials.
+- `api/agent_platform/tool_outcomes.py`: Classify unified MCP read/write, connection, approval and unresolved-control receipts via the original operation, preserving fail-closed external control semantics.
+- `api/tests/test_harness_tool_acceptance.py`: Exercise one MCP schema and zero greeting calls with flags off and on; run actual graph dispatch of MCP plus scoped search/fetch with no Computer, using offline fixtures.
+- `api/tests/test_mcp_primitive.py`: Exercise exact read/schema resolution, authorization boundaries, action redirect, approval/connection receipts and unbound-operation rejection without live external calls.
+- `.github/workflows/dragonzpyder-api.yml`: Enroll the new unified MCP receipt and authorization regression in the existing offline agent-stack CI test list.
+
+Combined qualification: 156 API tests passed, 8 skipped, 10 browser voice unit tests passed, and the documentation/inventory gate passed. All provider fixtures are offline; authenticated provider and voice device acceptance remain separate. No new provider, privilege, dependency or staging configuration is introduced.
+
+## 2026-12-21 — Personal web primitives and Fish MP3 response contract
+
+- `api/agent_platform/harness.py`: Restores only `web_search` and `web_fetch` to the reduced Personal profile via the existing independently gated scoped research adapter. Preserves URL grants, shared quotas, no Computer network authority, and the single-agent allowlist. Research stays available after Computer admission or execution failure.
+- `api/agent_platform/first_party_chat.py`: Passes already authorized, owner/conversation/request-bound retained research records and persistence callback to the reduced profile as on the existing rich profile.
+- `api/provider_gateway.py`: On the existing production Fish OpenRouter route, validates the bounded MP3 response signature and normalizes a generic binary MIME type only for matching audio; invalid content is recorded as a failed generation and returns the existing committed-answer failure. No provider, transcription, authentication, quota, or fallback changes.
+- `api/tests/test_harness_tool_acceptance.py`: Covers the exact allowlist with and without Computer, explicit search/fetch flags, search-returned URL grants, and cached source reuse. Mock search/read transport; no external calls.
+- `api/tests/test_openrouter_voice.py`: Covers the integrated gateway's Fish request/rollback and MP3 MIME/invalid response behavior with offline mock transport; no paid provider calls.
+
+Local qualification: 85 related API tests passed (one skipped), 34 additional chat/gateway/voice tests passed, and 10 browser voice unit tests passed. Documentation and source-index gates pass. All provider fixtures are offline. Production activation and authenticated provider/device acceptance are not established by these results.
 
 ## 2026-12-20 — CAD workstation and nonzero-exit diagnostics
 

@@ -45,7 +45,8 @@ _DIAGNOSTIC_TOOLS=frozenset({"prepare_mcp_action","create_workspace_document","d
 def safe_tool_error_code(output):
     """Retain only known fixed codes from trusted top-level tool envelopes."""
     from .tool_outcomes import NATIVE_CONTROL
-    name=getattr(output,"name",None)
+    from .mcp_primitive import mcp_operation
+    name=mcp_operation(output)
     if getattr(output,"type",None)!="tool" or not isinstance(name,str) or (
             name not in _DIAGNOSTIC_TOOLS and name not in NATIVE_CONTROL and not name.startswith("computer_")):
         return None
@@ -142,6 +143,8 @@ def tool_family(name):
         return "other"
     if name in _NATIVE or name in {"workflow","workflow_state_count","verify_source_excerpt","observe_source_claim","inspect_research_claims_for_review","record_research_claim_review","record_research_answer_review","select_capabilities","memory_search","discover_workflow_tools","discover_mcp_actions","describe_mcp_action","prepare_mcp_action","discover_events"}:
         return name
+    if name == "mcp":
+        return "mcp_capability"
     if name in {"search_apps","search_tools","describe_tool","invoke_tool","operly_search","operly_execute"}:
         return name
     if name in {"create_text_artifact","create_document_artifact","create_document_from_workspace","create_spreadsheet_artifact","inspect_attachment","inspect_generated_artifact_for_review","record_generated_artifact_review","record_artifact_research_review","reconcile_generated_revision","record_artifact_correction_plan","apply_reviewed_artifact_correction","inspect_artifact_correction_plans","verify_artifact_consistency"}:

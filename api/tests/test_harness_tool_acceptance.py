@@ -830,6 +830,7 @@ def test_computer_only_uses_one_workspace_and_exact_model_tools(tmp_path, monkey
     from agent_platform.computer_filesystem import ComputerFilesystem
 
     monkeypatch.setenv("DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED", "1")
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_WEB_FETCH_ENABLED", "1")
     monkeypatch.setenv("DRAGONZPYDER_AGENT_QUICKJS_ENABLED", "1")
     scope = ComputerScope("personal", "owner-computer", "unified-test")
     workspace = tmp_path / "workspace"
@@ -880,7 +881,7 @@ def test_computer_only_uses_one_workspace_and_exact_model_tools(tmp_path, monkey
         result = await graph.ainvoke({"messages": [("user", "Compute and read the result.")]}, config=config)
         assert model.exposed and all(names == {
             "ls", "read_file", "write_file", "edit_file", "glob", "grep",
-            "computer_python", "computer_shell", "computer_import_attachment", "computer_publish_file",
+            "computer_python", "computer_shell", "computer_import_attachment", "computer_publish_file", "web_search", "web_fetch",
         } for names in model.exposed)
         report = summarize_agent_result(result)
         assert report["successful_tools"] == ["write_file", "computer_python", "edit_file", "read_file"]
@@ -892,8 +893,73 @@ def test_computer_only_uses_one_workspace_and_exact_model_tools(tmp_path, monkey
         no_computer_graph = build_computer_harness(no_computer_model, MemorySaver())
         await no_computer_graph.ainvoke({"messages": [("user", "Say hello.")]},
                                         config={"configurable": {"thread_id": "computer-disabled"}})
-        assert all(not names for names in no_computer_model.exposed)
+        assert all(names == {"web_search", "web_fetch"} for names in no_computer_model.exposed)
 
+    asyncio.run(run())
+
+
+def test_computer_profile_web_tools_are_scoped_and_independent(monkeypatch):
+    """Only two web primitives; no VM, ungranted URL, or specialist dispatch."""
+    import json
+    from langchain_core.messages import ToolMessage
+    from pydantic import Field
+    from agent_platform import web_research as w
+    from agent_platform.computer import ComputerScope
+    from agent_platform.computer_run import ComputerRun, ComputerRunGrant
+    from agent_platform.harness import build_computer_harness
+
+    url = "https://example.org/source"
+    calls = []
+    async def search(query, **kwargs):
+        calls.append(("search", query))
+        return {"results": [{"url": url, "title": "Test evidence source"}]}
+    async def fetch(value):
+        calls.append(("fetch", value))
+        return {"ok": True, "url": value, "text": "Test source says 391."}
+    monkeypatch.setattr(w, "search_sources", search)
+    monkeypatch.setattr(w, "fetch_source", fetch)
+
+    class RecordingModel(ToolScript):
+        exposed: list = Field(default_factory=list)
+        def bind_tools(self, tools, **kwargs):
+            self.exposed.append({getattr(tool, "name", None) for tool in tools})
+            return self
+
+    async def run():
+        for i, (search_on, fetch_on, failed_computer, expected) in enumerate([
+            ("1", "1", False, {"web_search", "web_fetch"}),
+            ("1", "1", True, {"web_search", "web_fetch"}),
+            ("1", "0", False, {"web_search"}),
+            ("0", "1", False, set()),
+        ]):
+            monkeypatch.setenv("DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED", search_on)
+            monkeypatch.setenv("DRAGONZPYDER_AGENT_WEB_FETCH_ENABLED", fetch_on)
+            calls.clear()
+            run = None
+            if failed_computer:
+                run = ComputerRun(object(), ComputerRunGrant(ComputerScope("personal", "owner", "test")))
+                run.failure_code = "computer_operation_unconfirmed"
+            steps = []
+            if "web_search" in expected:
+                steps.append(scripted_call("web_search", {"query": "test evidence"}))
+            if "web_fetch" in expected:
+                steps.extend([scripted_call("web_fetch", {"url": url}),
+                              scripted_call("web_fetch", {"url": "https://other.example.org/ungranted"})])
+            steps.append(AIMessage(content="Done."))
+            model = RecordingModel(responses=steps)
+            state = await build_computer_harness(model, MemorySaver(), computer_run=run).ainvoke(
+                {"messages": [("user", "Research only when permitted.")]},
+                config={"configurable": {"thread_id": f"scoped-web-{i}"}})
+            if expected:
+                assert model.exposed and all(names == expected for names in model.exposed)
+            else:
+                assert all(not names for names in model.exposed)
+            assert calls == ([("search", "test evidence")] if search_on == "1" else []) + (
+                [("fetch", url)] if "web_fetch" in expected else [])
+            if "web_fetch" in expected:
+                reads = [json.loads(m.content) for m in state["messages"] if isinstance(m, ToolMessage) and m.name == "web_fetch"]
+                assert reads[0]["text"] == "Test source says 391."
+                assert reads[1]["error_code"] == "source_url_not_granted"
     asyncio.run(run())
 
 
@@ -1037,3 +1103,162 @@ def test_universal_finite_preserves_injected_runtime_and_nested_phase_validation
             await primitive.coroutine(operation="create",kind="event",arguments=args,runtime=marker)
     asyncio.run(run())
     assert calls==["Later"]
+
+
+def test_reduced_personal_graph_exposes_only_one_mcp_tool(monkeypatch):
+    from langchain_core.tools import tool
+    from pydantic import Field
+    from agent_platform.harness import build_computer_harness
+
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED", "0")
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_WEB_FETCH_ENABLED", "0")
+    calls = []
+
+    @tool
+    def search_tools(query: str) -> list:
+        """Search authorized capabilities."""
+        calls.append(query)
+        return [{"provider_id": "account", "tool_name": "get_message"}]
+
+    @tool
+    async def describe_tool(provider_id: str, tool_name: str) -> dict:
+        """Describe authorized capabilities."""
+        return {"permission": "reviewed_read_only", "schema_sha256": "a" * 64}
+
+    class RecordingModel(ToolScript):
+        exposed: list = Field(default_factory=list)
+
+        def bind_tools(self, tools, **kwargs):
+            self.exposed.append({getattr(item, "name", None) for item in tools})
+            return self
+
+    async def run():
+        model = RecordingModel(responses=[AIMessage(content="Hello!")])
+        graph = build_computer_harness(model, MemorySaver(), delegated_tools=[search_tools, describe_tool])
+        await graph.ainvoke({"messages": [("user", "Hi there")]},
+                           config={"configurable": {"thread_id": "mcp-greeting"}})
+        assert model.exposed and all(names == {"mcp"} for names in model.exposed)
+        assert calls == []
+
+        model = RecordingModel(responses=[
+            scripted_call("mcp", {"operation": "search_tools", "arguments": {"query": "gmail"}}),
+            AIMessage(content="I found a capability."),
+        ])
+        graph = build_computer_harness(model, MemorySaver(), delegated_tools=[search_tools, describe_tool])
+        result = await graph.ainvoke({"messages": [("user", "Find my Gmail capabilities.")]},
+                                    config={"configurable": {"thread_id": "mcp-discovery"}})
+        assert model.exposed and all(names == {"mcp"} for names in model.exposed)
+        assert calls == ["gmail"]
+        assert summarize_agent_result(result)["successful_tools"] == ["mcp"]
+
+        # Both PRs must coexist without restoring the old MCP schemas or
+        # requiring a Computer. The greeting has no capability side effects.
+        monkeypatch.setenv("DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED", "1")
+        monkeypatch.setenv("DRAGONZPYDER_AGENT_WEB_FETCH_ENABLED", "1")
+        from agent_platform import web_research
+        url = "https://example.org/source"
+        web_calls = []
+        async def search(query, **kwargs):
+            web_calls.append(("search", query))
+            return {"results": [{"url": url, "title": "Test evidence source"}]}
+        async def fetch(value):
+            web_calls.append(("fetch", value))
+            return {"ok": True, "url": value, "text": "Test evidence: 391."}
+        monkeypatch.setattr(web_research, "search_sources", search)
+        monkeypatch.setattr(web_research, "fetch_source", fetch)
+        expected = {"mcp", "web_search", "web_fetch"}
+        model = RecordingModel(responses=[AIMessage(content="Hello!")])
+        graph = build_computer_harness(model, MemorySaver(), delegated_tools=[search_tools, describe_tool])
+        await graph.ainvoke({"messages": [("user", "Hi there")]},
+                           config={"configurable": {"thread_id": "combined-greeting"}})
+        assert model.exposed and all(names == expected for names in model.exposed)
+        assert calls == ["gmail"] and not web_calls
+
+        model = RecordingModel(responses=[
+            scripted_call("mcp", {"operation": "search_tools", "arguments": {"query": "gmail"}}),
+            scripted_call("web_search", {"query": "test evidence"}),
+            scripted_call("web_fetch", {"url": url}),
+            AIMessage(content="I found both capabilities and public evidence."),
+        ])
+        graph = build_computer_harness(model, MemorySaver(), delegated_tools=[search_tools, describe_tool])
+        result = await graph.ainvoke({"messages": [("user", "Discover Gmail tools and research the web.")]},
+                                    config={"configurable": {"thread_id": "combined-tools"}})
+        assert model.exposed and all(names == expected for names in model.exposed)
+        assert calls == ["gmail", "gmail"]
+        assert web_calls == [("search", "test evidence"), ("fetch", url)]
+        assert summarize_agent_result(result)["successful_tools"] == ["mcp", "web_search", "web_fetch"]
+
+    asyncio.run(run())
+
+
+def test_reduced_profile_all_primitives_coexist_without_computer(monkeypatch):
+    import json
+    from pydantic import Field
+    from langchain_core.tools import tool
+    from agent_platform.harness import build_computer_harness
+    from agent_platform.capability_hub import with_workflow_contract
+    from agent_platform.mcp_managed_catalog import MCP_READ_WORKFLOW_CONTRACTS
+
+    monkeypatch.setenv("DRAGONZPYDER_NATIVE_DURABLE_WORKFLOWS_ENABLED", "1")
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED", "1")
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_WEB_FETCH_ENABLED", "1")
+    calls = []
+
+    @tool
+    async def describe_tool(provider_id: str, tool_name: str) -> dict:
+        """Describe a reviewed recorded MCP capability."""
+        calls.append(("mcp", provider_id, tool_name))
+        return {"permission": "reviewed_read_only", "schema_sha256": "a" * 64}
+
+    @tool
+    async def prepare_event_workflow(event_type: str, max_runs: int | None = None) -> dict:
+        """Fixture event proposal; null run count means indefinite."""
+        calls.append(("event", event_type, max_runs))
+        return {"state": "draft"}
+
+    @tool
+    async def discover_events(query: str = "") -> dict:
+        """Fixture native event metadata."""
+        return {"events": [{"event_type": "library.file.generated"}]}
+
+    class RecordingModel(ToolScript):
+        exposed: list = Field(default_factory=list)
+
+        def bind_tools(self, tools, **kwargs):
+            self.exposed.append({getattr(item, "name", None) for item in tools})
+            return self
+
+    bindings = {
+        "workflow_tools": [prepare_event_workflow, discover_events],
+        "delegated_tools": [with_workflow_contract(describe_tool, MCP_READ_WORKFLOW_CONTRACTS["describe_tool"])],
+    }
+    expected = {"workflow", "mcp", "web_search", "web_fetch"}
+
+    async def run():
+        model = RecordingModel(responses=[AIMessage(content="Hello!")])
+        graph = build_computer_harness(model, MemorySaver(), **bindings)
+        await graph.ainvoke({"messages": [("user", "Hi there")]},
+                            config={"configurable": {"thread_id": "all-primitives-greeting"}})
+        assert calls == [] and model.exposed and all(names == expected for names in model.exposed)
+
+        model = RecordingModel(responses=[
+            scripted_call("workflow", {"operation": "discover", "kind": "event", "arguments": {}}),
+            scripted_call("mcp", {"operation": "describe_tool", "arguments": {
+                "provider_id": "account", "tool_name": "read_item"}}),
+            scripted_call("workflow", {"operation": "create", "kind": "event", "arguments": {
+                "event_type": "library.file.generated", "max_runs": None}}),
+            AIMessage(content="Review the workflow proposal."),
+        ])
+        graph = build_computer_harness(model, MemorySaver(), **bindings)
+        result = await graph.ainvoke({"messages": [("user", "Notify me whenever a file is generated.")]},
+                                     config={"configurable": {"thread_id": "all-primitives-event"}})
+        assert model.exposed and all(names == expected for names in model.exposed)
+        assert calls == [("mcp", "account", "read_item"), ("event", "library.file.generated", None)]
+        receipts = [m for m in result["messages"] if getattr(m, "name", None) == "workflow"]
+        metadata = json.loads(receipts[0].content)
+        assert {t["name"] for t in metadata["tools"]} >= {"describe_tool", "web_search", "web_fetch"}
+        assert metadata["events"][0]["event_type"] == "library.file.generated"
+        from agent_platform.tool_outcomes import tool_outcome
+        assert tool_outcome(receipts[-1]) == "approval_required"
+
+    asyncio.run(run())

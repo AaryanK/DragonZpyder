@@ -187,6 +187,7 @@ Shared harness, runtime, capabilities, MCP, bridges, scheduling, budgets, memory
 | [`MCP_HOST_ARCHITECTURE.md`](../../api/agent_platform/MCP_HOST_ARCHITECTURE.md) | Protocol and provider-independent host requirements, existing code reuse and staged acceptance. | Architecture |
 | [`mcp_actions.py`](../../api/agent_platform/mcp_actions.py) | Encrypted exact action approvals, owner-scoped claim and one-shot execution receipts. | Pending qualification |
 | [`mcp_durable_grants.py`](../../api/agent_platform/mcp_durable_grants.py) | Explicit finite workflow MCP grants, immutable scoped read authorization, expiry and revocation. | Pending qualification |
+| [`mcp_primitive.py`](../../api/agent_platform/mcp_primitive.py) | Reduced Personal model-facing MCP entry point over existing scope-bound broker operations; preserves schema and approval receipts. | Offline qualification; live acceptance pending |
 | [`mcp_broker.py`](../../api/agent_platform/mcp_broker.py) | Provider-neutral grant-scoped discovery, schema validation, invocation receipts, lazy catalog tools, and trusted bounded complete-evidence verification. | Reviewed |
 | [`mcp_connection_http.py`](../../api/agent_platform/mcp_connection_http.py) | Browser/native connection start, callback, completion, listing and disconnect routes; session/CSRF boundary. | Reviewed |
 | [`mcp_connections.py`](../../api/agent_platform/mcp_connections.py) | Reviewed OAuth discovery and encrypted user connection lifecycle; unqualified Consensus omitted; not MCP protocol transport. | Reviewed |
@@ -426,6 +427,7 @@ Backend contracts, regressions, PostgreSQL integration, and explicitly gated liv
 | [`test_mcp_interactive.py`](../../api/tests/test_mcp_interactive.py) | Interactive manifest, form schema and answer validation contracts. | Indexed |
 | [`test_mcp_host.py`](../../api/tests/test_mcp_host.py) | Offline SDK mode, capability negotiation, pagination, schema and receipt tests. | Indexed |
 | [`test_mcp_host_sdk2.py`](../../api/tests/test_mcp_host_sdk2.py) | Pinned SDK real in-process HTTP protocol qualification. | Indexed |
+| [`test_mcp_primitive.py`](../../api/tests/test_mcp_primitive.py) | Synthetic unified MCP dispatch, read schema, action redirect, authorization, and receipt regression. | Offline qualification |
 | [`test_mcp_broker.py`](../../api/tests/test_mcp_broker.py) | Test target: mcp broker; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_mcp_connections.py`](../../api/tests/test_mcp_connections.py) | Test target: mcp connections; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_mcp_connections_postgres.py`](../../api/tests/test_mcp_connections_postgres.py) | Test target: mcp connections postgres; inspect assertions and fixtures for the exact contract. | Indexed |
