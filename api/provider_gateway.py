@@ -498,6 +498,21 @@ async def provider_request(request: Request, path: str, *, app_id: str, runtime,
         is_binary = path.endswith("/content") or path == "/audio/speech"
         report = _metadata(upstream, binary=is_binary)
         if fish_evaluation or fish_openrouter:report["provider"]="fish-audio"
+        # The production Fish adapter requests MP3. Do not record a successful
+        # generation for an empty/error body or relay JSON as playable speech.
+        # Some binary responses use a generic MIME type; only normalize it when
+        # the body actually starts with an MP3/ID3 signature.
+        fish_media_error = False
+        fish_media_type = None
+        if fish_openrouter and 200 <= upstream.status_code < 300:
+            media = upstream.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+            raw = upstream.content
+            mp3_signature = raw.startswith(b"ID3") or (len(raw) >= 2 and raw[0] == 0xff and raw[1] & 0xe0 == 0xe0)
+            if (media in {"audio/mpeg", "audio/mp3", "application/octet-stream"}
+                    and 16 <= len(raw) <= 5 * 1024 * 1024 and mp3_signature):
+                fish_media_type = "audio/mpeg"
+            else:
+                fish_media_error = True
         # The media response is returned only to the authenticated agent
         # transport. Persist accounting metadata, never media bytes, prompts,
         # source image URLs or transcription/speech content in the usage log.
@@ -512,7 +527,7 @@ async def provider_request(request: Request, path: str, *, app_id: str, runtime,
             if re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}",generation_id):
                 audit_report["id"]=generation_id
         elapsed = int((time.monotonic()-started)*1000)
-        status_code = upstream.status_code
+        status_code = 502 if fish_media_error else upstream.status_code
         if voice_audio and not 200<=status_code<300:
             logging.getLogger(__name__).warning("Voice upstream rejected operation=%s status=%s",path,status_code)
         recorded = True
@@ -525,7 +540,7 @@ async def provider_request(request: Request, path: str, *, app_id: str, runtime,
                     generation_id=str(audit_report.get("id") or "") or None,
                     status="ok" if 200 <= status_code < 300 else "error",
                     duration_ms=elapsed, response=audit_report, request_payload=audit_payload,
-                    failure_code=None if 200 <= status_code < 300 else str(status_code),**correlation)
+                    failure_code="invalid_audio_type" if fish_media_error else (None if 200 <= status_code < 300 else str(status_code)),**correlation)
             except Exception:
                 recorded = False
         _finish_span(span, report, status_code, elapsed)
@@ -536,7 +551,7 @@ async def provider_request(request: Request, path: str, *, app_id: str, runtime,
         # Do not expose raw upstream provider errors or headers to the browser.
         if not 200 <= status_code < 300:
             return error_response(429 if status_code == 429 else 502, "Provider request failed")
-        media = upstream.headers.get("content-type", "application/json")
+        media = fish_media_type or upstream.headers.get("content-type", "application/json")
         if is_binary and not (media.startswith("audio/") or media.startswith("video/")):
             return error_response(502, "Unexpected provider media type")
         return Response(content=upstream.content, status_code=status_code,

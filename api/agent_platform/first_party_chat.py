@@ -3699,8 +3699,10 @@ def _public_tool_result(name, message):
     """
     import re
     from .tool_outcomes import tool_outcome
+    from .mcp_primitive import mcp_operation
     normalized = message.model_copy(update={"name":name}) if getattr(message,"name",None) != name else message
     classification = tool_outcome(normalized)
+    name = mcp_operation(normalized)
     status = "failed" if classification == "failed" else "returned"
     outcome = {"unknown":"uncertain","approval_required":"approval_required"}.get(classification,classification)
     result = {"status":status, "outcome":outcome}
@@ -4314,7 +4316,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             try:
                 tools.extend(await managed_catalog_tools(
                     manager=manager, owner=user, selected_account_ids=chosen,
-                    scheduled=False, objective=objective_message, conversation_id=conversation_id,
+                    scheduled=False, objective=None if computer_only else objective_message, conversation_id=conversation_id,
                     automatic_account_ids=automatic,live_actions=live_actions, telemetry=run_telemetry,
                     **({"public_entries":public_entries} if public_entries else {}),
                     routine_request=(objective_root,objective_message) if discover_apps and payload.request_id else None,
@@ -4650,7 +4652,8 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 agent=build_agent(selected_model,runtime._checkpointer,interaction_modality='voice',voice_readonly=True,voice_context=voice_context)
             elif computer_only:
                 agent = build_agent(selected_model, runtime._checkpointer, computer_only=True,
-                    computer_run=computer_run, computer_artifacts=computer_artifacts, telemetry=run_telemetry, delegated_tools=tools)
+                    computer_run=computer_run, computer_artifacts=computer_artifacts, telemetry=run_telemetry, delegated_tools=tools,
+                    research_source_records=research_source_records, research_source_persist=research_source_persist)
             else:agent = build_agent(
                 selected_model, runtime._checkpointer, telemetry=run_telemetry,
                 research_source_records=research_source_records,

@@ -1,5 +1,7 @@
 # api/tests
 
+- [test_mcp_primitive.py](test_mcp_primitive.py): Offline unified MCP schema, read routing, action redirects, approval and connection receipts. [test_harness_tool_acceptance.py](test_harness_tool_acceptance.py) verifies one MCP tool coexists with independently gated web primitives.
+
 - [test_identity_request_dependencies.py](test_identity_request_dependencies.py): Browser principal, Origin/CSRF, session denial and readiness regressions.
 
 Backend contracts, regressions, PostgreSQL integration, and explicitly gated live tests.
