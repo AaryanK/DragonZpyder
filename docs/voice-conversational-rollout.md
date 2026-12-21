@@ -2,7 +2,7 @@
 
 ## Production speech through OpenRouter
 
-Set `DRAGONZPYDER_OPENROUTER_FISH_TTS=1` on the DragonZpyder API in Railway production to synthesize committed Personal voice responses with the paid OpenRouter `fish-audio/s3-pro` model. It uses the existing `OPENROUTER_API_KEY` and the provider's default voice. The server keeps the existing MP3 segment contract for clients. Whisper transcription and the canonical agent flow still run as before.
+Set `DRAGONZPYDER_OPENROUTER_FISH_TTS=1` on the DragonZpyder API in Railway production to synthesize committed Personal voice responses with the paid OpenRouter `fish-audio/s3-pro` model. It uses the existing `OPENROUTER_API_KEY` and the provider's default voice. The server keeps the existing MP3 segment contract for clients. Bounded MP3-signature data is served as `audio/mpeg`, including a generic binary MIME response from OpenRouter. Malformed or mislabeled responses are failed in the usage ledger, not replayed or treated as successful playback. Signature checking is not a decoder or a live audio acceptance test. Whisper transcription and the canonical agent flow still run as before.
 
 OpenRouter bills synthesis by UTF-8 bytes. The existing session limits, segment bounds, attempt fences, and mandatory usage ledger also apply to Fish. A provider failure leaves the committed answer available in chat. Set the flag to `0` and deploy the API to restore Kokoro for future speech requests.
 
