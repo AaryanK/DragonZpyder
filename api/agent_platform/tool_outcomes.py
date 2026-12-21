@@ -188,7 +188,7 @@ def unresolved_external_control(messages: list) -> str | None:
     """
     # The guard is scoped by the caller to the current human turn.
     for message in messages:
-        name = getattr(message, "name", None)
+        name = mcp_operation(message)
         if (getattr(message, "type", None) != "tool"
                 or not isinstance(name, str)
                 or not (name.startswith(("operly_", "ext_", "mcp_read_")) or name == "invoke_tool" or name in NATIVE_CONTROL)):

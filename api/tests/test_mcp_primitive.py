@@ -3,7 +3,7 @@ import json
 
 from langchain_core.tools import tool, ToolException
 from agent_platform.mcp_primitive import unified_mcp_tool, mcp_operation
-from agent_platform.tool_outcomes import mcp_approval_request, mcp_connection_request, tool_outcome
+from agent_platform.tool_outcomes import mcp_approval_request, mcp_connection_request, tool_outcome, unresolved_external_control
 
 
 def test_unified_mcp_routes_exact_bound_capabilities_and_preserves_receipts():
@@ -72,9 +72,11 @@ def test_unified_mcp_routes_exact_bound_capabilities_and_preserves_receipts():
         assert calls[-1] == ("describe", "account", "write")
         approval = await dispatch("prepare_mcp_action", {**args, "tool_name": "write"})
         assert tool_outcome(approval) == "approval_required"
+        assert unresolved_external_control([approval]) == "external_approval_required"
         assert mcp_approval_request([approval]) == {"action_id": "8cb834dd-f990-4de2-98d4-9aa06e76fced"}
         connection = await dispatch("request_app_connection", {"service": "googlegmail"})
         assert mcp_connection_request([connection]) == {"provider_id": "googlegmail", "mode": "connect"}
+        assert unresolved_external_control([connection]) == "external_connection_required"
         denied = await dispatch("forbidden", {})
         assert denied.status == "error"
 
