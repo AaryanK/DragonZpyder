@@ -1547,7 +1547,7 @@ test("Failed background result read is visible and retry reconciles without rese
 test("Recurring and event trigger management uses reviewed owner records and explicit mutations",async({page})=>{
   const cronId="00000000-0000-4000-8000-000000000131",eventId="00000000-0000-4000-8000-000000000132";
   const cron={cron_id:cronId,state:"active",expression_utc:"0 8 * * 1",max_runs:3,claimed_runs:1,expires_at:"2027-01-01T00:00:00Z",last_goal_id:null};
-  const event={subscription_id:eventId,state:"draft",event_type:"library.file.uploaded",objective:"Review the uploaded report",filters:{extension:"pdf"},phases:[{id:"review",objective:"Read and summarize the exact report."}],include_event_file:true,expires_at:"2027-01-01T00:00:00Z",goal_id:null,authorization:"one_run_original_session"};
+  const event={subscription_id:eventId,state:"draft",event_type:"library.file.uploaded",objective:"Review the uploaded report",filters:[{field:"content_type",op:"eq",value:"application/pdf"}],phases:[{id:"review",objective:"Read and summarize the exact report."}],include_event_file:true,expires_at:"2027-01-01T00:00:00Z",goal_id:null,authorization:"bounded_runs_original_session",max_runs:3,claimed_runs:0};
   const mutations=[];
   await page.context().addCookies([{name:"__Host-dz_csrf",value:"trigger-fixture",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
   await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
@@ -1582,6 +1582,8 @@ test("Recurring and event trigger management uses reviewed owner records and exp
   const eventReview=events.getByRole("region",{name:"Exact trigger review"});
   await expect(eventReview.getByText(/Read and summarize the exact report/)).toBeVisible();
   await expect(eventReview.getByText(/single matching event file/)).toBeVisible();
+  await expect(eventReview.getByText(/up to 3 matching event/)).toBeVisible();
+  await expect(eventReview.getByText(/0 of 3 permitted events claimed/)).toBeVisible();
   expect(mutations).toEqual([]);
   await eventReview.getByRole("button",{name:"Confirm event activation"}).click();
   await expect(events.getByText(/Event activation recorded/)).toBeVisible();

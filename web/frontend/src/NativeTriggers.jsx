@@ -19,10 +19,14 @@ const stateLabel=state=>({draft:"Draft · not active",active:"Active (recorded)"
 function validRecord(spec,row){
   if(!object(row)||!validId(row[spec.id])||!text(row.state,80)||!text(row.expires_at,100)||!Number.isFinite(Date.parse(row.expires_at)))return false;
   if(spec===SPECS.cron)return text(row.expression_utc,200)&&count(row.max_runs)&&row.max_runs>0&&count(row.claimed_runs)&&row.claimed_runs<=row.max_runs&&(row.last_goal_id==null||validId(row.last_goal_id));
-  return text(row.event_type,160)&&text(row.objective,4000)&&object(row.filters)&&Array.isArray(row.phases)&&row.phases.length>=1&&row.phases.length<=32&&row.phases.every(p=>object(p)&&text(p.id,80)&&text(p.objective,2000))&&typeof row.include_event_file==="boolean"&&text(row.authorization,120)&&(row.goal_id==null||validId(row.goal_id))&&JSON.stringify(row.phases).length<=131072&&JSON.stringify(row.filters).length<=8192;
+  return text(row.event_type,160)&&text(row.objective,4000)&&Array.isArray(row.filters)&&row.filters.every(object)&&Array.isArray(row.phases)&&row.phases.length>=1&&row.phases.length<=32&&row.phases.every(p=>object(p)&&text(p.id,80)&&text(p.objective,2000))&&typeof row.include_event_file==="boolean"&&text(row.authorization,120)&&(row.goal_id==null||validId(row.goal_id))&&JSON.stringify(row.phases).length<=131072&&JSON.stringify(row.filters).length<=8192;
 }
 const canCancel=(spec,row)=>spec===SPECS.cron?["active","preparing","uncertain"].includes(row.state):["draft","active"].includes(row.state);
-const canConfirm=(spec,row)=>spec===SPECS.event&&row.state==="draft"&&row.authorization==="one_run_original_session";
+const eventRunLimit=row=>row.authorization==="one_run_original_session"&&
+  (row.max_runs===undefined||row.max_runs===1)?1:
+  row.authorization==="bounded_runs_original_session"&&count(row.max_runs)&&row.max_runs>=2&&row.max_runs<=10&&
+  count(row.claimed_runs)&&row.claimed_runs<=row.max_runs?row.max_runs:null;
+const canConfirm=(spec,row)=>spec===SPECS.event&&row.state==="draft"&&eventRunLimit(row)!==null;
 function inFilter(row,filter){
   if(filter==="All")return true;
   if(filter==="Active")return ["active","draft","preparing","claimed"].includes(row.state);
@@ -37,7 +41,7 @@ function TriggerFacts({spec,row,review=false,onOpenWorkflow}){
     {cron?<><p>UTC cron expression: <code>{row.expression_utc}</code></p><small>{row.claimed_runs} of {row.max_runs} permitted occurrences claimed (not completed runs)</small><small>Next run is not returned by the current scheduler contract.</small></>:<>
       <small>Event: {row.event_type}</small>
       <p>{row.objective}</p>
-      <small>{row.authorization==="one_run_original_session"?"One run under the original authorized session":"Authorization mode not recognized"}</small>
+      <small>{eventRunLimit(row)!==null?`${row.claimed_runs??0} of ${eventRunLimit(row)} permitted events claimed under the original authorized session`:"Authorization mode not recognized"}</small>
       <small>{row.include_event_file?"Includes access to the single matching event file.":"No event file access granted."}</small>
       <details open={review||undefined}><summary>Exact trigger filters and phase plan</summary><p>Filters</p><pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{JSON.stringify(row.filters,null,2)}</pre><p>Phases</p><pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{JSON.stringify(row.phases,null,2)}</pre></details>
     </>}
@@ -115,9 +119,9 @@ function TriggerPanel({spec,enabled,session,filter,query,dashboard,onOpenWorkflo
     </article>)}</div>}
     {data.rows.length>0&&!shown.length&&<p>No matching {spec.name.toLowerCase()}.</p>}
     {selected&&<section className="dz-center-detail" aria-label="Exact trigger review">
-      <h4>{selected.action==="confirm"?"Review one-run event authorization":"Review trigger cancellation"}</h4>
+      <h4>{selected.action==="confirm"?"Review event authorization":"Review trigger cancellation"}</h4>
       <p>Record: {selected.row[spec.id]}</p><TriggerFacts spec={spec} row={selected.row} review/>
-      <p>{selected.action==="confirm"?"Activating this exact draft allows one matching event to schedule work while your original session remains authorized.": "Cancellation does not undo completed work. An already claimed workflow may continue."}</p>
+      <p>{selected.action==="confirm"?`Activating this exact draft allows up to ${eventRunLimit(selected.row)} matching event(s) to schedule work within 30 days while your original session remains authorized.`: "Cancellation does not undo completed work. An already claimed workflow may continue."}</p>
       <div className="dz-center-row-actions"><button type="button" disabled={busy} onClick={()=>setReview(null)}>Close review</button><button type="button" disabled={busy||data.state==="unavailable"} onClick={()=>void apply()}>{selected.action==="confirm"?"Confirm event activation":"Confirm cancellation"}</button></div>
     </section>}
     <p className="dz-center-fineprint">Up to 100 owner-scoped records. Recorded trigger status is not independent proof of execution.</p>

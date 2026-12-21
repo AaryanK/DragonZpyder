@@ -48,6 +48,8 @@ Follow-up — shared discovery and distinct occurrences:
 - `api/tests/test_native_workflows_postgres.py`: Verifies concurrent duplicate wakes, run caps, owner isolation and persisted cron identity claims and recovery against PostgreSQL.
 - `api/tests/test_workflow_reference_contract.py`: Covers duplicate observation skips and rejected late key references.
 - `api/tests/test_harness_tool_acceptance.py`: Covers lazy discovery without adding model-facing schemas.
+- `web/frontend/src/NativeTriggers.jsx`: Reviews the real typed filter array, displays the exact event run cap and original-session/30-day boundary, and requires a recognized bounded authorization before confirmation.
+- `web/frontend/tests/native-routing.spec.js`: Reviews and activates a bounded recurring event against the backend-shaped filter list and explicit consent UI.
 
 Verification: local Python compilation and diff checks; dependency-heavy graph, PostgreSQL and live production acceptance require CI and authorized rollout. An ambiguous event dispatch remains fenced, not silently replayed.
 
