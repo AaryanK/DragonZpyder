@@ -711,3 +711,58 @@ def test_published_conversation_artifact_scope_real_postgres(monkeypatch):
             await db.execute("DELETE FROM dz_agent_artifacts WHERE owner_id=$1",owner)
             await db.close()
     asyncio.run(exercise())
+
+
+def test_old_cleanup_failure_backs_off_only_background_retries(caplog):
+    """Old failed claims stay held and recoverable with the original owner."""
+    from contextlib import asynccontextmanager
+    from agent_platform.computer_admission import reconcile_stale_allocations
+    dsn = os.environ.get("DRAGONZPYDER_BUDGET_TEST_DSN")
+    if not dsn:
+        pytest.skip("PostgreSQL integration DSN required")
+    schema = "dz_backoff_" + uuid4().hex
+
+    @asynccontextmanager
+    async def factory():
+        db = await asyncpg.connect(dsn, server_settings={"search_path": schema})
+        try:
+            yield db
+        finally:
+            await db.close()
+
+    class Unavailable:
+        def for_backend(self, backend):
+            raise KeyError("private-provider-value")
+
+    async def exercise():
+        admin = await asyncpg.connect(dsn)
+        try:
+            await admin.execute(f'CREATE SCHEMA "{schema}"')
+            async with factory() as db:
+                await db.execute((Path(__file__).resolve().parents[1] /
+                    "agent_platform/migrations/20261126_computer_admission.sql").read_text())
+                await db.execute("""ALTER TABLE dz_computer_allocations
+                    ADD cleanup_observed_at timestamptz, ADD cleanup_stage text,
+                    ADD cleanup_outcome text, ADD COLUMN IF NOT EXISTS warm_conversation_id uuid,
+                    ADD COLUMN IF NOT EXISTS warm_until timestamptz,
+                    ADD COLUMN IF NOT EXISTS warm_hard_expires_at timestamptz""")
+                await db.execute("""INSERT INTO dz_computer_allocations
+                    (run_id,owner_id,client_session_id,held_usd,state,sandbox_id,created_at,updated_at)
+                    VALUES($1,'owner-test','session-test',0.10,'uncertain','held',
+                    now()-interval '2 hours',now()-interval '3 minutes')""", uuid4())
+                async def claim(owner=None):
+                    return await reconcile_stale_allocations(factory, Unavailable(), owner_id=owner)
+                assert await claim() == {"claimed": 1, "confirmed": 0}
+                assert "stage=backend_resolution reason=missing_key" in caplog.text
+                assert "private-provider-value" not in caplog.text
+                age = "UPDATE dz_computer_allocations SET updated_at=now()-interval '3 minutes'"
+                await db.execute(age)
+                assert (await claim())["claimed"] == 0
+                assert (await claim("owner-test"))["claimed"] == 1
+                await db.execute(age + ",cleanup_observed_at=now()-interval '16 minutes'")
+                assert (await claim())["claimed"] == 1
+                assert await db.fetchval("SELECT state FROM dz_computer_allocations") == "uncertain"
+        finally:
+            await admin.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
+            await admin.close()
+    asyncio.run(exercise())

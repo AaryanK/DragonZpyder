@@ -33,7 +33,7 @@ export function changeTaskProfile(profiles,task,layout){
  return validTaskProfiles(next)?next:null;
 }
 const ext=name=>typeof name==="string"?name.split(".").at(-1).toLowerCase():"";
-const SPATIAL=new Set(["step","stp","stl","3dxml","3drep"]);
+const SPATIAL=new Set(["step","stp","stl","3dxml","3drep","glb","gltf","3mf","obj","ply"]);
 const AUTHOR=new Set(["docx","pdf","pptx","md","txt","rtf","odt","odp","mp4","webm","mp3","wav","png","jpg","jpeg","svg","html"]);
 const ENGINEERING=new Set(["py","js","ts","jsx","tsx","cpp","c","h","java","rs","go","sql","sh","ipynb","yaml","yml","json"]);
 const ANALYSIS=new Set(["xlsx","xls","csv","tsv","ods"]);
