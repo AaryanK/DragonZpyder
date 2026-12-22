@@ -318,6 +318,8 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="DragonZpyder API", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
+from agent_platform.harness_mcp import router as harness_mcp_router
+app.include_router(harness_mcp_router)
 app.include_router(identity_public_keys_router)
 app.include_router(identity_http_bridge_router)
 app.include_router(identity_browser_authorize_router)
