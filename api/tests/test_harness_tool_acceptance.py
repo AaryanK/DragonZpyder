@@ -1219,7 +1219,7 @@ def test_reduced_profile_all_primitives_coexist_without_computer(monkeypatch):
     @tool
     async def discover_events(query: str = "") -> dict:
         """Fixture native event metadata."""
-        return {"events": [{"event_type": "library.file.generated"}]}
+        return {"events": [{"type": "library.file.generated"}, {"type": "api.post:/v2/personal/projects"}]}
 
     class RecordingModel(ToolScript):
         exposed: list = Field(default_factory=list)
@@ -1243,6 +1243,7 @@ def test_reduced_profile_all_primitives_coexist_without_computer(monkeypatch):
 
         model = RecordingModel(responses=[
             scripted_call("workflow", {"operation": "discover", "kind": "event", "arguments": {}}),
+            scripted_call("workflow", {"operation": "discover", "kind": "event", "arguments": {"query": None}}),
             scripted_call("mcp", {"operation": "describe_tool", "arguments": {
                 "provider_id": "account", "tool_name": "read_item"}}),
             scripted_call("workflow", {"operation": "create", "kind": "event", "arguments": {
@@ -1257,7 +1258,9 @@ def test_reduced_profile_all_primitives_coexist_without_computer(monkeypatch):
         receipts = [m for m in result["messages"] if getattr(m, "name", None) == "workflow"]
         metadata = json.loads(receipts[0].content)
         assert {t["name"] for t in metadata["tools"]} >= {"describe_tool", "web_search", "web_fetch"}
-        assert metadata["events"][0]["event_type"] == "library.file.generated"
+        assert metadata["events"][0]["type"] == "library.file.generated"
+        assert metadata["event_counts"] == {"matched": 2, "http_operations": 1, "committed_business_events": 1}
+        assert json.loads(receipts[1].content)["event_counts"] == metadata["event_counts"]
         from agent_platform.tool_outcomes import tool_outcome
         assert tool_outcome(receipts[-1]) == "approval_required"
 

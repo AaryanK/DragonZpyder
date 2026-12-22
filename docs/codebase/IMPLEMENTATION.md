@@ -864,3 +864,21 @@ correctness/performance choice; no model calls, additional tools, infrastructure
 or per-endpoint publishers. In-process synthetic timing excludes database,
 network and worker throughput; real PostgreSQL test is wired to the existing
 CI suite and actual deployment/load qualification remains pending.
+
+
+### Intent-oriented native trigger discovery
+
+The existing event registry derives human-readable titles, categories and
+search aliases from eligible mounted route metadata, and uses reviewed
+descriptions for the nine committed publishers. The single workflow primitive
+accepts short trigger phrases such as "create project", "upload PDF" and
+"change theme". Local deterministic matching ranks candidates by subject and
+phrase coverage; equivalent committed events take priority over HTTP
+observations. Empty or null search enumerates all; exact identifiers remain
+selectable and matched HTTP/business counts are computed by the server.
+Search is advisory, not a semantic classifier or permission grant. Confirm
+ambiguous intent before preparing a draft. Use only discovered filter fields;
+HTTP events still expose status_code alone, so neither resource-specific
+identity nor pre-change state is inferred. Polling/prefetch can produce a
+successful GET without the person intentionally opening a view. No change to
+publisher, authentication, subscriptions, outbox, Hatchet or execution costs.
