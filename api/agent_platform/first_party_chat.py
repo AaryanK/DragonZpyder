@@ -1862,8 +1862,10 @@ async def computer_command(payload: ComputerCommandInput, request: Request):
     return await computer_command_owned(payload, owner, authorize)
 
 
-async def computer_command_owned(payload: ComputerCommandInput, owner: str, authorize):
+async def computer_command_owned(payload: ComputerCommandInput, owner: str, authorize, *, operation="terminal.exec"):
     """Shared isolated command admission for independently authorized callers."""
+    if operation not in {"terminal.exec", "python.exec"}:
+        raise ValueError("Unsupported isolated command operation")
     await authorize()
     if not (await status()).get("computer_enabled"):
         raise HTTPException(503, "Authorized isolated computer unavailable")
@@ -1884,8 +1886,8 @@ async def computer_command_owned(payload: ComputerCommandInput, owner: str, auth
         raise HTTPException(503, "Computer admission unavailable") from None
     output, failure = None, None
     try:
-        output = await run.execute("terminal.exec", {"command":payload.command,"cwd":".",
-                                                      "timeout_seconds":payload.timeout_seconds})
+        output = await run.execute(operation, {("command" if operation=="terminal.exec" else "code"):payload.command,
+                                              "cwd":".","timeout_seconds":payload.timeout_seconds})
     except ComputerAdmissionDenied as exc:
         failure = "duplicate_or_capacity_rejected"
     except Exception:
