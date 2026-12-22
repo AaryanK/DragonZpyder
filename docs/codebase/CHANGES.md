@@ -1,5 +1,14 @@
 # Codebase change records
 
+## 2026-12-21 — Intent-oriented native workflow event discovery
+
+- `api/agent_platform/event_registry.py`: Keep exact registered types and typed filters; expose title, category, aliases and HTTP-versus-committed semantics. Rank ordinary trigger language using deterministic shared vocabulary, subject and phrase coverage, preferring committed events on equivalent relevance. Blank searches enumerate all; exact identifiers and technical prefixes remain supported. Ranking neither creates nor authorizes a subscription.
+- `api/agent_platform/native_api_events.py`: Derive human-readable metadata from mounted route names, explicit short route summaries and path segments for current and future eligible operations. Describe HTTP success, including possible GET prefetch, without implying a resource ID, UI gesture, transaction receipt or background completion. No emitter, authorization, outbox or payload changes.
+- `api/agent_platform/workflow_primitive.py`: Guide normal-language trigger discovery and exact event selection within the existing single tool, clarify ambiguous semantics and typed filters before confirmation, allow null/omitted/empty queries to enumerate, and return deterministic matched HTTP/business counts. No additional model-facing primitive or model invocation.
+- `api/tests/test_native_api_events.py`: Test ten trigger phrases against exact registered HTTP and business types, including a future invoice route, full and prefix enumeration, metadata and filter boundaries. Existing 1,001-route growth and authenticated-success/failure tests remain. Five local unittest cases pass.
+- `api/tests/test_harness_tool_acceptance.py`: Use actual event descriptor type keys in the offline four-primitive graph fixture, verify blank and null enumeration and exact matched event counts. Local syntax check passed; integration CI and live model/end-to-end event delivery qualification pending.
+
+
 ## 2026-12-21 — Native HTTP observer mounted-router exposure fix
 
 - `api/agent_platform/native_api_events.py`: Discover effective included FastAPI route contexts (including nested prefixes and reviewed hidden Apps routes), and emit using the matching effective route template rather than the original unmounted route. Retain eager-router compatibility and authenticated-owner/registered-operation fences. Report a bounded operation count at startup and disable observation on an empty catalogue.

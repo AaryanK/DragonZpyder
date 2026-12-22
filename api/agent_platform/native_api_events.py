@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from uuid import uuid4
 
 from fastapi.routing import APIRoute
@@ -67,6 +68,42 @@ def matched_template(scope):
     return original.path
 
 
+_METHOD_LABELS = {"GET":"Read", "POST":"Submit", "PUT":"Update", "PATCH":"Update", "DELETE":"Delete"}
+_ROUTE_ACTIONS = frozenset("get read list create save update change patch put delete remove forget upload download open write submit cancel resume register unregister invite join start end turn confirm suggest install toggle apply reset rename revise assign unassign reclaim probe approve disconnect complete stop verify".split())
+
+
+def _route_spec(route, method):
+    """Derive discoverable language from trusted mounted route metadata.
+
+    Only names, short explicit summaries and route templates are used, not
+    request values or arbitrary endpoint docstrings. A fallback POST is merely
+    a submission, not automatically a committed creation.
+    """
+    path = route.path
+    personal = path.startswith("/v2/personal/")
+    relative = path.removeprefix("/v2/personal/") if personal else path.removeprefix("/internal/mcp/")
+    parts = [re.sub(r"[-_]+", " ", p) for p in relative.split("/") if p and not p.startswith("{")]
+    category = (parts[0].capitalize() if parts else "Personal") if personal else "Connected applications"
+    name = re.sub(r"[-_]+", " ", route.name).strip()
+    summary = getattr(route, "summary", None)
+    label = " ".join(summary.split())[:140] if isinstance(summary, str) and summary.strip() else name
+    words = label.casefold().split()
+    if not words or words[0] not in _ROUTE_ACTIONS:
+        label = _METHOD_LABELS[method] + " " + (" ".join(parts) or "personal resource")
+    elif len(words) == 1:
+        label += " " + " ".join(p for p in parts if p.casefold() != words[0])
+    label = label.strip()
+    title = label[0].upper() + label[1:]
+    description = (
+        f"{title}. Observes a completed successful authenticated HTTP {method} {path} request. "
+        "Does not establish a committed business outcome, UI gesture, background task completion or resource identity."
+    )
+    if method == "GET":
+        description += " Background retrieval or prefetching can also trigger this event."
+    return event_registry.EventSpec("native_api", description, {"status_code": "integer"},
+                                    title, category, tuple(dict.fromkeys((name, " ".join(parts), title))))
+
+
 def configure_routes(routes):
     """Register actual mounted route templates, never caller-supplied paths.
 
@@ -81,10 +118,7 @@ def configure_routes(routes):
             continue
         for method in sorted(route.methods & _METHODS):
             event_type = operation_type(method, route.path)
-            specs.setdefault(event_type, event_registry.EventSpec(
-                "native_api", f"Successful authenticated {method} {route.path} ({route.name.replace('_', ' ')})",
-                {"status_code": "integer"},
-            ))
+            specs.setdefault(event_type, _route_spec(route, method))
     event_registry.set_api_events(specs)
     return specs
 

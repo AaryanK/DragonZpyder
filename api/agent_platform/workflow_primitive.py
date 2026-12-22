@@ -59,6 +59,16 @@ def workflow_primitive(handlers, *, candidates=(), discover_candidates=None, obs
         """Discover, create, inspect, cancel, confirm or run an approved Personal workflow.
         Start with operation=discover (arguments={"query":"..."}) for available
         trigger types, precise argument schemas, events and capability contracts.
+        For "whenever/on/after" requests, use kind=event and search ordinary
+        trigger intent (e.g. "create project", "upload PDF", "change theme"),
+        not the requested downstream action. Omit query or pass "" to list all.
+        Use the returned exact event type, never fabricate one. Prefer matching
+        committed business events over HTTP observations. A successful HTTP
+        request is not proof of a UI gesture or finished background work; clarify
+        ambiguity before preparing a draft. Only use discovered filter fields
+        (e.g. pdf_header for PDF uploads); HTTP events contain status_code only.
+        Do not promise a pre-change snapshot or before-request trigger from an
+        after-response event. Describe triggers in plain language.
         Finite = delayed/staged; cron = recurring or polling using reviewed
         read tool chains and conditions; event = typed native event subscription. Null run/duration limits mean no fixed limit. Exact confirmation is mandatory. Run now performs real approved effects, not simulation.
         For mutations, use exact user-approved scope and deterministic receipts.
@@ -68,19 +78,24 @@ def workflow_primitive(handlers, *, candidates=(), discover_candidates=None, obs
         """
         args = arguments if arguments is not None else {}
         if operation == "discover":
-            if set(args) - {"query"} or not isinstance(args.get("query", ""), str) or len(args.get("query", "")) > 200:
-                raise ToolException("Invalid workflow discovery query")
-            query = args.get("query", "")
+            query = args.get("query")
+            if set(args) - {"query"} or (query is not None and (not isinstance(query, str) or len(query)>200)):
+                raise ToolException('Discovery arguments accept only query (a string up to 200 characters, or null/omitted to list all)')
+            query = query or ""
             extra = await discover_candidates() if discover_candidates is not None else ()
             discovered = await discovery_tool([*candidates, *extra]).ainvoke({"query": query})
             event = by_name.get("discover_events")
+            events = (await event.ainvoke({"query": query}))["events"] if event and kind in (None, "event") else []
+            http_count = sum(e["type"].startswith("api.") for e in events)
             return {
                 "operations": [
                     {"operation": op, "kind": k, "arguments_schema": t.tool_call_schema.model_json_schema(),
                      "description": t.description}
                     for (op, k), t in available.items() if kind is None or k == kind
                 ],
-                "events": (await event.ainvoke({"query": query}))["events"] if event and kind in (None, "event") else [],
+                "events": events,
+                "event_counts": {"matched": len(events), "http_operations": http_count,
+                                 "committed_business_events": len(events)-http_count},
                 **discovered,
                 "polling": "Use cron with a single deterministic phase and tool_chain.monitor_condition referencing a boolean observation. Only read/pure steps may precede it; false skips all later actions. Each check is a bounded occurrence. Set tool_chain.monitor_key to a stable string/integer observation ID to act once per distinct key across cron runs.",
             }

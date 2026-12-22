@@ -4,6 +4,7 @@ Semantic descriptors retain reviewed committed-result publishers. Native HTTP
 operation descriptors are generated from mounted, eligible authenticated routes.
 No credentials, bodies, raw URLs or user-generated event types are admitted.
 """
+import re
 from dataclasses import dataclass
 from typing import Literal
 
@@ -14,17 +15,35 @@ class EventSpec:
     source: str
     description: str
     fields: dict[str, str]
+    title: str = ""
+    category: str = ""
+    aliases: tuple[str, ...] = ()
 
+# These nine reviewed publishers have actual business semantics. Aliases
+# describe trigger intent, not additional publishers or authorization grants.
 EVENTS = {
-    "library.file.uploaded": EventSpec("library","A new authenticated Library upload is ready",{"content_type":"string","size":"integer","pdf_header":"boolean"}),
-    "library.file.generated": EventSpec("library","A generated artifact passed publication integrity checks",{"content_type":"string","size":"integer"}),
-    "library.file.deleted": EventSpec("library","A Library file was deleted",{}),
-    "user.session.surface.ui.changed": EventSpec("appearance","The authenticated owner committed a changed account appearance revision",{"revision":"integer"}),
-    "memory.created": EventSpec("memory","A new consented memory record was saved",{}),
-    "memory.deleted": EventSpec("memory","A memory record was deleted",{}),
-    "chat.request.completed": EventSpec("chat","A foreground chat request completed with a committed receipt, excluding workflow controls",{}),
-    "workflow.completed": EventSpec("workflows","All required workflow phases committed their receipts",{}),
-    "workflow.failed": EventSpec("workflows","A workflow reached a blocked or uncertain terminal state",{"state":"string"}),
+    "library.file.uploaded": EventSpec("library", "A new authenticated Library upload is ready",
+        {"content_type":"string","size":"integer","pdf_header":"boolean"},
+        "File uploaded", "Files", ("upload file", "upload PDF", "add file to library", "upload document")),
+    "library.file.generated": EventSpec("library", "A generated artifact passed publication integrity checks",
+        {"content_type":"string","size":"integer"},
+        "Generated file published", "Files", ("generate artifact", "generated document", "file generation completed")),
+    "library.file.deleted": EventSpec("library", "A Library file was deleted", {},
+        "File deleted", "Files", ("delete file", "remove document")),
+    "user.session.surface.ui.changed": EventSpec("appearance",
+        "The authenticated owner committed a changed account appearance revision", {"revision":"integer"},
+        "Account appearance changed", "Appearance", ("change theme", "switch dark mode", "update appearance")),
+    "memory.created": EventSpec("memory", "A new consented memory record was saved", {},
+        "Memory saved", "Memory", ("save memory", "create memory", "remember something")),
+    "memory.deleted": EventSpec("memory", "A memory record was deleted", {},
+        "Memory deleted", "Memory", ("delete memory", "forget memory", "remove saved memory")),
+    "chat.request.completed": EventSpec("chat",
+        "A foreground chat request completed with a committed receipt, excluding workflow controls", {},
+        "Chat request completed", "Conversations", ("chat finished", "assistant response completed")),
+    "workflow.completed": EventSpec("workflows", "All required workflow phases committed their receipts", {},
+        "Workflow completed", "Workflows", ("workflow finished", "workflow succeeded")),
+    "workflow.failed": EventSpec("workflows", "A workflow reached a blocked or uncertain terminal state",
+        {"state":"string"}, "Workflow failed", "Workflows", ("workflow blocked", "workflow failure")),
 }
 
 # API descriptors are populated once per serving process by the native middleware.
@@ -60,12 +79,85 @@ def describe(event_type):
     if spec is None:
         raise ValueError("Unknown or unavailable event source")
     return {"type":event_type,"source":spec.source,"description":spec.description,"fields":dict(spec.fields),
+            "title":spec.title or event_type,"category":spec.category or spec.source,
+            "aliases":list(spec.aliases),
+            "semantics":"http_operation" if spec.source=="native_api" else "committed_business_event",
             "operators":{"string":["eq","ne"],"boolean":["eq","ne"],"integer":["eq","ne","lt","lte","gt","gte"]},
             "delivery":"one_shot","scope":"authenticated_owner"}
 
+# Small reusable vocabulary, not a table of API operations. Search is local,
+# deterministic and read-only; never infer a grant from a search hit.
+_STOP = frozenset("a an the i me my our we you your whenever when everytime every time any if on after before upon to of in for with by is are was were it its this that successfully successful authenticated trigger triggers event events native please".split())
+_WORD_GROUPS = {
+    "create": "create created creates creating new add added adding",
+    "change": "change changed changes changing update updated updates updating edit edited editing modify modified patch revise write written",
+    "read": "read reads reading retrieve retrieved retrieving retrieval get gets getting fetch fetched view viewed open opened opening",
+    "delete": "delete deleted deleting remove removed removing forget forgotten",
+    "upload": "upload uploaded uploading uploads",
+    "save": "save saved saving saves",
+    "cancel": "cancel canceled cancelled cancelling canceling stop stopped stopping",
+    "complete": "complete completed completion completes completing finish finished succeeded",
+    "generate": "generate generated generating generation",
+    "fail": "fail failed failure failures failing",
+    "connect": "connect connected connecting connection connections",
+    "list": "list listed listing",
+    "conversation": "conversation conversations chat chats",
+    "appearance": "appearance theme themes",
+    "file": "file files document documents artifact artifacts",
+    "application": "application applications app apps",
+    "workflow": "workflow workflows automation automations",
+    "memory": "memory memories",
+}
+_CANONICAL = {word: key for key, words in _WORD_GROUPS.items() for word in words.split()}
+_ACTIONS = frozenset(("create","change","read","delete","upload","save","cancel","complete",
+                      "generate","fail","connect","list"))
+
+
+def _terms(text):
+    words = re.findall(r"[a-z0-9]+", text.casefold())
+    return frozenset(_CANONICAL.get(w, w[:-1] if len(w)>3 and w.endswith("s") and not w.endswith("ss") else w)
+                     for w in words if w not in _STOP)
+
+
 def discover(query=""):
-    terms=query.lower().split()[:8]
-    return [describe(k) for k,s in {**EVENTS, **_API_EVENTS}.items() if not terms or any(t in (k+" "+s.description).lower() for t in terms)]
+    """Return ranked real descriptors; blank enumerates the complete catalogue.
+
+    Exact/prefix technical lookups stay possible. Natural-language matching
+    requires a subject overlap when one is supplied, rewards coverage and
+    title/alias relevance, and prefers a committed event only on equal intent
+    relevance. A hit is a candidate, not proof of the user's intended trigger.
+    """
+    catalogue = {**EVENTS, **_API_EVENTS}
+    query = query.strip().casefold()
+    if not query:
+        return [describe(k) for k in catalogue]
+    if query in catalogue:
+        return [describe(query)]
+    if query == "api" or query.startswith("api.") or any(c in query for c in ":/") or re.fullmatch(r"[a-z0-9]+(?:[-_][a-z0-9]+)+", query):
+        return [describe(k) for k in catalogue if query in k.casefold()]
+    wanted = _terms(query)
+    if not wanted:
+        return []
+    subjects = wanted - _ACTIONS
+    ranked = []
+    for key, spec in catalogue.items():
+        title_terms = _terms(spec.title)
+        aliases = [_terms(a) for a in spec.aliases]
+        primary = title_terms.union(*aliases)
+        secondary = _terms(" ".join((key, spec.category, spec.source, spec.description)))
+        matched = wanted & (primary | secondary)
+        if not matched or (subjects and not matched & subjects):
+            continue
+        # Full action+subject coverage beats a generic category match. Avoid
+        # diluting exact aliases with unrelated words from the HTTP template.
+        best_phrase, specificity = max(((len(wanted & a), -len(a - wanted))
+                                        for a in [title_terms, *aliases]), default=(0, 0))
+        score = (len(matched), best_phrase, len(wanted & primary),
+                 spec.source != "native_api", len(wanted & title_terms), specificity)
+        ranked.append((score, key))
+    ranked.sort(key=lambda row: (tuple(-n for n in row[0]), row[1]))
+    return [describe(k) for _, k in ranked]
+
 
 def _delivery_spec(event_type):
     spec = _spec(event_type)

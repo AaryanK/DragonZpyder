@@ -48,6 +48,69 @@ class NativeApiEventsTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             registry.validate_filters(kind, [])
 
+    def test_plain_language_discovery_prefers_matching_business_semantics(self):
+        app = FastAPI()
+
+        async def handler():
+            return {}
+
+        operations = [
+            ("POST", "/v2/personal/projects", "create_project"),
+            ("GET", "/v2/personal/projects", "list_projects"),
+            ("POST", "/v2/personal/workspaces", "create_named_workspace"),
+            ("GET", "/v2/personal/conversations", "conversations"),
+            ("GET", "/v2/personal/conversations/{conversation_id}/messages", "messages"),
+            ("GET", "/v2/personal/archive/conversations/{conversation_id}/messages", "archive_messages"),
+            ("PATCH", "/v2/personal/appearance", "change_appearance"),
+            ("POST", "/v2/personal/files", "upload"),
+            ("DELETE", "/v2/personal/files/{file_id}", "delete"),
+            ("DELETE", "/v2/personal/memory/{memory_id}", "forget_memory"),
+            ("POST", "/v2/personal/workflows/{goal_id}/cancel", "cancel"),
+            ("PATCH", "/v2/personal/conversations/{conversation_id}/widgets/{widget_id}", "write_workspace_values"),
+            ("POST", "/v2/personal/invoices", "submit_invoice"),
+        ]
+        for method, path, name in operations:
+            app.add_api_route(path, handler, methods=[method], name=name)
+        specs = events.configure_routes(app.routes)
+
+        prompts = {
+            "Whenever I create a new project": "api.post:/v2/personal/projects",
+            "Retrieve conversation messages": "api.get:/v2/personal/conversations/{conversation_id}/messages",
+            "Whenever I upload a PDF": "library.file.uploaded",
+            "When I change my theme": "user.session.surface.ui.changed",
+            "When I delete a file": "library.file.deleted",
+            "Whenever I forget a memory": "memory.deleted",
+            "Whenever I cancel a workflow": "api.post:/v2/personal/workflows/{goal_id}/cancel",
+            "When my workflow finishes": "workflow.completed",
+            "Whenever I update a widget": "api.patch:/v2/personal/conversations/{conversation_id}/widgets/{widget_id}",
+            "Submit an invoice": "api.post:/v2/personal/invoices",
+        }
+        for prompt, expected in prompts.items():
+            with self.subTest(prompt=prompt):
+                matches = registry.discover(prompt)
+                self.assertTrue(matches)
+                self.assertEqual(matches[0]["type"], expected)
+
+        self.assertEqual(len(registry.discover("")), len(specs)+len(registry.EVENTS))
+        self.assertEqual(len(registry.discover("  ")), len(registry.discover()))
+        self.assertEqual(len(registry.discover("api.")), len(specs))
+        exact = "api.post:/v2/personal/projects"
+        self.assertEqual([e["type"] for e in registry.discover(exact)], [exact])
+        project = registry.describe(exact)
+        self.assertEqual(project["title"], "Create project")
+        self.assertEqual(project["category"], "Projects")
+        self.assertEqual(project["semantics"], "http_operation")
+        self.assertEqual(project["fields"], {"status_code":"integer"})
+        messages = registry.describe("api.get:/v2/personal/conversations/{conversation_id}/messages")
+        self.assertIn("prefetching", messages["description"])
+        self.assertIn("UI gesture", messages["description"])
+        upload = registry.describe("library.file.uploaded")
+        self.assertEqual(upload["semantics"], "committed_business_event")
+        self.assertIn("pdf_header", upload["fields"])
+        self.assertEqual(registry.discover("unrelatednonexistent"), [])
+        with self.assertRaises(ValueError):
+            registry.validate_filters(exact, [{"field":"project_id","op":"eq","value":"unknown"}])
+
     def test_nested_included_routers_discover_and_emit_effective_templates(self):
         app = FastAPI()
         personal = APIRouter(prefix="/v2/personal")

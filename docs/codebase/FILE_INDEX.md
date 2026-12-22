@@ -2,12 +2,12 @@
 
 ## Native HTTP event observation additions
 
-- [`api/agent_platform/native_api_events.py`](../../api/agent_platform/native_api_events.py) — Mounted route catalogue, trusted HTTP observation and conditional existing outbox insertion.
+- [`api/agent_platform/native_api_events.py`](../../api/agent_platform/native_api_events.py) — Mounted route catalogue and derived discovery metadata, trusted HTTP observation and conditional existing outbox insertion.
 - [`api/tests/test_native_api_events.py`](../../api/tests/test_native_api_events.py) — Synthetic automatic-route, authorization, response and failure-isolation tests.
 
 ## Universal Personal workflow additions
 
-- [`api/agent_platform/workflow_primitive.py`](../../api/agent_platform/workflow_primitive.py) — Single reduced Personal workflow control and capability/event discovery.
+- [`api/agent_platform/workflow_primitive.py`](../../api/agent_platform/workflow_primitive.py) — Single reduced Personal workflow control, capability/event discovery and exact returned event counts.
 - [`api/agent_platform/workflow_state.py`](../../api/agent_platform/workflow_state.py) — Reviewed owner-bound resource count observations for durable conditions.
 
 ## PR 410 incident remediation additions
@@ -912,7 +912,7 @@ These entries reconcile paths added after the documented baseline; Indexed descr
 | [`api/agent_platform/native_workflows.py`](../../api/agent_platform/native_workflows.py) | Hatchet finite phase dispatch through the common checkpointed harness with owner authority, shared model budget and no blind replay. Preserve provider failure reason without replay. Align production supersteps. Periodic authenticated sandbox maintenance. Capacity wait markers and Hatchet re-dispatch. | Reviewed source; pending integrated validation |
 | [`api/agent_platform/workflow_conversation.py`](../../api/agent_platform/workflow_conversation.py) | Project owner-scoped committed workflow receipts into the originating chat and reconcile direct scheduling evidence without replay. | Reviewed source; CI pending |
 | [`api/agent_platform/hatchet_cron.py`](../../api/agent_platform/hatchet_cron.py) | Hatchet-native cron registration and owner-scoped occurrence grants; reuse existing native executor. | Reviewed source; pending integrated validation |
-| [`api/agent_platform/event_registry.py`](../../api/agent_platform/event_registry.py) | Registered typed event schemas, discovery and validated bounded predicates. | Reviewed source; pending integrated validation |
+| [`api/agent_platform/event_registry.py`](../../api/agent_platform/event_registry.py) | Registered typed event schemas, ranked intent discovery, explicit semantics and validated bounded predicates. | Reviewed source; pending integrated validation |
 | [`api/agent_platform/hatchet_library_events.py`](../../api/agent_platform/hatchet_library_events.py) | Common native Hatchet event publisher, outbox, explicit subscription drafts and owner-scoped dispatch. | Reviewed source; pending integrated validation |
 | [`api/agent_platform/execution_journal.py`](../../api/agent_platform/execution_journal.py) | Bounded append-only execution start, callback and writer-checkpoint observations; not execution authority. | Reviewed; CI pending |
 | [`api/agent_platform/run_telemetry.py`](../../api/agent_platform/run_telemetry.py) | Privacy-minimal bounded callback for observed model/tool counts, latency and token usage; cost remains gateway-owned. Provider/artifact termination codes and Command receipts. Count deduplicated observed sources. | Reviewed source; pending integrated validation |
