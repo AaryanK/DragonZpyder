@@ -128,6 +128,12 @@ def test_native_workflow_commits_and_recovers_exact_phase_without_replay(monkeyp
                     snapshot=await w.load_workspace(db,owner,plan.workspace_snapshot)
                     assert snapshot["/workspace/report.md"]["content"] in ("Original evidence: 42",["Original evidence: 42"])
                 state=SimpleNamespace(agent_runtime=SimpleNamespace(_checkpointer=saver))
+                early_start=await w.execute_phase(goal,state)
+                assert early_start["reason"]=="timed_phase_wait"
+                assert not model_builds
+                async with db_factory() as db:
+                    # Simulate the original Hatchet due time, not an early wake.
+                    await db.execute("UPDATE dz_native_workflows SET scheduled_wake_at=now()-interval '1 second' WHERE goal_id=$1",goal)
                 first=await w.execute_phase(goal,state)
                 assert first["state"]=="active",first
                 status=await w.workflow_status(owner,goal)
@@ -357,9 +363,10 @@ def test_triggered_wake_commits_before_enqueue_and_recovers_lost_ack(monkeypatch
     owner="triggered-test-"+uuid4().hex
     plans=[w.WorkflowPlan(objective="Return OK",conversation_id=uuid4(),request_id=uuid4(),
         phases=[w.WorkflowPhase(id="one",objective="Return OK",expected_answer="OK")])
-        for _ in range(5)]
+        for _ in range(6)]
     # An explicit non-default relative start remains a real delay.
     plans[3]=plans[3].model_copy(update={"start_after_minutes":3})
+    plans[5]=plans[5].model_copy(update={"start_after_seconds":10})
     goals=[w.objective_id(owner,p.request_id) for p in plans]
     budgets=[]
     queued=[]
@@ -447,6 +454,12 @@ def test_triggered_wake_commits_before_enqueue_and_recovers_lost_ack(monkeypatch
             assert queued==goals[:2] and len(timed)==2
             async with factory() as db:
                 assert await db.fetchval("SELECT state FROM dz_native_workflows WHERE goal_id=$1",goals[4])=="blocked"
+            occurred=datetime.now(timezone.utc)
+            assert (await submit(5,trigger_fired=True,event_lineage=(uuid4(),),trigger_occurred_at=occurred))["state"]=="scheduled"
+            assert timed[-1]==(goals[5],occurred+timedelta(seconds=10))
+            async with factory() as db:
+                row=await db.fetchrow("SELECT state,scheduled_wake_at FROM dz_native_workflows WHERE goal_id=$1",goals[5])
+                assert row["state"]=="active" and row["scheduled_wake_at"]==timed[-1][1]
         finally:
             async with factory() as db:
                 await db.execute("DELETE FROM dz_native_workflows WHERE owner_id=$1",owner)
@@ -845,6 +858,27 @@ def test_native_http_observation_existing_outbox_postgres(monkeypatch):
             await events.cancel_owned(owner, sid)
             await http_events.emit(owner, kind, 201)
             assert wake.await_count == 100
+            context={"request":{"name":"Physics"},"response":{"id":str(uuid4()),"name":"Physics"}}
+            # No context capture or persistence without a confirmed context grant.
+            contextual=plan.model_copy(update={"request_id":uuid4(),"include_event_context":True,"start_after_seconds":10})
+            draft=await events.create_draft(owner=owner,session_hash="synthetic-session",
+                plan=contextual,event_type=kind,filters=[],max_runs=1,days=None)
+            assert not await http_events.context_requested(owner,kind)
+            await events.confirm(owner=owner,session_hash="synthetic-session",subscription_id=UUID(draft["subscription_id"]))
+            assert await http_events.context_requested(owner,kind)
+            assert not await http_events.context_requested(owner+"-other",kind)
+            await http_events.emit(owner,kind,201,context)
+            async with db_factory() as db:
+                event=await db.fetchrow("SELECT * FROM dz_event_outbox WHERE owner_id=$1 AND data ? 'context'",owner)
+                assert w.as_json(event["data"])["context"]==context
+            await events.dispatch(event["event_id"],None)
+            actual=scheduled.await_args.kwargs
+            assert actual["plan"].event_context=={"event_type":kind,"data":{"status_code":201,"context":context}}
+            assert actual["plan"].start_after_seconds==10
+            assert actual["trigger_occurred_at"]==event["created_at"]
+            async with db_factory() as db:
+                assert not await db.fetchval("SELECT data ? 'context' FROM dz_event_outbox WHERE event_id=$1",event["event_id"])
+
         finally:
             await http_events.close()
             async with db_factory() as db:

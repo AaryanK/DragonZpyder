@@ -212,6 +212,47 @@ class NativeApiEventsTest(unittest.TestCase):
         client.get("/v2/personal/future-stream")
         self.assertEqual(len(calls), 1)
 
+    def test_confirmed_context_is_classified_and_owner_scoped(self):
+        app = FastAPI()
+        publisher = AsyncMock()
+        lookup = AsyncMock(return_value=False)
+
+        @app.post("/v2/personal/projects/{project_id}")
+        async def change(project_id: str, request: Request, payload: dict):
+            events.record_authenticated_owner(request, "owner-a")
+            return {"id": project_id, "name": payload["name"], "token": "private", "settings": {"theme": "dark", "password": "private"}}
+
+        @app.post("/internal/mcp/connections/native/complete")
+        async def complete(request: Request):
+            events.record_authenticated_owner(request, "owner-a")
+            return {"name": "private", "token": "secret"}
+
+        events.configure_routes(app.routes)
+        app.add_middleware(events.NativeApiEventMiddleware, publisher=publisher, context_lookup=lookup)
+        client = TestClient(app)
+        kind = "api.post:/v2/personal/projects/{project_id}"
+        payload = {"name": "Example", "secret": "private", "description": "https://private.example"}
+        client.post("/v2/personal/projects/p1?token=private", json=payload, headers={"Authorization": "Bearer private"})
+        publisher.assert_awaited_once_with("owner-a", kind, 200)
+        lookup.assert_awaited_once_with("owner-a", kind)
+        lookup.return_value = True
+        publisher.reset_mock()
+        client.post("/v2/personal/projects/p1", json=payload)
+        publisher.assert_awaited_once_with("owner-a", kind, 200, {
+            "request": {"name": "Example", "description": None},
+            "path_parameters": {"project_id": "p1"},
+            "response": {"id": "p1", "name": "Example", "settings": {"theme": "dark"}},
+        })
+        lookup.reset_mock()
+        publisher.reset_mock()
+        client.post("/internal/mcp/connections/native/complete")
+        lookup.assert_not_awaited()
+        publisher.assert_awaited_once_with("owner-a", "api.post:/internal/mcp/connections/native/complete", 200)
+        with self.assertRaises(ValueError):
+            registry.validate_api_context(kind, {"response": {"token": "unclassified"}})
+        with self.assertRaises(ValueError):
+            registry.validate_api_context("api.post:/internal/mcp/connections/native/complete", {"response": {"name": "private"}})
+
     def test_observation_failure_does_not_change_response(self):
         app = FastAPI()
         @app.post("/v2/personal/projects")

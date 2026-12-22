@@ -149,6 +149,8 @@ async def create(*,owner,session_hash,plan,expression,max_runs,days):
     expression = expression_envelope(expression)
     validate_limits(max_runs,days)
     native.trigger_scope(plan)
+    if plan.include_event_context or plan.event_context is not None or plan.event_file_inspection:
+        raise ValueError("Native event context requires an event subscription")
     if plan.start_at is not None:
         raise ValueError("Hatchet owns cron timing")
     native.require_acceptance(plan)

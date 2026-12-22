@@ -26,3 +26,6 @@ ALTER TABLE dz_native_workflows ADD COLUMN IF NOT EXISTS scheduling_traceparent 
 
 -- Trusted parent occurrence grant for confirmed no-expiry subscriptions.
 ALTER TABLE dz_native_workflows ADD COLUMN IF NOT EXISTS trigger_grant_kind text, ADD COLUMN IF NOT EXISTS event_lineage uuid[] NOT NULL DEFAULT '{}'::uuid[];
+
+-- Persist the first wake due instant before dispatch, including sub-minute starts.
+ALTER TABLE dz_native_workflows ADD COLUMN IF NOT EXISTS scheduled_wake_at timestamptz;

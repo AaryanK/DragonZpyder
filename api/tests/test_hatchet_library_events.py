@@ -189,6 +189,8 @@ def test_dispatch_filters_owner_scope_and_atomic_claim(monkeypatch):
     assert asyncio.run(event.dispatch(eid,None))=={"state":"processed","scheduled":1}
     scoped=schedule.await_args.kwargs["plan"]
     assert scoped.attachment_ids==[eid]
+    assert scoped.event_file_inspection is True
+    assert schedule.await_args.kwargs["trigger_occurred_at"]==now
     assert scoped.phases[0].required_input_artifact_names==["actual.pdf"]
     assert artifacts.get.await_args.kwargs=={"owner":"owner-a","file_id":eid}
 
@@ -254,3 +256,24 @@ def test_event_draft_is_approval_not_activation():
     msg=ToolMessage(name="prepare_event_workflow",tool_call_id="draft",content='{"state":"draft"}')
     assert tool_outcome(msg)=="approval_required"
     assert unresolved_external_control([msg])=="external_approval_required"
+
+
+def test_seconds_and_binary_inspection_receipt():
+    from langchain_core.messages import AIMessage, ToolMessage
+    phase=native.WorkflowPhase(id="one",objective="Read PDF",expected_answer="OK")
+    plan=native.WorkflowPlan(objective="Read PDF",request_id=uuid4(),conversation_id=uuid4(),
+        phases=[phase],start_after_seconds=10)
+    assert native.relative_start_seconds(plan)==10
+    with pytest.raises(native.WorkflowPlanRejected):
+        native.relative_start_seconds(plan.model_copy(update={"start_after_minutes":2}))
+    assert native.phase_wait_seconds(phase.model_copy(update={"wait_after_previous_seconds":10}))==10
+    fid=str(uuid4())
+    digest="a"*64
+    call=AIMessage(content="",tool_calls=[{"name":"computer_inspect_attachment","args":{"file_id":fid},"id":"read","type":"tool_call"}])
+    def receipt(**changes):
+        body={"status":"extracted","attachment_id":fid,"source_sha256":digest,"extraction":{"text":"document"}}
+        body.update(changes)
+        return ToolMessage(content=json.dumps(body),name="computer_inspect_attachment",tool_call_id="read")
+    assert native.required_artifacts_observed([call,receipt()],{fid:digest})
+    assert not native.required_artifacts_observed([call,receipt(source_sha256="b"*64)],{fid:digest})
+    assert not native.required_artifacts_observed([call,receipt(extraction={"text":""})],{fid:digest})

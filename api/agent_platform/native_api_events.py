@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import json
 import re
 from uuid import uuid4
 
@@ -96,8 +97,10 @@ def _route_spec(route, method):
     title = label[0].upper() + label[1:]
     description = (
         f"{title}. Observes a completed successful authenticated HTTP {method} {path} request. "
-        "Does not establish a committed business outcome, UI gesture, background task completion or resource identity."
+        "Does not establish a committed business outcome, UI gesture or background task completion."
     )
+    if event_registry.supports_api_context(operation_type(method,path)):
+        description += " Confirmed context-enabled subscriptions may receive classified resource metadata when available."
     if method == "GET":
         description += " Background retrieval or prefetching can also trigger this event."
     return event_registry.EventSpec("native_api", description, {"status_code": "integer"},
@@ -134,8 +137,12 @@ def record_authenticated_owner(request, owner):
         return
     if "owner" in capture and capture["owner"] != owner:
         capture["owner"] = None  # Ambiguous identities fail closed.
+        capture.pop("request",None)
     else:
         capture["owner"] = owner
+        # Keep only a request-local reference. FastAPI already parsed its body;
+        # do not read or copy anything before an active context grant matches.
+        capture["request"] = request
 
 
 async def start(routes, dsn):
@@ -170,7 +177,59 @@ async def close():
             pool.terminate()
 
 
-async def emit(owner, event_type, status):
+async def context_requested(owner,event_type):
+    """Read authoritative active confirmed context grants without a cache."""
+    if _pool is None or not event_registry.supports_api_context(event_type):
+        return False
+    try:
+        async with asyncio.timeout(1):
+            async with _pool.acquire() as db:
+                return bool(await db.fetchval("""SELECT EXISTS(SELECT 1 FROM dz_event_subscriptions
+                    WHERE owner_id=$1 AND event_type=$2 AND state='active'
+                    AND plan->>'include_event_context'='true'
+                    AND activated_at<=clock_timestamp()
+                    AND (expires_at IS NULL OR expires_at>clock_timestamp())
+                    AND (max_runs IS NULL OR claimed_runs<max_runs))""",owner,event_type))
+    except Exception:
+        log.warning("Native HTTP event context lookup unavailable")
+        return False
+
+
+def observed_context(kind,capture,scope,body):
+    """Only complete bounded JSON, never multipart, streaming or raw bytes."""
+    from uuid import UUID
+    context={}
+    try:
+        request=capture.get("request")
+        raw=getattr(request,"_body",None)
+        if isinstance(raw,bytes) and len(raw)<=32000 and request.headers.get("content-type","").split(";")[0].strip().lower()=="application/json":
+            value=event_registry.project_context(json.loads(raw))
+            if value:
+                context["request"]=value
+    except (ValueError,TypeError,RecursionError,UnicodeError):
+        pass
+    try:
+        # Matched route parameters are framework-owned; not the raw URL.
+        path={key:str(val) if isinstance(val,UUID) else val for key,val in scope.get("path_params",{}).items()}
+        value=event_registry.project_context(path)
+        if value:
+            context["path_parameters"]=value
+    except (ValueError,TypeError,RecursionError,UnicodeError):
+        pass
+    try:
+        if isinstance(body,bytes) and len(body)<=32000:
+            value=event_registry.project_context(json.loads(body))
+            if value:
+                context["response"]=value
+    except (ValueError,TypeError,RecursionError,UnicodeError):
+        pass
+    try:
+        return event_registry.validate_api_context(kind,context) or None
+    except (ValueError,TypeError,RecursionError,UnicodeError):
+        return None
+
+
+async def emit(owner, event_type, status, context=None):
     """An indexed conditional insert: no subscription means no outbox row.
 
     Never cache a negative subscription result: a different replica may have
@@ -180,14 +239,23 @@ async def emit(owner, event_type, status):
     from . import hatchet_library_events as events
     if _pool is None or not events.ready():
         return
-    event_registry.validate_data(event_type, {"status_code": status})
+    data={"status_code":status}
+    if context is not None:
+        data["context"]=event_registry.validate_api_context(event_type,context)
+    event_registry.validate_data(event_type,data)
     occurrence = uuid4()
     try:
         async with asyncio.timeout(1):
             async with _pool.acquire() as db:
                 event_id = await db.fetchval(
                     """INSERT INTO dz_event_outbox(event_id,owner_id,event_type,subject,data,event_lineage)
-                    SELECT $1,$2,$3,$1,jsonb_build_object('status_code',$4::int),$5::uuid[]
+                    SELECT $1,$2,$3,$1,CASE WHEN $6::jsonb IS NOT NULL AND EXISTS (
+                        SELECT 1 FROM dz_event_subscriptions WHERE owner_id=$2 AND event_type=$3 AND state='active'
+                        AND plan->>'include_event_context'='true' AND activated_at<=clock_timestamp()
+                        AND (expires_at IS NULL OR expires_at>clock_timestamp())
+                        AND (max_runs IS NULL OR claimed_runs<max_runs)
+                    ) THEN jsonb_build_object('status_code',$4::int,'context',$6::jsonb)
+                    ELSE jsonb_build_object('status_code',$4::int) END,$5::uuid[]
                     WHERE EXISTS (
                         SELECT 1 FROM dz_event_subscriptions
                         WHERE owner_id=$2 AND event_type=$3 AND state='active'
@@ -196,6 +264,7 @@ async def emit(owner, event_type, status):
                         AND (max_runs IS NULL OR claimed_runs<max_runs)
                     ) ON CONFLICT DO NOTHING RETURNING event_id""",
                     occurrence, owner, event_type, status, list(events.current_event_lineage.get()),
+                    json.dumps(context,ensure_ascii=False) if context is not None else None,
                 )
     except Exception:
         # Metadata observation cannot change a completed business response.
@@ -214,13 +283,15 @@ async def emit(owner, event_type, status):
 class NativeApiEventMiddleware:
     """Observe only completed 2xx HTTP responses with a resolved first-party owner.
 
-    Never read request/response bodies, query strings, headers, URL parameter
-    values, cookies, or service credentials. Streaming failures cannot emit.
+    Only a matching confirmed context grant permits a bounded JSON metadata
+    projection. No raw headers, cookies, streaming bodies or credentials.
+    Streaming failures cannot emit.
     """
 
-    def __init__(self, app, *, publisher=None):
+    def __init__(self, app, *, publisher=None, context_lookup=None):
         self.app = app
         self.publisher = publisher
+        self.context_lookup = context_lookup or context_requested
 
     async def __call__(self, scope, receive, send):
         publisher = self.publisher or (emit if _pool is not None else None)
@@ -232,11 +303,17 @@ class NativeApiEventMiddleware:
         scope[_CAPTURE] = capture
         status = None
         completed = False
+        json_response = False
+        streamed = False
 
         async def observe(message):
-            nonlocal status, completed
+            nonlocal status, completed, json_response, streamed
             if message["type"] == "http.response.start":
                 status = message["status"]
+                json_response=any(k.lower()==b"content-type" and v.split(b";")[0].strip().lower()==b"application/json"
+                                  for k,v in message.get("headers",[]))
+            if message["type"]=="http.response.body" and message.get("more_body",False):
+                streamed=True
             # Deliver the original response unchanged, including streams.
             await send(message)
             if (message["type"] == "http.response.body"
@@ -250,7 +327,14 @@ class NativeApiEventMiddleware:
                 if not event_registry.is_api_event(kind):
                     return
                 try:
-                    await publisher(owner, kind, status)
+                    context=None
+                    if (json_response and not streamed and event_registry.supports_api_context(kind)
+                            and await self.context_lookup(owner,kind)):
+                        context=observed_context(kind,capture,scope,message.get("body"))
+                    if context is None:
+                        await publisher(owner, kind, status)
+                    else:
+                        await publisher(owner, kind, status, context)
                 except Exception:
                     log.warning("Native HTTP event observation unconfirmed")
 

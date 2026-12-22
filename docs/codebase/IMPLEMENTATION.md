@@ -897,3 +897,9 @@ no user or model can supply a trusted owner or publish an event. Logs record
 opaque event IDs and exception class or wake HTTP status, not raw exception
 messages, credentials, or event contents. Local synthetic checks cover
 acknowledged and failed sends; production delivery still needs live readback.
+
+### Native contextual events and delayed execution
+
+For a successful matched Personal JSON HTTP operation, the existing authenticated owner marker and current confirmed owner/type context grant govern projection of classified request, response and matched path metadata. The existing outbox insertion rechecks grant and occurrence limits; dispatch attaches metadata only to an explicitly contextual plan and removes it from the processed outbox. Unknown fields, sensitive operation families and raw or streaming bodies are excluded. Missing metadata is not invented and does not certify committed business success.
+
+The same durable workflow plan supports second-relative starts from the persisted event occurrence and delays from committed prior phase receipts. Its due timestamp is committed before enqueue; early wakes do not execute effects. Confirmed event-file inspection uses the existing isolated parser with exact attachment and source-digest evidence and durable computer gate, not host binary parsing or blanket shell access. Deterministic whole-envelope artifact receipts use artifact/step acceptance instead of fabricated exact reply prose. Historical immutable plans are not rewritten.

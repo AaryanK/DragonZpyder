@@ -1,5 +1,20 @@
 # Codebase change records
 
+## 2026-12-21 — Native event context and shared workflow acceptance
+
+- `api/agent_platform/event_registry.py`: Describe opt-in classified JSON metadata for eligible Personal HTTP operations; bound depth, size and fields, exclude sensitive namespaces and reject unclassified data. Status-only observations and committed event schemas remain valid.
+- `api/agent_platform/native_api_events.py`: Reuse trusted owner and successful matched route; check active owner/operation context grant before projecting cached JSON and matched path parameters. Recheck grant in conditional outbox insert; skip raw bodies, query, headers, non-JSON and streams; no per-route publisher or emission model call.
+- `api/agent_platform/hatchet_library_events.py`: Confirm explicit context and seconds-delay fields in existing event drafts; deliver classified context only to opting-in subscriptions, strip it from processed outbox, preserve existing claim and lineage checks. Pin actual event-file inspection grant, avoid invented prose acceptance for whole-envelope deterministic artifact chains in new drafts.
+- `api/agent_platform/native_workflows.py`: Use second-level relative starts and receipt-relative waits without altering legacy plan digests; persist first due instant before Hatchet dispatch. Expose server-authorized context to the agent as untrusted data and deterministic origin bindings. Use existing gated isolated parser for confirmed event files, require matching extraction digest/text, do not expose general computer tools to parser-only plans. Fix existing computer admission keyword and reject incompatible whole-envelope prose acceptance before execution.
+- `api/agent_platform/hatchet_cron.py`: Prevent event-only context and parser grants from entering cron registrations.
+- `api/agent_platform/workflow_primitive.py`: Advertise contextual native events and second-level delays through the same primitive; clarify artifact and exact-answer acceptance.
+- `api/agent_platform/migrations/20261126_native_workflows.sql`: Idempotently ensure persisted first scheduled wake timestamp for all admission modes.
+- `api/tests/test_native_api_events.py`: Synthetic confirmed context projection, owner and operation lookup, credential/unsupported-route exclusion, and unchanged response regression; all six local unittest cases passed.
+- `api/tests/test_hatchet_library_events.py`: Verify claimed event file/occurrence handoff, conflicting seconds timing and matching extraction proof; source compiled, full dependency-backed suite pending.
+- `api/tests/test_native_workflows_postgres.py`: Real database regressions for confirmed context grants, outbox redaction, event-relative scheduled wake and early wake fence; full PostgreSQL/Hatchet CI pending.
+
+HTTP success is not a committed business receipt. Context is classified metadata rather than unrestricted JSON, available only when explicitly confirmed and present. Binary parsing remains gated and extraction is not OCR or full visual review. Existing blocked goals are not rewritten or blindly replayed.
+
 ## 2026-12-21 — Native event outbox wake transport repair
 
 - `api/agent_platform/hatchet_library_events.py`: Production successful project requests reached the outbox and logged unconfirmed Hatchet event pushes; exact SDK exception cause was not captured by the previous warning. Submit only the opaque outbox ID through the already-registered typed native event task using the existing native workflow named-task dispatch contract. Retain historical Hatchet event-key registration for in-flight compatibility, outbox retry and acknowledgment state, owner/authority/filter/lineage checks and atomic per-subscription delivery claims. Emit bounded event-ID and exception-class diagnostics for submission/scheduling failures and HTTP status for unconfirmed private wake responses; never log exception text or payloads. No new publisher, workflow, worker, credential, or user tool.

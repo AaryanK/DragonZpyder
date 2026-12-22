@@ -19,7 +19,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict
 
 from . import native_workflows as native
-from .event_registry import discover, validate_data, validate_filters, matches, EventFilter
+from .event_registry import discover, validate_data, validate_filters, matches, EventFilter, supports_api_context
 
 router=APIRouter(tags=["native-events"])
 EVENT_KEY="dragonzpyder.native.event.v1"
@@ -201,7 +201,8 @@ def public(row):
     plan=native.as_json(row["plan"])
     return {"subscription_id":str(row["id"]),"state":row["state"],"event_type":row["event_type"],
         "filters":native.as_json(row["filters"]),"objective":plan["objective"],"phases":plan["phases"],
-        "include_event_file":row["include_event_file"],
+        "include_event_file":row["include_event_file"],"include_event_context":plan.get("include_event_context",False),
+        "delay_seconds":plan.get("start_after_seconds"),
         "expires_at":row["expires_at"].isoformat() if row["expires_at"] is not None else None,"goal_id":str(row["goal_id"]) if row["goal_id"] else None,
         "max_runs":row["max_runs"],"claimed_runs":row["claimed_runs"],
         "duration_days":row["duration_days"],
@@ -229,6 +230,8 @@ async def create_draft(*,owner,session_hash,plan,event_type,filters,include_even
     if plan.start_at is not None:
         raise ValueError("Event owns start timing")
     native.trigger_scope(plan)
+    if plan.include_event_context and not supports_api_context(event_type):
+        raise ValueError("This event does not expose classified HTTP context")
     if any(p.tool_chain and p.tool_chain.monitor_key for p in plan.phases):
         raise ValueError("Event delivery already has a unique identity; monitor_key requires cron")
     from .hatchet_cron import validate_limits
@@ -337,6 +340,9 @@ async def dispatch(event_id,http):
             continue
         try:
             plan=native.WorkflowPlan.model_validate(native.as_json(row["plan"])).model_copy(update={"request_id":rid})
+            if plan.include_event_context:
+                plan=plan.model_copy(update={"event_context":{"event_type":event["event_type"],"data":data}})
+
             if row["include_event_file"]:
                 if event["event_type"] not in ("library.file.uploaded","library.file.generated"):
                     raise ValueError("Event file grant mismatch")
@@ -349,8 +355,8 @@ async def dispatch(event_id,http):
                 # The confirmed grant is limited to this single actual event file.
                 # Require an observed inspection; no file name or ID is model supplied.
                 first=plan.phases[0].model_copy(update={"required_input_artifact_names":[meta["filename"]]})
-                plan=plan.model_copy(update={"attachment_ids":[event["subject"]],"phases":[first,*plan.phases[1:]]})
-            receipt=await native.schedule(owner=owner,session_hash=row["session_hash"],plan=plan,http=http,trigger_fired=True,event_lineage=(*lineage,row["id"]),
+                plan=plan.model_copy(update={"attachment_ids":[event["subject"]],"phases":[first,*plan.phases[1:]],"event_file_inspection":True})
+            receipt=await native.schedule(owner=owner,session_hash=row["session_hash"],plan=plan,http=http,trigger_fired=True,event_lineage=(*lineage,row["id"]),trigger_occurred_at=event["created_at"],
                 **({"trigger_grant_kind":"event"} if row["expires_at"] is None else {}))
             state="scheduled" if receipt.get("state") in ("scheduled","active","inflight","completed") else "uncertain"
         except Exception as exc:
@@ -369,7 +375,7 @@ async def dispatch(event_id,http):
                 await db.execute("UPDATE dz_event_outbox SET attempts=0 WHERE event_id=$1",event_id)
         scheduled+=state=="scheduled"
     async with native._conversation_db() as db:
-        await db.execute("UPDATE dz_event_outbox SET dispatch_done=TRUE WHERE event_id=$1",event_id)
+        await db.execute("UPDATE dz_event_outbox SET dispatch_done=TRUE,data=data-'context' WHERE event_id=$1",event_id)
     return {"state":"processed","scheduled":scheduled}
 
 @router.post("/internal/agents/native-event/wake")
@@ -432,11 +438,13 @@ def tools(*,owner,session_hash,conversation_id,request_id,message,claim=None,
         return {"events":discover(query)}
 
     @tool
-    async def prepare_event_workflow(event_type:str,filters:list[EventFilter],objective:str,phases:list[native.DispatchPhase],include_event_file:bool=False,max_runs:int|None=1,days:int|None=None)->dict:
+    async def prepare_event_workflow(event_type:str,filters:list[EventFilter],objective:str,phases:list[native.DispatchPhase],include_event_file:bool=False,max_runs:int|None=1,days:int|None=None,include_event_context:bool=False,delay_seconds:int|None=None)->dict:
         """Prepare an inert workflow draft on a discovered event. Use typed filters only.
         max_runs=1 is one-shot; set max_runs=null for every matching event and days=null for no expiry.
         Exact confirmation is mandatory; explicit session revocation still stops the grant.
-        Specify required artifact names or exact answers. Set include_event_file only if the user
+        For a delayed event start use delay_seconds (1 to 86400); omit for immediate execution.
+        For a contextual HTTP workflow set include_event_context=true only when the discovered event supports it and the user requests using its resource details. The exact grant is shown before confirmation. Context is bounded classified metadata, not complete request/response bodies. In a chain bind origin.event.data.context.response or request using source=origin and path=["event","data","context","response",...]; missing paths fail closed. The agent receives it as untrusted data.
+        Specify required artifact names or exact answers. A chain that publishes an artifact must use expected_answer=null unless the user specified an actual scalar result and the chain selects it. Never invent prose acknowledgements as exact required answers. Set include_event_file only if the user
         explicitly requests reading the triggering upload/generated file; it becomes the sole origin
         attachment and the first phase must inspect it. Do not guess a filename or ID. For deterministic
         inspection use an origin.artifacts[0].id binding. Never claim activation until the user explicitly confirms the exact draft ID.
@@ -445,7 +453,17 @@ def tools(*,owner,session_hash,conversation_id,request_id,message,claim=None,
         try:
             if claim is not None:
                 claim("event")
-            plan=native.WorkflowPlan(objective=objective,phases=phases,conversation_id=conversation_id,request_id=request_id,
+            normalized=[]
+            for phase in phases:
+                if (phase.tool_chain is not None and (phase.required_artifact_names or phase.required_tool_steps)
+                        and phase.expected_answer is not None and phase.expected_answer not in message
+                        and phase.tool_chain.result.source in {step.id for step in phase.tool_chain.steps}
+                        and phase.tool_chain.result.path == []
+                        and not phase.expected_answer.lstrip().startswith(("{","["))):
+                    phase=phase.model_copy(update={"expected_answer":None})
+                normalized.append(phase)
+            plan=native.WorkflowPlan(objective=objective,phases=normalized,conversation_id=conversation_id,request_id=request_id,
+                include_event_context=include_event_context,start_after_seconds=delay_seconds,
                 mcp_connection_ids=list(mcp_connection_ids),client_surface=client_surface,client_timezone=client_timezone,
                 allow_appearance=bool(appearance_ready and native.uses_appearance(phases)),
                 allow_media=bool(media_allowed and native.uses_media(phases)),
@@ -454,6 +472,8 @@ def tools(*,owner,session_hash,conversation_id,request_id,message,claim=None,
                 await authorize_activation("event",request_id,"draft")
             return await create_draft(owner=owner,session_hash=session_hash,plan=plan,event_type=event_type,
                                       filters=[f.model_dump() for f in filters],include_event_file=include_event_file,max_runs=max_runs,days=days)
+        except native.WorkflowPlanRejected as exc:
+            raise ToolException("Event draft rejected: "+exc.code+"; no subscription activated. Use null expected_answer for artifact/receipt-only deterministic work.") from None
         except Exception:
             raise ToolException("Event draft unavailable or unsupported; no subscription activated") from None
 
