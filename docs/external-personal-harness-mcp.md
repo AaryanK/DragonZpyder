@@ -10,11 +10,12 @@ registry, capability hub, native file and memory tools, workflow receipts,
 event catalogue, and computer admission. No second scheduler.
 
 ### Existing ownership and provider boundaries
-- **Computer:** one separately gated shell command, using the existing
-  ComputerRun, allocation admission, budget and cleanup. Python can run via
-  shell. No persistent external computer session or artifact transfer flow yet.
+- **Computer:** one separately gated shell or Python command, using the existing
+  ComputerRun, allocation admission, budget and cleanup. Both use the same native computer API. No persistent external computer session or artifact transfer flow yet.
 - **Files:** owner-scoped list and selected bounded inspection. File skills
-  reuse file_profile; binary processing stays in the isolated computer.
+  reuse file_profile; binary inspection stays in the isolated computer.
+  A separate artifacts scope and operator gate reuse native text and document
+  renderers with stable owner-bound request IDs and readback.
 - **Memory:** explicit recall settings and recheck via native_memory_tools.
 - **Apps:** selected account and reviewed read broker only; no mutation,
   automatic account grant, action approval or credential forwarding.
@@ -25,7 +26,7 @@ event catalogue, and computer admission. No second scheduler.
 - **Agent:** runtime readiness projection only. Agent execution still requires
   refactoring the ledger-backed first-party entry point to support a typed
   external authority that is not a voice or recovery authority.
-- **Web, media, skill generation, persistent filesystem and write capabilities:**
+- **Web, media, persistent filesystem and external write capabilities:**
   admission and metering/approval integration remain work items.
 
 ### Operator setup (staging only)
@@ -37,9 +38,11 @@ event catalogue, and computer admission. No second scheduler.
    DRAGONZPYDER_HARNESS_MCP_CLIENT_ID to that client ID. Never register another
    client with the same audience. Scope strings: harness:discover (required),
    harness:files, harness:memory, harness:apps, harness:workflows,
-   harness:computer (optional and explicit). No generic identity/Operly tokens.
+   harness:computer, harness:artifacts (optional and explicit). No generic identity/Operly tokens.
 3. Enable DRAGONZPYDER_HARNESS_MCP_ENABLED=1 only in qualified staging.
-   Computer is a second independent gate DRAGONZPYDER_HARNESS_MCP_COMPUTER_ENABLED=1.
+   Computer and artifact creation have independent gates
+   DRAGONZPYDER_HARNESS_MCP_COMPUTER_ENABLED=1 and
+   DRAGONZPYDER_HARNESS_MCP_ARTIFACTS_ENABLED=1.
    Do not enable it on a public listing before isolation, metering, abuse and
    product-policy review. Existing issuer access tokens live at most five
    minutes. This initial resource does not advertise refresh or dynamic client
@@ -69,4 +72,5 @@ event catalogue, and computer admission. No second scheduler.
 
 Unit tests cover JWT audience/type/scope/expiry and transport dispatch fences.
 They do not establish real OAuth consent, database isolation, computer,
-workflow execution, MCP SDK or production scale.
+workflow execution, live MCP SDK or production scale. The SDK 1.29.0 in-process transport test
+covers initialize/list/call with mocked authorization and capability bindings.
