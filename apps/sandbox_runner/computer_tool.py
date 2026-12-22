@@ -16,8 +16,11 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urljoin, urlparse
+
+if TYPE_CHECKING:
+    import requests
 
 
 ROOT = Path('/workspace/work').resolve()

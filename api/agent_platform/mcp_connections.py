@@ -16,11 +16,15 @@ import re
 import secrets
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from typing import TYPE_CHECKING
 from urllib.parse import urlsplit, urlunsplit
 from uuid import uuid4
 
 import httpx
 from cryptography.fernet import Fernet, MultiFernet, InvalidToken
+
+if TYPE_CHECKING:
+    from .mcp_broker import McpGrant
 
 _ID = re.compile(r"^[a-z][a-z0-9_-]{1,30}$")
 _TOOL = re.compile(r"^[A-Za-z0-9_.:-]{1,160}$")

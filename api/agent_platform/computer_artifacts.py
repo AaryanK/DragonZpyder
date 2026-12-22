@@ -287,9 +287,9 @@ async def _layout_repair_source(binding,*,fid,kind,digest,row,issues):
 
 async def _qualify_selected_document(binding,media_run,file_id,requirements,repair,expected_sha256,continue_review=False):
     """Use existing authorized renderer, vision and immutable storage boundaries."""
-    from .workspace_document_review import (qualify,repair_spec,PROMPT,review_identity,durable_review_window,
+    from .workspace_document_review import (qualify,PROMPT,review_identity,durable_review_window,
         load_durable_pages,save_durable_page,MAX_DOCUMENT_PAGES)
-    from .artifact_formats import MIME,render_document,native_quality_evidence
+    from .artifact_formats import MIME
     from .media_policy import MAX_INPUT_BYTES,image_mime,bounded_text
     from .file_skills import pdf_page_program
     from .office_visual_render import office_page_program
@@ -431,9 +431,9 @@ async def _durable_document_repair(binding,media_run,*,fid,info,kind,source_revi
     Staged bytes use existing encrypted storage/quota, remain intermediate,
     and never become a final attachment. Only the verified copy is published.
     """
-    from .workspace_document_review import (repair_spec,review_identity,durable_review_window,
+    from .workspace_document_review import (review_identity,durable_review_window,
         load_durable_pages,save_durable_page,MAX_DOCUMENT_PAGES)
-    from .artifact_formats import MIME,render_document,native_quality_evidence
+    from .artifact_formats import MIME,native_quality_evidence
     from .file_skills import pdf_page_program
     from .office_visual_render import office_page_program
     owner=binding.owner
