@@ -28,7 +28,7 @@ COMPUTER_LOCAL=frozenset({"computer_shell","computer_python","computer_read_file
     "computer_read_pdf_page"})
 REMOTE_FILE_TOOLS=frozenset({"ls","glob","grep","read_file","write_file","edit_file"})
 MCP_READS=frozenset({"search_tools","describe_tool","discover_mcp_actions","describe_mcp_action",
-    "discover_mcp_context","read_mcp_context","get_mcp_action_status","search_apps","list_app_tools","inspect_app_access"})
+    "discover_mcp_context","read_mcp_context","get_mcp_action_status","search_apps","list_app_tools","inspect_app_access","load_operation"})
 active_scope=ContextVar("dz_foreground_recovery_scope",default=None)
 
 

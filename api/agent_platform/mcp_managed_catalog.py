@@ -18,7 +18,7 @@ from time import monotonic
 from urllib.parse import urlsplit
 
 from .mcp_broker import (
-    CatalogGrant, McpGrant, McpRunCatalog, catalog_tools,
+    CatalogGrant, McpGrant, McpRunCatalog, McpCatalogSelectionError, catalog_tools,
     discover_granted_mcp_tools, input_schema, schema_digest,
     invoke_granted_mcp_tool, tool_alias,
 )
@@ -38,8 +38,10 @@ _log = logging.getLogger("uvicorn.error")
 class ManagedMcpRunCatalog(McpRunCatalog):
     def __init__(self, entries, *, owner: str, manager: OAuthConnectionManager,
                  scheduled: bool, authorize=None,durable_grant=None,conversation_id=None,
-                 automatic_account_ids=(),routine_request=None,telemetry=None,app_results=None,app_policies=None,public_entries=(),origin_request_id=None,workspace_cards=None):
+                 automatic_account_ids=(),routine_request=None,telemetry=None,app_results=None,app_policies=None,public_entries=(),origin_request_id=None,workspace_cards=None,service_accounts=None):
         super().__init__(entries)
+        # Only admitted owner-bound accounts from this run may be resolved by service.
+        self._service_accounts = dict(service_accounts or {})
         self.owner = owner
         self.telemetry = telemetry
         self.manager = manager
@@ -69,6 +71,34 @@ class ManagedMcpRunCatalog(McpRunCatalog):
                            if production_foreground else {"describe": 16, "invoke": 12})
         self._quota_lock = asyncio.Lock()
         self._parallel = asyncio.Semaphore(2)
+
+    @staticmethod
+    def _service_key(value):
+        return re.sub(r"[ _-]+", "", value.casefold())
+
+    def resolve_provider_id(self, identifier: str) -> str:
+        """Use an exact admitted alias or resolve an unambiguous service hint.
+
+        This is lookup only. describe/invoke still require a fresh run grant,
+        active owner, consent, exact capability policy and current provider schema.
+        """
+        if identifier in self._entries or identifier in self._service_accounts:
+            return identifier
+        key = self._service_key(identifier)
+        matches = [alias for alias, service in self._service_accounts.items()
+                   if key == self._service_key(service)]
+        if len(matches) > 1:
+            raise McpCatalogSelectionError("mcp_choose_account",
+                "Multiple admitted accounts match this service. Select the exact provider_id from discovery.")
+        return matches[0] if matches else identifier
+
+    def search(self, query: str, *, limit: int = 10) -> list[dict]:
+        rows = super().search(query, limit=limit)
+        for row in rows:
+            service = self._service_accounts.get(row["provider_id"])
+            if service is not None:
+                row["service"] = service
+        return rows
 
     @asynccontextmanager
     async def _operation(self, kind, provider_id=None):
@@ -1100,6 +1130,7 @@ async def _managed_catalog_tools(
     actions=[]
     live_aliases=[]
     app_policies={}
+    service_accounts={e.grant.provider_id:e.grant.provider_id for e in public_entries}
     for alias in [*selected_account_ids, *sorted(automatic)]:
         record = active.get(alias)
         if not record or (alias in automatic and record.get("automatic_chat") is not True):
@@ -1111,6 +1142,7 @@ async def _managed_catalog_tools(
             if alias in automatic:
                 continue
             raise ConnectionDenied("Account provider is no longer reviewed")
+        service_accounts[alias]=provider.provider_id
         # All reviewed foreground categories are discoverable. Actual
         # mutations still require the separate immutable action approval.
         if not scheduled:
@@ -1142,6 +1174,7 @@ async def _managed_catalog_tools(
         entries, owner=owner, manager=manager, scheduled=scheduled, authorize=authorize,durable_grant=durable_grant,
         conversation_id=None if scheduled else conversation_id,telemetry=telemetry,
         automatic_account_ids=automatic,routine_request=routine_request,app_results=app_results,app_policies=app_policies,public_entries=public_entries,origin_request_id=origin_request_id,workspace_cards=workspace_cards,
+        service_accounts=service_accounts,
     )
     catalog._artifact_context = artifact_context if not scheduled and authorize is not None and routine_request is not None else None
     catalog._recovery_scope=recovery_scope
@@ -1155,7 +1188,11 @@ async def _managed_catalog_tools(
         if entry is not None and name in entry.readonly_ids:
             return False
         return (alias,name) in actions or alias in live_aliases
-    bound = catalog_tools(catalog, action_describe=action_describe, action_candidate=action_candidate) if action_describe is not None else catalog_tools(catalog)
+    # Do not change exact identifier semantics for scheduled/durable grants.
+    resolve_provider = catalog.resolve_provider_id if not scheduled and authorize is not None else None
+    bound = catalog_tools(catalog, action_describe=action_describe,
+                          action_candidate=action_candidate if action_describe is not None else None,
+                          resolve_provider=resolve_provider)
     # No live action or automatic foreground account receives durable authority.
     if scheduled or (selected_account_ids and not automatic and not public_entries):
         bound = [with_workflow_contract(t, MCP_READ_WORKFLOW_CONTRACTS[t.name])

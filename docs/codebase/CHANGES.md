@@ -1,5 +1,18 @@
 # Codebase change records
 
+## 2026-12-21 — Bounded on-demand MCP schema disclosure
+
+- `api/agent_platform/mcp_primitive.py`: Keep one foreground MCP primitive; optionally attach one or two exact capability schemas to discovery results, retain bounded request-local reviewed-read digests, and expose existing admitted workspace authoring operation schemas without exposing additional graph tools.
+- `api/agent_platform/mcp_broker.py`: Distinguish missing account selection and unreviewed read from provider authorization failures in authorized foreground catalog routes. Preserve action approvals, current grant verification and scheduled behavior.
+- `api/agent_platform/mcp_managed_catalog.py`: Resolve a unique admitted account service hint, publish service metadata alongside exact aliases, fail closed on ambiguity; no broader account discovery or permission.
+- `api/agent_platform/harness.py`: Retain the single primitive; restored local authoring helpers do not become workflow candidates.
+- `api/agent_platform/foreground_recovery.py`, `api/agent_platform/tool_outcomes.py`: Classify schema loading as read-only recovery metadata and preserve structured broker/helper failures.
+- `api/tests/test_mcp_primitive.py`, `api/tests/test_mcp_connections.py`: Regression coverage for bounded loading, exact digest reuse and eviction, action-schema-only discovery, local helper admission, unique account selection and ambiguity denial.
+- `docs/codebase/IMPLEMENTATION.md`, `docs/codebase/FILE_INDEX.md`, `api/agent_platform/CODE_MAP.md`, `api/tests/README.md`: Update execution flow and inventory.
+
+Local syntax checks and all three standalone unified MCP tests passed using an isolated LangChain Core installation. Full-repository exact-head CI and live Gmail/Drive/Docs qualification remain required; no production flags or provider permissions were changed.
+
+
 ## 2026-12-21 — Native HTTP observation test import bootstrap
 
 - `api/tests/test_native_api_events.py`: Match the existing FastAPI contract suite setup by placing the checkout API root on the test import path before importing agent_platform. The failing CI job stopped at collection; no runtime authorization, event or delivery behavior is changed. Local root-directory unittest collection and all three tests passed; exact-head CI rerun required.

@@ -1293,3 +1293,35 @@ def test_consensus_oauth_preset_pins_resource_and_rejects_all_action_paths(monke
     monkeypatch.setenv("DRAGONZPYDER_MCP_OAUTH_PROVIDERS_JSON",json.dumps([raw]))
     monkeypatch.delenv("DRAGONZPYDER_CONSENSUS_OAUTH_JSON")
     assert "consensus" not in m.reviewed_providers()
+
+
+def test_foreground_service_hint_resolves_only_a_unique_admitted_account():
+    from agent_platform.mcp_broker import CatalogGrant, McpGrant, McpCatalogSelectionError, catalog_tools
+
+    def entry(alias):
+        return CatalogGrant(McpGrant(alias, "https://archive.example.com/mcp",
+            frozenset({"archive.example.com"}), {}, frozenset({"lookup"})),
+            frozenset({"lookup"}), "Search documents")
+
+    catalog = ManagedMcpRunCatalog([entry("account-one")], owner="owner-one",
+        manager=object(), scheduled=False, service_accounts={"account-one": "google-drive"})
+    assert catalog.resolve_provider_id("Google Drive") == "account-one"
+    assert catalog.resolve_provider_id("account-one") == "account-one"
+    assert catalog.resolve_provider_id("other") == "other"
+    assert catalog.search("lookup")[0]["service"] == "google-drive"
+    async def exercise():
+        describe = next(t for t in catalog_tools(catalog, resolve_provider=catalog.resolve_provider_id)
+                        if t.name == "describe_tool")
+        result = await describe.ainvoke({"provider_id": "not-admitted", "tool_name": "lookup"})
+        assert result["status"] == "failed"
+        assert result["error_code"] == "mcp_account_not_selected"
+        assert result["executed"] is False
+    asyncio.run(exercise())
+
+    ambiguous = ManagedMcpRunCatalog([entry("account-one"), entry("account-two")],
+        owner="owner-one", manager=object(), scheduled=False,
+        service_accounts={"account-one": "google-drive", "account-two": "google-drive"})
+    with pytest.raises(McpCatalogSelectionError) as error:
+        ambiguous.resolve_provider_id("Google Drive")
+    assert error.value.code == "mcp_choose_account"
+    assert ambiguous.resolve_provider_id("account-two") == "account-two"
