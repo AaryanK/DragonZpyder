@@ -18,7 +18,7 @@ from identity.tokens import SigningIdentity
 PATH = "/v2/personal/harness/mcp"
 SCOPES = frozenset({
     "harness:discover", "harness:workflows", "harness:files",
-    "harness:memory", "harness:apps", "harness:computer",
+    "harness:memory", "harness:apps", "harness:computer", "harness:artifacts",
 })
 
 
