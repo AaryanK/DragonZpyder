@@ -15,6 +15,18 @@
 
 HTTP success is not a committed business receipt. Context is classified metadata rather than unrestricted JSON, available only when explicitly confirmed and present. Binary parsing remains gated and extraction is not OCR or full visual review. Existing blocked goals are not rewritten or blindly replayed.
 
+## 2026-12-21 — Runtime import cleanup
+
+- `api/agent_platform/artifact_http.py`: Remove the unused UUID generator from artifact routes. Existing owner checks and ID parsing remain unchanged.
+- `api/agent_platform/computer_artifacts.py`: Remove unused local document imports from qualification and repair. Preserve renderer and immutable evidence checks.
+- `api/agent_platform/computer_run.py`: Drop an unused typing import from the scoped execution module.
+- `api/agent_platform/file_skills.py`: Remove unused JSON import from the program builder. Embedded program imports remain intact.
+- `api/agent_platform/harness.py`: Remove redundant evaluation flag reads from specialist descriptions and an unused search import. Keep active supervisor limits and scoped research binding.
+- `api/agent_platform/mcp_connections.py`: Resolve the deferred grant annotation during type checking without importing the broker at startup.
+- `apps/sandbox_runner/computer_tool.py`: Resolve the response annotation during type checking while retaining the optional local HTTP dependency.
+
+Ruff undefined-name checks passed across the checkout. The seven changed modules passed unused import and variable checks. Offline runner import passed without site packages. Live deployment remains unverified.
+
 ## 2026-12-21 — Native event outbox wake transport repair
 
 - `api/agent_platform/hatchet_library_events.py`: Production successful project requests reached the outbox and logged unconfirmed Hatchet event pushes; exact SDK exception cause was not captured by the previous warning. Submit only the opaque outbox ID through the already-registered typed native event task using the existing native workflow named-task dispatch contract. Retain historical Hatchet event-key registration for in-flight compatibility, outbox retry and acknowledgment state, owner/authority/filter/lineage checks and atomic per-subscription delivery claims. Emit bounded event-ID and exception-class diagnostics for submission/scheduling failures and HTTP status for unconfirmed private wake responses; never log exception text or payloads. No new publisher, workflow, worker, credential, or user tool.

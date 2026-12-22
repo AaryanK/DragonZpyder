@@ -193,13 +193,6 @@ Return actionable corrections and a clear pass/fail/unknown.
 def specialist_specs(models: dict | None = None, search_tools=None, client_timezone=None, *, backend=None, default_model=None, telemetry=None, verifier_tools=None) -> list[dict]:
     """Delegation profiles. Optional operator-approved model specialization."""
     models = models or {}
-    # Extended reasoning budgets require explicit metered-operator opt-in.
-    stress_mode = all(os.getenv(key) == "1" for key in (
-        "DRAGONZPYDER_AGENT_STRESS_EVAL_ENABLED",
-        "DRAGONZPYDER_AGENT_EVAL_ALLOW_PAID",
-        "DRAGONZPYDER_AGENT_USE_GATEWAY",
-        "DRAGONZPYDER_AGENT_PRODUCTION_MODE",
-    ))
     specialist_limit = PRODUCTION_SPECIALIST_TURNS if os.getenv("RAILWAY_ENVIRONMENT_NAME") == "production" else 7
     specs = [
         {
@@ -754,7 +747,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
             "the authenticated Operly MCP tools actually authorize them."
         )
     if allow_search:
-        from .web_research import web_search, scoped_research_tools
+        from .web_research import scoped_research_tools
         read_sources = os.getenv("DRAGONZPYDER_AGENT_WEB_FETCH_ENABLED") == "1"
         bound_research=scoped_research_tools(research_source_records,persist_source=research_source_persist,telemetry=telemetry,answer_review=research_answer_review)
         search_tools=bound_research[:4] if read_sources else bound_research[:1]

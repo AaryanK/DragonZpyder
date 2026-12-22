@@ -1,6 +1,6 @@
 """First-party HTTP adapter for shared encrypted files."""
 from urllib.parse import quote
-from uuid import UUID, uuid4
+from uuid import UUID
 import asyncio
 import asyncpg
 from pydantic import BaseModel, ConfigDict, Field
