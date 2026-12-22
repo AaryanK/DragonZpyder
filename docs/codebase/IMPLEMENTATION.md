@@ -831,7 +831,7 @@ Named configurations now have independent owner-scoped UUIDs and optimistic revi
 
 ## Native API operation workflow triggers
 
-The mounted FastAPI route table is the source of the HTTP trigger catalogue.
+The mounted FastAPI route table is the source of the HTTP trigger catalogue. Eager route objects and lazy included-router effective contexts are both supported. The actual effective matched template, including mount prefixes, determines event identity; the original router path alone is insufficient. Startup logs the eligible operation count and fails closed on an empty catalogue.
 On existing native-event readiness, the API initializes a bounded pool and
 discovers supported methods in Personal and first-party MCP Apps namespaces.
 The canonical browser authentication resolver records only the validated

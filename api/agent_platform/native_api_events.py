@@ -35,6 +35,38 @@ def eligible_path(path):
     return path.startswith("/internal/mcp/connections") or path.startswith("/internal/mcp/actions")
 
 
+def mounted_routes(routes):
+    """Yield effective HTTP route metadata on eager and lazy FastAPI routers.
+
+    Recent FastAPI versions keep included routers in the route table and
+    materialize their effective prefixes lazily. Use their effective contexts
+    (including hidden but eligible first-party Apps routes), not OpenAPI or
+    request URL instances. Feature-detect to preserve eager-render versions.
+    """
+    for route in routes:
+        if isinstance(route, APIRoute):
+            yield route
+            continue
+        contexts = getattr(route, "effective_route_contexts", None)
+        if callable(contexts):
+            for context in contexts():
+                if isinstance(getattr(context, "original_route", None), APIRoute):
+                    yield context
+
+
+def matched_template(scope):
+    """Use the trusted match's effective template, not user URL parameters."""
+    original = scope.get("route")
+    if not isinstance(original, APIRoute):
+        return None
+    context = scope.get("fastapi", {}).get("effective_route_context")
+    if context is not None:
+        if getattr(context, "original_route", None) is not original:
+            return None
+        return context.path
+    return original.path
+
+
 def configure_routes(routes):
     """Register actual mounted route templates, never caller-supplied paths.
 
@@ -42,8 +74,8 @@ def configure_routes(routes):
     requires a subscription migration or a preserved compatibility route.
     """
     specs = {}
-    for route in routes:
-        if not isinstance(route, APIRoute) or not eligible_path(route.path):
+    for route in mounted_routes(routes):
+        if not eligible_path(route.path):
             continue
         if not route.include_in_schema and not route.path.startswith("/internal/mcp/"):
             continue
@@ -83,7 +115,10 @@ async def start(routes, dsn):
         async with asyncio.timeout(5):
             _pool = await asyncpg.create_pool(dsn, min_size=1, max_size=8,
                                               command_timeout=1)
-        configure_routes(routes)
+        specs = configure_routes(routes)
+        if not specs:
+            raise RuntimeError("No eligible mounted HTTP operations")
+        log.info("Native HTTP event observation ready operations=%d", len(specs))
     except Exception:
         await close()
         log.warning("Native HTTP event observation unavailable")
@@ -174,10 +209,10 @@ class NativeApiEventMiddleware:
                     and not message.get("more_body", False) and not completed):
                 completed = True
                 owner = capture.get("owner")
-                route = scope.get("route")
-                if not owner or not isinstance(route, APIRoute) or not 200 <= (status or 0) < 300:
+                template = matched_template(scope)
+                if not owner or not template or not 200 <= (status or 0) < 300:
                     return
-                kind = operation_type(scope["method"], route.path)
+                kind = operation_type(scope["method"], template)
                 if not event_registry.is_api_event(kind):
                     return
                 try:
