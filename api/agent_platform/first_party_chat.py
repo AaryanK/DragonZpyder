@@ -1856,6 +1856,15 @@ class ComputerCommandInput(BaseModel):
 async def computer_command(payload: ComputerCommandInput, request: Request):
     """One explicitly requested, admitted isolated command; no host shell or hidden retry."""
     owner = await _owner(request, changing=True)
+    async def authorize():
+        if await _owner(request, changing=True) != owner:
+            raise PermissionError("Computer authority revoked")
+    return await computer_command_owned(payload, owner, authorize)
+
+
+async def computer_command_owned(payload: ComputerCommandInput, owner: str, authorize):
+    """Shared isolated command admission for independently authorized callers."""
+    await authorize()
     if not (await status()).get("computer_enabled"):
         raise HTTPException(503, "Authorized isolated computer unavailable")
     if not payload.command.strip() or "\\x00" in payload.command:
@@ -1863,9 +1872,6 @@ async def computer_command(payload: ComputerCommandInput, request: Request):
     from .computer import ComputerScope, ScopedComputerTransport
     from .computer_admission import ComputerAdmission, ComputerAdmissionPolicy
     from .computer_run import ComputerRun, ComputerRunGrant, ComputerAdmissionDenied
-    async def authorize():
-        if await _owner(request, changing=True) != owner:
-            raise PermissionError("Computer authority revoked")
     try:
         scope = ComputerScope("personal", owner, str(payload.command_id))
         transport = ScopedComputerTransport.from_environment()
