@@ -540,7 +540,7 @@ def bounded_inference_recovery(telemetry=None):
     return retry_provider_failure
 
 
-from .mcp_primitive import MCP_PRIMITIVE_NAMES, unified_mcp_tool
+from .mcp_primitive import MCP_PRIMITIVE_NAMES, MCP_WORKSPACE_HELPERS, unified_mcp_tool
 
 
 def build_computer_harness(model, checkpointer, *, computer_run=None, computer_artifacts=None, telemetry=None, delegated_tools=None, workflow_tools=None, workflow_observe=None, workflow_discover=None, research_source_records=None, research_source_persist=None):
@@ -585,7 +585,7 @@ def build_computer_harness(model, checkpointer, *, computer_run=None, computer_a
         # The broker schema candidates remain internal; only its unified MCP
         # primitive is exposed for foreground model calls. Reuse these exact
         # scoped web tools rather than constructing a second research scope.
-        raw_mcp_candidates = [t for t in (delegated_tools or []) if t.name in MCP_PRIMITIVE_NAMES]
+        raw_mcp_candidates = [t for t in (delegated_tools or []) if t.name in MCP_PRIMITIVE_NAMES - MCP_WORKSPACE_HELPERS - {"load_operation"}]
         candidates=[*tools, *raw_mcp_candidates]
         if workflow_discover is None:
             candidates.extend(state_tools())

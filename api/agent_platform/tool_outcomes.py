@@ -20,7 +20,7 @@ NATIVE_CONTROL = frozenset({"workflow","schedule_workflow", "inspect_workflow", 
                             "inspect_image", "transcribe_audio", "generate_image", "generate_speech",
                             "select_capabilities", "discover_workflow_tools", "describe_workflow_engine",
                             "appearance_get", "appearance_update",
-                            "prepare_mcp_action", "create_workspace_document", "request_app_connection", "inspect_app_access",
+                            "prepare_mcp_action", "create_workspace_document", "verify_workspace_document", "export_workspace_pdf_preview", "load_operation", "describe_tool", "request_app_connection", "inspect_app_access",
                             "inspect_attachment", "create_text_artifact", "create_document_artifact",
                             "create_spreadsheet_artifact","create_document_from_workspace","inspect_workspace_document","verify_source_excerpt","observe_source_claim","inspect_research_claims_for_review","record_research_claim_review","inspect_generated_artifact_for_review","record_generated_artifact_review","record_artifact_research_review","record_research_answer_review","reconcile_generated_revision","record_artifact_correction_plan","apply_reviewed_artifact_correction","inspect_artifact_correction_plans","verify_artifact_consistency"})
 
