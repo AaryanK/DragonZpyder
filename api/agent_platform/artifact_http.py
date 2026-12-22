@@ -15,9 +15,14 @@ router=APIRouter(prefix="/v2/personal/files",tags=["agent-artifacts"])
 
 @router.get("")
 async def list_files(request: Request, offset: int=0, limit: int=100):
+    owner=await _owner(request,changing=False)
+    return await list_files_owned(owner, offset, limit)
+
+
+async def list_files_owned(owner, offset=0, limit=100):
+    """Shared listing after the caller's explicit authentication boundary."""
     if not 0<=offset<=10000 or not 1<=limit<=100:
         raise HTTPException(422,"Invalid pagination")
-    owner=await _owner(request,changing=False)
     artifacts.cipher()
     async with _conversation_db() as db:
         try:

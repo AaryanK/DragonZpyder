@@ -44,6 +44,10 @@ async def interactive_authorization(request: Request):
         "response_type", "client_id", "redirect_uri", "scope", "state",
         "code_challenge_method", "code_challenge", "nonce",
     }
+    if "resource" in params:
+        from agent_platform.harness_mcp_auth import check_resource_parameter
+        check_resource_parameter(params.get("client_id"), params.get("resource"))
+        accepted.add("resource")
     if set(params.keys()) - accepted:
         raise HTTPException(400, "Unknown authorization parameters")
     try:
