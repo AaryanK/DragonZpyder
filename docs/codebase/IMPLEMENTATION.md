@@ -828,3 +828,39 @@ The acceptance matrix must cover everyday planning, shopping, travel, household 
 ### Named workspace lifecycle increment (2026-12-13)
 
 Named configurations now have independent owner-scoped UUIDs and optimistic revisions, with an inventory, creation, rename, layout update, removal and reopening from the sidebar. They reference the existing conversation and response-bound state rather than duplicating data or execution permissions. This extends AUI03/07/14; it does not yet implement independent cross-owner collaborative application data or executable extension installation. Source deletion cascades the configuration; deleting a configuration never deletes source data. Exact-head CI and authenticated deployment/migration acceptance remain required.
+
+## Native API operation workflow triggers
+
+The mounted FastAPI route table is the source of the HTTP trigger catalogue.
+On existing native-event readiness, the API initializes a bounded pool and
+discovers supported methods in Personal and first-party MCP Apps namespaces.
+The canonical browser authentication resolver records only the validated
+subject on the request scope. The outer ASGI observer handles the final
+successful 2xx response, checks the actual matched registered route, and writes
+a metadata-only observation through an indexed conditional insert into the
+existing dz_event_outbox. No active subscription for that owner and operation
+means no insert or Hatchet push; disabled observers bypass even the lookup.
+Confirmation is visible across replicas through the shared database, not a
+stale negative cache. The same workflow primitive, confirmation, revocation,
+filters, lineage and delivery identity apply.
+
+The ID is method plus route template, not the URL instance; endpoint renames
+require compatibility or subscription migration. Identity, administrative,
+service-bearer, telemetry, trigger-management and OAuth redirect traffic is
+excluded. The observer intentionally excludes delegated bridge credentials and
+WebSockets. Payloads contain only status_code, never path parameter values,
+query data, response bodies or credentials. HTTP observations are per
+completed request, including separate client retries; they do not imply an
+exactly-once underlying operation, a file grant, a UI gesture, a completed
+background job or a resource ID. Existing domain events (uploads, artifact
+generation, memory, appearance, committed chat and workflow results) retain
+their transaction-level provenance and existing subscriptions.
+
+The response is forwarded before the bounded observation write. Database
+failure or process loss before outbox commit can lose that observation;
+successful committed outbox writes use the existing retry/dispatch path.
+An indexed DB statement per eligible request when enabled is an explicit
+correctness/performance choice; no model calls, additional tools, infrastructure
+or per-endpoint publishers. In-process synthetic timing excludes database,
+network and worker throughput; real PostgreSQL test is wired to the existing
+CI suite and actual deployment/load qualification remains pending.

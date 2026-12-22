@@ -156,3 +156,8 @@ V4 secondary pages: Memory, Approvals and Customize use existing authorized oper
 
 ### Google Workspace MCP
 - [test_google_workspace_mcp.py](test_google_workspace_mcp.py): Offline provider registry, service scopes and exact token endpoint authorization regressions. Does not prove live provider readiness.
+
+## Native HTTP workflow observations
+
+- [test_native_api_events.py](test_native_api_events.py): local synthetic route growth (1,001 operations), authenticated final-response checks, private route and data exclusion, interrupted streams and failure isolation.
+- [test_native_workflows_postgres.py](test_native_workflows_postgres.py): actual database conditional insertion and owner isolation under parallel requests, late activation, cancellation and existing idempotent dispatch. Requires the existing CI PostgreSQL fixture; not run locally in the connector-only checkout.

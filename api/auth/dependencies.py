@@ -48,7 +48,11 @@ async def resolve_browser_principal(
             )
     except SessionDenied:
         raise HTTPException(401, denial_detail) from None
-    return UserPrincipal(subject=subject)
+    principal = UserPrincipal(subject=subject)
+    # This is only a request-local marker, never additional authentication.
+    from agent_platform.native_api_events import record_authenticated_owner
+    record_authenticated_owner(request, principal.subject)
+    return principal
 
 
 async def require_user(request: Request) -> UserPrincipal:

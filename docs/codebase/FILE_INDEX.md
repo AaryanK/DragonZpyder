@@ -1,5 +1,10 @@
 # Tracked file inventory
 
+## Native HTTP event observation additions
+
+- [`api/agent_platform/native_api_events.py`](../../api/agent_platform/native_api_events.py) — Mounted route catalogue, trusted HTTP observation and conditional existing outbox insertion.
+- [`api/tests/test_native_api_events.py`](../../api/tests/test_native_api_events.py) — Synthetic automatic-route, authorization, response and failure-isolation tests.
+
 ## Universal Personal workflow additions
 
 - [`api/agent_platform/workflow_primitive.py`](../../api/agent_platform/workflow_primitive.py) — Single reduced Personal workflow control and capability/event discovery.

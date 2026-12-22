@@ -282,7 +282,7 @@ async def dispatch(event_id,http):
         if event.get("dispatch_done"):
             return {"state":"processed","scheduled":0}
         lineage=tuple(event.get("event_lineage") or ())
-        data=validate_data(event["event_type"],native.as_json(event["data"]))
+        data=validate_data(event["event_type"],native.as_json(event["data"]),delivery=True)
         rows=await db.fetch("""SELECT * FROM dz_event_subscriptions WHERE owner_id=$1 AND event_type=$2
             AND state='active' AND activated_at<=$3 AND (expires_at IS NULL OR expires_at>now())
             ORDER BY activated_at""",

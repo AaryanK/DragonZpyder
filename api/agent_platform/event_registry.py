@@ -1,7 +1,8 @@
 """Trusted event descriptors, shared by publishers and workflow discovery.
 
-Register descriptors only for implemented, reviewed publishers. No credentials,
-message bodies, filenames, raw URLs or user-generated event types are admitted.
+Semantic descriptors retain reviewed committed-result publishers. Native HTTP
+operation descriptors are generated from mounted, eligible authenticated routes.
+No credentials, bodies, raw URLs or user-generated event types are admitted.
 """
 from dataclasses import dataclass
 from typing import Literal
@@ -26,6 +27,23 @@ EVENTS = {
     "workflow.failed": EventSpec("workflows","A workflow reached a blocked or uncertain terminal state",{"state":"string"}),
 }
 
+# API descriptors are populated once per serving process by the native middleware.
+_API_EVENTS = {}
+
+
+def set_api_events(specs):
+    _API_EVENTS.clear()
+    _API_EVENTS.update(specs)
+
+
+def is_api_event(event_type):
+    return event_type in _API_EVENTS
+
+
+def _spec(event_type):
+    return EVENTS.get(event_type) or _API_EVENTS.get(event_type)
+
+
 class EventFilter(BaseModel):
     model_config=ConfigDict(extra="forbid",strict=True)
     field: str=Field(min_length=1,max_length=40)
@@ -38,7 +56,7 @@ def _valid(value,kind):
             or (kind=="boolean" and type(value) is bool))
 
 def describe(event_type):
-    spec=EVENTS.get(event_type)
+    spec=_spec(event_type)
     if spec is None:
         raise ValueError("Unknown or unavailable event source")
     return {"type":event_type,"source":spec.source,"description":spec.description,"fields":dict(spec.fields),
@@ -47,18 +65,27 @@ def describe(event_type):
 
 def discover(query=""):
     terms=query.lower().split()[:8]
-    return [describe(k) for k,s in EVENTS.items() if not terms or any(t in (k+" "+s.description).lower() for t in terms)]
+    return [describe(k) for k,s in {**EVENTS, **_API_EVENTS}.items() if not terms or any(t in (k+" "+s.description).lower() for t in terms)]
 
-def validate_data(event_type,data):
-    spec=EVENTS.get(event_type)
+def _delivery_spec(event_type):
+    spec = _spec(event_type)
+    if spec is None and isinstance(event_type, str) and event_type.startswith("api."):
+        # Only used for trusted persisted outbox delivery; admission still
+        # requires a currently mounted operation via validate_filters.
+        return EventSpec("native_api", "Historical HTTP observation", {"status_code": "integer"})
+    return spec
+
+
+def validate_data(event_type,data, *, delivery=False):
+    spec=_delivery_spec(event_type) if delivery else _spec(event_type)
     if spec is None or type(data) is not dict or set(data)!=set(spec.fields):
         raise ValueError("Event schema mismatch")
     if not all(_valid(data[k],kind) for k,kind in spec.fields.items()):
         raise ValueError("Event field type mismatch")
     return data
 
-def validate_filters(event_type,filters):
-    spec=EVENTS.get(event_type)
+def validate_filters(event_type,filters, *, delivery=False):
+    spec=_delivery_spec(event_type) if delivery else _spec(event_type)
     if spec is None or len(filters)>8:
         raise ValueError("Unsupported event or filter count")
     out=[]
@@ -71,8 +98,8 @@ def validate_filters(event_type,filters):
     return out
 
 def matches(event_type,data,filters):
-    validate_data(event_type,data)
-    for f in validate_filters(event_type,filters):
+    validate_data(event_type,data,delivery=True)
+    for f in validate_filters(event_type,filters,delivery=True):
         a,b=data[f["field"]],f["value"]
         op=f["op"]
         if op=="eq": ok=a==b

@@ -773,3 +773,81 @@ def test_cron_observation_keys_are_scoped_and_recovery_idempotent(monkeypatch):
                 await db.execute("DELETE FROM dz_native_cron_runs WHERE cron_id=$1",cid)
                 await db.execute("DELETE FROM dz_native_crons WHERE id=$1",cid)
     asyncio.run(run())
+
+
+def test_native_http_observation_existing_outbox_postgres(monkeypatch):
+    """Actual indexed conditional insert, post-confirm visibility and owner isolation."""
+    from unittest.mock import AsyncMock
+    from fastapi import FastAPI
+    from agent_platform import native_api_events as http_events, hatchet_library_events as events
+    dsn = os.environ["DRAGONZPYDER_BUDGET_TEST_DSN"]
+    owner = "http-event-test-" + uuid4().hex
+    app = FastAPI()
+
+    @app.post("/v2/personal/future-project")
+    async def create():
+        return {}
+
+    kind = "api.post:/v2/personal/future-project"
+    @asynccontextmanager
+    async def db_factory():
+        db = await asyncpg.connect(dsn)
+        try:
+            yield db
+        finally:
+            await db.close()
+
+    monkeypatch.setenv("DRAGONZPYDER_NATIVE_EVENTS_ENABLED", "1")
+    monkeypatch.setattr(w, "enabled", lambda: True)
+    monkeypatch.setattr(w, "_conversation_db", db_factory)
+    monkeypatch.setattr(w, "require_gate", lambda: "0.10")
+    monkeypatch.setattr(w, "verify_authority", AsyncMock())
+    monkeypatch.setattr(w, "_require_conversation", AsyncMock())
+    monkeypatch.setattr(events, "_ready", False)
+    wake = AsyncMock()
+    monkeypatch.setattr(events, "flush_outbox", wake)
+    scheduled = AsyncMock(return_value={"state": "scheduled"})
+    monkeypatch.setattr(w, "schedule", scheduled)
+
+    async def run():
+        await events.prepare()
+        await http_events.start(app.routes, dsn)
+        assert http_events._pool is not None
+        try:
+            # No subscription and an inert draft must create neither row nor wake.
+            await http_events.emit(owner, kind, 200)
+            plan = w.WorkflowPlan(objective="Acknowledge project request",
+                request_id=uuid4(), conversation_id=uuid4(), phases=[
+                    w.WorkflowPhase(id="ack", objective="Acknowledge", expected_answer="Received")])
+            draft = await events.create_draft(owner=owner, session_hash="synthetic-session",
+                plan=plan, event_type=kind, filters=[], max_runs=None, days=None)
+            await http_events.emit(owner, kind, 200)
+            assert wake.await_count == 0
+            sid = UUID(draft["subscription_id"])
+            await events.confirm(owner=owner, session_hash="synthetic-session", subscription_id=sid)
+            # The same already-open pool must see confirmation immediately.
+            # Exercise bounded parallel batches, including a nonmatching owner.
+            for _ in range(10):
+                await asyncio.gather(*(
+                    http_events.emit(owner if i % 2 == 0 else owner+"-other", kind, 201)
+                    for i in range(20)
+                ))
+            assert wake.await_count == 100
+            async with db_factory() as db:
+                rows = await db.fetch("SELECT * FROM dz_event_outbox WHERE owner_id LIKE $1", owner+"%")
+            assert len(rows) == 100
+            assert all(row["owner_id"] == owner and row["event_type"] == kind
+                       and w.as_json(row["data"]) == {"status_code": 201} for row in rows)
+            event_id = rows[0]["event_id"]
+            await events.dispatch(event_id, None)
+            await events.dispatch(event_id, None)
+            assert scheduled.await_count == 1
+            await events.cancel_owned(owner, sid)
+            await http_events.emit(owner, kind, 201)
+            assert wake.await_count == 100
+        finally:
+            await http_events.close()
+            async with db_factory() as db:
+                await db.execute("DELETE FROM dz_event_subscriptions WHERE owner_id=$1", owner)
+                await db.execute("DELETE FROM dz_event_outbox WHERE owner_id LIKE $1", owner+"%")
+    asyncio.run(run())
