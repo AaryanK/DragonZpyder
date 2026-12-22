@@ -157,6 +157,13 @@ async def reconcile_stale_allocations(db_factory, transport, *, owner_id=None, r
     warm = """(warm_conversation_id IS NOT NULL AND (
         (state='active' AND (""" + idle + """ OR warm_hard_expires_at <= now()))
         OR (state='uncertain' AND updated_at < now()-interval '2 minutes')))"""
+    # Leave the first retry and owner-triggered recovery fast. Slow down
+    # background retries only after a recorded failure on an old hold.
+    retry_gate = """ AND NOT ($1::text IS NULL AND state='uncertain'
+        AND created_at < now()-interval '1 hour'
+        AND cleanup_outcome IS NOT NULL AND cleanup_outcome <> 'confirmed'
+        AND cleanup_observed_at IS NOT NULL
+        AND cleanup_observed_at > now()-interval '15 minutes')"""
     sql = """WITH candidates AS (
             SELECT run_id FROM dz_computer_allocations
             WHERE state IN ('reserved','active','uncertain')
@@ -171,20 +178,27 @@ async def reconcile_stale_allocations(db_factory, transport, *, owner_id=None, r
         RETURNING a.run_id,a.owner_id,a.client_session_id,a.sandbox_id,a.updated_at,a.runtime_backend"""
     async with db_factory() as db:
         try:
-            rows = await db.fetch(sql.format(condition=stale + " OR " + warm), owner_id, include_unknown)
+            rows = await db.fetch(sql.format(condition="(" + stale + " OR " + warm + ")" + retry_gate), owner_id, include_unknown)
         except Exception as exc:
             # Compatibility when optional additive schema is not present.
             if getattr(exc, "sqlstate", None) != "42703":
                 raise
-            rows = await db.fetch(sql.format(condition=stale), owner_id, include_unknown)
+            try:
+                rows = await db.fetch(sql.format(condition=stale + " OR " + warm), owner_id, include_unknown)
+            except Exception as legacy:
+                if getattr(legacy, "sqlstate", None) != "42703":
+                    raise
+                rows = await db.fetch(sql.format(condition=stale), owner_id, include_unknown)
     confirmed = 0
     for row in rows:
-        stage="allocation_lookup"
+        stage="scope_validation"
         try:
             scope = ComputerScope('personal',row['owner_id'],row['client_session_id'])
             sandbox_id=row["sandbox_id"]
             claimed_at=row["updated_at"]
+            stage="backend_resolution"
             scoped_transport=transport.for_backend(row["runtime_backend"]) if hasattr(transport,"for_backend") else transport
+            stage="allocation_lookup"
             if sandbox_id is None:
                 if (owner_id is None and not include_unknown) or not hasattr(scoped_transport,"find_allocation"):
                     await _record_cleanup_observation(db_factory,row,stage,"lookup_unavailable")
@@ -229,9 +243,16 @@ async def reconcile_stale_allocations(db_factory, transport, *, owner_id=None, r
                 confirmed += 1
                 await _record_cleanup_observation(db_factory,row,stage,"confirmed",confirmed=True)
                 log.info("DZ_COMPUTER_RECONCILED confirmed_destroy run_id=%s",row["run_id"])
-        except Exception:
+        except Exception as exc:
+            # Never include provider exception text, URLs, tokens or scope.
+            reason = next((label for kind, label in (
+                (KeyError, "missing_key"), (ValueError, "invalid_value"),
+                (TimeoutError, "timeout"), (PermissionError, "denied"),
+                (ConnectionError, "connection"),
+            ) if isinstance(exc, kind)), "other")
             await _record_cleanup_observation(db_factory,row,stage,"failed")
-            log.warning("DZ_COMPUTER_RECONCILIATION_UNCONFIRMED run_id=%s stage=%s",row["run_id"],stage)
+            log.warning("DZ_COMPUTER_RECONCILIATION_UNCONFIRMED run_id=%s stage=%s reason=%s",
+                        row["run_id"],stage,reason)
     return {"claimed":len(rows), "confirmed":confirmed}
 
 

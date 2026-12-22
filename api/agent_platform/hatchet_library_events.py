@@ -12,11 +12,12 @@ import json
 import logging
 import os
 import re
+from typing import Literal
 from uuid import UUID, uuid5, NAMESPACE_URL
 
 import httpx
 from fastapi import APIRouter, HTTPException, Query, Request
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from . import native_workflows as native
 from .event_registry import discover, validate_data, validate_filters, matches, EventFilter, supports_api_context
@@ -180,10 +181,17 @@ class EventWake(BaseModel):
     event_id:UUID
 
 
+class EventReceipt(BaseModel):
+    """Bound the worker result to the native event dispatch contract."""
+    model_config = ConfigDict(extra="forbid", strict=True)
+    state: Literal["processed", "unknown_event"]
+    scheduled: int = Field(default=0, ge=0)
+
+
 def make_event_task(hatchet):
     @hatchet.task(name="dragonzpyder-native-event",on_events=[EVENT_KEY],
                   input_validator=EventWake,concurrency=2,retries=2,execution_timeout=timedelta(minutes=3))
-    async def run(input:EventWake,ctx):
+    async def run(input:EventWake,ctx) -> EventReceipt:
         endpoint,token=native._worker_endpoint()
         endpoint=endpoint.removesuffix("/native-workflow/wake")+"/native-event/wake"
         async with httpx.AsyncClient(trust_env=False,follow_redirects=False) as http:
@@ -193,7 +201,10 @@ def make_event_task(hatchet):
                 log.warning("Native event wake response unconfirmed event_id=%s status=%d",
                             input.event_id,response.status_code)
                 raise RuntimeError("Native event wake unconfirmed")
-            return response.json()
+            try:
+                return EventReceipt.model_validate_json(response.content)
+            except ValueError:
+                raise RuntimeError("Invalid native event receipt") from None
     return run
 
 

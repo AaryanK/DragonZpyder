@@ -150,7 +150,6 @@ Shared harness, runtime, capabilities, MCP, bridges, scheduling, budgets, memory
 | [`LOCAL_COMPUTER_AUTONOMY.md`](../../api/agent_platform/LOCAL_COMPUTER_AUTONOMY.md) | Documentation: LOCAL COMPUTER AUTONOMY; check date and canonical status. | Indexed |
 | [`MIGRATION_AUDIT_2026-11-19.md`](../../api/agent_platform/MIGRATION_AUDIT_2026-11-19.md) | Documentation: MIGRATION AUDIT 2026 11 19; check date and canonical status. | Indexed |
 | [`OPERLY_BUSINESS_CANARY.md`](../../api/agent_platform/OPERLY_BUSINESS_CANARY.md) | Documentation: OPERLY BUSINESS CANARY; check date and canonical status. | Indexed |
-| [`PERSONAL_GOALS.md`](../../api/agent_platform/PERSONAL_GOALS.md) | Documentation: PERSONAL GOALS; check date and canonical status. | Indexed |
 | [`README.md`](../../api/agent_platform/README.md) | Documentation: README; check date and canonical status. | Indexed |
 | [`REAL_LONG_HORIZON_STAGING.md`](../../api/agent_platform/REAL_LONG_HORIZON_STAGING.md) | Documentation: REAL LONG HORIZON STAGING; check date and canonical status. | Indexed |
 | [`SHARED_WORKFLOW_DISPATCH.md`](../../api/agent_platform/SHARED_WORKFLOW_DISPATCH.md) | Documentation: SHARED WORKFLOW DISPATCH; check date and canonical status. | Indexed |

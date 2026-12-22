@@ -1,5 +1,18 @@
 # Codebase change records
 
+## 2026-12-21 — Background recovery and workspace routing
+
+- `api/agent_platform/computer_admission.py`: Space global retries for failed holds older than one hour to fifteen minutes after observation. Preserve owner recovery, exact backend routing and destruction evidence. Log bounded failure categories without provider text.
+- `api/tests/test_shared_artifacts_postgres.py`: Exercise retry eligibility, redacted backend errors and retained holds against disposable PostgreSQL.
+- `api/agent_platform/hatchet_library_events.py`: Give Hatchet an explicit worker output model for dispatch receipts and reject malformed responses without echoing them. Authorization remains at the internal wake endpoint.
+- `api/tests/test_hatchet_library_events.py`: Check typed worker serialization and invalid receipts with a simulated endpoint.
+- `web/frontend/src/adaptive-workspace-policy.js`: Route recorded GLB, glTF, OBJ, PLY and 3MF filenames to spatial workspace layouts. No new import or preview authority.
+- `web/frontend/scripts/test-workspace-runtime.mjs`: Cover spatial file routing including uppercase GLB and existing 3DXML recognition.
+- `api/agent_platform/PERSONAL_GOALS.md`: Remove byte-identical retired workflow note. GOAL_CONTROLLER.md retains its contents.
+- `api/agent_platform/CODE_MAP.md` and `docs/codebase/FILE_INDEX.md` drop the duplicate listing.
+
+Local event and shared artifact suites passed 14 tests with 12 skips. PostgreSQL standalone verified the claim query. Socket-based integration and live provider behavior remain unverified.
+
 ## 2026-12-21 — Native event context and shared workflow acceptance
 
 - `api/agent_platform/event_registry.py`: Describe opt-in classified JSON metadata for eligible Personal HTTP operations; bound depth, size and fields, exclude sensitive namespaces and reject unclassified data. Status-only observations and committed event schemas remain valid.

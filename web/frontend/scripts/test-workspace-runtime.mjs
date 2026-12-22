@@ -385,7 +385,7 @@ test("personal task profiles route eight work types without copying response aut
  const {changeNativeDeskPanel}=await import("../src/workspace-layout.js");
  for(const [task,layout] of Object.entries(TASK_LAYOUTS)){assert.ok(validDeskLayout(layout));assert.ok(validTaskProfiles({[task]:layout}));}
  const id="12345678-1234-1234-1234-123456789abc";
- for(const [filename,task] of [["model.step","spatial"],["report.docx","authoring"],["budget.xlsx","analysis"],["code.py","engineering"]])assert.equal(taskEvidence({artifacts:[{id,filename}]}).task,task);
+ for(const [filename,task] of [["model.step","spatial"],["model.3dxml","spatial"],["assembly.GLB","spatial"],["part.gltf","spatial"],["print.3mf","spatial"],["mesh.obj","spatial"],["scan.ply","spatial"],["report.docx","authoring"],["budget.xlsx","analysis"],["code.py","engineering"]])assert.equal(taskEvidence({artifacts:[{id,filename}]}).task,task);
  for(const [widget,task] of [[{type:"scientific_view"},"learning"],[{type:"workspace_sheet",value_kind:"tasks"},"business"],[{type:"data_grid"},"analysis"]])assert.equal(taskEvidence({widgets:[widget]}).task,task);
  assert.equal(taskEvidence({widgets:[{type:"table"}],hasSources:true}).task,"research");
  assert.equal(taskEvidence({appResults:[{}]}).task,"apps");assert.equal(taskEvidence({widgets:[{type:"text"}]}),null);

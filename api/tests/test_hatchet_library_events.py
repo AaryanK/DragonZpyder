@@ -277,3 +277,25 @@ def test_seconds_and_binary_inspection_receipt():
     assert native.required_artifacts_observed([call,receipt()],{fid:digest})
     assert not native.required_artifacts_observed([call,receipt(source_sha256="b"*64)],{fid:digest})
     assert not native.required_artifacts_observed([call,receipt(extraction={"text":""})],{fid:digest})
+
+
+def test_native_event_worker_receipt(monkeypatch):
+    from typing import get_type_hints
+    from pydantic import TypeAdapter
+    task = event.make_event_task(SimpleNamespace(task=lambda **kwargs: lambda fn: fn))
+    adapter = TypeAdapter(get_type_hints(task)["return"])
+    monkeypatch.setattr(native, "_worker_endpoint", lambda: ("https://test.invalid/native-workflow/wake", "test"))
+    client = AsyncMock()
+    client.__aenter__.return_value = client
+    monkeypatch.setattr(event.httpx, "AsyncClient", lambda **kwargs: client)
+
+    def invoke(payload):
+        client.post.return_value = SimpleNamespace(status_code=200, content=json.dumps(payload).encode())
+        return asyncio.run(task(event.EventWake(event_id=uuid4()), None))
+
+    valid = {"state": "processed", "scheduled": 2}
+    assert adapter.dump_python(invoke(valid), warnings="error") == valid
+    assert invoke({"state": "unknown_event"}).scheduled == 0
+    for invalid in [dict(valid, scheduled=-1), dict(valid, scheduled=True), dict(valid, secret="private"), {}]:
+        with pytest.raises(RuntimeError, match="Invalid native event receipt"):
+            invoke(invalid)
