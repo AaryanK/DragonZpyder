@@ -6,7 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import APIRouter, FastAPI, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from fastapi.testclient import TestClient
 
@@ -47,6 +47,62 @@ class NativeApiEventsTest(unittest.TestCase):
         self.assertTrue(registry.matches(kind, {"status_code":200}, []))
         with self.assertRaises(ValueError):
             registry.validate_filters(kind, [])
+
+    def test_nested_included_routers_discover_and_emit_effective_templates(self):
+        app = FastAPI()
+        personal = APIRouter(prefix="/v2/personal")
+        projects = APIRouter(prefix="/projects")
+        calls = []
+
+        @projects.post("")
+        async def create(request: Request):
+            events.record_authenticated_owner(request, "owner-a")
+            return {"created": True}
+
+        @projects.get("/{project_id}")
+        async def read(project_id: str, request: Request):
+            events.record_authenticated_owner(request, "owner-a")
+            return {"private": project_id}
+
+        # Same original endpoint mounted under different trusted prefixes.
+        personal.include_router(projects)
+        personal.include_router(projects, prefix="/archived")
+        app.include_router(personal)
+        app.include_router(projects, prefix="/internal/admin")
+
+        mcp = APIRouter(prefix="/internal/mcp")
+        @mcp.post("/connections/native/complete", include_in_schema=False)
+        async def connect(request: Request):
+            events.record_authenticated_owner(request, "owner-a")
+            return {}
+
+        app.include_router(mcp)
+        specs = events.configure_routes(app.routes)
+        self.assertEqual(set(specs), {
+            "api.post:/v2/personal/projects",
+            "api.get:/v2/personal/projects/{project_id}",
+            "api.post:/v2/personal/archived/projects",
+            "api.get:/v2/personal/archived/projects/{project_id}",
+            "api.post:/internal/mcp/connections/native/complete",
+        })
+        self.assertEqual(len(registry.discover("projects")), 4)
+
+        async def publisher(*args):
+            calls.append(args)
+
+        app.add_middleware(events.NativeApiEventMiddleware, publisher=publisher)
+        client = TestClient(app)
+        self.assertEqual(client.post("/v2/personal/projects").status_code, 200)
+        self.assertEqual(client.get("/v2/personal/projects/private-id").status_code, 200)
+        self.assertEqual(client.get("/v2/personal/archived/projects/private-id").status_code, 200)
+        self.assertEqual(client.get("/internal/admin/projects/private-id").status_code, 200)
+        self.assertEqual(client.post("/internal/mcp/connections/native/complete").status_code, 200)
+        self.assertEqual(calls, [
+            ("owner-a", "api.post:/v2/personal/projects", 200),
+            ("owner-a", "api.get:/v2/personal/projects/{project_id}", 200),
+            ("owner-a", "api.get:/v2/personal/archived/projects/{project_id}", 200),
+            ("owner-a", "api.post:/internal/mcp/connections/native/complete", 200),
+        ])
 
     def test_only_authenticated_successful_http_observations(self):
         app = FastAPI()

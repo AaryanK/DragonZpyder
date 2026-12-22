@@ -1,5 +1,10 @@
 # Codebase change records
 
+## 2026-12-21 — Native HTTP observer mounted-router exposure fix
+
+- `api/agent_platform/native_api_events.py`: Discover effective included FastAPI route contexts (including nested prefixes and reviewed hidden Apps routes), and emit using the matching effective route template rather than the original unmounted route. Retain eager-router compatibility and authenticated-owner/registered-operation fences. Report a bounded operation count at startup and disable observation on an empty catalogue.
+- `api/tests/test_native_api_events.py`: Nested included-router regression covers repeated mounting of the same endpoint, private namespace exclusion and exact emitted template identity. Local FastAPI 0.141.1 tests pass; production catalogue and workflow execution still require live readback.
+
 ## 2026-12-21 — Native HTTP observation test import bootstrap
 
 - `api/tests/test_native_api_events.py`: Match the existing FastAPI contract suite setup by placing the checkout API root on the test import path before importing agent_platform. The failing CI job stopped at collection; no runtime authorization, event or delivery behavior is changed. Local root-directory unittest collection and all three tests passed; exact-head CI rerun required.
