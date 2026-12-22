@@ -2,9 +2,12 @@
 
 Semantic descriptors retain reviewed committed-result publishers. Native HTTP
 operation descriptors are generated from mounted, eligible authenticated routes.
-No credentials, bodies, raw URLs or user-generated event types are admitted.
+Only bounded, centrally classified metadata from confirmed HTTP context grants
+is admitted; credentials, raw bodies and arbitrary user-generated types are not.
 """
 import re
+import json
+import math
 from dataclasses import dataclass
 from typing import Literal
 
@@ -46,6 +49,93 @@ EVENTS = {
         {"state":"string"}, "Workflow failed", "Workflows", ("workflow blocked", "workflow failure")),
 }
 
+# Safe structural vocabulary shared across Personal resource APIs. Unknown
+# fields (including arbitrary app data dictionaries) are omitted by default.
+# This is a field classification, not a per-endpoint event publisher registry.
+_CONTEXT_KEYS = frozenset("""
+id project_id conversation_id request_id file_id memory_id workspace_id widget_id
+goal_id cron_id application_id app_id extension_id object_id identifier digest message_id role
+name title description filename content_type size size_bytes sha256
+revision version created_at updated_at state status deleted created updated
+success ok theme mode appearance layout projects conversations files memories
+workspaces widgets applications extensions messages items results data project conversation
+file memory workspace widget application extension result settings values
+""".split())
+_CONTEXT_CONTAINER_KEYS = frozenset("""
+appearance layout projects conversations files memories workspaces widgets
+applications extensions items results data project conversation file memory
+workspace widget application extension result settings values
+""".split())
+_MAX_CONTEXT_BYTES = 12000
+_MAX_CONTEXT_NODES = 240
+_CONTEXT_ROOTS = frozenset({"request", "response", "path_parameters"})
+
+def supports_api_context(event_type):
+    """Do not persist credential, chat/voice, command, or third-party bodies."""
+    if not isinstance(event_type,str) or not event_type.startswith("api."):
+        return False
+    _, _, path = event_type.partition(":")
+    if not path.startswith("/v2/personal/"):
+        return False
+    relative = path.removeprefix("/v2/personal/")
+    # Sensitive namespaces and endpoint families stay status-only. Future
+    # Personal resource routes inherit the safe field projection by default.
+    root = relative.split("/",1)[0]
+    return root not in {"chat","voice","computer","notifications","requests"} and not any(
+        token in relative.casefold() for token in ("credential","secret","token","auth","password","session","invite","/join","/editor","/revisions"))
+
+def project_context(value):
+    """Return only bounded classified metadata; no arbitrary nested keys."""
+    remaining = _MAX_CONTEXT_NODES
+    def walk(item,depth=0):
+        nonlocal remaining
+        remaining -= 1
+        if remaining < 0 or depth > 5:
+            raise ValueError("Event context bound")
+        if type(item) is dict:
+            out = {}
+            for key,val in item.items():
+                if key not in _CONTEXT_KEYS:
+                    continue
+                if type(val) in (dict,list) and key not in _CONTEXT_CONTAINER_KEYS:
+                    continue
+                out[key] = walk(val,depth+1)
+            return out
+        if type(item) is list:
+            if len(item)>50:
+                raise ValueError("Event list bound")
+            return [walk(v,depth+1) for v in item if type(v) is dict]
+        if type(item) is str:
+            if len(item)>1000:
+                raise ValueError("Event field bound")
+            # Never retain credential-shaped values or URLs, including
+            # presigned artifact URLs. Names/titles are inert user data.
+            if re.search(r"(?i)(?:bearer\s|-----BEGIN |://|^sk-[a-z0-9]|^gh[pousr]_)", item):
+                return None
+            return item
+        if item is None or type(item) is bool:
+            return item
+        if type(item) is int and abs(item)<=2**53-1:
+            return item
+        if type(item) is float and math.isfinite(item):
+            return item
+        return None
+    if type(value) not in (dict,list):
+        return None
+    result=walk(value)
+    if len(json.dumps(result,ensure_ascii=False,allow_nan=False).encode())>_MAX_CONTEXT_BYTES:
+        raise ValueError("Event context byte bound")
+    return result
+
+def validate_api_context(event_type,context):
+    if not supports_api_context(event_type) or type(context) is not dict or set(context)-_CONTEXT_ROOTS:
+        raise ValueError("Unsupported HTTP event context")
+    if len(json.dumps(context,ensure_ascii=False,allow_nan=False).encode())>_MAX_CONTEXT_BYTES:
+        raise ValueError("Event context byte bound")
+    if any(project_context(value)!=value for value in context.values()):
+        raise ValueError("Unclassified HTTP event context")
+    return context
+
 # API descriptors are populated once per serving process by the native middleware.
 _API_EVENTS = {}
 
@@ -83,7 +173,10 @@ def describe(event_type):
             "aliases":list(spec.aliases),
             "semantics":"http_operation" if spec.source=="native_api" else "committed_business_event",
             "operators":{"string":["eq","ne"],"boolean":["eq","ne"],"integer":["eq","ne","lt","lte","gt","gte"]},
-            "delivery":"one_shot","scope":"authenticated_owner"}
+            "delivery":"one_shot","scope":"authenticated_owner",
+            **({"context":{"grant":"include_event_context","binding_source":"origin","binding_path":["event","data","context"],
+                 "fields":["request","response","path_parameters"],"policy":"bounded_classified_json_metadata; unknown fields omitted; request/response may be unavailable"}}
+               if supports_api_context(event_type) else {})}
 
 # Small reusable vocabulary, not a table of API operations. Search is local,
 # deterministic and read-only; never infer a grant from a search hit.
@@ -170,7 +263,13 @@ def _delivery_spec(event_type):
 
 def validate_data(event_type,data, *, delivery=False):
     spec=_delivery_spec(event_type) if delivery else _spec(event_type)
-    if spec is None or type(data) is not dict or set(data)!=set(spec.fields):
+    if spec is None or type(data) is not dict:
+        raise ValueError("Event schema mismatch")
+    fields=set(data)
+    if "context" in fields and spec.source=="native_api":
+        validate_api_context(event_type,data["context"])
+        fields.remove("context")
+    if fields!=set(spec.fields):
         raise ValueError("Event schema mismatch")
     if not all(_valid(data[k],kind) for k,kind in spec.fields.items()):
         raise ValueError("Event field type mismatch")

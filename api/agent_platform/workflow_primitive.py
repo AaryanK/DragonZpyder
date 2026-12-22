@@ -66,7 +66,7 @@ def workflow_primitive(handlers, *, candidates=(), discover_candidates=None, obs
         committed business events over HTTP observations. A successful HTTP
         request is not proof of a UI gesture or finished background work; clarify
         ambiguity before preparing a draft. Only use discovered filter fields
-        (e.g. pdf_header for PDF uploads); HTTP events contain status_code only.
+        (e.g. pdf_header for PDF uploads); HTTP filter fields include status_code. Context-capable operations advertise a separate bounded metadata grant; set include_event_context=true for resource details, and bind origin.event.data.context when present. Use delay_seconds for exact event-relative delays. Do not invent an exact prose answer for an artifact-only deterministic chain.
         Do not promise a pre-change snapshot or before-request trigger from an
         after-response event. Describe triggers in plain language.
         Finite = delayed/staged; cron = recurring or polling using reviewed
