@@ -170,7 +170,7 @@ The common registry now includes `user.session.surface.ui.changed`, published fr
 
 ## Common Hatchet-native event foundation
 
-The previous Library-PDF-only pilot is superseded before merge. A reviewed descriptor in `event_registry.py` describes one event type, source, payload types and safe filter fields. Eight actual publishers are registered: Library upload/generated/delete, memory create/delete, committed ordinary chat request, and workflow completion/failure (blocked or uncertain phase outcomes). Trusted services call `publish(db, owner=..., event_type=..., subject=..., data=...)` inside the authoritative mutation transaction; unique occurrence identities are supported for reusable subjects. No sensitive bodies, filenames or secrets leave the API. An active owner/type subscription is required before recording an outbox item. One Hatchet `on_events` task receives the opaque event ID; the authenticated API wake reads the durable event, evaluates the typed filters and claims an eligible owner-specific subscription before calling the existing metered `native_workflows.schedule()`. Delivery retries reuse existing Hatchet maintenance; duplicate transport cannot claim twice. Claim/dispatch ambiguity remains uncertain and is not blindly replayed. Multiple events can arrive out of order; strict chronological first-match guarantees and retention housekeeping require follow-up.
+The previous Library-PDF-only pilot is superseded before merge. A reviewed descriptor in `event_registry.py` describes one event type, source, payload types and safe filter fields. Eight actual publishers are registered: Library upload/generated/delete, memory create/delete, committed ordinary chat request, and workflow completion/failure (blocked or uncertain phase outcomes). Trusted services call `publish(db, owner=..., event_type=..., subject=..., data=...)` inside the authoritative mutation transaction; unique occurrence identities are supported for reusable subjects. No sensitive bodies, filenames or secrets leave the API. An active owner/type subscription is required before recording an outbox item. The existing typed Hatchet native-event task receives the opaque outbox ID through the same named-task dispatch path as native workflows (historical `on_events` registration remains for compatibility); the authenticated API wake reads the durable event, evaluates the typed filters and claims an eligible owner-specific subscription before calling the existing metered `native_workflows.schedule()`. Delivery retries reuse existing Hatchet maintenance; duplicate transport cannot claim twice. Claim/dispatch ambiguity remains uncertain and is not blindly replayed. Multiple events can arrive out of order; strict chronological first-match guarantees and retention housekeeping require follow-up.
 
 Eligible first-party text turns can discover events and prepare inert drafts without the old per-source regex admission or frontend tool toggle. Activation requires an authenticated CSRF-checked confirmation endpoint or exact current user command `confirm event workflow <uuid>`, tied to an immutable owner-specific draft. The backend exposes persisted draft plan and confirmation status, not model assertions. Drafts expire in one hour. Active subscriptions default to one run and can explicitly authorize up to ten matching events; they expire at 30 days or original session expiry/revocation and are limited to five pending/active per owner. A unique event-delivery claim prevents duplication. Unknown delivery outcomes remain fenced. No arbitrary external mutations, unattended computer or private connector grant. For a confirmed Library upload/generated-file draft with `include_event_file=true`, the API reads back the actual same-owner file at trigger time, adds only its ID to the existing origin-artifact manifest path and requires first-phase inspection. No model-supplied file identity. Other events currently trigger fixed plans without automatic source-content access.
 
@@ -882,3 +882,18 @@ HTTP events still expose status_code alone, so neither resource-specific
 identity nor pre-change state is inferred. Polling/prefetch can produce a
 successful GET without the person intentionally opening a view. No change to
 publisher, authentication, subscriptions, outbox, Hatchet or execution costs.
+
+
+### Native event outbox wake transport repair
+
+The outbox commits the event before submitting a typed `EventWake` to the
+existing named Hatchet task using `aio_run_no_wait`. This removes dependence on
+the unconfirmed generic event-push path for internal outbox delivery while
+keeping legacy event-key registration during compatibility. Only an
+acknowledged named-task submission updates sent_at; a lost acknowledgment
+leaves the existing bounded retry path intact. Dispatch still resolves the
+opaque event ID in the database and atomically claims eligible subscriptions;
+no user or model can supply a trusted owner or publish an event. Logs record
+opaque event IDs and exception class or wake HTTP status, not raw exception
+messages, credentials, or event contents. Local synthetic checks cover
+acknowledged and failed sends; production delivery still needs live readback.

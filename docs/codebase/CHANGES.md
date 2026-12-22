@@ -1,5 +1,11 @@
 # Codebase change records
 
+## 2026-12-21 — Native event outbox wake transport repair
+
+- `api/agent_platform/hatchet_library_events.py`: Production successful project requests reached the outbox and logged unconfirmed Hatchet event pushes; exact SDK exception cause was not captured by the previous warning. Submit only the opaque outbox ID through the already-registered typed native event task using the existing native workflow named-task dispatch contract. Retain historical Hatchet event-key registration for in-flight compatibility, outbox retry and acknowledgment state, owner/authority/filter/lineage checks and atomic per-subscription delivery claims. Emit bounded event-ID and exception-class diagnostics for submission/scheduling failures and HTTP status for unconfirmed private wake responses; never log exception text or payloads. No new publisher, workflow, worker, credential, or user tool.
+- `api/tests/test_hatchet_library_events.py`: Offline typed-task submission regression asserts exact registered task and input validator, persisted sent receipt only after acknowledged submission, retry eligibility after an ambiguous send, and sanitized diagnostic output. Equivalent local isolated mock checks pass for successful and lost-ack submission; full graph/PostgreSQL/CI and live delivery qualification pending.
+
+
 ## 2026-12-21 — Intent-oriented native workflow event discovery
 
 - `api/agent_platform/event_registry.py`: Keep exact registered types and typed filters; expose title, category, aliases and HTTP-versus-committed semantics. Rank ordinary trigger language using deterministic shared vocabulary, subject and phrase coverage, preferring committed events on equivalent relevance. Blank searches enumerate all; exact identifiers and technical prefixes remain supported. Ranking neither creates nor authorizes a subscription.

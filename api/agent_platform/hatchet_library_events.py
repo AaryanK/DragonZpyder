@@ -139,6 +139,13 @@ async def record_generated(db,info,*,owner):
             data={"content_type":info["content_type"],"size":info["size"]})
 
 async def flush_outbox(event_id=None):
+    """Submit opaque outbox IDs to the existing durable Hatchet wake task.
+
+    Use the same typed named-task transport as native workflow dispatch. The
+    outbox remains the event source of truth; the worker still accepts the
+    historical event key for already-submitted events. A lost acknowledgment
+    leaves the row eligible for the existing retry/atomic claim path.
+    """
     if not ready():
         return 0
     async with native._conversation_db() as db:
@@ -156,12 +163,16 @@ async def flush_outbox(event_id=None):
     for row in rows:
         try:
             async with asyncio.timeout(5):
-                await Hatchet().events.aio_push(EVENT_KEY,{"event_id":str(row["event_id"])})
+                task=make_event_task(Hatchet())
+                await task.aio_run_no_wait(input=EventWake(event_id=row["event_id"]))
             async with native._conversation_db() as db:
                 await db.execute("UPDATE dz_event_outbox SET sent_at=now() WHERE event_id=$1",row["event_id"])
             sent+=1
-        except Exception:
-            log.warning("Native event push unconfirmed")
+        except Exception as exc:
+            # Do not log SDK exception text, which can contain credentials,
+            # connection strings, request data or untrusted provider content.
+            log.warning("Native event wake submission unconfirmed event_id=%s error_type=%s",
+                        row["event_id"],type(exc).__name__)
     return sent
 
 class EventWake(BaseModel):
@@ -179,7 +190,9 @@ def make_event_task(hatchet):
             response=await http.post(endpoint,json={"event_id":str(input.event_id)},
                 headers={"Authorization":"Bearer "+token},timeout=120)
             if response.status_code!=200 or len(response.content)>8000:
-                raise RuntimeError("Library event wake unconfirmed")
+                log.warning("Native event wake response unconfirmed event_id=%s status=%d",
+                            input.event_id,response.status_code)
+                raise RuntimeError("Native event wake unconfirmed")
             return response.json()
     return run
 
@@ -340,7 +353,9 @@ async def dispatch(event_id,http):
             receipt=await native.schedule(owner=owner,session_hash=row["session_hash"],plan=plan,http=http,trigger_fired=True,event_lineage=(*lineage,row["id"]),
                 **({"trigger_grant_kind":"event"} if row["expires_at"] is None else {}))
             state="scheduled" if receipt.get("state") in ("scheduled","active","inflight","completed") else "uncertain"
-        except Exception:
+        except Exception as exc:
+            log.warning("Native event workflow scheduling unconfirmed event_id=%s error_type=%s",
+                        event_id,type(exc).__name__)
             state="uncertain"
         async with native._conversation_db() as db:
             async with db.transaction():
