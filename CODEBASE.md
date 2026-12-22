@@ -12,6 +12,10 @@ Start with [api/auth/README.md](api/auth/README.md). The shared browser principa
 
 Baseline: [develop at d38aa819af86](https://github.com/AaryanK/DragonZpyder/tree/d38aa819af869c3b4f5d979939441b711324d3e5).
 
+## API domain refactor plan
+
+Start at [API domain refactor — implementation plan](docs/codebase/API_REFACTOR_PLAN.md) for the proposed module layout, current-to-target ownership inventory, authentication and harness flows, deployment compatibility, and dependency-ordered migration gates. Planning only; existing source paths remain authoritative until verified migration.
+
 ## Workflow engine: model-facing capability guide
 
 Native HTTP observations now derive from eligible mounted route templates through [native_api_events.py](api/agent_platform/native_api_events.py), the canonical authenticated subject and the existing conditional event outbox. The single workflow primitive discovers both HTTP observations and reviewed semantic events. HTTP success is not a background-operation receipt; no production or database throughput qualification yet.
