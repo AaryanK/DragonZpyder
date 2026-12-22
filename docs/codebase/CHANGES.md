@@ -1,5 +1,19 @@
 # Codebase change records
 
+## 2026-12-21 — Subscription-driven native HTTP operation observation
+
+- `api/agent_platform/native_api_events.py`: New automatically derived mounted route catalogue, canonical authenticated owner capture, final-success ASGI observer and bounded shared-DB conditional outbox write; no raw input/output data, no service-token inference, no network wake without a committed matching row. Existing Hatchet wake/retry remains responsible for delivery.
+- `api/agent_platform/event_registry.py`: Merge generated operation descriptors with existing semantic descriptors; live registered operations are required for admission, historic persisted HTTP descriptors remain deliverable after route removal.
+- `api/agent_platform/hatchet_library_events.py`: Dispatch validates trusted persisted historical HTTP metadata without requiring the route to remain live; existing claim, grants, filters and replay fences preserved.
+- `api/auth/dependencies.py`: Record an owner marker only after the shared browser resolver passes authentication and mutation protection; no second auth or authority expansion.
+- `api/main.py`: Initialize/close the observer with the existing API lifecycle and install a single ASGI middleware. Existing endpoints and event feature gates unchanged.
+- `api/tests/test_native_api_events.py`: Synthetic route-growth, privacy, owner, error/stream and unchanged response regressions.
+- `api/tests/test_native_workflows_postgres.py`: Test inactive/draft/active/cancelled subscriptions, cross-owner isolation, 200 concurrent batched observations and existing dispatch replay fencing against the CI PostgreSQL fixture.
+- `.github/workflows/dragonzpyder-api.yml`: Include the offline HTTP observation regression in API CI.
+
+Local: three synthetic test methods and syntax compilation passed; 50,000 synthetic ASGI calls per arm measured about 1.5 microseconds incremental observer cost with a stub publisher, excluding database and Hatchet. Full checkout/real database CI, live load, cross-replica runtime and deployment not verified.
+
+
 ## 2026-12-21 — Workflow primitive reconciliation with deployed #424 and #425
 
 - `api/agent_platform/harness.py`: Preserve one workflow, one MCP, and the exact gated web tools simultaneously in the reduced Personal profile; workflow schema discovery sees reviewed underlying broker candidates without exposing them as graph tools. Shared scoped web bindings preserve source grants, persistence and quotas.

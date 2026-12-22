@@ -24,6 +24,7 @@ from provider_gateway import provider_request
 from agent_platform.gateway_protocol import (validate_agent_body, validate_agent_response, AgentProtocolError,
                                             MAX_AGENT_TOOLS, REQUEST_SHAPE_CODE, MAX_AGENT_REQUEST_BYTES)
 from agent_platform.router import router as agent_router
+from agent_platform import native_api_events
 from identity.router import router as identity_public_keys_router
 from identity.http_bridge import router as identity_http_bridge_router
 from identity.browser_authorize import router as identity_browser_authorize_router
@@ -294,6 +295,7 @@ async def lifespan(app: FastAPI):
             await prepare_native_cron()
             from agent_platform.hatchet_library_events import prepare as prepare_library_events
             await prepare_library_events()
+            await native_api_events.start(app.routes, os.getenv("DRAGONZPYDER_AGENT_DATABASE_URL", ""))
             from agent_platform.computer_admission import prepare_sandbox_capacity_schema
             await prepare_sandbox_capacity_schema()
             voice_cleanup = asyncio.create_task(cleanup_expired_voice(client))
@@ -305,6 +307,7 @@ async def lifespan(app: FastAPI):
                 modular_cleanup.cancel()
                 await asyncio.gather(voice_cleanup, modular_cleanup, return_exceptions=True)
     finally:
+        await native_api_events.close()
         if mcp_pool is not None:
             await mcp_pool.close()
         if agent_runtime is not None:
@@ -384,6 +387,8 @@ async def headers(request: Request, call_next):
     response.headers["access-control-allow-origin"] = "null"
     return response
 
+
+app.add_middleware(native_api_events.NativeApiEventMiddleware)
 
 def denied(status: int, message: str, *, code: str | None = None) -> JSONResponse:
     return JSONResponse({"error": {"message": message, "type": "dragonzpyder_inference_error", "code": code if code is not None else status}}, status_code=status)

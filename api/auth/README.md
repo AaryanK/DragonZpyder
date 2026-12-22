@@ -4,6 +4,8 @@
 
 ## Start here
 
+The canonical resolver marks an authenticated subject in the request-local native HTTP observer only after successful session and required Origin/CSRF checks. This marker adds no authority and is ignored unless the eligible response completes successfully.
+
 - [dependencies.py](dependencies.py): canonical cookie-to-principal resolver and FastAPI `CurrentUser` dependency.
 - [principal.py](principal.py): immutable, subject-only authenticated user. No credentials, roles or delegated permissions.
 - [identity/sessions.py](../identity/sessions.py): original authoritative DB-backed session creation, revocation and validation.

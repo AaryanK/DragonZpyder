@@ -27,7 +27,7 @@ jobs:
       - name: Validate Python source
         run: python -m compileall -q api/main.py api/admin_evidence.py api/admin_hatchet.py api/provider_gateway.py api/usage_ledger.py api/observability.py api/agent_platform api/tests
       - name: Run FastAPI contract checks
-        run: pytest -q api/tests/test_execution_journal_revision.py api/tests/test_fastapi_gateway.py api/tests/test_admin_evidence.py api/tests/test_usage_audit.py api/tests/test_provider_gateway.py api/tests/test_agent_platform_contract.py api/tests/test_agent_gateway_protocol.py api/tests/test_first_party_chat.py api/tests/test_first_party_request_ledger.py api/tests/test_first_party_voice.py api/tests/test_first_party_goal_management.py api/tests/test_modular_voice.py api/tests/test_openrouter_voice.py
+        run: pytest -q api/tests/test_native_api_events.py api/tests/test_execution_journal_revision.py api/tests/test_fastapi_gateway.py api/tests/test_admin_evidence.py api/tests/test_usage_audit.py api/tests/test_provider_gateway.py api/tests/test_agent_platform_contract.py api/tests/test_agent_gateway_protocol.py api/tests/test_first_party_chat.py api/tests/test_first_party_request_ledger.py api/tests/test_first_party_voice.py api/tests/test_first_party_goal_management.py api/tests/test_modular_voice.py api/tests/test_openrouter_voice.py
   semantic-memory-real-model:
     runs-on: ubuntu-latest
     timeout-minutes: 15

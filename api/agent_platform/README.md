@@ -267,3 +267,9 @@ provider checks, and the Consensus admission-denial check. Its separate manual
 namespace; a requested live failure is fatal. Ordinary PR runs report live
 scholarly qualification NOT RUN / UNQUALIFIED. API-key success would not
 qualify user OAuth or authorize a production rollout.
+
+## Native HTTP workflow observations
+
+- [native_api_events.py](native_api_events.py): automatic eligible mounted route discovery, trusted request owner, complete successful HTTP response observation, bounded pool and conditional outbox insert; immediate existing Hatchet wake on insert only.
+- [event_registry.py](event_registry.py): shared live operation catalogue and existing semantic typed events; retired HTTP observations remain deliverable from the trusted outbox.
+- [hatchet_library_events.py](hatchet_library_events.py): durable outbox, owner subscriptions, confirmation, filtered and idempotent dispatch, revocation and lineage. HTTP observations do not replace transactional domain publications.

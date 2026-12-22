@@ -2,6 +2,8 @@
 
 Browser authentication uses the shared [auth dependency](auth/README.md); identity remains authoritative for sessions.
 
+The API lifespan initializes the bounded [native HTTP event observer](agent_platform/native_api_events.py) only with the existing native event gate and storage ready. Its ASGI middleware uses registered Personal and reviewed first-party Apps route templates, the trusted browser principal, and successful final responses. It does not observe private service identities or capture request/response content.
+
 Production Personal voice can use Fish S3 Pro for committed answers through the existing OpenRouter gateway. See the [voice rollout](../docs/voice-conversational-rollout.md) for the API setting and rollback.
 
 FastAPI (`main.py`) is the sole standalone inference API entrypoint in this proposed cleanup. The former Node HTTP API and its separate package manifest are retired; existing authenticated `/v1` and `/internal/v1` aliases remain unchanged. Web frontend Node tooling and sandbox runner are separate and unaffected.
