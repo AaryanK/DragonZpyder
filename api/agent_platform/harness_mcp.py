@@ -66,6 +66,26 @@ class AppRead(Args):
     arguments: dict = Field(default_factory=dict)
 
 
+class TextArtifact(Args):
+    request_id: UUID
+    name: str = Field(min_length=1, max_length=180)
+    content: str = Field(max_length=100000)
+    content_type: str = Field(default="text/plain", max_length=100)
+
+
+class DocumentArtifact(Args):
+    request_id: UUID
+    name: str = Field(min_length=1, max_length=180)
+    kind: str = Field(pattern=r"^(pdf|docx|xlsx|pptx)$")
+    specification: dict
+
+
+class PythonCommand(Args):
+    command_id: UUID
+    code: str = Field(min_length=1, max_length=16000)
+    timeout_seconds: int = Field(default=30, ge=1, le=30, strict=True)
+
+
 class Command(Args):
     command_id: UUID
     command: str = Field(min_length=1, max_length=16000)
@@ -181,6 +201,27 @@ async def build_catalog(request, principal):
                 Bound("files_list", "files", "List owned encrypted artifact metadata.", Page, files),
                 Bound("file_inspect", "files", "Inspect a selected owned artifact in bounded text chunks.", File, file_inspect)])
 
+    if ("harness:artifacts" in scopes
+            and os.getenv("DRAGONZPYDER_HARNESS_MCP_ARTIFACTS_ENABLED") == "1"):
+        from . import artifacts
+        from uuid import NAMESPACE_URL, uuid5
+        if artifacts.enabled():
+            async def publish(operation, args):
+                # Owner and request identity pin the same-run artifact IDs.
+                # Original native renderer handles MIME, limits, quota and readback.
+                run_id = uuid5(NAMESPACE_URL, "harness-artifact:" + owner + ":" + str(args.request_id))
+                tools = artifacts.native_tools(_conversation_db, owner=owner, allowed_ids=[],
+                                                run_id=run_id, authorize=reauthorize)
+                item = next(t for t in tools if t.name == operation)
+                return await item.ainvoke(args.model_dump(exclude={"request_id"}))
+            async def text(args):
+                return await publish("create_text_artifact", args)
+            async def document(args):
+                return await publish("create_document_artifact", args)
+            hub.register(provider="artifact_creation", risk="local", tools=[
+                Bound("create_text_artifact", "artifacts", "Create an owned text artifact with a stable request ID.", TextArtifact, text, "local"),
+                Bound("create_document_artifact", "artifacts", "Render an owned native Office or PDF artifact with a stable request ID.", DocumentArtifact, document, "local")])
+
     if "harness:memory" in scopes and getattr(request.app.state, "personal_memory_ready", False):
         from .memory import native_memory_tools
         bound = native_memory_tools(owner=owner, db_factory=_conversation_db, authorize=reauthorize)
@@ -226,12 +267,17 @@ async def build_catalog(request, principal):
         async def shell(args):
             return await computer_command_owned(ComputerCommandInput.model_validate(args.model_dump()),
                                                 owner, reauthorize)
+        async def python(args):
+            payload = ComputerCommandInput(command_id=args.command_id, command=args.code,
+                                           timeout_seconds=args.timeout_seconds)
+            return await computer_command_owned(payload, owner, reauthorize, operation="python.exec")
         hub.register(provider="computer", risk="local", tools=[
-            Bound("computer_shell", "computer", "Run one explicitly requested isolated command, including Python via the existing shell runner. Stable command ID required; no blind retries.", Command, shell, "local")])
+            Bound("computer_shell", "computer", "Run one explicitly requested isolated shell command. Stable command ID required; no blind retries.", Command, shell, "local"),
+            Bound("computer_python", "computer", "Execute explicitly requested Python in the isolated computer. Stable command ID required; no blind retries.", PythonCommand, python, "local")])
     return hub
 
 
-def discovery_tools(has_computer):
+def discovery_tools(has_computer, has_python=False, has_artifacts=False):
     # Keep schemas tiny at initial discovery; exact capability schemas are on demand.
     def tool(name, description, schema, read_only):
         return {"name": name, "description": description, "inputSchema": schema,
@@ -245,6 +291,10 @@ def discovery_tools(has_computer):
              tool("harness_read", "Invoke an exact discovered read-only capability.", invoke, True)]
     if has_computer:
         tools.append(tool("harness_computer", "Execute an explicitly requested isolated computer command.", Command.model_json_schema(), False))
+    if has_python:
+        tools.append(tool("harness_python", "Execute explicitly requested isolated Python.", PythonCommand.model_json_schema(), False))
+    if has_artifacts:
+        tools.append(tool("harness_create_artifact", "Create an explicitly requested owned artifact with a stable request ID.", invoke, False))
     return tools
 
 
@@ -275,7 +325,8 @@ async def dispatch(request, principal, method, params):
     hub = await build_catalog(request, principal)
     bound = {t.name: t for t in hub.tools()}
     if method == "tools/list":
-        return {"tools": discovery_tools("computer_shell" in bound)}
+        return {"tools": discovery_tools("computer_shell" in bound, "computer_python" in bound,
+                                        "create_text_artifact" in bound)}
     name = params.get("name")
     args = params.get("arguments", {})
     if not isinstance(args, dict):
@@ -289,6 +340,14 @@ async def dispatch(request, principal, method, params):
     if name == "harness_computer":
         item = bound.get("computer_shell")
         call_args = args
+    elif name == "harness_python":
+        item = bound.get("computer_python")
+        call_args = args
+    elif name == "harness_create_artifact":
+        if set(args) != {"operation", "arguments"} or not isinstance(args["arguments"], dict):
+            raise ValueError("Invalid artifact invocation")
+        item = bound.get(args["operation"]) if args["operation"] in ("create_text_artifact", "create_document_artifact") else None
+        call_args = args["arguments"]
     elif name == "harness_read":
         if set(args) != {"operation", "arguments"} or not isinstance(args["operation"], str) or not isinstance(args["arguments"], dict):
             raise ValueError("Invalid read invocation")
