@@ -116,9 +116,27 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
     async def test_read_primitive_cannot_execute_computer_or_notifications(self):
         params = {"name": "harness_read", "arguments": {"operation": "computer_shell", "arguments": {}}}
         self.assertTrue((await self.rpc("tools/call", params)).json()["result"]["isError"])
+        self.assertTrue((await self.rpc("tools/call", {"name":"harness_create_artifact",
+            "arguments":{"operation":"computer_shell","arguments":{}}})).json()["result"]["isError"])
         params["arguments"]["operation"] = "files_list"
         self.assertEqual((await self.rpc("tools/call", params, id_=None)).status_code, 202)
         self.assertEqual(self.calls, [])
+
+    async def test_sdk_streamable_http_round_trip(self):
+        from mcp import ClientSession
+        from mcp.client.streamable_http import streamablehttp_client
+        def factory(**kwargs):
+            # Real SDK framing over an in-process ASGI transport; no external account.
+            return httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app), **kwargs)
+        async with streamablehttp_client(RESOURCE, headers={"Authorization":"Bearer alice"},
+                                        httpx_client_factory=factory) as (read, write, _):
+            async with ClientSession(read, write) as session:
+                await session.initialize()
+                names = {tool.name for tool in (await session.list_tools()).tools}
+                self.assertIn("harness_discover", names)
+                result = await session.call_tool("harness_read", {"operation":"files_list","arguments":{}})
+                self.assertFalse(result.isError)
+        self.assertEqual(self.calls, ["alice"])
 
     async def test_invalid_origin_and_protocol(self):
         response = await self.client.post(mcp.PATH, json={}, headers={"Origin": "https://other.test"})
