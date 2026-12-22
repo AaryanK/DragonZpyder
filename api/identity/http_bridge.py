@@ -219,6 +219,9 @@ async def authorization_code_token(request: Request):
     values = {key: items[0] for key, items in params.items() if len(items) == 1}
     if len(values) != len(params) or "grant_type" not in values:
         raise HTTPException(400, "Invalid token request fields")
+    if "resource" in values:
+        from agent_platform.harness_mcp_auth import check_resource_parameter
+        check_resource_parameter(values.get("client_id"), values.pop("resource"))
     code_fields = {"grant_type", "code", "client_id", "redirect_uri", "code_verifier"}
     refresh_fields = {"grant_type", "refresh_token", "client_id", "redirect_uri"}
     kind = values["grant_type"]
