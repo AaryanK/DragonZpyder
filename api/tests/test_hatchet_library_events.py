@@ -95,7 +95,8 @@ def test_appearance_event_occurrences_and_privacy(monkeypatch):
                             [{"field":"revision","op":"gte","value":2}])
 
 
-def test_outbox_push_native_event(monkeypatch):
+@pytest.mark.parametrize("lost_ack",[False,True])
+def test_outbox_dispatches_existing_typed_native_event_task(monkeypatch,caplog,lost_ack):
     monkeypatch.setattr(event,"ready",lambda:True)
     eid=uuid4()
     db=SimpleNamespace(fetch=AsyncMock(return_value=[{"event_id":eid}]),execute=AsyncMock())
@@ -104,11 +105,24 @@ def test_outbox_push_native_event(monkeypatch):
         yield db
     monkeypatch.setattr(native,"_conversation_db",factory)
     import hatchet_sdk
-    push=AsyncMock()
-    monkeypatch.setattr(hatchet_sdk,"Hatchet",lambda:SimpleNamespace(events=SimpleNamespace(aio_push=push)))
-    assert asyncio.run(event.flush_outbox(eid))==1
-    push.assert_awaited_once_with(event.EVENT_KEY,{"event_id":str(eid)})
-    assert db.execute.await_args.args[1]==eid
+    submit=AsyncMock(side_effect=RuntimeError("synthetic secret-bearing SDK failure") if lost_ack else None)
+    class FakeHatchet:
+        def task(self, **config):
+            assert config["name"]=="dragonzpyder-native-event"
+            assert config["input_validator"] is event.EventWake
+            assert config["on_events"]==[event.EVENT_KEY]  # Existing ingress compatibility.
+            return lambda _: SimpleNamespace(aio_run_no_wait=submit)
+    monkeypatch.setattr(hatchet_sdk,"Hatchet",FakeHatchet)
+    assert asyncio.run(event.flush_outbox(eid))==(0 if lost_ack else 1)
+    submit.assert_awaited_once_with(input=event.EventWake(event_id=eid))
+    assert "NOT dispatch_done" in db.fetch.await_args.args[0]
+    if lost_ack:
+        db.execute.assert_not_awaited()  # No send receipt; durable retry remains due.
+        assert str(eid) in caplog.text and "RuntimeError" in caplog.text
+        assert "synthetic secret-bearing SDK failure" not in caplog.text
+    else:
+        assert "SET sent_at=now()" in db.execute.await_args.args[0]
+        assert db.execute.await_args.args[1]==eid
 
 
 def test_dispatch_filters_owner_scope_and_atomic_claim(monkeypatch):

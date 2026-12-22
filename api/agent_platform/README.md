@@ -272,4 +272,4 @@ qualify user OAuth or authorize a production rollout.
 
 - [native_api_events.py](native_api_events.py): automatic eligible mounted route discovery, trusted request owner, complete successful HTTP response observation, bounded pool and conditional outbox insert; immediate existing Hatchet wake on insert only.
 - [event_registry.py](event_registry.py): shared live operation catalogue and existing semantic typed events; plain-language titles, categories, aliases, explicit event semantics and deterministic ranked discovery. Retired HTTP observations remain deliverable from the trusted outbox.
-- [hatchet_library_events.py](hatchet_library_events.py): durable outbox, owner subscriptions, confirmation, filtered and idempotent dispatch, revocation and lineage. HTTP observations do not replace transactional domain publications.
+- [hatchet_library_events.py](hatchet_library_events.py): durable outbox, typed named Hatchet task submission, owner subscriptions, confirmation, filtered and idempotent dispatch, revocation and lineage. HTTP observations do not replace transactional domain publications.
