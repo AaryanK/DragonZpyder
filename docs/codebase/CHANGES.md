@@ -1,5 +1,9 @@
 # Codebase change records
 
+## 2026-12-21 — Native HTTP observation test import bootstrap
+
+- `api/tests/test_native_api_events.py`: Match the existing FastAPI contract suite setup by placing the checkout API root on the test import path before importing agent_platform. The failing CI job stopped at collection; no runtime authorization, event or delivery behavior is changed. Local root-directory unittest collection and all three tests passed; exact-head CI rerun required.
+
 ## 2026-12-21 — Subscription-driven native HTTP operation observation
 
 - `api/agent_platform/native_api_events.py`: New automatically derived mounted route catalogue, canonical authenticated owner capture, final-success ASGI observer and bounded shared-DB conditional outbox write; no raw input/output data, no service-token inference, no network wake without a committed matching row. Existing Hatchet wake/retry remains responsible for delivery.

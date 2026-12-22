@@ -1,6 +1,8 @@
 """Synthetic HTTP observation and route-growth regressions; no real user data."""
 import asyncio
+import sys
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -8,6 +10,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from fastapi.testclient import TestClient
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from agent_platform import event_registry as registry
 from agent_platform import native_api_events as events
 
