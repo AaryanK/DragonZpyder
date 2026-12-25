@@ -1,5 +1,14 @@
 # Codebase change records
 
+## 2026-12-25 — Computer path contract and correlated failure receipts
+
+- `api/agent_platform/computer_run.py`: Normalize the exact physical workspace alias (/workspace/work/<path>) to the same native relative target, reject other absolute paths/traversal and never search alternative paths. Classify trusted failed runner receipts into fixed existing diagnostic codes at the Computer execution boundary. Emit a safe API log with existing request/operation identity, path shape/depth and bounded exit/signal fields; no raw filename, command, stdout, stderr, or exception text. Preserve authorization, signed dispatch, cleanup and no uncertain replay.
+- `api/agent_platform/computer_artifacts.py`: Preserve typed failed export receipts through the publisher without claiming delivery or mutating storage. Document the exact workspace-relative path contract, while leaving byte/hash/path and storage readback verification mandatory.
+- `api/agent_platform/computer_filesystem.py`: Use fixed missing-file and permission error prefixes understood by existing virtual filesystem preflight, leaving the /workspace virtual mount and strict owner workspace scope unchanged.
+- `api/tests/test_computer_readiness.py`: Regression tests for physical alias, nested relative path and path rejection; failed export and nonzero exit boundary/code/log correlation; no sensitive raw values; typed publisher failure without storage mutation; exact exported path verification and virtual filesystem missing-file projection.
+
+This addresses the observed post-compute FileNotFoundError and previously unknown failure code; it does not reconstruct the unpublished original path or prove the exact cause of that failed live request. The log correlates API evidence to the admin request; safe paths are classified rather than logged verbatim. No production data, provider calls, policy changes or deployment.
+
 ## 2026-12-25 — Keep admin error group controls usable in wide tables
 
 - `web/frontend/src/admin.jsx`: Use a dedicated non-submitting group drill-down action with label on a separate row; same authenticated read-only query and selected group logic.

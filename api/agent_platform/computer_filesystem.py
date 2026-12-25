@@ -11,7 +11,7 @@ from deepagents.backends.protocol import (
 )
 from deepagents.backends.utils import compile_grep_include_glob
 
-from .computer_run import ComputerRun
+from .computer_run import ComputerRun, computer_receipt_error_code
 
 
 WORKSPACE = PurePosixPath("/workspace")
@@ -100,9 +100,13 @@ class ComputerFilesystem(BackendProtocol):
             message = f"Computer stopped ({reason})." if reason else "Computer operation unavailable or unconfirmed."
             raise ValueError(message + " Do not replay unconfirmed writes.") from None
         if not isinstance(result, dict) or result.get("ok") is not True:
-            error = result.get("error_type") if isinstance(result, dict) else None
-            if error == "FileNotFoundError":
-                raise ValueError("Computer file or directory not found.")
+            error_code = computer_receipt_error_code(result, operation=operation)
+            # The trusted virtual filesystem preflight recognizes these fixed
+            # prefixes and relays only approved reason codes to telemetry.
+            if error_code == "filesystem_not_found":
+                raise ValueError("File not found in Computer workspace. Check the exact virtual path under /workspace.")
+            if error_code == "permission_denied":
+                raise ValueError("Permission denied by Computer workspace policy.")
             raise ValueError("Computer refused the file operation. Check the path and permissions.")
         return result
 
