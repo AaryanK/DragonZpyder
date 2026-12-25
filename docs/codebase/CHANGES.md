@@ -5,12 +5,15 @@
 - `web/frontend/src/LuminousShell.jsx`: Outcome-oriented editable study, household, travel and work examples; verified empty-history accounts begin with Chat, Tasks and Files, and keep advanced destinations accessible under More tools. Translate core welcome and navigation text, including Russian, with local direction and labels.
 - `web/frontend/src/workspace-controller.js`: Stage examples in the composer instead of dispatching; preserve existing drafts, stop offline sends, retain existing uncertain-delivery checks, and describe readiness in plain language.
 - `web/frontend/src/PersonalTemplate.jsx`: Distinguish pending approval from failed tool calls; localized selected composer, status and recovery controls and explicit offline indication.
-- `web/frontend/src/ProductAppearance.jsx`, `web/frontend/src/AppearanceSettings.jsx`, `api/agent_platform/product_appearance.py`: Accept Russian as a persisted presentation locale and clarify scope of translations. No authentication, permission or provider change.
+- `web/frontend/src/ProductAppearance.jsx`: Recognize Russian as a persisted surface locale.
+- `web/frontend/src/AppearanceSettings.jsx`: Offer Russian in the locale selector and clarify the scope of translated controls.
+- `api/agent_platform/product_appearance.py`: Accept Russian in the owner-scoped appearance validation schema; no authorization or provider change.
 - `web/frontend/src/design-tokens.css`: Wrap long labels, use directional alignment, and make the advanced navigation disclosure keyboard-visible.
 - `api/tests/test_product_appearance.py`: Check Russian is accepted by the owner-scoped appearance schema.
-- `web/frontend/tests/native-routing.spec.js`, `web/frontend/tests/ui.spec.js`: Exercise staged drafts, explicit send, navigation disclosure, local-language UI, offline draft retention and approval evidence; adjust existing tests to access advanced destinations explicitly.
+- `web/frontend/tests/native-routing.spec.js`: Exercise staged drafts, explicit send, navigation disclosure, local-language UI, offline draft retention and approval evidence; adjust existing tests to access advanced destinations explicitly.
+- `web/frontend/tests/ui.spec.js`: Verify canonical outcome examples and capability-gated optional file/reminder examples and V3 rollback.
 
-Qualification: local Vite production build and appearance locale unit test passed. Playwright browser download failed; authenticated live signup, comprehensive localization, mobile device/keyboard, voice, accessibility and nontechnical user study remain release gates.
+Qualification: local Vite production build, 60 Web unit/static tests, and appearance locale unit test passed. Five targeted Playwright fixtures passed using a local Chromium 158 fallback, including staged drafts and approval receipt, narrow Russian/offline recovery, Arabic appearance, navigation in both themes, and capability gating/V3 rollback. Authenticated live signup, comprehensive localization, mobile device/keyboard, voice, accessibility and nontechnical user study remain release gates.
 
 ## 2026-12-25 — Keep admin error group controls usable in wide tables
 

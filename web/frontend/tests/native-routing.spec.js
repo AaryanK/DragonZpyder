@@ -4085,10 +4085,10 @@ test("First-run outcome examples stage editable drafts, preserve typed text, and
   await expect.poll(()=>calls.length).toBe(1);
   expect(calls[0].message).toBe("Help me understand fractions.");
   await expect(page.getByText("Fixture answer")).toBeVisible();
-  const receipt=page.getByText("Tool execution · 1 waiting for approval",{exact:true});
+  const receipt=page.locator("#messages").getByText("Tool execution · 1 waiting for approval",{exact:true});
   await expect(receipt).toBeVisible();
   await receipt.click();
-  await expect(page.getByText("1 step needs your approval. Review before proceeding.")).toBeVisible();
+  await expect(page.locator("#messages").getByText("1 step needs your approval. Review before proceeding.")).toBeVisible();
   await expect(page.getByText(/reported failed tool calls?\./)).toHaveCount(0);
 });
 
