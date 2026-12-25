@@ -1,5 +1,14 @@
 # Codebase change records
 
+## 2026-12-25 — Exact Computer artifact publication acceptance
+
+- `api/agent_platform/runtime.py`: Reconcile each current-turn Computer publication against its exact in-memory tool call target (path, filename and media type) and the publisher's immutable readback metadata. A different output, a missing return or malformed receipt cannot clear an unconfirmed delivery. A later verified publication of the exact target can fulfill that output; failed attempts remain visible. No automatic replay, argument exposure, new authority, artifact mutation or change to the provider path.
+- `api/agent_platform/execution_contract.py`: Project artifact-not-delivered as unconfirmed execution and objective requirements rather than independent answer or unknown objective success; preserve the distinct presentation and receipt fields.
+- `api/tests/test_exact_publication_receipts.py`: Offline mixed success/failure, wrong target, exact recovery, malformed or missing receipts and history-isolation regression cases. Combined native harness, cross-capability media and scripted real LangGraph tool-loop suite passed 115 tests locally.
+
+A successful tool return or stored response is not proof that every requested output reached durable storage. This is a candidate for the Dec 25 incomplete-delivery diagnosis, not a repair of the unknown original storage/cleanup cause. Actual download/readback and cold-start acceptance remain release gates. No paid tests or deployment.
+
+
 ## 2026-12-21 — Native event context and shared workflow acceptance
 
 - `api/agent_platform/event_registry.py`: Describe opt-in classified JSON metadata for eligible Personal HTTP operations; bound depth, size and fields, exclude sensitive namespaces and reject unclassified data. Status-only observations and committed event schemas remain valid.

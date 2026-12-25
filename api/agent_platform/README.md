@@ -8,6 +8,16 @@ authorization, approvals and workspace-specific capabilities.**
 
 The original integration slice below was staging-only. Later first-party chat, voice, identity, MCP and goal paths exist in source; verify current deployment and gates rather than inferring rollout from these historical notes.
 
+## Current-turn Computer artifact acceptance
+
+A successful file publication must return the existing immutable store-readback
+metadata. The runtime matches later verified publication against the exact
+current-turn target; unrelated successful files cannot erase a failure or
+missing receipt. A response may still retain independent answer content, but
+its task is incomplete when publication is unconfirmed. This is distinct from
+measuring user intent or validating artifact quality. Actual storage and live
+download acceptance remain separate release gates.
+
 ## Universal MCP execution boundary
 
 [mcp_network_boundary.py](mcp_network_boundary.py) is the shared opt-in namespace transport for reviewed managed OAuth grants, public reads and signed HTTPS Operly delegates. It uses the same broker and separate pinned SDK v2 interpreter without replacing the legacy adapter. The API retains identity, credential persistence and exact approval authority. GitHub App write policy is explicit; no unattended writes. Current revision requires CI and live qualification.

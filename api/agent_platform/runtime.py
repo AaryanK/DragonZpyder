@@ -414,6 +414,64 @@ def unresolved_action_failures(messages):
     return bool(pending)
 
 
+def unresolved_computer_publications(messages):
+    """Require exact current-turn publication receipts, not success of another file.
+
+    The Computer publisher already verifies storage bytes and returns immutable
+    metadata. Match a later return only to the same requested path, filename
+    and media type. Never expose these arguments or use them to replay a call.
+    """
+    from .tool_outcomes import tool_outcome
+    calls = {}
+    pending = []
+    awaiting = set()
+    for message in messages:
+        if getattr(message, "type", None) == "ai":
+            for call in (getattr(message, "tool_calls", None) or [])[:100]:
+                if not isinstance(call, dict) or call.get("name") != "computer_publish_file":
+                    continue
+                args = call.get("args")
+                ident = call.get("id")
+                if not isinstance(ident, str):
+                    pending.append(None)
+                    continue
+                awaiting.add(ident)
+                if not isinstance(args, dict):
+                    continue
+                key = (args.get("path"), args.get("filename"),
+                       args.get("content_type", "application/octet-stream"))
+                if all(isinstance(v, str) and 0 < len(v) <= 1024 for v in key):
+                    calls[ident] = key
+            continue
+        if getattr(message, "type", None) != "tool" or getattr(message, "name", None) != "computer_publish_file":
+            continue
+        ident = getattr(message, "tool_call_id", None)
+        awaiting.discard(ident)
+        key = calls.get(ident)
+        raw = getattr(message, "content", None)
+        try:
+            value = json.loads(raw) if isinstance(raw, str) and len(raw) <= 100000 else raw
+            file_id = str(UUID(value["id"])) if isinstance(value, dict) else None
+        except (KeyError, ValueError, TypeError, AttributeError, RecursionError):
+            value, file_id = None, None
+        valid = (tool_outcome(message) == "returned" and isinstance(value, dict)
+                 and file_id is not None and value.get("id") == file_id
+                 and value.get("direction") == "generated"
+                 and value.get("download_path") == "/v2/personal/files/" + file_id
+                 and isinstance(value.get("sha256"), str)
+                 and re.fullmatch(r"[0-9a-f]{64}", value["sha256"])
+                 and type(value.get("size")) is int and value["size"] >= 0
+                 and isinstance(value.get("filename"), str)
+                 and (key is None or value["filename"] == key[1]))
+        if not valid:
+            pending.append(key)
+        elif key is not None:
+            # A newly verified immutable publication can fulfill the same
+            # output target, but cannot establish some other output's delivery.
+            pending = [item for item in pending if item != key]
+    return bool(pending or awaiting)
+
+
 def summarize_agent_result(result: dict) -> dict:
     """Extract UI/evaluator-safe evidence without exposing model tool arguments."""
     messages = result.get("messages", []) if isinstance(result, dict) else []
@@ -475,6 +533,11 @@ def summarize_agent_result(result: dict) -> dict:
         terminal_failure=("external_action_failed","An external action failed or was denied. Inspect its receipt before retrying; no completion is confirmed for that action.")
     elif "schedule_workflow" in failed_names and "schedule_workflow" not in successful:
         terminal_failure=("workflow_not_confirmed","No successful scheduling receipt was returned. The workflow is not confirmed.")
+    elif unresolved_computer_publications(turn_messages):
+        notice = ("One or more Computer artifact publications remain unconfirmed. Other returned files do not confirm their delivery."
+                  if set(successful)&delivery_tools else
+                  "No downloadable artifact was successfully published. Check the tool error before retrying.")
+        terminal_failure=("artifact_not_delivered",notice)
     elif set(failed_names)&delivery_tools and not set(successful)&delivery_tools:
         terminal_failure=("artifact_not_delivered","No downloadable artifact was successfully published. Check the tool error before retrying.")
     elif any(name in failed_names and name not in successful for name in ("generate_image","generate_speech")):
