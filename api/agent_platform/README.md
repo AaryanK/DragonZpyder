@@ -8,6 +8,17 @@ authorization, approvals and workspace-specific capabilities.**
 
 The original integration slice below was staging-only. Later first-party chat, voice, identity, MCP and goal paths exist in source; verify current deployment and gates rather than inferring rollout from these historical notes.
 
+## Namespace Computer cold-start readiness
+
+The existing scoped namespace runner health endpoint is checked after admission
+and before allocation/foreground process dispatch. The maximum readiness wait
+is 30 seconds within the existing run deadline; only the credential-free
+health GET can retry. Live authorization is rechecked after the wait. The
+actual command still needs its signed nonce-bound receipt. A readiness failure
+is a pre-dispatch failure and the undispatched reservation is released. Existing
+warm sessions and legacy runner behavior are unchanged. This is a review
+candidate; Railway sleep/wake acceptance is pending.
+
 ## Universal MCP execution boundary
 
 [mcp_network_boundary.py](mcp_network_boundary.py) is the shared opt-in namespace transport for reviewed managed OAuth grants, public reads and signed HTTPS Operly delegates. It uses the same broker and separate pinned SDK v2 interpreter without replacing the legacy adapter. The API retains identity, credential persistence and exact approval authority. GitHub App write policy is explicit; no unattended writes. Current revision requires CI and live qualification.

@@ -1,5 +1,16 @@
 # Codebase change records
 
+## 2026-12-25 — Computer cold-start pre-dispatch readiness
+
+- `api/agent_platform/computer.py`: Probe the existing private namespace runner health endpoint before allocation, bounded to 30 seconds by the caller's grant. Retry only the credential-free GET during transient unavailability; verify scoped-v2 namespace identity and template readiness. No allocation or command replay, new endpoint, or authorization inferred from unsigned health.
+- `api/agent_platform/computer_run.py`: After existing admission and before dispatch fencing, wait for namespace readiness; recheck live authority afterwards. Failure releases the undispatched reservation using existing cleanup; preserve unknown effect handling after signed dispatch. Legacy and already warmed allocations keep their existing paths.
+- `api/agent_platform/run_telemetry.py`: Record the readiness boundary and its bounded duration; classify failures at that boundary as admission with no allocation dispatched, rather than conflating a health timeout with a lost command receipt.
+- `api/admin_evidence.py`: Include the readiness stage in the existing allowlisted boundary queries for foreground and durable failures. No raw error, request payload, credential or health response is recorded.
+- `api/tests/test_computer_readiness.py`: Offline regressions for cold connection failure/503 then readiness, wrong host, time bound, dispatch ordering, revocation, cleanup and ambiguity fencing, and diagnostic projection. Twelve local tests passed; CI and actual Railway sleep/wake qualification are pending.
+
+The Dec 25 production audit observed a ConnectError before the runner announced its listener. This candidate addresses that race without changing Railway capacity, idle sleep, data retention or spend policy. It cannot prove that every missing artifact was caused by cold startup, and liveness does not replace signed allocation or artifact receipts. No deployment or paid provider call.
+
+
 ## 2026-12-21 — Native event context and shared workflow acceptance
 
 - `api/agent_platform/event_registry.py`: Describe opt-in classified JSON metadata for eligible Personal HTTP operations; bound depth, size and fields, exclude sensitive namespaces and reject unclassified data. Status-only observations and committed event schemas remain valid.
