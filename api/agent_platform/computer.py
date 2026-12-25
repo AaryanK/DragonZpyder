@@ -5,6 +5,7 @@ delegate, current principal authorization, budget and approval enforcement.
 """
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 import hashlib
 import hmac
@@ -245,6 +246,43 @@ class ScopedComputerTransport(ComputerTransport):
         # Legacy and new allocations are reconciled with their ORIGINAL
         # provider/host, even during rollout or rollback.
         return self if backend == self.backend else self.from_backend(backend)
+
+    async def wait_until_ready(self, *, timeout: float) -> None:
+        """Wake the pinned namespace runner with read-only probes before dispatch.
+
+        Health is a liveness hint, never an authorization or execution receipt.
+        Do not retry a signed allocation or command after an ambiguous response.
+        """
+        if not self.backend.startswith("namespace:"):
+            return
+        end = time.monotonic() + min(timeout, 30)
+        async with httpx.AsyncClient(follow_redirects=False, trust_env=False) as http:
+            while (remaining := end - time.monotonic()) > 0:
+                try:
+                    response = await asyncio.wait_for(
+                        http.get(self.origin + "/health", timeout=min(3, remaining)),
+                        timeout=min(3, remaining),
+                    )
+                except (httpx.ConnectError, httpx.TimeoutException, httpx.RemoteProtocolError, TimeoutError):
+                    # Only the credential-free health GET is retried.
+                    pass
+                else:
+                    if response.status_code == 200:
+                        data = response.json()
+                        if (not isinstance(data, dict)
+                                or data.get("service") != "dragonzpyder-sandbox-runner"
+                                or data.get("protocol") != "scoped-v2"
+                                or data.get("namespace_host_id") != self.backend.split(":", 1)[1]
+                                or data.get("computer_runtime") is not True):
+                            raise RuntimeError("Unexpected Computer health identity")
+                        template = data.get("computer_template")
+                        if data.get("ok") is True and isinstance(template, dict) and template.get("ready") is True:
+                            return
+                    elif response.status_code not in (502, 503, 504):
+                        response.raise_for_status()
+                        raise RuntimeError("Unexpected Computer health status")
+                await asyncio.sleep(max(0, min(1, end - time.monotonic())))
+        raise TimeoutError("Computer runner readiness not confirmed before dispatch")
 
     async def mcp_operation(self, operation: dict) -> dict:
         """Internal fixed MCP dispatch, never an agent Computer tool.

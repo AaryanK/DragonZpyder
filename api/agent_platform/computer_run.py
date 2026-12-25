@@ -319,6 +319,12 @@ class ComputerRun:
                 if self._sandbox_id is None:
                     if self._admission is not None and not self._pre_reserved:
                         await self._observe("computer_admission",self._reserve_with_backpressure())
+                    # A sleeping namespace may need time to listen. Probe before
+                    # the dispatch fence; expired/revoked grants never dispatch.
+                    readiness = getattr(self._transport, "wait_until_ready", None)
+                    if callable(readiness) and getattr(self._transport, "backend", "").startswith("namespace:"):
+                        await self._observe("computer_readiness", readiness(
+                            timeout=min(30, self._time_left())))
                     # Waiting for capacity must not carry stale authorization
                     # into a paid provider allocation.
                     if self._authorize is not None:

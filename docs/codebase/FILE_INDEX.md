@@ -1,5 +1,9 @@
 # Tracked file inventory
 
+## Computer cold-start readiness regression
+
+- [`api/tests/test_computer_readiness.py`](../../api/tests/test_computer_readiness.py) — Offline namespace wake, dispatch fence, timeout/revocation, and readiness telemetry regressions.
+
 ## Native HTTP event observation additions
 
 - [`api/agent_platform/native_api_events.py`](../../api/agent_platform/native_api_events.py) — Mounted route catalogue and derived discovery metadata, trusted HTTP observation, confirmed classified metadata projection and conditional existing outbox insertion.
@@ -164,7 +168,7 @@ Shared harness, runtime, capabilities, MCP, bridges, scheduling, budgets, memory
 | [`business_canary.py`](../../api/agent_platform/business_canary.py) | Navigation hint: business canary; source behavior not independently reviewed. | Indexed |
 | [`business_canary_cli.py`](../../api/agent_platform/business_canary_cli.py) | Navigation hint: business canary cli; source behavior not independently reviewed. | Indexed |
 | [`capability_hub.py`](../../api/agent_platform/capability_hub.py) | Run-scoped provider binding and model-led schema exposure; shared gateway ceiling. | Reviewed |
-| [`computer.py`](../../api/agent_platform/computer.py) | Signed transport for existing Operly sandbox runner; not itself a bound agent tool. | Reviewed |
+| [`computer.py`](../../api/agent_platform/computer.py) | Signed transport for existing Operly sandbox runner; bounded private namespace readiness probe before dispatch; not itself a bound agent tool. | Reviewed |
 | [`delegation_trace.py`](../../api/agent_platform/delegation_trace.py) | Privacy-minimal LangChain callback measuring task invocation and overlap without prompts or outputs. | Reviewed |
 | [`eval_runner.py`](../../api/agent_platform/eval_runner.py) | Navigation hint: eval runner; source behavior not independently reviewed. | Indexed |
 | [`evaluation.py`](../../api/agent_platform/evaluation.py) | Navigation hint: evaluation; source behavior not independently reviewed. Independent benchmark profile aggregation. Exclude incomplete benchmark cost evidence. | Indexed |
@@ -900,7 +904,7 @@ These entries reconcile paths added after the documented baseline; Indexed descr
 | [`api/agent_platform/computer_artifacts.py`](../../api/agent_platform/computer_artifacts.py) | Import selected authorized files and publish verified VM exports to immutable storage. Same-run rendered-image review. Format-aware file processing. Verified import reuse and source-bound page vision. | Reviewed source; pending integrated validation |
 | [`api/agent_platform/computer_capabilities.py`](../../api/agent_platform/computer_capabilities.py) | Model-facing computer tool descriptions and declared offline template inventory; operator A/B switch; no new authority. | Source reviewed; CI/live model experiment pending |
 | [`api/agent_platform/computer_filesystem.py`](../../api/agent_platform/computer_filesystem.py) | Async Deep Agents file backend over the admitted workspace shared with Python, shell, and artifact transfer. | Reviewed |
-| [`api/agent_platform/computer_run.py`](../../api/agent_platform/computer_run.py) | Lazy scoped VM allocation, per-call authority, deadlines, serialization and cleanup receipts. Separate undispatched reservations from remote allocation; bounded pre-dispatch capacity backpressure. Select global or owner-specific stale VM reconciliation. Trusted pre-reservation and durable dispatch fence. Optional warm browser-conversation reuse preserves original lifetime and hold. | Reviewed source; pending integrated validation |
+| [`api/agent_platform/computer_run.py`](../../api/agent_platform/computer_run.py) | Lazy scoped VM allocation, per-call authority, deadlines, serialization and cleanup receipts. Separate undispatched reservations from remote allocation; bounded pre-dispatch capacity and namespace readiness waits. Select global or owner-specific stale VM reconciliation. Trusted pre-reservation and durable dispatch fence. Optional warm browser-conversation reuse preserves original lifetime and hold. | Reviewed source; pending integrated validation |
 | [`api/agent_platform/execution_contract.py`](../../api/agent_platform/execution_contract.py) | Shared bounded execution and exact current-turn checkpoint identification. Explicit artifact requirements and delivery evidence. Explicit method and source evidence. Production graph overhead budget. | Reviewed source; pending integrated validation |
 | [`api/agent_platform/media_policy.py`](../../api/agent_platform/media_policy.py) | Validate selected inline image/audio bytes and approved model/modality payloads without arbitrary remote URLs. | Reviewed source; pending integrated validation |
 | [`api/agent_platform/media_tools.py`](../../api/agent_platform/media_tools.py) | Bind scoped media tools to capped metered provider gateway, durable attempts and verified artifact publication. | Reviewed source; pending integrated validation |
@@ -915,7 +919,7 @@ These entries reconcile paths added after the documented baseline; Indexed descr
 | [`api/agent_platform/event_registry.py`](../../api/agent_platform/event_registry.py) | Registered typed event schemas, ranked intent discovery, explicit semantics, classified HTTP context and validated bounded predicates. | Reviewed source; pending integrated validation |
 | [`api/agent_platform/hatchet_library_events.py`](../../api/agent_platform/hatchet_library_events.py) | Common native Hatchet event publisher, outbox and typed named-task wake, explicit context/delay subscription drafts and owner-scoped dispatch. | Reviewed source; pending integrated validation |
 | [`api/agent_platform/execution_journal.py`](../../api/agent_platform/execution_journal.py) | Bounded append-only execution start, callback and writer-checkpoint observations; not execution authority. | Reviewed; CI pending |
-| [`api/agent_platform/run_telemetry.py`](../../api/agent_platform/run_telemetry.py) | Privacy-minimal bounded callback for observed model/tool counts, latency and token usage; cost remains gateway-owned. Provider/artifact termination codes and Command receipts. Count deduplicated observed sources. | Reviewed source; pending integrated validation |
+| [`api/agent_platform/run_telemetry.py`](../../api/agent_platform/run_telemetry.py) | Privacy-minimal bounded callback for observed model/tool counts, latency and token usage; cost remains gateway-owned. Provider/artifact termination codes, namespace readiness and Command receipts. Count deduplicated observed sources. | Reviewed source; pending integrated validation |
 | [`api/agent_platform/tool_outcomes.py`](../../api/agent_platform/tool_outcomes.py) | Classify observed native and external tool messages, distinguish unknown effects from successful results. Recognize failed web envelopes. | Reviewed source; pending integrated validation |
 | [`api/agent_platform/tool_relevance.py`](../../api/agent_platform/tool_relevance.py) | Rank authorized metadata conservatively and abstain on ambiguous matching. | Reviewed source; pending integrated validation |
 | [`api/tests/test_authoring_skills.py`](../../api/tests/test_authoring_skills.py) | Reviewed authoring skill and native artifact requirement regressions retained from retired routing tests. | Reviewed source; CI pending |

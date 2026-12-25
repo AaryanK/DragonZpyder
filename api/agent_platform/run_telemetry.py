@@ -346,7 +346,7 @@ class RunTelemetry(BaseCallbackHandler):
         # connector aliases, computer commands, or model-generated labels.
         if stage not in {"model_escalation","model_provider_fallback","model_provider_retry","pure_discovery_cache",
                          "memory_retrieval","mcp_describe","mcp_invoke","mcp_discovery",
-                         "computer_admission","computer_allocate","computer_execute","computer_cleanup",
+                         "computer_admission","computer_readiness","computer_allocate","computer_execute","computer_cleanup",
                          "computer_warm_claim","memory_context_exposure","semantic_memory_retrieval","tool_dispatch",
                          "research_search","research_source_read","research_evidence_persist","research_answer_review_persist","graph_node","retrieval"}:
             return
@@ -660,9 +660,9 @@ class RunTelemetry(BaseCallbackHandler):
                 family="computer" if stage.startswith("computer_") else "mcp" if stage.startswith("mcp_") else "native" if stage.startswith("research_") or stage in {"memory_retrieval","semantic_memory_retrieval"} else "other"
                 details.append({"sequence":len(details)+1,"call_sequence":None,
                     "operation_id":boundary.get("operation_id"),"tool_family":family,
-                    "stage":"admission" if stage=="computer_admission" else "cleanup" if stage=="computer_cleanup" else "execution",
+                    "stage":"admission" if stage in {"computer_admission","computer_readiness"} else "cleanup" if stage=="computer_cleanup" else "execution",
                     "reason_code":boundary.get("error_code") or "other",
-                    "effect_certainty":"not_dispatched" if stage=="computer_admission" and boundary["outcome"]=="denied" else "unknown"})
+                    "effect_certainty":"not_dispatched" if stage=="computer_readiness" or (stage=="computer_admission" and boundary["outcome"]=="denied") else "unknown"})
             diagnostics={}
             if details: diagnostics["tool_failure_details"]=details[:256]
             diagnostics["tool_failure_details_omitted"]=max(0,len(details)-256)
