@@ -1293,3 +1293,208 @@ def test_consensus_oauth_preset_pins_resource_and_rejects_all_action_paths(monke
     monkeypatch.setenv("DRAGONZPYDER_MCP_OAUTH_PROVIDERS_JSON",json.dumps([raw]))
     monkeypatch.delenv("DRAGONZPYDER_CONSENSUS_OAUTH_JSON")
     assert "consensus" not in m.reviewed_providers()
+
+
+def test_eight_foreground_describe_denials_preserve_exact_reason_and_correlation(manager, monkeypatch, caplog):
+    """Reproduce the production admission shape, not eight provider data calls."""
+    import json
+    from uuid import uuid4
+    from agent_platform.inference_telemetry import origin_context, operation_context, tool_operation_id
+    from agent_platform.mcp_broker import CatalogGrant, McpGrant, catalog_tools
+    from agent_platform.mcp_primitive import unified_mcp_tool, mcp_operation
+    from agent_platform.run_telemetry import RunTelemetry, safe_tool_error_code
+    from agent_platform.tool_outcomes import tool_outcome
+    service, db = manager
+    calls = []
+
+    async def refresh_denied(*args, **kwargs):
+        # Neither the sensitive provider text nor a misleading text-only
+        # invalid_grant hint is allowed to escape or force a reconnect.
+        calls.append("refresh")
+        raise RuntimeError("secret-provider-body invalid_grant secret-refresh-token-000")
+
+    async def forbidden_discovery(*args, **kwargs):
+        raise AssertionError("authorization must fail before provider tool discovery")
+
+    monkeypatch.setattr(FakeOAuth, "refresh_token", refresh_denied)
+    monkeypatch.setattr("agent_platform.mcp_managed_catalog.discover_granted_mcp_tools", forbidden_discovery)
+    async def run():
+        aliases = []
+        for _ in range(8):
+            _, alias = await connect(service)
+            await service.set_automatic_chat("owner-one", alias, True)
+            db.connections[alias]["access_expires_at"] = m._NOW() - timedelta(seconds=1)
+            aliases.append(alias)
+        entries = [CatalogGrant(McpGrant(alias, "https://archive.example.com/mcp",
+                        frozenset({"archive.example.com"}), {}, frozenset({"lookup"})),
+                        frozenset({"lookup"}), "Search documents") for alias in aliases]
+        telemetry = RunTelemetry()
+        async def authorize():
+            return True
+        catalog = ManagedMcpRunCatalog(entries, owner="owner-one", manager=service,
+            scheduled=False, authorize=authorize, automatic_account_ids=aliases, telemetry=telemetry)
+        tool = unified_mcp_tool(catalog_tools(catalog))[0]
+        request_id = str(uuid4())
+        origin_token = origin_context.set(("owner-one", request_id, None))
+        operations = []
+        try:
+            async def describe(index, alias):
+                call_id = f"test-{index}"
+                operation = tool_operation_id(call_id)
+                operations.append(operation)
+                token = operation_context.set(operation)
+                try:
+                    result = await tool.ainvoke({"type":"tool_call", "id":call_id, "name":"mcp",
+                        "args":{"operation":"describe_tool","arguments":{"provider_id":alias,"tool_name":"lookup"}}})
+                finally:
+                    operation_context.reset(token)
+                assert result.status == "error" and mcp_operation(result) == "describe_tool"
+                assert tool_outcome(result) == "failed"
+                assert safe_tool_error_code(result) == "mcp_token_refresh_failed"
+                payload = json.loads(result.content)
+                assert payload["reconnect_required"] is False and payload["executed"] is False
+                assert "secret-provider-body" not in result.content and alias not in result.content
+            await asyncio.gather(*(describe(i, alias) for i, alias in enumerate(aliases)))
+        finally:
+            origin_context.reset(origin_token)
+        boundary = telemetry.snapshot(status="completed")["boundary_events"]
+        assert len(boundary) == 8
+        assert set(x["operation_id"] for x in boundary) == set(operations)
+        assert all(x["stage"] == "mcp_describe" and x["outcome"] == "denied"
+                   and x["error_code"] == "mcp_token_refresh_failed" for x in boundary)
+        assert len(set(x["connection_key"] for x in boundary)) == 8
+        assert calls == ["refresh"] * 8
+        assert request_id in caplog.text
+        for op in operations:
+            assert op in caplog.text
+        for event in boundary:
+            assert event["connection_key"][:20] in caplog.text
+        for alias in aliases:
+            assert alias not in str(boundary) and alias not in caplog.text
+        assert "secret" not in caplog.text.lower() and "owner-one" not in caplog.text
+    asyncio.run(run())
+
+
+def test_typed_grant_denials_distinguish_consent_scope_account_and_refresh(manager, monkeypatch):
+    import json
+    from authlib.integrations.base_client.errors import OAuthError
+    from agent_platform.workspace_results import failure
+    service, db = manager
+
+    async def run():
+        _, alias = await connect(service)
+        async def assert_reason(code, *, reconnect=False, **overrides):
+            args = {"owner":"owner-one", "alias":alias, "capability":"lookup", "authorized":True, **overrides}
+            with pytest.raises(m.ConnectionDenied) as caught:
+                await service.grant(**args)
+            assert caught.value.code == code
+            contract = m.mcp_denial_contract(caught.value, describe=True)
+            assert contract["error_code"] == code and contract["reconnect_required"] is reconnect
+            assert "secret" not in str(contract)
+            assert failure(caught.value,read=True)["error_code"] == code
+            assert failure(caught.value,read=False)["status"] == "unknown"
+            assert failure(caught.value,read=False)["do_not_retry"] is True
+
+        await assert_reason("mcp_account_unavailable", owner="other-owner")
+        await assert_reason("mcp_policy_denied", authorized=False)
+        await assert_reason("mcp_policy_denied", capability="unapproved")
+        await assert_reason("mcp_consent_denied", automatic_chat=True)
+        await service.set_automatic_chat("owner-one", alias, True)
+        row = db.connections[alias]
+        row["access_expires_at"] = m._NOW() - timedelta(seconds=1)
+
+        async def expanded(*args, **kwargs):
+            return {"access_token":"secret-expanded-token", "scope":"documents.read documents.write", "expires_in":3600}
+
+        monkeypatch.setattr(FakeOAuth, "refresh_token", expanded)
+        await assert_reason("mcp_scope_mismatch")
+
+        async def invalid_grant(*args, **kwargs):
+            raise OAuthError(error="invalid_grant", description="private provider body")
+        monkeypatch.setattr(FakeOAuth, "refresh_token", invalid_grant)
+        await assert_reason("mcp_reconnect_required", reconnect=True)
+        # An invalid-grant classification still does not mutate, retry or
+        # widen authority. The app must obtain actual user consent again.
+        assert row["status"] == "active"
+        tokens = service.cipher.open("owner-one", alias, row["encrypted_tokens"])
+        tokens.pop("refresh_token", None)
+        row["encrypted_tokens"] = service.cipher.seal("owner-one", alias, tokens)
+        await assert_reason("mcp_reconnect_required", reconnect=True)
+        assert row["status"] == "expired"
+        await assert_reason("mcp_reconnect_required", reconnect=True)
+        row["status"] = "revoked"
+        await assert_reason("mcp_connection_revoked", reconnect=True)
+        assert m.mcp_denial_contract(PermissionError("secret invalid_grant"))["reconnect_required"] is False
+    asyncio.run(run())
+
+
+def test_mcp_describe_schema_rejection_not_misreported_as_reconnect(manager, monkeypatch):
+    import json
+    from agent_platform.mcp_broker import CatalogGrant, McpGrant, catalog_tools
+    from agent_platform.mcp_primitive import unified_mcp_tool
+    from agent_platform.run_telemetry import RunTelemetry, safe_tool_error_code
+    service, db = manager
+    async def run():
+        _, alias = await connect(service)
+        async def malformed(*args, **kwargs):
+            return [SimpleNamespace(name="lookup", description="test",args_schema=None)]
+        monkeypatch.setattr("agent_platform.mcp_managed_catalog.discover_granted_mcp_tools", malformed)
+        entry = CatalogGrant(McpGrant(alias,"https://archive.example.com/mcp",frozenset({"archive.example.com"}),
+                     {},frozenset({"lookup"})),frozenset({"lookup"}))
+        telemetry=RunTelemetry()
+        catalog=ManagedMcpRunCatalog([entry], owner="owner-one", manager=service, scheduled=False,telemetry=telemetry)
+        tool=unified_mcp_tool(catalog_tools(catalog))[0]
+        result=await tool.ainvoke({"type":"tool_call","name":"mcp","id":"schema-test",
+            "args":{"operation":"invoke_tool","arguments":{"provider_id":alias,"tool_name":"lookup","arguments":{}}}})
+        assert result.status=="error" and safe_tool_error_code(result)=="mcp_schema_rejected"
+        assert json.loads(result.content)["reconnect_required"] is False
+        event=telemetry.snapshot(status="completed")["boundary_events"]
+        assert len(event)==1 and event[0]["stage"]=="mcp_describe"
+        assert event[0]["outcome"]=="failed" and event[0]["error_code"]=="mcp_schema_rejected"
+    asyncio.run(run())
+
+
+def test_owner_connection_readiness_revalidates_one_reviewed_schema_without_invocation(monkeypatch):
+    from unittest.mock import AsyncMock
+    from fastapi import FastAPI, HTTPException
+    from fastapi.testclient import TestClient
+    from agent_platform import mcp_connection_http as routes, mcp_broker
+    from agent_platform.mcp_connections import ConnectionDenied
+    alias="c"+"a"*30
+    account={"connection_id":alias,"provider_id":"googledrive","status":"active","automatic_chat":True}
+    provider=SimpleNamespace(readonly_tools=frozenset({"search_files","get_file_metadata"}))
+    grant=object()
+    manager=SimpleNamespace(
+        list_connections=AsyncMock(side_effect=lambda owner:[account] if owner=="owner" else []),
+        grant=AsyncMock(return_value=grant))
+    monkeypatch.setattr(routes,"_enabled",lambda:None)
+    monkeypatch.setattr(routes,"reviewed_providers",lambda:{"googledrive":provider})
+    discovery=AsyncMock(return_value=[object()])
+    monkeypatch.setattr(mcp_broker,"discover_granted_mcp_tools",discovery)
+    async def session(request,*,changing):
+        if changing and request.headers.get("x-fixture-csrf")!="yes":
+            raise HTTPException(403,"CSRF")
+        return request.headers.get("x-fixture-owner","owner"),"session"
+    monkeypatch.setattr(routes,"_session",session)
+    app=FastAPI(); app.state.mcp_connections=manager; app.include_router(routes.router)
+    client=TestClient(app); path="/internal/mcp/connections/"+alias+"/readiness"
+    headers={"x-fixture-csrf":"yes"}
+    assert client.post(path,json={}).status_code==403
+    assert client.post(path,headers={**headers,"x-fixture-owner":"other"},json={}).status_code==404
+    manager.grant.assert_not_awaited()
+    assert client.post(path,headers=headers,json={"tool_name":"delete"}).status_code==422
+    # Only the server selects an exact reviewed read capability.
+    call=client.post(path,headers=headers,json={})
+    assert call.status_code==200 and call.json()["status"]=="ready"
+    assert call.json()["executed"] is False and "input_schema" not in call.json()
+    assert call.headers["cache-control"]=="no-store"
+    manager.grant.assert_awaited_once_with(owner="owner",alias=alias,capability="get_file_metadata",authorized=True,automatic_chat=True)
+    discovery.assert_awaited_once_with([grant],max_tools=1)
+    manager.grant.side_effect=ConnectionDenied("SECRET fixture",code="mcp_reconnect_required")
+    response=client.post(path,headers=headers,json={})
+    assert response.json()["error_code"]=="mcp_reconnect_required" and response.json()["reconnect_required"] is True
+    assert "SECRET" not in response.text
+    manager.grant.side_effect=ConnectionDenied("SECRET fixture",code="mcp_token_refresh_failed")
+    response=client.post(path,headers=headers,json={})
+    assert response.json()["error_code"]=="mcp_token_refresh_failed" and response.json()["reconnect_required"] is False
+    assert discovery.await_count==1

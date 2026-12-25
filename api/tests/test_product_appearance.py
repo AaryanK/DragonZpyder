@@ -592,6 +592,7 @@ def test_locale_and_adaptive_preferences():
     from pydantic import ValidationError
     assert snapshot(None)["preferences"]["locale"]=="en"
     assert AppearancePatch(locale="ar",adaptiveSuggestions=False).changes()=={"locale":"ar","adaptiveSuggestions":False}
+    assert AppearancePatch(locale="ru").changes()=={"locale":"ru"}
     with pytest.raises(ValidationError):
         AppearancePatch(locale="javascript:")
     with pytest.raises(ValidationError):

@@ -29,8 +29,46 @@ _MAX_METADATA = 32768
 _NOW = lambda: datetime.now(timezone.utc)
 
 
+# Fixed, locally produced categories only. Never expose raw provider text,
+# connection aliases, credentials, or permission details about another owner.
+MCP_DENIAL_HINTS = {
+    "mcp_account_unavailable": "This selected app connection is unavailable. Check Connected Apps.",
+    "mcp_connection_revoked": "This app connection was revoked. Connect it again to use it.",
+    "mcp_policy_denied": "This capability is not permitted in the current request.",
+    "mcp_consent_denied": "This app is not authorized for automatic use. Review its permissions in Connected Apps.",
+    "mcp_scope_mismatch": "The current app permissions do not cover this operation. Review the granted permissions.",
+    "mcp_token_refresh_failed": "We could not refresh this app connection. Try again later or review Connected Apps.",
+    "mcp_reconnect_required": "The app's authorization is no longer usable. Reconnect it in Connected Apps.",
+    "mcp_schema_rejected": "The app's current tool schema is unavailable or invalid. Describe the tool again.",
+    "mcp_catalog_denied": "This tool is not in the authorized catalog for the current request.",
+    "mcp_operation_quota_exhausted": "This request has reached its MCP operation allowance.",
+}
+MCP_RECONNECT_CODES = frozenset({"mcp_connection_revoked", "mcp_reconnect_required"})
+
+
 class ConnectionDenied(PermissionError):
-    pass
+    """Fail-closed connection error with an optional producer-owned reason."""
+    def __init__(self, message, *, code=None):
+        super().__init__(message)
+        self.code = code if isinstance(code, str) and code in MCP_DENIAL_HINTS else None
+
+
+def mcp_denial_code(error):
+    if isinstance(error, ConnectionDenied) and error.code in MCP_DENIAL_HINTS:
+        return error.code
+    return "permission_denied"
+
+
+def mcp_denial_contract(error, *, describe=False):
+    code = mcp_denial_code(error)
+    result = {"status": "failed", "error_code": code,
+              "message": MCP_DENIAL_HINTS.get(code, "MCP capability not authorized for this request."),
+              "reconnect_required": code in MCP_RECONNECT_CODES,
+              "retryable": False}
+    if describe:
+        # Metadata denial never performs the requested provider data operation.
+        result["executed"] = False
+    return result
 
 
 class NativeCallbackPending(ConnectionDenied):
@@ -407,14 +445,14 @@ def reviewed_providers() -> dict[str, ReviewedProvider]:
 def require_gate() -> None:
     if (os.getenv("DRAGONZPYDER_MCP_USER_CONNECTIONS_ENABLED") != "1"
             or os.getenv("DRAGONZPYDER_MCP_EGRESS_FIREWALL_ENFORCED") != "1"):
-        raise ConnectionDenied("Third-party MCP connections are disabled")
+        raise ConnectionDenied("Third-party MCP connections are disabled", code="mcp_policy_denied")
     if (os.getenv("RAILWAY_ENVIRONMENT_NAME", "").lower() == "production"
             and os.getenv("DRAGONZPYDER_MCP_USER_CONNECTIONS_PRODUCTION_APPROVED") != "1"):
-        raise ConnectionDenied("Third-party MCP production rollout is forbidden")
+        raise ConnectionDenied("Third-party MCP production rollout is forbidden", code="mcp_policy_denied")
     if os.getenv("RAILWAY_ENVIRONMENT_NAME", "").lower() == "production":
         from .mcp_network_boundary import enabled
         if not enabled():
-            raise ConnectionDenied("Production requires the qualified MCP namespace boundary")
+            raise ConnectionDenied("Production requires the qualified MCP namespace boundary", code="mcp_policy_denied")
         # Managed, anonymous reviewed, and signed Operly grants route through
         # the same namespace when configured; individual policies still apply.
 
@@ -453,7 +491,7 @@ class CredentialCipher:
                 raise ValueError("Encrypted principal mismatch")
             return data["payload"]
         except (InvalidToken, ValueError, KeyError, TypeError, UnicodeError) as error:
-            raise ConnectionDenied("Stored MCP credentials rejected") from error
+            raise ConnectionDenied("Stored MCP credentials rejected", code="mcp_account_unavailable") from error
 
 
 async def _json_get(client: httpx.AsyncClient, url: str) -> dict:
@@ -609,7 +647,7 @@ class OAuthConnectionManager:
         if not provider or not owner or len(session_secret) < 20 or len(label) > 80:
             raise ConnectionDenied("Invalid connection request")
         if provider.provider_id=="consensus" and automatic_actions:
-            raise ConnectionDenied("Consensus is reviewed for foreground search only")
+            raise ConnectionDenied("Consensus is reviewed for foreground search only", code="mcp_policy_denied")
         from .google_workspace_mcp import provider_is_google
         scopes=provider.requested_scopes
         if requested_scopes is not None:
@@ -841,7 +879,7 @@ class OAuthConnectionManager:
                 if not row or not row["encrypted_tokens"] or row["provider_id"] not in reviewed_providers():
                     raise ConnectionDenied("Active reviewed account required")
                 if row["provider_id"]=="consensus" and actions:
-                    raise ConnectionDenied("Consensus is reviewed for foreground search only")
+                    raise ConnectionDenied("Consensus is reviewed for foreground search only", code="mcp_policy_denied")
                 tokens = self.cipher.open(owner, alias, row["encrypted_tokens"])
                 tokens["automatic_chat"] = enabled
                 if actions is not None or not enabled:
@@ -951,13 +989,19 @@ class OAuthConnectionManager:
         except Exception as error:
             # Fail closed, leave encrypted old credentials for a later transient
             # retry. Never retry an MCP tool invocation after uncertain effects.
-            raise ConnectionDenied("OAuth token refresh unavailable") from error
+            # The OAuth protocol's typed invalid_grant means the refresh
+            # authorization is no longer usable. Generic transport and metadata
+            # failures are not proof that consent needs to be renewed.
+            from authlib.integrations.base_client.errors import OAuthError
+            code = ("mcp_reconnect_required" if isinstance(error, OAuthError)
+                    and error.error == "invalid_grant" else "mcp_token_refresh_failed")
+            raise ConnectionDenied("OAuth token refresh unavailable", code=code) from error
         finally:
             if own:
                 await http.aclose()
         granted = _scopes(updated.get("scope", tokens["scope"]))
         if not set(granted) <= set(row["granted_scopes"]):
-            raise ConnectionDenied("OAuth refresh expanded scopes")
+            raise ConnectionDenied("OAuth refresh expanded scopes", code="mcp_scope_mismatch")
         automatic_chat = tokens.get("automatic_chat") is True
         automatic_actions = automatic_chat and tokens.get("automatic_actions") is True
         tokens = {"access_token": updated["access_token"],
@@ -1091,9 +1135,9 @@ class OAuthConnectionManager:
                      catalog=False,dynamic_action=False,foreground_action=False):
         require_gate()
         if not authorized:
-            raise ConnectionDenied("DragonZpyder capability policy denied")
+            raise ConnectionDenied("DragonZpyder capability policy denied", code="mcp_policy_denied")
         if not isinstance(alias, str) or not re.fullmatch(r"c[a-f0-9]{30}", alias):
-            raise ConnectionDenied("Invalid explicit account selection")
+            raise ConnectionDenied("Invalid explicit account selection", code="mcp_catalog_denied")
         async with self.pool.acquire() as db:
             async with db.transaction():
                 row = await db.fetchrow(
@@ -1103,17 +1147,25 @@ class OAuthConnectionManager:
                        WHERE owner_id=$1 AND public_alias=$2 FOR UPDATE""",
                     owner, alias,
                 )
-                if not row or row["status"] != "active" or row["encrypted_tokens"] is None:
-                    raise ConnectionDenied("MCP account unavailable or revoked")
+                if not row:
+                    # An unknown or cross-owner alias must never reveal whether
+                    # a connection exists for a different principal.
+                    raise ConnectionDenied("MCP account unavailable or revoked", code="mcp_account_unavailable")
+                if row["status"] == "revoked":
+                    raise ConnectionDenied("MCP account revoked", code="mcp_connection_revoked")
+                if row["status"] == "expired":
+                    raise ConnectionDenied("OAuth access expired; reconnect required", code="mcp_reconnect_required")
+                if row["status"] != "active" or row["encrypted_tokens"] is None:
+                    raise ConnectionDenied("MCP account unavailable or revoked", code="mcp_account_unavailable")
                 provider = reviewed_providers().get(row["provider_id"])
                 if (not provider or provider.mcp_url != row["resource"] or provider.issuer != row["issuer"]):
-                    raise ConnectionDenied("MCP connection no longer approved")
+                    raise ConnectionDenied("MCP connection no longer approved", code="mcp_policy_denied")
                 if provider.provider_id=="consensus" and (dynamic_action or action or primitive_kind or foreground_action):
-                    raise ConnectionDenied("Consensus is reviewed for foreground search only")
+                    raise ConnectionDenied("Consensus is reviewed for foreground search only", code="mcp_policy_denied")
                 if catalog or dynamic_action:
                     from .mcp_network_boundary import enabled as namespace_enabled
                     if not namespace_enabled() or provider.provider_id=="operly":
-                        raise ConnectionDenied("Live third-party catalog unavailable")
+                        raise ConnectionDenied("Live third-party catalog unavailable", code="mcp_policy_denied")
                     if catalog:
                         # A metadata request must never manufacture an executable tool grant.
                         # Keep the existing anchor for reviewed providers; new discovery-only
@@ -1122,28 +1174,28 @@ class OAuthConnectionManager:
                     elif (provider.sdk_mode!="sdk_auto" or not isinstance(capability,str)
                             or not _TOOL.fullmatch(capability)
                             or capability in provider.readonly_tools or capability in dict(provider.approval_tools)):
-                        raise ConnectionDenied("Dynamic action unavailable")
+                        raise ConnectionDenied("Dynamic action unavailable", code="mcp_policy_denied")
                 approved=(dict(provider.approval_tools) if action else provider.readonly_tools if primitive_kind is None else
                           provider.resource_uris if primitive_kind=="resource" else
                           provider.prompt_names if primitive_kind=="prompt" else frozenset())
                 if (not (dynamic_action or catalog) and capability not in approved) or ((primitive_kind or action) and provider.sdk_mode!="sdk_auto"):
-                    raise ConnectionDenied("MCP capability no longer approved")
+                    raise ConnectionDenied("MCP capability no longer approved", code="mcp_policy_denied")
                 required=set(dict(provider.approval_tools).get(capability,())) if action else set()
                 app_required=dict(provider.app_permissions).get(capability) if action else None
                 if action and ((not required and not app_required) or not required<=set(row["granted_scopes"])):
-                    raise ConnectionDenied("Required action scopes unavailable")
+                    raise ConnectionDenied("Required action scopes unavailable", code="mcp_scope_mismatch")
                 tokens = self.cipher.open(owner, alias, row["encrypted_tokens"])
                 if automatic_chat and tokens.get("automatic_chat") is not True:
-                    raise ConnectionDenied("Automatic chat access is not authorized")
+                    raise ConnectionDenied("Automatic chat access is not authorized", code="mcp_consent_denied")
                 if foreground_action and (not (dynamic_action or (action and capability in provider.routine_action_tools)) or tokens.get("automatic_chat") is not True or tokens.get("automatic_actions") is not True):
-                    raise ConnectionDenied("Foreground action consent unavailable")
+                    raise ConnectionDenied("Foreground action consent unavailable", code="mcp_consent_denied")
                 expires = row["access_expires_at"]
                 if not expires or expires <= _NOW() + timedelta(seconds=60):
                     tokens = await self._refresh_locked(db, row, owner, alias, tokens, provider)
         if tokens is None:
-            raise ConnectionDenied("OAuth access expired; reconnect required")
+            raise ConnectionDenied("OAuth access expired; reconnect required", code="mcp_reconnect_required")
         if action and not required<=set(tokens.get("scope",[])):
-            raise ConnectionDenied("Action scope revoked or reduced")
+            raise ConnectionDenied("Action scope revoked or reduced", code="mcp_scope_mismatch")
         # Import only here: no OAuth secret is serialized to a LangGraph state.
         from .mcp_broker import McpGrant
         from .mcp_network_boundary import enabled as namespace_enabled

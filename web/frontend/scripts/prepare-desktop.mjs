@@ -9,31 +9,18 @@ import { mkdirSync, writeFileSync, copyFileSync, readFileSync } from "node:fs";
 import { PNG } from "pngjs";
 
 const dist = resolve(dirname(fileURLToPath(import.meta.url)), "../../dist");
-const commit = "76009b2b88c46ae2e9e1d0cb543345a19f2ef71c";
-const base = "https://raw.githubusercontent.com/AaryanK/DragonZpyder-Landing/"+commit+"/";
-const assets = [
-  { name: "operly_logo.png", dest: "brand-operly.png", sha: "46d62298df18aecc16aac9caf4e17475d080db5d", maxBytes: 2_000_000 },
-];
+// Verbatim Operly logo from DragonZpyder-Landing commit
+// 76009b2b88c46ae2e9e1d0cb543345a19f2ef71c:operly_logo.png.
+// Vendored to remove a remote brand-asset dependency from every Web build.
+const operlyAsset = { name: "operly_logo.png", dest: "brand-operly.png", sha: "46d62298df18aecc16aac9caf4e17475d080db5d", maxBytes: 2_000_000 };
 const PNG_SIGNATURE = Buffer.from([137,80,78,71,13,10,26,10]);
-async function download(asset) {
-  const url = base + asset.name;
-  let lastError;
-  for (let attempt=0;attempt<3;attempt++) {
-    try {
-      const response = await fetch(url, { signal: AbortSignal.timeout(20_000) });
-      if (!response.ok) throw new Error("HTTP "+response.status+" for "+asset.name);
-      const bytes = Buffer.from(await response.arrayBuffer());
-      if (bytes.length < 100 || bytes.length > asset.maxBytes) throw new Error("Unexpected image size for "+asset.name);
-      if (!bytes.subarray(0,8).equals(PNG_SIGNATURE)) throw new Error("Not a PNG: "+asset.name);
-      const gitBlobHash = createHash("sha1").update(Buffer.from("blob "+bytes.length+"\0")).update(bytes).digest("hex");
-      if (gitBlobHash !== asset.sha) throw new Error("Official "+asset.name+" hash differs from pinned brand source");
-      return bytes;
-    } catch (err) {
-      lastError = err;
-      if (attempt < 2) await new Promise(done => setTimeout(done,(attempt+1)*500));
-    }
-  }
-  throw lastError;
+function readOperlyLogo(asset) {
+  const bytes = readFileSync(resolve(import.meta.dirname, "../src/operly-logo-pinned.png"));
+  if (bytes.length < 100 || bytes.length > asset.maxBytes) throw new Error("Unexpected image size for "+asset.name);
+  if (!bytes.subarray(0,8).equals(PNG_SIGNATURE)) throw new Error("Not a PNG: "+asset.name);
+  const gitBlobHash = createHash("sha1").update(Buffer.from("blob "+bytes.length+"\0")).update(bytes).digest("hex");
+  if (gitBlobHash !== asset.sha) throw new Error("Official "+asset.name+" hash differs from pinned brand source");
+  return bytes;
 }
 // Constrained vector master: straight polygon subpaths, even-odd holes, solid fill.
 const master = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), "../src/dz-mark.svg"), "utf8");
@@ -79,8 +66,7 @@ const appRoot=resolve(dist,"..");
 for (const name of ["app.css","mesh.css","workspace.css","ui-v1.css","account.css"]) {
   copyFileSync(resolve(appRoot,name),resolve(dist,name));
 }
-const data = await Promise.all(assets.map(download));
-for(let i=0;i<assets.length;i++) writeFileSync(resolve(dist,assets[i].dest),data[i]);
+writeFileSync(resolve(dist,operlyAsset.dest),readOperlyLogo(operlyAsset));
 writeFileSync(resolve(dist,"dz-mark.svg"),master);
 writeFileSync(resolve(dist,"brand-icon.png"),monogramPng(128));
 writeFileSync(resolve(dist,"brand-logo.png"),monogramPng(512));

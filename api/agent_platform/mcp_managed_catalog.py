@@ -22,7 +22,8 @@ from .mcp_broker import (
     discover_granted_mcp_tools, input_schema, schema_digest,
     invoke_granted_mcp_tool, tool_alias,
 )
-from .mcp_connections import ConnectionDenied, OAuthConnectionManager, reviewed_providers
+from .mcp_connections import (ConnectionDenied, OAuthConnectionManager, reviewed_providers,
+                              mcp_denial_code, mcp_denial_contract)
 
 # Non-secret metadata only, process-local, bounded and never checkpointed.
 # Every cache access follows a fresh grant and the isolated host independently
@@ -33,6 +34,31 @@ _SCHEMA_CACHE_MAX = 512
 _ADVERTISED_CACHE_MAX = 128
 _ADVERTISED_CACHE = OrderedDict()
 _log = logging.getLogger("uvicorn.error")
+
+
+def _log_operation_failure(kind, outcome, code, key):
+    # Only verified, server-derived IDs and fixed reason codes cross this
+    # boundary. Do not log the model's tool name, args, alias or exceptions.
+    from .inference_telemetry import current_operation_id, origin_context
+    from uuid import UUID
+    request_id = None
+    origin = origin_context.get()
+    if isinstance(origin, tuple) and len(origin) == 3:
+        try:
+            request_id = str(UUID(str(origin[1])))
+        except (TypeError, ValueError, AttributeError):
+            pass
+    trace_id = None
+    try:
+        from opentelemetry.trace import get_current_span
+        context = get_current_span().get_span_context()
+        if context.is_valid:
+            trace_id = f"{context.trace_id:032x}"
+    except ImportError:
+        pass
+    _log.warning("MCP operation outcome=%s stage=mcp_%s error_code=%s request_id=%s operation_id=%s "
+                 "trace_id=%s connection_reference=%s", outcome, kind, code, request_id or "none",
+                 current_operation_id() or "none", trace_id or "none", key[:20] if key else "none")
 
 
 class ManagedMcpRunCatalog(McpRunCatalog):
@@ -74,6 +100,7 @@ class ManagedMcpRunCatalog(McpRunCatalog):
     async def _operation(self, kind, provider_id=None):
         started=monotonic()
         outcome="unknown"
+        error_code=None
         # Connection aliases are random, owner-scoped identifiers. Never hash
         # arbitrary model-supplied strings or unselected accounts.
         key=None
@@ -82,7 +109,7 @@ class ManagedMcpRunCatalog(McpRunCatalog):
         try:
             async with self._quota_lock:
                 if monotonic() >= self._deadline or self._remaining[kind] <= 0:
-                    raise ConnectionDenied("MCP run operation allowance exhausted")
+                    raise ConnectionDenied("MCP run operation allowance exhausted", code="mcp_operation_quota_exhausted")
                 self._remaining[kind] -= 1
             # Includes concurrency wait and all provider I/O.
             async with asyncio.timeout(max(0.001, self._deadline-monotonic())):
@@ -91,16 +118,24 @@ class ManagedMcpRunCatalog(McpRunCatalog):
             outcome="returned"
         except asyncio.CancelledError:
             outcome="cancelled"
+            error_code="cancelled"
             raise
-        except (ConnectionDenied,PermissionError):
-            outcome="denied"
+        except PermissionError as exc:
+            error_code=mcp_denial_code(exc)
+            # Provider schema rejection is not proof of a consent denial.
+            outcome="failed" if error_code=="mcp_schema_rejected" else "denied"
             raise
-        except Exception:
+        except Exception as exc:
             outcome="failed"
+            from .mcp_network_boundary import child_failure
+            error_code=child_failure(exc)
             raise
         finally:
             if self.telemetry is not None:
-                self.telemetry.record_boundary("mcp_"+kind,outcome,duration_ms=(monotonic()-started)*1000,connection_key=key)
+                self.telemetry.record_boundary("mcp_"+kind,outcome,duration_ms=(monotonic()-started)*1000,
+                    connection_key=key,error_code=error_code)
+            if error_code is not None:
+                _log_operation_failure(kind, outcome, error_code, key)
 
 
     async def _fresh_grant(self, provider_id: str, tool_name: str):
@@ -117,7 +152,7 @@ class ManagedMcpRunCatalog(McpRunCatalog):
             current = McpRunCatalog(reviewed_public_catalog_entries(enabled_flag=FIRST_PARTY_PUBLIC_FLAG))
             fresh = current._one(provider_id, tool_name)
             if fresh != selected or fresh.headers:
-                raise ConnectionDenied("Public MCP grant changed")
+                raise ConnectionDenied("Public MCP grant changed", code="mcp_policy_denied")
             return fresh
         if self.scheduled:
             # Recheck unattended-specific policy, not just ordinary read
@@ -127,12 +162,12 @@ class ManagedMcpRunCatalog(McpRunCatalog):
                          and x["status"]=="active"),None)
             provider=reviewed_providers().get(record["provider_id"]) if record else None
             if not provider or tool_name not in provider.scheduled_tools:
-                raise ConnectionDenied("Unattended capability no longer approved")
+                raise ConnectionDenied("Unattended capability no longer approved", code="mcp_policy_denied")
         if self._durable_accounts:
             from .mcp_durable_grants import verify_connector
             policy=self._durable_accounts.get(provider_id)
             if not policy or tool_name not in policy["tool_names"]:
-                raise ConnectionDenied("Tool outside exact workflow grant")
+                raise ConnectionDenied("Tool outside exact workflow grant", code="mcp_policy_denied")
             await verify_connector(self.manager,self.owner,policy)
         grant = await self.manager.grant(
             owner=self.owner, alias=provider_id, capability=tool_name,
@@ -175,7 +210,7 @@ class ManagedMcpRunCatalog(McpRunCatalog):
         tools = await asyncio.wait_for(
             discover_granted_mcp_tools([grant], max_tools=1), timeout=20)
         if len(tools) != 1:
-            raise ConnectionDenied("Exact selected MCP capability unavailable")
+            raise ConnectionDenied("Exact selected MCP capability unavailable", code="mcp_schema_rejected")
         tool = tools[0]
         _log.info("MCP schema cache=miss auth_ms=%d discovery_ms=%d",
                   (authorized-started)*1000, (monotonic()-authorized)*1000)
@@ -200,9 +235,12 @@ class ManagedMcpRunCatalog(McpRunCatalog):
 
     async def _describe(self, provider_id: str, tool_name: str, *, cached_only=False) -> dict:
         grant, tool = await self._resolve(provider_id, tool_name, cached_only=cached_only)
-        schema = input_schema(tool)
-        if len(json.dumps(schema, default=str).encode()) > 32000:
-            raise ConnectionDenied("MCP tool schema too large")
+        try:
+            schema = input_schema(tool)
+            if len(json.dumps(schema, default=str).encode()) > 32000:
+                raise ValueError("MCP tool schema too large")
+        except (ValueError, TypeError) as exc:
+            raise ConnectionDenied("MCP tool schema rejected", code="mcp_schema_rejected") from exc
         # An untrusted server may echo the received bearer credential in its
         # tool description or JSON schema. Redact before LangGraph sees it.
         token = grant.headers.get("Authorization", "")[7:]
@@ -233,7 +271,7 @@ class ManagedMcpRunCatalog(McpRunCatalog):
                 # Reviewed Google reads can themselves require provider approval.
                 # Reuse the same encrypted action fence without write consent.
                 if schema_digest(input_schema(tool))!=schema_sha256:
-                    raise ConnectionDenied("MCP schema changed; describe again")
+                    raise ConnectionDenied("MCP schema changed; describe again", code="mcp_schema_rejected")
                 draft=await mcp_actions.prepare(self.manager,owner=self.owner,alias=provider_id,
                     capability=tool_name,arguments=arguments,conversation_id=self.conversation_id,
                     automatic_chat=provider_id in self._automatic_accounts,
@@ -243,7 +281,7 @@ class ManagedMcpRunCatalog(McpRunCatalog):
                     **({"recovery_scope":self._recovery_scope} if self._recovery_scope is not None else {}))
                 return await _dispatch_foreground_draft(self,draft,self._routine_request)
         if workspace_preview_run_id is not None:
-            raise ConnectionDenied("Trusted Workspace preview path unavailable")
+            raise ConnectionDenied("Trusted Workspace preview path unavailable", code="mcp_policy_denied")
 
         started = monotonic()
         for attempt in range(2):
@@ -969,8 +1007,8 @@ def _direct_read_tool(catalog, info):
             # Reauthorizes live connection, checks exact current schema, then
             # uses the same metered/authorized broker path as invoke_tool.
             return await catalog.invoke(provider, capability, arguments, digest)
-        except (PermissionError, ConnectionDenied):
-            raise ToolException("Read connection no longer authorized") from None
+        except PermissionError as exc:
+            raise ToolException(json.dumps(mcp_denial_contract(exc))) from None
         except ValueError:
             raise ToolException("Arguments or current schema rejected; use describe_tool") from None
         except Exception as exc:
@@ -1036,6 +1074,7 @@ async def managed_catalog_tools(
     started=monotonic()
     outcome="unknown"
     count=None
+    error_code=None
     try:
         tools=await _managed_catalog_tools(manager=manager,owner=owner,
             selected_account_ids=selected_account_ids,scheduled=scheduled,objective=objective,
@@ -1047,16 +1086,22 @@ async def managed_catalog_tools(
         return tools
     except asyncio.CancelledError:
         outcome="cancelled"
+        error_code="cancelled"
         raise
-    except (ConnectionDenied,PermissionError):
+    except PermissionError as exc:
         outcome="denied"
+        error_code=mcp_denial_code(exc)
         raise
-    except Exception:
+    except Exception as exc:
         outcome="failed"
+        from .mcp_network_boundary import child_failure
+        error_code=child_failure(exc)
         raise
     finally:
         if telemetry is not None:
-            telemetry.record_boundary("mcp_discovery",outcome,duration_ms=(monotonic()-started)*1000,result_count=count)
+            telemetry.record_boundary("mcp_discovery",outcome,duration_ms=(monotonic()-started)*1000,result_count=count,error_code=error_code)
+        if error_code is not None:
+            _log_operation_failure("discovery",outcome,error_code,None)
 
 
 async def _managed_catalog_tools(
@@ -1074,17 +1119,17 @@ async def _managed_catalog_tools(
     scheduled runs use separately authorized read capabilities.
     """
     if len(selected_account_ids) > 10 or len(set(selected_account_ids)) != len(selected_account_ids):
-        raise ConnectionDenied("Ambiguous or excessive account selections")
+        raise ConnectionDenied("Ambiguous or excessive account selections", code="mcp_catalog_denied")
     automatic = frozenset(automatic_account_ids)
     action_only = frozenset(action_only_account_ids)
     if action_only and (not scheduled or authorize is None or durable_grant is not None
                         or not action_only <= set(selected_account_ids)):
-        raise ConnectionDenied("Invalid scheduled action account scope")
+        raise ConnectionDenied("Invalid scheduled action account scope", code="mcp_policy_denied")
     if (automatic and (scheduled or durable_grant is not None or not authorize)
             or len(automatic) > 100 or automatic.intersection(selected_account_ids)):
-        raise ConnectionDenied("Invalid automatic foreground scope")
+        raise ConnectionDenied("Invalid automatic foreground scope", code="mcp_policy_denied")
     if public_entries and (scheduled or authorize is None or durable_grant is not None):
-        raise ConnectionDenied("Invalid public MCP scope")
+        raise ConnectionDenied("Invalid public MCP scope", code="mcp_policy_denied")
     if not selected_account_ids and not automatic and not public_entries:
         return []
     active = {
@@ -1094,7 +1139,7 @@ async def _managed_catalog_tools(
     reviewed = reviewed_providers()
     scoped={x["connection_id"]:x for x in durable_grant["accounts"]} if durable_grant else {}
     if durable_grant is not None and (not scheduled or durable_grant["owner_id"]!=owner or set(scoped)!=set(selected_account_ids)):
-        raise ConnectionDenied("Invalid durable MCP grant binding")
+        raise ConnectionDenied("Invalid durable MCP grant binding", code="mcp_policy_denied")
     entries = list(public_entries)
     primitives=[]
     actions=[]
@@ -1105,12 +1150,12 @@ async def _managed_catalog_tools(
         if not record or (alias in automatic and record.get("automatic_chat") is not True):
             if alias in automatic:
                 continue
-            raise ConnectionDenied("Selected account is not available to user")
+            raise ConnectionDenied("Selected account is not available to user", code="mcp_account_unavailable")
         provider = reviewed.get(record["provider_id"])
         if not provider:
             if alias in automatic:
                 continue
-            raise ConnectionDenied("Account provider is no longer reviewed")
+            raise ConnectionDenied("Account provider is no longer reviewed", code="mcp_policy_denied")
         # All reviewed foreground categories are discoverable. Actual
         # mutations still require the separate immutable action approval.
         if not scheduled:
@@ -1129,7 +1174,7 @@ async def _managed_catalog_tools(
         if not names:
             if alias in automatic or (not scheduled and alias in live_aliases) or alias in action_only:
                 continue
-            raise ConnectionDenied("No separately approved unattended capabilities")
+            raise ConnectionDenied("No separately approved unattended capabilities", code="mcp_policy_denied")
         entries.append(CatalogGrant(
             McpGrant(alias, provider.mcp_url,
                      frozenset({urlsplit(provider.mcp_url).hostname}),

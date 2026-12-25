@@ -2404,6 +2404,10 @@ def _attach_history_source_evidence(rows, evidence_rows):
                 "tool_names": names("tool_names"),
                 "failed_tool_names": names("failed_tool_names"),
                 "failed_tool_count": execution["failed_tool_count"],
+                **({"pending_approval_tool_count": execution["pending_approval_tool_count"],
+                    "pending_approval_tool_names": names("pending_approval_tool_names")}
+                   if type(execution.get("pending_approval_tool_count")) is int
+                   and 0 <= execution["pending_approval_tool_count"] <= 100 else {}),
                 "status": execution["status"], "objective_verified": False,
                 **({"objective_checks":validated_objective_checks(execution["objective_checks"])} if execution.get("objective_checks") else {}),
             }
@@ -3298,6 +3302,41 @@ def _server_automatic_tools(payload: ChatInput, authority=None) -> bool:
     return authority is None and payload.request_id is not None
 
 
+def _native_foreground_intents(message: str, attachments=()) -> frozenset[str]:
+    """Select small native families from the authorized objective, never tool output.
+
+    This is presentation/discovery routing only. Readiness, authenticated current
+    owner consent, attachment scope, and per-operation authority are enforced
+    independently by the existing bindings. An ordinary greeting selects none.
+    """
+    text = message.casefold()
+    intents = set()
+    if re.search(r"\b(?:personal memory|saved memor(?:y|ies)|memory recall|remember about|do you remember|what (?:do|did) you remember|what (?:do|did) you know about me|recall my|recall what|saved (?:fact|preference)s?|my preferences|my usual)\b", text):
+        intents.add("memory")
+    if re.search(r"\b(previous|earlier|past|prior|last) (?:conversation|chat|discussion|message)s?\b|\bwhat did (?:i|we) (?:say|discuss|talk about)\b", text):
+        intents.add("history")
+    if re.search(r"\b(?:native |shared |saved |my |our )?(?:shared application|shared spreadsheet|shared table|native spreadsheet|native table|saved dataset|workspace dataset)s?\b", text):
+        intents.add("shared")
+        if (re.search(r"\b(?:edit|update|change|modify|replace|add to|remove from|delete from|save changes to)\b.{0,80}\b(?:shared|native|saved|workspace)\b", text)
+                and not re.search(r"\b(?:do not|don't|never|no|without|avoid|not to)\b.{0,30}\b(?:edit|update|change|modify|write|delete|save)\b", text)):
+            intents.add("shared_write")
+    if re.search(r"\b(?:genui|widget|dashboard|chart|diagram|graph|calculator|interactive|editable (?:comparison|table|form)|comparison table|visuali[sz]ation|plot|simulation|workspace layout)\b", text):
+        intents.add("surface")
+    if re.search(r"\b(?:generate|create|make|produce|record|synthesi[sz]e|render)\b.{0,90}\b(?:speech|voice[- ]?over|narration|audio clip|mp3|spoken audio)\b|\b(?:read|say|speak)\b.{0,90}\b(?:aloud|out loud|as audio)\b|\btext[- ]to[- ]speech\b", text):
+        intents.add("speech")
+    if re.search(r"\b(?:generate|create|make|draw|produce|render)\b.{0,80}\b(?:image|picture|illustration|poster|photo)\b", text):
+        intents.add("image")
+    for meta in attachments:
+        if not isinstance(meta, dict):
+            continue
+        mime = meta.get("content_type", "")
+        if isinstance(mime, str) and mime.startswith("image/"):
+            intents.add("vision")
+        if isinstance(mime, str) and mime.startswith("audio/"):
+            intents.add("transcribe")
+    return frozenset(intents)
+
+
 def _automatic_durable_requested(payload: ChatInput, authority=None) -> bool:
     """Legacy direct-dispatch consent signal, NOT a tool-discovery gate.
 
@@ -4108,6 +4147,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         recovery_scope.get("computer_only") is True if recovery_scope is not None else computer_only_text_enabled()
     )
     artifact_tools = []
+    attachments = []
     quality_receipts = {}
     research_source_records={}
     research_source_persist=None
@@ -4182,6 +4222,20 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             research_answer_review["persist"]=bind_answer_review_store(_conversation_db,owner=user,
                 conversation_id=conversation_id,run_id=payload.request_id,objective=objective_message)
     automatic = _server_automatic_tools(payload, authority) and recovery_authority is None
+    # The reduced profile stays in place. Only ordinary authenticated,
+    # ledger-backed foreground text turns acquire native presentation/context
+    # capabilities. Recovery cannot discover new native authority.
+    native_intents = (_native_foreground_intents(objective_message, attachments)
+                      if computer_only and automatic else frozenset())
+    requested_media = native_intents & {"speech", "image", "transcribe", "vision"}
+    native_admission = {}
+    native_families = {"memory":"memory", "history":"history", "surface":"genui",
+                       "shared":"shared_app", "image":"media_image", "vision":"media_vision",
+                       "speech":"media_speech", "transcribe":"media_transcription"}
+    if computer_only and automatic:
+        native_admission = {family: ("unavailable", "not_ready") if intent in native_intents
+                            else ("not_requested", "not_relevant")
+                            for intent, family in native_families.items()}
     workflow_eligible=(automatic or bool(recovery_scope and recovery_scope.get("durable"))) and payload.interaction_modality=="text"
     workflow_origin=UUID(recovery_scope["root"]) if recovery_scope and recovery_scope.get("durable") else payload.request_id
     prior_workflow=recovery_scope.get("workflow_state") if recovery_scope else None
@@ -4192,7 +4246,11 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     event_confirmation_id=parse_event_confirmation(payload.message) if workflow_eligible else None
     media_run=None
     from .media_tools import enabled as automatic_media_enabled
-    if not computer_only and (payload.allow_media or (automatic and automatic_media_enabled())):
+    if requested_media and not automatic_media_enabled():
+        for kind in requested_media:
+            native_admission[native_families[kind]] = ("unavailable", "feature_disabled")
+    if ((not computer_only and (payload.allow_media or (automatic and automatic_media_enabled())))
+            or (computer_only and requested_media and automatic_media_enabled())):
         from .media_tools import MediaRun
         async def authorize_media():
             if recovery_authority is not None:
@@ -4205,6 +4263,17 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 db_factory=_conversation_db,authorize=authorize_media,http=request.app.state.http,
                 **({"recovery_origins":recovery_scope["origins"]} if recovery_scope else {}),
                 **conversation_artifact_scope)
+            if computer_only:
+                # Bind only modalities relevant to the original objective and
+                # selected attachment types, preserving the metered gateway.
+                media_run.operations = {kind: spec for kind, spec in media_run.operations.items()
+                                        if kind in requested_media}
+                for kind in requested_media:
+                    native_admission[native_families[kind]] = (
+                        ("admitted", "relevant_context" if kind in {"vision", "transcribe"} else "explicit_request")
+                        if kind in media_run.operations else ("unavailable", "missing_binding"))
+                if not media_run.operations:
+                    media_run = None
         except (ValueError,RuntimeError):
             if payload.allow_media:
                 raise HTTPException(503,"Media execution unavailable") from None
@@ -4622,19 +4691,30 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                     "reason":"default" if payload.execution_strategy=="default" else "selection_unavailable_for_request"}
             memory_tools=[]
             history_opted_in=False
-            if (not computer_only and authority is None and recovery_authority is None and getattr(request.app.state,"personal_memory_ready",False)
+            if ((not computer_only or bool(native_intents & {"memory", "history"}))
+                    and authority is None and recovery_authority is None and getattr(request.app.state,"personal_memory_ready",False)
                     and os.getenv("DRAGONZPYDER_PERSONAL_MEMORY_RECALL_ENABLED", "1") == "1"):
                 from .memory import has_recall_memory,native_memory_tools,memory_settings
                 settings=await memory_settings(db,owner=user)
                 history_opted_in=settings["recall_enabled"] and settings["history_enabled"]
-                if await has_recall_memory(db,owner=user):
+                if "memory" in native_intents:
+                    native_admission["memory"] = ("unavailable", "missing_binding") if settings["recall_enabled"] else ("excluded", "consent_denied")
+                if "history" in native_intents and not history_opted_in:
+                    native_admission["history"] = ("excluded", "consent_denied")
+                if (not computer_only or "memory" in native_intents) and settings["recall_enabled"] and await has_recall_memory(db,owner=user):
                     async def authorize_memory():
                         if await _owner(request,changing=True)!=user:
                             raise PermissionError("Memory authority revoked")
                     memory_tools=native_memory_tools(owner=user,db_factory=_conversation_db,authorize=authorize_memory,telemetry=run_telemetry,
                         semantic_recall=os.getenv("DRAGONZPYDER_LOCAL_SEMANTIC_MEMORY_ENABLED")=="1")
+                    if "memory" in native_intents and memory_tools:
+                        native_admission["memory"] = ("admitted", "explicit_request")
+            if os.getenv("DRAGONZPYDER_PERSONAL_MEMORY_RECALL_ENABLED", "1") != "1":
+                for intent in native_intents & {"memory", "history"}:
+                    native_admission[native_families[intent]] = ("unavailable", "feature_disabled")
             product_tools=[]
-            if not computer_only and authority is None and recovery_authority is None:
+            if ((not computer_only or bool(native_intents & {"history", "shared"}))
+                    and authority is None and recovery_authority is None):
                 async def authorize_product_context():
                     if await _owner(request,changing=True)!=user:
                         raise PermissionError("Personal context authority revoked")
@@ -4659,15 +4739,39 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                     project_plans_ready=bool(getattr(request.app.state,"personal_project_plans_ready",False)),
                     workflows_ready=os.getenv("DRAGONZPYDER_NATIVE_DURABLE_WORKFLOWS_ENABLED")=="1",
                     history_reader=read_personal_history_checkpoint if history_opted_in and runtime._checkpointer is not None else None)
-                product_tools=user_context_tools(user_context)
-                if user_context.appearance_ready:
-                    product_tools.extend(appearance_tools(owner=user,db_factory=_conversation_db,authorize=authorize_product_context,foreground_message=payload.message))
-                if getattr(request.app.state,"personal_shared_applications_ready",False):
-                    product_tools.extend(shared_application_tools(owner=user,db_factory=_conversation_db,authorize=authorize_product_context))
-                if getattr(request.app.state,"personal_workspace_values_ready",False):
-                    product_tools.extend(workspace_value_tools(owner=user,conversation_id=conversation_id,db_factory=_conversation_db,authorize=authorize_product_context))
-                if getattr(request.app.state,"personal_conversation_layouts_ready",False):
-                    product_tools.extend(workspace_layout_tools(owner=user,conversation_id=conversation_id,db_factory=_conversation_db,authorize=authorize_product_context))
+                if computer_only:
+                    if "history" in native_intents and history_opted_in:
+                        product_tools.extend(t for t in user_context_tools(user_context)
+                                             if t.name == "user_history_search")
+                    if any(t.name == "user_history_search" for t in product_tools):
+                        native_admission["history"] = ("admitted", "explicit_request")
+                    if "shared" in native_intents and getattr(request.app.state,"personal_shared_applications_ready",False):
+                        product_tools.extend(t for t in shared_application_tools(owner=user,db_factory=_conversation_db,authorize=authorize_product_context)
+                                             if t.name != "shared_application_update" or "shared_write" in native_intents)
+                        if {"shared_applications_list", "shared_application_get"} <= {t.name for t in product_tools}:
+                            native_admission["shared_app"] = ("admitted", "explicit_request")
+                else:
+                    product_tools=user_context_tools(user_context)
+                    if user_context.appearance_ready:
+                        product_tools.extend(appearance_tools(owner=user,db_factory=_conversation_db,authorize=authorize_product_context,foreground_message=payload.message))
+                    if getattr(request.app.state,"personal_shared_applications_ready",False):
+                        product_tools.extend(shared_application_tools(owner=user,db_factory=_conversation_db,authorize=authorize_product_context))
+                    if getattr(request.app.state,"personal_workspace_values_ready",False):
+                        product_tools.extend(workspace_value_tools(owner=user,conversation_id=conversation_id,db_factory=_conversation_db,authorize=authorize_product_context))
+                    if getattr(request.app.state,"personal_conversation_layouts_ready",False):
+                        product_tools.extend(workspace_layout_tools(owner=user,conversation_id=conversation_id,db_factory=_conversation_db,authorize=authorize_product_context))
+            surface = request.headers.get("x-dz-client-surface") if "surface" in native_intents else None
+            if "surface" in native_intents:
+                native_admission["genui"] = (("admitted", "explicit_request") if surface == "web" and SURFACES.recognizes("dragonzpyder", surface)
+                                             else ("unavailable", "surface_unsupported"))
+            observe_native = getattr(run_telemetry, "record_native_capability_admission", None)
+            for family, (outcome, reason) in native_admission.items():
+                if callable(observe_native):
+                    observe_native(family, outcome, reason)
+                # No text, attachment IDs, data or credentials in logs. Skip
+                # routine not-requested families, so greetings stay quiet.
+                if outcome != "not_requested":
+                    logging.getLogger(__name__).info("DZ_NATIVE_CAPABILITY family=%s outcome=%s reason=%s", family, outcome, reason)
             if computer_run is not None and (memory_tools or product_tools) and getattr(computer_run, 'warm_reuse_enabled', False):
                 computer_run.disable_warm_reuse()
             if recovery_authority is None and authority is None and payload.request_id is not None:
@@ -4719,7 +4823,10 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                     computer_run=computer_run, computer_artifacts=computer_artifacts, telemetry=run_telemetry, delegated_tools=tools,
                     workflow_tools=workflow_tools, workflow_discover=discover_workflow_candidates,
                     workflow_observe=lambda operation,kind:workflow_choice.update(attempted_kind=kind),
-                    research_source_records=research_source_records, research_source_persist=research_source_persist)
+                    research_source_records=research_source_records, research_source_persist=research_source_persist,
+                    memory_tools=memory_tools, product_tools=product_tools, media_run=media_run,
+                    client_surface=surface if SURFACES.recognizes("dragonzpyder",surface) else None,
+                    native_admission=native_admission)
             else:agent = build_agent(
                 selected_model, runtime._checkpointer, telemetry=run_telemetry,
                 research_source_records=research_source_records,
@@ -4800,7 +4907,8 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 """UPDATE dz_first_party_conversations SET updated_at=now()
                    WHERE id=$1 AND owner_id=$2""", conversation_id, user,
             )
-            keep_warm = report.get("status") == "completed" and not report.get("failed_tool_names")
+            keep_warm = (report.get("status") == "completed" and not report.get("failed_tool_names")
+                         and not report.get("pending_approval_tool_names"))
         finally:
             modality_context.reset(modality_token)
             origin_context.reset(origin_token)
@@ -4819,7 +4927,8 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     workflow=None
     event_subscription=None
     workflow_draft=workflow_choice["draft"]
-    workflow_tool_names=report.get("successful_tools",[])+report.get("failed_tool_names",[])
+    workflow_tool_names=(report.get("successful_tools",[])+report.get("failed_tool_names",[])
+                         +report.get("pending_approval_tool_names",[]))
     outcome_request_id=workflow_choice["confirmed_id"] or workflow_origin
     if (workflow_choice["kind"]=="event" or (workflow_choice["kind"] is None and (
             workflow_choice["attempted_kind"]=="event" or "prepare_event_workflow" in workflow_tool_names or "confirm_event_workflow" in workflow_tool_names or
@@ -4953,9 +5062,9 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     generated = []
     intermediate_artifacts=[]
     preferred_ids=set()
-    # Computer-only mode intentionally does not bind native artifact tools.
-    # Its authenticated publication binding must still produce committed receipts.
-    if artifact_tools or computer_artifacts is not None:
+    # The reduced profile does not bind general native artifact tools.
+    # Both Computer and metered native media can independently publish files.
+    if artifact_tools or computer_artifacts is not None or media_run is not None:
         async with _conversation_db() as db:
             # to_jsonb permits older deployments without the additive role column.
             files = await db.fetch("""SELECT id,filename,content_type,byte_count,sha256,direction,

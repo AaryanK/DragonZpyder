@@ -36,6 +36,49 @@ function ScopeDetails({scopes,requested=false}){
   return <details><summary>{requested?"Requested scopes":"Granted scopes"}</summary>{scopes.length?<ul>{scopes.map((scope,i)=><li key={i}>{scope}</li>)}</ul>:<p>No scope strings were reported. This does not imply unrestricted or absent access.</p>}</details>;
 }
 
+// A stored OAuth connection is not proof of usable tools. Only run this
+// explicit, owner-triggered metadata probe; never fetch private provider data.
+const readinessMessages=Object.freeze({
+  mcp_account_unavailable:"This app connection is unavailable. Refresh your connected apps.",
+  mcp_connection_revoked:"This app's permission was revoked. Connect it again if you still want to use it.",
+  mcp_reconnect_required:"This app's authorization is no longer usable. Connect it again to restore access.",
+  mcp_policy_denied:"This request is not permitted by the current access policy.",
+  mcp_consent_denied:"Your current permission does not allow automatic use. Review the read-access setting.",
+  mcp_scope_mismatch:"The granted permissions do not cover this check. Review the app permissions.",
+  mcp_token_refresh_failed:"We couldn't refresh the app's authorization. Try checking again later.",
+  mcp_schema_rejected:"The app did not provide a usable tool description. Try checking again later.",
+  mcp_catalog_denied:"This tool is not in the approved app catalog.",
+  mcp_no_reviewed_read:"No reviewed read tool is available to verify for this connection.",
+  mcp_capability_probe_unavailable:"We couldn't verify access right now. Try again later.",
+  permission_denied:"The access check was denied, but the exact reason was not recorded."
+});
+function ConnectionReadiness({account,session,disabled,onReconnect}){
+  const [result,setResult]=useState(null),[checking,setChecking]=useState(false);
+  const current=useRef(null);
+  useEffect(()=>()=>{current.current?.abort();current.current=null;},[]);
+  const check=async()=>{
+    if(disabled||checking||account.status!=="active"||workspaceState.session!==session)return;
+    current.current?.abort();
+    const ctrl=new AbortController();current.current=ctrl;setChecking(true);setResult(null);
+    const live=()=>current.current===ctrl&&!ctrl.signal.aborted&&workspaceState.session===session;
+    try{
+      const receipt=await nativeRequest("/dz/internal/mcp/connections/"+encodeURIComponent(account.connection_id)+"/readiness",{method:"POST",body:{},signal:ctrl.signal});
+      if(!live())return;
+      if(receipt.connection_id!==account.connection_id||receipt.provider_id!==account.provider_id||receipt.check!=="reviewed_read_schema"||receipt.executed!==false||receipt.automatic_chat!==account.automatic_chat||!["ready","failed","unknown"].includes(receipt.status))throw Error("Invalid access check");
+      const code=Object.hasOwn(readinessMessages,receipt.error_code)?receipt.error_code:null;
+      setResult({status:receipt.status,errorCode:code,reconnect:receipt.reconnect_required===true&&["mcp_connection_revoked","mcp_reconnect_required"].includes(code),checkedAt:new Date().toLocaleTimeString()});
+    }catch(e){if(live())setResult({status:"unknown",errorCode:"mcp_capability_probe_unavailable",reconnect:false});}
+    finally{if(live()){current.current=null;setChecking(false);}}
+  };
+  const message=checking?"Checking one approved read tool…":!result?"Tool access not checked.":result.status==="ready"?"One reviewed read tool description verified. No app data was read.":readinessMessages[result.errorCode]||"Couldn't verify app access. The reason is unknown.";
+  return <section aria-label={providerName(account.provider_id)+" access check"}>
+    <p role="status">{message}{result?.checkedAt&&<small> · Checked at {result.checkedAt}</small>}</p>
+    {result?.status==="ready"&&!account.automatic_chat&&<small>Automatic reads are off; this check does not enable them.</small>}
+    <button type="button" className="dz-center-small-button" disabled={disabled||checking} onClick={()=>void check()}>{checking?"Checking…":result?"Check again":"Check tool access"}</button>
+    {result?.reconnect&&onReconnect&&<><small>You can replace this unusable authorization. Disconnecting will require fresh permission for any linked work.</small><button type="button" className="dz-center-small-button" disabled={disabled||checking} onClick={onReconnect}>Reconnect this app</button></>}
+  </section>;
+}
+
 /** Provider-owned installation selection is separate from our stored OAuth consent. */
 function GitHubSetup({accountId,session,onReady}){
   const [status,setStatus]=useState(null),[checking,setChecking]=useState(true);
@@ -227,8 +270,7 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false,
       if(live()&&mounted.current)window.location.assign(url.href);
     }catch(e){invalidateMutation();if(live()&&mounted.current){setError(e.message);setBusy(false);}if(mutation.current===session)mutation.current=null;}
   };
-  const prepareWorkspaceReconnect=provider=>{
-    if(busy||mutation.current||!live()||!ready||!workspaceProviders.some(p=>p.provider_id===provider))return;
+  const stageWorkspaceReconnect=provider=>{
     // Reauthorization is explicit and scoped to this service; never carry a
     // previous batch selection into a reconnect.
     setGoogleSelected({[provider]:true});
@@ -239,6 +281,10 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false,
       target?.focus();
       target?.scrollIntoView({block:"center"});
     });
+  };
+  const prepareWorkspaceReconnect=provider=>{
+    if(busy||mutation.current||!live()||!ready||!workspaceProviders.some(p=>p.provider_id===provider))return;
+    stageWorkspaceReconnect(provider);
   };
   const connectWorkspace=async()=>{
     if(busy||mutation.current||!live()||!ready)return;
@@ -293,8 +339,9 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false,
     }catch(e){invalidateMutation();if(live()&&mounted.current)setError("Change not confirmed. Refresh accounts before acting again. "+(e.message||""));}
     finally{if(mutation.current===session)mutation.current=null;if(mounted.current)setBusy(false);}
   };
-  const disconnect=async(connection)=>{
-    if(busy||mutation.current||!live()||!ready||connection.status!=="active"||!window.confirm("Disconnect this MCP account? This revokes its authorization for future Agent work."))return;
+  const disconnect=async(connection,reconnect=false)=>{
+    const confirmation=reconnect?"Disconnect this unusable authorization before reconnecting? Linked tasks and workflows may need fresh permission. You will review the new permissions separately.":"Disconnect this MCP account? This revokes its authorization for future Agent work.";
+    if(busy||mutation.current||!live()||!ready||connection.status!=="active"||!window.confirm(confirmation))return;
     mutation.current=session;setBusy(true);setError("");setSuccess("");
     try{
       const receipt=await nativeRequest("/dz/internal/mcp/connections/"+encodeURIComponent(connection.connection_id),{method:"DELETE"});
@@ -304,7 +351,10 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false,
       const prior=catalogFor(session);
       setMcpSelection(workspaceState.selectedMcpConnections.filter(id=>id!==connection.connection_id));
       patchWorkspace({mcpCatalog:{...prior,connections:prior.connections.map(x=>x.connection_id===connection.connection_id?{...x,status:"revoked"}:x)}});
-      if(mounted.current){setSuccess("Disconnected locally; future tool calls are no longer authorized.");await refresh();}
+      if(mounted.current){
+        setSuccess("Disconnected locally; future tool calls are no longer authorized.");await refresh();
+        if(reconnect&&live()&&mounted.current&&catalogFor(session).status==="ready"&&!catalogFor(session).connections.some(a=>a.provider_id===connection.provider_id&&a.status==="active"))stageWorkspaceReconnect(connection.provider_id);
+      }
     }catch(e){invalidateMutation();if(live()&&mounted.current)setError("Change not confirmed. Refresh accounts before acting again. "+(e.message||""));}
     finally{if(mutation.current===session)mutation.current=null;if(mounted.current)setBusy(false);}
   };
@@ -354,6 +404,7 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false,
               <small>{account.label&&account.label!==providerName(account.provider_id)&&account.label!==account.provider_id?account.label+" · ":""}{statusLabel(account.status)}{account.status==="active"?(account.automatic_chat?" · Automatic chat reads enabled":" · Manual access only"):""}</small>
               {account.status==="active"&&<label className="fe15-permission"><input type="checkbox" aria-label={"Allow automatic chat reads for "+(account.label||account.provider_id)} checked={account.automatic_chat} disabled={busy||!ready} onChange={e=>void setAutomatic(account,e.target.checked)}/> Read relevant app data</label>}
               {account.status==="active"&&<label className="fe15-permission"><input type="checkbox" aria-label={"Allow foreground writes for "+(account.label||account.provider_id)} checked={account.automatic_actions} disabled={busy||!ready} onChange={e=>void setAutomatic(account,e.target.checked||account.automatic_chat,e.target.checked)}/> Make requested changes</label>}
+              {ready&&account.status==="active"&&<ConnectionReadiness key={session+":"+account.connection_id+":"+account.automatic_chat} account={account} session={session} disabled={busy||!ready} onReconnect={googleProvider(account.provider_id)&&providers.some(p=>p.provider_id===account.provider_id)?()=>void disconnect(account,true):null}/>}
               <ScopeDetails scopes={account.scopes}/>
               {ready&&account.status==="active"&&providers.some(p=>p.provider_id===account.provider_id&&p.interactive_views)&&<McpAppPicker key={account.connection_id} alias={account.connection_id} session={session}/> }
               {ready&&account.status==="active"&&account.provider_id==="github"&&<GitHubSetup key={session+":"+account.connection_id} accountId={account.connection_id} session={session}/> }

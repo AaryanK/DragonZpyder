@@ -15,11 +15,11 @@ from time import monotonic
 from typing import Any
 import logging
 import random
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 log = logging.getLogger(__name__)
 
-from .computer import AllocationCleanupConfirmed, AllocationCleanupUnconfirmed, ComputerScope, ScopedComputerTransport
+from .computer import AllocationCleanupConfirmed, AllocationCleanupUnconfirmed, ComputerScope, ScopedComputerTransport, SCOPED_TOOLS
 
 
 # Wait only for explicitly rejected reservations, never for a provider
@@ -52,14 +52,113 @@ class ComputerRunGrant:
             raise ValueError("Invalid computer run grant")
 
 
+_WORKSPACE_BASE = PurePosixPath("/workspace/work")
+_PROCESS_CODES = {
+    "deadline": "computer_deadline", "file_size_limit": "computer_file_size_limit",
+    "cpu_limit": "computer_cpu_limit", "process_killed": "computer_process_killed",
+    "process_signal": "computer_process_signal", "nonzero_exit": "computer_nonzero_exit",
+}
+_PROCESS_HINTS = frozenset({
+    "browser_binary_missing", "headless_display", "python_module_missing",
+    "native_library_error", "workspace_capacity", "offline_network",
+    "browser_launch_failed", "permission_or_policy", "memory_allocation",
+    "syntax_error", "python_import_error", "path_missing", "command_missing",
+    "command_not_executable",
+})
+_RECEIPT_ERRORS = {
+    "FileNotFoundError": "filesystem_not_found",
+    "NotADirectoryError": "filesystem_not_found",
+    "IsADirectoryError": "invalid_arguments",
+    "PermissionError": "permission_denied",
+    "ValueError": "invalid_arguments",
+    "TimeoutError": "computer_deadline",
+    "MemoryError": "resource_exhausted",
+    "HelperDeadline": "computer_helper_deadline",
+    "HelperReceiptUnavailable": "computer_helper_receipt_unavailable",
+    "WorkspaceSnapshotRejected": "computer_snapshot_rejected",
+    "IsolationError": "policy_denied",
+}
+
+
+def computer_receipt_error_code(receipt, *, operation):
+    """Classify authenticated runner envelope fields, not arbitrary output text."""
+    if not isinstance(receipt, dict):
+        return "missing_receipt"
+    if receipt.get("ok") is not True:
+        kind = receipt.get("error_type")
+        return _RECEIPT_ERRORS.get(kind, "computer_operation_unconfirmed") if isinstance(kind,str) else "computer_operation_unconfirmed"
+    if operation in {"python.exec", "terminal.exec"}:
+        reason = receipt.get("failure_reason")
+        if receipt.get("timed_out") is True:
+            return "computer_deadline"
+        if type(receipt.get("exit_code", 0)) is not int:
+            return "missing_receipt"
+        if receipt.get("exit_code",0) != 0:
+            if reason == "nonzero_exit" and isinstance(receipt.get("failure_category"), str) and receipt["failure_category"] in _PROCESS_HINTS:
+                return "computer_" + receipt["failure_category"]
+            return _PROCESS_CODES.get(reason, "computer_nonzero_exit") if isinstance(reason,str) else "computer_nonzero_exit"
+    return None
+
+
+class ComputerReceiptFailure(Exception):
+    """An export/import operation returned failure, not verified artifact bytes."""
+    def __init__(self, code):
+        self.code = code
+        super().__init__("Computer transfer failed: " + code)
+
+
 def _path(value: str) -> str:
+    """Native runner paths are relative (or the exact physical workspace alias).
+
+    /workspace is a distinct virtual file-tool mount. Its root is accepted by
+    command_cwd for compatibility; nested virtual paths are not assumed to be
+    physical files. No alternative path search or retry is performed.
+    """
     from langchain_core.tools import ToolException
-    if not isinstance(value, str) or not value or len(value) > 1024 or "\x00" in value:
-        raise ToolException("Invalid workspace path")
+    if not isinstance(value, str) or not value or len(value) > 1024 or "\x00" in value or "\\" in value or value != value.strip():
+        raise ToolException(json.dumps({"error_code":"invalid_arguments","message":"Invalid workspace path"}))
     path = PurePosixPath(value)
-    if path.is_absolute() or ".." in path.parts:
-        raise ToolException("Workspace-relative paths only")
+    if ".." in path.parts:
+        raise ToolException(json.dumps({"error_code":"filesystem_namespace_mismatch","message":"Workspace-relative paths only"}))
+    if path.is_absolute():
+        if not path.is_relative_to(_WORKSPACE_BASE):
+            raise ToolException(json.dumps({"error_code":"filesystem_namespace_mismatch","message":"Use a workspace-relative path or /workspace/work/<path>"}))
+        path = path.relative_to(_WORKSPACE_BASE)
     return str(path)
+
+
+def _computer_failure_log(operation, args, code, receipt=None):
+    """Join API logs to an existing request/tool ID without retaining payloads.
+
+    Relative path names themselves may be sensitive. Retain only the path
+    shape and depth, not the path, stdout, commands, or provider error text.
+    """
+    from .inference_telemetry import current_operation_id, origin_context
+    correlation = origin_context.get()
+    request_id = None
+    try:
+        if isinstance(correlation, tuple) and len(correlation) == 3:
+            request_id = str(UUID(str(correlation[1])))
+    except (ValueError, TypeError, AttributeError):
+        pass
+    path = args.get("path", args.get("cwd")) if isinstance(args,dict) else None
+    parsed = PurePosixPath(path) if isinstance(path,str) and len(path)<=1024 else None
+    path_class = ("not_applicable" if parsed is None else
+        "outside_relative_contract" if parsed.is_absolute() or ".." in parsed.parts else
+        "workspace_root" if str(parsed)=="." else "workspace_relative")
+    path_depth = min(len(parsed.parts), 64) if path_class=="workspace_relative" else None
+    def bounded_int(key, lo, hi):
+        v = receipt.get(key) if isinstance(receipt,dict) else None
+        return v if type(v) is int and lo<=v<=hi else None
+    log.warning("DZ_COMPUTER_DIAGNOSTIC %s", json.dumps({
+        "request_id": request_id, "operation_id": current_operation_id(),
+        "operation": operation if operation in SCOPED_TOOLS else "unknown",
+        "error_code": code, "path_class": path_class, "path_depth": path_depth,
+        "exit_code": bounded_int("exit_code",-255,255),
+        "process_returncode": bounded_int("process_returncode",-255,255),
+        "termination_signal": bounded_int("termination_signal",1,64),
+        "shell_signal_hint": bounded_int("shell_signal_hint",1,64),
+    }, separators=(",",":")))
 
 
 class ComputerRun:
@@ -131,13 +230,19 @@ class ComputerRun:
             raise RuntimeError("Cannot change warm policy after dispatch")
         self._warm_pool = None
 
-    async def _observe(self, stage, operation, *, classify=None):
+    async def _observe(self, stage, operation, *, classify=None, receipt_code=None, failure_log=None):
         start=monotonic()
         outcome="unknown"
         error_code=None
         try:
             result=await operation
             outcome=classify(result) if classify is not None else "returned"
+            if receipt_code is not None:
+                error_code = receipt_code(result)
+                if error_code:
+                    outcome = "failed"
+                    if failure_log is not None:
+                        failure_log(error_code, result)
             return result
         except asyncio.CancelledError:
             outcome="cancelled"
@@ -151,6 +256,8 @@ class ComputerRun:
             outcome="failed"
             from .run_telemetry import safe_exception_code
             error_code=safe_exception_code(error)
+            if failure_log is not None:
+                failure_log(error_code, None)
             raise
         finally:
             if self.telemetry is not None:
@@ -258,7 +365,10 @@ class ComputerRun:
     async def execute(self, tool_id: str, args: dict) -> dict:
         return await self._observe("computer_execute",self._execute(tool_id,args),
             classify=lambda r: "returned" if isinstance(r,dict) and r.get("ok") is True
-            and r.get("timed_out") is not True and r.get("exit_code",0)==0 else "failed")
+            and r.get("timed_out") is not True and r.get("exit_code",0)==0 else "failed",
+            receipt_code=lambda r: computer_receipt_error_code(r,operation=tool_id),
+            failure_log=(lambda code,r: _computer_failure_log(tool_id,args,code,r))
+                         if self._operation_admission_factory is None else None)
 
     async def _execute_personal_operation(self, tool_id, args):
         # A request is not a computer. Reserve resources for each operation,
@@ -497,6 +607,7 @@ def computer_tools(run: ComputerRun) -> list:
                 safe["capabilities"] = output["capabilities"]
         if (output.get("ok") is not True or output.get("timed_out") is True
                 or ("exit_code" in output and output["exit_code"] != 0)):
+            safe["error_code"] = computer_receipt_error_code(output, operation=tool_id) or "computer_operation_unconfirmed"
             raise ToolException(json.dumps(safe, default=str)) from None
         return safe
 
@@ -504,8 +615,6 @@ def computer_tools(run: ComputerRun) -> list:
         # Absolute aliases refer only to the same isolated workspace root.
         if value in ("/workspace", "/workspace/work"):
             return "."
-        if isinstance(value, str) and value.startswith("/workspace/work/"):
-            value = value[len("/workspace/work/"):]
         return _path(value)
 
     @tool

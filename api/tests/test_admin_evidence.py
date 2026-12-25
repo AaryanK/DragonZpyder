@@ -196,7 +196,8 @@ def test_real_postgres_operational_projections():
             await db.execute("""CREATE TEMP TABLE dz_first_party_chat_requests
               (owner_id text, request_id uuid, conversation_id uuid, status text, response jsonb,
                cancel_requested bool DEFAULT false, created_at timestamptz DEFAULT now(),
-               updated_at timestamptz DEFAULT now(), progress_events jsonb DEFAULT '[]',failure_evidence jsonb);
+               updated_at timestamptz DEFAULT now(), progress_events jsonb DEFAULT '[]',failure_evidence jsonb,
+               client_received_at timestamptz);
               CREATE TEMP TABLE dz_native_workflows
               (goal_id uuid, owner_id text, request_id uuid, conversation_id uuid, state text,
                next_sequence int DEFAULT 0, cancel_requested bool DEFAULT false,
@@ -1362,3 +1363,138 @@ def test_computer_failure_hints_are_bounded_and_admin_exportable():
     assert safe_tool_error_code(message("private synthetic data")) == "computer_nonzero_exit"
     assert safe_tool_error_code(message("python_module_missing", name="computer_read_file")) == "computer_nonzero_exit"
     assert safe_tool_error_code(message("python_module_missing", status="success")) != "computer_python_module_missing"
+
+
+def test_operation_issues_deduplicate_eight_denials_and_keep_unlinked_rows_separate():
+    from admin_evidence import request_operation_projection, _OPERATION_SOURCES
+    def available(rows=(), **extra):
+        return {"state":"available","rows":list(rows),"truncated":False,**extra}
+    reports={name:available() for name in _OPERATION_SOURCES}
+    callbacks=[]; boundaries=[]; details=[]
+    for i in range(8):
+        identity={"source":"chat","goal_id":None,"phase":None,"operation_id":f"{i:032x}",
+                  "recorded_at":"2026-12-25T23:18:36.000Z"}
+        callbacks.extend([{**identity,"kind":"tool","outcome":"failed"},
+                          {**identity,"kind":"tool","outcome":"failed"}])
+        boundaries.append({**identity,"outcome":"denied","stage":"mcp_describe",
+                           "connection_reference":f"{i:020x}","error_code":"mcp_token_refresh_failed"})
+        details.extend({**identity,"reason_code":"other","stage":"execution"} for _ in range(4))
+    callbacks.append({"source":"chat","kind":"tool","outcome":"failed","operation_id":"secret"})
+    callbacks.append({"source":"chat","operation_id":"f"*32,"kind":"model","outcome":"failed"})
+    callbacks.append({"source":"chat","operation_id":"e"*32,"kind":"tool","outcome":"returned"})
+    reports["callback_events"]=available(callbacks)
+    reports["subsystem_boundaries"]=available(boundaries)
+    reports["tool_failure_details"]=available(details)
+    summary, operations=request_operation_projection(reports)
+    row=summary["rows"][0]
+    assert row["correlated_operations"]==8 and row["observed_denied_operations"]==8
+    assert row["observed_failed_operations"]==0
+    assert row["raw_issue_callback_rows"]==17 and row["raw_detail_rows"]==32
+    assert row["unlinked_callback_rows"]==1 and not summary["partial_sources"]
+    assert len(operations["rows"])==8
+    assert all(r["boundary_rows"]==1 and r["callback_rows"]==2 and r["detail_rows"]==4
+               and r["error_codes"]=="mcp_token_refresh_failed" and r["outcome"]=="denied"
+               for r in operations["rows"])
+    assert "secret" not in str((summary,operations))
+
+
+def test_operation_scope_approval_and_unconfirmed_are_not_failed_and_missing_is_unknown():
+    from admin_evidence import request_operation_projection
+    rows=[{"source":"chat","operation_id":"e"*32,"kind":"tool","outcome":"approval_required"},
+          {"source":"workflow_phase","goal_id":"a","phase":0,"operation_id":"e"*32,"kind":"tool","outcome":"failed"},
+          {"source":"workflow_phase","goal_id":"a","phase":1,"operation_id":"e"*32,"kind":"tool","outcome":"unfinished"}]
+    details=[{"source":"chat","operation_id":"f"*32,"reason_code":"other"}]
+    summary,operations=request_operation_projection({
+        "callback_events":{"state":"available","rows":rows,"truncated":True},
+        "tool_failure_details":{"state":"available","rows":details,"truncated":False}})
+    assert summary["partial_sources"]
+    row=summary["rows"][0]
+    assert row["observed_failed_operations"]==1 and row["observed_approval_operations"]==1
+    assert row["observed_unconfirmed_operations"]==1 and row["diagnostic_only_operations"]==1
+    assert len(operations["rows"])==4
+    assert request_operation_projection({})[0]["state"]=="unavailable"
+
+
+def test_native_capability_admission_is_bounded_sanitized_and_no_missing_stage_inference():
+    from agent_platform.run_telemetry import RunTelemetry
+    t=RunTelemetry()
+    assert "native_capability_admission" not in t.snapshot(status="completed")
+    for _ in range(65):
+        t.record_native_capability_admission("memory","excluded","consent_denied")
+    t.record_native_capability_admission("private user text","admitted","explicit_request")
+    t.record_native_capability_admission("genui","admitted","private provider details")
+    r=t.snapshot(status="completed")
+    assert len(r["native_capability_admission"])==64 and r["native_capability_admission_omitted"]==1
+    assert r["native_capability_admission"][0]["reason"]=="consent_denied"
+    assert "private" not in str(r)
+
+
+def test_approval_is_not_a_failed_tool_or_completed_objective():
+    from agent_platform.runtime import summarize_agent_result
+    from agent_platform.execution_contract import execution_receipt_report
+    from langchain_core.messages import HumanMessage,AIMessage,ToolMessage
+    messages=[HumanMessage(content="Schedule a test task."),
+              AIMessage(content="",tool_calls=[{"name":"workflow","id":"draft","args":{}}]),
+              ToolMessage(content='{"state":"draft","status":"approval_required"}',name="workflow",tool_call_id="draft"),
+              AIMessage(content="Please approve the draft.")]
+    result=summarize_agent_result({"messages":messages})
+    assert result["status"]=="incomplete" and result["failed_tool_count"]==0
+    assert result["pending_approval_tool_count"]==1 and result["pending_approval_tool_names"]==["workflow"]
+    receipt=execution_receipt_report(result)
+    assert receipt["failed_tool_count"]==0 and receipt["pending_approval_tool_count"]==1
+    assert receipt["objective_verified"] is False and receipt["status"]=="incomplete"
+    assert receipt["objective_status"]=="requirements_unconfirmed"
+
+
+def test_real_postgres_request_disposition_distinguishes_client_ack_approval_and_failed_tools():
+    import json,os,pytest,asyncpg
+    from admin_evidence import REQUEST, REQUEST_ATTENTION, NATIVE_CAPABILITY_ADMISSION
+    dsn=os.getenv("DRAGONZPYDER_BUDGET_TEST_DSN")
+    if not dsn:
+        pytest.skip("Requires disposable CI PostgreSQL")
+    async def scenario():
+        db=await asyncpg.connect(dsn)
+        try:
+            await db.execute("""CREATE TEMP TABLE dz_first_party_chat_requests
+                 (owner_id text, request_id uuid, conversation_id uuid, status text, response jsonb,
+                  cancel_requested bool DEFAULT false, created_at timestamptz DEFAULT now(),
+                  updated_at timestamptz DEFAULT now(),progress_events jsonb DEFAULT '[]',
+                  failure_evidence jsonb,client_received_at timestamptz);
+                CREATE TEMP TABLE dz_native_workflows
+                 (goal_id uuid,owner_id text,request_id uuid,conversation_id uuid,state text,next_sequence int,
+                  updated_at timestamptz,failure_evidence jsonb);
+                CREATE TEMP TABLE dz_native_workflow_phases
+                 (goal_id uuid,sequence int,report jsonb,created_at timestamptz);""")
+            cid=uuid4()
+            rows={}
+            async def add(name,response,ack=False):
+                rid=uuid4()
+                await db.execute("""INSERT INTO dz_first_party_chat_requests(owner_id,request_id,conversation_id,status,response,client_received_at)
+                 VALUES('owner',$1,$2,'completed',$3::jsonb,CASE WHEN $4 THEN now() END)""",rid,cid,json.dumps(response),ack)
+                rows[name]=await db.fetchrow(REQUEST,rid)
+                return rid
+            await add("approval",{"status":"incomplete","termination_reason":"workflow_confirmation_required","objective_verified":False,
+                                  "execution_telemetry":{"tool_approval_required":1,"tool_failed":0}},True)
+            await add("returned",{"status":"completed","objective_verified":False})
+            await add("sent",{"status":"completed","objective_verified":False,"execution_telemetry":{"tool_failed":2}},True)
+            await add("verified",{"status":"completed","objective_verified":True},True)
+            await add("blocked",{"status":"incomplete","termination_reason":"external_connection_required"})
+            rid=await add("admission",{"status":"completed","execution_telemetry":{"native_capability_admission":[
+                {"sequence":1,"family":"memory","outcome":"excluded","reason":"consent_denied","offset_ms":1.2},
+                {"sequence":2,"family":"private","outcome":"private","reason":"private"}],"native_capability_admission_omitted":0}})
+            assert rows["approval"]["task_state"]=="awaiting_approval"
+            assert rows["approval"]["response_stored"] is True and rows["approval"]["response_delivered"] is True
+            assert rows["approval"]["objective_completed"] is False
+            assert rows["returned"]["task_state"]=="response_returned_unverified"
+            assert rows["returned"]["response_delivered"] is None and rows["returned"]["objective_completed"] is None
+            assert rows["sent"]["task_state"]=="response_returned_with_tool_issues" and rows["sent"]["objective_completed"] is None
+            assert rows["verified"]["objective_completed"] is True
+            assert rows["blocked"]["task_state"]=="blocked"
+            attention=await db.fetch(REQUEST_ATTENTION)
+            assert {r["task_state"] for r in attention}=={"blocked","response_returned_with_tool_issues"}
+            admission=await db.fetch(NATIVE_CAPABILITY_ADMISSION,rid)
+            assert admission[0]["family"]=="memory" and admission[0]["reason"]=="consent_denied"
+            assert "private" not in str(admission) and admission[1]["family"]=="other"
+        finally:
+            await db.close()
+    asyncio.run(scenario())

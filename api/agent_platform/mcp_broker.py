@@ -386,7 +386,8 @@ class McpRunCatalog:
     def _one(self, provider_id: str, tool_name: str) -> McpGrant:
         entry = self._entries.get(provider_id)
         if entry is None or tool_name not in entry.readonly_ids:
-            raise PermissionError("MCP tool is not authorized for this catalog")
+            from .mcp_connections import ConnectionDenied
+            raise ConnectionDenied("MCP tool is not authorized for this catalog", code="mcp_catalog_denied")
         grant = entry.grant
         return McpGrant(grant.provider_id, grant.url, grant.allowed_hosts,
                         grant.headers, frozenset({tool_name}), grant.sdk_mode, isolated=grant.isolated)
@@ -402,9 +403,13 @@ class McpRunCatalog:
 
     async def describe(self, provider_id: str, tool_name: str) -> dict:
         _, tool = await self._resolve(provider_id, tool_name)
-        schema = input_schema(tool)
-        if len(_json_bytes(schema)) > 32000:
-            raise ValueError("MCP input schema exceeds description bound")
+        try:
+            schema = input_schema(tool)
+            if len(_json_bytes(schema)) > 32000:
+                raise ValueError("MCP input schema exceeds description bound")
+        except (ValueError, TypeError) as exc:
+            from .mcp_connections import ConnectionDenied
+            raise ConnectionDenied("MCP input schema rejected", code="mcp_schema_rejected") from exc
         return {
             "provider_id": provider_id, "tool_name": tool_name,
             "description": str(getattr(tool, "description", ""))[:4000],
@@ -498,8 +503,9 @@ def catalog_tools(catalog: McpRunCatalog, *, action_describe=None, action_candid
             return info
         try:
             return await catalog.describe(provider_id, tool_name)
-        except PermissionError:
-            raise ToolException("MCP capability not authorized") from None
+        except PermissionError as exc:
+            from .mcp_connections import mcp_denial_contract
+            raise ToolException(json.dumps(mcp_denial_contract(exc, describe=True))) from None
         except Exception as exc:
             from .workspace_results import failure
             return failure(exc,read=True)
@@ -520,8 +526,9 @@ def catalog_tools(catalog: McpRunCatalog, *, action_describe=None, action_candid
                     "message": "This is an action, not a denied read. Describe it with describe_mcp_action, then use prepare_mcp_action with the exact arguments. Respect the existing approval and account consent requirements."}
         try:
             return await catalog.invoke(provider_id, tool_name, arguments, schema_sha256)
-        except PermissionError:
-            raise ToolException("MCP capability not authorized") from None
+        except PermissionError as exc:
+            from .mcp_connections import mcp_denial_contract
+            raise ToolException(json.dumps(mcp_denial_contract(exc))) from None
         except ValueError:
             raise ToolException("MCP schema or arguments rejected; describe the tool again") from None
         except Exception as exc:
