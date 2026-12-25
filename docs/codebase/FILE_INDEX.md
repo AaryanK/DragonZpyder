@@ -1186,3 +1186,7 @@ Existing paths: `web/main.py`, `web/frontend/src/runtime.jsx`, `web/frontend/src
 - [`api/tests/test_fish_voice_discussion.py`](../../api/tests/test_fish_voice_discussion.py) — Discussion concurrency regression cases.
 - [`api/tests/test_fish_voice_policy.py`](../../api/tests/test_fish_voice_policy.py) — Policy and routing regression cases.
 - [`docs/voice-conversational-rollout.md`](../../docs/voice-conversational-rollout.md) — Evaluation controls and release gates.
+
+## Product-neutral runtime design proposal
+
+- [`docs/product-neutral-runtime-design.md`](../../docs/product-neutral-runtime-design.md) — Review candidate for product/surface-neutral capability admission, provider integration, durable workflow/telemetry contract and staged qualification; no implementation or production claim.
