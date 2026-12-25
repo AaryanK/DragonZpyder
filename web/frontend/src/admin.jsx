@@ -16,7 +16,7 @@ function formatUsd(value) {
   return value === null || value === undefined ? "Unknown" : "$" + Number(value).toFixed(6);
 }
 
-function OpsTable({ title, rows, columns, onRequestInspect }) {
+function OpsTable({ title, rows, columns, onRequestInspect, onGroupInspect }) {
   const [query,setQuery]=useState(""),[page,setPage]=useState(0),[sort,setSort]=useState(null);
   const values=Array.isArray(rows)?rows:[];
   const filtered=values.filter(row=>columns.some(([key])=>String(row[key]??"").toLowerCase().includes(query.trim().toLowerCase())));
@@ -24,7 +24,7 @@ function OpsTable({ title, rows, columns, onRequestInspect }) {
   const pageCount=Math.max(1,Math.ceil(filtered.length/25)),current=Math.min(page,pageCount-1);
   return <section className="table-box"><h2>{title}</h2>{values.length>5&&<div className="ops-table-toolbar"><label>Filter <input type="search" aria-label={"Filter "+title} value={query} onChange={e=>{setQuery(e.target.value);setPage(0);}} placeholder="Search returned records"/></label><small>{filtered.length} of {values.length} returned records</small></div>}<div className="table-scroll">
     <table><thead><tr>{columns.map(([key,label]) => <th key={key} aria-sort={sort?.key===key?(sort.direction===1?"ascending":"descending"):"none"}><button className="ops-sort" onClick={()=>{setSort(s=>({key,direction:s?.key===key?-s.direction:1}));setPage(0);}}>{label}{sort?.key===key?(sort.direction===1?" ↑":" ↓"):""}</button></th>)}</tr></thead>
-      <tbody>{filtered.slice(current*25,current*25+25).map((row,i) => <tr key={i}>{columns.map(([key]) => <td key={key}>{row[key] == null ? "Unknown" : key==="request_id"&&onRequestInspect&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(String(row[key]))?<div className="admin-request-cell"><button className="admin-inspect" title={"Inspect request "+String(row[key])} onClick={()=>onRequestInspect(String(row[key]))}>Inspect →</button><span>{String(row[key])}</span></div>:String(row[key])}</td>)}</tr>)}
+      <tbody>{filtered.slice(current*25,current*25+25).map((row,i) => <tr key={i}>{columns.map(([key]) => <td key={key}>{row[key] == null ? "Unknown" : key==="request_id"&&onRequestInspect&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(String(row[key]))?<div className="admin-request-cell"><button className="admin-inspect" title={"Inspect request "+String(row[key])} onClick={()=>onRequestInspect(String(row[key]))}>Inspect →</button><span>{String(row[key])}</span></div>:key==="family"&&onGroupInspect&&row.outcome?<div className="admin-group-cell"><span>{String(row[key])}</span><button type="button" className="admin-inspect admin-group-inspect" onClick={()=>onGroupInspect(row)}>Affected requests →</button></div>:String(row[key])}</td>)}</tr>)}
         {!filtered.length && <tr><td colSpan={columns.length}>{values.length?"No matching records.":"No records returned."}</td></tr>}</tbody></table></div>{pageCount>1&&<div className="ops-table-toolbar"><button disabled={current===0} onClick={()=>setPage(current-1)}>Previous</button><span>Page {current+1} of {pageCount}</span><button disabled={current===pageCount-1} onClick={()=>setPage(current+1)}>Next</button></div>}</section>;
 }
 function Distribution({title, values}) {
@@ -325,13 +325,13 @@ function ObservationPanel(){
   <OpsTable key={page+JSON.stringify(applied)} title="Individual model and media calls" rows={data.observations} columns={OBS_COLUMNS}/></>}
   </section>
 }
-function EvidenceTable({title,report,onRequestInspect}) {
+function EvidenceTable({title,report,onRequestInspect,onGroupInspect}) {
   if(!report)return null;
   const rows=Array.isArray(report.rows)?report.rows:[];
   const labels={request_id:"Request ID",conversation_id:"Conversation ID",status:"Recorded status",execution_status:"Reported task outcome",created_at:"Created (UTC)",updated_at:"Last update (UTC)",ledger_elapsed_ms:"Record duration (ms)",progress_count:"Recorded progress events",cancel_requested:"Cancellation requested",tool:"Tool",elapsed_ms:"Observed duration (ms)",sequence:"Sequence",call_id:"Call ID",client_received_at:"Client acknowledgment (UTC)",failure_code:"Failure code"};
   const columns=Object.keys(rows[0]||{}).map(k=>[k,labels[k]||k.replaceAll("_"," ").replace(/^./,s=>s.toUpperCase())]);
   return <div><p className="data-note">{title}: {report.state} · {rows.length} returned records{report.truncated?" · truncated":""}{report.partial_sources?" · partial sources":""}{report.observed_at?" · observed "+report.observed_at:""}</p>
-    {report.state==="available"&&columns.length>0?<OpsTable title={title} rows={rows} columns={columns} onRequestInspect={onRequestInspect}/>:null}
+    {report.state==="available"&&columns.length>0?<OpsTable title={title} rows={rows} columns={columns} onRequestInspect={onRequestInspect} onGroupInspect={onGroupInspect}/>:null}
     {report.state==="available"&&rows.length===0?<p>No matching persisted records.</p>:null}
   </div>;
 }
@@ -555,6 +555,48 @@ function DiagnosticInspector({reports}){
  {selected==="retry_history"&&boundaries.length>0&&<EvidenceTable title="Observed model retry and fallback boundaries (not linked attempts)" report={{state:"available",rows:boundaries.slice(0,30),truncated:boundaries.length>30||["subsystem_boundaries","failed_chat_boundaries","failed_workflow_boundaries"].some(k=>reports[k]?.truncated)}}/>}
  </section>;
 }
+function RequestCheckpointTrace({data,requestId}){
+ const reports=data.sources||{},journal=reports.durable_execution_journal,boundaryKeys=["subsystem_boundaries","failed_chat_boundaries","failed_workflow_boundaries"];
+ const boundaries=boundaryKeys.flatMap(key=>(reports[key]?.rows||[]).map(row=>({...row,evidence_source:key})));
+ const journalRows=journal?.rows||[],modelRows=data.inference?.observations||[];
+ const callbacks=["callback_events","failed_callback_events","failed_workflow_callback_events"].flatMap(key=>reports[key]?.rows||[]);
+ const failureDetails=reports.tool_failure_details?.rows||[];
+ const record=reports.requests?.rows?.length===1?reports.requests.rows[0]:null;
+ const delivery=reports.browser_delivery?.rows||[];
+ const [copied,setCopied]=useState("");
+ const stages=[
+  ["Request admitted / stored",record?[record]:[],reports.requests],
+  ["Execution scope & checkpoints",journalRows.filter(r=>["scope_started","writer_checkpoint","scope_ended"].includes(r.event)),journal],
+  ["Context / memory retrieval",boundaries.filter(r=>["memory_retrieval","memory_context_exposure","semantic_memory_retrieval","retrieval"].includes(r.stage)),null],
+  ["Inference",modelRows,data.inference?{state:"available",truncated:data.inference.truncated}:null],
+  ["Authorization / approval",failureDetails.filter(r=>r.stage==="admission"||r.reason_code==="approval_required"||r.reason_code==="authorization_required"),reports.tool_failure_details],
+  ["Tool boundaries",boundaries.filter(r=>["tool_dispatch","mcp_describe","mcp_invoke","mcp_discovery","computer_admission","computer_readiness","computer_allocate","computer_execute"].includes(r.stage)),null],
+  ["Workflow phases",reports.workflows?.rows||[],reports.workflows],
+  ["Artifact / verification",[...callbacks.filter(r=>r.family==="artifact_capability"),...failureDetails.filter(r=>r.stage==="verification"||r.reason_code==="artifact_publication_unconfirmed")],null],
+  ["Computer cleanup",boundaries.filter(r=>r.stage==="computer_cleanup"),null],
+  ["Client delivery",delivery,reports.browser_delivery],
+ ];
+ const context=reports.gateway_context_sizes?.rows||[];
+ const models=modelRows.map(m=>{const gateway=context.find(c=>c.model_call_id===m.request_id);return {
+  model_call_id:m.request_id,trace_id:m.trace_id,model:m.served_model||m.requested_model,
+  recorded_at:m.occurred_at,duration_ms:m.duration_ms,phase:m.workflow_phase,provider:m.served_provider||m.provider,
+  deployment_id:gateway?.deployment_id??null,deployed_sha:gateway?.deployed_sha??null,status:m.status,failure_code:m.failure_code};});
+ const logContext={request_id:requestId,request_created_at:record?.created_at??null,request_last_update_at:record?.updated_at??null,
+  observed_model_calls:models,observed_execution_deployments:journalRows.filter(r=>r.deployment_id).map(r=>({attempt_id:r.attempt_id,phase:r.phase,recorded_at:r.recorded_at,deployment_id:r.deployment_id,deployed_sha:r.deployed_sha})).filter((r,i,a)=>a.findIndex(v=>v.attempt_id===r.attempt_id&&v.deployment_id===r.deployment_id)===i),
+  note:"Recorded times and IDs for log investigation only; raw Railway logs have not been fetched. A time match alone is not trace correlation."};
+ if(!record)return null;
+ return <section className="admin-investigation">
+  <h3>Request checkpoint evidence</h3><p className="data-note">Each row reports observations, not proof of successful completion. Missing stages may be inapplicable, omitted, or unrecorded. Callback offsets are collector-relative; journal times are persisted writer times, not a single causal clock.</p>
+  <div className="stats">{stages.map(([label,rows,report])=><article className="stat" key={label}><span>{label}</span><strong>{rows.length?rows.length+" recorded":report?.state==="unavailable"?"Unavailable":"Not recorded"}</strong>{report?.truncated&&<small>Partial source</small>}</article>)}</div>
+  <EvidenceTable title="Execution journal checkpoints and attempts" report={journal}/>
+  <EvidenceTable title="Correlated subsystem boundaries" report={{state:boundaryKeys.some(k=>reports[k]?.state==="available")?"available":"unavailable",rows:boundaries,truncated:boundaryKeys.some(k=>reports[k]?.truncated),partial_sources:boundaryKeys.some(k=>reports[k]?.state!=="available")}}/>
+  <h3>Railway log correlation context</h3>
+  <p className="data-note">Use the actual recorded model-call ID, trace ID, deployment identity and UTC time window to investigate Railway logs. These are correlation anchors, not retrieved Railway logs. Deployment IDs can be missing; do not infer them from the current deploy.</p>
+  <p>Request UTC window: {record.created_at||"Unknown"} to {record.updated_at||"Unknown"}</p>
+  <OpsTable title="Model-call log correlation anchors" rows={models} columns={[["model_call_id","Model call ID"],["trace_id","Trace ID"],["model","Model"],["recorded_at","Recorded UTC"],["duration_ms","Duration (ms)"],["phase","Workflow phase"],["deployment_id","Gateway deployment ID"],["deployed_sha","Gateway commit"],["failure_code","Failure code"]]}/>
+  <button onClick={async()=>{try{await navigator.clipboard.writeText(JSON.stringify(logContext,null,2));setCopied("Copied log correlation context");}catch{setCopied("Copy unavailable");}}}>Copy log correlation context</button><span role="status">{copied}</span>
+ </section>;
+}
 function RequestInvestigation({data,requestId,choose,askAboutRequest}){
  const reports=data.sources||{},events=reports.tool_events?.rows||[],diagnostics=reports.failure_diagnostic?.rows||[];
  const inferred=data.inference?.observations||[];
@@ -564,6 +606,7 @@ function RequestInvestigation({data,requestId,choose,askAboutRequest}){
  <section className="admin-investigation"><h3>What happened?</h3>
  {diagnostics.length?diagnostics.map((d,i)=><p key={i}>{FAILURE_HELP[d.failure_category]||"A diagnostic record exists; the exact cause is not confirmed."}{d.failure_stage?" Stage: "+d.failure_stage+".":""}</p>):<p>No matching failure diagnostic was returned. This does not establish that the request succeeded.</p>}
  <div className="admin-inline-actions"><button onClick={()=>askAboutRequest(requestId)}>Ask the AI about this request →</button><button onClick={()=>choose("observations")}>Browse model calls →</button></div></section>
+ <RequestCheckpointTrace key={requestId} data={data} requestId={requestId}/>
  <DiagnosticInspector key={requestId} reports={reports}/>
  <section className="admin-investigation"><h3>Recorded tool timeline</h3><p className="data-note">Sequence of retained root tool events, not a complete distributed trace. Multiple events may describe one call.</p>
  {reports.tool_events?.state!=="available"?<p>Tool history unavailable.</p>:events.length?<><ol className="admin-timeline">{events.slice(0,40).map((e,i)=><li key={i}><span className="admin-timeline-dot" aria-hidden="true"/><div><strong>{String(e.tool||"Unknown tool").replaceAll("_"," ")}</strong><span>{String(e.reported_outcome||e.status||"Unknown").replaceAll("_"," ")}</span><small>{e.sequence!=null?"Sequence "+e.sequence:""}{e.elapsed_ms!=null?" · "+formatInteger(e.elapsed_ms)+" ms":""}{e.observed_at?" · "+e.observed_at:""}</small></div></li>)}</ol>{(events.length>40||reports.tool_events.truncated)&&<p className="data-note">Timeline is partial. Open recorded tool activity below for all returned records.</p>}</>:<p>No matching tool events were returned.</p>}</section>
@@ -622,13 +665,39 @@ async function exportConversationDiagnostics(conversationId){
   return {complete,returned:seen.size};
 }
 
+function CallbackGroupDrilldown({group,onClose,onRequestInspect}){
+ const [data,setData]=useState(null),[error,setError]=useState(""),[busy,setBusy]=useState(true);
+ const family=group.family,outcome=group.outcome,code=group.error_code??"unclassified";
+ useEffect(()=>{
+  const controller=new AbortController();
+  setData(null);setError("");setBusy(true);
+  fetch("/admin/api/evidence?"+new URLSearchParams({view:"error_group",family,outcome,code}),{
+   credentials:"same-origin",cache:"no-store",signal:controller.signal
+  }).then(async r=>{if(!r.ok)throw Error("Affected requests unavailable (HTTP "+r.status+")");return r.json()})
+    .then(r=>{if(!controller.signal.aborted)setData(r)})
+    .catch(e=>{if(!controller.signal.aborted)setError(e.message)})
+    .finally(()=>{if(!controller.signal.aborted)setBusy(false)});
+  return ()=>controller.abort();
+ },[family,outcome,code]);
+ const report=data?.group?.family===family&&data?.group?.outcome===outcome&&(data?.group?.error_code??"unclassified")===code?data.sources?.affected_requests:null;
+ return <section className="admin-investigation" aria-label="Affected requests for failure group">
+  <h3>Affected requests: {family} · {outcome} · {code}</h3>
+  <p className="data-note">Fresh bounded chat sample. Correlated operations deduplicate matching IDs within each request; uncorrelated callbacks are not assumed to be distinct operations. Approval-required is waiting for authorization, not necessarily failure.</p>
+  <button onClick={onClose}>Close group drill-down</button>
+  {busy&&<p role="status">Finding matching request IDs…</p>}{error&&<p role="alert">{error}</p>}
+  {report&&<><p>{report.state==="available"?report.rows.length+" matching request records"+(report.truncated?" · partial":""):"Request evidence unavailable"}</p>
+    <EvidenceTable title="Matching request records" report={report} onRequestInspect={onRequestInspect}/>
+    <p className="data-note">{data.note}</p></>}
+ </section>;
+}
 function EvidencePanel({route,choose,askAboutRequest}){
   const view=route.split("/")[1]||"recent",requestId=route.split("/")[2]||"";
   const [input,setInput]=useState(requestId),[exporting,setExporting]=useState(false),[exportNote,setExportNote]=useState("");
   useEffect(()=>{setInput(requestId);setOffset(0);setExportNote("")},[requestId]);
   const [data,setData]=useState(null),[error,setError]=useState(""),[busy,setBusy]=useState(false),[revision,setRevision]=useState(0);
   const [recentDraft,setRecentDraft]=useState({start:"",end:"",conversation_id:""}),[recentFilter,setRecentFilter]=useState({}),[offset,setOffset]=useState(0);
-  const [errorSearch,setErrorSearch]=useState(""),[errorSource,setErrorSource]=useState("all"),[pauseEvidence,setPauseEvidence]=useState(false);
+  const [errorSearch,setErrorSearch]=useState(""),[errorSource,setErrorSource]=useState("all"),[pauseEvidence,setPauseEvidence]=useState(false),[selectedGroup,setSelectedGroup]=useState(null);
+  useEffect(()=>{setSelectedGroup(null)},[view]);
   useEffect(()=>{
     if(["request","conversation"].includes(view)&&!requestId){setData(null);setError("");setBusy(false);return;}
     const controller=new AbortController();
@@ -661,13 +730,14 @@ function EvidencePanel({route,choose,askAboutRequest}){
     {view==="conversation"&&<><form className="toolbar" onSubmit={e=>{e.preventDefault();const id=input.trim().toLowerCase();if(!evidenceUuid(id)){setError("Enter a valid conversation UUID.");return;}choose("evidence/conversation/"+id);setRevision(v=>v+1)}}><label>Conversation ID (UUID)<input required value={input} onChange={e=>setInput(e.target.value)} maxLength={36}/></label><button disabled={busy}>Inspect conversation</button></form>{currentData&&<div className="toolbar"><button disabled={exporting} onClick={async()=>{setExporting(true);setExportNote("");try{const r=await exportConversationDiagnostics(requestId);setExportNote("Exported "+r.returned+" request identities; "+(r.complete?"all observed sources returned":"partial evidence — see manifest"));}catch(e){setExportNote(e.message||"Export unavailable")}finally{setExporting(false)}}}>{exporting?"Exporting retained evidence…":"Export conversation diagnostics (JSONL)"}</button><span role="status">{exportNote}</span></div>}</>}
     {view==="recent"&&<form className="toolbar" onSubmit={e=>{e.preventDefault();if(recentDraft.conversation_id.trim()&&!evidenceUuid(recentDraft.conversation_id.trim())){setError("Enter a valid conversation UUID or leave it blank.");return;}if(recentDraft.start&&recentDraft.end&&recentDraft.start>recentDraft.end){setError("The start date must not follow the end date.");return;}setOffset(0);setRecentFilter(Object.fromEntries(Object.entries(recentDraft).filter(([,v])=>v.trim()).map(([k,v])=>[k,v.trim()])))}}><label>From (UTC)<input type="date" value={recentDraft.start} onChange={e=>setRecentDraft(d=>({...d,start:e.target.value}))}/></label><label>Through (UTC)<input type="date" value={recentDraft.end} onChange={e=>setRecentDraft(d=>({...d,end:e.target.value}))}/></label><label>Conversation ID (optional)<input maxLength={36} value={recentDraft.conversation_id} onChange={e=>setRecentDraft(d=>({...d,conversation_id:e.target.value}))}/></label><button disabled={busy}>Apply filters</button><button type="button" disabled={busy} onClick={()=>{setRecentDraft({start:"",end:"",conversation_id:""});setRecentFilter({});setOffset(0)}}>Clear</button></form>}
     {busy&&<p role="status">Loading recorded activity…</p>}{error&&<p role="alert">{error}</p>}
-    {view==="errors"&&<div className="toolbar"><label>Search returned error records <input type="search" value={errorSearch} maxLength={200} onChange={e=>setErrorSearch(e.target.value)} placeholder="Failure code, provider, service or revision"/></label><label>Error source <select value={errorSource} onChange={e=>setErrorSource(e.target.value)}><option value="all">All sources</option>{sourceEntries.map(([name])=><option key={name} value={name}>{friendlyEvidenceName(name)}</option>)}</select></label><button type="button" onClick={()=>{setErrorSearch("");setErrorSource("all")}}>Clear error filters</button><button type="button" onClick={()=>setPauseEvidence(p=>!p)}>{pauseEvidence?"Resume automatic refresh":"Pause automatic refresh"}</button></div>}
+    {view==="errors"&&<div className="toolbar"><label>Search returned error records <input type="search" value={errorSearch} maxLength={200} onChange={e=>setErrorSearch(e.target.value)} placeholder="Failure code, provider, service or revision"/></label><label>Error source <select value={errorSource} onChange={e=>setErrorSource(e.target.value)}><option value="all">All sources</option>{sourceEntries.map(([name])=><option key={name} value={name}>{friendlyEvidenceName(name)}</option>)}</select></label><button type="button" onClick={()=>{setErrorSearch("");setErrorSource("all");setSelectedGroup(null)}}>Clear error filters</button><button type="button" onClick={()=>setPauseEvidence(p=>!p)}>{pauseEvidence?"Resume automatic refresh":"Pause automatic refresh"}</button></div>}
+    {view==="errors"&&selectedGroup&&<CallbackGroupDrilldown group={selectedGroup} onClose={()=>setSelectedGroup(null)} onRequestInspect={inspectRequest}/>}
     {currentData&&<>{view==="errors"&&<p className="data-note">{matchedRows} matching rows from returned, bounded evidence. Sources can overlap; this is not a count of unique incidents. Unavailable or omitted records are not searched. Export includes the entire returned evidence, not only filtered rows.</p>}{view==="analytics"&&<AnalyticsSummary data={data} choose={choose}/>} <p className="data-note">Observed at {formatLocalTimestamp(data.observed_at)} (local time) · UTC records remain in the tables.</p>{view==="request"&&<><RequestSummary key={requestId} data={data} requestId={requestId}/><RequestInvestigation data={data} requestId={requestId} choose={choose} askAboutRequest={askAboutRequest}/></>}
       <div className="toolbar"><button onClick={()=>downloadEvidence(data)}>Download diagnostic data (JSONL)</button>{data.pagination&&view==="recent"&&<><button disabled={busy||offset===0} onClick={()=>setOffset(o=>Math.max(0,o-100))}>Previous page</button><span>Page {Math.floor(offset/100)+1}</span><button disabled={busy||data.pagination.next_offset==null} onClick={()=>setOffset(data.pagination.next_offset)}>Next page</button></>}</div>
       {view==="request"?<>
         {["failure_diagnostic","tool_events","browser_delivery","workflows"].map(name=><EvidenceTable key={name} title={friendlyEvidenceName(name)} report={data.sources?.[name]} onRequestInspect={inspectRequest}/>)}
         <details className="admin-details"><summary>Detailed execution records and technical diagnostics</summary>{Object.entries(data.sources||{}).filter(([name])=>!["failure_diagnostic","tool_events","browser_delivery","workflows",...DETAIL_VIEWS.map(([key])=>key),"callback_tool_failures","gateway_context_sizes"].includes(name)).map(([name,report])=><EvidenceTable key={name} title={friendlyEvidenceName(name)} report={report} onRequestInspect={inspectRequest}/>)}</details>
-      </>:displayEntries.map(([name,report])=>view==="catalog"?<section key={name}><h2>{name} connection</h2><EvidenceTable title={name+" tables"} report={report.tables}/><EvidenceTable title={name+" columns"} report={report.columns}/></section>:<EvidenceTable key={name} title={friendlyEvidenceName(name)} report={report} onRequestInspect={inspectRequest}/>)}
+      </>:displayEntries.map(([name,report])=>view==="catalog"?<section key={name}><h2>{name} connection</h2><EvidenceTable title={name+" tables"} report={report.tables}/><EvidenceTable title={name+" columns"} report={report.columns}/></section>:<EvidenceTable key={name} title={friendlyEvidenceName(name)} report={report} onRequestInspect={inspectRequest} onGroupInspect={view==="errors"&&name==="recent_callback_failure_groups"?row=>{setSelectedGroup(row);setPauseEvidence(true)}:undefined}/>)}
       {data.note&&<details className="admin-details"><summary>What this data can and cannot tell you</summary><p>{data.note}</p></details>}
       {view==="request"&&<>{data.inference?<><p>Recorded inference calls: {data.inference.recorded_calls??"Unknown"}{data.inference.truncated?" · truncated":""}</p><OpsTable title="Correlated inference observations" rows={data.inference.observations} columns={OBS_COLUMNS}/></>:<p>Inference correlation unavailable or withheld.</p>}</>}
     </>}

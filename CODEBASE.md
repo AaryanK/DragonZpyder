@@ -70,3 +70,7 @@ Web Surface discovery is selected by explicit client context, not the shared pro
 
 ## Research desk workspace composer (candidate)
 See [implementation flow](docs/codebase/IMPLEMENTATION.md#research-desk-workspace-composer-candidate), [WorkspaceDesk](web/frontend/src/WorkspaceDesk.jsx), [typed layout](web/frontend/src/workspace-layout.js) and [first-party project API](api/agent_platform/first_party_chat.py). Presentation only; no release claim.
+
+## Product-neutral runtime (design review)
+
+See [the product-neutral runtime proposal](docs/product-neutral-runtime-design.md) for the proposed V4 refinement, shared capability/admission contracts, provider and surface boundaries, durable graph and telemetry migration, and release gates. The canonical V4 contract remains authoritative; the proposal does not change the runtime.

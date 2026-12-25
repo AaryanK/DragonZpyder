@@ -317,3 +317,37 @@ def test_admin_assistant_requires_native_session_csrf_and_service_bearer(monkeyp
             assert client.post("/internal/admin/operations?source=github",headers={"authorization":"Bearer "+"A"*48,"x-dz-admin-actor":"a"*24}).status_code==403
         finally:
             client.app.state.http=original
+
+
+def test_error_group_proxy_requires_native_admin_and_forwards_only_group_fields(monkeypatch):
+    monkeypatch.setenv("DRAGONZPYDER_ADMIN_TOKEN", "A"*48)
+    async def allowed(request):
+        request.state.admin_subject="fixture-admin"
+        return "allowed"
+    monkeypatch.setattr(main,"admin_auth_status",allowed)
+    calls=[]
+    def upstream(request):
+        calls.append(request)
+        assert request.url.path=="/internal/admin/evidence"
+        assert request.headers["authorization"]=="Bearer "+"A"*48
+        assert request.headers.get("cookie","")==""
+        assert dict(request.url.params)=={"view":"error_group","family":"mcp_capability",
+                                         "outcome":"failed","code":"http_auth_denied"}
+        return httpx.Response(200,json={"view":"error_group","sources":{"affected_requests":{"state":"available","rows":[]}}})
+    with TestClient(app) as client:
+        original=client.app.state.http
+        client.app.state.http=httpx.AsyncClient(transport=httpx.MockTransport(upstream))
+        try:
+            path="/admin/api/evidence?view=error_group&family=mcp_capability&outcome=failed&code=http_auth_denied"
+            assert client.get(path).status_code==403
+            headers={"cookie":"__Host-dz_identity=fixture"}
+            invalid=client.get(path.replace("mcp_capability","../invalid"),headers=headers)
+            assert invalid.status_code==400
+            assert not calls
+            result=client.get(path+"&owner_id=attacker&sql=untrusted",headers=headers)
+            assert result.status_code==200 and result.json()["view"]=="error_group"
+            assert result.headers["cache-control"]=="no-store"
+            assert "A"*48 not in result.text
+            assert len(calls)==1
+        finally:
+            client.app.state.http=original

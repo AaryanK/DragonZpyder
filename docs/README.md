@@ -31,6 +31,7 @@ Start at [CODEBASE.md](../CODEBASE.md), [file inventory](../docs/codebase/FILE_I
 | [`operly-optional-oauth-mcp.md`](operly-optional-oauth-mcp.md) | Documentation: operly optional oauth mcp; check date and canonical status. | Indexed |
 | [`personal-memory-consolidation.md`](personal-memory-consolidation.md) | Documentation: personal memory consolidation; check date and canonical status. | Indexed |
 | [`platform-ownership.md`](platform-ownership.md) | Documentation: platform ownership; check date and canonical status. | Indexed |
+| [`product-neutral-runtime-design.md`](product-neutral-runtime-design.md) | Proposed shared product/tenant runtime, capability contract, surfaces, workflow and telemetry migration. | Design only |
 | [`railway-secret-ownership-cutover.md`](railway-secret-ownership-cutover.md) | Documentation: railway secret ownership cutover; check date and canonical status. | Indexed |
 | [`security-baseline.md`](security-baseline.md) | Documentation: security baseline; check date and canonical status. | Indexed |
 | [`universal-harness-v4.md`](universal-harness-v4.md) | Documentation: universal harness v4; check date and canonical status. | Indexed |
