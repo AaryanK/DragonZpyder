@@ -229,12 +229,16 @@ def summarize_checkpoint_evidence(values: Any, *, termination_reason: str) -> di
     messages = current_turn_messages(messages)
     successful: list[str] = []
     failed_names = []
+    pending_approval_names = []
     failed = 0
     from .tool_outcomes import tool_outcome
     for msg in messages:
         if getattr(msg, "type", None) != "tool":
             continue
-        if tool_outcome(msg) != "returned":
+        outcome=tool_outcome(msg)
+        if outcome=="approval_required":
+            pending_approval_names.append(getattr(msg,"name","") or "unknown")
+        elif outcome != "returned":
             failed += 1
             failed_names.append(getattr(msg,"name","") or "unknown")
         else:
@@ -268,6 +272,8 @@ def summarize_checkpoint_evidence(values: Any, *, termination_reason: str) -> di
         "successful_tools": successful[:80],
         "failed_tool_count": failed,
         "failed_tool_names": failed_names[:80],
+        "pending_approval_tool_count":len(pending_approval_names),
+        "pending_approval_tool_names":pending_approval_names[:80],
         "virtual_artifact_paths": list(files.keys())[:30],
         "artifact_readback_paths": readbacks,
         "objective_verified": False,
@@ -496,6 +502,7 @@ def summarize_agent_result(result: dict) -> dict:
     turn_messages = current_turn_messages(messages)
     successful = []
     failed_names = []
+    pending_approval_names = []
     failures = 0
     from .tool_outcomes import tool_outcome, unresolved_external_control, mcp_connection_request, mcp_approval_request
     external_blocker = unresolved_external_control(turn_messages)
@@ -515,7 +522,13 @@ def summarize_agent_result(result: dict) -> dict:
     for message in turn_messages:
         if getattr(message, "type", None) != "tool":
             continue
-        if tool_outcome(message) != "returned":
+        outcome = tool_outcome(message)
+        if outcome == "approval_required":
+            # Draft/consent is a control disposition, not a failed tool call.
+            # Never credit as successful or let an unrelated return bypass approval.
+            pending_approval_names.append(getattr(message,"name","") or "unknown")
+            continue
+        if outcome != "returned":
             failures += 1
             failed_names.append(getattr(message,"name","") or "unknown")
             continue
@@ -587,6 +600,8 @@ def summarize_agent_result(result: dict) -> dict:
         "successful_tools": successful[:80],
         "failed_tool_count": failures,
         "failed_tool_names": failed_names[:80],
+        "pending_approval_tool_count":len(pending_approval_names),
+        "pending_approval_tool_names":pending_approval_names[:80],
         "virtual_artifact_paths": artifacts,
         "artifact_readback_paths": readback_paths,
         "todos": todos,

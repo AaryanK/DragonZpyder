@@ -198,3 +198,58 @@ test("operator can drill directly from recurring tool failure counts into matchi
   await expect(page.getByRole("heading",{name:"Railway log correlation context"})).toBeVisible();
   await expect(page.getByRole("button",{name:"Copy log correlation context"})).toBeVisible();
 });
+
+test("request disposition separates client delivery, approval, and objective completion",async({page})=>{
+  await mockAdmin(page);
+  await page.route("**/admin/api/evidence?**",route=>{
+    const view=new URL(route.request().url()).searchParams.get("view");
+    if(view!=="request")return route.fallback();
+    return route.fulfill({json:{view,request_id:id,sources:{
+      requests:available([{...record,task_state:"awaiting_approval",response_stored:true,response_delivered:true,objective_completed:false}]),
+      browser_delivery:available([{client_received_at:"2026-12-13T10:01:00Z"}]),
+      operation_issue_summary:available([{correlated_operations:1,observed_failed_operations:0,
+        observed_denied_operations:0,observed_approval_operations:1,observed_unconfirmed_operations:0,
+        observed_cancelled_operations:0,diagnostic_only_operations:0,unlinked_callback_rows:0,unlinked_boundary_rows:0,
+        unlinked_detail_rows:0,raw_issue_callback_rows:1,raw_issue_boundary_rows:0,raw_detail_rows:0}]),
+      operation_issues:available([{operation_id:"a".repeat(32),outcome:"approval_required",callback_rows:1,boundary_rows:0,detail_rows:0}]),
+      failure_diagnostic:available([]),tool_events:available([])
+    },inference:{recorded_calls:0,observations:[]}}});
+  });
+  await page.goto("/admin.html#evidence/request/"+id);
+  await expect(page.getByText("Awaiting approval",{exact:true})).toBeVisible();
+  await expect(page.getByText("Received by client",{exact:true})).toBeVisible();
+  await expect(page.getByText("Not completed in this response",{exact:true})).toBeVisible();
+  await expect(page.getByText(/Waiting for user approval is not a failed execution/)).toBeVisible();
+  const issues=page.getByRole("region",{name:"Correlated operation issues"});
+  await expect(issues.getByText("Approval observations",{exact:true})).toBeVisible();
+  await expect(issues.getByText("Failed operations",{exact:true}).locator("..")).toContainText("0");
+  await expect(issues.getByText("Approval observations",{exact:true}).locator("..")).toContainText("1");
+});
+
+test("logical MCP denials are diagnosed even when the response ledger is complete",async({page})=>{
+  await mockAdmin(page);
+  await page.route("**/admin/api/evidence?**",route=>{
+    const view=new URL(route.request().url()).searchParams.get("view");
+    if(view!=="request")return route.fallback();
+    return route.fulfill({json:{view,request_id:id,sources:{
+      requests:available([{...record,execution_status:"completed",task_state:"response_returned_with_tool_issues",response_stored:true,objective_completed:null}]),
+      failure_diagnostic:available([]),
+      operation_issue_summary:available([{correlated_operations:8,observed_failed_operations:0,
+        observed_denied_operations:8,observed_approval_operations:0,observed_unconfirmed_operations:0,
+        observed_cancelled_operations:0,diagnostic_only_operations:0,unlinked_callback_rows:0,unlinked_boundary_rows:0,
+        unlinked_detail_rows:0,raw_issue_callback_rows:16,raw_issue_boundary_rows:8,raw_detail_rows:32}]),
+      operation_issues:available(Array.from({length:8},(_,i)=>({operation_id:String(i).padStart(32,"0"),outcome:"denied",checkpoint_stages:"mcp_describe",error_codes:"mcp_token_refresh_failed",callback_rows:2,boundary_rows:1,detail_rows:4}))),
+      native_capability_admission:available([{family:"memory",outcome:"excluded",reason:"consent_denied"}]),
+      tool_events:available([])
+    },inference:{recorded_calls:0,observations:[]}}});
+  });
+  await page.goto("/admin.html#evidence/request/"+id);
+  await expect(page.getByText("Response returned with tool issues",{exact:true})).toBeVisible();
+  await expect(page.getByText("Not independently verified",{exact:true})).toBeVisible();
+  await expect(page.getByText(/Failed or denied tool operations were recorded/)).toBeVisible();
+  const issues=page.getByRole("region",{name:"Correlated operation issues"});
+  await expect(issues.getByText("Denied operations",{exact:true}).locator("..")).toContainText("8");
+  await expect(issues.getByText(/16 callback issue rows · 8 issue boundary rows · 32 detailed diagnostic rows/)).toBeVisible();
+  await expect(issues.getByRole("cell",{name:"mcp_token_refresh_failed",exact:true})).toHaveCount(8);
+  await expect(page.getByRole("heading",{name:"Native capability admission decisions",exact:true})).toBeVisible();
+});

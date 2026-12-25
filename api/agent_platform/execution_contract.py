@@ -715,6 +715,9 @@ def execution_receipt_report(report: dict) -> dict:
     failures = report.get("failed_tool_count", 0)
     if type(failures) is not int or failures < 0:
         failures = 0
+    approvals=report.get("pending_approval_tool_count",0)
+    if type(approvals) is not int or approvals<0:
+        approvals=0
     readbacks = report.get("artifact_readback_paths", [])
     checks = validated_objective_checks(report.get("objective_checks", []))
     retained = report.get("independent_content_retained") is True
@@ -722,10 +725,10 @@ def execution_receipt_report(report: dict) -> dict:
     effect_unconfirmed = reason in {"external_connection_required", "external_approval_required",
                                     "external_outcome_unconfirmed", "external_action_failed", "workflow_not_confirmed",
                                     "workflow_not_scheduled", "media_not_delivered", "artifact_not_delivered"}
-    required_missing = effect_unconfirmed or reason in {"execution_requirements_unmet",
+    required_missing = approvals > 0 or effect_unconfirmed or reason in {"execution_requirements_unmet",
                         "artifact_requirements_unmet", "research_evidence_missing"} or any(
                             c["status"]=="unconfirmed" for c in checks)
-    operation_unconfirmed = failures > 0 or effect_unconfirmed or reason == "computer_execution_unconfirmed"
+    operation_unconfirmed = failures > 0 or approvals > 0 or effect_unconfirmed or reason == "computer_execution_unconfirmed"
     objective = ("requirements_unconfirmed" if required_missing else
                  "requirements_observed" if checks else
                  "independent_answer_available" if retained else "not_independently_verified")
@@ -736,6 +739,8 @@ def execution_receipt_report(report: dict) -> dict:
         "objective_status": objective,
         "tool_names": names,
         "failed_tool_count": min(100, failures),
+        **({"pending_approval_tool_count":min(100,approvals),
+            "pending_approval_tool_names":[n for n in report.get("pending_approval_tool_names",[]) if isinstance(n,str) and 1<=len(n)<=80 and n.replace("_","").replace("-","").isalnum()][:40]} if approvals else {}),
         **({"failed_tool_names": [n for n in report["failed_tool_names"] if isinstance(n,str) and 1 <= len(n) <= 80 and n.replace("_","").replace("-","").isalnum()][:40]} if report.get("failed_tool_names") else {}),
         "artifact_readback_count": (
             min(30, len(readbacks))

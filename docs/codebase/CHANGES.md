@@ -1,5 +1,18 @@
 # Codebase change records
 
+## 2026-12-25 — Request outcomes, correlated operations and capability admission
+
+- `api/admin_evidence.py`: Separate ledger persistence, acknowledged client delivery, verified objective completion and task disposition; preserve unknown evidence. Group retained failures/denials by exact recorded operation ID and receipt scope, count unlinked observations separately, and distinguish approval waits from failures. Project reviewed MCP denial codes and bounded native capability admission receipts; no raw provider text, customer content or credentials.
+- `api/agent_platform/surfaces/admin.py`: Allow the existing authorized read-only admin assistant to narrow request inspection to correlated operation or capability admission evidence.
+- `api/agent_platform/run_telemetry.py`: Add bounded, allowlisted native admission decisions with omissions and collector offsets; recognize workflow and event confirmations as approval rather than failure.
+- `api/agent_platform/runtime.py`: Keep pending approval tool observations separate from failed tool counts in result and checkpoint reports; pending effects do not establish successful execution.
+- `api/agent_platform/execution_contract.py`: Preserve pending approval counts and safe names in execution receipts without granting authority or claiming task completion.
+- `web/frontend/src/admin.jsx`: Show request disposition, acknowledgment and objective evidence independently; display deduplicated correlated operations, original observation counts and native capability decisions; export exact recorded correlation anchors only, not retrieved Railway logs.
+- `api/tests/test_admin_evidence.py`: Add operation deduplication, phase/receipt isolation, unknown/approval, bounded admission telemetry and disposable PostgreSQL projection tests.
+- `web/frontend/tests/admin-usability.spec.js`: Add mocked request evidence regressions for pending approval and delivered response versus objective verification, eight correlated denials versus repeated callbacks/details and native capability decision display.
+
+Local focused Python suites: 194 passed, two skipped, seven deselected (disposable PostgreSQL unavailable). Vite production build passed. Browser and PostgreSQL qualification and deployed signed-in acceptance remain release gates. Native capability producer is a separate coordinated change. Railway log links are correlation context, not log retrieval.
+
 ## 2026-12-25 — Keep admin error group controls usable in wide tables
 
 - `web/frontend/src/admin.jsx`: Use a dedicated non-submitting group drill-down action with label on a separate row; same authenticated read-only query and selected group logic.
