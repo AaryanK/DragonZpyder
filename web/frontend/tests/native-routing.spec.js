@@ -3629,13 +3629,15 @@ test("Connected Google authorization requires an explicit tool access check and 
   await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
   await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
   await page.route("**/dz/internal/mcp/providers",r=>r.fulfill({json:{providers:[{provider_id:"googledrive",description:"Google Drive",requested_scopes:[scope]}]}}));
-  await page.route("**/dz/internal/mcp/connections",r=>r.fulfill({json:{connections:[{connection_id:alias,status:"active",provider_id:"googledrive",label:"Google Drive",automatic_chat:true,scopes:[scope]}]}}));
+  let revoked=false, disconnects=0;
+  await page.route("**/dz/internal/mcp/connections",r=>r.fulfill({json:{connections:[{connection_id:alias,status:revoked?"revoked":"active",provider_id:"googledrive",label:"Google Drive",automatic_chat:!revoked,scopes:[scope]}]}}));
+  await page.route("**/dz/internal/mcp/connections/"+alias,r=>{expect(r.request().method()).toBe("DELETE");disconnects++;revoked=true;return r.fulfill({json:{disconnected:true}});});
   let checks=0,starts=0;
   await page.route("**/dz/internal/mcp/connections/"+alias+"/readiness",r=>{
     checks++;
     expect(r.request().postDataJSON()).toEqual({});
     const fields={connection_id:alias,provider_id:"googledrive",automatic_chat:true,check:"reviewed_read_schema",executed:false};
-    return r.fulfill({json:checks===1?{...fields,status:"failed",error_code:"mcp_token_refresh_failed",reconnect_required:false}:checks===2?{...fields,status:"failed",error_code:"mcp_reconnect_required",reconnect_required:true}:{...fields,status:"ready",error_code:null,reconnect_required:false}});
+    return r.fulfill({json:checks===1?{...fields,status:"failed",error_code:"mcp_token_refresh_failed",reconnect_required:false}:checks===2?{...fields,status:"ready",error_code:null,reconnect_required:false}:{...fields,status:"failed",error_code:"mcp_reconnect_required",reconnect_required:true}});
   });
   await page.route("**/dz/internal/mcp/connections/*/start",r=>{starts++;return r.fulfill({status:400,json:{detail:"Unexpected authorization"}});});
   await page.goto("/app");
@@ -3648,12 +3650,18 @@ test("Connected Google authorization requires an explicit tool access check and 
   await expect(check.getByRole("status")).toContainText("couldn't refresh");
   await expect(check.getByRole("button",{name:"Reconnect this app"})).toHaveCount(0);
   await check.getByRole("button",{name:"Check again"}).click();
+  await expect(check.getByRole("status")).toContainText("One reviewed read tool description verified. No app data was read.");
+  await check.getByRole("button",{name:"Check again"}).click();
   await expect(check.getByRole("button",{name:"Reconnect this app"})).toBeVisible();
+  expect(disconnects).toBe(0);
+  page.once("dialog",async dialog=>{expect(dialog.message()).toContain("Linked tasks and workflows may need fresh permission");await dialog.dismiss();});
+  await check.getByRole("button",{name:"Reconnect this app"}).click();
+  expect(disconnects).toBe(0);
+  page.once("dialog",async dialog=>{await dialog.accept();});
   await check.getByRole("button",{name:"Reconnect this app"}).click();
   await expect(page.getByRole("region",{name:"Google Workspace setup"}).getByRole("checkbox",{name:"Google Drive",exact:true})).toBeChecked();
+  expect(disconnects).toBe(1);
   expect(starts).toBe(0);
-  await check.getByRole("button",{name:"Check again"}).click();
-  await expect(check.getByRole("status")).toContainText("One reviewed read tool description verified. No app data was read.");
   expect(checks).toBe(3);
 });
 

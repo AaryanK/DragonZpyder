@@ -2,6 +2,7 @@
 
 ## 2026-12-25 — Integrate first-run app-readiness acceptance
 
+- `web/frontend/src/NativeMcpCenter.jsx`: For a still-recorded active Google connection whose typed readiness result requires reconnect, require explicit confirmation before disconnecting old authorization and only then stage the exact provider for a fresh, non-automatic consent review. No automatic OAuth launch, silent grant widening or duplicate active connection.
 - `web/frontend/src/PersonalTemplate.jsx`: Keep the new-account rail compact while conversation history hydrates so the first click does not race a layout flip. Existing users retain advanced tools and every authorized destination remains accessible.
 - `web/frontend/tests/native-routing.spec.js`: Open the new advanced tools disclosure in the explicit Google connection readiness test, only when closed. Keep the same real metadata-only request and scoped reconnect assertions.
 

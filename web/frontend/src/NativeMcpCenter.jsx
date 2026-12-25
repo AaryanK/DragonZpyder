@@ -75,7 +75,7 @@ function ConnectionReadiness({account,session,disabled,onReconnect}){
     <p role="status">{message}{result?.checkedAt&&<small> · Checked at {result.checkedAt}</small>}</p>
     {result?.status==="ready"&&!account.automatic_chat&&<small>Automatic reads are off; this check does not enable them.</small>}
     <button type="button" className="dz-center-small-button" disabled={disabled||checking} onClick={()=>void check()}>{checking?"Checking…":result?"Check again":"Check tool access"}</button>
-    {result?.reconnect&&onReconnect&&<button type="button" className="dz-center-small-button" disabled={disabled||checking} onClick={onReconnect}>Reconnect this app</button>}
+    {result?.reconnect&&onReconnect&&<><small>You can replace this unusable authorization. Disconnecting will require fresh permission for any linked work.</small><button type="button" className="dz-center-small-button" disabled={disabled||checking} onClick={onReconnect}>Reconnect this app</button></>}
   </section>;
 }
 
@@ -270,8 +270,7 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false,
       if(live()&&mounted.current)window.location.assign(url.href);
     }catch(e){invalidateMutation();if(live()&&mounted.current){setError(e.message);setBusy(false);}if(mutation.current===session)mutation.current=null;}
   };
-  const prepareWorkspaceReconnect=provider=>{
-    if(busy||mutation.current||!live()||!ready||!workspaceProviders.some(p=>p.provider_id===provider))return;
+  const stageWorkspaceReconnect=provider=>{
     // Reauthorization is explicit and scoped to this service; never carry a
     // previous batch selection into a reconnect.
     setGoogleSelected({[provider]:true});
@@ -282,6 +281,10 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false,
       target?.focus();
       target?.scrollIntoView({block:"center"});
     });
+  };
+  const prepareWorkspaceReconnect=provider=>{
+    if(busy||mutation.current||!live()||!ready||!workspaceProviders.some(p=>p.provider_id===provider))return;
+    stageWorkspaceReconnect(provider);
   };
   const connectWorkspace=async()=>{
     if(busy||mutation.current||!live()||!ready)return;
@@ -336,8 +339,9 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false,
     }catch(e){invalidateMutation();if(live()&&mounted.current)setError("Change not confirmed. Refresh accounts before acting again. "+(e.message||""));}
     finally{if(mutation.current===session)mutation.current=null;if(mounted.current)setBusy(false);}
   };
-  const disconnect=async(connection)=>{
-    if(busy||mutation.current||!live()||!ready||connection.status!=="active"||!window.confirm("Disconnect this MCP account? This revokes its authorization for future Agent work."))return;
+  const disconnect=async(connection,reconnect=false)=>{
+    const confirmation=reconnect?"Disconnect this unusable authorization before reconnecting? Linked tasks and workflows may need fresh permission. You will review the new permissions separately.":"Disconnect this MCP account? This revokes its authorization for future Agent work.";
+    if(busy||mutation.current||!live()||!ready||connection.status!=="active"||!window.confirm(confirmation))return;
     mutation.current=session;setBusy(true);setError("");setSuccess("");
     try{
       const receipt=await nativeRequest("/dz/internal/mcp/connections/"+encodeURIComponent(connection.connection_id),{method:"DELETE"});
@@ -347,7 +351,10 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false,
       const prior=catalogFor(session);
       setMcpSelection(workspaceState.selectedMcpConnections.filter(id=>id!==connection.connection_id));
       patchWorkspace({mcpCatalog:{...prior,connections:prior.connections.map(x=>x.connection_id===connection.connection_id?{...x,status:"revoked"}:x)}});
-      if(mounted.current){setSuccess("Disconnected locally; future tool calls are no longer authorized.");await refresh();}
+      if(mounted.current){
+        setSuccess("Disconnected locally; future tool calls are no longer authorized.");await refresh();
+        if(reconnect&&live()&&mounted.current&&catalogFor(session).status==="ready"&&!catalogFor(session).connections.some(a=>a.provider_id===connection.provider_id&&a.status==="active"))stageWorkspaceReconnect(connection.provider_id);
+      }
     }catch(e){invalidateMutation();if(live()&&mounted.current)setError("Change not confirmed. Refresh accounts before acting again. "+(e.message||""));}
     finally{if(mutation.current===session)mutation.current=null;if(mounted.current)setBusy(false);}
   };
@@ -397,7 +404,7 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false,
               <small>{account.label&&account.label!==providerName(account.provider_id)&&account.label!==account.provider_id?account.label+" · ":""}{statusLabel(account.status)}{account.status==="active"?(account.automatic_chat?" · Automatic chat reads enabled":" · Manual access only"):""}</small>
               {account.status==="active"&&<label className="fe15-permission"><input type="checkbox" aria-label={"Allow automatic chat reads for "+(account.label||account.provider_id)} checked={account.automatic_chat} disabled={busy||!ready} onChange={e=>void setAutomatic(account,e.target.checked)}/> Read relevant app data</label>}
               {account.status==="active"&&<label className="fe15-permission"><input type="checkbox" aria-label={"Allow foreground writes for "+(account.label||account.provider_id)} checked={account.automatic_actions} disabled={busy||!ready} onChange={e=>void setAutomatic(account,e.target.checked||account.automatic_chat,e.target.checked)}/> Make requested changes</label>}
-              {ready&&account.status==="active"&&<ConnectionReadiness key={session+":"+account.connection_id+":"+account.automatic_chat} account={account} session={session} disabled={busy||!ready} onReconnect={workspaceProviders.some(p=>p.provider_id===account.provider_id)?()=>prepareWorkspaceReconnect(account.provider_id):null}/>}
+              {ready&&account.status==="active"&&<ConnectionReadiness key={session+":"+account.connection_id+":"+account.automatic_chat} account={account} session={session} disabled={busy||!ready} onReconnect={googleProvider(account.provider_id)&&providers.some(p=>p.provider_id===account.provider_id)?()=>void disconnect(account,true):null}/>}
               <ScopeDetails scopes={account.scopes}/>
               {ready&&account.status==="active"&&providers.some(p=>p.provider_id===account.provider_id&&p.interactive_views)&&<McpAppPicker key={account.connection_id} alias={account.connection_id} session={session}/> }
               {ready&&account.status==="active"&&account.provider_id==="github"&&<GitHubSetup key={session+":"+account.connection_id} accountId={account.connection_id} session={session}/> }
