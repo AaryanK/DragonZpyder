@@ -34,6 +34,8 @@ _REASONS = frozenset({"graph_recursion_limit","model_call_limit","tool_call_limi
 _DIAGNOSTIC_CODES=frozenset(["mcp_action_not_advertised","action_policy_denied","local_permission_denied","invalid_arguments","http_auth_denied","http_not_found","http_rate_limited","http_client_error","http_server_error","http_redirect","transport_connect","transport_timeout","transport_protocol","provider_timeout","sdk_validation","sdk_protocol","tool_unavailable","endpoint_rejected","child_rejected","schema_changed","output_schema","connection_failure","approval_required","source_url_not_granted","source_read_quota_exhausted","research_search_quota_exhausted","source_read_denied","research_provider_unavailable","agent_tool_batch_rejected","filesystem_namespace_mismatch","filesystem_not_found","strategy_change_required","source_excerpt_not_observed","artifact_quality_requirements_unmet"])
 _DIAGNOSTIC_CODES=_DIAGNOSTIC_CODES | frozenset(["source_read_failed","source_evidence_unavailable","source_authority_unconfirmed","artifact_correction_unconfirmed","artifact_render_rejected","artifact_storage_quota","artifact_glyph_unsupported","artifact_publication_unconfirmed","database_error","database_timeout","storage_unavailable","computer_cleanup_unconfirmed","computer_operation_unconfirmed","owner_concurrency_exhausted","global_concurrency_exhausted","owner_spend_reservation_exhausted","global_spend_reservation_exhausted","graph_recursion_limit","model_call_limit","tool_call_limit","tool_exposure_limit","cancelled","deadline_exceeded","permission_denied","internal_error","output_limit","provider_unavailable","rate_limited","provider_rejected","authorization_required","effect_unconfirmed","missing_receipt","resource_exhausted","connection_required","retry_exhausted","policy_denied"])
 _DIAGNOSTIC_CODES = _DIAGNOSTIC_CODES | frozenset({"computer_deadline","computer_file_size_limit","computer_cpu_limit","computer_process_killed","computer_process_signal","computer_nonzero_exit","computer_helper_deadline","computer_helper_receipt_unavailable","computer_snapshot_rejected"})
+# MCP local admission codes are producer-owned and contain no provider text.
+_DIAGNOSTIC_CODES = _DIAGNOSTIC_CODES | frozenset({"mcp_account_unavailable","mcp_connection_revoked","mcp_policy_denied","mcp_consent_denied","mcp_scope_mismatch","mcp_token_refresh_failed","mcp_reconnect_required","mcp_schema_rejected","mcp_catalog_denied","mcp_operation_quota_exhausted"})
 # Child-output classification is advisory. Only fixed categories from an error
 # receipt for the two execution tools are retained; never stderr or commands.
 _COMPUTER_NONZERO_HINTS = {name: "computer_" + name for name in (
@@ -48,7 +50,7 @@ def safe_tool_error_code(output):
     from .mcp_primitive import mcp_operation
     name=mcp_operation(output)
     if getattr(output,"type",None)!="tool" or not isinstance(name,str) or (
-            name not in _DIAGNOSTIC_TOOLS and name not in NATIVE_CONTROL and not name.startswith("computer_")):
+            name not in _DIAGNOSTIC_TOOLS and name not in NATIVE_CONTROL and not name.startswith(("computer_","mcp_read_"))):
         return None
     # A filesystem read can legitimately return JSON that resembles a policy
     # denial. Only a trusted error-status filesystem envelope is diagnostic.
@@ -131,7 +133,9 @@ def safe_exception_code(error):
         if 400<=status<500:return "http_client_error"
         if status>=500:return "http_server_error"
     if isinstance(error,asyncpg.PostgresError):return "database_error"
-    if isinstance(error,PermissionError):return "permission_denied"
+    if isinstance(error,PermissionError):
+        from .mcp_connections import mcp_denial_code
+        return mcp_denial_code(error)
     if isinstance(error,(ValueError,TypeError)):return "invalid_arguments"
     return {"GraphRecursionError":"graph_recursion_limit",
         "ModelCallLimitExceededError":"model_call_limit",

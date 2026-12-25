@@ -21,6 +21,12 @@ HINTS={
     "http_client_error":"The provider rejected the request.",
 }
 def failure(exc,*,read=False):
+    from .mcp_connections import ConnectionDenied, mcp_denial_contract
+    if isinstance(exc, ConnectionDenied) and exc.code is not None:
+        # A typed local denial can still have uncertain action effects in a
+        # broader action call. Keep the existing no-replay contract intact.
+        return {**mcp_denial_contract(exc), "status": "failed" if read else "unknown",
+                "do_not_retry": not read}
     from .mcp_network_boundary import child_failure
     code=child_failure(exc)
     if code=="child_rejected":

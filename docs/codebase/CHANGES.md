@@ -1,5 +1,16 @@
 # Codebase change records
 
+## 2026-12-25 — Typed MCP admission failures and correlated safe diagnostics
+
+- `api/agent_platform/mcp_connections.py`: Define a fixed, producer-owned denial taxonomy; classify trusted account, policy, consent, scope, refresh and credential-expiry checkpoints. Only owner-scoped revoked/expired authorization or the typed OAuth invalid_grant protocol result permits a reconnect hint. Transport and metadata refresh errors remain failures, not proven revocation. Preserve all grant and scope fences.
+- `api/agent_platform/mcp_broker.py`: Keep permission failures as failed ToolMessages while exposing structured, privacy-safe reason codes to the unified MCP client. Reject missing/invalid tool schemas with a distinct code; never dispatch after failed describe.
+- `api/agent_platform/mcp_managed_catalog.py`: Persist operation boundary reason codes; log the same fixed category plus server-derived request, operation and trace IDs and non-secret connection reference. Keep generic provider/transport failures distinct from known permission failures. Carry the same typed error through direct reads and catalog discovery without retrying denials.
+- `api/agent_platform/run_telemetry.py`: Allowlist fixed MCP failure codes; preserve detail from trusted MCP tool envelopes and typed permission exceptions, including direct read aliases. No raw exception text.
+- `api/agent_platform/workspace_results.py`: Return typed local authorization reasons via existing directory/provider failure projection. For broader action failures retain unknown-effect and no-automatic-retry contract.
+- `api/tests/test_mcp_connections.py`: Reproduce eight foreground describe denials; assert distinct operation and connection correlation, privacy-safe client payloads, no provider data-call or schema-discovery dispatch, accurate reconnect evidence, policy/scope/consent/revocation classification and schema rejection.
+
+Local qualification: 123 offline tests passed, 8 skipped by existing fixture/dependency gates (MCP connections, broker, primitive, catalog, Google manifest, actions, dynamic onboarding, durable grants, schedule selection, harness acceptance). Actual Google authorization requires live retest; this change does not claim the previous eight denials' underlying cause or a restored connection.
+
 ## 2026-12-25 — Keep admin error group controls usable in wide tables
 
 - `web/frontend/src/admin.jsx`: Use a dedicated non-submitting group drill-down action with label on a separate row; same authenticated read-only query and selected group logic.
