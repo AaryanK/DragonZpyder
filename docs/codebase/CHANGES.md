@@ -1,5 +1,12 @@
 # Codebase change records
 
+## 2026-12-25 — Exact workflow timing in review and draft editor
+
+- `web/frontend/src/transcript-store.js`: Validate the server's bounded seconds-or-minutes start and phase delays, reject conflicting values before confirmation, and expose exact singular/plural timing labels without modifying the frozen plan.
+- `web/frontend/src/WorkflowReview.jsx`: Render second-precision start and interphase waits, retain exact seconds in draft graph revisions, and require an explicit value change before lossy unit conversion. Graph preparation remains a local unsent draft, never a schedule mutation.
+- `web/frontend/scripts/test-workflow-fixtures.mjs`: Cover explicit 10-second start/wait, legacy minute starts, absolute timing, conflicting and out-of-range delays.
+- `web/frontend/tests/native-routing.spec.js`: Browser regression for a 10-second workflow, exact edited second delay, and no submission when preparing a revised draft.
+
 ## 2026-12-25 — Keep admin error group controls usable in wide tables
 
 - `web/frontend/src/admin.jsx`: Use a dedicated non-submitting group drill-down action with label on a separate row; same authenticated read-only query and selected group logic.

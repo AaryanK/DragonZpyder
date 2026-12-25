@@ -2255,6 +2255,43 @@ test("workflow confirmation uses exact committed proposal and originating conver
 });
 
 
+test("workflow review and graph revisions preserve explicit second-level timing without sending",async({page})=>{
+ const cid="00000000-0000-4000-8000-000000000225",rid="00000000-0000-4000-8000-000000000226";
+ const proposal={kind:"finite",cron:null,digest:"b".repeat(64),expires_at:new Date(Date.now()+600000).toISOString(),plan:{request_id:rid,conversation_id:cid,objective:"Publish a QA result",start_after_minutes:1,start_after_seconds:10,start_at:null,phases:[{id:"calculate",objective:"Calculate"},{id:"publish",objective:"Publish",depends_on:["calculate"],wait_after_previous_minutes:0,wait_after_previous_seconds:10}],attachment_ids:[],mcp_connection_ids:[],allow_computer:false}};
+ await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+ await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{request_ledger_enabled:true,agent_stream_enabled:true,automatic_tools_enabled:true,durable_workflows_enabled:true}}));
+ await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+ await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{id:"workflow-seconds-owner",display_name:"Workflow fixture"}}));
+ await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id:cid,title:"QA seconds"}]}}));
+ await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+ await page.route("**/dz/v2/personal/conversations/"+cid+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",content:"Server proposal",widget_request_id:rid,workflow_draft:proposal}]}}));
+ let submissions=0;
+ await page.route("**/dz/v2/personal/chat/stream",r=>{submissions++;return r.fulfill({status:500});});
+ await page.goto("/app");
+ const review=page.getByRole("region",{name:"Review workflow proposal"});
+ await expect(review.getByText("10 seconds after confirmation",{exact:true})).toBeVisible();
+ await expect(review.locator("ol").getByText(/Wait 10 seconds after previous phase/)).toBeVisible();
+ await expect(review.getByText("1 minute after confirmation",{exact:true})).toHaveCount(0);
+ await review.getByRole("button",{name:"Edit workflow graph"}).click();
+ const editor=review.getByRole("region",{name:"Workflow graph editor"});
+ await expect(editor.getByLabel("Schedule or timing")).toHaveValue("10 seconds after confirmation");
+ await editor.getByRole("button",{name:/Phase 2 · publish/}).click();
+ await expect(editor.getByLabel("Wait unit")).toHaveValue("seconds");
+ await expect(editor.getByLabel("Wait after previous phase")).toHaveValue("10");
+ await editor.getByLabel("Wait unit").selectOption("minutes");
+ await expect(editor.getByRole("alert")).toContainText("cannot be represented as whole minutes");
+ await expect(editor.getByLabel("Wait unit")).toHaveValue("seconds");
+ await editor.getByLabel("Wait after previous phase").fill("12");
+ await editor.getByRole("button",{name:"Prepare revised proposal in chat"}).click();
+ const draft=await page.locator("#message-input").inputValue();
+ const graph=JSON.parse(draft.slice(draft.indexOf("\n")+1));
+ expect(graph.trigger.detail).toBe("10 seconds after confirmation");
+ expect(graph.phases[1].wait_after_previous_seconds).toBe(12);
+ expect(graph.phases[1].wait_after_previous_minutes).toBe(0);
+ expect(graph.phases[1].waitUnit).toBeUndefined();
+ expect(submissions).toBe(0);
+});
+
 test("native appearance widget previews locally and saves only an explicit revision-checked edit",async({page})=>{
  const cid="00000000-0000-4000-8000-000000000231",rid="00000000-0000-4000-8000-000000000232";
  const fence=d=>["\x60\x60\x60dz-ui",JSON.stringify(d),"\x60\x60\x60"].join("\n");
