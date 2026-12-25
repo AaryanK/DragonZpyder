@@ -182,7 +182,14 @@ test("operator can drill directly from recurring tool failure counts into matchi
     return route.fulfill({json:{view:"error_group",group:{family:"prepare_mcp_action",outcome:"failed",error_code:"http_auth_denied"},sources:{affected_requests:available([{request_id:id,observed_callbacks:3,correlated_operations:1,uncorrelated_callbacks:1}])}}});
   });
   await page.goto("/admin.html#evidence/errors");
-  await page.getByRole("button",{name:"Affected requests →"}).click();
+  const action=page.getByRole("button",{name:"Affected requests →"});
+  await expect(action).toBeVisible();
+  const box=await action.boundingBox();
+  expect(box?.height).toBeLessThanOrEqual(64);
+  await Promise.all([
+    page.waitForResponse(response=>new URL(response.url()).searchParams.get("view")==="error_group"&&response.ok()),
+    action.click()
+  ]);
   const group=page.getByRole("region",{name:"Affected requests for failure group"});
   await expect(group.getByText("1 matching request records")).toBeVisible();
   await group.getByRole("button",{name:"Inspect →",exact:true}).click();

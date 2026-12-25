@@ -1,5 +1,11 @@
 # Codebase change records
 
+## 2026-12-25 — Keep admin error group controls usable in wide tables
+
+- `web/frontend/src/admin.jsx`: Use a dedicated non-submitting group drill-down action with label on a separate row; same authenticated read-only query and selected group logic.
+- `web/frontend/src/admin.css`: Preserve readable, clickable non-wrapping error-group button and label minimum width inside scrollable evidence table. Combined CI artifact showed a collapsed group cell and an over-tall, vertically wrapped action; no group network request was sent after click.
+- `web/frontend/tests/admin-usability.spec.js`: Confirm button dimensions and actual group endpoint response before asserting matching records, then inspect exact request. Requalification required; no weakening of authorization or assertions.
+
 ## 2026-12-25 — Computer cold-start pre-dispatch readiness
 
 - `api/agent_platform/computer.py`: Probe the existing private namespace runner health endpoint before allocation, bounded to 30 seconds by the caller's grant. Retry only the credential-free GET during transient unavailability; verify scoped-v2 namespace identity and template readiness. No allocation or command replay, new endpoint, or authorization inferred from unsigned health.

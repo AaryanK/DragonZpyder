@@ -148,3 +148,8 @@ button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible{ou
 .admin-dashboard .ops-distributions .table-box .table-box{border:0;padding:0;margin:10px 0;box-shadow:none}
 @media(max-width:760px){.admin-dashboard .stats{grid-template-columns:repeat(2,minmax(0,1fr))}.admin-metric strong{font-size:17px}}
 @media(prefers-reduced-motion:reduce){.admin-dashboard *{scroll-behavior:auto;transition:none}}
+
+/* Keep error-group actions usable in horizontally scrollable evidence tables. */
+.admin-group-cell{display:grid;gap:6px;justify-items:start;min-width:174px;white-space:nowrap;overflow-wrap:normal;word-break:normal}
+.admin-group-cell span{font-size:11px;font-family:ui-monospace,monospace;color:var(--muted)}
+.admin-group-inspect{white-space:nowrap;overflow-wrap:normal;word-break:normal;width:max-content;min-width:max-content}
