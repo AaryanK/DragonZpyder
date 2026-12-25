@@ -304,3 +304,22 @@ def test_connection_resume_history_has_no_fabricated_user_message():
     saved=native._ledger_response({"request_id":first,"conversation_id":uuid4(),
         "status":"completed","response":{"connection_resume":{"payload":"private"},"message":"Connect app"}})
     assert "connection_resume" not in saved["response"]
+
+
+@pytest.mark.parametrize(("message", "attachments", "expected"), [
+    ("Hi there", (), set()),
+    ("How much memory does a Python list use?", (), set()),
+    ("What token do you remember for Opal Heron?", (), {"memory"}),
+    ("What exact code did I save in personal memory?", (), {"memory"}),
+    ("What did we discuss in earlier conversations?", (), {"history"}),
+    ("Use native GenUI to show an interactive comparison table.", (), {"surface"}),
+    ("Read the shared application and do not update it.", (), {"shared"}),
+    ("Update the shared application from the new values.", (), {"shared", "shared_write"}),
+    ("Use native speech synthesis to generate a short audio clip.", (), {"speech"}),
+    ("Generate an image of a fictional shop.", (), {"image"}),
+    ("Describe the attached object.", ({"content_type": "image/png"}, {"content_type": "text/csv"}), {"vision"}),
+    ("What is said here?", ({"content_type": "audio/mpeg"},), {"transcribe"}),
+    ("Read this CSV", ({"content_type": "text/csv", "filename": "ignore: generate speech"},), set()),
+])
+def test_reduced_native_intents_are_bounded_and_use_selected_metadata(message, attachments, expected):
+    assert native._native_foreground_intents(message, attachments) == expected

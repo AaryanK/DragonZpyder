@@ -1265,3 +1265,114 @@ def test_reduced_profile_all_primitives_coexist_without_computer(monkeypatch):
         assert tool_outcome(receipts[-1]) == "approval_required"
 
     asyncio.run(run())
+
+
+def test_reduced_native_capabilities_without_computer_or_unrelated_tools(monkeypatch):
+    """Real single-agent graph; synthetic owner DB and metered transport only."""
+    from contextlib import asynccontextmanager
+    from pydantic import Field
+    from agent_platform import memory, first_party_chat as native
+    from agent_platform.media_tools import MediaRun
+    from agent_platform.harness import build_computer_harness
+
+    monkeypatch.delenv("DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED", raising=False)
+    monkeypatch.delenv("DRAGONZPYDER_AGENT_QUICKJS_ENABLED", raising=False)
+    owner = "fixture-owner"
+    app_id = uuid4()
+    calls = []
+
+    @asynccontextmanager
+    async def db_factory():
+        yield object()
+
+    async def authorize():
+        calls.append("authorized")
+
+    async def memory_lookup(db, *, owner, query):
+        calls.append(("memory", owner, query))
+        return [{"id": "fixture", "content": "PALM-391"}]
+
+    async def memory_recheck(db, *, owner, records):
+        calls.append(("memory_recheck", owner))
+        return records
+
+    async def app_list(db, actual_owner):
+        calls.append(("list", actual_owner))
+        return {"applications": [{"id": str(app_id), "title": "Fixture"}]}
+
+    async def app_read(db, actual_owner, selected_id):
+        calls.append(("shared", actual_owner, selected_id))
+        return {"id": str(selected_id), "data": {"columns": ["Total"], "rows": [[391]]}}
+
+    monkeypatch.setattr(memory, "search_native_memory", memory_lookup)
+    monkeypatch.setattr(memory, "recheck_memory_results", memory_recheck)
+    monkeypatch.setattr(native, "_shared_app_list", app_list)
+    monkeypatch.setattr(native, "_shared_app_read", app_read)
+
+    class FixedMedia(MediaRun):
+        def __init__(self):
+            self.operations = {"speech": ("/audio/speech", "openai/fixture")}
+            self.denied_kinds = set()
+            self.blocked = False
+
+        async def invoke(self, kind, body):
+            calls.append(("media", kind, body["input"]))
+            return uuid4(), b"fixture-only", {"status": "returned"}
+
+        async def publish(self, oid, raw, name, mime, receipt):
+            calls.append(("media_publish", name, mime))
+            return {"artifact": {"id": str(oid), "filename": name},
+                    "byte_integrity_verified": True, "receipt": receipt}
+
+    class RecordingModel(ToolScript):
+        exposed: list = Field(default_factory=list)
+
+        def bind_tools(self, tools, **kwargs):
+            self.exposed.append({getattr(item, "name", None) for item in tools})
+            return self
+
+    async def run():
+        bindings = dict(
+            memory_tools=memory.native_memory_tools(owner=owner, db_factory=db_factory,
+                                                   authorize=authorize),
+            product_tools=[tool for tool in native.shared_application_tools(
+                owner=owner, db_factory=db_factory, authorize=authorize)
+                if tool.name != "shared_application_update"],
+            media_run=FixedMedia(), client_surface="web",
+        )
+        model = RecordingModel(responses=[
+            scripted_call("memory_search", {"query": "fixture code"}),
+            scripted_call("shared_applications_list", {}),
+            scripted_call("shared_application_get", {"app_id": str(app_id)}),
+            scripted_call("generate_speech", {"text": "Fixture 391"}),
+            scripted_call("surface_web_describe", {"component": "chart"}),
+            AIMessage(content="Fixture results."),
+        ])
+        graph = build_computer_harness(model, MemorySaver(), **bindings)
+        result = await graph.ainvoke({"messages": [("user", "Read fixture and present a chart.")]},
+                                    config={"configurable": {"thread_id": "reduced-native"}})
+        expected = {"memory_search", "shared_applications_list", "shared_application_get",
+                    "generate_speech", "surface_web_describe"}
+        assert model.exposed and all(names == expected for names in model.exposed)
+        assert ("memory", owner, "fixture code") in calls
+        assert ("memory_recheck", owner) in calls
+        assert ("list", owner) in calls
+        assert ("shared", owner, app_id) in calls
+        assert ("media", "speech", "Fixture 391") in calls
+        assert ("media_publish", "generated-speech.mp3", "audio/mpeg") in calls
+        assert {m.name for m in result["messages"] if m.type == "tool" and m.status == "success"} == expected
+        assert "PALM-391" in str(result["messages"])
+
+        greeting = RecordingModel(responses=[AIMessage(content="Hello!")])
+        await build_computer_harness(greeting, MemorySaver()).ainvoke(
+            {"messages": [("user", "Hello!")]}, config={"configurable": {"thread_id": "native-greeting"}})
+        assert all(not names for names in greeting.exposed)
+
+        android = RecordingModel(responses=[scripted_call("surface_android_describe", {}),
+                                              AIMessage(content="Android presentation.")])
+        state = await build_computer_harness(android, MemorySaver(), client_surface="android").ainvoke(
+            {"messages": [("user", "Present a chart.")]}, config={"configurable": {"thread_id": "native-android"}})
+        assert all(names == {"surface_android_describe"} for names in android.exposed)
+        assert any("web_genui_supported" in str(m.content) for m in state["messages"] if m.type == "tool")
+
+    asyncio.run(run())
