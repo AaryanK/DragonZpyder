@@ -14,6 +14,8 @@ The [Computer filesystem backend](../../api/agent_platform/computer_filesystem.p
 
 ## Exact-revision voice-branch CI remediation (2026-12-17)
 
+Admin callback failure groups and group-to-request drill-down reuse the same capped receipt sample and allowlisted selectors. Request inspection now projects existing journal, boundary, inference and delivery evidence and copies deployment/trace identifiers and UTC windows for separate log investigation. It does not retrieve Railway logs or establish a complete causal timeline.
+
 Admin operational evidence uses one bounded read-only module, with owner-correlated allocation queries and fixed operation/resource identifiers plus scoped-limit and invocation projections. Unknown phases keep the ordinary inference starting budget; explicitly smaller model request limits are preserved and verified tool-free short synthesis can use the cheaper phase. A filesystem result must have trusted error status before a JSON diagnostic code enters telemetry. The existing MCP read broker can pass complete, transport-bounded serialized bytes to an internal synchronous evidence verifier during qualification while the agent-facing display remains capped at 32,000 bytes. The Microsoft Learn canary checks the complete digest, provenance, content, credential isolation and the exact projection without changing grants or bypassing live checks. Consensus anonymous authentication returned HTTP 401; the provider is excluded from public admission and authenticated OAuth remains disabled until independently qualified. No production configuration is changed.
 
 ## Core harness qualification follow-up (2026-12-15, review branch)

@@ -760,7 +760,17 @@ ORDER BY recorded_at,source,goal_id,phase,sequence LIMIT 513
 
 # Recent, bounded chat-only sample; counts refer to callback observations,
 # not unique incidents, provider dispatches, or an exhaustive failure history.
-RECENT_CALLBACK_FAILURE_GROUPS = """
+_CALLBACK_GROUP_FAMILIES = frozenset((
+    "prepare_mcp_action","describe_mcp_action","invoke_tool","describe_tool","search_tools","search_apps",
+    "mcp_capability","computer_capability","artifact_capability","operly_capability",
+    "persistent_capability","web_search","web_fetch","read_file","write_file","edit_file",
+    "ls","glob","grep","task","eval","write_todos","workflow","workflow_state_count",
+    "memory_search","select_capabilities","discover_workflow_tools","discover_events","discover_mcp_actions",
+    "verify_source_excerpt","observe_source_claim","inspect_research_claims_for_review",
+    "record_research_claim_review","record_research_answer_review","other",
+))
+_CALLBACK_GROUP_FAMILY_SQL = ",".join("'" + name + "'" for name in sorted(_CALLBACK_GROUP_FAMILIES))
+RECENT_CALLBACK_FAILURE_CTE = """
 WITH sampled AS MATERIALIZED (
     SELECT owner_id,request_id,updated_at,
            CASE WHEN status='uncertain' THEN failure_evidence->'execution_telemetry'
@@ -770,12 +780,11 @@ WITH sampled AS MATERIALIZED (
     ORDER BY updated_at DESC,owner_id,request_id LIMIT 1000
 ), failures AS (
     SELECT s.owner_id,s.request_id,s.updated_at,
-           CASE WHEN e.event->>'family' IN ('prepare_mcp_action','describe_mcp_action','invoke_tool',
-               'describe_tool','mcp_capability','computer_capability','artifact_capability',
-               'operly_capability','persistent_capability','web_search','web_fetch','read_file',
-               'write_file','edit_file','ls','glob','grep','task','eval')
+           CASE WHEN e.event->>'family' IN (""" + _CALLBACK_GROUP_FAMILY_SQL + """)
                THEN e.event->>'family' ELSE 'other' END AS family,
            e.event->>'outcome' AS outcome,
+           CASE WHEN e.event->>'operation_id' ~ '^[0-9a-f]{32}$'
+                THEN e.event->>'operation_id' END AS operation_id,
            """ + CALLBACK_ERROR_EXPRESSION + """ AS error_code
     FROM sampled s
     CROSS JOIN LATERAL generate_series(0,
@@ -786,12 +795,44 @@ WITH sampled AS MATERIALIZED (
     WHERE e.event->>'kind'='tool'
       AND e.event->>'outcome' IN ('failed','unknown','approval_required','unfinished')
 )
+"""
+RECENT_CALLBACK_FAILURE_GROUPS = RECENT_CALLBACK_FAILURE_CTE + """
 SELECT family,outcome,error_code,count(*) AS observed_callbacks,
        count(DISTINCT (owner_id,request_id)) AS affected_requests,
+       count(DISTINCT (owner_id,request_id,operation_id))
+          FILTER (WHERE operation_id IS NOT NULL) AS correlated_operations,
+       count(*) FILTER (WHERE operation_id IS NULL) AS uncorrelated_callbacks,
        min(updated_at) AS first_receipt_at,max(updated_at) AS last_receipt_at
 FROM failures GROUP BY family,outcome,error_code
 ORDER BY observed_callbacks DESC,family,outcome,error_code LIMIT 101
 """
+
+# Reuse the exact grouped sample and fixed schema projection. A request may
+# appear under multiple groups. Operation IDs correlate nested callbacks; do
+# not claim they identify distinct attempts, and never return owner IDs.
+RECENT_CALLBACK_FAILURE_REQUESTS = RECENT_CALLBACK_FAILURE_CTE + """
+SELECT request_id,count(*) AS observed_callbacks,
+       count(DISTINCT operation_id) FILTER (WHERE operation_id IS NOT NULL) AS correlated_operations,
+       count(*) FILTER (WHERE operation_id IS NULL) AS uncorrelated_callbacks,
+       max(updated_at) AS recorded_at
+FROM failures
+WHERE family=$1 AND outcome=$2 AND error_code IS NOT DISTINCT FROM $3::text
+GROUP BY owner_id,request_id
+ORDER BY recorded_at DESC,request_id LIMIT 1001
+"""
+
+_CALLBACK_GROUP_OUTCOMES = frozenset(("failed","unknown","approval_required","unfinished"))
+_CALLBACK_GROUP_CODES = frozenset(code.strip("'") for code in CALLBACK_ERROR_CODES.split(","))
+
+
+def callback_group_filters(params):
+    """Allow only fixed producer-owned groups, including an unknown code."""
+    family, outcome, code = (params.get(k) for k in ("family","outcome","code"))
+    if (family not in _CALLBACK_GROUP_FAMILIES or outcome not in _CALLBACK_GROUP_OUTCOMES
+            or (code != "unclassified" and code not in _CALLBACK_GROUP_CODES)):
+        raise ValueError("Invalid callback failure group")
+    return family,outcome,None if code=="unclassified" else code
+
 
 WORKFLOW_FAILURE_COVERAGE = """
 SELECT state,count(*) AS terminal_workflows,
@@ -1606,6 +1647,17 @@ async def evidence(ledger, view, request_id=None, *, filters=None, request=None)
         result["note"]=("UTC calendar days. Cumulative totals cover retained model usage records, not necessarily all historical consumption. "
             "Missing tokens are unknown, not zero. Daily average is known tokens per distinct owner of matched recent first-party chat origins; "
             "not a platform-wide average or a count of registered accounts. Scheduled and unlinked usage is not included in that average.")
+    elif view == "error_group":
+        if filters is None:
+            raise ValueError("Callback failure group is required")
+        family,outcome,code=filters
+        result["group"]={"family":family,"outcome":outcome,"error_code":code}
+        result["sources"]["affected_requests"] = await _read(
+            _conversation_db,RECENT_CALLBACK_FAILURE_REQUESTS,family,outcome,code,limit=1000)
+        result["note"]=("Matching requests in a fresh bounded sample of up to 1,000 recent chat receipts and "
+                        "256 tool observations per receipt. The sample may change between reads; workflow phases "
+                        "are not included. Correlated operation IDs link nested callbacks; they do not count "
+                        "distinct retry attempts. Uncorrelated callbacks remain unknown.")
     elif view == "errors":
         from admin_metrics import MODEL_ERRORS
         from admin_records import HTTP_ERRORS,HTTP_ERROR_GROUPS
@@ -1618,7 +1670,7 @@ async def evidence(ledger, view, request_id=None, *, filters=None, request=None)
         result["sources"].update(zip(names,reports))
         result["note"]=("Separate bounded sources for recent HTTP, model, request, workflow and tool failures. "
             "They can overlap; do not sum them into a unique incident count. HTTP history begins with journal deployment; "
-            "handled logical failures may not have HTTP error status. Callback failure groups sample at most 1,000 recent chat receipts and 256 callbacks per receipt; workflow phases are excluded. Missing records do not establish success.")
+            "handled logical failures may not have HTTP error status. Callback failure groups sample at most 1,000 recent chat receipts and 256 callbacks per receipt; workflow phases are excluded. Correlated operations deduplicate matching operation IDs within a group, while uncorrelated callbacks remain unknown. Missing records do not establish success.")
     elif view == "mcp":
         from admin_metrics import mcp_inventory,mcp_accounts,mcp_observed_providers
         registry,connections,internal_history=await asyncio.gather(mcp_inventory(),

@@ -1,5 +1,18 @@
 # Codebase change records
 
+## 2026-12-25 — Admin callback failure drill-down and request checkpoint evidence
+
+- `api/admin_evidence.py`: Reuse the bounded 1,000 recent chat-receipt/256 callback sample for group totals and exact group-to-request drill-down. Count affected owner/request pairs, observed callbacks, unique correlated operation IDs within each group and callbacks lacking a correlation ID separately; an operation ID does not identify a retry attempt. Known families/codes are fixed allowlists; unknown codes stay unclassified. No owner ID, payload, raw provider text, credential or arbitrary SQL returned. Workflow-phase and non-callback failure groups remain separate/pending.
+- `api/main.py`: Extend service-admin-authenticated read-only evidence view with strict fixed group validation and parameterized query; no mutation or expanded user scope.
+- `web/main.py`: Forward only validated group selectors using the existing native-admin session fence and private service credential. No raw logs or arbitrary forwards.
+- `web/frontend/src/admin.jsx`: Link failure groups to matching bounded request rows with operation/callback counts; reuse exact request inspection. Display request checkpoint evidence from existing journal, boundary, gateway and delivery sources, distinguishing unrecorded stages and relative vs persisted timestamps. Copy recorded UTC window, trace/model-call/deployment identifiers for Railway correlation; actual Railway log retrieval is not implemented. No inference or extra external request from the timeline.
+- `api/tests/test_admin_evidence.py`: Filter and authorization tests plus isolated PostgreSQL fixture verifying duplicate callback correlation, unknown codes and matching requests. Local suite: 35 passed, seven disposable-Postgres tests skipped.
+- `web/tests/test_admin_protection.py`: Native session guard, selector validation, exact upstream allowlist, bearer isolation and cache-control regression. Local targeted test passed.
+- `web/frontend/tests/admin-usability.spec.js`: Mocked error group → matching request → checkpoint and log-context UI regression. Local Vite production build passed; Playwright launch unavailable (system Chromium binary missing; browser download failed). Browser/API real-Postgres CI and production validation pending.
+
+Counts describe bounded observations, not exhaustive incidents or inferred root causes. A fresh group drill-down can shift as newer receipts arrive. Journal timestamps are writer receipt times; callback offsets are collector-relative. No new telemetry producer, database migration, live paid call or deployment. Later work: cross-workflow group coverage, actual correlated redacted Railway logs, owner-wide telemetry and context retrieval attribution.
+
+
 ## 2026-12-21 — Native event context and shared workflow acceptance
 
 - `api/agent_platform/event_registry.py`: Describe opt-in classified JSON metadata for eligible Personal HTTP operations; bound depth, size and fields, exclude sensitive namespaces and reject unclassified data. Status-only observations and committed event schemas remain valid.

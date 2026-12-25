@@ -52,7 +52,7 @@
 | [`api/agent_platform/admin_assistant.py`](../../api/agent_platform/admin_assistant.py) | Metered read-only administrator investigations and evidence receipts. | Qualification pending |
 | [`api/agent_platform/client_clock.py`](../../api/agent_platform/client_clock.py) | Validated device timezone and deterministic local-to-UTC resolution. | Qualification pending |
 | [`api/agent_platform/surfaces/admin.py`](../../api/agent_platform/surfaces/admin.py) | Privileged admin-only read capability binding and bounded evidence. | Qualification pending |
-| [`web/frontend/tests/admin-usability.spec.js`](../../web/frontend/tests/admin-usability.spec.js) | Admin command-center usability and authorization regressions. | Qualification pending |
+| [`web/frontend/tests/admin-usability.spec.js`](../../web/frontend/tests/admin-usability.spec.js) | Admin command-center usability, error group drill-down and checkpoint UI regressions. | Qualification pending |
 | [`ProjectPlanningContract.java`](../../android/app/src/main/java/xyz/dragonzpyder/android/ProjectPlanningContract.java) | Native project planning and readback validation. | Android CI pending |
 | [`ProjectPlanningContractTest.java`](../../android/app/src/androidTest/java/xyz/dragonzpyder/android/ProjectPlanningContractTest.java) | Project planning revision and exact receipt regressions. | Android CI pending |
 | [`test_project_planning_postgres.py`](../../api/tests/test_project_planning_postgres.py) | Disposable PostgreSQL project-plan owner isolation, concurrency, reconnect and cascade tests. | Integrated CI pending |
@@ -123,7 +123,7 @@ FastAPI inference/API composition, provider transport, ledgers, service images, 
 | [`Dockerfile.business-canary`](../../api/Dockerfile.business-canary) | Navigation hint: Dockerfile; source behavior not independently reviewed. | Indexed |
 | [`Dockerfile.staging`](../../api/Dockerfile.staging) | Navigation hint: Dockerfile; source behavior not independently reviewed. Install DejaVu fonts. | Indexed |
 | [`admin_hatchet.py`](../../api/admin_hatchet.py) | Bounded read-only configured-tenant Hatchet worker, slot, heartbeat, queue and task metrics with safe projections and per-source cache. | Reviewed; CI pending |
-| [`admin_evidence.py`](../../api/admin_evidence.py) | Bounded read-only operational catalog, request correlation and inference/tool observation projections; no customer content. | Reviewed; CI pending |
+| [`admin_evidence.py`](../../api/admin_evidence.py) | Bounded read-only operational catalog, request correlation, fixed error-group drill-down and inference/tool observation projections; no customer content. | Reviewed; CI pending |
 | [`api_reference.py`](../../api/api_reference.py) | Live administrator-scoped OpenAPI route inventory and self-contained documentation viewer. | Reviewed |
 | [`main.py`](../../api/main.py) | FastAPI gateway composition root, lifespan, caller auth, inference dispatch and bounded admin native activity aggregates. Retired decision endpoint rejects authenticated calls. | Reviewed |
 | [`observability.py`](../../api/observability.py) | Configures OpenTelemetry/Langfuse OTLP export and redacted inference spans; full encrypted payload storage is separate. | Reviewed |
@@ -689,7 +689,7 @@ React source, UI components, runtime context, markdown and voice renderer.
 | [`WorkspaceCenter.jsx`](../../web/frontend/src/WorkspaceCenter.jsx) | React account-scoped workspace center and same-origin API requests; includes native MCP UI. | Reviewed |
 | [`WorkspaceControls.jsx`](../../web/frontend/src/WorkspaceControls.jsx) | Accessible modal focus and progressive-disclosure chat controls, command palette, capture/add menus and desktop install; delegates to existing adapters. | Reviewed |
 | [`admin.css`](../../web/frontend/src/admin.css) | Operations console layout, responsive navigation and distribution bars. | Indexed |
-| [`admin.jsx`](../../web/frontend/src/admin.jsx) | Navigation hint: admin; source behavior not independently reviewed. | Indexed |
+| [`admin.jsx`](../../web/frontend/src/admin.jsx) | Admin control center; bounded error-group drill-down, request checkpoint evidence and log correlation anchors. | Indexed |
 | [`main.jsx`](../../web/frontend/src/main.jsx) | React mount/hydrate entrypoint selecting page by route. | Reviewed |
 | [`markdown.js`](../../web/frontend/src/markdown.js) | Navigation hint: markdown; source behavior not independently reviewed. | Indexed |
 | [`pages.jsx`](../../web/frontend/src/pages.jsx) | React page selection and compatibility-adapter orchestration. | Reviewed |
