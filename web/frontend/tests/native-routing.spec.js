@@ -614,7 +614,7 @@ test("native React transcript clears selection and does not retain another chat'
   await expect(page.getByRole("link",{name:"Download first.pdf"})).toHaveCount(0);
   await page.locator("#new-chat").click();
   await expect(page.locator("#messages .message")).toHaveCount(0);
-  await expect(page.getByRole("heading",{name:/What (shall we work on|can I help you with)\?/})).toBeVisible();
+  await expect(page.getByRole("heading",{name:"What would you like to get done today?",exact:true})).toBeVisible();
 });
 
 test("conversation CSV preview reads owner-scoped bytes as a table",async({page})=>{

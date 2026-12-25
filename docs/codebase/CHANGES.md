@@ -1,5 +1,16 @@
 # Codebase change records
 
+## 2026-12-25 — Full integration qualification follow-up
+
+- `api/tests/test_progress_guard.py`: Assert approval waits separately from failed or unknown tool outcomes, preserve actual graph stop after exactly one tool and one model call, and independently assert callback receipt categories.
+- `web/frontend/src/operly-logo-pinned.png`: Vendor the actual 597701-byte official image from DragonZpyder-Landing commit 76009b2b88c46ae2e9e1d0cb543345a19f2ef71c, Git blob 46d62298df18aecc16aac9caf4e17475d080db5d.
+- `web/frontend/scripts/prepare-desktop.mjs`: Read the pinned brand locally and retain fail-closed PNG signature, size and upstream blob verification.
+- `web/frontend/scripts/test-desktop.mjs`: Assert byte identity with the pinned source, independent Git blob identity and successful PNG decode.
+- `web/frontend/scripts/README.md`: Document the deterministic brand source and verification.
+- `web/frontend/tests/native-routing.spec.js`: Assert the new outcome-first heading while preserving all prior conversation/artifact isolation checks.
+
+The new approval semantics are covered by actual graph dispatch and callback assertions. The official brand is unchanged; an intermittent upstream HTTP 503 no longer blocks brand preparation. Full integration CI remains the release gate.
+
 ## 2026-12-25 — Integrate first-run app-readiness acceptance
 
 - `web/frontend/src/NativeMcpCenter.jsx`: For a still-recorded active Google connection whose typed readiness result requires reconnect, require explicit confirmation before disconnecting old authorization and only then stage the exact provider for a fresh, non-automatic consent review. No automatic OAuth launch, silent grant widening or duplicate active connection.

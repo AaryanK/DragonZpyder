@@ -263,8 +263,10 @@ def test_approval_control_stops_real_deepagents_before_another_model_call(monkey
     from langchain_core.tools import tool
     from langgraph.checkpoint.memory import MemorySaver
     from agent_platform.harness import build_frontier_agent
+    from agent_platform.run_telemetry import RunTelemetry
 
     calls = []
+    trace = RunTelemetry()
 
     @tool
     async def operly_update_record() -> str:
@@ -287,20 +289,33 @@ def test_approval_control_stops_real_deepagents_before_another_model_call(monkey
     graph = build_frontier_agent(model, MemorySaver(), delegated_tools=[operly_update_record])
     result = asyncio.run(graph.ainvoke(
         {"messages": [{"role": "user", "content": "Request a record change"}]},
-        config={"configurable": {"thread_id": "approval-guard"}, "recursion_limit": 128},
+        config={"configurable": {"thread_id": "approval-guard"}, "recursion_limit": 128,
+                "callbacks": [trace]},
     ))
     assert calls == ["request"]
     report = summarize_agent_result(result)
     assert report["status"] == "incomplete"
     assert report["termination_reason"] == "external_approval_required"
     assert report["successful_tools"] == []
-    assert report["failed_tool_count"] == 1
+    assert report["failed_tool_count"] == 0
+    assert report["failed_tool_names"] == []
+    assert report["pending_approval_tool_count"] == 1
+    assert report["pending_approval_tool_names"] == ["operly_update_record"]
     assert report["objective_verified"] is False
+    # Verify actual graph dispatch, not just the surfaced summary.
+    assert model.i == 1
+    observed = trace.snapshot(status=report["status"], termination_reason=report["termination_reason"])
+    assert observed["tool_started"] == 1
+    assert observed["tool_approval_required"] == 1
+    assert observed["tool_failed"] == 0
+    assert observed["tool_unknown"] == 0
+    assert observed["tool_returned"] == 0
 
 
 def test_structured_tool_errors_are_not_success_receipts():
     from langchain_core.messages import HumanMessage
     from agent_platform.tool_outcomes import tool_outcome
+    from agent_platform.run_telemetry import RunTelemetry
     cases = [
         ('{"ok":false,"error_code":"bad_input"}', None, "failed"),
         ('{"status":"waiting_for_approval"}', None, "approval_required"),
@@ -317,7 +332,21 @@ def test_structured_tool_errors_are_not_success_receipts():
             {"messages":[HumanMessage(content="inspect"),message]},
             termination_reason="model_call_limit")
         assert report["successful_tools"] == (["operly_workflow_list"] if expected == "returned" else [])
-        assert report["failed_tool_count"] == int(expected != "returned")
+        # The legacy checkpoint failure count includes unresolved/unknown
+        # returns, but must never count an authorization wait as failure.
+        assert report["failed_tool_count"] == int(expected in {"failed", "unknown"})
+        assert report["failed_tool_names"] == (["operly_workflow_list"] if expected in {"failed", "unknown"} else [])
+        assert report["pending_approval_tool_count"] == int(expected == "approval_required")
+        assert report["pending_approval_tool_names"] == (["operly_workflow_list"] if expected == "approval_required" else [])
+        assert report["objective_verified"] is False
+        # Callback observations retain independent dispositions.
+        trace = RunTelemetry()
+        trace.on_tool_start({"name": "operly_workflow_list"}, "", run_id=str(index))
+        trace.on_tool_end(message, run_id=str(index))
+        observed = trace.snapshot(status=report["status"], termination_reason=report["termination_reason"])
+        assert observed["tool_started"] == 1
+        for outcome in ("failed", "unknown", "approval_required", "returned"):
+            assert observed["tool_" + outcome] == int(expected == outcome)
 
 
 def test_runtime_rejects_stale_partial_checkpoint_even_for_identical_prompt(monkeypatch):

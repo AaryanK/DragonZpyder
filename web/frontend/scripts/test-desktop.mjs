@@ -1,4 +1,5 @@
 import { PNG } from "pngjs";
+import { createHash } from "node:crypto";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -18,7 +19,12 @@ test("Windows browser-install assets are generated with valid PNG dimensions", (
     const png=readFileSync(resolve(root,brand));
     assert.deepEqual(Array.from(png.subarray(0,8)),[137,80,78,71,13,10,26,10], brand+" is not PNG");
     assert.ok(png.length>100, brand+" missing image bytes");
-    if (brand === "brand-operly.png") assert.ok(png.length>50000, "missing pinned Operly asset");
+    if (brand === "brand-operly.png") {
+      const source=readFileSync(resolve(dirname(fileURLToPath(import.meta.url)),"../src/operly-logo-pinned.png"));
+      assert.deepEqual(png,source,"prepared Operly logo must preserve source bytes");
+      assert.equal(createHash("sha1").update(Buffer.from("blob "+png.length+"\0")).update(png).digest("hex"),"46d62298df18aecc16aac9caf4e17475d080db5d","Operly PNG must match the pinned upstream Git blob");
+      assert.doesNotThrow(()=>PNG.sync.read(png));
+    }
   }
   const expected = [192, 512];
   for (const size of expected) {

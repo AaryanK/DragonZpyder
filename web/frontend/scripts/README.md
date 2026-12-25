@@ -12,7 +12,7 @@ Read [repository instructions](../../../AGENTS.md) and [codebase navigation](../
 | [`test-desktop.mjs`](test-desktop.mjs) | Navigation hint: test desktop; source behavior not independently reviewed. | Indexed |
 | [`test-markdown.mjs`](test-markdown.mjs) | Navigation hint: test markdown; source behavior not independently reviewed. | Indexed |
 
-`prepare-desktop.mjs` generates DragonZpyder brand sizes from `../src/dz-mark.svg`; only the unrelated Operly brand remains a pinned network fetch. `test-desktop.mjs` verifies asset structure and manifest compatibility.
+`prepare-desktop.mjs` generates DragonZpyder brand sizes from `../src/dz-mark.svg`; the independent Operly brand is vendored verbatim in `../src/operly-logo-pinned.png` from DragonZpyder-Landing commit `76009b2b88c46ae2e9e1d0cb543345a19f2ef71c` and checked against Git blob `46d62298df18aecc16aac9caf4e17475d080db5d` at every build. No network fetch is needed for either brand. `test-desktop.mjs` verifies asset structure, byte identity and manifest compatibility.
 
 ## OpenRouter-only voice (preferred gated transport)
 
