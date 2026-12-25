@@ -1452,3 +1452,49 @@ def test_mcp_describe_schema_rejection_not_misreported_as_reconnect(manager, mon
         assert len(event)==1 and event[0]["stage"]=="mcp_describe"
         assert event[0]["outcome"]=="failed" and event[0]["error_code"]=="mcp_schema_rejected"
     asyncio.run(run())
+
+
+def test_owner_connection_readiness_revalidates_one_reviewed_schema_without_invocation(monkeypatch):
+    from unittest.mock import AsyncMock
+    from fastapi import FastAPI, HTTPException
+    from fastapi.testclient import TestClient
+    from agent_platform import mcp_connection_http as routes, mcp_broker
+    from agent_platform.mcp_connections import ConnectionDenied
+    alias="c"+"a"*30
+    account={"connection_id":alias,"provider_id":"googledrive","status":"active","automatic_chat":True}
+    provider=SimpleNamespace(readonly_tools=frozenset({"search_files","get_file_metadata"}))
+    grant=object()
+    manager=SimpleNamespace(
+        list_connections=AsyncMock(side_effect=lambda owner:[account] if owner=="owner" else []),
+        grant=AsyncMock(return_value=grant))
+    monkeypatch.setattr(routes,"_enabled",lambda:None)
+    monkeypatch.setattr(routes,"reviewed_providers",lambda:{"googledrive":provider})
+    discovery=AsyncMock(return_value=[object()])
+    monkeypatch.setattr(mcp_broker,"discover_granted_mcp_tools",discovery)
+    async def session(request,*,changing):
+        if changing and request.headers.get("x-fixture-csrf")!="yes":
+            raise HTTPException(403,"CSRF")
+        return request.headers.get("x-fixture-owner","owner"),"session"
+    monkeypatch.setattr(routes,"_session",session)
+    app=FastAPI(); app.state.mcp_connections=manager; app.include_router(routes.router)
+    client=TestClient(app); path="/internal/mcp/connections/"+alias+"/readiness"
+    headers={"x-fixture-csrf":"yes"}
+    assert client.post(path,json={}).status_code==403
+    assert client.post(path,headers={**headers,"x-fixture-owner":"other"},json={}).status_code==404
+    manager.grant.assert_not_awaited()
+    assert client.post(path,headers=headers,json={"tool_name":"delete"}).status_code==422
+    # Only the server selects an exact reviewed read capability.
+    call=client.post(path,headers=headers,json={})
+    assert call.status_code==200 and call.json()["status"]=="ready"
+    assert call.json()["executed"] is False and "input_schema" not in call.json()
+    assert call.headers["cache-control"]=="no-store"
+    manager.grant.assert_awaited_once_with(owner="owner",alias=alias,capability="get_file_metadata",authorized=True,automatic_chat=True)
+    discovery.assert_awaited_once_with([grant],max_tools=1)
+    manager.grant.side_effect=ConnectionDenied("SECRET fixture",code="mcp_reconnect_required")
+    response=client.post(path,headers=headers,json={})
+    assert response.json()["error_code"]=="mcp_reconnect_required" and response.json()["reconnect_required"] is True
+    assert "SECRET" not in response.text
+    manager.grant.side_effect=ConnectionDenied("SECRET fixture",code="mcp_token_refresh_failed")
+    response=client.post(path,headers=headers,json={})
+    assert response.json()["error_code"]=="mcp_token_refresh_failed" and response.json()["reconnect_required"] is False
+    assert discovery.await_count==1

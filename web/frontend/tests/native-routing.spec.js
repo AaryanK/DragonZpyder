@@ -3561,6 +3561,42 @@ test("Independent chart survives failed execution reconciliation and conversatio
 });
 
 
+test("Connected Google authorization requires an explicit tool access check and scoped reconnect",async({page})=>{
+  const alias="c"+"f".repeat(30), scope="https://www.googleapis.com/auth/drive.readonly";
+  await page.context().addCookies([{name:"__Host-dz_csrf",value:"test",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Readiness fixture"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/internal/mcp/providers",r=>r.fulfill({json:{providers:[{provider_id:"googledrive",description:"Google Drive",requested_scopes:[scope]}]}}));
+  await page.route("**/dz/internal/mcp/connections",r=>r.fulfill({json:{connections:[{connection_id:alias,status:"active",provider_id:"googledrive",label:"Google Drive",automatic_chat:true,scopes:[scope]}]}}));
+  let checks=0,starts=0;
+  await page.route("**/dz/internal/mcp/connections/"+alias+"/readiness",r=>{
+    checks++;
+    expect(r.request().postDataJSON()).toEqual({});
+    const fields={connection_id:alias,provider_id:"googledrive",automatic_chat:true,check:"reviewed_read_schema",executed:false};
+    return r.fulfill({json:checks===1?{...fields,status:"failed",error_code:"mcp_token_refresh_failed",reconnect_required:false}:checks===2?{...fields,status:"failed",error_code:"mcp_reconnect_required",reconnect_required:true}:{...fields,status:"ready",error_code:null,reconnect_required:false}});
+  });
+  await page.route("**/dz/internal/mcp/connections/*/start",r=>{starts++;return r.fulfill({status:400,json:{detail:"Unexpected authorization"}});});
+  await page.goto("/app");
+  await page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Apps",exact:true}).click();
+  const check=page.getByRole("region",{name:"Google Drive access check"});
+  await expect(check.getByText("Tool access not checked.")).toBeVisible();
+  expect(checks).toBe(0);
+  await check.getByRole("button",{name:"Check tool access"}).click();
+  await expect(check.getByRole("status")).toContainText("couldn't refresh");
+  await expect(check.getByRole("button",{name:"Reconnect this app"})).toHaveCount(0);
+  await check.getByRole("button",{name:"Check again"}).click();
+  await expect(check.getByRole("button",{name:"Reconnect this app"})).toBeVisible();
+  await check.getByRole("button",{name:"Reconnect this app"}).click();
+  await expect(page.getByRole("region",{name:"Google Workspace setup"}).getByRole("checkbox",{name:"Google Drive",exact:true})).toBeChecked();
+  expect(starts).toBe(0);
+  await check.getByRole("button",{name:"Check again"}).click();
+  await expect(check.getByRole("status")).toContainText("One reviewed read tool description verified. No app data was read.");
+  expect(checks).toBe(3);
+});
+
 test("Revoked Google service exposes reconnect and selects only its own explicit scopes",async({page})=>{
   const alias="c"+"d".repeat(30),gmail="c"+"e".repeat(30);
   const scope="https://www.googleapis.com/auth/contacts.readonly";

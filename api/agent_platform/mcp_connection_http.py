@@ -635,6 +635,64 @@ async def probe_connection(alias:str,payload:ProbeConnection,request:Request):
         raise HTTPException(503,"MCP capability probe unsuccessful") from None
 
 
+class ConnectionReadinessRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+@router.post("/connections/{alias}/readiness")
+async def connection_readiness(alias: str, payload: ConnectionReadinessRequest, request: Request):
+    """Owner-triggered check of one exact reviewed read schema, never invocation."""
+    import asyncio
+    from .mcp_broker import discover_granted_mcp_tools
+    from .mcp_connections import mcp_denial_contract
+    _enabled()
+    owner, _ = await _session(request, changing=True)
+    manager = _manager(request)
+    if not re.fullmatch(r"c[a-f0-9]{30}", alias):
+        raise HTTPException(404, "Connection unavailable")
+    try:
+        records = await manager.list_connections(owner)
+    except Exception:
+        raise HTTPException(503, "Connection access check unavailable") from None
+    account = next((a for a in records if a["connection_id"] == alias), None)
+    if account is None:
+        raise HTTPException(404, "Connection unavailable")
+    automatic = account.get("automatic_chat") is True
+    provider = reviewed_providers().get(account["provider_id"])
+    base = {"connection_id": alias, "provider_id": account["provider_id"],
+            "automatic_chat": automatic, "check": "reviewed_read_schema",
+            "executed": False}
+    def respond(**result):
+        return JSONResponse({**base, **result}, headers={"Cache-Control": "no-store"})
+    if account["status"] != "active":
+        code = "mcp_connection_revoked" if account["status"] == "revoked" else "mcp_reconnect_required" if account["status"] == "expired" else "mcp_account_unavailable"
+        return respond(**mcp_denial_contract(ConnectionDenied("Connection unavailable", code=code), describe=True))
+    if not provider or not provider.readonly_tools:
+        return respond(status="unknown", error_code="mcp_no_reviewed_read",
+                       reconnect_required=False)
+    # No model or browser can choose arbitrary tools or provider URLs here.
+    # One bounded metadata probe confirms only this reviewed capability.
+    tool_name = sorted(provider.readonly_tools)[0]
+    try:
+        grant = await manager.grant(owner=owner, alias=alias, capability=tool_name,
+                                   authorized=True, automatic_chat=automatic)
+        tools = await asyncio.wait_for(discover_granted_mcp_tools([grant], max_tools=1), timeout=20)
+        if len(tools) != 1:
+            raise ConnectionDenied("Reviewed schema unavailable", code="mcp_schema_rejected")
+        # Revalidate browser authority after provider I/O; do not expose schemas or results.
+        current_owner, _ = await _session(request, changing=True)
+        if current_owner != owner:
+            raise HTTPException(403, "Connection unavailable")
+        return respond(status="ready", reconnect_required=False, error_code=None)
+    except HTTPException:
+        raise
+    except PermissionError as error:
+        return respond(**mcp_denial_contract(error, describe=True))
+    except Exception:
+        return respond(status="unknown", error_code="mcp_capability_probe_unavailable",
+                       reconnect_required=False)
+
+
 class ConfirmAction(BaseModel):
     model_config=ConfigDict(extra="forbid")
     approval_digest:str=Field(pattern=r"^[0-9a-f]{64}$")

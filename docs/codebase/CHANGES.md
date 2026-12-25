@@ -1,5 +1,12 @@
 # Codebase change records
 
+## 2026-12-25 — Explicit connected-app readiness and actionable recovery
+
+- `api/agent_platform/mcp_connection_http.py`: Owner- and CSRF-bound metadata-only check uses one server-selected reviewed read capability, fresh grant and bounded schema discovery. No tool data invocation, raw schema/credential exposure, automatic checks or permission mutation. Typed denial contract distinguishes proven reconnect necessity from refresh/transport uncertainty.
+- `api/tests/test_mcp_connections.py`: Route regression for owner/CSRF fences, arbitrary body rejection, exact reviewed schema check, typed denial/redaction and reconnect classification.
+- `web/frontend/src/NativeMcpCenter.jsx`: Distinguish saved connection from live metadata verification; explicit check, human-readable fixed reasons, and scoped Google reconnect only when authorization is proven unusable. No provider result or automatic reauthorization.
+- `web/frontend/tests/native-routing.spec.js`: Mocked browser regression for stale/unknown refresh, verified reconnect, consent preview and successful metadata check; no automatic request.
+
 ## 2026-12-25 — Typed MCP admission failures and correlated safe diagnostics
 
 - `api/agent_platform/mcp_connections.py`: Define a fixed, producer-owned denial taxonomy; classify trusted account, policy, consent, scope, refresh and credential-expiry checkpoints. Only owner-scoped revoked/expired authorization or the typed OAuth invalid_grant protocol result permits a reconnect hint. Transport and metadata refresh errors remain failures, not proven revocation. Preserve all grant and scope fences.
