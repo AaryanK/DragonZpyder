@@ -1,6 +1,15 @@
 import { test, expect } from "@playwright/test";
 import { createHash } from "node:crypto";
 
+// The first-run rail intentionally hides advanced destinations until the
+// user expands it. Explicitly open it before testing those destinations.
+async function showAdvancedRail(page){
+  const toggle=page.locator(".v4-more-tools");
+  await expect(toggle).toBeVisible();
+  if(await toggle.getAttribute("aria-expanded")!=="true")await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded","true");
+}
+
 test("native Agent mode never calls the Operly proxy and scopes MCP aliases", async ({ page }) => {
   const oldRoutes = [];
   const chats = [];
@@ -50,6 +59,7 @@ test("native Agent mode never calls the Operly proxy and scopes MCP aliases", as
   await page.goto("/app");
   await expect(page.locator("#auth-modal")).toBeHidden();
   await expect(page.locator("#mesh-switch")).toBeHidden();
+  await showAdvancedRail(page);
   await page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Apps",exact:true}).click();
   await expect(page.locator('[aria-label="DragonZpyder MCP connections"][role="region"],[aria-label="DragonZpyder MCP connections"][role="dialog"]')).toBeVisible();
   const apps=page.locator('[aria-label="DragonZpyder MCP connections"][role="region"],[aria-label="DragonZpyder MCP connections"][role="dialog"]');
@@ -860,13 +870,18 @@ test("V4 account appearance reads remote revision and updates through same-origi
   snapshot={revision:4,preferences:{...snapshot.preferences,locale:"ar"}};
   const nav=page.getByRole("navigation",{name:"التنقل الرئيسي"});
   await expect(nav).toHaveAttribute("dir","rtl",{timeout:12000});
+  await showAdvancedRail(page);
   await expect(nav.getByRole("button",{name:"المشاريع"})).toBeVisible();
-  const quick=page.getByRole("button",{name:/ابحث في أي موضوع/});
+  const quick=page.getByRole("button",{name:/ادرس موضوعًا/});
   await expect(quick).toBeVisible();
   let localizedRequest;
   await page.route("**/dz/v2/personal/chat",r=>{localizedRequest=r.request().postDataJSON();return r.fulfill({json:{dispatch:"dragonzpyder_first_party",message:"Localized response"}});});
   await quick.click();
-  await expect.poll(()=>localizedRequest?.message).toBe("ابحث معي في موضوع.");
+  const localizedPrompt="ساعدني على فهم [الموضوع] بشرح بسيط وأمثلة واختبار قصير.";
+  await expect(page.locator("#message-input")).toHaveValue(localizedPrompt);
+  expect(localizedRequest).toBeUndefined();
+  await page.locator("#send-button").click();
+  await expect.poll(()=>localizedRequest?.message).toBe(localizedPrompt);
   await expect(page.getByText("Localized response",{exact:true})).toBeVisible();
   await expect(page.locator("#message-input")).toHaveAttribute("dir","auto");
   await page.getByRole("button",{name:"Toggle assistant panel",exact:true}).click();
@@ -947,6 +962,7 @@ test("V4 memory recall filter uses owner-scoped records without changing recall 
   const methods=[];
   await page.route("**/dz/v2/personal/memory",r=>{methods.push(r.request().method());return r.fulfill({json:{memories}});});
   await page.goto("/app");
+  await showAdvancedRail(page);
   await page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Personal memory"}).click();
   const panel=page.getByRole("region",{name:"Personal memory"});
   await expect(panel.getByText("Prefer concise examples",{exact:true})).toBeVisible();
@@ -977,6 +993,7 @@ test("V4 Computer reads real owner allocation counts without promising live exec
   let commands=0;
   await page.route("**/dz/v2/personal/computer/command",r=>{commands++;expect(r.request().method()).toBe("POST");const b=r.request().postDataJSON();expect(b.command).toBe("printf fixture");expect(r.request().headers()["x-dz-csrf"]).toBe("fixture");return r.fulfill({json:{command_id:b.command_id,outcome:"returned",exit_code:0,stdout:"fixture",cleanup_confirmed:true}});});
   await page.goto("/app");
+  await showAdvancedRail(page);
   await page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Computer",exact:true}).click();
   const computer=page.getByRole("region",{name:"Computer workspace"});
   await computer.getByText("Execution status and technical details",{exact:true}).click();
@@ -1334,6 +1351,7 @@ test("Generated action review uses real approval records and exact one-shot prov
     cancelled++;record={...record,state:"cancelled",question:null};
     return r.fulfill({json:record});
   });
+  await showAdvancedRail(page);
   await page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Apps",exact:true}).click();
   const workspace=page.getByRole("region",{name:"DragonZpyder MCP connections"});
   const review=workspace.getByRole("region",{name:"External action approvals"});
@@ -1492,6 +1510,7 @@ test("Connected apps preserve selections on failed refresh and expose inactive l
   await menu.getByRole("searchbox",{name:"Search apps and tools"}).fill("other");
   await expect(menu.getByRole("button",{name:/Fixture provider/})).toHaveCount(0);
   await page.keyboard.press("Escape");
+  await showAdvancedRail(page);
   await page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Apps",exact:true}).click();
   const apps=page.getByRole("region",{name:"DragonZpyder MCP connections"});
   const active=apps.getByRole("checkbox",{name:"Active fixture",exact:true});
@@ -1679,7 +1698,7 @@ test("Unconfirmed revision does not resubmit and can be reconciled from library 
     return r.fulfill({status:503,json:{detail:"Copy may exist; linkage not confirmed."}});
   });
   await page.goto("/app");
-  await expect(page.locator("#status-text")).toHaveText("Personal runtime connected");
+  await expect(page.locator("#status-text")).toHaveText("Chat ready");
   await page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Files",exact:true}).click();
   const library=page.getByRole("region",{name:"DragonZpyder file library"});
   await library.getByRole("button",{name:"Preview",exact:true}).click();
@@ -2255,6 +2274,43 @@ test("workflow confirmation uses exact committed proposal and originating conver
 });
 
 
+test("workflow review and graph revisions preserve explicit second-level timing without sending",async({page})=>{
+ const cid="00000000-0000-4000-8000-000000000225",rid="00000000-0000-4000-8000-000000000226";
+ const proposal={kind:"finite",cron:null,digest:"b".repeat(64),expires_at:new Date(Date.now()+600000).toISOString(),plan:{request_id:rid,conversation_id:cid,objective:"Publish a QA result",start_after_minutes:1,start_after_seconds:10,start_at:null,phases:[{id:"calculate",objective:"Calculate"},{id:"publish",objective:"Publish",depends_on:["calculate"],wait_after_previous_minutes:0,wait_after_previous_seconds:10}],attachment_ids:[],mcp_connection_ids:[],allow_computer:false}};
+ await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+ await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{request_ledger_enabled:true,agent_stream_enabled:true,automatic_tools_enabled:true,durable_workflows_enabled:true}}));
+ await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+ await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{id:"workflow-seconds-owner",display_name:"Workflow fixture"}}));
+ await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id:cid,title:"QA seconds"}]}}));
+ await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+ await page.route("**/dz/v2/personal/conversations/"+cid+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",content:"Server proposal",widget_request_id:rid,workflow_draft:proposal}]}}));
+ let submissions=0;
+ await page.route("**/dz/v2/personal/chat/stream",r=>{submissions++;return r.fulfill({status:500});});
+ await page.goto("/app");
+ const review=page.getByRole("region",{name:"Review workflow proposal"});
+ await expect(review.getByText("10 seconds after confirmation",{exact:true})).toBeVisible();
+ await expect(review.locator("ol").getByText(/Wait 10 seconds after previous phase/)).toBeVisible();
+ await expect(review.getByText("1 minute after confirmation",{exact:true})).toHaveCount(0);
+ await review.getByRole("button",{name:"Edit workflow graph"}).click();
+ const editor=review.getByRole("region",{name:"Workflow graph editor"});
+ await expect(editor.getByLabel("Schedule or timing")).toHaveValue("10 seconds after confirmation");
+ await editor.getByRole("button",{name:/Phase 2 · publish/}).click();
+ await expect(editor.getByLabel("Wait unit")).toHaveValue("seconds");
+ await expect(editor.getByLabel("Wait after previous phase")).toHaveValue("10");
+ await editor.getByLabel("Wait unit").selectOption("minutes");
+ await expect(editor.getByRole("alert")).toContainText("cannot be represented as whole minutes");
+ await expect(editor.getByLabel("Wait unit")).toHaveValue("seconds");
+ await editor.getByLabel("Wait after previous phase").fill("12");
+ await editor.getByRole("button",{name:"Prepare revised proposal in chat"}).click();
+ const draft=await page.locator("#message-input").inputValue();
+ const graph=JSON.parse(draft.slice(draft.indexOf("\n")+1));
+ expect(graph.trigger.detail).toBe("10 seconds after confirmation");
+ expect(graph.phases[1].wait_after_previous_seconds).toBe(12);
+ expect(graph.phases[1].wait_after_previous_minutes).toBe(0);
+ expect(graph.phases[1].waitUnit).toBeUndefined();
+ expect(submissions).toBe(0);
+});
+
 test("native appearance widget previews locally and saves only an explicit revision-checked edit",async({page})=>{
  const cid="00000000-0000-4000-8000-000000000231",rid="00000000-0000-4000-8000-000000000232";
  const fence=d=>["\x60\x60\x60dz-ui",JSON.stringify(d),"\x60\x60\x60"].join("\n");
@@ -2334,6 +2390,7 @@ test("provider branding and compact picker remain usable in a short viewport",as
  await expect(search).toBeVisible();
  expect(await menu.evaluate(el=>Array.from(el.children).filter(x=>x.getClientRects().length>0).every((x,i,a)=>i===0||x.getBoundingClientRect().top>=a[i-1].getBoundingClientRect().bottom-1))).toBe(true);
  await page.keyboard.press("Escape");
+ await showAdvancedRail(page);
  await page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Apps",exact:true}).click();
  const apps=page.getByRole("region",{name:"DragonZpyder MCP connections"});
  await expect(apps.locator('[data-provider-brand="github"]')).toBeVisible();
@@ -2545,6 +2602,7 @@ test("official MCP App SDK view runs in isolated nested frames and routes review
  await page.route("**/dz/internal/mcp/actions",r=>r.fulfill({json:{enabled:true,actions:action?[action]:[]}}));
  await page.route("**/dz/internal/mcp/actions/*/approve",r=>{approvals++;expect(r.request().postDataJSON()).toEqual({approval_digest:"a".repeat(64)});action={...action,state:"completed"};return r.fulfill({json:{...action,app_result:{result:{content:[{type:"text",text:"Recorded write result"}]},result_truncated:false}}});});
  await page.goto("/app");
+ await showAdvancedRail(page);
  await page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Apps",exact:true}).click();
  await page.getByRole("button",{name:"Discover interactive views"}).click();
  await page.getByRole("button",{name:"Open dashboard",exact:true}).click();
@@ -2841,6 +2899,7 @@ test("FE15 responsive visual review matrix",async({page},testInfo)=>{
     await expect(page.getByRole("group",{name:"Input options"})).toBeVisible();
     await capture("composer",viewport.width);
     await page.keyboard.press("Escape");
+    await showAdvancedRail(page);
     for(const [label,selector] of [["Apps",".fe15-app-name"],["Files",".fe15-file-visual"],["Tasks",".v4-task-card"],["Computer",".v4-computer-page"],["Customize",".fe15-appearance-layout"]]){
       await nav.getByRole("button",{name:label,exact:true}).click();
       await expect(page.locator(selector).first()).toBeVisible();
@@ -3561,6 +3620,43 @@ test("Independent chart survives failed execution reconciliation and conversatio
 });
 
 
+test("Connected Google authorization requires an explicit tool access check and scoped reconnect",async({page})=>{
+  const alias="c"+"f".repeat(30), scope="https://www.googleapis.com/auth/drive.readonly";
+  await page.context().addCookies([{name:"__Host-dz_csrf",value:"test",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Readiness fixture"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/internal/mcp/providers",r=>r.fulfill({json:{providers:[{provider_id:"googledrive",description:"Google Drive",requested_scopes:[scope]}]}}));
+  await page.route("**/dz/internal/mcp/connections",r=>r.fulfill({json:{connections:[{connection_id:alias,status:"active",provider_id:"googledrive",label:"Google Drive",automatic_chat:true,scopes:[scope]}]}}));
+  let checks=0,starts=0;
+  await page.route("**/dz/internal/mcp/connections/"+alias+"/readiness",r=>{
+    checks++;
+    expect(r.request().postDataJSON()).toEqual({});
+    const fields={connection_id:alias,provider_id:"googledrive",automatic_chat:true,check:"reviewed_read_schema",executed:false};
+    return r.fulfill({json:checks===1?{...fields,status:"failed",error_code:"mcp_token_refresh_failed",reconnect_required:false}:checks===2?{...fields,status:"failed",error_code:"mcp_reconnect_required",reconnect_required:true}:{...fields,status:"ready",error_code:null,reconnect_required:false}});
+  });
+  await page.route("**/dz/internal/mcp/connections/*/start",r=>{starts++;return r.fulfill({status:400,json:{detail:"Unexpected authorization"}});});
+  await page.goto("/app");
+  await showAdvancedRail(page);
+  await page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Apps",exact:true}).click();
+  const check=page.getByRole("region",{name:"Google Drive access check"});
+  await expect(check.getByText("Tool access not checked.")).toBeVisible();
+  expect(checks).toBe(0);
+  await check.getByRole("button",{name:"Check tool access"}).click();
+  await expect(check.getByRole("status")).toContainText("couldn't refresh");
+  await expect(check.getByRole("button",{name:"Reconnect this app"})).toHaveCount(0);
+  await check.getByRole("button",{name:"Check again"}).click();
+  await expect(check.getByRole("button",{name:"Reconnect this app"})).toBeVisible();
+  await check.getByRole("button",{name:"Reconnect this app"}).click();
+  await expect(page.getByRole("region",{name:"Google Workspace setup"}).getByRole("checkbox",{name:"Google Drive",exact:true})).toBeChecked();
+  expect(starts).toBe(0);
+  await check.getByRole("button",{name:"Check again"}).click();
+  await expect(check.getByRole("status")).toContainText("One reviewed read tool description verified. No app data was read.");
+  expect(checks).toBe(3);
+});
+
 test("Revoked Google service exposes reconnect and selects only its own explicit scopes",async({page})=>{
   const alias="c"+"d".repeat(30),gmail="c"+"e".repeat(30);
   const scope="https://www.googleapis.com/auth/contacts.readonly";
@@ -3581,6 +3677,7 @@ test("Revoked Google service exposes reconnect and selects only its own explicit
   let starts=0;
   await page.route("**/dz/internal/mcp/connections/*/start",r=>{starts++;return r.fulfill({status:400,json:{detail:"Unexpected authorization"}});});
   await page.goto("/app");
+  await showAdvancedRail(page);
   await page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Apps",exact:true}).click();
   const apps=page.getByRole("region",{name:"DragonZpyder MCP connections"});
   const setup=apps.getByRole("region",{name:"Google Workspace setup"});
@@ -3910,6 +4007,7 @@ test("native MCP workbench composes two reviewed accounts, copies typed read dat
  await page.route("**/dz/internal/mcp/actions",r=>r.fulfill({json:{enabled:true,actions:action?[action]:[]}}));
  await page.route("**/dz/internal/mcp/actions/"+aid+"/approve",r=>{writes++;expect(r.request().postDataJSON()).toEqual({approval_digest:hash});action={...action,state:"completed"};return r.fulfill({json:action});});
  await page.goto("/app");
+ await showAdvancedRail(page);
  await page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Apps",exact:true}).click();
  const workspace=page.getByRole("region",{name:"Native connected tools",exact:true});
  const open=async(account,name)=>{
@@ -3988,6 +4086,7 @@ test("personal intelligence controls require explicit preference confirmation, p
  await expect(page.getByText(text,{exact:true})).toBeVisible();
  await expect(page.getByRole("button",{name:"Remember this preference?"})).toHaveCount(0);
  const nav=page.getByRole("navigation",{name:"Main navigation"});
+ await showAdvancedRail(page);
  await nav.getByRole("button",{name:"Personal memory"}).click();
  const panel=page.getByRole("region",{name:"Personal memory",exact:true}),controls=panel.getByRole("region",{name:"Personal intelligence settings"});
  await controls.getByLabel("Suggest remembering explicit preferences").check();
@@ -4002,6 +4101,7 @@ test("personal intelligence controls require explicit preference confirmation, p
  expect(confirmed).toBe(0);await expect(suggestion.getByText(text,{exact:true})).toBeVisible();
  await suggestion.getByRole("button",{name:"Confirm and remember"}).click();
  await expect(suggestion.getByText("Preference saved for future conversations.")).toBeVisible();expect(confirmed).toBe(1);
+ await showAdvancedRail(page);
  await nav.getByRole("button",{name:"Personal memory"}).click();
  await expect(panel.getByRole("region",{name:"Confirmed personal preferences"}).getByText(scenario.label,{exact:true})).toBeVisible();
  await panel.getByRole("button",{name:"Edit memory",exact:true}).click();
@@ -4011,3 +4111,83 @@ test("personal intelligence controls require explicit preference confirmation, p
  expect(corrections).toBe(1);expect(memories).toHaveLength(1);expect(confirmed).toBe(1);expect(suggestions).toBeGreaterThanOrEqual(1);
 });
 }
+
+
+async function mockFirstRun(page,locale="en"){
+  const calls=[];
+  const cid="00000000-0000-4000-8000-000000000801";
+  await page.context().addCookies([{name:"__Host-dz_csrf",value:"first-run-fixture",url:"https://127.0.0.1:5189",secure:true,sameSite:"Lax"}]);
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{id:"first-run-fixture",display_name:"New user"}}));
+  await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{artifacts_enabled:true,durable_workflows_enabled:true}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/v2/personal/workflows",r=>r.fulfill({json:{workflows:[]}}));
+  await page.route("**/dz/v2/personal/appearance",r=>r.fulfill({json:{revision:1,preferences:{locale}}}));
+  await page.route("**/dz/v2/personal/chat",r=>{
+    calls.push(r.request().postDataJSON());
+    return r.fulfill({json:{dispatch:"dragonzpyder_first_party",conversation_id:cid,message:"Fixture answer",execution_receipts:{tool_names:[],failed_tool_count:0,pending_approval_tool_count:1,status:"incomplete"}}});
+  });
+  await page.goto("/app");
+  return calls;
+}
+
+test("First-run outcome examples stage editable drafts, preserve typed text, and dispatch only after Send",async({page})=>{
+  const calls=await mockFirstRun(page);
+  const input=page.locator("#message-input"),nav=page.getByRole("navigation",{name:"Main navigation"});
+  await expect(page.getByRole("heading",{name:"What would you like to get done today?"})).toBeVisible();
+  const more=nav.getByRole("button",{name:"More tools"});
+  await expect(more).toHaveAttribute("aria-expanded","false");
+  for(const label of ["Chat","Tasks","Files"])await expect(nav.getByRole("button",{name:label,exact:true})).toBeVisible();
+  await expect(nav.getByRole("button",{name:"Computer",exact:true})).toHaveCount(0);
+  await more.focus();await page.keyboard.press("Enter");
+  await expect(more).toHaveAttribute("aria-expanded","true");
+  await expect(nav.getByRole("button",{name:"Computer",exact:true})).toBeVisible();
+  await more.click();await expect(more).toHaveAttribute("aria-expanded","false");
+  await page.getByRole("button",{name:/Study something/}).click();
+  await expect(input).toHaveValue(/Help me understand \[topic\]/);
+  await expect(input).toBeFocused();
+  expect(calls).toEqual([]);
+  await input.fill("Help me understand fractions.");
+  await page.getByRole("button",{name:/Plan a trip/}).click();
+  await expect(input).toHaveValue("Help me understand fractions.");
+  await expect(page.locator("#toast")).toContainText("Your draft is still here");
+  expect(calls).toEqual([]);
+  await page.locator("#send-button").click();
+  await expect.poll(()=>calls.length).toBe(1);
+  expect(calls[0].message).toBe("Help me understand fractions.");
+  await expect(page.getByText("Fixture answer")).toBeVisible();
+  const receipt=page.locator("#messages").getByText("Tool execution · 1 waiting for approval",{exact:true});
+  await expect(receipt).toBeVisible();
+  await receipt.click();
+  await expect(page.locator("#messages").getByText("1 step needs your approval. Review before proceeding.")).toBeVisible();
+  await expect(page.getByText(/reported failed tool calls?\./)).toHaveCount(0);
+});
+
+test("Russian shell is readable on a narrow viewport and offline draft is not dispatched",async({page,context})=>{
+  await page.setViewportSize({width:390,height:844});
+  const calls=await mockFirstRun(page,"ru");
+  const input=page.locator("#message-input");
+  await expect(page.locator("html")).toHaveAttribute("data-dz-locale","ru");
+  await expect(page.getByRole("heading",{name:"Что вы хотите сделать сегодня?"})).toBeVisible();
+  await expect(page.getByRole("navigation",{name:"Главное меню"}).getByRole("button",{name:"Чат",exact:true})).toBeVisible();
+  await page.getByRole("button",{name:/Изучить тему/}).scrollIntoViewIfNeeded();
+  await page.getByRole("button",{name:/Изучить тему/}).click();
+  await expect(input).toHaveValue(/Помоги мне понять/);
+  await expect(page.locator("#composer")).toHaveAttribute("lang","ru");
+  await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
+  await input.fill("Тестовый черновик");
+  try{
+    await context.setOffline(true);
+    await expect(page.locator("#status-text")).toHaveText("Нет подключения");
+    await expect(page.locator("#send-button")).toBeDisabled();
+    await page.locator("#composer").evaluate(form=>form.requestSubmit());
+    await expect(input).toHaveValue("Тестовый черновик");
+    expect(calls).toEqual([]);
+  }finally{await context.setOffline(false);}
+  await expect(page.locator("#send-button")).toBeEnabled();
+  await expect(input).toHaveValue("Тестовый черновик");
+  await expect(page.locator("#status-text")).toHaveText("Подключение восстановлено");
+  expect(calls).toEqual([]);
+});

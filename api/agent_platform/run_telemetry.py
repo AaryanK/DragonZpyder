@@ -28,12 +28,14 @@ _REASONS = frozenset({"graph_recursion_limit","model_call_limit","tool_call_limi
                       "external_outcome_unconfirmed","external_action_failed","computer_execution_unconfirmed","inference_limit_reached","inference_provider_unavailable",
                       "inference_output_limit_reached","inference_tool_selection_rejected",
                       "inference_invalid_tool_arguments","inference_tool_batch_rejected","inference_payment_required","inference_provider_access_denied","inference_request_rejected",
-                      "no_progress","turn_limit","cancelled","workflow_not_confirmed","workflow_not_scheduled","workflow_outcome_unconfirmed","artifact_not_delivered","artifact_requirements_unmet","media_not_delivered","execution_requirements_unmet","research_evidence_missing"})
+                      "no_progress","turn_limit","cancelled","workflow_not_confirmed","workflow_not_scheduled","workflow_outcome_unconfirmed","workflow_confirmation_required","event_confirmation_required","artifact_not_delivered","artifact_requirements_unmet","media_not_delivered","execution_requirements_unmet","research_evidence_missing"})
 
 
 _DIAGNOSTIC_CODES=frozenset(["mcp_action_not_advertised","action_policy_denied","local_permission_denied","invalid_arguments","http_auth_denied","http_not_found","http_rate_limited","http_client_error","http_server_error","http_redirect","transport_connect","transport_timeout","transport_protocol","provider_timeout","sdk_validation","sdk_protocol","tool_unavailable","endpoint_rejected","child_rejected","schema_changed","output_schema","connection_failure","approval_required","source_url_not_granted","source_read_quota_exhausted","research_search_quota_exhausted","source_read_denied","research_provider_unavailable","agent_tool_batch_rejected","filesystem_namespace_mismatch","filesystem_not_found","strategy_change_required","source_excerpt_not_observed","artifact_quality_requirements_unmet"])
 _DIAGNOSTIC_CODES=_DIAGNOSTIC_CODES | frozenset(["source_read_failed","source_evidence_unavailable","source_authority_unconfirmed","artifact_correction_unconfirmed","artifact_render_rejected","artifact_storage_quota","artifact_glyph_unsupported","artifact_publication_unconfirmed","database_error","database_timeout","storage_unavailable","computer_cleanup_unconfirmed","computer_operation_unconfirmed","owner_concurrency_exhausted","global_concurrency_exhausted","owner_spend_reservation_exhausted","global_spend_reservation_exhausted","graph_recursion_limit","model_call_limit","tool_call_limit","tool_exposure_limit","cancelled","deadline_exceeded","permission_denied","internal_error","output_limit","provider_unavailable","rate_limited","provider_rejected","authorization_required","effect_unconfirmed","missing_receipt","resource_exhausted","connection_required","retry_exhausted","policy_denied"])
 _DIAGNOSTIC_CODES = _DIAGNOSTIC_CODES | frozenset({"computer_deadline","computer_file_size_limit","computer_cpu_limit","computer_process_killed","computer_process_signal","computer_nonzero_exit","computer_helper_deadline","computer_helper_receipt_unavailable","computer_snapshot_rejected"})
+# MCP local admission codes are producer-owned and contain no provider text.
+_DIAGNOSTIC_CODES = _DIAGNOSTIC_CODES | frozenset({"mcp_account_unavailable","mcp_connection_revoked","mcp_policy_denied","mcp_consent_denied","mcp_scope_mismatch","mcp_token_refresh_failed","mcp_reconnect_required","mcp_schema_rejected","mcp_catalog_denied","mcp_operation_quota_exhausted"})
 # Child-output classification is advisory. Only fixed categories from an error
 # receipt for the two execution tools are retained; never stderr or commands.
 _COMPUTER_NONZERO_HINTS = {name: "computer_" + name for name in (
@@ -48,7 +50,7 @@ def safe_tool_error_code(output):
     from .mcp_primitive import mcp_operation
     name=mcp_operation(output)
     if getattr(output,"type",None)!="tool" or not isinstance(name,str) or (
-            name not in _DIAGNOSTIC_TOOLS and name not in NATIVE_CONTROL and not name.startswith("computer_")):
+            name not in _DIAGNOSTIC_TOOLS and name not in NATIVE_CONTROL and not name.startswith(("computer_","mcp_read_"))):
         return None
     # A filesystem read can legitimately return JSON that resembles a policy
     # denial. Only a trusted error-status filesystem envelope is diagnostic.
@@ -131,7 +133,9 @@ def safe_exception_code(error):
         if 400<=status<500:return "http_client_error"
         if status>=500:return "http_server_error"
     if isinstance(error,asyncpg.PostgresError):return "database_error"
-    if isinstance(error,PermissionError):return "permission_denied"
+    if isinstance(error,PermissionError):
+        from .mcp_connections import mcp_denial_code
+        return mcp_denial_code(error)
     if isinstance(error,(ValueError,TypeError)):return "invalid_arguments"
     return {"GraphRecursionError":"graph_recursion_limit",
         "ModelCallLimitExceededError":"model_call_limit",
@@ -176,6 +180,8 @@ class RunTelemetry(BaseCallbackHandler):
         self._relationship_overflow=False
         self._selection_events=[]
         self._selection_omitted=0
+        self._native_admission=[]
+        self._native_admission_omitted=0
         self._routing=None
         self._boundaries=[]
         self._boundary_omitted=0
@@ -340,6 +346,26 @@ class RunTelemetry(BaseCallbackHandler):
                 "offset_ms":round(max(0,self._clock()-self._origin)/1_000_000,3),
                 "available":number(available),"requested":number(requested),
                 "exposed":number(exposed),"capacity":number(capacity)})
+
+    def record_native_capability_admission(self, family, outcome, reason):
+        """Record a trusted platform/surface admission decision, never user text."""
+        if family not in ("memory","history","genui","shared_app","media_image","media_vision",
+                          "media_speech","media_transcription","appearance","workspace","other"):
+            return
+        if outcome not in ("admitted","excluded","unavailable","not_requested"):
+            return
+        if reason not in ("explicit_request","relevant_context","consent_denied","scope_denied",
+                          "platform_unavailable","surface_unsupported","feature_disabled","not_relevant",
+                          "not_ready","reduced_profile","missing_binding","other"):
+            return
+        with self._lock:
+            if len(self._native_admission)>=64:
+                self._native_admission_omitted+=1
+                return
+            self._native_admission.append({
+                "sequence":len(self._native_admission)+1, "family":family, "outcome":outcome, "reason":reason,
+                "offset_ms":round(max(0,self._clock()-self._origin)/1_000_000,3),
+            })
 
     def record_boundary(self,stage,outcome,*,duration_ms=None,result_count=None,connection_key=None,score_count=None,mean_score=None,resource_id=None,error_code=None):
         # Fixed operational codes only. No raw errors, content, account IDs,
@@ -664,6 +690,9 @@ class RunTelemetry(BaseCallbackHandler):
                     "reason_code":boundary.get("error_code") or "other",
                     "effect_certainty":"not_dispatched" if stage=="computer_readiness" or (stage=="computer_admission" and boundary["outcome"]=="denied") else "unknown"})
             diagnostics={}
+            if self._native_admission:
+                diagnostics["native_capability_admission"]=[dict(row) for row in self._native_admission]
+                diagnostics["native_capability_admission_omitted"]=self._native_admission_omitted
             if details: diagnostics["tool_failure_details"]=details[:256]
             diagnostics["tool_failure_details_omitted"]=max(0,len(details)-256)
             if self._context_attribution: diagnostics["context_attribution"]=[dict(row) for row in self._context_attribution]
@@ -690,6 +719,8 @@ class RunTelemetry(BaseCallbackHandler):
                     "inference_tool_selection_rejected":("policy_denied","provider","inference"),
                     "tool_exposure_limit":("tool_exposure_limit","harness","admission"),
                     "external_approval_required":("approval_required","policy","admission"),
+                    "workflow_confirmation_required":("approval_required","policy","admission"),
+                    "event_confirmation_required":("approval_required","policy","admission"),
                     "external_connection_required":("connection_required","policy","admission"),
                     "external_outcome_unconfirmed":("effect_unconfirmed","provider","tool_execution"),
                     "computer_execution_unconfirmed":("computer_operation_unconfirmed","harness","tool_execution"),

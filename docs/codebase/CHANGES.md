@@ -1,5 +1,81 @@
 # Codebase change records
 
+## 2026-12-25 — Integrate first-run app-readiness acceptance
+
+- `web/frontend/src/PersonalTemplate.jsx`: Keep the new-account rail compact while conversation history hydrates so the first click does not race a layout flip. Existing users retain advanced tools and every authorized destination remains accessible.
+- `web/frontend/tests/native-routing.spec.js`: Open the new advanced tools disclosure in the explicit Google connection readiness test, only when closed. Keep the same real metadata-only request and scoped reconnect assertions.
+
+## 2026-12-25 — Chat-first personal onboarding and explicit draft confirmation
+
+- `web/frontend/src/LuminousShell.jsx`: Outcome-oriented editable study, household, travel and work examples; verified empty-history accounts begin with Chat, Tasks and Files, and keep advanced destinations accessible under More tools. Translate core welcome and navigation text, including Russian, with local direction and labels.
+- `web/frontend/src/workspace-controller.js`: Stage examples in the composer instead of dispatching; preserve existing drafts, stop offline sends, retain existing uncertain-delivery checks, and describe readiness in plain language.
+- `web/frontend/src/PersonalTemplate.jsx`: Distinguish pending approval from failed tool calls; localized selected composer, status and recovery controls and explicit offline indication.
+- `web/frontend/src/ProductAppearance.jsx`: Recognize Russian as a persisted surface locale.
+- `web/frontend/src/AppearanceSettings.jsx`: Offer Russian in the locale selector and clarify the scope of translated controls.
+- `api/agent_platform/product_appearance.py`: Accept Russian in the owner-scoped appearance validation schema; no authorization or provider change.
+- `web/frontend/src/design-tokens.css`: Wrap long labels, use directional alignment, and make the advanced navigation disclosure keyboard-visible.
+- `api/tests/test_product_appearance.py`: Check Russian is accepted by the owner-scoped appearance schema.
+- `web/frontend/tests/native-routing.spec.js`: Exercise staged drafts, explicit send, navigation disclosure, local-language UI, offline draft retention and approval evidence; adjust existing tests to access advanced destinations explicitly.
+- `web/frontend/tests/ui.spec.js`: Verify canonical outcome examples and capability-gated optional file/reminder examples and V3 rollback.
+
+Qualification: local Vite production build, 60 Web unit/static tests, and appearance locale unit test passed. Five targeted Playwright fixtures passed using a local Chromium 158 fallback, including staged drafts and approval receipt, narrow Russian/offline recovery, Arabic appearance, navigation in both themes, and capability gating/V3 rollback. Authenticated live signup, comprehensive localization, mobile device/keyboard, voice, accessibility and nontechnical user study remain release gates.
+
+## 2026-12-25 — Request outcomes, correlated operations and capability admission
+
+- `api/admin_evidence.py`: Separate ledger persistence, acknowledged client delivery, verified objective completion and task disposition; preserve unknown evidence. Group retained failures/denials by exact recorded operation ID and receipt scope, count unlinked observations separately, and distinguish approval waits from failures. Project reviewed MCP denial codes and bounded native capability admission receipts; no raw provider text, customer content or credentials.
+- `api/agent_platform/surfaces/admin.py`: Allow the existing authorized read-only admin assistant to narrow request inspection to correlated operation or capability admission evidence.
+- `api/agent_platform/run_telemetry.py`: Add bounded, allowlisted native admission decisions with omissions and collector offsets; recognize workflow and event confirmations as approval rather than failure.
+- `api/agent_platform/runtime.py`: Keep pending approval tool observations separate from failed tool counts in result and checkpoint reports; pending effects do not establish successful execution.
+- `api/agent_platform/execution_contract.py`: Preserve pending approval counts and safe names in execution receipts without granting authority or claiming task completion.
+- `web/frontend/src/admin.jsx`: Show request disposition, acknowledgment and objective evidence independently; display deduplicated correlated operations, original observation counts and native capability decisions; export exact recorded correlation anchors only, not retrieved Railway logs.
+- `api/tests/test_admin_evidence.py`: Add operation deduplication, phase/receipt isolation, unknown/approval, bounded admission telemetry and disposable PostgreSQL projection tests.
+- `web/frontend/tests/admin-usability.spec.js`: Add mocked request evidence regressions for pending approval and delivered response versus objective verification, eight correlated denials versus repeated callbacks/details and native capability decision display.
+
+Local focused Python suites: 194 passed, two skipped, seven deselected (disposable PostgreSQL unavailable). Vite production build passed. Browser and PostgreSQL qualification and deployed signed-in acceptance remain release gates. Native capability producer is a separate coordinated change. Railway log links are correlation context, not log retrieval.
+
+## 2026-12-25 — On-demand native capabilities in the reduced Personal chat profile
+
+- `api/agent_platform/first_party_chat.py`: Select bounded native memory/history, shared application, selected-media and surface families only from the authenticated foreground objective and authorized attachment MIME metadata. Retain existing consent, readiness, owner, revision, per-operation metering and surface validation; do not acquire native capabilities during automatic recovery. Emit fixed per-family admission outcomes without user text or identifiers, and project native media artifacts even without Computer. Preserve approval-pending names separately for workflow receipt reconciliation and history.
+- `api/agent_platform/harness.py`: Extend the existing single-agent reduced graph with only admitted native bindings, keep no-computer dispatch independent of Computer readiness, preserve Web/Android presentation contracts, enforce memory/history limits and media ambiguity/denial guard, and explain unavailable requested capabilities without implying permission. Greetings remain reduced.
+- `api/tests/test_first_party_chat.py`: Bounded explicit-intent and verified attachment MIME routing regressions, including unrelated technical memory, negative shared mutation wording and ordinary greeting. Exercise the authenticated foreground chat entrypoint up to actual graph construction; confirm memory consent denial, no greeting memory read, shared read-only binding, and Web/Android surface admission.
+- `api/tests/test_harness_tool_acceptance.py`: Real offline Deep Agents graph with owner-bound memory recheck, shared data read, fixture speech, Web schema and Android surface separation; assert exact tool exposure and no new greeting primitives.
+
+This is a bounded foreground restoration, not a claim of general semantic memory inference, fully localized intent recognition, verified provider media, remote MCP repair, automatic recovery of new native effects or complete arbitrary GenUI support. No inference provider or live user data was used in local tests.
+
+## 2026-12-25 — Explicit connected-app readiness and actionable recovery
+
+- `api/agent_platform/mcp_connection_http.py`: Owner- and CSRF-bound metadata-only check uses one server-selected reviewed read capability, fresh grant and bounded schema discovery. No tool data invocation, raw schema/credential exposure, automatic checks or permission mutation. Typed denial contract distinguishes proven reconnect necessity from refresh/transport uncertainty.
+- `api/tests/test_mcp_connections.py`: Route regression for owner/CSRF fences, arbitrary body rejection, exact reviewed schema check, typed denial/redaction and reconnect classification.
+- `web/frontend/src/NativeMcpCenter.jsx`: Distinguish saved connection from live metadata verification; explicit check, human-readable fixed reasons, and scoped Google reconnect only when authorization is proven unusable. No provider result or automatic reauthorization.
+- `web/frontend/tests/native-routing.spec.js`: Mocked browser regression for stale/unknown refresh, verified reconnect, consent preview and successful metadata check; no automatic request.
+
+## 2026-12-25 — Typed MCP admission failures and correlated safe diagnostics
+
+- `api/agent_platform/mcp_connections.py`: Define a fixed, producer-owned denial taxonomy; classify trusted account, policy, consent, scope, refresh and credential-expiry checkpoints. Only owner-scoped revoked/expired authorization or the typed OAuth invalid_grant protocol result permits a reconnect hint. Transport and metadata refresh errors remain failures, not proven revocation. Preserve all grant and scope fences.
+- `api/agent_platform/mcp_broker.py`: Keep permission failures as failed ToolMessages while exposing structured, privacy-safe reason codes to the unified MCP client. Reject missing/invalid tool schemas with a distinct code; never dispatch after failed describe.
+- `api/agent_platform/mcp_managed_catalog.py`: Persist operation boundary reason codes; log the same fixed category plus server-derived request, operation and trace IDs and non-secret connection reference. Keep generic provider/transport failures distinct from known permission failures. Carry the same typed error through direct reads and catalog discovery without retrying denials.
+- `api/agent_platform/run_telemetry.py`: Allowlist fixed MCP failure codes; preserve detail from trusted MCP tool envelopes and typed permission exceptions, including direct read aliases. No raw exception text.
+- `api/agent_platform/workspace_results.py`: Return typed local authorization reasons via existing directory/provider failure projection. For broader action failures retain unknown-effect and no-automatic-retry contract.
+- `api/tests/test_mcp_connections.py`: Reproduce eight foreground describe denials; assert distinct operation and connection correlation, privacy-safe client payloads, no provider data-call or schema-discovery dispatch, accurate reconnect evidence, policy/scope/consent/revocation classification and schema rejection.
+
+Local qualification: 123 offline tests passed, 8 skipped by existing fixture/dependency gates (MCP connections, broker, primitive, catalog, Google manifest, actions, dynamic onboarding, durable grants, schedule selection, harness acceptance). Actual Google authorization requires live retest; this change does not claim the previous eight denials' underlying cause or a restored connection.
+
+## 2026-12-25 — Computer path contract and correlated failure receipts
+
+- `api/agent_platform/computer_run.py`: Normalize the exact physical workspace alias (/workspace/work/<path>) to the same native relative target, reject other absolute paths/traversal and never search alternative paths. Classify trusted failed runner receipts into fixed existing diagnostic codes at the Computer execution boundary. Emit a safe API log with existing request/operation identity, path shape/depth and bounded exit/signal fields; no raw filename, command, stdout, stderr, or exception text. Preserve authorization, signed dispatch, cleanup and no uncertain replay.
+- `api/agent_platform/computer_artifacts.py`: Preserve typed failed export receipts through the publisher without claiming delivery or mutating storage. Document the exact workspace-relative path contract, while leaving byte/hash/path and storage readback verification mandatory.
+- `api/agent_platform/computer_filesystem.py`: Use fixed missing-file and permission error prefixes understood by existing virtual filesystem preflight, leaving the /workspace virtual mount and strict owner workspace scope unchanged.
+- `api/tests/test_computer_readiness.py`: Regression tests for physical alias, nested relative path and path rejection; failed export and nonzero exit boundary/code/log correlation; no sensitive raw values; typed publisher failure without storage mutation; exact exported path verification and virtual filesystem missing-file projection.
+
+This addresses the observed post-compute FileNotFoundError and previously unknown failure code; it does not reconstruct the unpublished original path or prove the exact cause of that failed live request. The log correlates API evidence to the admin request; safe paths are classified rather than logged verbatim. No production data, provider calls, policy changes or deployment.
+
+## 2026-12-25 — Exact workflow timing in review and draft editor
+
+- `web/frontend/src/transcript-store.js`: Validate the server's bounded seconds-or-minutes start and phase delays, reject conflicting values before confirmation, and expose exact singular/plural timing labels without modifying the frozen plan.
+- `web/frontend/src/WorkflowReview.jsx`: Render second-precision start and interphase waits, retain exact seconds in draft graph revisions, and require an explicit value change before lossy unit conversion. Graph preparation remains a local unsent draft, never a schedule mutation.
+- `web/frontend/scripts/test-workflow-fixtures.mjs`: Cover explicit 10-second start/wait, legacy minute starts, absolute timing, conflicting and out-of-range delays.
+- `web/frontend/tests/native-routing.spec.js`: Browser regression for a 10-second workflow, exact edited second delay, and no submission when preparing a revised draft.
+
 ## 2026-12-25 — Keep admin error group controls usable in wide tables
 
 - `web/frontend/src/admin.jsx`: Use a dedicated non-submitting group drill-down action with label on a separate row; same authenticated read-only query and selected group logic.

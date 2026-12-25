@@ -28,3 +28,24 @@ test("natural-language cases hide exact result and tool function names",()=>{
    assert.equal(f.frontierPlan.artifacts["wf-total-"+i+".txt"],String(i*32+18));
  }
 });
+
+test("workflow review reflects server second-precision precedence and rejects conflicting delay fields",async()=>{
+ const {validWorkflowReview,workflowRelativeTiming,workflowPhaseTiming,workflowTimingLabel}=await import("../src/transcript-store.js");
+ const cid="00000000-0000-4000-8000-000000000221",rid="00000000-0000-4000-8000-000000000222";
+ const record={kind:"finite",digest:"a".repeat(64),expires_at:new Date().toISOString(),plan:{request_id:rid,conversation_id:cid,objective:"Synthetic QA",start_after_minutes:1,start_after_seconds:10,start_at:null,attachment_ids:[],mcp_connection_ids:[],allow_computer:false,phases:[{id:"calculate",objective:"Calculate"},{id:"publish",objective:"Publish",wait_after_previous_minutes:0,wait_after_previous_seconds:10}]}};
+ assert.equal(validWorkflowReview(record,rid,cid),true);
+ assert.equal(workflowTimingLabel(workflowRelativeTiming(record.plan)),"10 seconds");
+ assert.equal(workflowTimingLabel(workflowPhaseTiming(record.plan.phases[1])),"10 seconds");
+ assert.equal(workflowTimingLabel(workflowRelativeTiming({start_after_minutes:1})),"1 minute");
+ assert.equal(workflowTimingLabel(workflowRelativeTiming({start_after_minutes:5})),"5 minutes");
+ for(const fields of [{start_after_minutes:2},{start_after_seconds:0},{start_after_seconds:86401},{start_after_seconds:"10"},{start_at:"2027-01-01T09:00:00Z"}]){
+  assert.equal(validWorkflowReview({...record,plan:{...record.plan,...fields}},rid,cid),false);
+ }
+ for(const fields of [{wait_after_previous_minutes:1},{wait_after_previous_seconds:604801},{wait_after_previous_seconds:-1},{wait_after_previous_seconds:1.5}]){
+  const phases=[record.plan.phases[0],{...record.plan.phases[1],...fields}];
+  assert.equal(validWorkflowReview({...record,plan:{...record.plan,phases}},rid,cid),false);
+ }
+ assert.equal(validWorkflowReview({...record,plan:{...record.plan,start_after_seconds:null,start_after_minutes:5,phases:[{id:"one",objective:"A legacy minute proposal"}]}},rid,cid),true);
+ assert.equal(validWorkflowReview({...record,plan:{...record.plan,start_after_seconds:null,start_at:"2027-01-01T09:00:00Z"}},rid,cid),true);
+ assert.equal(validWorkflowReview({...record,plan:{...record.plan,phases:[{id:"one",objective:"Invalid first wait",wait_after_previous_seconds:1}]}},rid,cid),false);
+});

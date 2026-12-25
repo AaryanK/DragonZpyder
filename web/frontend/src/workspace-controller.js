@@ -153,7 +153,7 @@ async function ensurePersonalSession() {
 }
 
 async function bootstrapAuth() {
-  setRuntimeStatus(null, "Checking personal runtime…");
+  setRuntimeStatus(null, "Checking connection…");
   try {
     // This flag comes from our own Web service. If native cutover is on,
     // never fall back to Operly when the DragonZpyder API is unavailable.
@@ -172,12 +172,12 @@ async function bootstrapAuth() {
 
     hideAuth();
     if (state.firstParty && state.session.nativeChatEnabled === false) {
-      setRuntimeStatus("error", "Signed in · Agent runtime not enabled");
+      setRuntimeStatus("error", "Chat isn't available for this account");
       patchWorkspace({historyState:"unavailable"});
       
       return;
     }
-    setRuntimeStatus("online", "Personal runtime connected");
+    setRuntimeStatus("online", "Chat ready");
     await Promise.all([loadConversations({ restoreLatest: true }), refreshApprovals()]);
     if(state.firstParty&&state.nativeCapabilities.request_ledger_enabled===true)void restoreTrackedExecution();
     if(state.firstParty&&(state.nativeCapabilities.goal_management_enabled===true||state.nativeCapabilities.durable_workflows_enabled===true||state.nativeCapabilities.request_ledger_enabled===true))startWorkflowWatch();
@@ -188,7 +188,7 @@ async function bootstrapAuth() {
       showAuth();
       return;
     }
-    setRuntimeStatus("error", "Runtime unavailable");
+    setRuntimeStatus("error", "Chat unavailable");
     showAuth(error.message || "DragonZpyder runtime is unavailable.");
   }
 }
@@ -1059,6 +1059,13 @@ function continueIncompleteRequest(rowId,origin){
 }
 function submitDraft(){
   if(state.archiveSelected||state.sending||state.meshBusy||state.runLimitReached)return;
+  // A known offline browser must retain draft and attachments without dispatch.
+  // An ambiguous actual network request follows the existing recovery contract.
+  if(navigator.onLine===false){
+    setRuntimeStatus("error","You're offline");
+    showToast("You're offline. Nothing was sent.");
+    return;
+  }
   if(window.dragonzpyderMesh?.isActive())return window.dragonzpyderMesh.submit(state.draft);
   return sendMessage(state.draft,{fromComposer:true});
 }
@@ -1069,16 +1076,24 @@ function resumeConnection(parent,child,origin){
   return true;
 }
 function usePrompt(prompt){
-  if(state.archiveSelected||state.sending||state.meshBusy||state.runLimitReached)return;
-  if(window.dragonzpyderMesh?.isActive()){setWorkspaceDraft(prompt);messageInput.focus();}
-  else void sendMessage(prompt);
+  if(state.archiveSelected||state.sending||state.meshBusy||state.runLimitReached||state.session?.nativeChatEnabled===false)return;
+  // These are examples, not commands. Preserve what the user already wrote,
+  // and use the normal governed composer only after the user elects to send.
+  if(state.draft.trim()&&state.draft!==prompt){
+    showToast("Your draft is still here. Edit or clear it before choosing another example.");
+  }else{
+    setWorkspaceDraft(prompt);
+  }
+  messageInput.focus();
 }
 
 listen(window,"online", () => {
   const unavailable=state.session?.nativeChatEnabled === false;
-  setRuntimeStatus(unavailable ? "error" : state.session ? "online" : null, unavailable ? "Signed in · Agent runtime not enabled" : state.session ? "Personal runtime connected" : "Sign in required");
+  // Connectivity isn't proof of a successful server response; a real chat
+  // submission below remains independently governed and reports its outcome.
+  setRuntimeStatus(unavailable ? "error" : null, unavailable ? "Chat isn't available for this account" : state.session ? "Connection restored" : "Sign in required");
 });
-listen(window,"offline", () => setRuntimeStatus("error", "Offline"));
+listen(window,"offline", () => setRuntimeStatus("error", "You're offline"));
 
 patchWorkspace({retryWorkflowSync:()=>void refreshConversationWorkflowResults(state.session),jumpLatest:()=>scrollToBottom(true),openConversation,renameCurrentConversation,removeAttachment,newChat:clearConversationSelection,returnToRunning,openRecoveredRequest,openApprovals,refreshApprovals,approve:approveAction,reject:rejectAction,logout,submitDraft,stageWidgetReply,confirmWorkflowReview,continueIncompleteRequest,prompt:usePrompt,resumeConnection,stopRequest:()=>{if(state.sending)void inspectHarnessRequest(true);}});
 autoSizeInput();

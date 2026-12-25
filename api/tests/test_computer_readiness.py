@@ -154,3 +154,138 @@ def test_readiness_telemetry_is_pre_dispatch_not_uncertain_effect():
     assert detail["effect_certainty"] == "not_dispatched"
     for query in (BOUNDARY_EVENTS, FAILED_BOUNDARY_EVENTS, FAILED_WORKFLOW_BOUNDARY_EVENTS):
         assert "'computer_readiness'" in query
+
+
+def test_exact_physical_workspace_path_alias_and_no_alternate_lookup():
+    from langchain_core.tools import ToolException
+    from agent_platform.computer_run import _path
+
+    assert _path("nested/report.txt") == "nested/report.txt"
+    assert _path("/workspace/work/nested/report.txt") == "nested/report.txt"
+    assert _path("/workspace/work") == "."
+    # A directory named work inside the real workspace is not stripped.
+    assert _path("work/report.txt") == "work/report.txt"
+    for value in ("/etc/passwd", "/workspace/private.txt", "/workspace/workspaces/x",
+                  "/workspace/work/../private.txt", "../private.txt", "a/../b",
+                  "a\\b", "a\x00b", " file.txt"):
+        with pytest.raises(ToolException):
+            _path(value)
+
+
+def test_returned_computer_failure_records_safe_code_and_log_correlation(caplog):
+    import json
+    from uuid import uuid4
+    from agent_platform.inference_telemetry import origin_context, operation_context
+    from agent_platform.run_telemetry import RunTelemetry, safe_tool_error_code
+    from agent_platform.computer_run import computer_receipt_error_code
+    from langchain_core.messages import ToolMessage
+
+    class Runner:
+        def __init__(self): self.calls = []
+        async def create(self, **kwargs): return {"id":"synthetic-test"}
+        async def execute_authorized(self, *, tool_id, args, **kwargs):
+            self.calls.append((tool_id,args))
+            if tool_id == "artifact.export":
+                return {"ok":False,"error_type":"FileNotFoundError","error":"SECRET_FILE_TEXT"}
+            if tool_id == "terminal.exec":
+                return {"ok":True,"exit_code":1,"process_returncode":1,
+                        "failure_reason":"nonzero_exit","failure_category":"unclassified_nonzero",
+                        "stderr":"SECRET_COMMAND_OUTPUT","termination_signal":None}
+            return {"ok":True,"exit_code":0,"stdout":"SECRET_STDOUT"}
+        async def destroy_authorized(self,*args,**kwargs): return {"destroyed":True}
+
+    async def scenario():
+        runner = Runner()
+        run = ComputerRun(runner,ComputerRunGrant(ComputerScope("personal","owner-fixture","session-fixture")))
+        run.telemetry = RunTelemetry()
+        request_id = uuid4()
+        origin = origin_context.set(("private-owner",str(request_id),None))
+        operation = operation_context.set("a"*32)
+        try:
+            await run.execute("artifact.export", {"path":"private-name.txt"})
+            await run.execute("terminal.exec", {"command":"SECRET_COMMAND","cwd":"."})
+            await run.execute("python.exec", {"code":"print(1)"})
+            assert await run.close()
+        finally:
+            operation_context.reset(operation)
+            origin_context.reset(origin)
+        report = run.telemetry.snapshot(status="incomplete")
+        outcomes = [e for e in report["boundary_events"] if e["stage"] == "computer_execute"]
+        assert [(e["outcome"],e["error_code"]) for e in outcomes] == [
+            ("failed","filesystem_not_found"),("failed","computer_nonzero_exit"),("returned",None)]
+        assert [e["operation_id"] for e in outcomes] == ["a"*32]*3
+        rows = [json.loads(r.getMessage().split("DZ_COMPUTER_DIAGNOSTIC ",1)[1])
+                for r in caplog.records if "DZ_COMPUTER_DIAGNOSTIC " in r.getMessage()]
+        assert len(rows) == 2 and all(r["request_id"] == str(request_id) and r["operation_id"] == "a"*32 for r in rows)
+        assert rows[0]["path_class"] == "workspace_relative" and rows[0]["path_depth"] == 1
+        assert rows[1]["exit_code"] == 1 and rows[1]["termination_signal"] is None
+        assert len(runner.calls) == 3  # no replay or implicit alternate path probe
+        assert all(secret not in caplog.text for secret in
+                   ("SECRET_COMMAND","SECRET_FILE_TEXT","SECRET_STDOUT","private-name.txt","private-owner"))
+
+    asyncio.run(scenario())
+    assert computer_receipt_error_code(
+        {"ok":True,"exit_code":0,"failure_reason":"nonzero_exit","stdout":"FileNotFoundError"},
+        operation="python.exec") is None
+    assert computer_receipt_error_code(
+        {"ok":False,"error_type":"SECRET_PROVIDER_ERROR"},operation="artifact.export") == "computer_operation_unconfirmed"
+
+
+def test_artifact_export_failure_retains_reason_but_only_exact_readback_can_pass():
+    import base64, hashlib, json
+    from contextlib import asynccontextmanager
+    from uuid import uuid4
+    from agent_platform.computer_artifacts import ComputerArtifacts, computer_artifact_tools, verify_bytes
+    from agent_platform.artifacts import MAX_BYTES
+    from agent_platform.run_telemetry import safe_tool_error_code
+    from agent_platform.computer_run import ComputerReceiptFailure
+
+    class Runner:
+        def __init__(self): self.calls=[]
+        async def create(self, **kwargs): return {"id":"fixture"}
+        async def execute_authorized(self,*,tool_id,args,**kwargs):
+            self.calls.append((tool_id,args))
+            return {"ok":False,"error_type":"FileNotFoundError","error":"sensitive raw provider message"}
+        async def destroy_authorized(self,*args,**kwargs): return {"destroyed":True}
+
+    @asynccontextmanager
+    async def no_db():
+        raise AssertionError("No storage mutation on an unconfirmed export")
+        yield
+
+    async def scenario():
+        runner=Runner()
+        run=ComputerRun(runner,ComputerRunGrant(ComputerScope("personal","owner-test","fixture-test")))
+        binding=ComputerArtifacts(run=run,db_factory=no_db,owner="owner-test",run_id=uuid4(),allowed_ids=[])
+        publish=next(t for t in computer_artifact_tools(binding) if t.name=="computer_publish_file")
+        response=await publish.ainvoke({"type":"tool_call","id":"fixture",
+            "name":"computer_publish_file","args":{"path":"/workspace/work/nested/report.txt","filename":"report.txt","content_type":"text/plain"}})
+        assert response.status=="error"
+        assert safe_tool_error_code(response)=="filesystem_not_found"
+        assert "sensitive" not in response.content
+        assert runner.calls == [("artifact.export",{"path":"nested/report.txt","max_bytes":MAX_BYTES})]
+        assert await run.close()
+    asyncio.run(scenario())
+
+    data=b"exact\n"
+    packet={"ok":True,"path":"nested/report.txt","size_bytes":len(data),
+            "content_base64":base64.b64encode(data).decode(),"sha256":hashlib.sha256(data).hexdigest()}
+    assert verify_bytes(packet,path="nested/report.txt")==data
+    with pytest.raises(ValueError):
+        verify_bytes(packet,path="work/nested/report.txt")
+    with pytest.raises(ComputerReceiptFailure, match="filesystem_not_found"):
+        verify_bytes({"ok":False,"error_type":"FileNotFoundError"},path="nested/report.txt")
+
+
+def test_virtual_filesystem_missing_file_uses_fixed_error_prefix():
+    from agent_platform.computer_filesystem import ComputerFilesystem
+
+    class FixtureRun:
+        failure_code=None
+        async def execute(self, operation, args):
+            return {"ok":False,"error_type":"FileNotFoundError","error":"private payload"}
+    async def run():
+        result=await ComputerFilesystem(FixtureRun()).aread("/workspace/nested/report.txt")
+        assert result.error.startswith("File not found")
+        assert "private payload" not in result.error
+    asyncio.run(run())

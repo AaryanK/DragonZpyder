@@ -6,6 +6,7 @@ exception strings. Missing evidence is never interpreted as zero activity.
 import asyncio
 from contextlib import asynccontextmanager
 from datetime import date, datetime, time, timedelta, timezone
+import re
 from uuid import UUID
 
 CATALOG = """
@@ -21,12 +22,48 @@ SELECT table_name AS "table", column_name AS "column", data_type, is_nullable
 FROM information_schema.columns WHERE table_schema='public'
 ORDER BY table_name, ordinal_position LIMIT 2001
 """
+# The ledger state is not the task outcome. Only explicit trusted receipt fields
+# establish objective completion; objective_verified=false means unverified,
+# not a failed objective. Pending approval is a disposition, not a failure.
+_PENDING_APPROVAL = """response->>'termination_reason' IN (
+    'external_approval_required','workflow_confirmation_required','event_confirmation_required')"""
+_BLOCKED = """response->>'termination_reason' IN (
+    'external_connection_required','external_outcome_unconfirmed','external_action_failed',
+    'computer_execution_unconfirmed','workflow_not_confirmed','workflow_not_scheduled',
+    'workflow_outcome_unconfirmed','event_subscription_unconfirmed','cron_outcome_unconfirmed',
+    'artifact_not_delivered','artifact_requirements_unmet','media_not_delivered',
+    'execution_requirements_unmet','research_evidence_missing','recovery_requirements_unconfirmed')"""
+_ACTUAL_CALLBACK_FAILURE = """CASE WHEN response->'execution_telemetry'->>'tool_failed' ~ '^[0-9]{1,9}$'
+    THEN (response->'execution_telemetry'->>'tool_failed')::integer>0 ELSE false END"""
+_NON_RETURNED_TOOL = """CASE WHEN response->'execution_telemetry'->>'tool_unknown' ~ '^[0-9]{1,9}$'
+    THEN (response->'execution_telemetry'->>'tool_unknown')::integer>0 ELSE false END"""
 REQUEST_FIELDS = """
 request_id, conversation_id, status, cancel_requested, created_at, updated_at,
 CASE WHEN status='completed' THEN
     extract(epoch FROM (updated_at-created_at))::double precision*1000 END AS ledger_elapsed_ms,
 CASE WHEN response->>'status' IN ('completed','incomplete','failed','cancelled','unknown')
     THEN response->>'status' END AS execution_status,
+CASE WHEN status='completed' THEN true END AS response_stored,
+CASE WHEN status='completed' AND client_received_at IS NOT NULL THEN true END AS response_delivered,
+CASE WHEN status='completed' AND ((""" + _PENDING_APPROVAL + """ OR """ + _BLOCKED + """) OR response->>'status' IN ('incomplete','failed','cancelled')) THEN false
+    WHEN status='completed' AND response->>'status'='completed'
+         AND response->'objective_verified'='true'::jsonb THEN true END AS objective_completed,
+CASE WHEN status='completed' THEN
+    CASE WHEN """ + _PENDING_APPROVAL + """ THEN 'awaiting_approval'
+        WHEN """ + _BLOCKED + """ THEN 'blocked'
+        WHEN response->'objective_verified'='true'::jsonb AND response->>'status'='completed' THEN 'objective_completed'
+        WHEN response->>'status' IN ('incomplete','failed','cancelled') THEN response->>'status'
+        WHEN response->'objective_progress'->>'state'='deferred' THEN 'deferred'
+        WHEN response->>'status'='completed' AND (""" + _ACTUAL_CALLBACK_FAILURE + """ OR """ + _NON_RETURNED_TOOL + """)
+             THEN 'response_returned_with_tool_issues'
+        WHEN response->>'status'='completed' THEN 'response_returned_unverified'
+        ELSE 'unknown' END
+    WHEN status='uncertain' THEN 'uncertain'
+    WHEN status='accepted' THEN 'in_progress'
+    ELSE 'unknown' END AS task_state,
+CASE WHEN response->'objective_progress'->>'state' IN ('deferred','requirements_unconfirmed',
+        'semantic_review_required','machine_requirements_observed')
+    THEN response->'objective_progress'->>'state' END AS objective_evidence_state,
 CASE WHEN jsonb_typeof(progress_events)='array'
     THEN jsonb_array_length(progress_events) END AS progress_count
 """
@@ -253,7 +290,7 @@ SELECT source,goal_id,phase,recorded_at,
            'inference_request_rejected','no_progress','turn_limit','cancelled','workflow_not_confirmed',
            'workflow_not_scheduled','workflow_outcome_unconfirmed','artifact_not_delivered',
            'artifact_requirements_unmet','media_not_delivered','execution_requirements_unmet',
-           'research_evidence_missing','other') THEN telemetry->>'termination_reason'
+           'research_evidence_missing','workflow_confirmation_required','event_confirmation_required','other') THEN telemetry->>'termination_reason'
             WHEN telemetry->>'termination_reason' IS NOT NULL THEN 'other'
             END AS termination_reason,
        CASE WHEN telemetry->>'observed_input_tokens' ~ '^[0-9]{1,12}$'
@@ -300,6 +337,7 @@ FROM receipts ORDER BY recorded_at,source,goal_id,phase LIMIT 101
 # Exact reviewed callback error codes emitted by the objective reliability collector.
 # Keep in sync with its producer; never pass unknown strings through.
 CALLBACK_ERROR_CODES = "'mcp_action_not_advertised','action_policy_denied','local_permission_denied','invalid_arguments','http_auth_denied','http_not_found','http_rate_limited','http_client_error','http_server_error','http_redirect','transport_connect','transport_timeout','transport_protocol','provider_timeout','sdk_validation','sdk_protocol','tool_unavailable','endpoint_rejected','child_rejected','computer_deadline','computer_file_size_limit','computer_cpu_limit','computer_process_killed','computer_process_signal','computer_nonzero_exit','computer_browser_binary_missing','computer_headless_display','computer_python_module_missing','computer_native_library_error','computer_workspace_capacity','computer_offline_network','computer_browser_launch_failed','computer_permission_or_policy','computer_memory_allocation','computer_syntax_error','computer_python_import_error','computer_path_missing','computer_command_missing','computer_command_not_executable','computer_helper_deadline','computer_helper_receipt_unavailable','computer_snapshot_rejected','schema_changed','output_schema','connection_failure','approval_required','source_url_not_granted','source_read_quota_exhausted','research_search_quota_exhausted','source_read_denied','research_provider_unavailable','agent_tool_batch_rejected','filesystem_namespace_mismatch','filesystem_not_found','strategy_change_required','source_excerpt_not_observed','artifact_quality_requirements_unmet','source_read_failed','source_evidence_unavailable','source_authority_unconfirmed','artifact_correction_unconfirmed','artifact_render_rejected','artifact_storage_quota','artifact_glyph_unsupported','artifact_publication_unconfirmed','database_error','database_timeout','storage_unavailable','computer_cleanup_unconfirmed','computer_operation_unconfirmed','owner_concurrency_exhausted','global_concurrency_exhausted','owner_spend_reservation_exhausted','global_spend_reservation_exhausted','graph_recursion_limit','model_call_limit','tool_call_limit','tool_exposure_limit','cancelled','deadline_exceeded','permission_denied','internal_error','output_limit','provider_unavailable','rate_limited','provider_rejected','authorization_required','effect_unconfirmed','missing_receipt','resource_exhausted','connection_required','retry_exhausted','policy_denied'"
+CALLBACK_ERROR_CODES += ",'mcp_account_unavailable','mcp_connection_revoked','mcp_policy_denied','mcp_consent_denied','mcp_scope_mismatch','mcp_token_refresh_failed','mcp_reconnect_required','mcp_schema_rejected','mcp_catalog_denied','mcp_operation_quota_exhausted'"
 CALLBACK_ERROR_EXPRESSION = (
     "CASE WHEN e.event->>'error_code' IN (" + CALLBACK_ERROR_CODES + ") "
     "THEN e.event->>'error_code' END"
@@ -513,8 +551,9 @@ REQUEST_ATTENTION = "SELECT " + REQUEST_FIELDS + """
 FROM dz_first_party_chat_requests
 WHERE (status='uncertain' AND created_at>=now()-interval '30 days')
    OR (status='accepted' AND updated_at<now()-interval '20 minutes')
-   OR (status='completed' AND response->>'status' IN ('failed','incomplete','cancelled')
-       AND created_at>=now()-interval '30 days')
+   OR (status='completed' AND created_at>=now()-interval '30 days'
+       AND ((response->>'status' IN ('failed','incomplete','cancelled') AND NOT coalesce((""" + _PENDING_APPROVAL + """),false))
+            OR """ + _ACTUAL_CALLBACK_FAILURE + """ OR """ + _NON_RETURNED_TOOL + """))
 ORDER BY updated_at DESC,request_id LIMIT 101
 """
 
@@ -636,6 +675,14 @@ TOOL_FAILURE_DETAILS = _diagnostic_query("tool_failure_details", ",\n".join((
     "CASE WHEN e.event->>'http_status' ~ '^[1-5][0-9]{2}$' THEN (e.event->>'http_status')::integer END AS http_status",
     _enum("tool_family","'native','mcp','computer','surface','workflow','inference','other'","tool_family"),
 )))
+NATIVE_CAPABILITY_ADMISSION = _diagnostic_query("native_capability_admission", ",\n".join((
+    _SEQUENCE,
+    _enum("family","'memory','history','genui','shared_app','media_image','media_vision','media_speech','media_transcription','appearance','workspace','other'","family"),
+    _enum("outcome","'admitted','excluded','unavailable','not_requested'","outcome"),
+    _enum("reason","'explicit_request','relevant_context','consent_denied','scope_denied','platform_unavailable','surface_unsupported','feature_disabled','not_relevant','not_ready','reduced_profile','missing_binding','other'","reason"),
+    "CASE WHEN e.event->>'offset_ms' ~ '^[0-9]{1,10}([.][0-9]{1,3})?$' THEN (e.event->>'offset_ms')::double precision END AS offset_ms",
+    "CASE WHEN r.telemetry->>'native_capability_admission_omitted' ~ '^[0-9]{1,9}$' THEN (r.telemetry->>'native_capability_admission_omitted')::bigint END AS observations_omitted",
+)))
 CONTEXT_ATTRIBUTION = _diagnostic_query("context_attribution", ",\n".join((
     _SEQUENCE, _number("model_call_sequence"),
     _enum("component","'system','developer','current_request','history','summary','memory','tool_definitions','tool_results','attachments','multimodal','overhead','other'","component"),
@@ -717,7 +764,7 @@ SELECT count(*) AS retained_receipts,
     "count(*) FILTER (WHERE jsonb_typeof(telemetry->'"+field+"')='array') AS with_"+field+
     ",count(*) FILTER (WHERE CASE WHEN jsonb_typeof(telemetry->'"+field+"')='array' "
     "THEN jsonb_array_length(telemetry->'"+field+"')>256 ELSE false END) AS capped_"+field
-    for field in ("tool_failure_details","context_attribution","retry_history","deployed_revisions","termination_details","observed_invocation_limits")
+    for field in ("tool_failure_details","context_attribution","retry_history","deployed_revisions","termination_details","observed_invocation_limits","native_capability_admission")
 ) + """,count(*) FILTER (WHERE jsonb_typeof(telemetry->'configured_scoped_limits')='object' OR jsonb_typeof(telemetry->'configured_execution_limits')='object') AS with_configured_scoped_limits FROM combined"""
 
 # Query only the already retained callback observations. A reported failure
@@ -752,7 +799,7 @@ WITH calls AS (
     CALLBACK_EVENTS, FAILED_CALLBACK_EVENTS, FAILED_WORKFLOW_CALLBACK_EVENTS
 )) + """
 )
-SELECT source,goal_id,phase,recorded_at,sequence,family,outcome,error_code,
+SELECT source,goal_id,phase,recorded_at,sequence,operation_id,family,outcome,error_code,
        started_offset_ms,duration_ms
 FROM calls WHERE kind='tool' AND outcome IN ('failed','unknown','approval_required','unfinished')
 ORDER BY recorded_at,source,goal_id,phase,sequence LIMIT 513
@@ -1470,6 +1517,127 @@ async def _read(connect, sql, *args, limit=100):
         return {"state": "unavailable", "rows": [], "truncated": False}
 
 
+# Consolidation joins only exact operation IDs within a retained receipt
+# scope. Root progress rows and call_sequence alone are not identity evidence.
+# In particular, an approval observation is not an execution failure.
+_OPERATION_SOURCES = {
+    "callback_events": "callback", "failed_callback_events": "callback",
+    "failed_workflow_callback_events": "callback",
+    "subsystem_boundaries": "boundary", "failed_chat_boundaries": "boundary",
+    "failed_workflow_boundaries": "boundary", "tool_failure_details": "detail",
+}
+_ISSUE_STATES = frozenset(("failed", "denied", "approval_required", "unknown",
+                          "unfinished", "unconfirmed", "cancelled"))
+_RECEIPT_SOURCES = frozenset(("chat", "workflow_phase", "uncertain_chat", "terminal_workflow_phase"))
+_SAFE_OPERATION = re.compile(r"^[0-9a-f]{32}$")
+_SAFE_CONNECTION = re.compile(r"^[0-9a-f]{20}$")
+_SAFE_REASON_CODES = frozenset(code.strip("'") for code in CALLBACK_ERROR_CODES.split(","))
+_SAFE_DETAIL_CODES = _SAFE_REASON_CODES | frozenset((
+    "timeout", "not_found", "transport_error", "context_limit",
+))
+_OPERATION_LIMIT = 512
+
+
+def request_operation_projection(sources):
+    """Project unique retained IDs and separate unlinked observations.
+
+    Read only reviewed scalar fields from the already authorized request
+    evidence. A correlated operation is not a distinct invocation attempt:
+    nested callbacks or retries may share an ID. A diagnostic detail alone is
+    not proof that an operation was dispatched or failed.
+    """
+    reports = [sources.get(name, {}) for name in _OPERATION_SOURCES]
+    available = any(report.get("state") == "available" for report in reports)
+    partial = any(report.get("state") != "available" or report.get("truncated")
+                  for report in reports)
+    unavailable = {"state": "unavailable", "rows": [], "truncated": False}
+    if not available:
+        return dict(unavailable), dict(unavailable)
+    buckets = {}
+    unlinked = {kind: 0 for kind in ("callback", "boundary", "detail")}
+    raw = dict(unlinked)
+    for name, kind in _OPERATION_SOURCES.items():
+        report = sources.get(name, {})
+        if report.get("state") != "available":
+            continue
+        for row in report.get("rows", []):
+            if kind == "callback" and row.get("kind") != "tool":
+                continue
+            outcome = row.get("outcome") if kind != "detail" else None
+            if kind != "detail" and outcome not in _ISSUE_STATES:
+                continue
+            raw[kind] += 1
+            op = row.get("operation_id")
+            source = row.get("source")
+            if not isinstance(op, str) or not _SAFE_OPERATION.fullmatch(op) or source not in _RECEIPT_SOURCES:
+                unlinked[kind] += 1
+                continue
+            # Collector-relative offsets and call sequence cannot correlate
+            # separate receipts or disambiguate a reused ID across phases.
+            key = (source, row.get("goal_id"), row.get("phase"), op)
+            item = buckets.setdefault(key, {"counts": {"callback": 0, "boundary": 0, "detail": 0},
+                "outcomes": set(), "stages": set(), "codes": set(), "connections": set(),
+                "recorded_at": set(), "effect": set()})
+            item["counts"][kind] += 1
+            if outcome is not None:
+                item["outcomes"].add(outcome)
+            stamp = row.get("recorded_at")
+            if isinstance(stamp, str):
+                item["recorded_at"].add(stamp)
+            stage = row.get("stage")
+            if isinstance(stage, str):  # already SQL-allowlisted
+                item["stages"].add(stage)
+            reason = row.get("reason_code") if kind == "detail" else row.get("error_code")
+            if reason in _SAFE_DETAIL_CODES:
+                item["codes"].add(reason)
+            connection = row.get("connection_reference")
+            if isinstance(connection, str) and _SAFE_CONNECTION.fullmatch(connection):
+                item["connections"].add(connection)
+            effect = row.get("effect_certainty")
+            if effect in {"confirmed", "not_dispatched", "unconfirmed", "not_applicable"}:
+                item["effect"].add(effect)
+
+    def disposition(outcomes):
+        # Preserve an observed denial even if enclosing callbacks call it failed.
+        if "denied" in outcomes:
+            return "denied"
+        if "failed" in outcomes:
+            return "failed"
+        if "cancelled" in outcomes:
+            return "cancelled"
+        if outcomes & {"unknown", "unfinished", "unconfirmed"}:
+            return "unconfirmed"
+        if "approval_required" in outcomes:
+            return "approval_required"
+        return "diagnostic_only"
+
+    rows = []
+    for (source, goal_id, phase, op), item in buckets.items():
+        rows.append({"source": source, "goal_id": goal_id, "phase": phase,
+            "operation_id": op, "outcome": disposition(item["outcomes"]),
+            "observed_outcomes": ", ".join(sorted(item["outcomes"])) or None,
+            "checkpoint_stages": ", ".join(sorted(item["stages"])) or None,
+            "error_codes": ", ".join(sorted(item["codes"])) or None,
+            "connection_reference": next(iter(item["connections"])) if len(item["connections"]) == 1 else None,
+            "effect_certainty": next(iter(item["effect"])) if len(item["effect"]) == 1 else None,
+            "callback_rows": item["counts"]["callback"], "boundary_rows": item["counts"]["boundary"],
+            "detail_rows": item["counts"]["detail"],
+            "receipt_recorded_at": min(item["recorded_at"]) if item["recorded_at"] else None})
+    rows.sort(key=lambda row: (row["receipt_recorded_at"] or "",row["source"],row["operation_id"]))
+    counts = {state: sum(row["outcome"] == state for row in rows) for state in (
+        "failed", "denied", "approval_required", "unconfirmed", "cancelled", "diagnostic_only")}
+    summary = {"correlated_operations": len(rows), "observed_failed_operations": counts["failed"],
+        "observed_denied_operations": counts["denied"], "observed_approval_operations": counts["approval_required"],
+        "observed_unconfirmed_operations": counts["unconfirmed"], "observed_cancelled_operations": counts["cancelled"],
+        "diagnostic_only_operations": counts["diagnostic_only"],
+        "unlinked_callback_rows": unlinked["callback"], "unlinked_boundary_rows": unlinked["boundary"],
+        "unlinked_detail_rows": unlinked["detail"], "raw_issue_callback_rows": raw["callback"],
+        "raw_issue_boundary_rows": raw["boundary"], "raw_detail_rows": raw["detail"]}
+    return ({"state": "available", "rows": [summary], "truncated": False, "partial_sources": partial},
+            {"state": "available", "rows": rows[:_OPERATION_LIMIT], "truncated": len(rows)>_OPERATION_LIMIT,
+             "partial_sources": partial})
+
+
 async def _origin_key(connect, request_id):
     # Resolve a unique owner internally; never return owner IDs or origin keys.
     from agent_platform.inference_telemetry import origin_key
@@ -1524,6 +1692,7 @@ async def evidence(ledger, view, request_id=None, *, filters=None, request=None)
                                     "conversation_id":str(conversation) if conversation else None}
         result["note"] = ("Up to 100 persisted requests per page; not a live request census. "
                           "Ledger completed means a response was stored, not that its objective succeeded. "
+                          "Client acknowledgment and independently verified objective completion are separate; absent evidence is unknown. "
                           "Ledger elapsed time is creation to last update, not end-user latency.")
     elif view == "conversation":
         if filters is None:raise ValueError("Conversation UUID required")
@@ -1567,12 +1736,15 @@ async def evidence(ledger, view, request_id=None, *, filters=None, request=None)
                 _read(_conversation_db, COMPUTER_REQUEST_DIAGNOSTICS,request_id))
             result["sources"].update(zip(names, reports))
             diagnostic_names = ("tool_failure_details","context_attribution","retry_history",
-                                "deployed_revisions","termination_details","diagnostic_coverage","callback_tool_failures","configured_scoped_limits","observed_invocation_limits")
+                                "deployed_revisions","termination_details","diagnostic_coverage","callback_tool_failures","configured_scoped_limits","observed_invocation_limits","native_capability_admission")
             diagnostic_reports = await asyncio.gather(*(
                 _read(_conversation_db,sql,request_id,limit=limit) for sql,limit in (
                     (TOOL_FAILURE_DETAILS,256),(CONTEXT_ATTRIBUTION,256),(RETRY_HISTORY,256),
-                    (DEPLOYED_REVISIONS,256),(TERMINATION_DETAILS,256),(DIAGNOSTIC_COVERAGE,1),(CALLBACK_TOOL_FAILURES,512),(SCOPED_EXECUTION_LIMITS,256),(INVOCATION_LIMITS,256))))
+                    (DEPLOYED_REVISIONS,256),(TERMINATION_DETAILS,256),(DIAGNOSTIC_COVERAGE,1),(CALLBACK_TOOL_FAILURES,512),(SCOPED_EXECUTION_LIMITS,256),(INVOCATION_LIMITS,256),(NATIVE_CAPABILITY_ADMISSION,256))))
             result["sources"].update(zip(diagnostic_names,diagnostic_reports))
+            summary, operations = request_operation_projection(result["sources"])
+            result["sources"]["operation_issue_summary"] = summary
+            result["sources"]["operation_issues"] = operations
             result["sources"]["gateway_context_sizes"]={"state":"unavailable","rows":[],"truncated":False}
             try:
                 key = await _origin_key(_conversation_db, request_id)
@@ -1590,6 +1762,7 @@ async def evidence(ledger, view, request_id=None, *, filters=None, request=None)
                               "observations. Offsets and durations are relative to each collector, "
                               "not wall-clock spans or proof of complete execution. "
                               "Root stream tool events overlap callback observations; do not sum them. "
+                              "Operation issues correlate exact IDs by retained receipt scope only; unlinked rows are not unique operations. "
                               "Selection counts describe the harness boundary, not verified provider acceptance. "
                               "Callback ancestry links only within each collector, not a complete distributed trace. "
                               "Termination codes are allowlisted observations, not inferred root causes; callback token totals are not per-source attribution or billing. Detailed diagnostics depend on producer receipt coverage; missing fields are unknown. Gateway context sizes partition normalized JSON bytes, not tokenizer counts or exact outbound provider wire bytes. User/assistant roles may include history. "
@@ -1705,7 +1878,8 @@ async def evidence(ledger, view, request_id=None, *, filters=None, request=None)
         result["sources"]["stale_journal_attempts"] = await _read(_conversation_db, JOURNAL_ATTENTION)
         result["note"] = ("Journal attempts without a recent checkpoint or end marker require investigation, not automatic replay. "
                           "Recorded request uncertainty, reported incomplete/failed/cancelled tasks and accepted "
-                          "requests last updated over 20 minutes ago. The latter can be legitimate long-running tasks. "
+                          "requests last updated over 20 minutes ago and stored responses with observed failed/unknown tool callbacks. "
+                          "An approval-only wait is not classified as a failure; callback failures may have recovered. "
                           "Failure categories are best-effort observations, not evidence of absent external effects. Not exhaustive incidents or proof of user-visible failure.")
     elif view == "resources":
         names = ("artifact_storage", "artifact_adoption_30d", "computer_allocations",

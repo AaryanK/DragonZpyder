@@ -3,13 +3,34 @@
 export const validArtifact=f=>f&&typeof f.id==="string"&&/^[a-f0-9-]{36}$/i.test(f.id)&&typeof f.filename==="string";
 // Accept proposals only from response metadata associated with an exact request.
 const workflowId=v=>typeof v==="string"&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(v);
+const boundedInt=(v,min,max)=>Number.isInteger(v)&&v>=min&&v<=max;
+export function workflowRelativeTiming(plan){
+  const minutes=plan?.start_after_minutes,seconds=plan?.start_after_seconds;
+  if(seconds!=null)return boundedInt(seconds,1,86400)&&minutes===1?{value:seconds,unit:"seconds"}:null;
+  return boundedInt(minutes,1,1440)?{value:minutes,unit:"minutes"}:null;
+}
+export function workflowPhaseTiming(phase){
+  const minutes=phase?.wait_after_previous_minutes??0,seconds=phase?.wait_after_previous_seconds??0;
+  if(!boundedInt(minutes,0,10080)||!boundedInt(seconds,0,604800)||(minutes&&seconds))return null;
+  return seconds?{value:seconds,unit:"seconds"}:{value:minutes,unit:"minutes"};
+}
+export function workflowTimingLabel(timing){
+  if(!timing)return "Timing unavailable";
+  const {value,unit}=timing;
+  return value+" "+(value===1?unit.slice(0,-1):unit);
+}
 export function validWorkflowReview(record,requestId,conversationId){
   if(!record||!["finite","cron"].includes(record.kind)||!workflowId(requestId)||!workflowId(conversationId))return false;
   const plan=record.plan;
   if(!plan||plan.request_id!==requestId||plan.conversation_id!==conversationId||typeof plan.objective!=="string"||!plan.objective.trim()||plan.objective.length>4000||!Array.isArray(plan.phases)||!plan.phases.length||plan.phases.length>20||!plan.phases.every(p=>p&&typeof p.objective==="string"&&p.objective.length<=2000))return false;
   if(!Array.isArray(plan.attachment_ids)||!Array.isArray(plan.mcp_connection_ids)||typeof plan.allow_computer!=="boolean"||typeof record.expires_at!=="string"||!Number.isFinite(Date.parse(record.expires_at)))return false;
   if(record.kind==="cron"&&(!record.cron||typeof record.cron.expression_utc!=="string"||!(record.cron.max_runs===null||(Number.isInteger(record.cron.max_runs)&&record.cron.max_runs>0))||!(record.cron.days===null||(Number.isInteger(record.cron.days)&&record.cron.days>0))))return false;
-  if(record.kind==="finite"&&(plan.start_at?typeof plan.start_at!=="string"||!Number.isFinite(Date.parse(plan.start_at)):!Number.isInteger(plan.start_after_minutes)||plan.start_after_minutes<1))return false;
+  if(record.kind==="finite"){
+    if(plan.start_at){
+      if(typeof plan.start_at!=="string"||!Number.isFinite(Date.parse(plan.start_at))||plan.start_after_seconds!=null||plan.start_after_minutes!==1)return false;
+    }else if(!workflowRelativeTiming(plan))return false;
+  }
+  if(!plan.phases.every((p,i)=>{const timing=workflowPhaseTiming(p);return timing!==null&&(i>0||timing.value===0);}))return false;
   return typeof record.digest==="string"&&/^[a-f0-9]{64}$/.test(record.digest);
 }
 export function validMcpAppResults(value){
