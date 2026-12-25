@@ -323,3 +323,97 @@ def test_connection_resume_history_has_no_fabricated_user_message():
 ])
 def test_reduced_native_intents_are_bounded_and_use_selected_metadata(message, attachments, expected):
     assert native._native_foreground_intents(message, attachments) == expected
+
+
+def test_authenticated_reduced_chat_admission_is_request_scoped(monkeypatch):
+    """Reach the foreground chat's actual graph binding; stop before inference."""
+    from agent_platform import artifacts, memory, media_tools, native_workflows, foreground_recovery, runtime
+    from agent_platform.run_telemetry import RunTelemetry
+
+    owner = "native-owner"
+    calls = []
+    observed = []
+    settings = {"recall_enabled": True, "history_enabled": False}
+
+    class DB:
+        async def execute(self, query, *args):
+            return "OK"
+        async def fetchval(self, query, *args):
+            assert "pg_try_advisory_lock" in query
+            return True
+
+    @asynccontextmanager
+    async def db_factory():
+        yield DB()
+
+    async def memory_settings(db, *, owner):
+        calls.append(("settings", owner))
+        return dict(settings)
+
+    async def has_memory(db, *, owner):
+        calls.append(("saved", owner))
+        return True
+
+    class StopBeforeInference(Exception):
+        pass
+
+    def capture_graph(model, checkpointer, **kwargs):
+        observed.append(kwargs)
+        raise StopBeforeInference
+
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME", "production")
+    monkeypatch.setenv("DRAGONZPYDER_FIRST_PARTY_COMPUTER_HARNESS", "1")
+    monkeypatch.setenv("DRAGONZPYDER_PERSONAL_MEMORY_RECALL_ENABLED", "1")
+    monkeypatch.setattr(native, "_conversation_db", db_factory)
+    monkeypatch.setattr(native, "_owner", AsyncMock(return_value=owner))
+    monkeypatch.setattr(artifacts, "enabled", lambda: False)
+    monkeypatch.setattr(media_tools, "enabled", lambda: False)
+    monkeypatch.setattr(native_workflows, "enabled", lambda: False)
+    monkeypatch.setattr(foreground_recovery, "enabled", lambda: False)
+    monkeypatch.setattr(memory, "memory_settings", memory_settings)
+    monkeypatch.setattr(memory, "has_recall_memory", has_memory)
+    monkeypatch.setattr(runtime, "model_client", lambda: object())
+    monkeypatch.setattr(runtime, "build_agent", capture_graph)
+    # The companion diagnostics patch may define this method; spy on either
+    # version to verify the producer uses only its fixed enum interface.
+    admissions = []
+    monkeypatch.setattr(RunTelemetry, "record_native_capability_admission",
+        lambda self,family,outcome,reason: admissions.append((family,outcome,reason)), raising=False)
+    request = SimpleNamespace(headers={"x-dz-client-surface": "web"},
+        app=SimpleNamespace(state=SimpleNamespace(agent_runtime=SimpleNamespace(_checkpointer=object()),
+                                                  personal_memory_ready=True,
+                                                  personal_shared_applications_ready=True)))
+
+    def check(message):
+        request_id, conversation_id = uuid4(), uuid4()
+        with pytest.raises(StopBeforeInference):
+            asyncio.run(native._execute_chat(native.ChatInput(message=message,request_id=request_id),
+                                            request, owner, conversation_id))
+        assert observed[-1]["computer_only"] is True
+        return observed[-1]
+
+    greeting = check("Hello!")
+    assert greeting["memory_tools"] == greeting["product_tools"] == []
+    assert greeting["media_run"] is None and greeting["client_surface"] is None
+    assert not calls and all(outcome == "not_requested" for _,outcome,_ in admissions)
+    admissions.clear()
+    recall = check("What code did I save in personal memory?")
+    assert [tool.name for tool in recall["memory_tools"]] == ["memory_search"]
+    assert recall["product_tools"] == [] and recall["client_surface"] is None
+    assert calls == [("settings", owner), ("saved", owner)]
+    assert ("memory", "admitted", "explicit_request") in admissions
+    settings["recall_enabled"] = False
+    admissions.clear()
+    denied = check("Do you remember anything about my saved memory?")
+    assert denied["memory_tools"] == []
+    assert calls[-1] == ("settings", owner) and ("memory", "excluded", "consent_denied") in admissions
+    application = check("Read my shared application.")
+    assert {tool.name for tool in application["product_tools"]} == {
+        "shared_applications_list", "shared_application_get"}
+    assert application["memory_tools"] == [] and application["client_surface"] is None
+    surface = check("Show a native GenUI chart.")
+    assert surface["client_surface"] == "web" and not surface["product_tools"]
+    request.headers["x-dz-client-surface"] = "android"
+    android = check("Show a native GenUI chart.")
+    assert android["client_surface"] == "android"
+    assert android["native_admission"]["genui"] == ("unavailable", "surface_unsupported")
