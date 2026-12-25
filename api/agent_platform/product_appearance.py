@@ -55,7 +55,7 @@ class AppearancePatch(BaseModel):
     navLabels: bool | None = None
     workspacePreset: Literal["auto", "chat", "research", "documents", "development", "apps"] | None = None
 
-    locale: Literal["en", "es", "ar", "ne", "hi"] | None = None
+    locale: Literal["en", "es", "ar", "ne", "hi", "ru"] | None = None
     adaptiveSuggestions: bool | None = None
     adaptiveLearning: bool | None = None
     adaptiveTaskDiscovery: bool | None = None
