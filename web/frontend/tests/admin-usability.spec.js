@@ -168,3 +168,26 @@ test("error history filters bounded returned records across sources without impl
   await page.getByRole("button",{name:"Clear error filters"}).click();
   await expect(page.getByText(/3 matching rows from returned/)).toBeVisible();
 });
+
+test("operator can drill directly from recurring tool failure counts into matching requests",async({page})=>{
+  await mockAdmin(page);
+  await page.route("**/admin/api/evidence?view=errors",route=>route.fulfill({json:{view:"errors",sources:{
+    recent_callback_failure_groups:available([{family:"prepare_mcp_action",outcome:"failed",error_code:"http_auth_denied",observed_callbacks:3,affected_requests:1,correlated_operations:1,uncorrelated_callbacks:1}])
+  }}}));
+  await page.route("**/admin/api/evidence?view=error_group&**",route=>{
+    const params=new URL(route.request().url()).searchParams;
+    expect(params.get("family")).toBe("prepare_mcp_action");
+    expect(params.get("outcome")).toBe("failed");
+    expect(params.get("code")).toBe("http_auth_denied");
+    return route.fulfill({json:{view:"error_group",group:{family:"prepare_mcp_action",outcome:"failed",error_code:"http_auth_denied"},sources:{affected_requests:available([{request_id:id,observed_callbacks:3,correlated_operations:1,uncorrelated_callbacks:1}])}}});
+  });
+  await page.goto("/admin.html#evidence/errors");
+  await page.getByRole("button",{name:"Affected requests →"}).click();
+  const group=page.getByRole("region",{name:"Affected requests for failure group"});
+  await expect(group.getByText("1 matching request records")).toBeVisible();
+  await group.getByRole("button",{name:"Inspect →",exact:true}).click();
+  await expect(page).toHaveURL(new RegExp("#evidence/request/"+id+"$"));
+  await expect(page.getByRole("heading",{name:"Request checkpoint evidence"})).toBeVisible();
+  await expect(page.getByRole("heading",{name:"Railway log correlation context"})).toBeVisible();
+  await expect(page.getByRole("button",{name:"Copy log correlation context"})).toBeVisible();
+});

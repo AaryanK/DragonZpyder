@@ -10,6 +10,26 @@
 
 The Dec 25 production audit observed a ConnectError before the runner announced its listener. This candidate addresses that race without changing Railway capacity, idle sleep, data retention or spend policy. It cannot prove that every missing artifact was caused by cold startup, and liveness does not replace signed allocation or artifact receipts. No deployment or paid provider call.
 
+## 2026-12-25 — Exact Computer artifact publication acceptance
+
+- `api/agent_platform/runtime.py`: Reconcile each current-turn Computer publication against its exact in-memory tool call target (path, filename and media type) and the publisher's immutable readback metadata. A different output, a missing return or malformed receipt cannot clear an unconfirmed delivery. A later verified publication of the exact target can fulfill that output; failed attempts remain visible. No automatic replay, argument exposure, new authority, artifact mutation or change to the provider path.
+- `api/agent_platform/execution_contract.py`: Project artifact-not-delivered as unconfirmed execution and objective requirements rather than independent answer or unknown objective success; preserve the distinct presentation and receipt fields.
+- `api/tests/test_exact_publication_receipts.py`: Offline mixed success/failure, wrong target, exact recovery, malformed or missing receipts and history-isolation regression cases. Combined native harness, cross-capability media and scripted real LangGraph tool-loop suite passed 115 tests locally.
+
+A successful tool return or stored response is not proof that every requested output reached durable storage. This is a candidate for the Dec 25 incomplete-delivery diagnosis, not a repair of the unknown original storage/cleanup cause. Actual download/readback and cold-start acceptance remain release gates. No paid tests or deployment.
+
+## 2026-12-25 — Admin callback failure drill-down and request checkpoint evidence
+
+- `api/admin_evidence.py`: Reuse the bounded 1,000 recent chat-receipt/256 callback sample for group totals and exact group-to-request drill-down. Count affected owner/request pairs, observed callbacks, unique correlated operation IDs within each group and callbacks lacking a correlation ID separately; an operation ID does not identify a retry attempt. Known families/codes are fixed allowlists; unknown codes stay unclassified. No owner ID, payload, raw provider text, credential or arbitrary SQL returned. Workflow-phase and non-callback failure groups remain separate/pending.
+- `api/main.py`: Extend service-admin-authenticated read-only evidence view with strict fixed group validation and parameterized query; no mutation or expanded user scope.
+- `web/main.py`: Forward only validated group selectors using the existing native-admin session fence and private service credential. No raw logs or arbitrary forwards.
+- `web/frontend/src/admin.jsx`: Link failure groups to matching bounded request rows with operation/callback counts; reuse exact request inspection. Display request checkpoint evidence from existing journal, boundary, gateway and delivery sources, distinguishing unrecorded stages and relative vs persisted timestamps. Copy recorded UTC window, trace/model-call/deployment identifiers for Railway correlation; actual Railway log retrieval is not implemented. No inference or extra external request from the timeline.
+- `api/tests/test_admin_evidence.py`: Filter and authorization tests plus isolated PostgreSQL fixture verifying duplicate callback correlation, unknown codes and matching requests. Local suite: 35 passed, seven disposable-Postgres tests skipped.
+- `web/tests/test_admin_protection.py`: Native session guard, selector validation, exact upstream allowlist, bearer isolation and cache-control regression. Local targeted test passed.
+- `web/frontend/tests/admin-usability.spec.js`: Mocked error group → matching request → checkpoint and log-context UI regression. Local Vite production build passed; Playwright launch unavailable (system Chromium binary missing; browser download failed). Browser/API real-Postgres CI and production validation pending.
+
+Counts describe bounded observations, not exhaustive incidents or inferred root causes. A fresh group drill-down can shift as newer receipts arrive. Journal timestamps are writer receipt times; callback offsets are collector-relative. No new telemetry producer, database migration, live paid call or deployment. Later work: cross-workflow group coverage, actual correlated redacted Railway logs, owner-wide telemetry and context retrieval attribution.
+
 
 ## 2026-12-21 — Native event context and shared workflow acceptance
 

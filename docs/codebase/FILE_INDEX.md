@@ -4,6 +4,10 @@
 
 - [`api/tests/test_computer_readiness.py`](../../api/tests/test_computer_readiness.py) — Offline namespace wake, dispatch fence, timeout/revocation, and readiness telemetry regressions.
 
+## Exact Computer publication receipt regression
+
+- [`api/tests/test_exact_publication_receipts.py`](../../api/tests/test_exact_publication_receipts.py) — Current-turn exact-target publication, mixed-result failure, readback receipt shape and history boundaries.
+
 ## Native HTTP event observation additions
 
 - [`api/agent_platform/native_api_events.py`](../../api/agent_platform/native_api_events.py) — Mounted route catalogue and derived discovery metadata, trusted HTTP observation, confirmed classified metadata projection and conditional existing outbox insertion.
@@ -56,7 +60,7 @@
 | [`api/agent_platform/admin_assistant.py`](../../api/agent_platform/admin_assistant.py) | Metered read-only administrator investigations and evidence receipts. | Qualification pending |
 | [`api/agent_platform/client_clock.py`](../../api/agent_platform/client_clock.py) | Validated device timezone and deterministic local-to-UTC resolution. | Qualification pending |
 | [`api/agent_platform/surfaces/admin.py`](../../api/agent_platform/surfaces/admin.py) | Privileged admin-only read capability binding and bounded evidence. | Qualification pending |
-| [`web/frontend/tests/admin-usability.spec.js`](../../web/frontend/tests/admin-usability.spec.js) | Admin command-center usability and authorization regressions. | Qualification pending |
+| [`web/frontend/tests/admin-usability.spec.js`](../../web/frontend/tests/admin-usability.spec.js) | Admin command-center usability, error group drill-down and checkpoint UI regressions. | Qualification pending |
 | [`ProjectPlanningContract.java`](../../android/app/src/main/java/xyz/dragonzpyder/android/ProjectPlanningContract.java) | Native project planning and readback validation. | Android CI pending |
 | [`ProjectPlanningContractTest.java`](../../android/app/src/androidTest/java/xyz/dragonzpyder/android/ProjectPlanningContractTest.java) | Project planning revision and exact receipt regressions. | Android CI pending |
 | [`test_project_planning_postgres.py`](../../api/tests/test_project_planning_postgres.py) | Disposable PostgreSQL project-plan owner isolation, concurrency, reconnect and cascade tests. | Integrated CI pending |
@@ -127,7 +131,7 @@ FastAPI inference/API composition, provider transport, ledgers, service images, 
 | [`Dockerfile.business-canary`](../../api/Dockerfile.business-canary) | Navigation hint: Dockerfile; source behavior not independently reviewed. | Indexed |
 | [`Dockerfile.staging`](../../api/Dockerfile.staging) | Navigation hint: Dockerfile; source behavior not independently reviewed. Install DejaVu fonts. | Indexed |
 | [`admin_hatchet.py`](../../api/admin_hatchet.py) | Bounded read-only configured-tenant Hatchet worker, slot, heartbeat, queue and task metrics with safe projections and per-source cache. | Reviewed; CI pending |
-| [`admin_evidence.py`](../../api/admin_evidence.py) | Bounded read-only operational catalog, request correlation and inference/tool observation projections; no customer content. | Reviewed; CI pending |
+| [`admin_evidence.py`](../../api/admin_evidence.py) | Bounded read-only operational catalog, request correlation, fixed error-group drill-down and inference/tool observation projections; no customer content. | Reviewed; CI pending |
 | [`api_reference.py`](../../api/api_reference.py) | Live administrator-scoped OpenAPI route inventory and self-contained documentation viewer. | Reviewed |
 | [`main.py`](../../api/main.py) | FastAPI gateway composition root, lifespan, caller auth, inference dispatch and bounded admin native activity aggregates. Retired decision endpoint rejects authenticated calls. | Reviewed |
 | [`observability.py`](../../api/observability.py) | Configures OpenTelemetry/Langfuse OTLP export and redacted inference spans; full encrypted payload storage is separate. | Reviewed |
@@ -224,7 +228,7 @@ Shared harness, runtime, capabilities, MCP, bridges, scheduling, budgets, memory
 | [`progress_guard.py`](../../api/agent_platform/progress_guard.py) | Before-model middleware fingerprints current-turn tool actions and terminates repeated cycles as incomplete. Preserve complete first source receipt. Align production model ceilings. | Reviewed |
 | [`provider_pacing.py`](../../api/agent_platform/provider_pacing.py) | Gateway-local admission pacing and capped Retry-After parsing; not cross-replica accounting. | Reviewed |
 | [`router.py`](../../api/agent_platform/router.py) | Internal service-authenticated experimental /internal/agents/run route. | Reviewed |
-| [`runtime.py`](../../api/agent_platform/runtime.py) | Model selection, LangGraph checkpoint runtime, model client, telemetry and result/termination summaries. Recover classified provider failures. Method receipt checks. Preflight reviewed candidate models. Eligible benchmark preflight. | Reviewed |
+| [`runtime.py`](../../api/agent_platform/runtime.py) | Model selection, LangGraph checkpoint runtime, model client, telemetry and result/termination summaries. Recover classified provider failures. Method and exact Computer publication receipt checks. Preflight reviewed candidate models. Eligible benchmark preflight. | Reviewed |
 | [`scientific_oracles.py`](../../api/agent_platform/scientific_oracles.py) | Bounded deterministic Decimal numerical audits for quadratic gradient updates and trilinear interpolation; no dynamic code. | Reviewed |
 | [`staging_smokes.py`](../../api/agent_platform/staging_smokes.py) | Navigation hint: staging smokes; source behavior not independently reviewed. | Indexed |
 | [`synthetic_business_cron.py`](../../api/agent_platform/synthetic_business_cron.py) | Navigation hint: synthetic business cron; source behavior not independently reviewed. | Indexed |
@@ -693,7 +697,7 @@ React source, UI components, runtime context, markdown and voice renderer.
 | [`WorkspaceCenter.jsx`](../../web/frontend/src/WorkspaceCenter.jsx) | React account-scoped workspace center and same-origin API requests; includes native MCP UI. | Reviewed |
 | [`WorkspaceControls.jsx`](../../web/frontend/src/WorkspaceControls.jsx) | Accessible modal focus and progressive-disclosure chat controls, command palette, capture/add menus and desktop install; delegates to existing adapters. | Reviewed |
 | [`admin.css`](../../web/frontend/src/admin.css) | Operations console layout, responsive navigation and distribution bars. | Indexed |
-| [`admin.jsx`](../../web/frontend/src/admin.jsx) | Navigation hint: admin; source behavior not independently reviewed. | Indexed |
+| [`admin.jsx`](../../web/frontend/src/admin.jsx) | Admin control center; bounded error-group drill-down, request checkpoint evidence and log correlation anchors. | Indexed |
 | [`main.jsx`](../../web/frontend/src/main.jsx) | React mount/hydrate entrypoint selecting page by route. | Reviewed |
 | [`markdown.js`](../../web/frontend/src/markdown.js) | Navigation hint: markdown; source behavior not independently reviewed. | Indexed |
 | [`pages.jsx`](../../web/frontend/src/pages.jsx) | React page selection and compatibility-adapter orchestration. | Reviewed |
@@ -905,7 +909,7 @@ These entries reconcile paths added after the documented baseline; Indexed descr
 | [`api/agent_platform/computer_capabilities.py`](../../api/agent_platform/computer_capabilities.py) | Model-facing computer tool descriptions and declared offline template inventory; operator A/B switch; no new authority. | Source reviewed; CI/live model experiment pending |
 | [`api/agent_platform/computer_filesystem.py`](../../api/agent_platform/computer_filesystem.py) | Async Deep Agents file backend over the admitted workspace shared with Python, shell, and artifact transfer. | Reviewed |
 | [`api/agent_platform/computer_run.py`](../../api/agent_platform/computer_run.py) | Lazy scoped VM allocation, per-call authority, deadlines, serialization and cleanup receipts. Separate undispatched reservations from remote allocation; bounded pre-dispatch capacity and namespace readiness waits. Select global or owner-specific stale VM reconciliation. Trusted pre-reservation and durable dispatch fence. Optional warm browser-conversation reuse preserves original lifetime and hold. | Reviewed source; pending integrated validation |
-| [`api/agent_platform/execution_contract.py`](../../api/agent_platform/execution_contract.py) | Shared bounded execution and exact current-turn checkpoint identification. Explicit artifact requirements and delivery evidence. Explicit method and source evidence. Production graph overhead budget. | Reviewed source; pending integrated validation |
+| [`api/agent_platform/execution_contract.py`](../../api/agent_platform/execution_contract.py) | Shared bounded execution and exact current-turn checkpoint identification. Explicit artifact requirements and delivery evidence; project unconfirmed publication separately from answer completion. Explicit method and source evidence. Production graph overhead budget. | Reviewed source; pending integrated validation |
 | [`api/agent_platform/media_policy.py`](../../api/agent_platform/media_policy.py) | Validate selected inline image/audio bytes and approved model/modality payloads without arbitrary remote URLs. | Reviewed source; pending integrated validation |
 | [`api/agent_platform/media_tools.py`](../../api/agent_platform/media_tools.py) | Bind scoped media tools to capped metered provider gateway, durable attempts and verified artifact publication. | Reviewed source; pending integrated validation |
 | [`api/agent_platform/migrations/20261125_shared_artifacts.sql`](../../api/agent_platform/migrations/20261125_shared_artifacts.sql) | Create encrypted artifact metadata with pending, ready and deletion lifecycle. | Reviewed source; pending integrated validation |
@@ -1190,3 +1194,7 @@ Existing paths: `web/main.py`, `web/frontend/src/runtime.jsx`, `web/frontend/src
 - [`api/tests/test_fish_voice_discussion.py`](../../api/tests/test_fish_voice_discussion.py) — Discussion concurrency regression cases.
 - [`api/tests/test_fish_voice_policy.py`](../../api/tests/test_fish_voice_policy.py) — Policy and routing regression cases.
 - [`docs/voice-conversational-rollout.md`](../../docs/voice-conversational-rollout.md) — Evaluation controls and release gates.
+
+## Product-neutral runtime design proposal
+
+- [`docs/product-neutral-runtime-design.md`](../../docs/product-neutral-runtime-design.md) — Review candidate for product/surface-neutral capability admission, provider integration, durable workflow/telemetry contract and staged qualification; no implementation or production claim.

@@ -1231,7 +1231,7 @@ async def admin_route(request: Request):
             return JSONResponse({"detail": "Native administrator session required"}, status_code=403,
                                 headers={"cache-control": "no-store"})
         view = params.get("view", "coverage")
-        if view not in {"catalog", "recent", "request", "conversation", "coverage", "tools", "workflows", "product", "incidents", "hatchet", "resources", "costs", "capabilities", "live", "delivery", "alerts", "invoices", "analytics", "errors", "mcp"}:
+        if view not in {"catalog", "recent", "request", "conversation", "coverage", "tools", "workflows", "product", "incidents", "hatchet", "resources", "costs", "capabilities", "live", "delivery", "alerts", "invoices", "analytics", "errors", "error_group", "mcp"}:
             return JSONResponse({"detail": "Invalid evidence view"}, status_code=400)
         forwarded = {"view": view}
         if view == "request":
@@ -1255,6 +1255,12 @@ async def admin_route(request: Request):
                     if len(value)>36:
                         return JSONResponse({"detail":"Invalid recent request filter"},status_code=400)
                     forwarded[key] = value
+        if view == "error_group":
+            for key in ("family","outcome","code"):
+                value=params.get(key)
+                if not value or len(value)>80 or not re.fullmatch(r"[a-z][a-z0-9_]*",value):
+                    return JSONResponse({"detail":"Invalid callback failure group"},status_code=400)
+                forwarded[key]=value
         actor = sha256(request.state.admin_subject.encode()).hexdigest()[:24]
         logging.getLogger("dragonzpyder.admin").info("Operational evidence read view=%s actor=%s", view, actor)
         try:

@@ -721,7 +721,7 @@ def execution_receipt_report(report: dict) -> dict:
     reason = report.get("termination_reason")
     effect_unconfirmed = reason in {"external_connection_required", "external_approval_required",
                                     "external_outcome_unconfirmed", "external_action_failed", "workflow_not_confirmed",
-                                    "workflow_not_scheduled", "media_not_delivered"}
+                                    "workflow_not_scheduled", "media_not_delivered", "artifact_not_delivered"}
     required_missing = effect_unconfirmed or reason in {"execution_requirements_unmet",
                         "artifact_requirements_unmet", "research_evidence_missing"} or any(
                             c["status"]=="unconfirmed" for c in checks)

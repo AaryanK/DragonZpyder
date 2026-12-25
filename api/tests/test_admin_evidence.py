@@ -82,10 +82,25 @@ def test_admin_evidence_requires_admin_token_and_valid_filters(monkeypatch):
         assert client.post(route, headers=headers).status_code == 405
         assert client.get(route+"?view=invalid", headers=headers).status_code == 400
         assert client.get(route+"?view=request&request_id=invalid", headers=headers).status_code == 400
+        assert client.get(route+"?view=error_group&family=secret&outcome=failed&code=unclassified",headers=headers).status_code==400
         response = client.get(route+"?view=tools", headers=headers)
         assert response.status_code == 200
         assert response.json()["view"] == "tools"
         assert response.headers["cache-control"] == "no-store"
+
+
+def test_callback_group_filters_are_strict_and_parameterized():
+    import pytest
+    from admin_evidence import callback_group_filters, RECENT_CALLBACK_FAILURE_REQUESTS
+    assert callback_group_filters({"family":"mcp_capability","outcome":"failed","code":"http_auth_denied"})==("mcp_capability","failed","http_auth_denied")
+    assert callback_group_filters({"family":"other","outcome":"unknown","code":"unclassified"})==("other","unknown",None)
+    for invalid in ({"family":"private_provider_secret","outcome":"failed","code":"unclassified"},
+                    {"family":"mcp_capability","outcome":"returned","code":"http_auth_denied"},
+                    {"family":"mcp_capability","outcome":"failed","code":"private_provider_secret"},{}):
+        with pytest.raises(ValueError):
+            callback_group_filters(invalid)
+    assert "family=$1 AND outcome=$2 AND error_code IS NOT DISTINCT FROM $3::text" in RECENT_CALLBACK_FAILURE_REQUESTS
+    assert "LIMIT 1001" in RECENT_CALLBACK_FAILURE_REQUESTS
 
 
 def test_real_postgres_tool_projection():
@@ -170,7 +185,7 @@ def test_real_postgres_operational_projections():
         BOUNDARY_EVENTS, FAILED_BOUNDARY_EVENTS, RECEIPT_INTEGRITY,
         TOOL_FAILURE_DETAILS, CONTEXT_ATTRIBUTION, RETRY_HISTORY, DEPLOYED_REVISIONS,
         TERMINATION_DETAILS, DIAGNOSTIC_COVERAGE, CALLBACK_TOOL_FAILURES,
-        RECENT_CALLBACK_FAILURE_GROUPS, SCOPED_EXECUTION_LIMITS, INVOCATION_LIMITS)
+        RECENT_CALLBACK_FAILURE_GROUPS, RECENT_CALLBACK_FAILURE_REQUESTS, SCOPED_EXECUTION_LIMITS, INVOCATION_LIMITS)
     dsn=os.getenv("DRAGONZPYDER_BUDGET_TEST_DSN")
     if not dsn:
         pytest.skip("Requires disposable CI PostgreSQL")
@@ -263,7 +278,9 @@ def test_real_postgres_operational_projections():
             # parallel failure array. Unknown provider strings must not leak.
             emitted={**telemetry,"call_observations":[
                 {"sequence":1,"kind":"tool","family":"prepare_mcp_action","outcome":"failed",
-                 "error_code":"http_auth_denied","arguments":"secret"},
+                 "error_code":"http_auth_denied","operation_id":"c"*32,"arguments":"secret"},
+                {"sequence":4,"kind":"tool","family":"prepare_mcp_action","outcome":"failed",
+                 "error_code":"http_auth_denied","operation_id":"c"*32},
                 {"sequence":2,"kind":"tool","family":"invoke_tool","outcome":"unknown",
                  "error_code":"private_provider_secret"},
                 {"sequence":3,"kind":"tool","family":"invoke_tool","outcome":"returned",
@@ -272,13 +289,23 @@ def test_real_postgres_operational_projections():
             emitted_response=json.dumps({"status":"incomplete","execution_telemetry":emitted})
             await db.execute("UPDATE dz_first_party_chat_requests SET response=$2::jsonb WHERE request_id=$1",rid,emitted_response)
             callback_failures=await db.fetch(CALLBACK_TOOL_FAILURES,rid)
-            assert len(callback_failures)==2
+            assert len(callback_failures)==3
             assert {r["error_code"] for r in callback_failures}=={"http_auth_denied",None}
             assert "secret" not in str(callback_failures)
             groups=await db.fetch(RECENT_CALLBACK_FAILURE_GROUPS)
             assert len(groups)==2 and all(r["affected_requests"]==1 for r in groups)
             assert {r["error_code"] for r in groups}=={"http_auth_denied",None}
             assert "secret" not in str(groups)
+            known=next(r for r in groups if r["error_code"]=="http_auth_denied")
+            assert known["observed_callbacks"]==2 and known["correlated_operations"]==1 and known["uncorrelated_callbacks"]==0
+            unknown=next(r for r in groups if r["error_code"] is None)
+            assert unknown["uncorrelated_callbacks"]==1 and unknown["correlated_operations"]==0
+            matched=await db.fetch(RECENT_CALLBACK_FAILURE_REQUESTS,"prepare_mcp_action","failed","http_auth_denied")
+            assert len(matched)==1 and matched[0]["request_id"]==rid
+            assert matched[0]["observed_callbacks"]==2 and matched[0]["correlated_operations"]==1
+            assert "owner_id" not in matched[0] and "secret" not in str(matched)
+            unknown_rows=await db.fetch(RECENT_CALLBACK_FAILURE_REQUESTS,"invoke_tool","unknown",None)
+            assert len(unknown_rows)==1 and unknown_rows[0]["uncorrelated_callbacks"]==1
             await db.execute("UPDATE dz_first_party_chat_requests SET response=$2::jsonb WHERE request_id=$1",rid,original)
             assert all(r["route_tier"]=="reasoning" and r["selection_events"]==1 for r in receipts)
             selections=await db.fetch(SELECTION_EVENTS,rid)
