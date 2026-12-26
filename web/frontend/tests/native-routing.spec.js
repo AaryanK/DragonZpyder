@@ -389,10 +389,11 @@ test("Activity presents native workflow receipts and distinguishes requested can
   await expect(activity.getByText("1 of 3 phases recorded")).toBeVisible();
   await activity.getByRole("button",{name:"Workflow details"}).click();
   await expect(activity.getByText("Sources collected")).toBeVisible();
-  const phases=activity.locator(".v4-phase-timeline");
-  await expect(phases.locator("[data-phase-state=verified]")).toContainText("Collect sources");
-  await expect(phases.locator("[data-phase-state=running]")).toContainText("Draft report");
-  await expect(phases.locator("[data-phase-state=waiting]")).toContainText("Finish report");
+  const phases=activity.getByRole("region",{name:"Workflow dependency graph"});
+  await expect(phases.locator("[data-node-id=collect]")).toHaveAttribute("data-node-state","verified");
+  await expect(phases.locator("[data-node-id=draft]")).toHaveAttribute("data-node-state","serial_current");
+  await expect(phases.locator("[data-node-id=finish]")).toHaveAttribute("data-node-state","serial_pending");
+  await expect(activity.getByText(/Legacy serial cursor/)).toBeVisible();
   await expect(activity.getByText(/Objective not independently verified/)).toBeVisible();
   await activity.getByRole("button",{name:"Stop workflow"}).click();
   await expect(activity.getByRole("button",{name:"Confirm stop"})).toBeVisible();
@@ -411,6 +412,99 @@ test("Activity presents native workflow receipts and distinguishes requested can
   await expect(page.locator("#message-input")).toHaveValue(/Mondays at 8 AM/);
   await page.locator("#message-input").fill("");
   await expect(page.getByRole("textbox",{name:"Message DragonZpyder"})).toBeFocused();
+});
+
+test("DAG graph renders fork join, recorded concurrent states, diagnostics and live node updates",async({page})=>{
+  const id="00000000-0000-4000-8000-000000000241";
+  const time="2026-12-25T00:00:00Z",later="2026-12-25T00:00:04Z";
+  let version=0,reads=0;
+  const phases=[
+    {id:"root",title:"Extract",depends_on:[],objective:"Extract values"},
+    {id:"left",title:"Calculate sales",depends_on:["root"]},
+    {id:"right",title:"Calculate costs",depends_on:["root"],run_if:{phase_id:"root",path:["eligible"],equals:true}},
+    {id:"join",title:"Combine figures",depends_on:["left","right"]},
+    {id:"independent",title:"Optional audit",depends_on:["root"],run_if:{phase_id:"root",path:["eligible"],equals:false}}
+  ];
+  const node=(phase_id,state,extra={})=>({phase_id,state,attempts:state==="pending"?0:1,started_at:null,finished_at:null,due_at:null,error_code:null,...extra});
+  const report=phase_id=>({phase_id,sequence:phases.findIndex(p=>p.id===phase_id),created_at:later,report:{answer:phase_id==="left"?"Sales result 42":"Extraction complete",acceptance_verified:true,tool_names:["eval"],successful_step_ids:["calculate"],failed_tool_count:0,chain_output:{value:42}}});
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"DAG fixture"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/v2/personal/goals",r=>r.fulfill({json:{goals:[]}}));
+  await page.route("**/dz/v2/personal/workflows",r=>r.fulfill({json:{durable_dag_preview_enabled:true,workflows:[{goal_id:id,objective:"Compare sales and costs",state:"inflight",completed_phases:1,total_phases:5,updated_at:time,execution_mode:"dag_v1"}]}}));
+  await page.route("**/dz/v2/personal/workflows/"+id,r=>{reads++;return r.fulfill({json:{goal_id:id,state:version?"failed":"inflight",execution_mode:"dag_v1",updated_at:version?later:time,phase_plan:phases,phase_receipts:version?[report("root"),report("left")]:[report("root")],node_states:[
+    node("root","completed",{started_at:time,finished_at:later}),
+    node("left",version?"completed":"running",{started_at:time,finished_at:version?later:null}),
+    node("right",version?"failed":"running",{started_at:time,finished_at:version?later:null,error_code:version?"chain_step_failed":null}),
+    node("join",version?"blocked":"pending"),node("independent",version?"skipped":"pending")
+  ],objective_verified:false}});});
+  await page.goto("/app");
+  await page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Tasks",exact:true}).click();
+  const activity=page.getByRole("region",{name:"Native workflows"});
+  await activity.getByRole("button",{name:"Workflow details"}).click();
+  const analysis=activity.getByRole("region",{name:"Workflow execution analysis"}),graph=analysis.getByRole("region",{name:"Workflow dependency graph"});
+  await expect(graph.locator(".fe15-graph-node")).toHaveCount(5);
+  await expect(graph.locator(".fe15-graph-edges > path")).toHaveCount(5);
+  await expect(graph.locator("[data-node-id=left]")).toHaveAttribute("data-level","1");
+  await expect(graph.locator("[data-node-id=right]")).toHaveAttribute("data-level","1");
+  await expect(graph.locator("[data-from=right][data-to=join]")).toBeAttached();
+  await expect(analysis.getByText("2 nodes reported running in the same recorded snapshot.")).toBeVisible();
+  await expect(analysis.getByRole("progressbar")).toHaveAttribute("value","1");
+  const selected=analysis.getByRole("article",{name:"Selected node details"});
+  await graph.getByRole("button",{name:"Calculate costs · Running"}).focus();
+  await page.keyboard.press("Enter");
+  await expect(selected.getByRole("heading",{name:"Calculate costs",exact:true})).toBeVisible();
+  await expect(selected.getByText("No output, tool or approval receipt returned for this node.")).toBeVisible();
+  const before=reads;version=1;
+  await expect(graph.locator("[data-node-id=right]")).toHaveAttribute("data-node-state","failed",{timeout:10000});
+  expect(reads).toBeGreaterThan(before);
+  await expect(graph.locator("[data-node-id=join]")).toHaveAttribute("data-node-state","blocked");
+  await expect(graph.locator("[data-node-id=independent]")).toHaveAttribute("data-node-state","skipped");
+  await expect(graph.locator("[data-from=right][data-to=join]")).toHaveAttribute("data-node-state","blocked");
+  await expect(selected.getByRole("heading",{name:"Calculate costs",exact:true})).toBeVisible();
+  await expect(selected.getByText("chain_step_failed")).toBeVisible();
+  await expect(selected.getByText("4.0 s")).toBeVisible();
+  await expect(analysis.getByRole("progressbar")).toHaveAttribute("value","5");
+  await analysis.getByRole("button",{name:/Calculate sales Completed/}).click();
+  await expect(selected.getByText("Sales result 42")).toBeVisible();
+  await expect(selected.getByText("eval",{exact:true})).toBeVisible();
+  await page.setViewportSize({width:390,height:844});
+  await expect(graph.getByRole("region",{name:"Scrollable dependency diagram"})).toBeVisible();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(391);
+  await expect(graph.locator(".fe15-graph-scroll")).toBeVisible();
+  expect(await graph.locator(".fe15-graph-scroll").evaluate(el=>el.scrollWidth>el.clientWidth)).toBeTruthy();
+  await activity.getByRole("button",{name:"Create revised workflow"}).click();
+  const builder=page.getByRole("region",{name:"Workflow graph editor"});
+  await expect(builder.getByLabel("Execution mode")).toHaveValue("dag_v1");
+  await expect(builder.getByText(/General agent, Computer, connector and recurring parallel execution are not supported/)).toBeVisible();
+  await expect(builder.getByRole("button",{name:"Prepare revised proposal in chat"})).toBeDisabled();
+  await builder.getByRole("button",{name:"Cancel edits"}).click();
+  await page.getByRole("button",{name:"Build workflow",exact:true}).click();
+  await builder.getByLabel("Execution mode").selectOption("dag_v1");
+  await builder.getByLabel("Workflow objective").fill("Calculate and branch");
+  await builder.getByLabel("Phase instructions").fill("Compare values");
+  const chain=(tool,args)=>JSON.stringify({steps:[{id:"calculate",tool,arguments:args}],result:{source:"calculate",path:["result","value"]}});
+  await builder.getByLabel("Tool chain JSON").fill(chain("web_search",{query:"not allowed"}));
+  await expect(builder.getByRole("button",{name:"Prepare revised proposal in chat"})).toBeDisabled();
+  await builder.getByLabel("Tool chain JSON").fill(chain("workflow_compare",{left:1,right:1}));
+  await builder.getByLabel("Required successful tool step IDs (one per line)").fill("calculate");
+  await builder.getByRole("button",{name:"Add phase"}).click();
+  await builder.getByLabel("Phase instructions").fill("Calculate a number");
+  await builder.getByLabel("Tool chain JSON").fill(chain("workflow_value",{value:42}));
+  await builder.getByLabel("Required successful tool step IDs (one per line)").fill("calculate");
+  await builder.getByLabel("Optional branch condition JSON").fill(JSON.stringify({phase_id:"missing",path:[],equals:true}));
+  await expect(builder.getByRole("button",{name:"Prepare revised proposal in chat"})).toBeDisabled();
+  await builder.getByLabel("Optional branch condition JSON").fill(JSON.stringify({phase_id:"phase_1",path:[],equals:true}));
+  await builder.getByLabel("Wait after prerequisites finish (seconds)").fill("3");
+  await expect(builder.getByRole("button",{name:"Prepare revised proposal in chat"})).toBeEnabled();
+  await builder.getByRole("button",{name:"Prepare revised proposal in chat"}).click();
+  const draft=await page.locator("#message-input").inputValue();
+  const plan=JSON.parse(draft.slice(draft.indexOf("\n")+1));
+  expect(plan.execution_mode).toBe("dag_v1");
+  expect(plan.phases[1].run_if).toEqual({phase_id:"phase_1",path:[],equals:true});
+  expect(plan.phases[1].wait_after_dependencies_seconds).toBe(3);
 });
 
 test("Library lists authenticated files with real download destinations and filters",async({page})=>{

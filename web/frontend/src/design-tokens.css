@@ -740,16 +740,41 @@ body:has(.v4-settings-shell){background:var(--dz-shell-bg)}
 .fe15-workflow-nodes button{display:grid;text-align:left;gap:4px;width:100%;max-width:560px;white-space:normal;overflow-wrap:anywhere}
 .fe15-workflow-nodes button[aria-pressed=true]{outline:2px solid var(--dz-shell-accent)}
 
-.fe15-dependency-graph{display:grid;grid-template-columns:88px minmax(0,1fr);max-width:680px;position:relative;align-items:start;overflow:hidden}
-.fe15-graph-edges{color:var(--dz-shell-accent);margin-top:0;overflow:visible}
-.fe15-graph-list{display:grid;gap:10px}
-.fe15-graph-node{box-sizing:border-box;height:78px;border:1px solid var(--dz-shell-line);border-radius:10px;display:grid;gap:4px;align-content:center;padding:7px 10px;min-width:0;background:var(--dz-shell-surface);overflow:hidden}
-.fe15-graph-node[data-selected=true]{border:2px solid var(--dz-shell-accent)}
+/* Workflow graph: bounded internal scroll, dependency topology, text + color status and focusable cards. */
+.fe15-dependency-graph,.fe15-execution-inspector{display:grid;gap:10px;min-width:0;max-width:100%}
+.fe15-graph-scroll{overflow:auto;max-width:100%;max-height:560px;min-width:0;border:1px solid var(--dz-shell-line);border-radius:12px;background:var(--dz-shell-bg);padding:4px;overscroll-behavior:contain}
+.fe15-graph-canvas{position:relative;margin-inline:auto}
+.fe15-graph-edges{position:absolute;inset:0;color:var(--dz-shell-accent);pointer-events:none}
+.fe15-graph-node{position:absolute;box-sizing:border-box;width:208px;height:108px;border:1px solid var(--dz-shell-line);border-inline-start:4px solid var(--fe15-node-color,var(--dz-shell-line));border-radius:10px;display:grid;gap:4px;align-content:center;padding:7px 10px;min-width:0;background:var(--dz-shell-surface);overflow:hidden}
+.fe15-graph-node[data-selected=true]{outline:2px solid var(--dz-shell-accent);outline-offset:1px}
 .fe15-graph-node[draggable=true]{cursor:grab}
 .fe15-graph-node button,.fe15-graph-node>div{display:grid;gap:3px;text-align:left;min-width:0;padding:0;background:transparent;border:0;color:inherit}
-.fe15-graph-node strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.3}
+.fe15-graph-node strong{overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere;line-height:1.2;font-size:13px}
 .fe15-graph-node small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px}
-.fe15-graph-node button:focus-visible{outline:2px solid var(--dz-shell-accent);outline-offset:2px}
+.fe15-node-status{font-size:11px;font-weight:650;display:flex;align-items:center;gap:5px}
+.fe15-node-status:before,.fe15-state-dot{content:"";display:inline-block;flex:none;width:9px;height:9px;border-radius:50%;background:var(--fe15-node-color,var(--dz-shell-line));border:1px solid currentColor}
+[data-node-state=completed],[data-node-state=verified]{--fe15-node-color:#23864d}
+[data-node-state=running],[data-node-state=ready],[data-node-state=waiting],[data-node-state=serial_current]{--fe15-node-color:#ca8b10}
+[data-node-state=failed],[data-node-state=blocked]{--fe15-node-color:#d74b44}
+[data-node-state=skipped],[data-node-state=cancelled],[data-node-state=pending],[data-node-state=serial_pending],[data-node-state=unknown],[data-node-state=recorded]{--fe15-node-color:#8190a0}
+.fe15-graph-node button:focus-visible,.fe15-graph-scroll:focus-visible,.fe15-node-list button:focus-visible{outline:2px solid var(--dz-shell-accent);outline-offset:2px}
+.fe15-execution-inspector{padding:12px;border:1px solid var(--dz-shell-line);border-radius:12px}
+.fe15-execution-inspector header p{font-size:12px;margin:4px 0}
+.fe15-execution-progress{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.fe15-execution-progress label{display:flex;align-items:center;gap:8px;flex:1 1 200px;min-width:0}
+.fe15-execution-progress progress{flex:1;min-width:40px;accent-color:var(--dz-shell-accent)}
+.fe15-execution-progress ul{flex-basis:100%;display:flex;flex-wrap:wrap;gap:8px;padding:0;margin:4px 0;list-style:none}
+.fe15-execution-progress li{display:flex;align-items:center;gap:5px;font-size:12px}
+.fe15-node-list{display:flex;flex-wrap:wrap;gap:6px;min-width:0}
+.fe15-node-list button{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0;max-width:100%;overflow-wrap:anywhere;text-align:left}
+.fe15-node-list button[aria-pressed=true]{outline:2px solid var(--dz-shell-accent)}
+.fe15-node-list button small{font-size:11px}
+.fe15-node-detail{min-width:0;display:grid;gap:8px;padding:12px;border:1px solid var(--dz-shell-line);border-radius:10px;overflow-wrap:anywhere}
+.fe15-node-detail h4,.fe15-node-detail h5,.fe15-node-detail p{margin:0}
+.fe15-node-detail dl{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.8fr);gap:5px 10px;margin:0;font-size:13px}
+.fe15-node-detail dt{font-weight:600}.fe15-node-detail dd{margin:0;min-width:0}
+.fe15-node-detail pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:280px;overflow:auto}
+@media(max-width:480px){.fe15-execution-inspector,.fe15-node-detail{padding:8px}.fe15-node-detail dl{grid-template-columns:minmax(0,1fr)}.fe15-node-detail dd{margin-bottom:5px}}
 
 .fe15-terminal form,.fe15-terminal label{display:grid;gap:8px;min-width:0}
 .fe15-terminal textarea,.fe15-terminal pre{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;box-sizing:border-box;max-width:100%;background:var(--dz-shell-bg);color:var(--dz-shell-text);border:1px solid var(--dz-shell-line);border-radius:8px;padding:12px}

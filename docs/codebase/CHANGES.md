@@ -1,5 +1,16 @@
 # Codebase change records
 
+## 2026-12-25 — Receipt-backed workflow execution graph and deterministic DAG preview editor
+
+- `web/frontend/src/NativeGoals.jsx`: Route authenticated, owner-scoped workflow detail responses into the selected-node analysis view. Read only the server's DAG node states, attempt count, start/finish/due timestamps and safe error code; unknown evidence stays unknown. Show recorded outputs, successful/failed tool receipt summaries, artifact downloads, planned inputs and missing approval evidence distinctly. Serial runs retain explicit cursor/receipt labels, not invented parallel activity. Poll the selected run every five seconds while visible without clearing the current selection; guard response identity and abort stale requests. Use the server workflow-list DAG readiness boolean to expose the optional editor mode.
+- `web/frontend/src/WorkflowReview.jsx`: Build a topological, layered dependency graph of up to twenty declared nodes with per-node receipt states, dependency edges colored by destination status, keyboard-focusable cards and internal scroll. Keep serial order explicit. Stage fresh review drafts only; validate dependencies, pure deterministic tool chains, parent condition shape, wait units, and incompatible fields for the finite DAG preview. Existing digest-bound proposals are never modified or scheduled by local edits.
+- `web/frontend/src/design-tokens.css`: Add bounded responsive graph canvas, status text/edge coloration and focus controls, accessible node list, settled progress and readable selected detail layout.
+- `web/frontend/src/transcript-store.js`: Reject unsupported execution modes and malformed finite DAG review topology, incompatible serial waits, missing parent conditions and unsupported scopes before presenting a confirmation. Server digest, plan contract and permission checks remain authoritative.
+- `web/frontend/scripts/test-workflow-fixtures.mjs`: Add explicit trusted DAG proposal validation cases (valid, cyclic ordering, incomplete dependency, wrong condition type, incompatible wait, artifact and Computer scope).
+- `web/frontend/tests/native-routing.spec.js`: Use authenticated synthetic owner responses to exercise legacy serial labels, actual layered fork/join edges, persisted running/completed/failed/blocked/skipped states, selected node timestamps/tool receipts and automatic refresh without selection loss, keyboard activation, narrow scrolling and validated fresh local editor proposal staging. Fixture is frontend-only, not evidence of real scheduler execution.
+
+Qualification: local Vite production build, Web unit/static contracts and local Chromium fixture tests; actual backend PostgreSQL node leases/attempts, preview flag, scheduling/settlement and authorized end-to-end execution require the paired backend DAG release and independent live acceptance. No deployment or permission change; general model, Computer, MCP and recurring parallel execution are not advertised by this preview.
+
 ## 2026-12-25 — Full integration qualification follow-up
 
 - `api/tests/test_progress_guard.py`: Assert approval waits separately from failed or unknown tool outcomes, preserve actual graph stop after exactly one tool and one model call, and independently assert callback receipt categories.

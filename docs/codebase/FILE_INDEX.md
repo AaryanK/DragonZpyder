@@ -886,7 +886,7 @@ These entries reconcile paths added after the documented baseline; Indexed descr
 - [`web/frontend/src/dz-mark.svg`](../../web/frontend/src/dz-mark.svg) — Canonical flat DZ geometric monogram; two closed paths, even-odd D counter, transparent background, 64-unit viewBox; read by web and Android build scripts.
 - [`web/frontend/src/operly-logo-pinned.png`](../../web/frontend/src/operly-logo-pinned.png) — Unmodified official pinned Operly PNG from DragonZpyder-Landing, verified at desktop build by upstream Git blob hash; never a generated placeholder.
 
-- [`web/frontend/src/NativeGoals.jsx`](../../web/frontend/src/NativeGoals.jsx) — Owner-scoped native goal presentation and cancellation controls.
+- [`web/frontend/src/NativeGoals.jsx`](../../web/frontend/src/NativeGoals.jsx) — Owner-scoped native goal and workflow presentation, receipt-backed DAG analysis, and cancellation controls.
 
 - [`web/frontend/src/ui-preferences.js`](../../web/frontend/src/ui-preferences.js) — Versioned, allowlisted browser-local theme, density, text size and reduced motion configuration; rejects arbitrary CSS and authority fields, preserves existing theme key.
 - [`web/frontend/src/AppearanceSettings.jsx`](../../web/frontend/src/AppearanceSettings.jsx) — Account appearance controls apply validated local preferences immediately and expose storage failures; no account or agent permission mutation.
@@ -1092,7 +1092,7 @@ Existing paths: `web/main.py`, `web/frontend/src/runtime.jsx`, `web/frontend/src
 
 - [`web/frontend/src/draft-storage.js`](../../web/frontend/src/draft-storage.js) — Tab-local account-scoped unsent text recovery; no attachment or permission persistence.
 
-- [`web/frontend/src/WorkflowReview.jsx`](../../web/frontend/src/WorkflowReview.jsx) — Native exact workflow proposal review and confirmation control.
+- [`web/frontend/src/WorkflowReview.jsx`](../../web/frontend/src/WorkflowReview.jsx) — Native exact workflow proposal review, layered dependency graph, local validated revision draft and confirmation control.
 
 - [`web/frontend/package-lock.json`](../../web/frontend/package-lock.json) — npm-generated frontend dependency graph used by CI and production Docker.
 
