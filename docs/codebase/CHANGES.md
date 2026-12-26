@@ -6420,3 +6420,5 @@ Production acceptance after PR #387 showed repeated schema failures, including p
 - `web/frontend/src/AppearanceSettings.jsx`: Local reviewed draft presets on account revision, explicit save.
 - `web/frontend/src/GenerativeUI.jsx`: Validate only reviewed preset enum and render authenticated preview.
 - `web/frontend/tests/native-routing.spec.js`: Readable local preview and explicit CAS, HTML native Library preview and linked copy.
+
+- `api/agent_platform/surfaces/web.py`: Explicitly preserve no model-supplied preferences or actions; allow only the fixed reviewed local preset selector before user Save.
