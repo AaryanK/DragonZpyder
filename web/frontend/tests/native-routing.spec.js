@@ -3150,6 +3150,7 @@ test("FE15 responsive visual review matrix",async({page},testInfo)=>{
     const menuLogo=menu.locator('img[data-provider-brand="googlegmail"]').first();
     await expect(menuLogo).toBeVisible();
     await expect.poll(()=>menuLogo.evaluate(el=>el.complete&&el.naturalWidth>0)).toBe(true);
+    await expect.poll(()=>page.locator("#chat-main").evaluate(el=>Math.abs(el.scrollHeight-el.clientHeight-el.scrollTop)<=1)).toBe(true);
     await expect.poll(()=>page.locator(".v4-welcome-content h1").evaluate(el=>el.getBoundingClientRect().top>=document.querySelector(".workspace-head").getBoundingClientRect().bottom-1)).toBe(true);
     await capture("composer",viewport.width);
     await page.keyboard.press("Escape");

@@ -13,7 +13,7 @@
 - `web/frontend/src/workspace-controller.js`: Invalidate project inventory only on exact current-session, request-matching confirmed native create receipt.
 - `web/frontend/src/PersonalTemplate.jsx`: Refresh sidebar from the same owner-scoped Projects GET when a confirmed chat receipt arrives; do not fabricate a folder or issue a second mutation.
 - `api/tests/test_first_party_request_ledger_postgres.py`: Synthetic model through actual foreground graph, two-turn vague/authorized project request, real PostgreSQL project service and HTTP list/create, owner isolation, no MCP discovery, verified receipt and replay, wrong name/owner/raw route/revocation controls.
-- `web/frontend/tests/native-routing.spec.js`: Browser fixture for exact native receipt and real inventory refresh without a duplicate API POST.
+- `web/frontend/tests/native-routing.spec.js`: Browser fixture for exact native receipt and real inventory refresh without a duplicate API POST. FE15 visual capture waits for the actual composer bottom-scroll state before screenshot (verified mobile hydration race; no baseline or threshold change).
 
 Scope: this first typed platform family covers interactive creation and listing only. Rename, delete, assignment, planning, workflow trigger integration and additional platform families require separate reviewed contracts. No production project, account, provider or deployment change.
 
