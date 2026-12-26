@@ -1,5 +1,14 @@
 # Codebase change records
 
+## 2026-12-26 — Honest DAG node status visuals and settled progress
+
+- `api/agent_platform/native_workflows.py`: Read bounded owner-scoped node status counts for listed DAG goals within the same repeatable-read snapshot as the parent cursor. Return settled nodes only if the ledger matches the declared count and successful cursor; existing serial or unavailable historical ledgers retain safe legacy readback without inventing counts.
+- `api/tests/test_native_dag_postgres.py`: Verify actual successful and skipped node totals through the owner-scoped ASGI list, including after DAG admission disable and a separate owner.
+- `web/frontend/src/NativeGoals.jsx`: Distinguish settled nodes from successful receipts at top-level and in the detailed graph. Use a recorded future due time to label waiting while keeping canonical pending counts.
+- `web/frontend/src/WorkflowReview.jsx`: Larger graph node slots, full accessible labels, explicit state legend, accessible horizontal diagram navigation and honestly destination-colored prerequisite edges; dashed blocked, skipped and not-started edges are not evidence of transfer.
+- `web/frontend/src/design-tokens.css`: Preserve readable status labels under long titles and supply distinct green completed, blue running, amber waiting/approval, red failed/blocked and gray skipped/not started.
+- `web/frontend/tests/native-routing.spec.js`: Verify colors, full status geometry and recorded state, 5/5 settled with 4 successes/1 skip, and desktop/mobile graph screenshots; await the real smooth composer scroll to settle before the unchanged fixed visual reference comparison.
+
 ## 2026-12-26 — Conversational workflow builder handoff
 
 - `web/frontend/src/WorkflowReview.jsx`: Project the exact generated workflow-review request into a human-readable, editable card showing objective, timing, dependencies, conditions and acceptance requirements. Preserve the original request verbatim behind explicit advanced disclosure; the agent still reviews an unchanged structured graph before any confirmation. Bind editor to originating identity and selection version. Present human step labels and guided optional branch controls; keep exact condition and deterministic tool graph in advanced disclosures.

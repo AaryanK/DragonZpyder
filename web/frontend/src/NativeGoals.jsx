@@ -84,6 +84,17 @@ const elapsed=(start,end)=>{
   const seconds=(Date.parse(end)-Date.parse(start))/1000;
   return seconds<60?seconds.toFixed(1)+" s":Math.floor(seconds/60)+"m "+Math.floor(seconds%60)+"s";
 };
+const terminalNodeStates=["completed","failed","blocked","skipped","cancelled"];
+function WorkflowListProgress({workflow:x}){
+  if(!Number.isInteger(x.completed_phases)||!Number.isInteger(x.total_phases)||x.total_phases<=0||x.completed_phases<0||x.completed_phases>x.total_phases)return null;
+  if(x.execution_mode!=="dag_v1")return <><progress aria-label="Completed workflow phases" value={x.completed_phases} max={x.total_phases}/><small>{x.completed_phases} of {x.total_phases} phases recorded</small></>;
+  const counts=x.node_status_counts;
+  const valid=counts&&typeof counts==="object"&&!Array.isArray(counts)&&Object.entries(counts).every(([key,count])=>[...terminalNodeStates,"pending","running"].includes(key)&&Number.isSafeInteger(count)&&count>=0)&&Object.values(counts).reduce((n,count)=>n+count,0)===x.total_phases&&(counts.completed||0)===x.completed_phases;
+  const settled=valid?terminalNodeStates.reduce((n,key)=>n+(counts[key]||0),0):null;
+  if(settled===null||settled!==x.settled_nodes)return <><progress aria-label="Successful workflow steps" value={x.completed_phases} max={x.total_phases}/><small>{x.completed_phases} of {x.total_phases} steps successful · open details for settled states</small></>;
+  return <><progress aria-label="Settled workflow nodes" value={settled} max={x.total_phases}/><small>{settled} of {x.total_phases} steps settled · {counts.completed||0} successful{terminalNodeStates.slice(1).filter(key=>counts[key]>0).map(key=>" · "+counts[key]+" "+key).join("")}</small></>;
+}
+
 function WorkflowExecutionInspector({detail}){
   const nodes=Array.isArray(detail.phase_plan)?detail.phase_plan:[];
   const dag=detail.execution_mode==="dag_v1",legacy=detail.execution_mode==null||detail.execution_mode==="serial";
@@ -95,7 +106,10 @@ function WorkflowExecutionInspector({detail}){
     let state="unknown";
     if(dag)state=observed&&Object.hasOwn(nodeLabels,observed.state)&&!["verified","recorded","serial_current","serial_pending"].includes(observed.state)?observed.state:"unknown";
     else if(legacy)state=receipt?.report?.acceptance_verified===true?"verified":receipt?"recorded":detail.state==="inflight"&&i===detail.completed_phases?"serial_current":"serial_pending";
-    return [node.id,{state,label:nodeLabels[state],receipt,observed}];
+    // A recorded future due time explains a pending node without inventing
+    // scheduler execution. Retain the canonical pending state for counts.
+    const waiting=dag&&state==="pending"&&validTime(observed?.due_at)&&Date.parse(observed.due_at)>Date.now();
+    return [node.id,{state,displayState:waiting?"waiting":state,label:waiting?"Waiting for scheduled time":nodeLabels[state],receipt,observed}];
   }));
   const chosen=nodes.find(n=>n.id===selected)||nodes.find(n=>states.get(n.id).state==="running")||nodes.find(n=>states.get(n.id).receipt)||nodes[0];
   const current=chosen&&states.get(chosen.id);
@@ -114,17 +128,17 @@ function WorkflowExecutionInspector({detail}){
     <header><strong>{dag?"Dependency-based workflow":legacy?"Sequential workflow":"Unrecognized workflow mode"}</strong><p>{dag?"Deterministic DAG · last recorded per-node execution states":legacy?"Legacy serial cursor · per-node start and finish times are not available unless recorded":"No execution-mode evidence is available for this record"}</p></header>
     <div className="fe15-execution-progress" aria-live="polite">
       <label>Recorded progress <progress aria-label="Settled workflow nodes" value={Math.min(settled,nodes.length)} max={nodes.length}/></label>
-      <strong>{Math.min(settled,nodes.length)} / {nodes.length} {dag?"settled":"receipts"}</strong>
+      <strong>{Math.min(settled,nodes.length)} / {nodes.length} {dag?"settled":"receipts"}</strong>{dag&&<span>{counts.completed||0} successful{counts.skipped? " · "+counts.skipped+" skipped":""}</span>}
       <ul aria-label="Recorded node status counts">{Object.entries(counts).map(([state,count])=><li key={state} data-node-state={state}><span aria-hidden="true" className="fe15-state-dot"/>{nodeLabels[state]}: {count}</li>)}</ul>
     </div>
     <WorkflowDependencyGraph mode={dag?"dag_v1":"serial"} nodes={nodes} states={states} selected={chosen?.id} onSelect={setSelected}/>
     {dag&&(counts.running||0)>1&&<p role="status">{counts.running} nodes reported running in the same recorded snapshot.</p>}
     {dag&&<p>{overlap?"Recorded chain execution intervals overlap for distinct nodes (concurrent async execution, not CPU-core parallelism).":"No overlapping chain execution intervals recorded yet."} Lease claims alone are not proof of execution overlap.</p>}
     <div className="fe15-node-list" aria-label="Workflow node list">
-      {nodes.map(n=><button key={n.id} type="button" aria-pressed={chosen?.id===n.id} onClick={()=>setSelected(n.id)}><span className="fe15-state-dot" data-node-state={states.get(n.id)?.state} aria-hidden="true"/>{n.title||n.id}<small>{states.get(n.id)?.label}</small></button>)}
+      {nodes.map(n=><button key={n.id} type="button" aria-pressed={chosen?.id===n.id} onClick={()=>setSelected(n.id)}><span className="fe15-state-dot" data-node-state={states.get(n.id)?.displayState} aria-hidden="true"/>{n.title||n.id}<small>{states.get(n.id)?.label}</small></button>)}
     </div>
     {chosen&&<article className="fe15-node-detail" aria-label="Selected node details">
-      <h4>{chosen.title||chosen.id}</h4><p data-node-state={current.state}><span className="fe15-state-dot" aria-hidden="true"/> {current.label}</p>
+      <h4>{chosen.title||chosen.id}</h4><p data-node-state={current.displayState}><span className="fe15-state-dot" aria-hidden="true"/> {current.label}</p>
       <dl>
         <dt>Node ID</dt><dd>{chosen.id}</dd><dt>Prerequisites</dt><dd>{Array.isArray(chosen.depends_on)&&chosen.depends_on.length?chosen.depends_on.join(", "):"None declared"}</dd>
         <dt>Lease claimed</dt><dd>{stamp(current.observed?.started_at)}</dd><dt>Node settled</dt><dd>{stamp(current.observed?.finished_at)}</dd>
@@ -224,7 +238,7 @@ function NativeWorkflowActivity({dashboard=false,filter="All",query="",requested
     {!loading&&!error&&!items.length&&<p className="dz-center-fineprint">No native workflows yet. Ask DragonZpyder to schedule work in chat.</p>}
     {dashboard&&!loading&&!error&&<div className="v4-stat-grid"><article><small>Scheduled / active</small><strong>{items.filter(x=>x.state==="active").length}</strong><span>Recorded workflows</span></article><article><small>Running</small><strong>{items.filter(x=>x.state==="inflight").length}</strong><span>Last recorded state</span></article><article><small>Completed</small><strong>{items.filter(x=>x.state==="completed").length}</strong><span>Returned workflows</span></article></div>}
     {dashboard&&items.length>0&&!shown.length&&<p>No matching workflows.</p>}
-    {shown.length>0&&<div className={"dz-center-list"+(dashboard?" v4-product-grid":"")}>{shown.map(x=><article className={"dz-center-row dz-workflow-row"+(dashboard?" v4-task-card":"")} data-state={x.state} key={x.goal_id}><span className="dz-center-provider"><UiIcon name="tasks"/></span><div className="dz-center-row-body"><strong title={activityTitle(x,"workflow")}>{taskLabel(x,"workflow")}</strong>{taskLabel(x,"workflow")!==activityTitle(x,"workflow")&&<details className="fe15-task-objective"><summary>Full request</summary><p>{activityTitle(x,"workflow")}</p></details>}{dashboard?<><span className="v4-task-status">{stateName(x)}</span><small>Updated {stamp(x.updated_at)}</small></>:<small>{stateName(x)} · Updated {stamp(x.updated_at)}</small>}{x.scheduled_wake_at&&<small>Scheduled target: {stamp(x.scheduled_wake_at)}</small>}{Number.isInteger(x.completed_phases)&&Number.isInteger(x.total_phases)&&x.total_phases>0&&x.completed_phases>=0&&x.completed_phases<=x.total_phases&&<><progress aria-label="Completed workflow phases" value={x.completed_phases} max={x.total_phases}/><small>{x.completed_phases} of {x.total_phases} phases recorded{x.execution_mode==="dag_v1"?" · dependency-based preview":""}</small></>}{x.blocked_reason&&<p>{label(x.blocked_reason)}</p>}</div><div className="dz-center-row-actions"><button type="button" aria-expanded={selected===x.goal_id} onClick={()=>void inspect(x.goal_id)}>Workflow details</button>{["active","inflight"].includes(x.state)&&!x.cancel_requested&&<button type="button" disabled={busy||!listFresh} onClick={()=>void resumeWorkflow(x.goal_id)}>Request resume</button>}{["active","inflight","preparing"].includes(x.state)&&!x.cancel_requested&&<button type="button" disabled={busy||!listFresh} onClick={()=>setStopTarget(x.goal_id)}>Stop workflow</button>}</div></article>)}</div>}
+    {shown.length>0&&<div className={"dz-center-list"+(dashboard?" v4-product-grid":"")}>{shown.map(x=><article className={"dz-center-row dz-workflow-row"+(dashboard?" v4-task-card":"")} data-state={x.state} key={x.goal_id}><span className="dz-center-provider"><UiIcon name="tasks"/></span><div className="dz-center-row-body"><strong title={activityTitle(x,"workflow")}>{taskLabel(x,"workflow")}</strong>{taskLabel(x,"workflow")!==activityTitle(x,"workflow")&&<details className="fe15-task-objective"><summary>Full request</summary><p>{activityTitle(x,"workflow")}</p></details>}{dashboard?<><span className="v4-task-status">{stateName(x)}</span><small>Updated {stamp(x.updated_at)}</small></>:<small>{stateName(x)} · Updated {stamp(x.updated_at)}</small>}{x.scheduled_wake_at&&<small>Scheduled target: {stamp(x.scheduled_wake_at)}</small>}<WorkflowListProgress workflow={x}/>{x.blocked_reason&&<p>{label(x.blocked_reason)}</p>}</div><div className="dz-center-row-actions"><button type="button" aria-expanded={selected===x.goal_id} onClick={()=>void inspect(x.goal_id)}>Workflow details</button>{["active","inflight"].includes(x.state)&&!x.cancel_requested&&<button type="button" disabled={busy||!listFresh} onClick={()=>void resumeWorkflow(x.goal_id)}>Request resume</button>}{["active","inflight","preparing"].includes(x.state)&&!x.cancel_requested&&<button type="button" disabled={busy||!listFresh} onClick={()=>setStopTarget(x.goal_id)}>Stop workflow</button>}</div></article>)}</div>}
     {stopTarget&&<div ref={stopPanel} className="dz-center-info"><strong>Stop this workflow?</strong><p>Completed actions and files are not undone.</p><button type="button" disabled={busy} onClick={()=>setStopTarget(null)}>Keep workflow</button><button type="button" disabled={busy||!listFresh} onClick={()=>void stop()}>Confirm stop</button></div>}
     {selected&&<div ref={detailPanel} className="dz-center-detail" aria-label="Workflow execution details">
       <div className="dz-center-section-header"><h3>Workflow run</h3><div className="dz-center-row-actions"><button type="button" onClick={()=>void inspect(selected)}>Refresh phase receipts</button><button type="button" onClick={closeDetail}>Close workflow details</button></div></div>

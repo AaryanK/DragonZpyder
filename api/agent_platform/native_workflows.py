@@ -21,6 +21,7 @@ from urllib.parse import urlsplit
 from uuid import UUID,NAMESPACE_URL,uuid4,uuid5
 
 import httpx
+import asyncpg
 from fastapi import APIRouter,HTTPException,Request
 from fastapi.responses import JSONResponse
 from .mcp_durable_grants import ApproveGrant
@@ -963,19 +964,45 @@ async def list_workflows(request:Request):
     """Owner-scoped readback of durable work; no scheduler inference."""
     owner=await _owner(request,changing=False)
     async with _conversation_db() as db:
-        rows=await db.fetch("""SELECT w.goal_id,w.conversation_id,w.state,w.next_sequence,
-            w.plan,w.blocked_reason,w.cancel_requested,w.created_at,w.updated_at,
-            to_jsonb(w)->>'scheduled_wake_at' AS scheduled_wake_at
-            FROM dz_native_workflows w WHERE w.owner_id=$1
-            ORDER BY updated_at DESC LIMIT 100""",owner)
-        from .native_dag import preview_readiness
-        dag_readiness=await preview_readiness(db)
+        # Parent cursor and DAG nodes must represent the same DB snapshot.
+        async with db.transaction(isolation="repeatable_read",readonly=True):
+            rows=await db.fetch("""SELECT w.goal_id,w.conversation_id,w.state,w.next_sequence,
+                w.plan,w.blocked_reason,w.cancel_requested,w.created_at,w.updated_at,
+                to_jsonb(w)->>'scheduled_wake_at' AS scheduled_wake_at
+                FROM dz_native_workflows w WHERE w.owner_id=$1
+                ORDER BY updated_at DESC LIMIT 100""",owner)
+            from .native_dag import preview_readiness,TERMINAL
+            dag_readiness=await preview_readiness(db)
+            dag_ids=[r["goal_id"] for r in rows if as_json(r["plan"]).get("execution_mode")=="dag_v1"]
+            node_counts={}
+            if dag_ids:
+                # Historical DAGs remain inspectable if new DAG admission is
+                # disabled. A missing/degraded ledger never invents counts or
+                # prevents ordinary serial list readback.
+                try:
+                    async with db.transaction():
+                        summaries=await db.fetch("""SELECT n.goal_id,n.state,count(*)::int AS node_count
+                            FROM dz_native_workflow_nodes n JOIN dz_native_workflows w USING(goal_id)
+                            WHERE w.owner_id=$1 AND n.goal_id=ANY($2::uuid[])
+                            GROUP BY n.goal_id,n.state""",owner,dag_ids)
+                        for summary in summaries:
+                            node_counts.setdefault(summary["goal_id"],{})[summary["state"]]=summary["node_count"]
+                except (asyncpg.PostgresError, TimeoutError):
+                    node_counts={}
+                    log.warning("Native workflow node summary unavailable")
+    def dag_summary(row):
+        counts=node_counts.get(row["goal_id"])
+        total=len(as_json(row["plan"])["phases"])
+        if not counts or not set(counts)<=(TERMINAL|{"pending","running"}) or sum(counts.values())!=total or counts.get("completed",0)!=row["next_sequence"]:
+            return {}
+        return {"node_status_counts":counts,"settled_nodes":sum(counts.get(state,0) for state in TERMINAL)}
     return {"durable_dag_preview_enabled":dag_readiness["enabled"],"durable_dag_preview_reason":dag_readiness["reason"],"workflows":[{"goal_id":str(r["goal_id"]),
         "conversation_id":str(r["conversation_id"]),
         "execution_mode":as_json(r["plan"]).get("execution_mode","serial"),
         "objective":as_json(r["plan"])["objective"][:4000],
         "state":r["state"],"completed_phases":r["next_sequence"],
         "total_phases":len(as_json(r["plan"])["phases"]),
+        **dag_summary(r),
         "blocked_reason":r["blocked_reason"],"cancel_requested":r["cancel_requested"],
         "scheduled_wake_at":r.get("scheduled_wake_at") if r["state"]=="active" and r["next_sequence"]==0 else None,
         "created_at":r["created_at"].isoformat(),"updated_at":r["updated_at"].isoformat()}

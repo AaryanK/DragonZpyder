@@ -437,12 +437,12 @@ test("Activity presents native workflow receipts and distinguishes requested can
   await expect(page.getByRole("textbox",{name:"Message DragonZpyder"})).toBeFocused();
 });
 
-test("DAG graph renders fork join, recorded concurrent states, diagnostics and live node updates",async({page})=>{
+test("DAG graph renders fork join, recorded concurrent states, diagnostics and live node updates",async({page},testInfo)=>{
   const id="00000000-0000-4000-8000-000000000241";
   const time="2026-12-25T00:00:00Z",later="2026-12-25T00:00:04Z";
   let version=0,reads=0;
   const phases=[
-    {id:"root",title:"Extract",depends_on:[],objective:"Extract values"},
+    {id:"root",title:"Extract and reconcile sales, regional costs, and the complete weekly operational report with all supporting records",depends_on:[],objective:"Extract values"},
     {id:"left",title:"Calculate sales",depends_on:["root"]},
     {id:"right",title:"Calculate costs",depends_on:["root"],run_if:{phase_id:"root",path:["eligible"],equals:true}},
     {id:"join",title:"Combine figures",depends_on:["left","right"]},
@@ -456,12 +456,12 @@ test("DAG graph renders fork join, recorded concurrent states, diagnostics and l
   await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
   await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
   await page.route("**/dz/v2/personal/goals",r=>r.fulfill({json:{goals:[]}}));
-  await page.route("**/dz/v2/personal/workflows",r=>r.fulfill({json:{durable_dag_preview_enabled:true,workflows:[{goal_id:id,objective:"Compare sales and costs",state:"inflight",completed_phases:1,total_phases:5,updated_at:time,execution_mode:"dag_v1"}]}}));
-  await page.route("**/dz/v2/personal/workflows/"+id,r=>{reads++;return r.fulfill({json:{goal_id:id,state:version?"failed":"inflight",execution_mode:"dag_v1",updated_at:version?later:time,phase_plan:phases,phase_receipts:version?[report("root"),report("left")]:[report("root")],node_states:[
+  await page.route("**/dz/v2/personal/workflows",r=>r.fulfill({json:{durable_dag_preview_enabled:true,workflows:[{goal_id:id,objective:"Compare sales and costs",state:version===2?"completed":version?"failed":"inflight",completed_phases:version===2?4:version?2:1,total_phases:5,updated_at:version?later:time,execution_mode:"dag_v1",node_status_counts:version===2?{completed:4,skipped:1}:version?{completed:2,failed:1,blocked:1,skipped:1}:{completed:1,running:2,pending:2},settled_nodes:version?5:1}]}}));
+  await page.route("**/dz/v2/personal/workflows/"+id,r=>{reads++;return r.fulfill({json:{goal_id:id,state:version===2?"completed":version?"failed":"inflight",execution_mode:"dag_v1",updated_at:version?later:time,phase_plan:phases,phase_receipts:version===2?[report("root"),report("left"),report("right"),report("join")]:version?[report("root"),report("left")]:[report("root")],node_states:[
     node("root","completed",{started_at:time,finished_at:later}),
     node("left",version?"completed":"running",{started_at:time,finished_at:version?later:null}),
-    node("right",version?"failed":"running",{started_at:time,finished_at:version?later:null,error_code:version?"chain_step_failed":null}),
-    node("join",version?"blocked":"pending"),node("independent",version?"skipped":"pending")
+    node("right",version===2?"completed":version?"failed":"running",{started_at:time,finished_at:version?later:null,error_code:version===1?"chain_step_failed":null}),
+    node("join",version===2?"completed":version?"blocked":"pending"),node("independent",version?"skipped":"pending",version?{}:{due_at:"2099-01-01T00:00:00Z"})
   ],node_attempts:[
     {phase_id:"left",attempt_ref:"att_"+"1".repeat(32),attempt_number:1,state:version?"completed":"running",claimed_at:time,settled_at:version?later:null,execution_started_at:version?"2026-12-25T00:00:00.999900Z":null,execution_finished_at:version?"2026-12-25T00:00:01.000050Z":null},
     {phase_id:"right",attempt_ref:"att_"+"2".repeat(32),attempt_number:1,state:version?"failed":"running",claimed_at:time,settled_at:version?later:null,execution_started_at:version?"2026-12-25T00:00:01Z":null,execution_finished_at:version?"2026-12-25T00:00:03Z":null}
@@ -479,6 +479,17 @@ test("DAG graph renders fork join, recorded concurrent states, diagnostics and l
   await expect(analysis.getByText("2 nodes reported running in the same recorded snapshot.")).toBeVisible();
   await expect(analysis.getByText(/No overlapping chain execution intervals recorded yet/)).toBeVisible();
   await expect(analysis.getByRole("progressbar")).toHaveAttribute("value","1");
+  const color=async(id)=>graph.locator("[data-node-id="+id+"]").evaluate(el=>getComputedStyle(el).getPropertyValue("--fe15-node-color").trim());
+  expect(await color("root")).toBe("#23864d");
+  expect(await color("left")).toBe("#2778dc");
+  expect(await color("join")).toBe("#8190a0");
+  expect(await color("independent")).toBe("#ca8b10");
+  await expect(graph.locator("[data-node-id=independent]")).toHaveAttribute("data-recorded-state","pending");
+  await expect(graph.locator("[data-node-id=independent]")).toHaveAttribute("data-node-state","waiting");
+  await expect(graph.getByText("Waiting for scheduled time",{exact:true})).toBeVisible();
+  const statusesFit=()=>graph.locator(".fe15-graph-node").evaluateAll(nodes=>nodes.every(n=>{const outer=n.getBoundingClientRect(),status=n.querySelector(".fe15-node-status").getBoundingClientRect();return status.top>=outer.top&&status.bottom<=outer.bottom&&status.left>=outer.left&&status.right<=outer.right;}));
+  expect(await statusesFit()).toBeTruthy();
+  await graph.screenshot({path:testInfo.outputPath("dag-status-desktop.png"),animations:"disabled"});
   const selected=analysis.getByRole("article",{name:"Selected node details"});
   await graph.getByRole("button",{name:"Calculate costs · Running"}).focus();
   await page.keyboard.press("Enter");
@@ -488,6 +499,10 @@ test("DAG graph renders fork join, recorded concurrent states, diagnostics and l
   await expect(graph.locator("[data-node-id=right]")).toHaveAttribute("data-node-state","failed",{timeout:10000});
   expect(reads).toBeGreaterThan(before);
   await expect(graph.locator("[data-node-id=join]")).toHaveAttribute("data-node-state","blocked");
+  expect(await color("right")).toBe("#d74b44");
+  expect(await color("join")).toBe("#d74b44");
+  expect(await color("independent")).toBe("#8190a0");
+  await expect(graph.locator("[data-from=right][data-to=join]")).toHaveAttribute("stroke-dasharray","5 4");
   await expect(graph.locator("[data-node-id=independent]")).toHaveAttribute("data-node-state","skipped");
   await expect(graph.locator("[data-from=right][data-to=join]")).toHaveAttribute("data-node-state","blocked");
   await expect(selected.getByRole("heading",{name:"Calculate costs",exact:true})).toBeVisible();
@@ -506,7 +521,22 @@ test("DAG graph renders fork join, recorded concurrent states, diagnostics and l
   await expect(graph.getByRole("region",{name:"Scrollable dependency diagram"})).toBeVisible();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(391);
   await expect(graph.locator(".fe15-graph-scroll")).toBeVisible();
+  expect(await statusesFit()).toBeTruthy();
+  const diagram=graph.getByRole("region",{name:"Scrollable dependency diagram"});
+  const right=graph.getByRole("button",{name:"Scroll diagram right"});
+  await expect(right).toBeEnabled();
+  const previousScroll=await diagram.evaluate(el=>el.scrollLeft);
+  await right.click();
+  await expect.poll(()=>diagram.evaluate(el=>el.scrollLeft)).toBeGreaterThan(previousScroll);
+  await expect(graph.getByRole("button",{name:"Scroll diagram left"})).toBeEnabled();
+  await graph.screenshot({path:testInfo.outputPath("dag-status-mobile.png"),animations:"disabled"});
   expect(await graph.locator(".fe15-graph-scroll").evaluate(el=>el.scrollWidth>el.clientWidth)).toBeTruthy();
+  version=2;
+  await activity.getByRole("button",{name:"Refresh workflows"}).click();
+  await expect(activity.getByText("5 of 5 steps settled · 4 successful · 1 skipped",{exact:true})).toBeVisible();
+  await expect(graph.locator("[data-node-id=join]")).toHaveAttribute("data-node-state","completed",{timeout:10000});
+  await expect(analysis.getByRole("progressbar")).toHaveAttribute("value","5");
+  await expect(analysis.getByText("4 successful · 1 skipped",{exact:true})).toBeVisible();
   await activity.getByRole("button",{name:"Create revised workflow"}).click();
   const builder=page.getByRole("region",{name:"Workflow graph editor"});
   await expect(builder.getByLabel("Execution mode")).toHaveValue("dag_v1");
@@ -3150,6 +3180,9 @@ test("FE15 responsive visual review matrix",async({page},testInfo)=>{
     const menuLogo=menu.locator('img[data-provider-brand="googlegmail"]').first();
     await expect(menuLogo).toBeVisible();
     await expect.poll(()=>menuLogo.evaluate(el=>el.complete&&el.naturalWidth>0)).toBe(true);
+    // The real composer resize observer follows the latest content with a
+    // smooth scroll. Capture the settled viewport, not a mid-animation frame.
+    await expect.poll(()=>page.locator("#chat-main").evaluate(el=>Math.abs(el.scrollHeight-el.clientHeight-el.scrollTop)<=1)).toBe(true);
     await expect.poll(()=>page.locator(".v4-welcome-content h1").evaluate(el=>el.getBoundingClientRect().top>=document.querySelector(".workspace-head").getBoundingClientRect().bottom-1)).toBe(true);
     await capture("composer",viewport.width);
     await page.keyboard.press("Escape");
