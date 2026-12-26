@@ -22,6 +22,7 @@ from .capability_hub import (CapabilityHubError, WorkflowContract,
 CONTRACTS = {
     "workflow_clock": ("Actual UTC timestamp: utc", "pure", ()),
     "workflow_value": ("value (JSON data)", "pure", ("value",)),
+    "workflow_json": ("Bounded JSON text serialization", "pure", ("value",)),
     "workflow_compare": ("value (boolean)", "pure", ("left", "right")),
     "workflow_sum": ("value (numeric sum)", "pure", ("values",)),
     "workflow_assert": ("value=true; rejects false", "pure", ("condition",)),
@@ -55,6 +56,7 @@ PURE_RESULT_PROPERTIES = {
     "workflow_state_count": {"resource": {"type": "string"}, "count": {"type": "integer"}},
     "workflow_clock": {"utc": {"type": "string"}},
     "workflow_value": {"value": {}},
+    "workflow_json": {"value": {"type": "string"}},
     "workflow_compare": {"value": {"type": "boolean"}},
     "workflow_sum": {"value": {"type": "number"}},
     "workflow_assert": {"value": {"type": "boolean", "const": True}},
@@ -400,6 +402,10 @@ def pure_tools():
         packed(value)
         return {"value":value}
     @tool
+    def workflow_json(value:Any)->dict:
+        """Serialize bound structured data as bounded JSON text, never executable code."""
+        return {"value":packed(value)}
+    @tool
     def workflow_compare(left:Any,right:Any,operator:Literal["eq","ne","gt","ge","lt","le"]="eq")->dict:
         """Compare JSON values for equality or finite numbers for ordering."""
         if operator in {"eq","ne"}:
@@ -457,7 +463,7 @@ def pure_tools():
             return {"values":_project_dataset_values(records,labels,label_field,value_field,value_kind)}
         except (ValueError,TypeError,KeyError):
             raise ToolException("Dataset projection rejected; source labels or typed values did not match") from None
-    return [workflow_clock,workflow_value,workflow_compare,workflow_sum,workflow_assert,workflow_table,workflow_dataset]
+    return [workflow_clock,workflow_value,workflow_json,workflow_compare,workflow_sum,workflow_assert,workflow_table,workflow_dataset]
 
 def workflow_bindings(tools):
     return resolve_workflow_bindings({"workflow_primitives": pure_tools(), "bound": tools},
@@ -523,7 +529,10 @@ def discovery_tool(tools, *, agent_tools=()):
                            "execution_kind":"agent_phase_candidate"}
                           for t in agent_tools if t.name not in registry
                           and (not q or any(word in (t.name+" "+t.description).casefold() for word in q.split()))]
+        from .native_dag import mixed_enabled
         return {"tools":matches,"agent_phase_candidates":agent_candidates,
+                "mixed_dag_enabled":mixed_enabled(),
+                "mixed_dag_limits":"Reviewed typed tool chains only; no agent inference, shared artifacts, UI-only capabilities or media. Exact MCP identity and selected account required. No automatic replay of non-pure nodes.",
                 "reference_contract":REFERENCE_HELP,"agent_phase":"Omit tool_chain to invoke the canonical scoped agent; live durable authority is still required.",
                 "wait":"Hatchet schedules the initial wake; in-chain durable waits are not implemented.",
                 "monitor_condition":"Optional boolean step reference in a single-phase tool_chain. Only read/pure steps before it; false ends the occurrence without invoking subsequent actions. Optional monitor_key is a stable string/integer observation ID from the read prefix; cron claims it once across occurrences."}

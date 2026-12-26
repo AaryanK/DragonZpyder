@@ -13,6 +13,7 @@ import pytest
 from fastapi import FastAPI
 
 from agent_platform import native_dag as d, native_workflows as w
+from test_mcp_connections import manager, connect, FakeTool
 
 
 def phase(id, *, deps=(), tool="workflow_value", args=None, bindings=None, run_if=None):
@@ -152,9 +153,9 @@ def test_dag_native_routes_parallel_recovery_and_cancel(monkeypatch):
             assert (await d.preview_readiness(db))["reason"]=="dag_ledger_missing"
         try:
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),base_url="http://test") as http:
-                async def submit(phases):
+                async def submit(phases, **extra):
                     payload={"objective":"Test parallel nodes","phases":phases,"execution_mode":"dag_v1",
-                        "conversation_id":str(uuid4()),"request_id":str(uuid4()),"start_after_seconds":1}
+                        "conversation_id":str(uuid4()),"request_id":str(uuid4()),"start_after_seconds":1,**extra}
                     response=await http.post("/v2/personal/workflows",json=payload)
                     assert response.status_code==200,response.text
                     goal=response.json()["goal_id"]
@@ -256,6 +257,30 @@ def test_dag_native_routes_parallel_recovery_and_cancel(monkeypatch):
                 for a in intervals:
                     assert datetime.fromisoformat(a["claimed_at"])<=datetime.fromisoformat(a["execution_started_at"])<=datetime.fromisoformat(a["execution_finished_at"])<=datetime.fromisoformat(a["settled_at"])
                 assert (await wake(goal))["state"]=="completed"
+                # A real reviewed native read uses the same authenticated route and ledger,
+                # not a mock of the DAG executor. Non-pure expired attempts cannot replay.
+                monkeypatch.setenv("DRAGONZPYDER_NATIVE_MIXED_DAG_ENABLED","1")
+                count=phase("count",tool="workflow_state_count",args={"resource":"uploads"})
+                count["tool_chain"]["result"]["path"]=["result","count"]
+                mixed,_=await submit([count])
+                await wake(mixed)
+                assert (await wake(mixed))["state"]=="completed"
+                observed=await status(mixed)
+                assert observed["node_states"][0]["state"]=="completed"
+                assert observed["phase_receipts"][0]["report"]["chain_output"]==0
+                # Simulate worker loss after a mixed claim. No retry of any nonpure node.
+                lost,_=await submit([count])
+                _,lost_claims=await d.claim_wave(UUID(lost))
+                assert len(lost_claims)==1
+                async with db_factory() as db:
+                    await db.execute("UPDATE dz_native_workflow_nodes SET lease_until=now()-interval '1 second' WHERE goal_id=$1::text::uuid",lost)
+                assert (await wake(lost))["state"]=="blocked"
+                expired=await status(lost)
+                assert expired["node_states"][0]["attempts"]==1
+                assert expired["node_states"][0]["error_code"]=="dag_effect_outcome_unconfirmed"
+                await d._run_node(UUID(lost),lost_claims[0],app.state)
+                assert not (await status(lost))["phase_receipts"]
+                monkeypatch.delenv("DRAGONZPYDER_NATIVE_MIXED_DAG_ENABLED")
                 # Rollback prevents new DAG work, but preserves existing receipts.
                 monkeypatch.setenv("DRAGONZPYDER_NATIVE_DAG_ENABLED","0")
                 historical=await status(goal)
@@ -419,4 +444,57 @@ def test_dag_native_routes_parallel_recovery_and_cancel(monkeypatch):
                 await admin.execute("DROP SCHEMA "+schema+" CASCADE")
             finally:
                 await admin.close()
+    asyncio.run(run())
+
+def test_mixed_dag_real_broker_fork_join_and_owner_isolation(manager,monkeypatch):
+    """Use real managed MCP catalog + broker + chain executor with fake OAuth/SDK only."""
+    from agent_platform.mcp_broker import schema_digest
+    manager_obj,_=manager
+    monkeypatch.setenv("DRAGONZPYDER_NATIVE_DAG_ENABLED","1")
+    monkeypatch.setenv("DRAGONZPYDER_NATIVE_MIXED_DAG_ENABLED","1")
+    started=set()
+    barrier=asyncio.Event()
+    class Remote(FakeTool):
+        async def ainvoke(self,args):
+            started.add(args["q"])
+            if len(started)==2:
+                barrier.set()
+            await asyncio.wait_for(barrier.wait(),3)
+            return {"records":[args["q"]]}
+    async def sdk(grants,max_tools=1):
+        grant=grants[0]
+        return [Remote(grant.provider_id+"_lookup",grant.headers["Authorization"][7:])]
+    monkeypatch.setattr("agent_platform.mcp_managed_catalog.discover_granted_mcp_tools",sdk)
+    async def run():
+        _,left=await connect(manager_obj,provider="archive")
+        _,right=await connect(manager_obj,provider="library")
+        sha=schema_digest(Remote("unused","unused").args_schema)
+        def read(id,alias):
+            node=phase(id,tool="invoke_tool",args={"provider_id":alias,"tool_name":"lookup",
+                "arguments":{"q":id},"schema_sha256":sha})
+            node["tool_chain"]["result"]["path"]=["result","result","records",0]
+            return node
+        plan=w.WorkflowPlan(objective="Read two sources",execution_mode="dag_v1",
+            phases=[read("left",left),read("right",right)],
+            conversation_id=uuid4(),request_id=uuid4(),mcp_connection_ids=[left,right])
+        frozen=w.validate_plan(plan)
+        assert set(frozen["capability_contracts"])=={"invoke_tool"}
+        allowed=True
+        async def authorize():
+            if not allowed:
+                raise PermissionError("revoked")
+        row={"owner_id":"owner-one"}
+        app=SimpleNamespace(mcp_connections=manager_obj)
+        results=await asyncio.gather(*(d.execute_mixed_chain(plan,row,p,uuid4(),uuid4(),{},authorize,app)
+                                      for p in plan.phases))
+        assert [r["output"] for r in results]==["left","right"]
+        assert started=={"left","right"}
+        # The same alias cannot be rebound for another owner.
+        with pytest.raises(PermissionError):
+            await d.execute_mixed_chain(plan,{"owner_id":"owner-other"},plan.phases[0],uuid4(),uuid4(),{},authorize,app)
+        allowed=False
+        with pytest.raises(PermissionError):
+            await d.execute_mixed_chain(plan,row,plan.phases[0],uuid4(),uuid4(),{},authorize,app)
+        with pytest.raises(w.WorkflowPlanRejected,match="dag_mcp_exact_account_selection_required"):
+            w.validate_plan(plan.model_copy(update={"mcp_connection_ids":[left]}))
     asyncio.run(run())

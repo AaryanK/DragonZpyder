@@ -16,7 +16,7 @@ back the feature flag denies new DAG admission and blocks active DAG work at
 the next authorization/validation checkpoint; never redirect a DAG to the serial cursor.
 Keep the ledger when disabling; do not drop it or silently reinterpret old records.
 
-This is intentionally an initial **pure deterministic** execution slice: the
+With only the original DAG flag, this is intentionally the original **pure deterministic** execution slice: the
 reviewed `workflow_*` calculation/projection tools only, six nodes, twelve
 steps per node. Chat proposes an exact reviewable plan; the user confirms it.
 The existing authenticated API can submit an exact plan directly. The existing
@@ -193,3 +193,49 @@ not available in this preview.
   scheduling, model/Computer/MCP fixture-backed node effects, concurrent
   tenant isolation, artifact delivery and cost accounting before expanded production
   enabling. This PR does not claim those features or live deployment.
+
+
+## Separately gated reviewed mixed chains (draft increment)
+
+The separate API flag `DRAGONZPYDER_NATIVE_MIXED_DAG_ENABLED=1` enables
+reviewed non-pure deterministic chains in finite DAGs. It defaults off; this
+change does not authorize its production activation. Existing pure DAG and
+serial modes retain their original execution, scope, lease and retry semantics.
+No additional database tables, scheduler or grants are introduced.
+
+- The canonical serial workflow contract registry supplies the admission
+  contracts and stable fingerprints. The runtime binds those reviewed tools
+  anew against the authenticated owner, surface, selected account and exact
+  frozen plan. The tool registry is not a blanket model permission.
+- MCP read tool and account identities must be literal and selected; every
+  invocation uses existing scheduled catalog authorization, schema digest and
+  broker receipt validation. Exact reviewed finite MCP actions use the existing
+  action identity and current authorization; they require the same exact plan
+  review as serial writes. Such a receipt shows the remote provider responded,
+  NOT that its business effect was independently verified. User data-dependent
+  arguments may bind earlier outputs, never capability or account identities.
+- Native reviewed read/write providers are rebound through the durable
+  capability registry. Writes must be ordered after every preceding node, and
+  every subsequent node must descend from them. This intentionally rejects
+  concurrent write races until per-target conflict policy exists.
+- Computer shell/Python and bounded workspace read/write/list/search use the
+  existing admission policy and a distinct attempt-owned isolated namespace,
+  with cleanup required before receipt. Structured data may pass through
+  `workflow_json` and literal-path file writes before Python; dynamic code
+  injection and implicit shared workspaces are not supported.
+- Only original pure nodes retry. Non-pure timeout/lease loss remains
+  `dag_effect_outcome_unconfirmed` and blocks downstream execution with no
+  replay. Success requires current authority and lease at commit; prior
+  attempts cannot publish a DAG receipt after cancellation or expiry.
+- Current bound: six nodes, twelve reviewed steps each, 64 KB typed output,
+  two active owner nodes/four global active leases, 180 seconds mixed execution
+  and a 300-second lease. Calendar/email read forks and a typed join can run,
+  but do not assume provider support or consent without the actual live review.
+
+Still **not qualified**: arbitrary inference/agent-phase nodes, metered media,
+initial/shared files and published artifact handoff, remote-effect reconciliation
+and verification, idempotent retry of non-pure steps, UI-only tools, recurring
+and event DAGs, and dynamic unreviewed read tools. The API returns fixed
+validation reasons for those unsupported capabilities; reconnecting alone cannot
+make them eligible. The flag remains disabled until independent PostgreSQL,
+Computer, provider-action and browser end-to-end acceptance has passed.
