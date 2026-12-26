@@ -99,8 +99,11 @@ class FakeConn:
             row=self.pool.attempts.get(args[0])
             if not row or row["owner_id"]!=args[1] or row["session_hash"]!=args[2] or row["expires_at"]<=m._NOW():
                 return None
-            if len(args)==4 and (row["native_challenge"]!=args[3] or row["native_callback"] is None):
-                return None
+            if len(args)==4:
+                if "provider_id=$4" in query:
+                    if row["provider_id"]!=args[3]:return None
+                elif row["native_challenge"]!=args[3] or row["native_callback"] is None:
+                    return None
             if "native_challenge IS NULL" in query and row["native_challenge"] is not None:
                 return None
             return self.pool.attempts.pop(args[0])
@@ -1498,3 +1501,30 @@ def test_owner_connection_readiness_revalidates_one_reviewed_schema_without_invo
     response=client.post(path,headers=headers,json={})
     assert response.json()["error_code"]=="mcp_token_refresh_failed" and response.json()["reconnect_required"] is False
     assert discovery.await_count==1
+
+
+@pytest.mark.asyncio
+async def test_google_web_attempt_cancel_is_owner_session_provider_bound_and_one_time(monkeypatch):
+    env(monkeypatch)
+    monkeypatch.setenv("DRAGONZPYDER_GOOGLE_WORKSPACE_MCP_ENABLED", "1")
+    monkeypatch.setenv("DZ_GOOGLE_WORKSPACE_CLIENT_ID", "google-fixture-client")
+    monkeypatch.setenv("DZ_GOOGLE_WORKSPACE_CLIENT_SECRET", "synthetic-secret")
+    monkeypatch.setenv("DRAGONZPYDER_NATIVE_MCP_OAUTH_ENABLED", "1")
+    pool=FakePool()
+    manager=m.OAuthConnectionManager(pool,m.CredentialCipher())
+    state="a"*54
+    attempt=m._digest(state)
+    owner="owner-one"
+    sess="s"*40
+    pool.attempts[attempt]={"owner_id":owner,"session_hash":m._digest(sess),"provider_id":"googlegmail",
+                            "expires_at":m._NOW()+timedelta(minutes=10),"native_challenge":None,"native_callback":None}
+    assert not await manager.cancel_google_web_attempt(owner="owner-two",session_secret=sess,provider_id="googlegmail",attempt_id=attempt)
+    assert not await manager.cancel_google_web_attempt(owner=owner,session_secret="z"*40,provider_id="googlegmail",attempt_id=attempt)
+    assert not await manager.cancel_google_web_attempt(owner=owner,session_secret=sess,provider_id="googledrive",attempt_id=attempt)
+    pool.attempts[attempt]["native_challenge"]="n"*43
+    assert not await manager.cancel_google_web_attempt(owner=owner,session_secret=sess,provider_id="googlegmail",attempt_id=attempt)
+    pool.attempts[attempt]["native_challenge"]=None
+    assert await manager.cancel_google_web_attempt(owner=owner,session_secret=sess,provider_id="googlegmail",attempt_id=attempt)
+    assert not await manager.cancel_google_web_attempt(owner=owner,session_secret=sess,provider_id="googlegmail",attempt_id=attempt)
+    with pytest.raises(m.ConnectionDenied):
+        await manager.finish(owner=owner,session_secret=sess,state=state,code="synthetic-code")

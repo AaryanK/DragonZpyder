@@ -1,5 +1,86 @@
 # Codebase change records
 
+## 2026-12-25 — Resumable multi-service Google consent progression
+
+- `web/frontend/src/NativeMcpCenter.jsx`: Preserve the reviewed per-service scope sets and progress in an owner-keyed, credential-free browser queue, reconcile verified owner connection receipts independently of cross-origin popup handles, explicitly open one consent per step, and retain completed/pending/stopped entries across reload/callback tabs. Display progress, next service, check, cancel, retry and skip. Retry only after a confirmed pending attempt cancellation or a definite pre-issuance refusal. Existing active connections never get disconnected by a batch.
+- `web/frontend/src/workspace-center.css`: Present an accessible compact service-progress list with distinct completion and pending state.
+- `api/agent_platform/mcp_connections.py`: Add atomic cancellation for one existing pending Google web OAuth attempt, bound to current owner, session, provider and hashed state. Native attempts cannot be cancelled via this path; already-claimed state yields unconfirmed cancellation, not permission to retry.
+- `api/agent_platform/mcp_connection_http.py`: Return a one-way cancellation-only reference for Google browser start and add a CSRF-protected, authenticated cancellation endpoint. No new credential or raw state enters browser storage.
+- `api/tests/test_mcp_connections.py`: Verify cross-owner, cross-session, cross-provider, native exclusion, single-use cancellation and callback replay denial with a synthetic pending row.
+- `web/frontend/tests/native-routing.spec.js`: Exercise three reviewed services, closed/detached popup, verified completion before next explicit step, preserved exact scoped write selection across reload, denial/cancellation/retry, and no speculative second OAuth start.
+
+Qualification is synthetic; live Google consent and the exact cause of the reported one-service production result remain unverified. The old popup reuse and popup.closed-dependent polling are concrete failure paths, not proof of the live cause. No live grant, provider or deployment changes.
+
+## 2026-12-25 — Clear, least-privilege Google Workspace consent on Web
+
+- `web/frontend/src/NativeMcpCenter.jsx`: Replace the cramped per-service OAuth setup with selectable service cards, plain-language permission intent, exact allowlisted read/write scope descriptions, explicit write-scope selection, a separate consent review and equality checking of the actual Google authorization URL. Switching back to read-only or deselecting a service removes draft write permissions. Inline new Google connections use the same selection before any OAuth start; current grants remain intact, and existing readiness/reconnect controls retain explicit user consent. The connection endpoint still validates provider scope subsets and rejects expanded grants. Connected account display distinguishes granted scopes from local foreground permissions.
+- `web/frontend/src/workspace-center.css`: Scope compact service cards, readable logos, accessible controls and responsive consent review to Google setup; no shared global layout changes.
+- `web/frontend/tests/native-routing.spec.js`: Synthetic DOM and exact API payload tests for nine service cards, narrow read-only, explicit selected writes, keyboard, 320/390/1365px, light/dark, no authorization until confirmed, no expanded redirect, preserved readiness and scoped reconnect.
+
+Verification: local production frontend build and synthetic browser fixtures are the qualification boundary. No Google OAuth transaction, live-data access, provider grant mutation, Android changes, production configuration or deployment is part of this change. The Android legacy connect view still requires parity work.
+
+## 2026-12-25 — Versioned dependency-ready native DAG preview
+
+- `api/agent_platform/native_dag.py`: Concurrent reviewed pure chain waves; atomic capacity, per-node attempt leases, typed parent predicates/joins, branch-aware failure and cancellation. No external effects admitted.
+- `api/agent_platform/migrations/20261225_native_dag.sql`: Additive per-node and per-attempt lifecycle tables, without modifying existing serial graph plans.
+- `api/agent_platform/native_workflows.py`: Opt-in DAG plan and status schema, immutable historical serialization, existing budget/Hatchet/maintenance dispatch and owner cancellation.
+- `api/agent_platform/workflow_conversation.py`: Owner-scoped failure projection identifies graph failure without treating the successful-node count as a serial phase position.
+- `api/agent_platform/first_party_chat.py`: Include DAG mode in exact workflow proposal review; keep explicit confirmation.
+- `api/tests/test_native_dag_postgres.py`: Test real disposable PostgreSQL and authenticated wake entrypoint with scripted authority/scheduler, overlapping real pure-tool execution, joins and failure/recovery/cancellation receipts.
+- `.github/workflows/dragonzpyder-api.yml`: Include the DAG acceptance fixture in the real PostgreSQL integration gate.
+
+Opt-in finite preview only. User-authorized native inference, connected MCP, artifact and Computer executors, alternative join policies, external callers and recurring/event DAGs remain follow-on qualification; no production migration or live Hatchet change.
+
+## 2026-12-25 — Receipt-backed workflow execution graph and deterministic DAG preview editor
+
+- `web/frontend/src/NativeGoals.jsx`: Route authenticated, owner-scoped workflow detail responses into the selected-node analysis view. Read only the server's DAG node states, attempt count, start/finish/due timestamps and safe error code; unknown evidence stays unknown. Show recorded outputs, successful/failed tool receipt summaries, artifact downloads, planned inputs and missing approval evidence distinctly. Serial runs retain explicit cursor/receipt labels, not invented parallel activity. Poll the selected run every five seconds while visible without clearing the current selection; guard response identity and abort stale requests. Use the server workflow-list DAG readiness boolean to expose the optional editor mode.
+- `web/frontend/src/WorkflowReview.jsx`: Build a topological, layered dependency graph of up to twenty declared nodes with per-node receipt states, dependency edges colored by destination status, keyboard-focusable cards and internal scroll. Keep serial order explicit. Stage fresh review drafts only; validate dependencies, pure deterministic tool chains, parent condition shape, wait units, and incompatible fields for the finite DAG preview. Existing digest-bound proposals are never modified or scheduled by local edits.
+- `web/frontend/src/design-tokens.css`: Add bounded responsive graph canvas, status text/edge coloration and focus controls, accessible node list, settled progress and readable selected detail layout.
+- `web/frontend/src/transcript-store.js`: Reject unsupported execution modes and malformed finite DAG review topology, incompatible serial waits, missing parent conditions and unsupported scopes before presenting a confirmation. Server digest, plan contract and permission checks remain authoritative.
+- `web/frontend/scripts/test-workflow-fixtures.mjs`: Add explicit trusted DAG proposal validation cases (valid, cyclic ordering, incomplete dependency, wrong condition type, incompatible wait, artifact and Computer scope).
+- `web/frontend/tests/native-routing.spec.js`: Use authenticated synthetic owner responses to exercise legacy serial labels, actual layered fork/join edges, persisted running/completed/failed/blocked/skipped states, selected node timestamps/tool receipts and automatic refresh without selection loss, keyboard activation, narrow scrolling and validated fresh local editor proposal staging. Fixture is frontend-only, not evidence of real scheduler execution.
+
+Qualification: local Vite production build, Web unit/static contracts and local Chromium fixture tests; actual backend PostgreSQL node leases/attempts, preview flag, scheduling/settlement and authorized end-to-end execution require the paired backend DAG release and independent live acceptance. No deployment or permission change; general model, Computer, MCP and recurring parallel execution are not advertised by this preview.
+
+## 2026-12-25 — Keep long chat titles and core navigation reachable
+
+- `web/frontend/src/PersonalTemplate.jsx`: Constrain the conversation header and give full-title tooltip plus existing rename access; preserve actual controls in a compact, keyboard-dismissable chat-action disclosure on narrow screens. Search, appearance, approvals and layout commands use the same existing handlers.
+- `web/frontend/src/LuminousShell.jsx`: Keep six primary navigation destinations in a fixed mobile rail; expose advanced destinations in a separate bounded drawer with Escape, outside-click and navigation dismissal. Localize the chat-action disclosure and preserve desktop navigation behavior.
+- `web/frontend/src/design-tokens.css`: Bound title, status and controls to the available workspace; wrap the header where necessary, preserve touch targets and prevent welcome content from being cut off when actual vertical space is short. Mobile advanced tools have their own scrolling region, not a scrolling primary rail.
+- `web/frontend/tests/native-routing.spec.js`: Require the mocked app catalog and resolved Gmail logo before FE15 screenshot capture; assert long-title header bounds, overlap, accessible full title, rename, mobile drawer and fixed-rail geometry across widths, themes and localized large text.
+- `web/frontend/tests/ui.spec.js`: Open the advanced navigation disclosure explicitly before exercising Computer on narrow displays. Existing chat, theme and sidebar assertions remain in place.
+
+No authentication, capability grant, provider, deployment or visual reference change. Full CI visual comparison retains its existing threshold; screenshot changes require separate review.
+
+## 2026-12-25 — Direct selected-image inference on the active metered model
+
+- `api/agent_platform/first_party_chat.py`: Resolve only owner-selected PNG/JPEG/WebP bytes after trusted route modality discovery, owner revalidation, MIME and byte-budget checks. Bind transient input on ordinary foreground text, not recovery, worker or voice turns; avoid a duplicate specialist when direct input is available. Recognize hyphenated shared-application wording without widening mutation authority.
+- `api/agent_platform/model_capabilities.py`: Check the active exact model's trusted catalog input modalities and tool support only when selected images need inspection, with fail-closed unavailable handling.
+- `api/agent_platform/gateway_client.py`: Attach typed inline images only to the matching current user turn on the supervisor's metered route, outside graph state and summarization. Apply canonical wire budget and explicit fallback notice.
+- `api/agent_platform/gateway_context.py`: Mirror the narrowly authorized native image gateway protocol in local preflight.
+- `api/agent_platform/gateway_protocol.py`: Validate latest-user-only image blocks, inline MIME signatures, count and aggregate bytes and decoded image dimensions; reject remote URLs, historical or tool/assistant image content and unauthorized scopes.
+- `api/main.py`: Enable typed input solely on authenticated correlated foreground agent supervisor gateway calls, never parent/workflow/voice routes.
+- `api/usage_ledger.py`: Preserve metered usage/digest/structural evidence without retaining native image request/response payloads in optional encrypted audit captures.
+- `api/agent_platform/harness.py`: Recognize native scope denial in the existing bounded admission guidance.
+- `api/tests/test_first_party_chat.py`: Exercise authenticated foreground gateway-message shape, transient bytes, no greeting lookup and owner/MIME/budget/unsupported-route exclusions, plus hyphenated shared-app selection.
+- `api/tests/test_agent_gateway_protocol.py`: Assert inline image shape, explicit scope, MIME and byte rejection and current-turn-only input.
+- `api/tests/test_model_capabilities.py`: Check exact active model and advertised vision modality.
+- `api/tests/test_usage_audit.py`: Assert no native visual input or derived result is retained in encrypted payload audit.
+- `api/tests/test_fastapi_gateway.py`: Exercise the authenticated FastAPI gateway and synthetic provider response, rejecting uncorrelated, specialist, workflow, parent and voice requests.
+
+The active route must advertise image input; unavailable routes do not trigger an unapproved route switch. Existing authorized specialist/Computer alternatives are distinguishable; large/unavailable images are not represented as inspected. Signed-in provider execution and routing metadata freshness remain deployment qualification gates.
+
+## 2026-12-26 — Admin investigation desk and visual request diagnostics
+
+- `api/admin_evidence.py`: Separate approval observations from mutually exclusive operation dispositions; an approval may coexist with an unconfirmed receipt without counting a failure. Count distinct exact harness dispatch markers by receipt scope, not nested callbacks or unlinked operations. Keep returned/failed/denied/approval/unknown/cancelled outcomes, MCP/Computer/native domain observations, missing IDs and missing dispatch markers separate. Recorded harness attempts are not verified provider effects or unique retries.
+- `api/agent_platform/surfaces/admin.py`: Expose the new bounded tool activity summary through the existing read-only, authorized request evidence inspector. No new privilege or customer payload.
+- `api/tests/test_admin_evidence.py`: Synthetic nested callback, dispatch-marker, denial, approval with unknown, domain and unlinked-observation regression.
+- `web/frontend/src/admin.jsx`: Redesign home around a periodically refreshed, state-filtered request triage queue and operator actions; show source freshness and returned-page scope. Request diagnosis groups exact stage/reason evidence, offers specific next checks, separates model costs/tokens and harness dispatch counts, and presents a keyboard-operable visual checkpoint map with grouped observations, expandable journal/tool/model detail and existing Railway correlation anchors. Layout is conceptual; no causal DAG, real-time stream, successful external effect or fetched Railway logs inferred. Advanced navigation, authorized evidence and export retained.
+- `web/frontend/src/admin.css`: Responsive triage desk, severity text/pills, checkpoint nodes, coverage strip, detail flow, compact mobile navigation and keyboard focus styles; no page-wide horizontal overflow intended.
+- `web/frontend/tests/admin-usability.spec.js`: Exercise matching request triage, diagnosis and dispatch counts, deliberate disclosure of raw diagnostics, and keyboard checkpoint selection on desktop and 320/390px viewports.
+
+No production deployment or real provider calls in this candidate. Existing API scope remains read-only; durable DAG graph rendering and live acceptance are separate gates.
+
 ## 2026-12-25 — Full integration qualification follow-up
 
 - `api/tests/test_progress_guard.py`: Assert approval waits separately from failed or unknown tool outcomes, preserve actual graph stop after exactly one tool and one model call, and independently assert callback receipt categories.

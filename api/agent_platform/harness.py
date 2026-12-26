@@ -692,7 +692,7 @@ def build_computer_harness(model, checkpointer, *, computer_run=None, computer_a
                     "media_vision", "media_speech", "media_transcription"}
         outcomes = {"admitted", "unavailable", "excluded", "not_requested"}
         reasons = {"explicit_request", "relevant_context", "not_ready", "feature_disabled",
-                   "missing_binding", "consent_denied", "surface_unsupported", "not_relevant"}
+                   "missing_binding", "consent_denied", "scope_denied", "surface_unsupported", "not_relevant"}
         if (not isinstance(native_admission,dict) or set(native_admission) - families
                 or any(not isinstance(status,tuple) or len(status)!=2
                        or status[0] not in outcomes or status[1] not in reasons

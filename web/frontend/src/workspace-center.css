@@ -167,3 +167,50 @@ html .dz-center-top{flex:0 0 auto}
 html .dz-center-body{flex:1 1 0;min-height:0;overflow-y:scroll;overflow-x:hidden;overscroll-behavior-y:contain;scrollbar-gutter:stable;scrollbar-width:thin;scrollbar-color:var(--center-muted) transparent}
 html .dz-center-rail{min-height:0;overflow-y:auto}
 @media(max-width:700px){html .dz-center-shell{grid-template-rows:auto minmax(0,1fr)}}
+
+/* Google consent editor: local intent and exact OAuth permissions are one
+   visible draft. Deliberately scoped to Apps, not shared task or card styles. */
+.dz-google-setup{min-width:0;display:grid;gap:14px;color:var(--center-ink)}
+.dz-google-setup h3,.dz-google-setup h4{font-size:18px;line-height:1.35;margin:0 0 5px}
+.dz-google-setup p{font-size:14px;line-height:1.5;color:var(--center-muted);margin:0}
+.dz-google-services{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));align-items:start;gap:12px;min-width:0}
+.dz-google-service{box-sizing:border-box;border:1px solid var(--center-line);border-radius:14px;background:var(--center-surface);min-width:0;padding:0 14px}
+.dz-google-service.is-selected{border-color:var(--center-accent)}
+.dz-google-service-label{display:grid;grid-template-columns:36px minmax(0,1fr) 22px;align-items:center;gap:12px;min-height:88px;cursor:pointer;padding:12px 0;box-sizing:border-box}
+.dz-google-service-label .dz-provider-brand{width:32px;height:32px;max-width:100%;background:none;border:0;padding:0;object-fit:contain}
+.dz-google-service-copy,.dz-google-service-config label>span{display:grid;gap:4px;min-width:0;overflow-wrap:anywhere}
+.dz-google-service-copy strong{font-size:15px;line-height:1.35}
+.dz-google-service-copy small,.dz-google-service-config small{font-size:13px;color:var(--center-muted);line-height:1.4}
+.dz-google-setup :is(input[type=checkbox],input[type=radio]){appearance:auto;flex:none;width:20px;height:20px;min-width:20px;accent-color:var(--center-accent);margin:2px 0 0;padding:0}
+.dz-google-service-config{display:grid;gap:12px;border-top:1px solid var(--center-line);padding:12px 0 14px}
+.dz-google-service-config fieldset{margin:0;border:0;padding:0;min-width:0;display:grid;gap:4px}
+.dz-google-service-config legend{font-weight:650;font-size:13px;margin-bottom:5px;padding:0}
+.dz-google-intent>label,.dz-google-permission{display:flex;gap:10px;align-items:flex-start;padding:9px 0;min-height:44px;box-sizing:border-box;cursor:pointer;font-size:13px;line-height:1.4}
+.dz-google-service-config strong{font-weight:550}
+.dz-google-setup code{font-size:12px;color:var(--center-muted);overflow-wrap:anywhere;white-space:normal}
+.dz-google-scope-details{border-top:1px solid var(--center-line);padding-top:5px}
+.dz-google-scope-details summary{padding:10px 0;min-height:44px;box-sizing:border-box;cursor:pointer;font-size:13px;line-height:1.5}
+.dz-google-service .dz-google-hint{font-size:13px;padding-bottom:8px}
+.dz-google-review{border:1px solid var(--center-line);background:var(--center-surface);border-radius:14px;padding:16px;display:grid;gap:12px;min-width:0}
+.dz-google-review-item{border-top:1px solid var(--center-line);padding-top:12px;font-size:14px;min-width:0}
+.dz-google-review-item ul{margin:8px 0 0;padding-inline-start:20px;display:grid;gap:6px}
+.dz-google-review-item li code{display:block}
+.dz-google-actions{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.dz-google-actions>span{font-size:13px;color:var(--center-muted)}
+.dz-google-primary{background:var(--center-ink);color:var(--center-bg);border:1px solid var(--center-ink);border-radius:10px;padding:10px 16px;min-height:44px;font-size:14px;font-weight:650;cursor:pointer;max-width:100%}
+.dz-google-setup :is(summary,input,button):focus-visible{outline:2px solid var(--center-accent);outline-offset:3px}
+@media(max-width:480px){.dz-google-services{grid-template-columns:minmax(0,1fr)}.dz-google-service-label{grid-template-columns:32px minmax(0,1fr) 22px;gap:10px}.dz-google-actions button{flex:1 1 100%}}
+.dz-app-scopes summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-size:13px}
+.dz-app-scopes ul{padding-inline-start:18px;display:grid;gap:9px;font-size:13px;line-height:1.4}
+.dz-app-scopes code{font-size:12px;overflow-wrap:anywhere;color:var(--center-muted)}
+.dz-google-review:focus-visible{outline:2px solid var(--center-accent);outline-offset:3px}
+#app-shell.dz-luminous-v4 .dz-google-setup .dz-google-primary{background:var(--center-ink);color:var(--center-bg);border-color:var(--center-ink)}
+#app-shell.dz-luminous-v4 .dz-google-setup .dz-google-primary:not(:disabled):hover{filter:brightness(.94)}
+.dz-google-progress{list-style:none;padding:0;margin:0;display:grid;gap:8px}
+.dz-google-progress li{display:flex;align-items:center;justify-content:space-between;gap:12px;min-width:0;padding:10px 0;border-top:1px solid var(--center-line);font-size:13px;line-height:1.4}
+.dz-google-progress li>span:first-child{display:grid;gap:4px;min-width:0}
+.dz-google-progress small{color:var(--center-muted);font-size:12px}
+.dz-google-progress li>span:last-child{text-align:end;overflow-wrap:anywhere}
+.dz-google-progress li li{display:list-item;list-style:disc;border:0;padding:4px 0;line-height:1.4}
+.dz-google-progress details summary{cursor:pointer;min-height:32px;padding:5px 0;box-sizing:border-box}
+.dz-google-progress details ul{padding-inline-start:18px;margin:0}

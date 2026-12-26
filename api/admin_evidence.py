@@ -1615,6 +1615,8 @@ def request_operation_projection(sources):
     for (source, goal_id, phase, op), item in buckets.items():
         rows.append({"source": source, "goal_id": goal_id, "phase": phase,
             "operation_id": op, "outcome": disposition(item["outcomes"]),
+            "approval_observed": "approval_required" in item["outcomes"],
+            "effect_unconfirmed_observed": bool(item["outcomes"] & {"unknown", "unfinished", "unconfirmed"}),
             "observed_outcomes": ", ".join(sorted(item["outcomes"])) or None,
             "checkpoint_stages": ", ".join(sorted(item["stages"])) or None,
             "error_codes": ", ".join(sorted(item["codes"])) or None,
@@ -1627,7 +1629,11 @@ def request_operation_projection(sources):
     counts = {state: sum(row["outcome"] == state for row in rows) for state in (
         "failed", "denied", "approval_required", "unconfirmed", "cancelled", "diagnostic_only")}
     summary = {"correlated_operations": len(rows), "observed_failed_operations": counts["failed"],
-        "observed_denied_operations": counts["denied"], "observed_approval_operations": counts["approval_required"],
+        "observed_denied_operations": counts["denied"],
+        # Approval is an independently observed control, not an exclusive
+        # terminal disposition; ambiguous effects may coexist with it.
+        "observed_approval_operations": sum(row["approval_observed"] for row in rows),
+        "approval_with_unconfirmed_effect_operations": sum(row["approval_observed"] and row["effect_unconfirmed_observed"] for row in rows),
         "observed_unconfirmed_operations": counts["unconfirmed"], "observed_cancelled_operations": counts["cancelled"],
         "diagnostic_only_operations": counts["diagnostic_only"],
         "unlinked_callback_rows": unlinked["callback"], "unlinked_boundary_rows": unlinked["boundary"],
@@ -1636,6 +1642,63 @@ def request_operation_projection(sources):
     return ({"state": "available", "rows": [summary], "truncated": False, "partial_sources": partial},
             {"state": "available", "rows": rows[:_OPERATION_LIMIT], "truncated": len(rows)>_OPERATION_LIMIT,
              "partial_sources": partial})
+
+
+def request_tool_activity_projection(sources):
+    """Count observed harness dispatch IDs, not nested callbacks or provider effects."""
+    names = {name:kind for name,kind in _OPERATION_SOURCES.items() if kind != "detail"}
+    reports = [sources.get(name,{}) for name in names]
+    if not any(r.get("state") == "available" for r in reports):
+        return {"state":"unavailable","rows":[],"truncated":False}
+    operations = {}
+    unlinked_callback_rows = unlinked_dispatch_rows = 0
+    for name,kind in names.items():
+        report = sources.get(name,{})
+        if report.get("state") != "available":
+            continue
+        for row in report.get("rows",[]):
+            if kind=="callback" and row.get("kind")!="tool":
+                continue
+            stage=row.get("stage")
+            if kind=="boundary" and not (stage=="tool_dispatch" or isinstance(stage,str) and stage.startswith(("computer_","mcp_"))):
+                continue
+            op=row.get("operation_id"); source=row.get("source")
+            if not isinstance(op,str) or not _SAFE_OPERATION.fullmatch(op) or source not in _RECEIPT_SOURCES:
+                if kind=="callback": unlinked_callback_rows+=1
+                elif stage=="tool_dispatch": unlinked_dispatch_rows+=1
+                continue
+            key=(source,row.get("goal_id"),row.get("phase"),op)
+            item=operations.setdefault(key,{"attempted":False,"callback":False,"domains":set(),"outcomes":set()})
+            out=row.get("outcome")
+            if out in (_ISSUE_STATES | {"returned"}): item["outcomes"].add(out)
+            if kind=="callback":
+                item["callback"]=True
+                family=row.get("family")
+                if family=="computer_capability": item["domains"].add("computer")
+                elif family in {"mcp_capability","invoke_tool","prepare_mcp_action","describe_mcp_action","discover_mcp_actions"}: item["domains"].add("mcp")
+                elif family not in {None,"other","task","search_tools","describe_tool","select_capabilities","operly_capability","operly_execute","operly_search"}:
+                    item["domains"].add("native")
+            elif stage=="tool_dispatch" and out=="attempted": item["attempted"]=True
+            elif stage.startswith("mcp_"): item["domains"].add("mcp")
+            elif stage.startswith("computer_"): item["domains"].add("computer")
+    dispatched=[item for item in operations.values() if item["attempted"]]
+    def outcome(item):
+        states=item["outcomes"]
+        for check in ("denied","failed","cancelled","approval_required"):
+            if check in states: return check
+        if states & {"unknown","unfinished","unconfirmed"}: return "unknown"
+        return "returned" if "returned" in states else "unknown"
+    counts={key:sum(outcome(item)==key for item in dispatched) for key in ("returned","failed","denied","approval_required","unknown","cancelled")}
+    domains={key:sum(item["domains"]=={key} for item in dispatched) for key in ("native","mcp","computer")}
+    partial=any(r.get("state")!="available" or r.get("truncated") for r in reports)
+    summary={"observed_dispatch_ids":len(dispatched),"correlated_without_dispatch_marker":len(operations)-len(dispatched),
+             "unlinked_callback_rows":unlinked_callback_rows,"unlinked_dispatch_rows":unlinked_dispatch_rows,
+             **{key+"_dispatches":value for key,value in counts.items()},
+             **{key+"_dispatches":value for key,value in domains.items()},
+             "mixed_or_unclassified_dispatches":len(dispatched)-sum(domains.values()),
+             "approval_observed_dispatches":sum("approval_required" in item["outcomes"] for item in dispatched),
+             "approval_with_unconfirmed_observation_dispatches":sum("approval_required" in item["outcomes"] and bool(item["outcomes"] & {"unknown","unconfirmed","unfinished"}) for item in dispatched)}
+    return {"state":"available","rows":[summary],"truncated":False,"partial_sources":partial}
 
 
 async def _origin_key(connect, request_id):
@@ -1745,6 +1808,7 @@ async def evidence(ledger, view, request_id=None, *, filters=None, request=None)
             summary, operations = request_operation_projection(result["sources"])
             result["sources"]["operation_issue_summary"] = summary
             result["sources"]["operation_issues"] = operations
+            result["sources"]["tool_activity_summary"] = request_tool_activity_projection(result["sources"])
             result["sources"]["gateway_context_sizes"]={"state":"unavailable","rows":[],"truncated":False}
             try:
                 key = await _origin_key(_conversation_db, request_id)

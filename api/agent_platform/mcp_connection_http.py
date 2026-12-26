@@ -37,6 +37,11 @@ class BeginConnection(BaseModel):
     requested_scopes: list[str] | None = Field(default=None,max_length=40)
 
 
+class CancelGoogleAttempt(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    attempt_id: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
 class BeginNativeConnection(BeginConnection):
     code_challenge: str = Field(pattern=r"^[A-Za-z0-9_-]{43}$")
 
@@ -433,11 +438,32 @@ async def start(provider_id: str, payload: BeginConnection, request: Request):
             **({"automatic_actions":True} if payload.automatic_actions else {}),
             **({"requested_scopes":payload.requested_scopes} if payload.requested_scopes is not None else {}),
         )
-        return {"authorization_url": url}
+        result = {"authorization_url": url}
+        from .google_workspace_mcp import provider_is_google
+        provider = reviewed_providers().get(provider_id)
+        if provider and provider_is_google(provider):
+            states = parse_qs(urlsplit(url).query).get("state", [])
+            if len(states) != 1 or not re.fullmatch(r"[A-Za-z0-9_-]{43,128}", states[0]):
+                raise ConnectionDenied("Authorization state unavailable")
+            result["attempt_id"] = hashlib.sha256(states[0].encode("utf-8")).hexdigest()
+        return result
     except (BoundaryDenied, TimeoutError):
         raise HTTPException(503, "Restricted MCP connection runtime unavailable") from None
     except ConnectionDenied:
         raise HTTPException(403, "Connection request denied") from None
+
+
+@router.post("/connections/{provider_id}/cancel-attempt")
+async def cancel_google_attempt(provider_id: str, payload: CancelGoogleAttempt, request: Request):
+    _enabled()
+    owner, session = await _session(request, changing=True)
+    try:
+        cancelled = await _manager(request).cancel_google_web_attempt(
+            owner=owner, session_secret=session, provider_id=provider_id,
+            attempt_id=payload.attempt_id)
+        return {"cancelled": cancelled}
+    except ConnectionDenied:
+        raise HTTPException(403, "Pending authorization cancellation denied") from None
 
 
 @router.post("/connections/{provider_id}/native/start")

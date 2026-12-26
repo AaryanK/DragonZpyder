@@ -314,6 +314,7 @@ def test_connection_resume_history_has_no_fabricated_user_message():
     ("What did we discuss in earlier conversations?", (), {"history"}),
     ("Use native GenUI to show an interactive comparison table.", (), {"surface"}),
     ("Read the shared application and do not update it.", (), {"shared"}),
+    ("Read the native shared-application and do not update it.", (), {"shared"}),
     ("Update the shared application from the new values.", (), {"shared", "shared_write"}),
     ("Use native speech synthesis to generate a short audio clip.", (), {"speech"}),
     ("Generate an image of a fictional shop.", (), {"image"}),
@@ -417,3 +418,113 @@ def test_authenticated_reduced_chat_admission_is_request_scoped(monkeypatch):
     android = check("Show a native GenUI chart.")
     assert android["client_surface"] == "android"
     assert android["native_admission"]["genui"] == ("unavailable", "surface_unsupported")
+
+def test_direct_native_image_foreground_entrypoint(monkeypatch):
+    """The signed-in request sends typed bytes to the active model, not graph state."""
+    import base64
+    import hashlib
+    from langchain_core.messages import HumanMessage
+    from agent_platform import artifacts, media_tools, native_workflows, foreground_recovery, runtime
+    from agent_platform.gateway_client import BoundedGatewayChatOpenAI
+    from agent_platform import model_capabilities
+    from agent_platform.gateway_protocol import validate_agent_body
+
+    from io import BytesIO
+    from PIL import Image
+    buf=BytesIO()
+    Image.new("RGB",(2,2),"red").save(buf, format="PNG")
+    raw=buf.getvalue()
+    fid = uuid4()
+    owner = "image-owner"
+    selected = {"id":str(fid), "content_type":"image/png", "size":len(raw), "sha256":hashlib.sha256(raw).hexdigest(), "filename":"pixel.png"}
+    calls = []
+    model = BoundedGatewayChatOpenAI(model="test/active-model",api_key="test",max_tokens=768,
+                                    default_headers={"X-DZ-Agent-Role":"supervisor"})
+
+    class DB:
+        async def execute(self, query, *args):
+            return "OK"
+        async def fetchval(self, query, *args):
+            assert "pg_try_advisory_lock" in query
+            return True
+
+    @asynccontextmanager
+    async def db_factory():
+        yield DB()
+
+    async def describe(db, *, owner, ids):
+        assert owner == "image-owner"
+        return [selected] if fid in ids else []
+
+    async def get(db, *, owner, file_id):
+        calls.append(("read", owner, file_id))
+        return selected,raw
+
+    supported = True
+    async def advertised(model_id, *, client):
+        calls.append(("catalog",model_id))
+        return supported
+
+    class EndOfTest(Exception):
+        pass
+
+    recorded = []
+    async def turn(agent, prompt, config, db, user, rid, emit, **kwargs):
+        assert "data:image" not in prompt
+        payload=model._get_request_payload([HumanMessage(content=prompt)])
+        body=validate_agent_body(payload, ["test/active-model"], allow_native_images=True)
+        recorded.append((prompt, body["messages"][-1]["content"]))
+        raise EndOfTest
+
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME", "production")
+    monkeypatch.setenv("DRAGONZPYDER_FIRST_PARTY_COMPUTER_HARNESS","1")
+    monkeypatch.delenv("DRAGONZPYDER_FIRST_PARTY_COMPUTER_ENABLED",raising=False)
+    monkeypatch.setattr(native,"_conversation_db",db_factory)
+    monkeypatch.setattr(native,"_owner",AsyncMock(return_value=owner))
+    monkeypatch.setattr(artifacts,"enabled",lambda:True)
+    monkeypatch.setattr(artifacts,"cipher",lambda:None)
+    monkeypatch.setattr(artifacts,"describe",describe)
+    monkeypatch.setattr(artifacts,"published_conversation_artifacts",AsyncMock(return_value=[]))
+    monkeypatch.setattr(artifacts,"get",get)
+    monkeypatch.setattr(model_capabilities,"advertised_image_input",advertised)
+    monkeypatch.setattr(media_tools,"enabled",lambda:False)
+    monkeypatch.setattr(native_workflows,"enabled",lambda:False)
+    monkeypatch.setattr(foreground_recovery,"enabled",lambda:False)
+    monkeypatch.setattr(runtime,"model_client",lambda:model)
+    monkeypatch.setattr(runtime,"build_agent",lambda *args,**kwargs: object())
+    monkeypatch.setattr(native,"_run_checkpointed_turn",turn)
+    request=SimpleNamespace(headers={"x-dz-client-surface":"android"},app=SimpleNamespace(
+        state=SimpleNamespace(agent_runtime=SimpleNamespace(_checkpointer=object()),http=object())))
+
+    def run(ids):
+        with pytest.raises(EndOfTest):
+            asyncio.run(native._execute_chat(native.ChatInput(message="Describe this image",request_id=uuid4(),attachment_ids=ids),request,owner,uuid4()))
+        return recorded[-1]
+
+    prompt,content=run([fid])
+    assert calls == [("catalog","test/active-model"),("read",owner,fid)]
+    assert content[1]["image_url"]["url"] == "data:image/png;base64," + base64.b64encode(raw).decode()
+    # ContextVar always resets, including exceptional completion.
+    assert isinstance(model._get_request_payload([HumanMessage(content=prompt)])["messages"][-1]["content"],str)
+    calls.clear()
+    supported=False
+    prompt,content=run([fid])
+    assert calls == [("catalog","test/active-model")]
+    assert isinstance(content,str) and "unavailable" in content
+    calls.clear()
+    run([])
+    assert calls == []
+
+    async def rejection_test():
+        supported_metadata = dict(selected)
+        # Selected-id mismatch, MIME mismatch, budget, unauthorized owner:
+        # no catalog call or file materialization.
+        for ids, meta in [([uuid4()], selected), ([fid],{**selected,"size":600001}),
+                          ([fid],{**selected,"content_type":"image/svg+xml"})]:
+            urls, _ = await native._selected_native_image_urls(request,owner=owner,selected_ids=ids,attachments=[meta],model=model)
+            assert not urls
+        assert calls == []
+        monkeypatch.setattr(native,"_owner",AsyncMock(return_value="other"))
+        urls, reason = await native._selected_native_image_urls(request,owner=owner,selected_ids=[fid],attachments=[supported_metadata],model=model)
+        assert not urls and reason=="consent_denied" and not calls
+    asyncio.run(rejection_test())

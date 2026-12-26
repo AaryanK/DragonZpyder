@@ -389,10 +389,11 @@ test("Activity presents native workflow receipts and distinguishes requested can
   await expect(activity.getByText("1 of 3 phases recorded")).toBeVisible();
   await activity.getByRole("button",{name:"Workflow details"}).click();
   await expect(activity.getByText("Sources collected")).toBeVisible();
-  const phases=activity.locator(".v4-phase-timeline");
-  await expect(phases.locator("[data-phase-state=verified]")).toContainText("Collect sources");
-  await expect(phases.locator("[data-phase-state=running]")).toContainText("Draft report");
-  await expect(phases.locator("[data-phase-state=waiting]")).toContainText("Finish report");
+  const phases=activity.getByRole("region",{name:"Workflow dependency graph"});
+  await expect(phases.locator("[data-node-id=collect]")).toHaveAttribute("data-node-state","verified");
+  await expect(phases.locator("[data-node-id=draft]")).toHaveAttribute("data-node-state","serial_current");
+  await expect(phases.locator("[data-node-id=finish]")).toHaveAttribute("data-node-state","serial_pending");
+  await expect(activity.getByText(/Legacy serial cursor/)).toBeVisible();
   await expect(activity.getByText(/Objective not independently verified/)).toBeVisible();
   await activity.getByRole("button",{name:"Stop workflow"}).click();
   await expect(activity.getByRole("button",{name:"Confirm stop"})).toBeVisible();
@@ -411,6 +412,99 @@ test("Activity presents native workflow receipts and distinguishes requested can
   await expect(page.locator("#message-input")).toHaveValue(/Mondays at 8 AM/);
   await page.locator("#message-input").fill("");
   await expect(page.getByRole("textbox",{name:"Message DragonZpyder"})).toBeFocused();
+});
+
+test("DAG graph renders fork join, recorded concurrent states, diagnostics and live node updates",async({page})=>{
+  const id="00000000-0000-4000-8000-000000000241";
+  const time="2026-12-25T00:00:00Z",later="2026-12-25T00:00:04Z";
+  let version=0,reads=0;
+  const phases=[
+    {id:"root",title:"Extract",depends_on:[],objective:"Extract values"},
+    {id:"left",title:"Calculate sales",depends_on:["root"]},
+    {id:"right",title:"Calculate costs",depends_on:["root"],run_if:{phase_id:"root",path:["eligible"],equals:true}},
+    {id:"join",title:"Combine figures",depends_on:["left","right"]},
+    {id:"independent",title:"Optional audit",depends_on:["root"],run_if:{phase_id:"root",path:["eligible"],equals:false}}
+  ];
+  const node=(phase_id,state,extra={})=>({phase_id,state,attempts:state==="pending"?0:1,started_at:null,finished_at:null,due_at:null,error_code:null,...extra});
+  const report=phase_id=>({phase_id,sequence:phases.findIndex(p=>p.id===phase_id),created_at:later,report:{answer:phase_id==="left"?"Sales result 42":"Extraction complete",acceptance_verified:true,tool_names:["eval"],successful_step_ids:["calculate"],failed_tool_count:0,chain_output:{value:42}}});
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"DAG fixture"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/v2/personal/goals",r=>r.fulfill({json:{goals:[]}}));
+  await page.route("**/dz/v2/personal/workflows",r=>r.fulfill({json:{durable_dag_preview_enabled:true,workflows:[{goal_id:id,objective:"Compare sales and costs",state:"inflight",completed_phases:1,total_phases:5,updated_at:time,execution_mode:"dag_v1"}]}}));
+  await page.route("**/dz/v2/personal/workflows/"+id,r=>{reads++;return r.fulfill({json:{goal_id:id,state:version?"failed":"inflight",execution_mode:"dag_v1",updated_at:version?later:time,phase_plan:phases,phase_receipts:version?[report("root"),report("left")]:[report("root")],node_states:[
+    node("root","completed",{started_at:time,finished_at:later}),
+    node("left",version?"completed":"running",{started_at:time,finished_at:version?later:null}),
+    node("right",version?"failed":"running",{started_at:time,finished_at:version?later:null,error_code:version?"chain_step_failed":null}),
+    node("join",version?"blocked":"pending"),node("independent",version?"skipped":"pending")
+  ],objective_verified:false}});});
+  await page.goto("/app");
+  await page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Tasks",exact:true}).click();
+  const activity=page.getByRole("region",{name:"Native workflows"});
+  await activity.getByRole("button",{name:"Workflow details"}).click();
+  const analysis=activity.getByRole("region",{name:"Workflow execution analysis"}),graph=analysis.getByRole("region",{name:"Workflow dependency graph"});
+  await expect(graph.locator(".fe15-graph-node")).toHaveCount(5);
+  await expect(graph.locator(".fe15-graph-edges > path")).toHaveCount(5);
+  await expect(graph.locator("[data-node-id=left]")).toHaveAttribute("data-level","1");
+  await expect(graph.locator("[data-node-id=right]")).toHaveAttribute("data-level","1");
+  await expect(graph.locator("[data-from=right][data-to=join]")).toBeAttached();
+  await expect(analysis.getByText("2 nodes reported running in the same recorded snapshot.")).toBeVisible();
+  await expect(analysis.getByRole("progressbar")).toHaveAttribute("value","1");
+  const selected=analysis.getByRole("article",{name:"Selected node details"});
+  await graph.getByRole("button",{name:"Calculate costs · Running"}).focus();
+  await page.keyboard.press("Enter");
+  await expect(selected.getByRole("heading",{name:"Calculate costs",exact:true})).toBeVisible();
+  await expect(selected.getByText("No output, tool or approval receipt returned for this node.")).toBeVisible();
+  const before=reads;version=1;
+  await expect(graph.locator("[data-node-id=right]")).toHaveAttribute("data-node-state","failed",{timeout:10000});
+  expect(reads).toBeGreaterThan(before);
+  await expect(graph.locator("[data-node-id=join]")).toHaveAttribute("data-node-state","blocked");
+  await expect(graph.locator("[data-node-id=independent]")).toHaveAttribute("data-node-state","skipped");
+  await expect(graph.locator("[data-from=right][data-to=join]")).toHaveAttribute("data-node-state","blocked");
+  await expect(selected.getByRole("heading",{name:"Calculate costs",exact:true})).toBeVisible();
+  await expect(selected.getByText("chain_step_failed")).toBeVisible();
+  await expect(selected.getByText("4.0 s")).toBeVisible();
+  await expect(analysis.getByRole("progressbar")).toHaveAttribute("value","5");
+  await analysis.getByRole("button",{name:/Calculate sales Completed/}).click();
+  await expect(selected.getByText("Sales result 42")).toBeVisible();
+  await expect(selected.getByText("eval",{exact:true})).toBeVisible();
+  await page.setViewportSize({width:390,height:844});
+  await expect(graph.getByRole("region",{name:"Scrollable dependency diagram"})).toBeVisible();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(391);
+  await expect(graph.locator(".fe15-graph-scroll")).toBeVisible();
+  expect(await graph.locator(".fe15-graph-scroll").evaluate(el=>el.scrollWidth>el.clientWidth)).toBeTruthy();
+  await activity.getByRole("button",{name:"Create revised workflow"}).click();
+  const builder=page.getByRole("region",{name:"Workflow graph editor"});
+  await expect(builder.getByLabel("Execution mode")).toHaveValue("dag_v1");
+  await expect(builder.getByText(/General agent, Computer, connector and recurring parallel execution are not supported/)).toBeVisible();
+  await expect(builder.getByRole("button",{name:"Prepare revised proposal in chat"})).toBeDisabled();
+  await builder.getByRole("button",{name:"Cancel edits"}).click();
+  await page.getByRole("button",{name:"Build workflow",exact:true}).click();
+  await builder.getByLabel("Execution mode").selectOption("dag_v1");
+  await builder.getByLabel("Workflow objective").fill("Calculate and branch");
+  await builder.getByLabel("Phase instructions").fill("Compare values");
+  const chain=(tool,args)=>JSON.stringify({steps:[{id:"calculate",tool,arguments:args}],result:{source:"calculate",path:["result","value"]}});
+  await builder.getByLabel("Tool chain JSON").fill(chain("web_search",{query:"not allowed"}));
+  await expect(builder.getByRole("button",{name:"Prepare revised proposal in chat"})).toBeDisabled();
+  await builder.getByLabel("Tool chain JSON").fill(chain("workflow_compare",{left:1,right:1}));
+  await builder.getByLabel("Required successful tool step IDs (one per line)").fill("calculate");
+  await builder.getByRole("button",{name:"Add phase"}).click();
+  await builder.getByLabel("Phase instructions").fill("Calculate a number");
+  await builder.getByLabel("Tool chain JSON").fill(chain("workflow_value",{value:42}));
+  await builder.getByLabel("Required successful tool step IDs (one per line)").fill("calculate");
+  await builder.getByLabel("Optional branch condition JSON").fill(JSON.stringify({phase_id:"missing",path:[],equals:true}));
+  await expect(builder.getByRole("button",{name:"Prepare revised proposal in chat"})).toBeDisabled();
+  await builder.getByLabel("Optional branch condition JSON").fill(JSON.stringify({phase_id:"phase_1",path:[],equals:true}));
+  await builder.getByLabel("Wait after prerequisites finish (seconds)").fill("3");
+  await expect(builder.getByRole("button",{name:"Prepare revised proposal in chat"})).toBeEnabled();
+  await builder.getByRole("button",{name:"Prepare revised proposal in chat"}).click();
+  const draft=await page.locator("#message-input").inputValue();
+  const plan=JSON.parse(draft.slice(draft.indexOf("\n")+1));
+  expect(plan.execution_mode).toBe("dag_v1");
+  expect(plan.phases[1].run_if).toEqual({phase_id:"phase_1",path:[],equals:true});
+  expect(plan.phases[1].wait_after_dependencies_seconds).toBe(3);
 });
 
 test("Library lists authenticated files with real download destinations and filters",async({page})=>{
@@ -2896,11 +2990,18 @@ test("FE15 responsive visual review matrix",async({page},testInfo)=>{
     const nav=page.getByRole("navigation",{name:"Main navigation"});
     await expect(nav).toBeVisible();
     await page.getByRole("button",{name:"Open attachment and input menu"}).click();
-    await expect(page.getByRole("group",{name:"Input options"})).toBeVisible();
+    const menu=page.getByRole("group",{name:"Input options"});
+    await expect(menu).toBeVisible();
+    await expect(menu.getByText("Gmail",{exact:true})).toBeVisible();
+    const menuLogo=menu.locator('img[data-provider-brand="googlegmail"]').first();
+    await expect(menuLogo).toBeVisible();
+    await expect.poll(()=>menuLogo.evaluate(el=>el.complete&&el.naturalWidth>0)).toBe(true);
+    await expect.poll(()=>page.locator(".v4-welcome-content h1").evaluate(el=>el.getBoundingClientRect().top>=document.querySelector(".workspace-head").getBoundingClientRect().bottom-1)).toBe(true);
     await capture("composer",viewport.width);
     await page.keyboard.press("Escape");
     await showAdvancedRail(page);
     for(const [label,selector] of [["Apps",".fe15-app-name"],["Files",".fe15-file-visual"],["Tasks",".v4-task-card"],["Computer",".v4-computer-page"],["Customize",".fe15-appearance-layout"]]){
+      if(viewport.width<=750&&!["Tasks","Files"].includes(label))await showAdvancedRail(page);
       await nav.getByRole("button",{name:label,exact:true}).click();
       await expect(page.locator(selector).first()).toBeVisible();
       if(label==="Apps"){const logo=page.locator('img[data-provider-brand="googlegmail"]').first();await expect(logo).toBeVisible();await expect.poll(()=>logo.evaluate(el=>el.complete&&el.naturalWidth>0)).toBe(true);}
@@ -3694,8 +3795,9 @@ test("Revoked Google service exposes reconnect and selects only its own explicit
   await expect(setup.getByRole("checkbox",{name:"Google Contacts",exact:true})).toBeChecked();
   await expect(setup.getByRole("checkbox",{name:"Google Contacts",exact:true})).toBeFocused();
   await expect(setup.getByRole("checkbox",{name:"Google Drive",exact:true})).not.toBeChecked();
-  await expect(setup.getByRole("checkbox",{name:"contacts.readonly",exact:true})).toBeChecked();
-  await expect(setup.getByRole("button",{name:"Authorize selected Workspace services"})).toBeEnabled();
+  await setup.getByText("Advanced: exact read permissions (1)",{exact:true}).click();
+  await expect(setup.getByRole("checkbox",{name:/contacts\.readonly/})).toBeChecked();
+  await expect(setup.getByRole("button",{name:"Review selected permissions"})).toBeEnabled();
   await expect(apps.getByRole("checkbox",{name:"Gmail",exact:true})).toBeEnabled();
   expect(starts).toBe(0);
 });
@@ -4198,4 +4300,326 @@ test("Russian shell is readable on a narrow viewport and offline draft is not di
   await expect(input).toHaveValue("Тестовый черновик");
   await expect(page.locator("#status-text")).toHaveText("Подключение восстановлено");
   expect(calls).toEqual([]);
+});
+
+
+test("long chat title and fixed mobile destinations remain reachable across themes and viewport widths",async({page},testInfo)=>{
+ const cid="00000000-0000-4000-8000-000000000911";
+ const title="Synthetic DZQA-4FBD-SPEECH: use native speech synthesis capability to read this unusually long conversation title, without covering any controls";
+ const snapshot={revision:1,preferences:{locale:"en",fontScale:125,theme:"light"}};
+ await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+ await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+ await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{id:"long-header",display_name:"Header fixture"}}));
+ await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{computer_enabled:true,artifacts_enabled:true,durable_workflows_enabled:true}}));
+ await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id:cid,title}]}}));
+ await page.route("**/dz/v2/personal/conversations/"+cid+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",content:"Header fixture"}]}}));
+ await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+ await page.route("**/dz/v2/personal/projects",r=>r.fulfill({json:{projects:[]}}));
+ await page.route("**/dz/v2/personal/appearance",r=>r.fulfill({json:snapshot}));
+ await page.route("**/dz/v2/personal/computer/allocations",r=>r.fulfill({json:{active:0,reserved:0,uncertain:0,retained:0}}));
+ await page.goto("/app");
+ const header=page.locator(".workspace-head"),heading=header.locator(".workspace-breadcrumb strong"),nav=page.getByRole("navigation",{name:"Main navigation"});
+ await expect(heading).toHaveText(title);
+ await expect(heading).toHaveAttribute("title",title);
+ for(const width of [320,390,674,1365]){
+   await page.setViewportSize({width,height:width<750?844:900});
+   for(const theme of ["light","dark"]){
+     await page.evaluate(v=>document.documentElement.dataset.workspaceTheme=v,theme);
+     if(width<=820)await expect(header.getByRole("button",{name:"More chat actions"})).toBeVisible();
+     else await expect(header.getByRole("button",{name:"More chat actions"})).toHaveCount(0);
+     await expect.poll(()=>header.evaluate(el=>{
+       const parent=el.getBoundingClientRect(),title=el.querySelector(".workspace-breadcrumb strong").getBoundingClientRect();
+       const buttons=[...el.querySelectorAll("button")].filter(b=>b.getClientRects().length&&getComputedStyle(b).visibility==="visible").map(b=>b.getBoundingClientRect());
+       const overlap=(a,b)=>Math.min(a.right,b.right)-Math.max(a.left,b.left)>1&&Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top)>1;
+       return title.width>20&&title.left>=parent.left-1&&title.right<=parent.right+1&&
+         buttons.every(b=>b.left>=parent.left-1&&b.right<=parent.right+1&&!overlap(title,b))&&
+         buttons.every((a,i)=>buttons.slice(i+1).every(b=>!overlap(a,b)));
+     })).toBe(true);
+     await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
+     if(width<=820){
+       const more=header.getByRole("button",{name:"More chat actions"});
+       await more.focus();await page.keyboard.press("Enter");
+       await expect(more).toHaveAttribute("aria-expanded","true");
+       for(const name of ["Preview research desk","Open command palette","Approvals"])await expect(header.getByRole("button",{name,exact:true})).toBeVisible();
+       const pop=header.locator("#dz-head-extra");
+       await expect.poll(()=>pop.evaluate(el=>{const r=el.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight;})).toBe(true);
+       await page.keyboard.press("Escape");await expect(more).toBeFocused();
+       await expect(more).toHaveAttribute("aria-expanded","false");
+     }
+     if(width<=750){
+       const core=async()=>nav.evaluate(el=>{
+          const r=el.getBoundingClientRect();
+          const items=[...el.children].filter(x=>x.matches("button,a")).map(x=>x.getBoundingClientRect());
+          return items.length===6&&items.every(b=>b.width>=40&&b.left>=r.left&&b.right<=r.right&&b.left>=0&&b.right<=innerWidth);
+       });
+       await expect.poll(core).toBe(true);
+       const more=nav.getByRole("button",{name:"More tools",exact:true});
+       await more.focus();await page.keyboard.press("Enter");
+       await expect(more).toHaveAttribute("aria-expanded","true");
+       await expect(nav.getByRole("button",{name:"Computer",exact:true})).toBeVisible();
+       await expect.poll(core).toBe(true);
+       await page.keyboard.press("Escape");await expect(more).toBeFocused();
+       await expect(more).toHaveAttribute("aria-expanded","false");
+       await more.click();await nav.getByRole("button",{name:"Computer",exact:true}).click();
+       await expect(page.getByRole("region",{name:"Computer workspace"})).toBeVisible();
+       await expect.poll(core).toBe(true);
+       await nav.getByRole("button",{name:"Chat",exact:true}).click();
+       await expect(heading).toHaveText(title);
+     }
+     await page.screenshot({path:testInfo.outputPath("long-header-"+width+"-"+theme+".png"),animations:"disabled"});
+   }
+ }
+ await page.setViewportSize({width:320,height:844});
+ await header.getByRole("button",{name:"Rename conversation"}).click();
+ const editor=header.getByRole("textbox",{name:"Conversation title"});
+ await expect(editor).toHaveValue(title);
+ await editor.fill("Renamed fixture");
+ await expect(header.getByRole("button",{name:"Save",exact:true})).toBeVisible();
+ await header.getByRole("button",{name:"Cancel",exact:true}).click();
+ await expect(heading).toHaveText(title);
+ for(const locale of ["ru","ar"]){
+   snapshot.revision++;snapshot.preferences.locale=locale;
+   await page.reload();
+   await expect(page.locator("html")).toHaveAttribute("data-dz-locale",locale);
+   await expect(heading).toHaveText(title);
+   for(const width of [320,390,674]){
+     await page.setViewportSize({width,height:844});
+     const localizedNav=page.locator(".v4-rail");
+     await expect(localizedNav).toHaveAttribute("dir",locale==="ar"?"rtl":"ltr");
+     await expect.poll(()=>localizedNav.evaluate(el=>{
+       const r=el.getBoundingClientRect(),items=[...el.children].filter(x=>x.matches("button,a")).map(x=>x.getBoundingClientRect());
+       return items.length===6&&items.every(b=>b.left>=r.left&&b.right<=r.right&&b.width>=40);
+     })).toBe(true);
+     await expect.poll(()=>header.evaluate(el=>{
+       const title=el.querySelector(".workspace-breadcrumb strong").getBoundingClientRect();
+       return title.width>20&&[...el.querySelectorAll("button")].filter(b=>b.getClientRects().length).every(b=>{
+         const r=b.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth&&(Math.min(title.right,r.right)-Math.max(title.left,r.left)<=1||Math.min(title.bottom,r.bottom)-Math.max(title.top,r.top)<=1);
+       });
+     })).toBe(true);
+     const more=header.locator(".dz-head-more");await more.click();
+     await expect(header.locator("#dz-head-extra")).toBeVisible();
+     await page.keyboard.press("Escape");await expect(more).toBeFocused();
+   }
+   await page.screenshot({path:testInfo.outputPath("long-header-"+locale+".png"),animations:"disabled"});
+ }
+});
+
+test("Google permissions are explicit, narrow, and responsive in both themes",async({page})=>{
+  await page.context().addCookies([{name:"__Host-dz_csrf",value:"test",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
+  const prefix="https://www.googleapis.com/auth/";
+  const providers=[
+    ["googlegmail",["gmail.readonly","gmail.compose","gmail.modify","gmail.settings.basic"]],
+    ["googledrive",["drive.readonly","drive.file"]],
+    ["googledocs",["drive.readonly","drive.file","documents.readonly","documents"]],
+    ["googlesheets",["drive.readonly","drive.file","spreadsheets.readonly","spreadsheets"]],
+    ["googleslides",["drive.readonly","drive.file","presentations.readonly","presentations"]],
+    ["googlecalendar",["calendar.events.readonly","calendar.events.freebusy","calendar.events"]],
+    ["googlepeople",["contacts.readonly"]],
+    ["googletasks",["tasks.readonly","tasks"]],
+    ["googlechat",["chat.messages.readonly","chat.messages.create","chat.users.readstate","chat.users.spacesettings"]]
+  ].map(([provider_id,scopes])=>({provider_id,requested_scopes:scopes.map(x=>prefix+x)}));
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Consent fixture"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/internal/mcp/providers",r=>r.fulfill({json:{providers}}));
+  await page.route("**/dz/internal/mcp/connections",r=>r.fulfill({json:{connections:[]}}));
+  const requests=[];
+  await page.route("**/dz/internal/mcp/connections/*/start",r=>{
+    requests.push({path:new URL(r.request().url()).pathname,payload:r.request().postDataJSON()});
+    return r.fulfill({status:400,json:{detail:"Synthetic authorization stopped"}});
+  });
+  await page.addInitScript(()=>{
+    // No external popup or live authorization is performed in this fixture.
+    window.open=()=>({closed:false,opener:null,location:{replace(){}},close(){this.closed=true;}});
+  });
+  await page.goto("/app");
+  await showAdvancedRail(page);
+  await page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Apps",exact:true}).click();
+  const setup=page.getByRole("region",{name:"Google Workspace setup"});
+  const gmail=setup.locator('[data-workspace-provider="googlegmail"]');
+  const chat=setup.locator('[data-workspace-provider="googlechat"]');
+  await expect(setup.locator("[data-workspace-provider]")).toHaveCount(9);
+  await expect(setup.getByRole("button",{name:"Review selected permissions"})).toBeDisabled();
+  await gmail.getByRole("checkbox",{name:"Gmail",exact:true}).focus();
+  await page.keyboard.press("Space");
+  await expect(gmail.getByRole("radio",{name:/Read only/})).toBeChecked();
+  await expect(gmail.getByRole("checkbox",{name:/gmail\.compose/})).toHaveCount(0);
+  await gmail.getByRole("radio",{name:/Read and make/}).check();
+  await expect(gmail.getByRole("checkbox",{name:/gmail\.compose/})).not.toBeChecked();
+  await gmail.getByRole("checkbox",{name:/gmail\.compose/}).check();
+  await gmail.getByRole("radio",{name:/Read only/}).check();
+  await gmail.getByRole("radio",{name:/Read and make/}).check();
+  await expect(gmail.getByRole("checkbox",{name:/gmail\.compose/})).not.toBeChecked();
+  await gmail.getByRole("radio",{name:/Read only/}).check();
+  await chat.getByRole("checkbox",{name:"Google Chat",exact:true}).check();
+  await chat.getByText("Advanced: exact read permissions (1)",{exact:true}).click();
+  await expect(chat.getByRole("checkbox",{name:/chat\.messages\.readonly/})).toBeChecked();
+  await expect(chat.getByRole("checkbox",{name:/chat\.users\.readstate/})).toHaveCount(0);
+  for(const theme of ["light","dark"]){
+    await page.evaluate(value=>document.documentElement.dataset.workspaceTheme=value,theme);
+    for(const width of [1365,390,320]){
+      await page.setViewportSize({width,height:850});
+      expect(await setup.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+      expect(await gmail.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+      const logo=await gmail.locator("[data-provider-brand]").boundingBox();
+      expect(logo.width).toBeGreaterThanOrEqual(30);
+      expect(logo.height).toBeGreaterThanOrEqual(30);
+    }
+  }
+  await chat.getByRole("checkbox",{name:"Google Chat",exact:true}).uncheck();
+  await setup.getByRole("button",{name:"Review selected permissions"}).click();
+  const review=setup.getByRole("region",{name:"Review Google permissions"});
+  await expect(review.getByText("Gmail · Read only")).toBeVisible();
+  expect(requests).toHaveLength(0);
+  await review.getByRole("button",{name:"Continue to Google"}).click();
+  await expect.poll(()=>requests.length).toBe(1);
+  expect(requests[0]).toEqual({path:"/dz/internal/mcp/connections/googlegmail/start",payload:{label:"",automatic_chat:true,automatic_actions:false,requested_scopes:[prefix+"gmail.readonly"]}});
+  const progress=page.getByRole("region",{name:"Google connection progress"});
+  await expect(progress.getByRole("button",{name:"Retry Gmail"})).toBeEnabled();
+  await progress.getByRole("button",{name:"Edit remaining permissions"}).click();
+  await gmail.getByRole("radio",{name:/Read and make/}).check();
+  await gmail.getByRole("checkbox",{name:/gmail\.compose/}).check();
+  await setup.getByRole("button",{name:"Review selected permissions"}).click();
+  await expect(review.getByText("Gmail · Selected changes")).toBeVisible();
+  await expect(review.getByText("gmail.compose", {exact:true})).toBeVisible();
+  await expect(review.getByText("gmail.modify", {exact:true})).toHaveCount(0);
+  expect(requests).toHaveLength(1);
+  await review.getByRole("button",{name:"Continue to Google"}).click();
+  await expect.poll(()=>requests.length).toBe(2);
+  expect(requests[1].payload).toEqual({label:"",automatic_chat:true,automatic_actions:true,requested_scopes:[prefix+"gmail.readonly",prefix+"gmail.compose"]});
+});
+
+test("inline Google connection reviews exact scopes before starting and rejects broader redirects",async({page})=>{
+  await page.context().addCookies([{name:"__Host-dz_csrf",value:"test",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
+  const cid="00000000-0000-4000-8000-000000000297",resumeId="00000000-0000-5000-8000-000000000298";
+  const prefix="https://www.googleapis.com/auth/",requests=[],starts=[];
+  await page.addInitScript(()=>{
+    window.googleFixtureNavigations=[];
+    window.open=()=>({closed:false,opener:null,location:{replace(url){window.googleFixtureNavigations.push(url);}},close(){this.closed=true;}});
+  });
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{request_ledger_enabled:true,agent_stream_enabled:true,automatic_tools_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true,request_ledger_enabled:true,agent_stream_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Google consent fixture"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id:cid,title:"Google consent test"}]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/v2/personal/conversations/"+cid+"/messages",r=>r.fulfill({json:{messages:[]}}));
+  await page.route("**/dz/v2/personal/conversations/"+cid+"/workflow-results",r=>r.fulfill({json:{workflow_results:[],mcp_action_updates:[]}}));
+  await page.route("**/dz/internal/mcp/providers",r=>r.fulfill({json:{providers:[{provider_id:"googlegmail",requested_scopes:[prefix+"gmail.readonly",prefix+"gmail.compose",prefix+"gmail.modify"]}]}}));
+  await page.route("**/dz/internal/mcp/connections",r=>r.fulfill({json:{connections:[]}}));
+  await page.route("**/dz/internal/mcp/connections/googlegmail/start",r=>{
+    starts.push(r.request().postDataJSON());
+    return r.fulfill({json:{authorization_url:"https://accounts.google.com/o/oauth2/v2/auth?scope="+encodeURIComponent(prefix+"gmail.readonly "+prefix+"gmail.compose "+prefix+"gmail.modify")}});
+  });
+  await page.route("**/dz/v2/personal/chat/stream",r=>{
+    requests.push(r.request().postDataJSON());
+    const response={dispatch:"dragonzpyder_first_party",conversation_id:cid,message:"Connect Gmail to continue.",status:"incomplete",termination_reason:"external_connection_required",mcp_connection_request:{provider_id:"googlegmail",mode:"connect",resume_id:resumeId}};
+    return r.fulfill({contentType:"text/event-stream",body:"data: "+JSON.stringify({type:"done",response})+"\n\n"});
+  });
+  await page.goto("/app");
+  await page.getByRole("button",{name:"Google consent test",exact:true}).click();
+  await page.locator("#message-input").fill("Find recent emails.");
+  await page.locator("#composer").evaluate(form=>form.requestSubmit());
+  const card=page.getByRole("region",{name:"Connect app to continue"});
+  await expect(card.getByRole("button",{name:"Review app permissions"})).toBeVisible();
+  expect(starts).toHaveLength(0);
+  await card.getByRole("button",{name:"Review app permissions"}).click();
+  await expect(card.getByRole("radio",{name:/Read only/})).toBeChecked();
+  await card.getByRole("radio",{name:/Read and make/}).check();
+  await expect(card.getByRole("checkbox",{name:/gmail\.compose/})).not.toBeChecked();
+  await card.getByRole("radio",{name:/Read only/}).check();
+  expect(starts).toHaveLength(0);
+  await card.getByRole("button",{name:"Continue to Google"}).click();
+  await expect(card.getByText("Invalid provider authorization URL.")).toBeVisible();
+  expect(starts).toEqual([{label:"",automatic_chat:true,automatic_actions:false,requested_scopes:[prefix+"gmail.readonly"]}]);
+  expect(await page.evaluate(()=>window.googleFixtureNavigations)).toEqual([]);
+  expect(requests).toHaveLength(1);
+});
+
+test("Google batch preserves reviewed scopes across reload, detached popup, cancellation and retry",async({page})=>{
+  const prefix="https://www.googleapis.com/auth/";
+  const owner="google-batch-owner";
+  await page.context().addCookies([{name:"__Host-dz_csrf",value:"test",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
+  await page.addInitScript(()=>{
+    window.googleBatchNavigations=[];
+    window.open=()=>({closed:false,opener:null,location:{replace(url){window.googleBatchNavigations.push(url);}},close(){this.closed=true;}});
+    // A real cross-origin popup may look closed to its initiator. Simulate
+    // that immediately; service completion must depend only on owner receipts.
+    const oldOpen=window.open;window.open=()=>{const win=oldOpen();const replace=win.location.replace;win.location.replace=url=>{replace(url);win.closed=true;};return win;};
+  });
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{id:owner,display_name:"Google batch fixture"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  const providers=[
+    {provider_id:"googlegmail",requested_scopes:[prefix+"gmail.readonly",prefix+"gmail.compose"]},
+    {provider_id:"googledrive",requested_scopes:[prefix+"drive.readonly",prefix+"drive.file"]},
+    {provider_id:"googletasks",requested_scopes:[prefix+"tasks.readonly",prefix+"tasks"]}];
+  await page.route("**/dz/internal/mcp/providers",r=>r.fulfill({json:{providers}}));
+  const starts=[],cancels=[],accounts=[];
+  await page.route("**/dz/internal/mcp/connections",r=>r.fulfill({json:{connections:accounts}}));
+  await page.route("**/dz/internal/mcp/connections/*/start",r=>{
+    const provider=new URL(r.request().url()).pathname.split("/").at(-2);
+    const payload=r.request().postDataJSON(),attempt_id=starts.length.toString(16).padStart(64,"a");
+    starts.push({provider,payload,attempt_id});
+    return r.fulfill({json:{attempt_id,authorization_url:"https://accounts.google.com/o/oauth2/v2/auth?scope="+encodeURIComponent(payload.requested_scopes.join(" "))}});
+  });
+  await page.route("**/dz/internal/mcp/connections/*/cancel-attempt",r=>{
+    cancels.push(r.request().postDataJSON());
+    return r.fulfill({json:{cancelled:true}});
+  });
+  const finish=i=>{
+    const {provider,payload}=starts[i];
+    accounts.push({provider_id:provider,connection_id:"c"+String(i+1).repeat(30),status:"active",automatic_chat:true,automatic_actions:payload.automatic_actions,scopes:payload.requested_scopes});
+  };
+  const openApps=async()=>{
+    await showAdvancedRail(page);
+    await page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Apps",exact:true}).click();
+  };
+  await page.goto("/app");await openApps();
+  const setup=page.getByRole("region",{name:"Google Workspace setup"});
+  for(const label of ["Gmail","Google Drive","Google Tasks"])await setup.getByRole("checkbox",{name:label,exact:true}).check();
+  const drive=setup.locator('[data-workspace-provider="googledrive"]');
+  await drive.getByRole("radio",{name:/Read and make/}).check();
+  await drive.getByRole("checkbox",{name:/drive\.file/}).check();
+  await setup.getByRole("button",{name:"Review selected permissions"}).click();
+  expect(starts).toHaveLength(0);
+  await setup.getByRole("button",{name:"Continue to Google"}).click();
+  const progress=page.getByRole("region",{name:"Google connection progress"});
+  await expect(progress.getByText("Waiting for Gmail.",{exact:false})).toBeVisible();
+  await expect.poll(()=>starts.length).toBe(1);
+  await expect(progress.getByRole("button",{name:"Continue to Google Drive"})).toHaveCount(0);
+  finish(0);
+  await expect(progress.getByText("1 of 3 services connected")).toBeVisible();
+  expect(starts).toHaveLength(1);
+  // Preserve exact remaining scopes and receipt state after browser reload.
+  await page.reload();await openApps();
+  await expect(progress.getByText("1 of 3 services connected")).toBeVisible();
+  await progress.getByRole("button",{name:"Continue to Google Drive"}).click();
+  await expect.poll(()=>starts.length).toBe(2);
+  expect(starts[1].payload).toEqual({label:"",automatic_chat:true,automatic_actions:true,requested_scopes:[prefix+"drive.readonly",prefix+"drive.file"]});
+  await expect(progress.getByRole("button",{name:"Cancel pending authorization"})).toBeEnabled();
+  // Denied/closed provider window: no automatic retry or duplicate launch.
+  await progress.getByRole("button",{name:"Check connection"}).click();
+  expect(starts).toHaveLength(2);
+  await progress.getByRole("button",{name:"Cancel pending authorization"}).click();
+  await expect(progress.getByRole("button",{name:"Retry Google Drive"})).toBeEnabled();
+  expect(cancels).toEqual([{attempt_id:starts[1].attempt_id}]);
+  await progress.getByRole("button",{name:"Retry Google Drive"}).click();
+  await expect.poll(()=>starts.length).toBe(3);
+  expect(starts[2].payload).toEqual(starts[1].payload);
+  finish(2);
+  await expect(progress.getByText("2 of 3 services connected")).toBeVisible();
+  await progress.getByRole("button",{name:"Continue to Google Tasks"}).click();
+  await expect.poll(()=>starts.length).toBe(4);
+  expect(starts[3].payload).toEqual({label:"",automatic_chat:true,automatic_actions:false,requested_scopes:[prefix+"tasks.readonly"]});
+  finish(3);
+  await expect(progress.getByText("3 of 3 services connected")).toBeVisible();
+  expect(starts.map(x=>x.provider)).toEqual(["googlegmail","googledrive","googledrive","googletasks"]);
+  await progress.getByRole("button",{name:"Done"}).click();
+  await expect(progress).toHaveCount(0);
+  expect(accounts).toHaveLength(3);
 });

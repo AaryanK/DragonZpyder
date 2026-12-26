@@ -267,6 +267,8 @@ test("V4 navigation, phone composer and context panel work in both themes", asyn
       const composer=await page.locator("#composer").boundingBox();
       const dock=await rail.boundingBox();
       if(width<500)expect(composer.y+composer.height).toBeLessThanOrEqual(dock.y+1);
+      const navMore=rail.getByRole("button",{name:"More tools",exact:true});
+      if (await navMore.getAttribute("aria-expanded")!=="true") await navMore.click();
       await rail.getByRole("button",{name:"Computer",exact:true}).click();
       await expect(page.getByRole("region",{name:"Computer workspace"})).toBeVisible();
       await page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Chat",exact:true}).click();

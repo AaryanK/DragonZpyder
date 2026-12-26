@@ -31,6 +31,18 @@ export function validWorkflowReview(record,requestId,conversationId){
     }else if(!workflowRelativeTiming(plan))return false;
   }
   if(!plan.phases.every((p,i)=>{const timing=workflowPhaseTiming(p);return timing!==null&&(i>0||timing.value===0);}))return false;
+  if(plan.execution_mode!=null&&!["serial","dag_v1"].includes(plan.execution_mode))return false;
+  if(plan.execution_mode==="dag_v1"){
+    if(record.kind!=="finite"||plan.allow_computer||plan.allow_media||plan.attachment_ids.length||plan.mcp_connection_ids.length)return false;
+    const seen=new Set();
+    for(const p of plan.phases){
+      const deps=p.depends_on??[],wait=p.wait_after_dependencies_seconds??0,condition=p.run_if;
+      if(typeof p.id!=="string"||!/^[a-z][a-z0-9_]{0,39}$/.test(p.id)||seen.has(p.id)||!Array.isArray(deps)||deps.length>5||new Set(deps).size!==deps.length||deps.some(id=>!seen.has(id))||!boundedInt(wait,0,604800)||wait&&!deps.length||workflowPhaseTiming(p).value!==0)return false;
+      if(condition!=null&&(!condition||typeof condition!=="object"||!deps.includes(condition.phase_id)||!Array.isArray(condition.path)||condition.path.length>12||condition.path.some(k=>!(typeof k==="string"&&k.length||Number.isInteger(k)&&k>=0))||typeof condition.equals!=="boolean"))return false;
+      if(!p.tool_chain||!Array.isArray(p.tool_chain.steps)||!p.tool_chain.steps.length||!p.tool_chain.result||Array.isArray(p.required_artifact_names)&&p.required_artifact_names.length)return false;
+      seen.add(p.id);
+    }
+  }
   return typeof record.digest==="string"&&/^[a-f0-9]{64}$/.test(record.digest);
 }
 export function validMcpAppResults(value){

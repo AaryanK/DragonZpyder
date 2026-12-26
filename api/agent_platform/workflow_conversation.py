@@ -100,7 +100,7 @@ async def results(db, owner, conversation_id, limit=100):
     try:
         failures = await db.fetch("""
             SELECT goal_id,next_sequence,state,blocked_reason,updated_at,
-                   plan->>'objective' AS objective,
+                   plan->>'objective' AS objective, plan->>'execution_mode' AS execution_mode,
                    to_jsonb(w)->'failure_report' AS failure_report
             FROM dz_native_workflows w
             WHERE owner_id=$1 AND conversation_id=$2 AND state IN ('blocked','uncertain')
@@ -113,7 +113,11 @@ async def results(db, owner, conversation_id, limit=100):
         report = as_json(row["failure_report"]) if row["failure_report"] else {}
         report = report if isinstance(report, dict) else {}
         reason = row["blocked_reason"] or "failure_reason_unavailable"
-        content = report.get("content") or failure_content(row["state"], reason, seq)
+        content = report.get("content")
+        if not content:
+            content = ("DAG workflow "+row["state"]+": "+reason+
+                       ". Inspect individual node receipts; independent completed nodes were preserved."
+                       if row.get("execution_mode")=="dag_v1" else failure_content(row["state"], reason, seq))
         out.append({
             "id": f"workflow-result:{row['goal_id']}:failure:{seq}",
             "conversation_id": str(conversation_id),

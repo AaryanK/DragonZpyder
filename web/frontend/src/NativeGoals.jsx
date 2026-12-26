@@ -71,7 +71,76 @@ function ConnectorGrantPanel({detail,onChange,session}){
         <div className="dz-center-row-actions"><button type="button" disabled={busy} onClick={()=>void approve()}>Approve exact workflow access</button><button type="button" disabled={busy} onClick={()=>setReview(null)}>Cancel review</button></div></>}</>}
   </section>;
 }
-function NativeWorkflowActivity({dashboard=false,filter="All",query="",requestedWorkflow=null,session,onClone}={}){
+// Receipt-first execution projection. Legacy cursor metadata is not a per-node running or failed receipt.
+const nodeLabels={pending:"Queued",ready:"Ready",running:"Running",waiting:"Waiting",completed:"Completed",failed:"Failed",blocked:"Blocked",skipped:"Skipped",cancelled:"Cancelled",unknown:"Not recorded",verified:"Acceptance verified",recorded:"Receipt recorded",serial_current:"Current serial phase",serial_pending:"Not yet recorded"};
+const validTime=value=>typeof value==="string"&&Number.isFinite(Date.parse(value));
+const elapsed=(start,end)=>{
+  if(!validTime(start)||!validTime(end)||Date.parse(end)<Date.parse(start))return "Not recorded";
+  const seconds=(Date.parse(end)-Date.parse(start))/1000;
+  return seconds<60?seconds.toFixed(1)+" s":Math.floor(seconds/60)+"m "+Math.floor(seconds%60)+"s";
+};
+function WorkflowExecutionInspector({detail}){
+  const nodes=Array.isArray(detail.phase_plan)?detail.phase_plan:[];
+  const dag=detail.execution_mode==="dag_v1",legacy=detail.execution_mode==null||detail.execution_mode==="serial";
+  const [selected,setSelected]=useState(null);
+  const receipts=Array.isArray(detail.phase_receipts)?detail.phase_receipts:[];
+  const states=new Map(nodes.map((node,i)=>{
+    const receipt=receipts.find(r=>r.phase_id===node.id);
+    const observed=Array.isArray(detail.node_states)?detail.node_states.find(r=>r.phase_id===node.id):null;
+    let state="unknown";
+    if(dag)state=observed&&Object.hasOwn(nodeLabels,observed.state)&&!["verified","recorded","serial_current","serial_pending"].includes(observed.state)?observed.state:"unknown";
+    else if(legacy)state=receipt?.report?.acceptance_verified===true?"verified":receipt?"recorded":detail.state==="inflight"&&i===detail.completed_phases?"serial_current":"serial_pending";
+    return [node.id,{state,label:nodeLabels[state],receipt,observed}];
+  }));
+  const chosen=nodes.find(n=>n.id===selected)||nodes.find(n=>states.get(n.id).state==="running")||nodes.find(n=>states.get(n.id).receipt)||nodes[0];
+  const current=chosen&&states.get(chosen.id);
+  const counts=Object.create(null);
+  states.forEach(s=>{counts[s.state]=(counts[s.state]||0)+1;});
+  const settled=dag?["completed","failed","blocked","skipped","cancelled"].reduce((n,k)=>n+(counts[k]||0),0):Array.from(states.values()).filter(s=>s.receipt).length;
+  const report=current?.receipt?.report;
+  if(!nodes.length)return <p>No phase plan was returned.</p>;
+  return <section className="fe15-execution-inspector" aria-label="Workflow execution analysis">
+    <header><strong>{dag?"Dependency-based workflow":legacy?"Sequential workflow":"Unrecognized workflow mode"}</strong><p>{dag?"Deterministic DAG · last recorded per-node execution states":legacy?"Legacy serial cursor · per-node start and finish times are not available unless recorded":"No execution-mode evidence is available for this record"}</p></header>
+    <div className="fe15-execution-progress" aria-live="polite">
+      <label>Recorded progress <progress aria-label="Settled workflow nodes" value={Math.min(settled,nodes.length)} max={nodes.length}/></label>
+      <strong>{Math.min(settled,nodes.length)} / {nodes.length} {dag?"settled":"receipts"}</strong>
+      <ul aria-label="Recorded node status counts">{Object.entries(counts).map(([state,count])=><li key={state} data-node-state={state}><span aria-hidden="true" className="fe15-state-dot"/>{nodeLabels[state]}: {count}</li>)}</ul>
+    </div>
+    <WorkflowDependencyGraph mode={dag?"dag_v1":"serial"} nodes={nodes} states={states} selected={chosen?.id} onSelect={setSelected}/>
+    {dag&&(counts.running||0)>1&&<p role="status">{counts.running} nodes reported running in the same recorded snapshot.</p>}
+    <div className="fe15-node-list" aria-label="Workflow node list">
+      {nodes.map(n=><button key={n.id} type="button" aria-pressed={chosen?.id===n.id} onClick={()=>setSelected(n.id)}><span className="fe15-state-dot" data-node-state={states.get(n.id)?.state} aria-hidden="true"/>{n.title||n.id}<small>{states.get(n.id)?.label}</small></button>)}
+    </div>
+    {chosen&&<article className="fe15-node-detail" aria-label="Selected node details">
+      <h4>{chosen.title||chosen.id}</h4><p data-node-state={current.state}><span className="fe15-state-dot" aria-hidden="true"/> {current.label}</p>
+      <dl>
+        <dt>Node ID</dt><dd>{chosen.id}</dd><dt>Prerequisites</dt><dd>{Array.isArray(chosen.depends_on)&&chosen.depends_on.length?chosen.depends_on.join(", "):"None declared"}</dd>
+        <dt>Started</dt><dd>{stamp(current.observed?.started_at)}</dd><dt>Finished</dt><dd>{stamp(current.observed?.finished_at)}</dd>
+        <dt>Elapsed (recorded)</dt><dd>{elapsed(current.observed?.started_at,current.observed?.finished_at)}</dd>
+        <dt>Due</dt><dd>{stamp(current.observed?.due_at)}</dd><dt>Attempts</dt><dd>{Number.isInteger(current.observed?.attempts)?current.observed.attempts:"Not recorded"}</dd>
+        <dt>Diagnostic</dt><dd>{current.observed?.error_code||"No node diagnostic returned"}</dd>
+        <dt>Phase receipt</dt><dd>{current.receipt?stamp(current.receipt.created_at):"Not returned"}</dd>
+        <dt>Acceptance</dt><dd>{report?.acceptance_verified===true?"Verified":report?"Not verified":"Not recorded"}</dd>
+      </dl>
+      <h5>Planned inputs and checks</h5><p>{chosen.objective||chosen.title||"No instructions returned"}</p>
+      {chosen.run_if&&<p>Conditional on {chosen.run_if.phase_id} · path {JSON.stringify(chosen.run_if.path)} · equals {String(chosen.run_if.equals)}</p>}
+      {chosen.wait_after_dependencies_seconds>0&&<p>Delay {chosen.wait_after_dependencies_seconds} seconds after prerequisites.</p>}
+      {Array.isArray(chosen.required_artifact_names)&&chosen.required_artifact_names.length>0&&<p>Required files: {chosen.required_artifact_names.join(", ")}</p>}
+      {typeof chosen.expected_answer==="string"&&<p>Expected answer: {chosen.expected_answer}</p>}
+      {Array.isArray(chosen.required_tool_steps)&&chosen.required_tool_steps.length>0&&<p>Required tool steps: {chosen.required_tool_steps.join(", ")}</p>}
+      {chosen.tool_chain&&<details><summary>Frozen planned tool chain (not executed inputs)</summary><pre>{JSON.stringify(chosen.tool_chain,null,2)}</pre></details>}
+      <h5>Recorded output and tool receipt</h5>
+      {report?<><p>{report.answer||"No answer returned"}</p>{Object.hasOwn(report,"chain_output")&&<details><summary>Deterministic output</summary><pre>{JSON.stringify(report.chain_output,null,2)}</pre></details>}
+        <dl><dt>Tools</dt><dd>{Array.isArray(report.tool_names)&&report.tool_names.length?report.tool_names.join(", "):"Not returned"}</dd>
+        <dt>Successful step IDs</dt><dd>{Array.isArray(report.successful_step_ids)&&report.successful_step_ids.length?report.successful_step_ids.join(", "):"Not returned"}</dd>
+        <dt>Failed tool count</dt><dd>{Number.isInteger(report.failed_tool_count)?report.failed_tool_count:"Not returned"}</dd>
+        <dt>Pending approvals</dt><dd>{Number.isInteger(report.pending_approval_count)?report.pending_approval_count:"No approval receipt returned for this node"}</dd></dl>
+        {(Array.isArray(report.artifacts)?report.artifacts:[]).filter(a=>validId(a.id)&&typeof a.filename==="string").map(a=><a key={a.id} href={"/dz/v2/personal/files/"+encodeURIComponent(a.id)} download={a.filename}>{a.filename}</a>)}
+      </>:<p>No output, tool or approval receipt returned for this node.</p>}
+    </article>}
+  </section>;
+}
+function NativeWorkflowActivity({dashboard=false,filter="All",query="",requestedWorkflow=null,session,onClone,onDagPreviewChange}={}){
   const [items,setItems]=useState([]),[error,setError]=useState(""),[loading,setLoading]=useState(true),[detail,setDetail]=useState(null),[selected,setSelected]=useState(null),[stopTarget,setStopTarget]=useState(null),[busy,setBusy]=useState(false),[notice,setNotice]=useState("");
   const [listFresh,setListFresh]=useState(false),[detailError,setDetailError]=useState("");
   const list=useRef(null),lookup=useRef(null),mounted=useRef(true),detailPanel=useRef(null),stopPanel=useRef(null),mutation=useRef(false);
@@ -80,22 +149,31 @@ function NativeWorkflowActivity({dashboard=false,filter="All",query="",requested
   const refresh=useCallback(async()=>{
     if(list.current)return;
     const c=new AbortController();list.current=c;
-    try{const r=await requestWorkflow(null,c.signal);if(!Array.isArray(r.workflows))throw Error("Invalid workflow response.");if(!c.signal.aborted){setItems(r.workflows.filter(x=>validId(x.goal_id)));setError("");setListFresh(true);}}
-    catch(e){if(!c.signal.aborted){setError(e.message);setListFresh(false);}}
+    try{const r=await requestWorkflow(null,c.signal);if(!Array.isArray(r.workflows))throw Error("Invalid workflow response.");if(!c.signal.aborted){setItems(r.workflows.filter(x=>validId(x.goal_id)));setError("");setListFresh(true);onDagPreviewChange?.(r.durable_dag_preview_enabled===true);}}
+    catch(e){if(!c.signal.aborted){setError(e.message);setListFresh(false);onDagPreviewChange?.(false);}}
     finally{if(list.current===c)list.current=null;if(!c.signal.aborted)setLoading(false);}
-  },[]);
+  },[onDagPreviewChange]);
   useEffect(()=>{mounted.current=true;void refresh();const timer=setInterval(()=>{if(document.visibilityState==="visible")void refresh();},15000);return()=>{mounted.current=false;clearInterval(timer);list.current?.abort();list.current=null;lookup.current?.abort();};},[refresh]);
-  async function inspect(id){
-    lookup.current?.abort();const c=new AbortController();lookup.current=c;setSelected(id);setDetail(null);setDetailError("");
-    try{const r=await requestWorkflow(id,c.signal);if(r.goal_id!==id)throw Error("Workflow response mismatch.");if(!c.signal.aborted)setDetail(r);}
-    catch(e){if(!c.signal.aborted)setDetailError(e.message);}
-  }
-  useEffect(()=>{if(validId(requestedWorkflow?.id))void inspect(requestedWorkflow.id);},[requestedWorkflow]);
+  const selectedRef=useRef(null);
+  const fetchDetail=useCallback(async(id,{switchNode=false}={})=>{
+    if(!validId(id)||workspaceState.session!==session)return;
+    if(switchNode){selectedRef.current=id;setSelected(id);setDetail(null);setDetailError("");lookup.current?.abort();lookup.current=null;}
+    else if(selectedRef.current!==id||lookup.current)return;
+    const c=new AbortController();lookup.current=c;
+    try{const r=await requestWorkflow(id,c.signal);if(r.goal_id!==id)throw Error("Workflow response mismatch.");if(!c.signal.aborted&&selectedRef.current===id&&workspaceState.session===session){setDetail(r);setDetailError("");}}
+    catch(e){if(!c.signal.aborted&&selectedRef.current===id)setDetailError(e.message||"Phase receipts unavailable.");}
+    finally{if(lookup.current===c)lookup.current=null;}
+  },[session]);
+  const inspect=id=>fetchDetail(id,{switchNode:selectedRef.current!==id});
+  const closeDetail=()=>{selectedRef.current=null;lookup.current?.abort();lookup.current=null;setDetail(null);setSelected(null);setDetailError("");};
+  useEffect(()=>{if(validId(requestedWorkflow?.id))void fetchDetail(requestedWorkflow.id,{switchNode:true});},[requestedWorkflow,fetchDetail]);
   useEffect(()=>{
     if(!selected)return;
-    const timer=setInterval(()=>{if(document.visibilityState==="visible"&&!lookup.current?.signal.aborted){const c=new AbortController();lookup.current?.abort();lookup.current=c;requestWorkflow(selected,c.signal).then(r=>{if(!c.signal.aborted&&r.goal_id===selected){setDetail(r);setDetailError("");}else if(!c.signal.aborted)setDetailError("Workflow response mismatch.");}).catch(e=>{if(!c.signal.aborted)setDetailError(e.message||"Phase receipts unavailable.");});}},15000);
-    return()=>clearInterval(timer);
-  },[selected]);
+    const update=()=>{if(document.visibilityState==="visible")void fetchDetail(selected);};
+    const timer=setInterval(update,5000);
+    document.addEventListener("visibilitychange",update);
+    return()=>{clearInterval(timer);document.removeEventListener("visibilitychange",update);};
+  },[selected,fetchDetail]);
   async function stop(){
     if(!validId(stopTarget)||busy||mutation.current||!listFresh||workspaceState.session!==session)return;
     mutation.current=true;setBusy(true);setNotice("");
@@ -122,9 +200,18 @@ function NativeWorkflowActivity({dashboard=false,filter="All",query="",requested
     {!loading&&!error&&!items.length&&<p className="dz-center-fineprint">No native workflows yet. Ask DragonZpyder to schedule work in chat.</p>}
     {dashboard&&!loading&&!error&&<div className="v4-stat-grid"><article><small>Scheduled / active</small><strong>{items.filter(x=>x.state==="active").length}</strong><span>Recorded workflows</span></article><article><small>Running</small><strong>{items.filter(x=>x.state==="inflight").length}</strong><span>Last recorded state</span></article><article><small>Completed</small><strong>{items.filter(x=>x.state==="completed").length}</strong><span>Returned workflows</span></article></div>}
     {dashboard&&items.length>0&&!shown.length&&<p>No matching workflows.</p>}
-    {shown.length>0&&<div className={"dz-center-list"+(dashboard?" v4-product-grid":"")}>{shown.map(x=><article className={"dz-center-row dz-workflow-row"+(dashboard?" v4-task-card":"")} data-state={x.state} key={x.goal_id}><span className="dz-center-provider"><UiIcon name="tasks"/></span><div className="dz-center-row-body"><strong title={activityTitle(x,"workflow")}>{taskLabel(x,"workflow")}</strong>{taskLabel(x,"workflow")!==activityTitle(x,"workflow")&&<details className="fe15-task-objective"><summary>Full request</summary><p>{activityTitle(x,"workflow")}</p></details>}{dashboard?<><span className="v4-task-status">{stateName(x)}</span><small>Updated {stamp(x.updated_at)}</small></>:<small>{stateName(x)} · Updated {stamp(x.updated_at)}</small>}{x.scheduled_wake_at&&<small>Scheduled target: {stamp(x.scheduled_wake_at)}</small>}{Number.isInteger(x.completed_phases)&&Number.isInteger(x.total_phases)&&x.total_phases>0&&x.completed_phases>=0&&x.completed_phases<=x.total_phases&&<><progress aria-label="Completed workflow phases" value={x.completed_phases} max={x.total_phases}/><small>{x.completed_phases} of {x.total_phases} phases recorded</small></>}{x.blocked_reason&&<p>{label(x.blocked_reason)}</p>}</div><div className="dz-center-row-actions"><button type="button" aria-expanded={selected===x.goal_id} onClick={()=>void inspect(x.goal_id)}>Workflow details</button>{["active","inflight"].includes(x.state)&&!x.cancel_requested&&<button type="button" disabled={busy||!listFresh} onClick={()=>void resumeWorkflow(x.goal_id)}>Request resume</button>}{["active","inflight","preparing"].includes(x.state)&&!x.cancel_requested&&<button type="button" disabled={busy||!listFresh} onClick={()=>setStopTarget(x.goal_id)}>Stop workflow</button>}</div></article>)}</div>}
+    {shown.length>0&&<div className={"dz-center-list"+(dashboard?" v4-product-grid":"")}>{shown.map(x=><article className={"dz-center-row dz-workflow-row"+(dashboard?" v4-task-card":"")} data-state={x.state} key={x.goal_id}><span className="dz-center-provider"><UiIcon name="tasks"/></span><div className="dz-center-row-body"><strong title={activityTitle(x,"workflow")}>{taskLabel(x,"workflow")}</strong>{taskLabel(x,"workflow")!==activityTitle(x,"workflow")&&<details className="fe15-task-objective"><summary>Full request</summary><p>{activityTitle(x,"workflow")}</p></details>}{dashboard?<><span className="v4-task-status">{stateName(x)}</span><small>Updated {stamp(x.updated_at)}</small></>:<small>{stateName(x)} · Updated {stamp(x.updated_at)}</small>}{x.scheduled_wake_at&&<small>Scheduled target: {stamp(x.scheduled_wake_at)}</small>}{Number.isInteger(x.completed_phases)&&Number.isInteger(x.total_phases)&&x.total_phases>0&&x.completed_phases>=0&&x.completed_phases<=x.total_phases&&<><progress aria-label="Completed workflow phases" value={x.completed_phases} max={x.total_phases}/><small>{x.completed_phases} of {x.total_phases} phases recorded{x.execution_mode==="dag_v1"?" · dependency-based preview":""}</small></>}{x.blocked_reason&&<p>{label(x.blocked_reason)}</p>}</div><div className="dz-center-row-actions"><button type="button" aria-expanded={selected===x.goal_id} onClick={()=>void inspect(x.goal_id)}>Workflow details</button>{["active","inflight"].includes(x.state)&&!x.cancel_requested&&<button type="button" disabled={busy||!listFresh} onClick={()=>void resumeWorkflow(x.goal_id)}>Request resume</button>}{["active","inflight","preparing"].includes(x.state)&&!x.cancel_requested&&<button type="button" disabled={busy||!listFresh} onClick={()=>setStopTarget(x.goal_id)}>Stop workflow</button>}</div></article>)}</div>}
     {stopTarget&&<div ref={stopPanel} className="dz-center-info"><strong>Stop this workflow?</strong><p>Completed actions and files are not undone.</p><button type="button" disabled={busy} onClick={()=>setStopTarget(null)}>Keep workflow</button><button type="button" disabled={busy||!listFresh} onClick={()=>void stop()}>Confirm stop</button></div>}
-    {selected&&<div ref={detailPanel} className="dz-center-detail" aria-label="Workflow execution details"><div className="dz-center-section-header"><h3>Phase receipts</h3><button type="button" onClick={()=>{lookup.current?.abort();setDetail(null);setSelected(null);}}>Close workflow details</button></div>{detailError&&<p role="alert">{detailError}{detail?" Last recorded phase receipts shown.":""}</p>}{detailError&&<button type="button" onClick={()=>void inspect(selected)}>Refresh phase receipts</button>}{detail?<><p>{stateName(detail)} · {detail.acceptance_verified===true?"Phase acceptance checks passed":"Phase acceptance not confirmed"} · {detail.objective_verified===true?"Objective verified":"Objective not independently verified"}</p>{!detailError&&<ConnectorGrantPanel key={detail.goal_id} detail={detail} onChange={()=>inspect(detail.goal_id)} session={session}/>}{Array.isArray(detail.phase_plan)&&<WorkflowDependencyGraph nodes={detail.phase_plan}/>} {onClone&&!detailError&&Array.isArray(detail.phase_plan)&&detail.phase_plan.length>0&&<button type="button" onClick={()=>onClone({kind:"finite",plan:{objective:detail.objective||items.find(x=>x.goal_id===detail.goal_id)?.objective||"Revise workflow",start_after_minutes:1,phases:detail.phase_plan.map(p=>({...p,objective:p.objective||p.title||p.id}))}})}>Create revised workflow</button>} {Array.isArray(detail.phase_plan)&&<div className={"dz-center-stack"+(dashboard?" v4-phase-timeline":"")} aria-label="Workflow phase plan">{detail.phase_plan.map((p,i)=>{const receipt=(detail.phase_receipts||[]).find(r=>r.phase_id===p.id);const accepted=receipt?.report?.acceptance_verified===true;return <article key={p.id} className="dz-center-row" data-phase-state={accepted?"verified":receipt?"recorded":detail.state==="inflight"&&i===detail.completed_phases?"running":"waiting"}>{dashboard&&<span className="v4-phase-number" aria-hidden="true">{accepted?<UiIcon name="check" size={16}/>:i+1}</span>}<div className="dz-center-row-body"><strong>{p.title||p.id}</strong><small>{accepted?"Acceptance verified":receipt?"Receipt recorded":detail.state==="inflight"&&i===detail.completed_phases?"In progress (last recorded)":"Awaiting execution"}</small>{Array.isArray(p.required_artifact_names)&&p.required_artifact_names.length>0&&<p>Required files: {p.required_artifact_names.join(", ")}</p>}</div></article>})}</div>}{(Array.isArray(detail.phase_receipts)?detail.phase_receipts:[]).map(r=><article className="dz-center-row" key={r.sequence}><div className="dz-center-row-body"><strong>Phase {Number.isInteger(r.sequence)?r.sequence+1:"—"} · Recorded {stamp(r.created_at)}</strong><small>{label(r.phase_id)}</small><p>{r.report?.answer}</p>{(Array.isArray(r.report?.artifacts)?r.report.artifacts:[]).filter(a=>validId(a.id)&&typeof a.filename==="string").map(a=><a key={a.id} href={"/dz/v2/personal/files/"+encodeURIComponent(a.id)} download={a.filename}>{a.filename}</a>)}</div></article>)}</>:!detailError&&<p role="status">Loading phase receipts…</p>}</div>}
+    {selected&&<div ref={detailPanel} className="dz-center-detail" aria-label="Workflow execution details">
+      <div className="dz-center-section-header"><h3>Workflow run</h3><div className="dz-center-row-actions"><button type="button" onClick={()=>void inspect(selected)}>Refresh phase receipts</button><button type="button" onClick={closeDetail}>Close workflow details</button></div></div>
+      {detailError&&<p role="alert">{detailError}{detail?" Last recorded phase receipts shown.":""}</p>}
+      {detail?<><p>{stateName(detail)} · {detail.acceptance_verified===true?"Phase acceptance checks passed":"Phase acceptance not confirmed"} · {detail.objective_verified===true?"Objective verified":"Objective not independently verified"}</p>
+        <small>Server record updated: {stamp(detail.updated_at)} · auto-refresh every 5 seconds while visible</small>
+        <WorkflowExecutionInspector key={detail.goal_id} detail={detail}/>
+        {!detailError&&<ConnectorGrantPanel key={detail.goal_id} detail={detail} onChange={()=>inspect(detail.goal_id)} session={session}/>}
+        {onClone&&!detailError&&Array.isArray(detail.phase_plan)&&detail.phase_plan.length>0&&<button type="button" onClick={()=>onClone({kind:"finite",durable_dag_preview_enabled:detail.durable_dag_preview_enabled===true,plan:{objective:detail.objective||items.find(x=>x.goal_id===detail.goal_id)?.objective||"Revise workflow",execution_mode:detail.execution_mode==="dag_v1"?"dag_v1":"serial",start_after_minutes:1,phases:detail.phase_plan.map(p=>({...p,objective:p.objective||p.title||p.id}))}})}>Create revised workflow</button>}
+      </>:!detailError&&<p role="status">Loading phase receipts…</p>}
+    </div>}
     <p className="dz-center-fineprint">Status refreshes while this view is open. Wake targets are shown only when recorded by the scheduler; older workflows may have no recorded time.</p>
   </section>;
 }
@@ -136,6 +223,7 @@ export function NativeGoals(props={}){
   return <GoalSession key={taskSessionKeys.get(session)} {...props} session={session}/>;
 }
 function GoalSession({dashboard=false,activityOnly=false,onNewTask,session}){
+  const [dagPreview,setDagPreview]=useState(false);
   const [filter,setFilter]=useState("All"),[query,setQuery]=useState(""),[requestedWorkflow,setRequestedWorkflow]=useState(null),[graphDraft,setGraphDraft]=useState(null);
   useEffect(()=>{if(graphDraft)document.querySelector(".fe15-workflow-editor")?.scrollIntoView({block:"nearest"});},[graphDraft]);
   const [goals,setGoals]=useState([]),[detail,setDetail]=useState(null),[selected,setSelected]=useState(null),[loading,setLoading]=useState(true),[error,setError]=useState(""),[cancelTarget,setCancelTarget]=useState(null),[busy,setBusy]=useState(false),[notice,setNotice]=useState("");
@@ -163,10 +251,10 @@ function GoalSession({dashboard=false,activityOnly=false,onNewTask,session}){
   }
   const progress=g=>Number.isInteger(g.completed_wakes)&&Number.isInteger(g.total_wakes)&&g.total_wakes>0&&g.completed_wakes>=0&&g.completed_wakes<=g.total_wakes;
   return <div className="dz-center-stack">
-    <div className="dz-center-intro v4-task-heading"><div><h2>{dashboard&&!activityOnly?"Tasks":"Activity"}</h2><p>{dashboard&&!activityOnly?"Schedule work in chat and manage recorded task executions.":"Track recorded workflow phases and scheduled goal executions."}</p></div>{dashboard&&!activityOnly&&onNewTask&&<button type="button" className="v4-new-task" onClick={onNewTask}><UiIcon name="plus" size={16}/> New task in chat</button>}{dashboard&&!activityOnly&&onNewTask&&<button type="button" onClick={()=>setGraphDraft({kind:"finite",plan:{objective:"",start_after_minutes:1,phases:[{id:"phase_1",objective:"",depends_on:[]}]}})}>Build workflow</button>}</div>
+    <div className="dz-center-intro v4-task-heading"><div><h2>{dashboard&&!activityOnly?"Tasks":"Activity"}</h2><p>{dashboard&&!activityOnly?"Schedule work in chat and manage recorded task executions.":"Track recorded workflow phases and scheduled goal executions."}</p></div>{dashboard&&!activityOnly&&onNewTask&&<button type="button" className="v4-new-task" onClick={onNewTask}><UiIcon name="plus" size={16}/> New task in chat</button>}{dashboard&&!activityOnly&&onNewTask&&<button type="button" onClick={()=>setGraphDraft({kind:"finite",durable_dag_preview_enabled:dagPreview,plan:{objective:"",start_after_minutes:1,phases:[{id:"phase_1",objective:"",depends_on:[]}]}})}>Build workflow</button>}</div>
     {graphDraft&&<WorkflowGraphDraft record={graphDraft} origin={{conversationId:workspaceState.conversationId}} onClose={()=>setGraphDraft(null)} onPrepared={()=>{setGraphDraft(null);onNewTask();}}/>}
     {dashboard&&<div className="v4-filter-row"><div role="group" aria-label="Task status">{["All","Active","Completed","Needs attention"].map(v=><button key={v} type="button" aria-pressed={filter===v} onClick={()=>setFilter(v)}>{v}</button>)}</div><input type="search" aria-label="Find tasks" placeholder="Find a task" value={query} onChange={e=>setQuery(e.target.value)}/></div>}
-    <NativeWorkflowActivity dashboard={dashboard} filter={filter} query={query} requestedWorkflow={requestedWorkflow} session={session} onClone={dashboard&&!activityOnly&&onNewTask?record=>setGraphDraft(record):undefined}/>
+    <NativeWorkflowActivity dashboard={dashboard} filter={filter} query={query} requestedWorkflow={requestedWorkflow} session={session} onDagPreviewChange={setDagPreview} onClone={dashboard&&!activityOnly&&onNewTask?record=>setGraphDraft(record):undefined}/>
     {!activityOnly&&<NativeTriggers dashboard={dashboard} filter={filter} query={query} onOpenWorkflow={id=>{if(validId(id))setRequestedWorkflow({id});}}/>}
     <div className="dz-center-section-header"><h3>Scheduled goals</h3><button type="button" disabled={loading||busy} onClick={()=>void refresh()}>Refresh</button></div>
     {loading&&<p role="status">Loading goals…</p>}{error&&<div className="dz-center-error" role="alert">{error}</div>}{notice&&<p className="dz-center-info" role="status">{notice}</p>}

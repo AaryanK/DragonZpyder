@@ -34,6 +34,10 @@ MAX_AGENT_TOOLS = 128
 MAX_MESSAGE_TEXT = 256_000
 MAX_INSTRUCTION_TEXT = 384_000
 MAX_CONVERSATION_TEXT = 1_500_000
+# Bound native visual input independently of the normal wire and text budgets.
+MAX_NATIVE_IMAGE_BYTES = 600_000
+MAX_NATIVE_IMAGES = 5
+MAX_NATIVE_IMAGE_PIXELS = 16_000_000
 
 
 class AgentProtocolError(ValueError):
@@ -122,7 +126,58 @@ def _tools(value: Any) -> list:
     return out
 
 
-def validate_agent_body(value: Any, allowed_models: list[str]) -> dict:
+def native_image_pixels(raw, mime):
+    """Validate format/dimensions without rendering, OCR or raw pixel expansion."""
+    from io import BytesIO
+    from PIL import Image
+    from .media_policy import image_mime
+    if image_mime(raw) != mime:
+        raise ValueError("Image type mismatch")
+    try:
+        with Image.open(BytesIO(raw)) as image:
+            width, height = image.size
+            if (not 0 < width <= 4096 or not 0 < height <= 4096
+                    or width * height > MAX_NATIVE_IMAGE_PIXELS
+                    or getattr(image, "n_frames", 1) != 1):
+                raise ValueError("Native image dimensions exceed bound")
+            image.verify()
+            return width * height
+    except (OSError, SyntaxError, Image.DecompressionBombError) as exc:
+        raise ValueError("Invalid native image") from None
+
+
+def _native_image_content(parts):
+    from .media_policy import decode_inline
+    if not 2 <= len(parts) <= 1 + MAX_NATIVE_IMAGES:
+        _reject("Invalid native image block count")
+    first = parts[0]
+    if not isinstance(first, dict) or set(first) != {"type", "text"} or first["type"] != "text":
+        _reject("Native image input requires one leading text block")
+    text = _bounded_text(first["text"])
+    clean = [{"type": "text", "text": text}]
+    total = pixels = 0
+    for part in parts[1:]:
+        if (not isinstance(part, dict) or set(part) != {"type", "image_url"}
+                or part["type"] != "image_url" or not isinstance(part["image_url"], dict)
+                or set(part["image_url"]) != {"url"}):
+            _reject("Unsupported native image block")
+        url = part["image_url"]["url"]
+        if not isinstance(url, str) or not url.startswith("data:") or ";base64," not in url:
+            _reject("Only inline native image data is accepted")
+        mime, encoded = url[5:].split(";base64,", 1)
+        try:
+            raw = decode_inline(encoded, MAX_NATIVE_IMAGE_BYTES - total)
+            pixels += native_image_pixels(raw, mime)
+            if pixels > MAX_NATIVE_IMAGE_PIXELS:
+                raise ValueError()
+        except (ValueError, TypeError):
+            _reject("Invalid native image MIME or byte budget")
+        total += len(raw)
+        clean.append({"type": "image_url", "image_url": {"url": url}})
+    return clean, len(text) + sum(len(p["image_url"]["url"]) for p in clean[1:])
+
+
+def validate_agent_body(value: Any, allowed_models: list[str], *, allow_native_images=False) -> dict:
     if not isinstance(value, dict):
         _reject("Invalid JSON request")
     model = value.get("model")
@@ -133,7 +188,8 @@ def validate_agent_body(value: Any, allowed_models: list[str]) -> dict:
         _reject("Invalid message count")
     sanitized = []
     total = 0
-    for item in messages:
+    last_user = max((i for i, item in enumerate(messages) if isinstance(item, dict) and item.get("role") == "user"), default=-1)
+    for index, item in enumerate(messages):
         if not isinstance(item, dict):
             _reject("Invalid message")
         role = item.get("role")
@@ -148,11 +204,17 @@ def validate_agent_body(value: Any, allowed_models: list[str]) -> dict:
         raw_content = item.get("content")
         if role == "tool" and isinstance(raw_content, list) and not raw_content:
             raw_content = "[]"
-        content = _bounded_text(raw_content,
-            limit=(MAX_INSTRUCTION_TEXT if role in {"system", "developer"} else
-                   MAX_AGENT_RESPONSE_TEXT if role == "assistant" else MAX_MESSAGE_TEXT),
-            nullable=role == "assistant")
-        total += len(content or "")
+        if (allow_native_images and role == "user" and index == last_user
+                and isinstance(raw_content, list)
+                and any(isinstance(p, dict) and p.get("type") == "image_url" for p in raw_content)):
+            content, size = _native_image_content(raw_content)
+            total += size
+        else:
+            content = _bounded_text(raw_content,
+                limit=(MAX_INSTRUCTION_TEXT if role in {"system", "developer"} else
+                       MAX_AGENT_RESPONSE_TEXT if role == "assistant" else MAX_MESSAGE_TEXT),
+                nullable=role == "assistant")
+            total += len(content or "")
         clean = {"role": role, "content": content}
         if role == "tool":
             call_id = item.get("tool_call_id")

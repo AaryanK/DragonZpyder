@@ -410,3 +410,28 @@ def test_incident_oversized_batch_is_typed_and_never_partially_accepted():
     response["choices"][0]["message"]["tool_calls"] = calls[:MAX_TOOL_CALLS_PER_RESPONSE]
     accepted = validate_agent_response(response, MODEL, {"read_file"})
     assert [c["id"] for c in accepted["choices"][0]["message"]["tool_calls"]] == [c["id"] for c in calls[:MAX_TOOL_CALLS_PER_RESPONSE]]
+
+
+def test_native_images_require_explicit_gateway_scope_and_inline_signature():
+    import base64
+    from io import BytesIO
+    from PIL import Image
+    buf=BytesIO()
+    Image.new("RGB",(2,2),"red").save(buf, format="PNG")
+    raw=buf.getvalue()
+    url = "data:image/png;base64," + base64.b64encode(raw).decode()
+    blocks = [{"type":"text","text":"Describe this image"},
+              {"type":"image_url","image_url":{"url":url}}]
+    req = {"model":MODEL, "messages":[{"role":"user","content":blocks}]}
+    assert validate_agent_body(req,[MODEL],allow_native_images=True)["messages"][0]["content"] == blocks
+    with pytest.raises(AgentProtocolError):
+        validate_agent_body(req,[MODEL])
+    for bad in ["https://example.invalid/photo.png",url.replace("image/png","image/jpeg"),
+                "data:image/png;base64,"+"A"*800004]:
+        with pytest.raises(AgentProtocolError):
+            validate_agent_body({**req,"messages":[{"role":"user","content":[blocks[0],
+                {"type":"image_url","image_url":{"url":bad}}]}]},[MODEL],allow_native_images=True)
+    with pytest.raises(AgentProtocolError):
+        validate_agent_body({**req,"messages":[*req["messages"],{"role":"user","content":"later"}]},[MODEL],allow_native_images=True)
+    with pytest.raises(AgentProtocolError):
+        validate_agent_body({**req,"messages":[{"role":"assistant","content":blocks}]},[MODEL],allow_native_images=True)
