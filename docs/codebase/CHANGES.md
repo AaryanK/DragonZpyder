@@ -6251,3 +6251,10 @@ Production acceptance after PR #387 showed repeated schema failures, including p
 - `web/frontend/playwright.config.mjs`: Include synthetic frontend diagnostic regressions in existing browser test matrix.
 - `web/frontend/tests/frontend-diagnostics.spec.js`: Mock browser opt-in/decline, reload, navigation, allowlisted failure, pagehide, responsive Admin timeline and exact request link.
 - `web/privacy.html`: Disclose only the gated optional diagnostic categories, authorized troubleshooting access, default-off consent and retention/removal choice.
+
+## 2026-12-26 — Browser diagnostics consent compatibility
+- `web/frontend/src/AccountTemplate.jsx`: Preserve the existing data/privacy resource layout and show a compact truthful status when optional diagnostics is unavailable; enabled-account revocation remains visible even with platform collection off.
+- `web/frontend/src/DiagnosticConsent.jsx`: Keep explicit consent, bounded disclosure and authoritative readback; reject malformed preferences and preserve status after revocation.
+- `web/frontend/tests/frontend-diagnostics.spec.js`: Exercise explicit Settings opt-in/out at both widths, disabled-platform revocation and transport failure without opening a diagnostic session.
+- `web/frontend/tests/native-routing.spec.js`: Preserve all sixteen fixed visual reference checks, explicitly verify unavailable diagnostics in the platform-disabled Settings fixture.
+- `web/account.css`: Explicit opt-in control keeps a 44px labelled target and readable inline label on both desktop and mobile; no visual changes when unavailable.

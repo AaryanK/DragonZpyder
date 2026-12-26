@@ -6,7 +6,16 @@ async function setup(page,consent){
  await page.context().addCookies([{name:"__Host-dz_csrf",value:"fixture-csrf",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
  await page.route("**/dz/**",async route=>{
   const path=new URL(route.request().url()).pathname;
-  if(path.endsWith("/frontend-diagnostics/consent"))return route.fulfill({json:{available:true,enabled:consent.enabled}});
+  if(path.endsWith("/frontend-diagnostics/consent")){
+   if(route.request().method()==="PUT"){
+    const body=route.request().postDataJSON();(consent.writes??=[]).push(body);
+    if(body.enabled&&consent.available===false)return route.fulfill({status:404,json:{detail:"Unavailable"}});
+    consent.enabled=body.enabled;
+   }
+   if(consent.fail)return route.fulfill({status:503,json:{detail:"Unavailable"}});
+   if(consent.malformed)return route.fulfill({json:{available:"true",enabled:"true"}});
+   return route.fulfill({json:{available:consent.available!==false,enabled:consent.enabled}});
+  }
   if(path.endsWith("/frontend-diagnostics/session")){
    const session="11111111-1111-4111-8111-"+String(sessions.length+1).padStart(12,"0");sessions.push(session);
    return route.fulfill({json:{session_id:session,expires_after_seconds:86400,max_events:240}});
@@ -57,6 +66,57 @@ test("declined consent never opens or submits a diagnostic session",async({page}
  await page.waitForTimeout(2200);
  expect(sessions).toHaveLength(0);expect(batches).toHaveLength(0);
 });
+
+for(const width of [1440,390]){
+ test("Settings privacy consent remains accessible and explicit at "+width,async({page},testInfo)=>{
+  const consent={enabled:false,available:true,writes:[]};
+  const {sessions,batches}=await setup(page,consent);
+  await page.setViewportSize({width,height:width===390?844:960});
+  await page.goto("/account");
+  const checkbox=page.getByRole("checkbox",{name:"Share browser diagnostics"});
+  await expect(checkbox).toBeVisible();
+  await expect(checkbox).not.toBeChecked();
+  await expect(page.getByText(/No messages, typing, full URLs, screenshots or error text/)).toBeVisible();
+  expect(consent.writes).toEqual([]);expect(sessions).toHaveLength(0);expect(batches).toHaveLength(0);
+  await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
+  await checkbox.scrollIntoViewIfNeeded();
+  await page.screenshot({path:testInfo.outputPath("diagnostics-consent-"+width+".png"),animations:"disabled"});
+  await checkbox.click();
+  await expect(checkbox).toBeChecked();
+  await expect(page.getByText("Enabled. The next workspace load can send diagnostic observations.")).toBeVisible();
+  expect(consent.writes).toEqual([{enabled:true}]);
+  await checkbox.click();
+  await expect(checkbox).not.toBeChecked();
+  await expect(page.getByText("Disabled. Stored browser diagnostic sessions were removed.")).toBeVisible();
+  expect(consent.writes).toEqual([{enabled:true},{enabled:false}]);
+ });
+}
+test("Disabled platform shows compact status, but revocation remains available to an opted-in user",async({page})=>{
+ const consent={enabled:true,available:false,writes:[]};
+ const {sessions,batches}=await setup(page,consent);
+ await page.goto("/account");
+ const checkbox=page.getByRole("checkbox",{name:"Share browser diagnostics"});
+ await expect(checkbox).toBeChecked();
+ await expect(page.getByText(/You can still withdraw consent and remove stored sessions/)).toBeVisible();
+ expect(sessions).toHaveLength(0);expect(batches).toHaveLength(0);expect(consent.writes).toEqual([]);
+ await checkbox.click();
+ await expect(page.getByLabel("Browser diagnostics availability")).toContainText("Diagnostics unavailable");
+ await expect(page.getByText("Disabled. Stored browser diagnostic sessions were removed.")).toBeVisible();
+ await expect(checkbox).toHaveCount(0);
+ expect(consent.writes).toEqual([{enabled:false}]);
+ expect(sessions).toHaveLength(0);
+});
+for(const mode of ["unavailable","malformed"]){
+ test("Unconfirmed diagnostics "+mode+" cannot open a consent session or request a write",async({page})=>{
+ const consent={enabled:false,available:false,fail:mode==="unavailable",malformed:mode==="malformed",writes:[]};
+ const {sessions,batches}=await setup(page,consent);
+ await page.goto("/account");
+ await expect(page.getByLabel("Browser diagnostics availability")).toContainText("Diagnostics unavailable");
+ await expect(page.getByRole("link",{name:"Privacy notice",exact:true})).toBeVisible();
+ await expect(page.getByRole("checkbox",{name:"Share browser diagnostics"})).toHaveCount(0);
+ expect(consent.writes).toEqual([]);expect(sessions).toHaveLength(0);expect(batches).toHaveLength(0);
+ });
+}
 test("Admin mobile session timeline indicates redacted issue and request correlation",async({page})=>{
  await page.setViewportSize({width:390,height:844});
  const row={session_id:id,owner_reference:"a".repeat(24),created_at:"2026-12-26T19:44:00Z",observed_events:3,issue_observed:true,pagehide_observed:false};
