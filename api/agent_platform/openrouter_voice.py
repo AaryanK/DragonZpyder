@@ -21,6 +21,7 @@ import struct
 import wave
 from uuid import UUID,uuid5
 from pathlib import Path
+from time import monotonic
 
 import asyncpg
 from fastapi import APIRouter,HTTPException,Request,WebSocket
@@ -293,15 +294,30 @@ def validate_voice_payload(path,body):
             raise ValueError("Voice text exceeds bound")
     else:raise ValueError("Unsupported voice operation")
 
+def _voice_checkpoint(request_id,stage,outcome,started=None):
+    # Exact canonical request ID only (no owner, audio, transcript, answer,
+    # credentials, user/provider-supplied labels or exception text).
+    if not isinstance(request_id,UUID):return
+    if stage not in {"transcription","canonical_chat","speech","speech_stream","playback"}:return
+    if outcome not in {"attempted","returned","rejected","unconfirmed","no_speech","recorded"}:return
+    log.info("DZ_VOICE_CHECKPOINT request_id=%s stage=%s outcome=%s duration_ms=%s",
+        request_id,stage,outcome,round((monotonic()-started)*1000) if started is not None else "unrecorded")
+
+
 async def gateway(request,path,payload,*,voice_origin=None,voice_provider=None):
     from provider_gateway import provider_request
     validate_voice_payload(path,payload)
+    started=monotonic()
+    request_id=voice_origin[1] if isinstance(voice_origin,tuple) and len(voice_origin)==2 else None
+    stage="transcription" if path=="/audio/transcriptions" else "speech"
+    _voice_checkpoint(request_id,stage,"attempted",started)
     response=await provider_request(request,path,app_id="agent-voice",runtime=request.app.state.provider_runtime,voice_payload=payload,voice_origin=voice_origin,**({"voice_provider":voice_provider} if voice_provider else {}))
     # Only the gated Fish speech adapter may defer its accounting receipt to
     # the terminal SSE event. Existing STT and buffered speech remain unchanged.
     if (path=="/audio/speech" and os.getenv("DRAGONZPYDER_FISH_FREE_TTS_EVALUATION")=="1"
         and isinstance(response,StreamingResponse) and response.status_code==200
         and response.headers.get("x-dz-voice-stream")=="pcm-v1"):
+        _voice_checkpoint(request_id,"speech_stream","attempted",started)
         return response
     if response.status_code!=200 or response.headers.get("x-dragonzpyder-audit")!="persisted":
         # STT failure occurs before canonical chat submission; TTS failure
@@ -310,8 +326,10 @@ async def gateway(request,path,payload,*,voice_origin=None,voice_provider=None):
         outcome="not_submitted" if stage=="transcription" else "committed"
         status=response.status_code
         reason={429:"quota_or_rate_limit",502:"provider_unavailable",413:"audio_too_large",400:"invalid_audio"}.get(status,"service_or_accounting_unavailable")
-        log.warning("Voice gateway rejected stage=%s status=%s reason=%s outcome=%s",stage,status,reason,outcome)
+        _voice_checkpoint(request_id,stage,"rejected",started)
+        log.warning("Voice gateway rejected stage=%s status=%s reason=%s outcome=%s request_id=%s",stage,status,reason,outcome,request_id if isinstance(request_id,UUID) else "unrecorded")
         raise HTTPException(429 if status==429 else 503,{"code":"voice_"+stage+"_"+reason,"outcome":outcome})
+    _voice_checkpoint(request_id,stage,"returned",started)
     return response
 
 async def authority(owner,session_id):
@@ -429,21 +447,27 @@ async def turn(session_id:UUID,payload:Utterance,request:Request):
             response=await gateway(request,"/audio/transcriptions",{"model":STT,"input_audio":{"data":base64.b64encode(raw).decode("ascii"),"format":"wav"}},voice_origin=(owner,rid))
             try:transcript=json.loads(response.body)["text"].strip()
             except (ValueError,KeyError,TypeError,AttributeError):raise HTTPException(502,"Invalid transcription") from None
-            if not transcript:return {"event_id":str(payload.event_id),"transcript":"","speech_segments":0,"status":"no_speech"}
+            if not transcript:
+                _voice_checkpoint(rid,"transcription","no_speech")
+                return {"event_id":str(payload.event_id),"transcript":"","speech_segments":0,"status":"no_speech"}
             if len(transcript)>12000:raise HTTPException(422,"Transcript exceeds bound")
             row=await authority(owner,session_id)
             choices=row["mcp_connection_ids"]
             if isinstance(choices,str):choices=json.loads(choices)
             async def reauthorize():await authority(owner,session_id)
+            chat_started=monotonic()
+            _voice_checkpoint(rid,"canonical_chat","attempted",chat_started)
             try:
                 result=await _chat_owned(ChatInput(message=transcript,interaction_modality="voice",request_id=rid,conversation_id=row["conversation_id"],
                     mcp_connection_ids=choices),request,owner,authority=reauthorize)
             except HTTPException as exc:
-                log.warning("Voice canonical chat rejected status=%s outcome=unconfirmed",exc.status_code)
+                _voice_checkpoint(rid,"canonical_chat","unconfirmed",chat_started)
+                log.warning("Voice canonical chat rejected request_id=%s status=%s outcome=unconfirmed",rid,exc.status_code)
                 if exc.status_code in (401,403):raise
                 raise HTTPException(exc.status_code,{"code":"voice_agent_unconfirmed","outcome":"unconfirmed"}) from None
             await db.execute("""UPDATE dz_native_voice_sessions SET conversation_id=$3
                 WHERE owner_id=$1 AND session_id=$2 AND state='active'""",owner,session_id,UUID(result["conversation_id"]))
+            _voice_checkpoint(rid,"canonical_chat","returned",chat_started)
             return {**result,"transcript":transcript,"event_id":str(payload.event_id),"speech_segments":len(segments(result["message"]))}
         finally:await db.execute("SELECT pg_advisory_unlock(hashtextextended($1,0))",key)
 
@@ -555,6 +579,7 @@ async def playback_receipt(session_id:UUID,event_id:UUID,index:int,request:Reque
         raise HTTPException(503,"Playback receipt unavailable") from None
     if received is None:
         raise HTTPException(404,"Speech attempt unavailable")
+    _voice_checkpoint(uuid5(session_id,str(event_id)),"playback","recorded")
     return {"recorded":True}
 
 

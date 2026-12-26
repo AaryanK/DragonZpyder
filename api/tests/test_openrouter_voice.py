@@ -112,7 +112,7 @@ def test_postgres_voice_turn_and_speech_replay_fences(monkeypatch):
     if not dsn:pytest.skip("Disposable PostgreSQL DSN required")
     configured(monkeypatch)
     owner="voice-test-"+uuid4().hex
-    sid,cid,event=uuid4(),uuid4(),uuid4()
+    sid,cid,event,bad_event=uuid4(),uuid4(),uuid4(),uuid4()
     current_owner=owner
     calls=[]
     @asynccontextmanager
@@ -126,7 +126,7 @@ def test_postgres_voice_turn_and_speech_replay_fences(monkeypatch):
         assert user==owner and ref=="test-session-ref"
     async def gateway(request,path,payload,*,voice_origin=None):
         from uuid import uuid5
-        assert voice_origin==(owner,uuid5(sid,str(event)))
+        assert voice_origin in {(owner,uuid5(sid,str(event))),(owner,uuid5(sid,str(bad_event)))}
         calls.append(path)
         if path.endswith("/transcriptions"):return JSONResponse({"text":"Hello agent"})
         return Response(b"ID3"+b"x"*30,media_type="audio/mpeg")
@@ -134,7 +134,23 @@ def test_postgres_voice_turn_and_speech_replay_fences(monkeypatch):
         await authority()
         assert payload.message=="Hello agent" and user==owner
         calls.append("canonical_chat")
-        result={"request_id":str(payload.request_id),"conversation_id":str(cid),"message":"Confirmed answer.","status":"completed"}
+        from uuid import uuid5
+        from agent_platform.gateway_stream import read_completion_stream
+        from agent_platform.gateway_protocol import AgentProtocolError,validate_agent_response
+        class FixtureSSE:
+            async def aiter_lines(self):
+                def line(delta,finish=None):
+                    return "data: "+json.dumps({"id":"gen-fixture","model":"test","choices":[{"index":0,"delta":delta,"finish_reason":finish}]})
+                yield line({"content":"Confirmed answer."},"stop")
+                # Successful compatible terminal noop vs a malformed extra delta.
+                yield line({"content":"UNCONFIRMED EXTRA TEXT"} if payload.request_id==uuid5(sid,str(bad_event)) else {})
+                yield "data: "+json.dumps({"choices":[],"usage":{"prompt_tokens":5,"completion_tokens":2}})
+                yield "data: [DONE]"
+        try:
+            completion=validate_agent_response(await read_completion_stream(FixtureSSE()),"test")
+        except AgentProtocolError:
+            raise HTTPException(503,"Canonical reply unavailable") from None
+        result={"request_id":str(payload.request_id),"conversation_id":str(cid),"message":completion["choices"][0]["message"]["content"],"status":"completed"}
         async with db_factory() as db:
             await db.execute("""INSERT INTO dz_first_party_chat_requests
                 (owner_id,request_id,fingerprint,conversation_id,status,response)
@@ -195,11 +211,22 @@ def test_postgres_voice_turn_and_speech_replay_fences(monkeypatch):
                 await voice.turn(sid,payload,request)
             assert denied.value.status_code==403
             current_owner=owner
+            failed=voice.Utterance(event_id=bad_event,audio=fixture_audio())
+            with pytest.raises(HTTPException) as rejected:
+                await voice.turn(sid,failed,request)
+            assert rejected.value.status_code==503 and rejected.value.detail["code"]=="voice_agent_unconfirmed"
+            with pytest.raises(HTTPException) as blocked_speech:
+                await voice.speech(sid,bad_event,0,request)
+            assert blocked_speech.value.status_code==404
+            assert (await voice.turn_status(sid,bad_event,request))["status"]=="unconfirmed"
+            with pytest.raises(HTTPException) as blocked_replay:
+                await voice.turn(sid,failed,request)
+            assert blocked_replay.value.status_code==409
             await voice.end(sid,request)
             with pytest.raises(HTTPException) as closed:
                 await voice.speech(sid,event,0,request)
             assert closed.value.status_code==403
-            assert calls==["/audio/transcriptions","canonical_chat","/audio/speech"]
+            assert calls==["/audio/transcriptions","canonical_chat","/audio/speech","/audio/transcriptions","canonical_chat"]
         finally:
             async with db_factory() as db:
                 for table in ("dz_openrouter_voice_speech","dz_openrouter_voice_turns","dz_native_voice_sessions","dz_first_party_chat_requests"):

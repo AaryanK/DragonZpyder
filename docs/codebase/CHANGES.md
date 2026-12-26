@@ -1,5 +1,44 @@
 # Codebase change records
 
+## 2026-12-26 — Qualify compatible voice stream completion and typed failure receipts
+
+- `api/agent_platform/gateway_stream.py`: Accept explicitly bounded zero-index terminal no-op and usage-only frames; reject duplicate finish, malformed/nonzero choices, post-finish payload and incomplete tool streams with fixed codes; preserve only bounded known accounting metadata on rejection, never raw content or reasoning.
+- `api/agent_platform/gateway_protocol.py`: Define reviewed stream error vocabulary and classify only typed gateway envelopes.
+- `api/main.py`: Translate rejected provider streams to a typed gateway error, retain known usage and correlate gateway and canonical request IDs, with no inference fallback/replay.
+- `api/agent_platform/execution_contract.py`: Keep malformed paid streams outside transport retry and incomplete answer recovery.
+- `api/agent_platform/run_telemetry.py`: Capture reviewed stream codes from the typed gateway envelope.
+- `api/agent_platform/openrouter_voice.py`: Correlate transcription, canonical chat, speech admission and playback receipt using fixed checkpoint labels and canonical request IDs; no user content or secrets.
+- `api/admin_evidence.py`: Project fixed provider-stream failure labels through existing diagnostic evidence.
+- `web/frontend/src/admin.jsx`: Explain stream-specific failures and avoid blind replay recommendations.
+- `api/tests/test_gateway_stream.py`: Qualify compatible tail, bounds, rejection, redaction and no-retry classifications.
+- `api/tests/test_fastapi_gateway.py`: Exercise actual voice gateway endpoint with mock SSE and metering receipts.
+- `api/tests/test_openrouter_voice.py`: Extend disposable PostgreSQL voice fixture through valid stream, speech, playback and rejected stream with no replay or TTS.
+- `.github/workflows/dragonzpyder-api.yml`: Include focused stream tests in the normal API contract gate.
+
+## 2026-12-26 — Causal native validation and request diagnosis
+
+- `api/agent_platform/user_context.py`: Preserve source-level history, chat and context validation/availability/consent observations with fixed labels only; maintain owner authorization and previous validation bounds.
+- `api/agent_platform/request_trace.py`: Add reviewed native validation stages, schema-field and rule vocabulary, typed native argument errors and safe Pydantic field projection.
+- `api/agent_platform/run_telemetry.py`: Capture native validation receipts using exact existing operation IDs and allowlisted boundary metadata even when structured tracing is disabled.
+- `api/admin_evidence.py`: Project reviewed native diagnostic codes and fixed field/rule/phase at the existing receipt boundary, filtering arbitrary stored text.
+- `web/frontend/src/admin.jsx`: Highlight first observed issue per attempt or receipt, next step, capability decisions, response/client/objective distinctions and missing-evidence caveats.
+- `api/tests/test_user_context.py`: Exercise real source and callback validation, operation correlation and redaction.
+- `api/tests/test_admin_evidence.py`: Qualify safe stored validation projection in disposable PostgreSQL.
+- `web/frontend/tests/admin-usability.spec.js`: Check customer-facing request evidence shows exact first native validation with distinct task disposition.
+- `docs/first-party-structured-trace.md`: Document scoped order, fixed metadata and trace-off legacy behavior.
+
+## 2026-12-26 — Simplify natural titles and capture privacy-bounded title diagnostics
+
+- `api/agent_platform/conversation_titles.py`: Accept ordinary bounded semantic titles without topic-overlap rejection; preserve privacy, format and ownership checks, improve appearance fallback and record terminal title decisions.
+- `api/agent_platform/execution_journal.py`: Add separately fenced optional title observation and validate safe candidate fields at persistence.
+- `api/agent_platform/request_trace.py`: Register terminal title generation stage.
+- `api/admin_evidence.py`: Project reviewed title metadata only; redact unexpected text at reading boundary.
+- `api/tests/test_conversation_titles.py`: Verify natural titles, length, privacy and safe diagnostic capture.
+- `api/tests/test_request_trace.py`: Qualify title request and owner fence, exact candidate projection and defense-in-depth redaction in existing disposable PostgreSQL fixture.
+- `web/frontend/src/admin.jsx`: Show title outcome, candidate disposition, fallback, reason and duration alongside structured request trace.
+- `web/frontend/tests/admin-usability.spec.js`: Exercise title candidate/fallback/reason, redaction and separate attempt counts within the request evidence page.
+- `docs/first-party-structured-trace.md`: Document optional capture flag, privacy bounds, correlation and retention.
+
 ## 2026-12-26 — Qualify admin integration with native platform and history capabilities
 
 - `.github/workflows/dragonzpyder-api.yml`: Combine both API test lists without dropping conversation-title, workflow, structured-trace and existing contract checks; include owner-only native admin authorization/revocation tests in normal CI.

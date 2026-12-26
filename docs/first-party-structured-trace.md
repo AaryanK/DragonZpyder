@@ -82,3 +82,51 @@ pricing and retention qualification. Keep high-cardinality IDs in events,
 never metrics labels. Require machine-readable graph causality, explicit
 authority/effect/verification evidence, and independent request outcome
 before advertising a comprehensive observability product.
+
+## Optional conversation title observations
+
+A terminal title-generation observation is separately correlated to the exact
+completed owner/request/conversation. It carries a fixed outcome and reason,
+duration, observation time, an allowlisted fallback where applicable, and a
+candidate-state label. It is not a chat objective failure and uses a separate
+synthetic attempt identity, not invented cross-attempt causality. Candidate
+capture additionally requires `DRAGONZPYDER_TITLE_TRACE_CANDIDATE_ENABLED=1`.
+Only exact, bounded ASCII candidate text whose words are in the reviewed public
+vocabulary is admitted. Unfamiliar words, personal details, credentials and
+non-reviewed language candidates are redacted rather than copied to telemetry.
+Candidate capture is off by default. Existing owner/admin evidence permissions,
+seven-day retention, and fail-open behavior apply; no new DDL is introduced.
+The stored title itself remains user-owned; telemetry is only an observation.
+
+
+## Causal native validation observations
+
+Native history and conversation search record reviewed query/limit validation
+failures at the source, before reads; reviewed Pydantic schema failures capture
+only a fixed field, rule and phase, and unknown dynamic fields are represented as
+unknown. Native context read, availability and consent outcomes are separate
+from a returned tool callback. Legacy boundary evidence includes the same
+fixed fields even when optional structured trace is off. No query value, input
+length contents, arbitrary exception string, returned history or secrets are
+recorded. Same-operation markers correlate across observations only when the
+existing exact operation ID is present. Admin displays the first returned issue
+within each trace attempt or legacy receipt, not a fabricated global causal
+order. A failed first observation may be recovered later; absent admission or
+dispatch evidence does not establish absence of user intent or execution.
+
+
+## Voice provider stream evidence
+
+The gateway admits a complete single-choice response only after its finish and
+SSE terminator. A bounded explicit zero-index empty/null-delta tail and usage
+receipt are compatible; duplicate finish markers, nonzero/malformed choices
+and post-finish content, tools or reasoning are rejected. Rejections carry
+fixed protocol reason codes into correlated gateway usage and agent diagnostics.
+Known numeric usage observed before rejection is not silently discarded, but
+unknown cost or missing receipt is not zero. A body interruption after the provider accepted HTTP 200 is also a typed stream rejection, not transport-connect retry. A rejected paid stream is neither
+an ordinary transport retry nor a recoverable partial answer: no automatic
+non-stream inference fallback, tool execution, or speech from partial output.
+Voice logs link fixed transcription, canonical chat, speech and playback
+observations to the canonical request UUID. Speech-stream admission is not a
+confirmed terminal accounting receipt, and playback registration is not proof
+the user heard audio.

@@ -123,3 +123,73 @@ def test_navigation_links_are_web_only_owner_scoped_and_revocation_checked():
         with pytest.raises(PermissionError):
             await context.search_chats("Exact",3)
     asyncio.run(run())
+
+
+def test_native_context_causal_validation_and_availability_are_redacted(monkeypatch):
+    from agent_platform.run_telemetry import RunTelemetry
+    from agent_platform.inference_telemetry import operation_context
+    from agent_platform.request_trace import NativeArgumentError
+    monkeypatch.setenv("DRAGONZPYDER_STRUCTURED_TRACE_ENABLED","1")
+    async def run():
+        telemetry=RunTelemetry()
+        ctx=UserContext(owner="private-owner",authorize=AsyncMock(),identity_db=None,conversation_db=None,telemetry=telemetry)
+        token=operation_context.set("a"*32)
+        secret="PRIVATE QUERY CONTENT never retained"
+        try:
+            with pytest.raises(NativeArgumentError):
+                await ctx.search_history(secret*30,3)
+            with pytest.raises(NativeArgumentError):
+                await ctx.search_history(secret,6)
+            assert await ctx.search_history(secret,3)=={"status":"unavailable","matches":[]}
+            with pytest.raises(NativeArgumentError):
+                await ctx.search_chats(secret,21)
+            assert await ctx.get("appearance")=={"status":"unavailable"}
+            with pytest.raises(NativeArgumentError):
+                await ctx.get("private-section")
+        finally:
+            operation_context.reset(token)
+        rows=telemetry.trace.rows()
+        errors=[r for r in rows if r["stage"]=="native_input_validation"]
+        assert [(r["reason_code"],r["metadata"]["validation_field"],r["metadata"]["validation_rule"]) for r in errors]==[
+            ("native_history_query_invalid","query","too_long"),
+            ("native_history_limit_invalid","limit","out_of_range"),
+            ("native_chat_limit_invalid","limit","out_of_range"),
+            ("native_context_section_invalid","section","unsupported")]
+        assert all(r["operation_id"]=="a"*32 and r["effect_certainty"]=="not_dispatched" for r in errors)
+        assert any(r["stage"]=="history_retrieval" and r["reason_code"]=="native_history_not_ready" for r in rows)
+        assert any(r["stage"]=="native_context_read" and r["metadata"].get("context_section")=="appearance" for r in rows)
+        boundaries=telemetry.snapshot(status="incomplete")["boundary_events"]
+        assert boundaries[0]["validation_rule"]=="too_long"
+        assert secret not in str(rows)+str(boundaries) and "private-owner" not in str(rows)+str(boundaries) and "private-section" not in str(rows)+str(boundaries)
+    asyncio.run(run())
+
+
+def test_pydantic_native_schema_error_has_reviewed_field_not_input(monkeypatch):
+    from pydantic import BaseModel, ConfigDict, ValidationError
+    from agent_platform.run_telemetry import RunTelemetry
+    from agent_platform.inference_telemetry import operation_context
+    from uuid import uuid4
+    monkeypatch.setenv("DRAGONZPYDER_STRUCTURED_TRACE_ENABLED","1")
+    class Search(BaseModel):
+        model_config=ConfigDict(extra="forbid",strict=True)
+        query:str
+        limit:int
+    telemetry=RunTelemetry()
+    token=operation_context.set("b"*32)
+    try:
+        rid=uuid4()
+        telemetry.on_tool_start({"name":"user_history_search"},"PRIVATE INPUT",run_id=rid)
+        with pytest.raises(ValidationError) as error:
+            Search.model_validate({"query":"PRIVATE INPUT","limit":"PRIVATE LIMIT"})
+        telemetry.on_tool_error(error.value,run_id=rid)
+        rid=uuid4()
+        telemetry.on_tool_start({"name":"user_history_search"},"PRIVATE INPUT",run_id=rid)
+        with pytest.raises(ValidationError) as error:
+            Search.model_validate({"query":"PRIVATE INPUT","limit":2,"SECRET DYNAMIC FIELD":"PRIVATE VALUE"})
+        telemetry.on_tool_error(error.value,run_id=rid)
+    finally:
+        operation_context.reset(token)
+    rows=[r for r in telemetry.trace.rows() if r["stage"]=="native_input_validation"]
+    assert [(r["metadata"]["validation_field"],r["metadata"]["validation_rule"]) for r in rows]==[("limit","wrong_type"),("unknown","extra_field")]
+    assert all(r["reason_code"]=="native_tool_schema_invalid" and r["effect_certainty"]=="not_dispatched" for r in rows)
+    assert "PRIVATE" not in str(telemetry.trace.rows()) and "SECRET DYNAMIC FIELD" not in str(telemetry.trace.rows())

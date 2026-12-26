@@ -370,11 +370,19 @@ test("structured trace shows scoped exact event relationships and preserves the 
      structured_request_trace:available([
       {event_id:"e1",attempt_id:a,ordinal:1,stage:"workflow.discovery_entered",outcome:"returned",tool_name:"workflow",operation_id:parent},
       {event_id:"e2",attempt_id:a,ordinal:2,stage:"tool_dispatch",outcome:"failed",tool_name:"workflow",operation_id:child,parent_operation_id:parent,reason_code:"internal_error",duration_ms:179.728,metadata_json:'{"message_bytes":42}',observed_at:"2026-12-13T10:00:20Z",recorded_at:"2026-12-13T10:00:21Z"},
-      {event_id:"e3",attempt_id:b,ordinal:1,stage:"tool_dispatch",outcome:"failed",tool_name:"workflow",operation_id:other,parent_operation_id:parent}
+      {event_id:"e3",attempt_id:b,ordinal:1,stage:"tool_dispatch",outcome:"failed",tool_name:"workflow",operation_id:other,parent_operation_id:parent},
+      {event_id:"e4",attempt_id:"77777777-7777-4777-8777-777777777777",ordinal:1,stage:"title_generation",outcome:"retained",duration_ms:120, metadata_json:'{"title_outcome":"fallback","title_reason":"generic_or_length","title_candidate_state":"captured","title_candidate":"Gmail","title_fallback":"Customize chat appearance"}'},
+      {event_id:"e5",attempt_id:"88888888-8888-4888-8888-888888888888",ordinal:1,stage:"title_generation",outcome:"retained",duration_ms:170, metadata_json:'{"title_outcome":"fallback","title_reason":"unsafe_shape","title_candidate_state":"redacted"}'}
      ]),tool_events:available([])},inference:{recorded_calls:0,observations:[]}}});
  });
  await page.goto("/admin.html#evidence/request/"+id);
  const trace=page.getByRole("region",{name:"Structured request trace"});
+ const title=trace.getByRole("region",{name:"Conversation title diagnostics"});
+ await expect(title.getByText("Gmail",{exact:true})).toBeVisible();
+ await expect(title.getByText("generic_or_length",{exact:true})).toBeVisible();
+ await expect(title.getByText("Customize chat appearance",{exact:true})).toBeVisible();
+ await expect(title.getByText("Not captured · redacted",{exact:true})).toBeVisible();
+ await expect(trace.getByLabel("Execution attempt").locator("option")).toHaveCount(2);
  await expect(trace.getByText("Recorded parent operation present in this attempt",{exact:true})).toBeVisible();
  await trace.getByLabel("Event disposition").selectOption("issue");
  await expect(trace.getByText(/1 of 1 matching records/)).toBeVisible();
@@ -389,4 +397,28 @@ test("structured trace shows scoped exact event relationships and preserves the 
  await page.setViewportSize({width:320,height:844});
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1)).toBe(true);
  await expect(page.getByRole("group",{name:"Execution checkpoint map"})).toBeVisible();
+});
+
+
+test("causal brief shows exact first native validation and distinguishes response receipt from objective",async({page})=>{
+ await mockAdmin(page);
+ const attempt="99999999-9999-4999-8999-999999999999",op="e".repeat(32);
+ await page.route("**/admin/api/evidence?**",route=>{
+   const view=new URL(route.request().url()).searchParams.get("view");
+   if(view!=="request")return route.fallback();
+   return route.fulfill({json:{view,request_id:id,sources:{
+     requests:available([{...record,response_stored:true,response_delivered:true,objective_completed:false}]),
+     structured_request_trace:available([
+      {event_id:"n1",attempt_id:attempt,ordinal:1,stage:"native_input_validation",outcome:"failed",tool_name:"user_history_search",operation_id:op,reason_code:"native_history_limit_invalid",effect_certainty:"not_dispatched",metadata_json:'{"validation_field":"limit","validation_rule":"out_of_range","validation_phase":"handler"}'},
+      {event_id:"n2",attempt_id:attempt,ordinal:2,stage:"tool_callback",outcome:"failed",tool_name:"user_history_search",operation_id:op,reason_code:"invalid_arguments"}
+     ]),subsystem_boundaries:available([{source:"chat",sequence:1,stage:"native_input_validation",outcome:"failed",operation_id:op,error_code:"native_history_limit_invalid"}]),
+     native_capability_admission:available([{family:"history",outcome:"admitted",reason:"explicit_request"}])},inference:{recorded_calls:0,observations:[]}}});
+ });
+ await page.goto("/admin.html#evidence/request/"+id);
+ const brief=page.getByRole("region",{name:"First observed request issue"});
+ await expect(brief.getByText("History limit rejected",{exact:true})).toBeVisible();
+ await expect(brief.getByText("Field: limit · Rule: out_of_range · Phase: handler",{exact:true})).toBeVisible();
+ await expect(brief.getByText(/Client received.*Objective.*Not completed/)).toBeVisible();
+ await expect(brief.getByText("history · admitted",{exact:true})).toBeVisible();
+ await expect(brief.getByText(/Use an integer from 1 to 5/)).toBeVisible();
 });
