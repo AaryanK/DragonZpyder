@@ -4139,6 +4139,9 @@ def _direct_platform_answer(capability,result,original_message):
     """Deterministic rendering of a verified native read. No invented values."""
     from .platform_capabilities import appearance_preset
     if not isinstance(result,dict):return "The native action could not be verified."
+    if capability=="personal.capabilities.overview":
+        from .capability_overview import render_overview
+        return render_overview(result)
     if capability=="personal.surface.open" and (result.get("receipt") or {}).get("status")=="navigation_requested":
         label={"settings":"Settings","memory":"Memory","connections":"Connected apps","approvals":"Approvals"}.get(result.get("target"),"that Personal surface")
         return "Your Personal navigation is ready: "+label+"."
@@ -4488,13 +4491,15 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     web_native_surface=(request.headers.get("x-dz-client-surface")=="web" and payload.interaction_modality=="text")
     file_content_requested=file_content_intent(payload.message) if automatic and payload.interaction_modality=="text" else None
     inline_requested=inline_presentation_intent(payload.message) if automatic and web_native_surface else False
-    platform_relevant=bool(file_content_requested) or platform_intent.relevant or native_inventory_intent.relevant or bool(native_surface_target) or appearance_requested
-    platform_native_only=inline_requested or bool(file_content_requested) or platform_intent.native_only or native_inventory_intent.native_only or bool(native_surface_target) or appearance_requested
+    from .capability_overview import self_description_intent
+    overview_requested=bool(automatic and payload.interaction_modality=="text" and self_description_intent(payload.message))
+    platform_relevant=overview_requested or bool(file_content_requested) or platform_intent.relevant or native_inventory_intent.relevant or bool(native_surface_target) or appearance_requested
+    platform_native_only=overview_requested or inline_requested or bool(file_content_requested) or platform_intent.native_only or native_inventory_intent.native_only or bool(native_surface_target) or appearance_requested
     native_direct_only=(automatic and payload.interaction_modality=="text"
         and not payload.attachment_ids and not payload.mcp_connection_ids and not payload.allow_durable
         and (platform_native_only or recall_only_intent(payload.message)))
     direct_capability=(direct_read_capability(payload.message,target=native_surface_target,appearance=appearance_requested,
-        inventory=native_inventory_intent,file_intent=file_content_requested,web=web_native_surface)
+        inventory=native_inventory_intent,file_intent=file_content_requested,web=web_native_surface,overview=overview_requested)
         if native_direct_only and not payload.allow_computer and not payload.allow_media and not continuation_parent else None)
     platform_receipts=[]
     direct_platform_tool=None
@@ -5134,11 +5139,22 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                         product_tools.extend(workspace_layout_tools(owner=user,conversation_id=conversation_id,db_factory=_conversation_db,authorize=authorize_product_context))
             if platform_relevant:
                 from .platform_capabilities import (personal_project_bindings,personal_inventory_bindings,platform_tool,
-                    personal_surface_bindings,personal_appearance_bindings,personal_file_content_bindings)
+                    personal_surface_bindings,personal_appearance_bindings,personal_file_content_bindings,PlatformBinding,EmptyArguments)
                 async def authorize_platform(changing):
                     if await _owner(request,changing=changing)!=user:
                         raise PermissionError("Native platform authority revoked")
                 bindings=[]
+                if overview_requested:
+                    from .capability_overview import read_overview
+                    async def overview(_):
+                        return await read_overview(owner=user,authorize=authorize_platform,db_factory=_conversation_db,
+                            app_state=request.app.state,status_reader=status,web_surface=web_native_surface,
+                            history_reader_ready=runtime._checkpointer is not None,
+                            selected=tuple(payload.mcp_connection_ids),selected_only=payload.mcp_connection_mode=="selected_only")
+                    bindings.append(PlatformBinding("personal.capabilities.overview",
+                        "Read this account's current native feature configuration, connected-app metadata and consent. No actions, provider calls, credentials or admin access.",
+                        "read",EmptyArguments,overview))
+                    message += "\n\nFor this capabilities overview, use the verified current personal capability inventory. Do not infer that configured actions already succeeded or expose tool schemas or credentials."
                 if native_surface_target:
                     bindings.extend(personal_surface_bindings(target=native_surface_target,web_surface=web_native_surface,
                         authorize=authorize_platform,receipts=platform_receipts,request_id=payload.request_id))

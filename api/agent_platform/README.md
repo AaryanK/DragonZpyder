@@ -301,3 +301,8 @@ Confirmed contextual HTTP subscriptions receive bounded classified metadata unde
 ### Reviewed memory and project management
 
 Projects deletion uses owner-scoped advisory locking in personal_projects.py. The impact preview digest is a stale-review fence, not authorization; DELETE rechecks identity and CSRF and confirms that retained conversations still exist. Unexpected cascading foreign keys and incoming project dependencies block deletion.
+
+
+### Capability overview (native foreground text)
+
+Standalone questions such as “What all can you do?” use the existing empty-argument personal platform read and canonical checkpoint/ledger path, without unrelated Computer allocation, remote MCP discovery or provider inference on a quiescent graph. The owner-specific inventory reports feature configuration, surface availability, memory/history consent, and known connected account readiness only. It does not expose aliases, labels, tokens, provider payloads, tool schemas, underlying configuration secrets or another owner's records. Each future task independently binds and revalidates relevant capabilities, approval, and actual outcome; configuration is not verified execution. Mixed requests keep the normal authorization path. No new routes, grants, schema or production flags.

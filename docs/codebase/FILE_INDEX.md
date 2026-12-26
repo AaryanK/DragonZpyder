@@ -6,6 +6,7 @@
 
 - [`api/agent_platform/personal_inventory.py`](../../api/agent_platform/personal_inventory.py) — Read-only task source metadata, per-source availability and conservative native inventory intent.
 
+- [`api/agent_platform/capability_overview.py`](../../api/agent_platform/capability_overview.py) — Owner-scoped current capability configuration and consent overview, no provider probe or grant.
 - [`api/agent_platform/platform_capabilities.py`](../../api/agent_platform/platform_capabilities.py) — Run-local typed native platform discovery/invocation, exact current authority and verified receipts.
 - [`api/tests/test_project_deletion.py`](../../api/tests/test_project_deletion.py) — Owner-scoped deletion preview and authoritative transactional preservation tests.
 - [`api/agent_platform/personal_projects.py`](../../api/agent_platform/personal_projects.py) — Shared owner-scoped Projects store, request identity and explicit naming intent.

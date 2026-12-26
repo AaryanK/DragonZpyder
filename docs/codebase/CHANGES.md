@@ -6422,3 +6422,13 @@ Production acceptance after PR #387 showed repeated schema failures, including p
 - `web/frontend/tests/native-routing.spec.js`: Readable local preview and explicit CAS, HTML native Library preview and linked copy.
 
 - `api/agent_platform/surfaces/web.py`: Explicitly preserve no model-supplied preferences or actions; allow only the fixed reviewed local preset selector before user Save.
+
+
+## 2026-12-26 — Owner-scoped conversational capability inventory
+- `api/agent_platform/capability_overview.py`: Read current native configuration, current owner memory/history consent and reviewed owner-connected metadata only; fixed rendered feature inventory, no remote provider discovery or task execution.
+- `api/agent_platform/first_party_chat.py`: Route standalone natural capability questions to the existing scoped server-selected direct checkpointed read, avoiding model inference and unrelated Computer/remote app discovery in ordinary ledger-backed text chats.
+- `api/agent_platform/platform_capabilities.py`: Bind the exact server-selected empty-argument capability overview read without widening other native operation authority.
+- `api/tests/test_first_party_chat.py`: Test natural question selection, mixed objective exclusion, fixed owner metadata projection, consent and revocation revalidation.
+- `api/tests/test_first_party_request_ledger_postgres.py`: Qualify real graph checkpoint/ledger replay with independent owner consent, app metadata and zero inference for standalone capability overview.
+
+- `api/agent_platform/README.md`: Document capability overview direct path and privacy boundaries.

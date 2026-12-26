@@ -902,3 +902,98 @@ def test_plain_native_routes_are_scoped_and_direct_checkpoint_has_zero_model_cal
         with pytest.raises(PermissionError):
             await native._direct_checkpointed_platform_turn(graph,tool,"personal.surface.open","Open settings","Open settings",config,db,"owner-a",uuid4(),None,authorize=auth)
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("question",[
+    "what all can you do?","What can you help me with?","what can DragonZpyder do for me right now?",
+    "what are all your capabilities?", "show me what you can do", "What features do I have?",
+])
+def test_capability_overview_natural_questions_are_read_only(question):
+    from agent_platform.capability_overview import self_description_intent
+    from agent_platform.platform_capabilities import direct_read_capability
+    assert self_description_intent(question)
+    assert direct_read_capability(question,overview=True)=="personal.capabilities.overview"
+
+
+@pytest.mark.parametrize("question",[
+    "What can you do with my bank account?", "What can you do, then send an email?",
+    "Don't tell me what you can do", "what are your capabilities? list passwords", "what can you do for another user?",
+    "hi", "please read notes.txt",
+])
+def test_capability_overview_does_not_capture_mixed_objectives(question):
+    from agent_platform.capability_overview import self_description_intent
+    assert not self_description_intent(question)
+
+
+def test_overview_requires_owner_consent_and_reports_config_not_live_execution(monkeypatch):
+    from agent_platform import capability_overview as overview,mcp_connections,memory
+    monkeypatch.setenv("DRAGONZPYDER_MCP_USER_CONNECTIONS_ENABLED","1")
+    monkeypatch.setenv("DRAGONZPYDER_PERSONAL_MEMORY_RECALL_ENABLED","1")
+    monkeypatch.setattr(mcp_connections,"require_gate",lambda:None)
+    reviewed={key:SimpleNamespace(requested_scopes=("read",)) for key in ("google-gmail","github","google-calendar","google-drive","private-provider")}
+    monkeypatch.setattr(mcp_connections,"reviewed_providers",lambda:reviewed)
+    owner="owner-a"; observed=[]; authorized=[]
+    async def auth(changing):
+        authorized.append(changing)
+        assert changing is False
+    @asynccontextmanager
+    async def db_factory():yield object()
+    async def settings(db,*,owner):
+        assert owner=="owner-a"
+        return {"recall_enabled":True,"history_enabled":False}
+    monkeypatch.setattr(memory,"memory_settings",settings)
+    def row(provider,alias,auto,scopes=("read",),status="active"):
+        return {"provider_id":provider,"connection_id":alias,"automatic_chat":auto,"status":status,
+                "scopes":list(scopes),"label":"PRIVATE DISPLAY LABEL","encrypted_tokens":"PRIVATE TOKEN","raw_secret":"PRIVATE"}
+    class Manager:
+        async def list_connections(self,who):
+            observed.append(who)
+            assert who==owner
+            return [row("google-gmail","private-alias-1",True),row("github","private-alias-2",True),
+                    row("github","private-alias-3",True),row("google-calendar","private-alias-4",False),
+                    row("google-drive","private-alias-5",True,scopes=("wrong",)),row("private-provider","private-alias-6",True)]
+    state=SimpleNamespace(personal_projects_ready=True,personal_appearance_ready=False,
+        personal_memory_ready=True,personal_shared_applications_ready=True,mcp_connections=Manager())
+    async def status():
+        return {"native_chat_enabled":True,"automatic_tools_enabled":True,"web_search_enabled":True,
+                "artifacts_enabled":True,"computer_enabled":False,"durable_workflows_enabled":False,
+                "openrouter_voice_enabled":True,"native_cron_enabled":False,"native_events_enabled":False}
+    async def run():
+        result=await overview.read_overview(owner=owner,authorize=auth,db_factory=db_factory,app_state=state,
+            status_reader=status,web_surface=True,history_reader_ready=True)
+        result={"status":"available",**result}
+        by={row["name"]:row["state"] for row in result["entries"]}
+        assert by["Personal Projects"]=="configured" and by["Appearance"]=="not_configured"
+        assert by["Saved memory"]=="configured" and by["Previous conversations"]=="consent_required"
+        assert by["Cloud Computer"]=="not_configured" and by["Interactive chat views"]=="configured"
+        assert by["Workflows and automation"]=="not_configured" and by["Voice conversation"]=="configured"
+        apps={app["name"]:app["state"] for app in result["connected_apps"]["apps"]}
+        assert apps=={"Gmail":"ready_to_request","GitHub":"choose_account","Google Calendar":"enable_access","Google Drive":"permissions_required"}
+        assert result["connected_apps"]["other_active_accounts"]==1
+        text=overview.render_overview(result)
+        assert "configuration" in text.lower() and "not a successful provider read" in text
+        assert "PRIVATE" not in text+str(result) and "private-alias" not in text+str(result)
+        assert "private-provider" not in text+str(result) and "owner-a" not in text+str(result)
+        explicit=await overview.read_overview(owner=owner,authorize=auth,db_factory=db_factory,app_state=state,
+            status_reader=status,web_surface=False,history_reader_ready=False,selected_only=True)
+        assert {e["name"]:e["state"] for e in explicit["entries"]}["Interactive chat views"]=="not_configured"
+        assert {e["name"]:e["state"] for e in explicit["connected_apps"]["apps"]}["Gmail"]=="choose_account"
+    asyncio.run(run())
+    assert observed==[owner,owner] and authorized and not any(authorized)
+
+
+def test_overview_denies_revoked_authority_before_app_metadata_return(monkeypatch):
+    from agent_platform import capability_overview as overview,mcp_connections
+    monkeypatch.setenv("DRAGONZPYDER_MCP_USER_CONNECTIONS_ENABLED","1")
+    monkeypatch.setattr(mcp_connections,"require_gate",lambda:None)
+    monkeypatch.setattr(mcp_connections,"reviewed_providers",lambda:{})
+    authorized=[]
+    async def auth(changing):
+        authorized.append(changing)
+        if len(authorized)>1:raise PermissionError("revoked")
+    class Manager:
+        async def list_connections(self,owner):return []
+    async def status():return {"native_chat_enabled":True}
+    with pytest.raises(PermissionError):
+        asyncio.run(overview.read_overview(owner="a",authorize=auth,db_factory=None,
+            app_state=SimpleNamespace(mcp_connections=Manager()),status_reader=status,web_surface=False,history_reader_ready=False))
