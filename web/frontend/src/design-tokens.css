@@ -918,3 +918,20 @@ html[data-workspace-theme] #app-shell.dz-luminous-v4 .empty-state{justify-conten
 @media(max-width:340px){
   #app-shell.dz-luminous-v4 .v4-rail>:is(button,a){font-size:9.5px}
 }
+
+/* Workflow builder handoff uses the same raw text payload with a compact human projection. */
+.dz-workflow-request{min-width:0;max-width:100%;border:1px solid var(--v4-line,var(--dz-shell-line));border-radius:12px;padding:12px;color:inherit;background:var(--v4-panel,var(--dz-shell-surface));overflow-wrap:anywhere}
+.dz-workflow-request header{display:flex;align-items:center;gap:8px;font-size:.88em;color:var(--v4-muted,var(--dz-shell-text))}
+.dz-workflow-request-goal{margin:8px 0 4px;font-weight:650;white-space:pre-wrap}
+.dz-workflow-request-timing{margin:4px 0 8px;font-size:.86em}
+.dz-workflow-request small,.dz-workflow-human-phases small{display:block;line-height:1.45;margin:4px 0;color:var(--v4-muted,var(--dz-shell-text))}
+.dz-workflow-human-phases{padding-inline-start:24px;margin:8px 0}.dz-workflow-human-phases li{padding:4px 0;overflow-wrap:anywhere}
+.dz-workflow-request summary{cursor:pointer;padding:5px 0;font-size:.85em;line-height:1.35}
+.dz-workflow-request pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow:auto;font-size:.76em;margin:6px 0}
+.dz-workflow-request-draft{max-height:min(260px,38dvh);overflow:auto;scrollbar-gutter:stable}
+.dz-workflow-request-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}
+.dz-workflow-request-actions button{color:inherit;border:1px solid var(--v4-line,var(--dz-shell-line));border-radius:8px;padding:6px 10px;min-height:36px;background:transparent}
+.dz-workflow-request-actions button:focus-visible,.dz-workflow-request:focus-visible{outline:2px solid currentColor;outline-offset:2px}
+.dz-workflow-edit-dialog{box-sizing:border-box;width:min(740px,calc(100vw - 24px));max-height:calc(100dvh - 32px);overflow:auto;padding:0;border:1px solid var(--dz-shell-line);border-radius:14px;background:var(--dz-shell-surface);color:var(--dz-shell-text)}
+.dz-workflow-edit-dialog::backdrop{background:rgba(0,0,0,.55)}
+#app-shell #message-input[hidden]{display:none!important}

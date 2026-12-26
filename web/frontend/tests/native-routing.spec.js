@@ -373,12 +373,14 @@ test("restored conversation shows trusted downloadable outputs and no empty assi
   await expect(page.locator("#native-harness-tests")).toBeHidden();
 });
 
-test("Activity presents native workflow receipts and distinguishes requested cancellation",async({page})=>{
-  const id="00000000-0000-4000-8000-000000000042";
+test("Activity presents native workflow receipts and distinguishes requested cancellation",async({page},testInfo)=>{
+  const id="00000000-0000-4000-8000-000000000042",oldChat="00000000-0000-4000-8000-000000000047";
+  let finishHistory;const history=new Promise(resolve=>finishHistory=resolve);
   await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
   await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
   await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Test User"}}));
-  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
+  await page.route("**/dz/v2/personal/conversations",async r=>{await history;return r.fulfill({json:{conversations:[{id:oldChat,title:"Earlier chat"}]}});});
+  await page.route("**/dz/v2/personal/conversations/"+oldChat+"/messages",r=>r.fulfill({json:{messages:[]}}));
   await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
   await page.route("**/dz/v2/personal/goals",r=>r.fulfill({json:{goals:[]}}));
   await page.route("**/dz/v2/personal/workflows",r=>r.fulfill({json:{workflows:[{goal_id:id,objective:"Prepare report",state:"inflight",completed_phases:1,total_phases:3,updated_at:"2026-11-29T00:00:00Z"}]}}));
@@ -404,6 +406,18 @@ test("Activity presents native workflow receipts and distinguishes requested can
   await expect(builder.getByLabel("Workflow objective")).toHaveValue("Prepare report");
   await builder.getByRole("button",{name:"Cancel edits"}).click();
   await page.getByRole("button",{name:"Build workflow",exact:true}).click();
+  await builder.getByLabel("Workflow objective").fill("Old editor draft");
+  await builder.getByLabel("Phase instructions").fill("Old phase");
+  // An authorized history hydration can still complete while Tasks is open.
+  // A draft created against the previously visible scope must not rebind.
+  finishHistory();
+  await expect(builder.getByRole("alert")).toContainText("originating chat changed");
+  await expect(builder.getByRole("button",{name:"Prepare revised proposal in chat"})).toBeDisabled();
+  await builder.getByRole("button",{name:"Cancel edits"}).click();
+  await page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Chat",exact:true}).click();
+  await page.locator("#new-chat").click();
+  await page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Tasks",exact:true}).click();
+  await page.getByRole("button",{name:"Build workflow",exact:true}).click();
   await builder.getByLabel("Workflow objective").fill("Create a report");
   await builder.getByLabel("Phase instructions").fill("Collect sources");
   await builder.getByLabel("Trigger type").selectOption("recurring");
@@ -411,7 +425,15 @@ test("Activity presents native workflow receipts and distinguishes requested can
   await builder.getByRole("button",{name:"Prepare revised proposal in chat"}).click();
   await expect(page.locator("#message-input")).toHaveValue(/Create a report/);
   await expect(page.locator("#message-input")).toHaveValue(/Mondays at 8 AM/);
-  await page.locator("#message-input").fill("");
+  const prepared=page.getByRole("region",{name:"Prepared workflow request"});
+  await expect(prepared.getByText("Create a report",{exact:true})).toBeVisible();
+  await expect(prepared.getByText(/Repeating task · Mondays at 8 AM/)).toBeVisible();
+  await expect(page.locator("#message-input")).toBeHidden();
+  await page.screenshot({path:testInfo.outputPath("workflow-prepared-desktop.png"),animations:"disabled"});
+  await page.setViewportSize({width:390,height:844});
+  await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
+  await page.screenshot({path:testInfo.outputPath("workflow-prepared-mobile.png"),animations:"disabled"});
+  await prepared.getByRole("button",{name:"Clear request"}).click();
   await expect(page.getByRole("textbox",{name:"Message DragonZpyder"})).toBeFocused();
 });
 
@@ -496,6 +518,7 @@ test("DAG graph renders fork join, recorded concurrent states, diagnostics and l
   await builder.getByLabel("Workflow objective").fill("Calculate and branch");
   await builder.getByLabel("Phase instructions").fill("Compare values");
   const chain=(tool,args)=>JSON.stringify({steps:[{id:"calculate",tool,arguments:args}],result:{source:"calculate",path:["result","value"]}});
+  await builder.getByText("Advanced deterministic tool chain (required for this preview)",{exact:true}).click();
   await builder.getByLabel("Tool chain JSON").fill(chain("web_search",{query:"not allowed"}));
   await expect(builder.getByRole("button",{name:"Prepare revised proposal in chat"})).toBeDisabled();
   await builder.getByLabel("Tool chain JSON").fill(chain("workflow_compare",{left:1,right:1}));
@@ -504,13 +527,26 @@ test("DAG graph renders fork join, recorded concurrent states, diagnostics and l
   await builder.getByLabel("Phase instructions").fill("Calculate a number");
   await builder.getByLabel("Tool chain JSON").fill(chain("workflow_value",{value:42}));
   await builder.getByLabel("Required successful tool step IDs (one per line)").fill("calculate");
+  await builder.getByText("Advanced exact branch condition",{exact:true}).click();
   await builder.getByLabel("Optional branch condition JSON").fill(JSON.stringify({phase_id:"missing",path:[],equals:true}));
   await expect(builder.getByRole("button",{name:"Prepare revised proposal in chat"})).toBeDisabled();
-  await builder.getByLabel("Optional branch condition JSON").fill(JSON.stringify({phase_id:"phase_1",path:[],equals:true}));
+  await builder.getByLabel("Optional branch condition JSON").fill("");
+  await builder.getByRole("checkbox",{name:/Only run this step/}).check();
+  await expect(builder.getByLabel("Check result from")).toHaveValue("phase_1");
+  await expect(builder.getByLabel("Run when the value is")).toHaveValue("true");
   await builder.getByLabel("Wait after prerequisites finish (seconds)").fill("3");
   await expect(builder.getByRole("button",{name:"Prepare revised proposal in chat"})).toBeEnabled();
   await builder.getByRole("button",{name:"Prepare revised proposal in chat"}).click();
-  const draft=await page.locator("#message-input").inputValue();
+  const card=page.getByRole("region",{name:"Prepared workflow request"});
+  await expect(card).toBeVisible();
+  await expect(card.getByText("Calculate and branch",{exact:true})).toBeVisible();
+  await card.getByText("2 steps · review instructions",{exact:true}).click();
+  await expect(card.getByText(/Only if Step 1’s result is true/)).toBeVisible();
+  await expect(card.getByText(/Wait 3 seconds after prerequisites/)).toBeVisible();
+  await expect(card.locator("pre")).toBeHidden();
+  await card.getByText("Advanced: exact request sent to the agent",{exact:true}).click();
+  const draft=await card.locator("pre").textContent();
+  expect(draft).toBe(await page.locator("#message-input").inputValue());
   const plan=JSON.parse(draft.slice(draft.indexOf("\n")+1));
   expect(plan.execution_mode).toBe("dag_v1");
   expect(plan.phases[1].run_if).toEqual({phase_id:"phase_1",path:[],equals:true});
@@ -2440,9 +2476,19 @@ test("workflow review and graph revisions preserve explicit second-level timing 
  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{id:"workflow-seconds-owner",display_name:"Workflow fixture"}}));
  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id:cid,title:"QA seconds"}]}}));
  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
- await page.route("**/dz/v2/personal/conversations/"+cid+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",content:"Server proposal",widget_request_id:rid,workflow_draft:proposal}]}}));
- let submissions=0;
- await page.route("**/dz/v2/personal/chat/stream",r=>{submissions++;return r.fulfill({status:500});});
+ const stored=[{role:"assistant",content:"Server proposal",widget_request_id:rid,workflow_draft:proposal}];
+ await page.route("**/dz/v2/personal/conversations/"+cid+"/messages",r=>r.fulfill({json:{messages:stored}}));
+ await page.context().addCookies([{name:"__Host-dz_csrf",value:"workflow-review-fixture",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
+ let submissions=0,sent=[];
+ await page.route("**/dz/v2/personal/chat/stream",r=>{
+   submissions++;const body=r.request().postDataJSON();sent.push(body);
+   if(submissions===1){
+     const next={...proposal,digest:"c".repeat(64),plan:{...proposal.plan,request_id:body.request_id,phases:[proposal.plan.phases[0],{...proposal.plan.phases[1],wait_after_previous_seconds:12}]}};
+     stored.push({role:"user",content:body.message},{role:"assistant",content:"Fresh server proposal",widget_request_id:body.request_id,workflow_draft:next});
+     return r.fulfill({contentType:"text/event-stream",body:"data: "+JSON.stringify({type:"done",response:{dispatch:"dragonzpyder_first_party",conversation_id:cid,request_id:body.request_id,status:"completed",message:"Fresh server proposal",workflow_draft:next}})+"\n\n"});
+   }
+   return r.fulfill({contentType:"text/event-stream",body:"data: "+JSON.stringify({type:"done",response:{dispatch:"dragonzpyder_first_party",conversation_id:cid,request_id:body.request_id,status:"completed",message:"New workflow scheduled"}})+"\n\n"});
+ });
  await page.goto("/app");
  const review=page.getByRole("region",{name:"Review workflow proposal"});
  await expect(review.getByText("10 seconds after confirmation",{exact:true})).toBeVisible();
@@ -2459,13 +2505,58 @@ test("workflow review and graph revisions preserve explicit second-level timing 
  await expect(editor.getByLabel("Wait unit")).toHaveValue("seconds");
  await editor.getByLabel("Wait after previous phase").fill("12");
  await editor.getByRole("button",{name:"Prepare revised proposal in chat"}).click();
- const draft=await page.locator("#message-input").inputValue();
+ const card=page.getByRole("region",{name:"Prepared workflow request"});
+ await expect(card).toBeVisible();
+ await expect(card.getByText("Publish a QA result",{exact:true})).toBeVisible();
+ await expect(review.getByRole("button",{name:"Confirm schedule"})).toBeDisabled();
+ await expect(page.locator("#message-input")).toBeHidden();
+ await expect(card.locator("pre")).toBeHidden();
+ await card.getByText("Advanced: exact request sent to the agent",{exact:true}).click();
+ const draft=await card.locator("pre").textContent();
  const graph=JSON.parse(draft.slice(draft.indexOf("\n")+1));
  expect(graph.trigger.detail).toBe("10 seconds after confirmation");
  expect(graph.phases[1].wait_after_previous_seconds).toBe(12);
  expect(graph.phases[1].wait_after_previous_minutes).toBe(0);
  expect(graph.phases[1].waitUnit).toBeUndefined();
  expect(submissions).toBe(0);
+ // Reopen the exact graph from the composer, then cancel without losing edits.
+ await card.getByRole("button",{name:"Edit workflow"}).click();
+ const modal=page.getByRole("dialog",{name:"Edit prepared workflow request"});
+ await expect(modal.getByLabel("Workflow objective")).toHaveValue("Publish a QA result");
+ await modal.getByRole("button",{name:/Phase 2 · publish/}).click();
+ await expect(modal.getByLabel("Wait after previous phase")).toHaveValue("12");
+ await modal.getByRole("button",{name:"Cancel edits"}).click();
+ await expect(modal).toHaveCount(0);
+ expect(submissions).toBe(0);
+ // Reopening an owner-scoped stored draft requires explicitly opening its chat.
+ await page.reload();
+ await page.locator("#sidebar").getByRole("button",{name:"QA seconds",exact:true}).click();
+ await expect(card).toBeVisible();
+ await expect(card.locator("pre")).toBeHidden();
+ await card.getByText("Advanced: exact request sent to the agent",{exact:true}).click();
+ await expect(card.locator("pre")).toHaveText(draft);
+ const msg=page.locator("#message-input");
+ expect(await msg.inputValue()).toBe(draft);
+ await page.getByRole("button",{name:"Send message",exact:true}).click();
+ await expect.poll(()=>submissions).toBe(1);
+ expect(sent[0].message).toBe(draft);
+ expect(sent[0].conversation_id).toBe(cid);
+ expect(sent[0].attachment_ids).toBeUndefined();
+ const historyCard=page.getByRole("region",{name:"Workflow request from builder"});
+ await expect(historyCard).toBeVisible();
+ await expect(historyCard.getByText("Wait 12 seconds after previous phase")).toBeVisible();
+ await expect(historyCard.locator("pre")).toBeHidden();
+ await expect(review).toHaveCount(2);
+ await expect(review.last().getByRole("button",{name:"Confirm schedule"})).toBeEnabled();
+ await page.reload();
+ await expect(historyCard).toBeVisible();
+ await historyCard.getByText("Advanced: exact request sent to the agent",{exact:true}).click();
+ await expect(historyCard.locator("pre")).toHaveText(draft);
+ await expect(review.last().getByRole("button",{name:"Confirm schedule"})).toBeEnabled();
+ await review.last().getByRole("button",{name:"Confirm schedule"}).click();
+ await expect(page.getByText("New workflow scheduled",{exact:true})).toBeVisible();
+ expect(submissions).toBe(2);
+ expect(sent[1].message).toBe("confirm workflow "+sent[0].request_id);
 });
 
 test("native appearance widget previews locally and saves only an explicit revision-checked edit",async({page})=>{

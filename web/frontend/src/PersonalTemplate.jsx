@@ -15,9 +15,9 @@ import {AppearanceEditor} from "./AppearanceSettings.jsx";
 import {LuminousShell,LuminousWelcome,LuminousContextPanel,shellText,useCompactViewport} from "./LuminousShell.jsx";
 import {extractGenerativeUI,GenerativeUI} from "./GenerativeUI.jsx";
 import {McpActionReview} from "./McpActionReview.jsx";
-import {WorkflowReview} from "./WorkflowReview.jsx";
+import {WorkflowReview,WorkflowRequestCard} from "./WorkflowReview.jsx";
 import {WorkspaceResultCards} from "./WorkspaceResultCards.jsx";
-import {validArtifact,subscribeTranscript,getTranscriptSnapshot,getInitialTranscriptSnapshot,summarizeExecutionSteps,executionStepPresentation,executionStepStatus,validWorkflowReview} from "./transcript-store.js";
+import {validArtifact,subscribeTranscript,getTranscriptSnapshot,getInitialTranscriptSnapshot,summarizeExecutionSteps,executionStepPresentation,executionStepStatus,validWorkflowReview,parseWorkflowRequest} from "./transcript-store.js";
 import {requestJson} from "./runtime.jsx";
 import {PersonalMemoryControls,EditMemory,MemoryPreferenceSuggestion,possiblePreference} from "./PersonalMemoryControls.jsx";
 import {ProjectPlanning} from "./ProjectPlanning.jsx";
@@ -212,7 +212,7 @@ export function PersonalTemplate() {
     };
   },[]);
   React.useEffect(()=>{if(v4&&surface!=="chat")secondaryRef.current?.focus();},[v4,surface]);
-  const showChat=()=>{setSurface("chat");setContextOpen(false);patchWorkspace({sidebarOpen:false});requestAnimationFrame(()=>document.getElementById("message-input")?.focus());};
+  const showChat=()=>{setSurface("chat");setContextOpen(false);patchWorkspace({sidebarOpen:false});requestAnimationFrame(()=> (document.querySelector(".dz-workflow-request-draft")||document.getElementById("message-input"))?.focus());};
   React.useEffect(()=>{setSurface("chat");setContextOpen(false);},[state.profile?.id,state.firstParty,state.session]);
   const appearance=useProductAppearance(v4&&state.firstParty?state.session:null);
   const profileAccount={receipt:appearance.receipt,pending:appearance.pending,error:appearance.error,loading:!!state.session&&!appearance.receipt&&!appearance.error,discovery:appearance.receipt?.preferences?.adaptiveTaskDiscovery===true,setTaskProfile:appearance.setTaskProfile};
@@ -248,6 +248,7 @@ export function PersonalTemplate() {
   const unavailable=state.firstParty&&state.session?.nativeChatEnabled===false;
   const voiceAvailable=Boolean(state.session)&&(!state.firstParty||(state.session.voiceEnabled===true&&state.nativeCapabilities.openrouter_voice_enabled===true&&state.session.nativeChatEnabled!==false))&&!state.archiveSelected;
   const ledger=Boolean(state.firstParty&&state.session&&state.nativeCapabilities.request_ledger_enabled===true&&state.lastRequestId);
+  const workflowRequest=v4&&state.firstParty&&!state.archiveSelected?parseWorkflowRequest(state.draft):null;
   const pending=Boolean(state.draft.trim()||state.agentFiles.length||state.meshAttachments);
   const automatic=state.nativeCapabilities.automatic_tools_enabled===true&&state.nativeCapabilities.request_ledger_enabled===true&&state.nativeCapabilities.agent_stream_enabled===true;
   const toolOptions=[["computer","computer_enabled","Use isolated computer"],["media","media_enabled","Use media tools"],["durable","durable_workflows_enabled","Allow scheduled work"]].filter(([key,cap])=>state.nativeCapabilities[cap]===true&&(!automatic||(key==="durable"&&state.nativeCapabilities.automatic_workflow_selection!==true)));
@@ -335,7 +336,8 @@ export function PersonalTemplate() {
         <form className="composer unified-composer" id="composer" aria-label={t("Chat message composer")} lang={locale} onSubmit={e=>{e.preventDefault();state.submitDraft?.();}}>
           <NativeAttachmentChips/><div id="mesh-attachments" className="mesh-attachments" hidden></div>
           <details id="native-harness-tests" hidden><summary>Engineering tests</summary><a href="/tests">Open test suite</a><p id="native-harness-result" role="status">{state.requestStatus||""}</p></details>
-          <textarea dir="auto" id="message-input" rows="2" maxLength="12000" value={state.draft} onChange={e=>setWorkspaceDraft(e.target.value)} onKeyDown={e=>{if(e.key==="Enter"&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();state.submitDraft?.();}}} disabled={state.archiveSelected||busy} placeholder={t(state.archiveSelected?"Archived history · start a new chat to continue":"Message DragonZpyder…")} aria-label={t("Message DragonZpyder")}></textarea>
+          {workflowRequest&&<WorkflowRequestCard key={state.selectionVersion} raw={state.draft} prepared={workflowRequest} composer disabled={busy}/>}
+          <textarea hidden={Boolean(workflowRequest)} dir="auto" id="message-input" rows="2" maxLength="12000" value={state.draft} onChange={e=>setWorkspaceDraft(e.target.value)} onKeyDown={e=>{if(e.key==="Enter"&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();state.submitDraft?.();}}} disabled={state.archiveSelected||busy||Boolean(workflowRequest)} placeholder={t(state.archiveSelected?"Archived history · start a new chat to continue":"Message DragonZpyder…")} aria-label={t("Message DragonZpyder")}></textarea>
           <div className="composer-toolbar">
             <div className="composer-left">
               <QuickAddMenu camera={<CameraAttachment />} navigateCenter={openCenter}/>
@@ -356,7 +358,7 @@ export function PersonalTemplate() {
               </div>
             </div>
             <div className="composer-right">
-              <button className="dictation-button" id="dictation-toggle" type="button" title="Dictate into message" aria-label={t("Start dictation")} aria-pressed="false">
+              <button className="dictation-button" id="dictation-toggle" type="button" disabled={Boolean(workflowRequest)} title="Dictate into message" aria-label={t("Start dictation")} aria-pressed="false">
                 <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"></rect><path d="M5 10a7 7 0 0 0 14 0M12 17v5m-4 0h8"></path></svg>
               </button>
               <button className="companion-launch composer-voice" id="companion-open" type="button" hidden={!voiceAvailable} disabled={!voiceAvailable||busy||state.activeRunCount>0} aria-haspopup="dialog" aria-controls="companion-panel" aria-expanded="false" aria-label="Start live AI voice conversation" title="Start a realtime two-way voice conversation"><span className="live-voice-bars" aria-hidden="true"><i></i><i></i><i></i></span><span>{t("Live voice")}</span></button>
@@ -558,10 +560,11 @@ function resolveArtifactLinks(text,files){
 }
 function TranscriptRow({row,files,inlineFiles=[],v4=false,onStage,origin,onNavigate,latestTask=false,continueApproval=false,appearance,onLayoutPreview,continueIncomplete}){
   const isUser=row.role==="user",pending=row.pending===true;
+  const workflowRequest=v4&&isUser&&!row.plain?parseWorkflowRequest(row.content):null;
   const review=v4&&!isUser&&!pending&&!row.error&&origin&&validWorkflowReview(row.workflowDraft,row.widgetRequestId,origin.conversationId);
   return <article className={"message "+(isUser?"user":"assistant")+(pending?" dz-running":"")}><div className="message-avatar" aria-hidden={v4?true:undefined}>{isUser?(v4?<UiIcon name="user" size={17}/>:"You"):<img className="dz-assistant-mark" src="/brand-icon.png" alt=""/>}</div><div className="message-body"><div className="message-role">{isUser?"You":"DragonZpyder"}{v4&&pending&&!row.progress&&<span className="v4-message-status">Working</span>}{v4&&row.workflowResultId&&<span className="v4-message-status">Background workflow</span>}</div>
     {row.progress&&pending&&<ExecutionCard store={row.progress.store}/> }
-    {review?<WorkflowReview row={row} origin={origin} latest={latestTask}/>:pending&&!row.content?<div className="message-content"><span className="thinking"><i/><i/><i/></span></div>:<MarkdownBody text={row.content} plain={isUser||row.plain||(row.error&&row.receipts?.presentation_status!=="independent_content_retained")} streaming={pending} error={row.error} files={Array.isArray(row.artifacts)&&row.artifacts.length?row.artifacts:files} sourceHashes={row.sourceHashes} allowUI={v4&&!isUser} onStage={!isUser&&!pending&&!row.error?onStage:undefined} origin={!isUser&&!pending&&!row.error&&origin?{...origin,requestId:row.widgetRequestId}:undefined} onNavigate={onNavigate} evidence={!isUser&&!row.error?{store:row.progress?.store,receipt:row.receipts,artifacts:row.artifacts,mcpAppResults:row.mcpAppResults,appearance,onLayoutPreview}:undefined}/>}
+    {workflowRequest?<WorkflowRequestCard raw={row.content} prepared={workflowRequest}/>:review?<WorkflowReview row={row} origin={origin} latest={latestTask}/>:pending&&!row.content?<div className="message-content"><span className="thinking"><i/><i/><i/></span></div>:<MarkdownBody text={row.content} plain={isUser||row.plain||(row.error&&row.receipts?.presentation_status!=="independent_content_retained")} streaming={pending} error={row.error} files={Array.isArray(row.artifacts)&&row.artifacts.length?row.artifacts:files} sourceHashes={row.sourceHashes} allowUI={v4&&!isUser} onStage={!isUser&&!pending&&!row.error?onStage:undefined} origin={!isUser&&!pending&&!row.error&&origin?{...origin,requestId:row.widgetRequestId}:undefined} onNavigate={onNavigate} evidence={!isUser&&!row.error?{store:row.progress?.store,receipt:row.receipts,artifacts:row.artifacts,mcpAppResults:row.mcpAppResults,appearance,onLayoutPreview}:undefined}/>}
     {v4&&!isUser&&!pending&&!row.error&&<WorkspaceResultCards cards={row.workspaceCards}/>}
     {inlineFiles.length>0&&<section className="v4-message-artifacts" aria-label="Files from this response"><h3>Files from this response</h3><ArtifactLinks files={inlineFiles}/></section>}
     {!isUser&&!pending&&<MessageCopy text={row.content}/>}

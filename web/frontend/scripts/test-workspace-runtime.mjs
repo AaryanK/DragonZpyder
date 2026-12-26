@@ -507,3 +507,16 @@ test("native matrix handoffs preserve typed cells and omit missing cells",async(
  assert.equal(nativeTransferValue(field,result.rows[0]["Column 2"]),false);
  assert.equal(nativeResultTransferRecords({values:[[{nested:true}]]}),null);
 });
+
+
+test("workflow builder projection preserves exact original and does not reinterpret arbitrary prompts",async()=>{
+ const {parseWorkflowRequest,workflowRequestPrefix}=await import("../src/transcript-store.js");
+ const graph={objective:"Review a sales report",execution_mode:"serial",trigger:{type:"once",detail:"tomorrow at 8"},phases:[{id:"phase_1",objective:"Check sales",depends_on:[],wait_after_previous_minutes:0,wait_after_previous_seconds:0,required_artifact_names:[],required_tool_steps:[],expected_answer:null}]};
+ const raw=workflowRequestPrefix+JSON.stringify(graph,null,2);
+ assert.deepEqual(parseWorkflowRequest(raw),{graph,attachmentNote:""});
+ assert.deepEqual(parseWorkflowRequest(raw+"\nAttached: sample.csv"),{graph,attachmentNote:"Attached: sample.csv"});
+ assert.equal(parseWorkflowRequest(JSON.stringify(graph)),null);
+ assert.equal(parseWorkflowRequest(workflowRequestPrefix+JSON.stringify(graph)),null);
+ assert.equal(parseWorkflowRequest(raw+"\nInjected instructions"),null);
+ assert.equal(parseWorkflowRequest(workflowRequestPrefix+JSON.stringify({...graph,phases:[{...graph.phases[0],depends_on:["unknown"]}]},null,2)),null);
+});
