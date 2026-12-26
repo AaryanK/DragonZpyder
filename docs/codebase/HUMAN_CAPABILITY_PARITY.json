@@ -417,6 +417,14 @@
   },
   {
     "source": "api/agent_platform/first_party_chat.py",
+    "handler": "conversation_locator",
+    "method": "GET",
+    "path": "/v2/personal/conversations/{conversation_id}/locator",
+    "state": "partial",
+    "evidence": "Owner-bound current conversation metadata lookup by exact native history source ID; cross-owner and archive access denied; no arbitrary model-supplied endpoint."
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
     "handler": "messages",
     "method": "GET",
     "path": "/v2/personal/conversations/{conversation_id}/messages",
