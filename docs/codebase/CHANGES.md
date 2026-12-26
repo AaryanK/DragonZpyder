@@ -1,5 +1,15 @@
 # Codebase change records
 
+## 2026-12-25 — Keep long chat titles and core navigation reachable
+
+- `web/frontend/src/PersonalTemplate.jsx`: Constrain the conversation header and give full-title tooltip plus existing rename access; preserve actual controls in a compact, keyboard-dismissable chat-action disclosure on narrow screens. Search, appearance, approvals and layout commands use the same existing handlers.
+- `web/frontend/src/LuminousShell.jsx`: Keep six primary navigation destinations in a fixed mobile rail; expose advanced destinations in a separate bounded drawer with Escape, outside-click and navigation dismissal. Localize the chat-action disclosure and preserve desktop navigation behavior.
+- `web/frontend/src/design-tokens.css`: Bound title, status and controls to the available workspace; wrap the header where necessary, preserve touch targets and prevent welcome content from being cut off when actual vertical space is short. Mobile advanced tools have their own scrolling region, not a scrolling primary rail.
+- `web/frontend/tests/native-routing.spec.js`: Require the mocked app catalog and resolved Gmail logo before FE15 screenshot capture; assert long-title header bounds, overlap, accessible full title, rename, mobile drawer and fixed-rail geometry across widths, themes and localized large text.
+- `web/frontend/tests/ui.spec.js`: Open the advanced navigation disclosure explicitly before exercising Computer on narrow displays. Existing chat, theme and sidebar assertions remain in place.
+
+No authentication, capability grant, provider, deployment or visual reference change. Full CI visual comparison retains its existing threshold; screenshot changes require separate review.
+
 ## 2026-12-25 — Full integration qualification follow-up
 
 - `api/tests/test_progress_guard.py`: Assert approval waits separately from failed or unknown tool outcomes, preserve actual graph stop after exactly one tool and one model call, and independently assert callback receipt categories.

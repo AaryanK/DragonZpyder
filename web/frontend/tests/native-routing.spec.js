@@ -2896,11 +2896,18 @@ test("FE15 responsive visual review matrix",async({page},testInfo)=>{
     const nav=page.getByRole("navigation",{name:"Main navigation"});
     await expect(nav).toBeVisible();
     await page.getByRole("button",{name:"Open attachment and input menu"}).click();
-    await expect(page.getByRole("group",{name:"Input options"})).toBeVisible();
+    const menu=page.getByRole("group",{name:"Input options"});
+    await expect(menu).toBeVisible();
+    await expect(menu.getByText("Gmail",{exact:true})).toBeVisible();
+    const menuLogo=menu.locator('img[data-provider-brand="googlegmail"]').first();
+    await expect(menuLogo).toBeVisible();
+    await expect.poll(()=>menuLogo.evaluate(el=>el.complete&&el.naturalWidth>0)).toBe(true);
+    await expect.poll(()=>page.locator(".v4-welcome-content h1").evaluate(el=>el.getBoundingClientRect().top>=document.querySelector(".workspace-head").getBoundingClientRect().bottom-1)).toBe(true);
     await capture("composer",viewport.width);
     await page.keyboard.press("Escape");
     await showAdvancedRail(page);
     for(const [label,selector] of [["Apps",".fe15-app-name"],["Files",".fe15-file-visual"],["Tasks",".v4-task-card"],["Computer",".v4-computer-page"],["Customize",".fe15-appearance-layout"]]){
+      if(viewport.width<=750&&!["Tasks","Files"].includes(label))await showAdvancedRail(page);
       await nav.getByRole("button",{name:label,exact:true}).click();
       await expect(page.locator(selector).first()).toBeVisible();
       if(label==="Apps"){const logo=page.locator('img[data-provider-brand="googlegmail"]').first();await expect(logo).toBeVisible();await expect.poll(()=>logo.evaluate(el=>el.complete&&el.naturalWidth>0)).toBe(true);}
@@ -4198,4 +4205,106 @@ test("Russian shell is readable on a narrow viewport and offline draft is not di
   await expect(input).toHaveValue("Тестовый черновик");
   await expect(page.locator("#status-text")).toHaveText("Подключение восстановлено");
   expect(calls).toEqual([]);
+});
+
+
+test("long chat title and fixed mobile destinations remain reachable across themes and viewport widths",async({page},testInfo)=>{
+ const cid="00000000-0000-4000-8000-000000000911";
+ const title="Synthetic DZQA-4FBD-SPEECH: use native speech synthesis capability to read this unusually long conversation title, without covering any controls";
+ const snapshot={revision:1,preferences:{locale:"en",fontScale:125,theme:"light"}};
+ await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+ await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+ await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{id:"long-header",display_name:"Header fixture"}}));
+ await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{computer_enabled:true,artifacts_enabled:true,durable_workflows_enabled:true}}));
+ await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id:cid,title}]}}));
+ await page.route("**/dz/v2/personal/conversations/"+cid+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",content:"Header fixture"}]}}));
+ await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+ await page.route("**/dz/v2/personal/projects",r=>r.fulfill({json:{projects:[]}}));
+ await page.route("**/dz/v2/personal/appearance",r=>r.fulfill({json:snapshot}));
+ await page.route("**/dz/v2/personal/computer/allocations",r=>r.fulfill({json:{active:0,reserved:0,uncertain:0,retained:0}}));
+ await page.goto("/app");
+ const header=page.locator(".workspace-head"),heading=header.locator(".workspace-breadcrumb strong"),nav=page.getByRole("navigation",{name:"Main navigation"});
+ await expect(heading).toHaveText(title);
+ await expect(heading).toHaveAttribute("title",title);
+ for(const width of [320,390,674,1365]){
+   await page.setViewportSize({width,height:width<750?844:900});
+   for(const theme of ["light","dark"]){
+     await page.evaluate(v=>document.documentElement.dataset.workspaceTheme=v,theme);
+     if(width<=820)await expect(header.getByRole("button",{name:"More chat actions"})).toBeVisible();
+     else await expect(header.getByRole("button",{name:"More chat actions"})).toHaveCount(0);
+     await expect.poll(()=>header.evaluate(el=>{
+       const parent=el.getBoundingClientRect(),title=el.querySelector(".workspace-breadcrumb strong").getBoundingClientRect();
+       const buttons=[...el.querySelectorAll("button")].filter(b=>b.getClientRects().length&&getComputedStyle(b).visibility==="visible").map(b=>b.getBoundingClientRect());
+       const overlap=(a,b)=>Math.min(a.right,b.right)-Math.max(a.left,b.left)>1&&Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top)>1;
+       return title.width>20&&title.left>=parent.left-1&&title.right<=parent.right+1&&
+         buttons.every(b=>b.left>=parent.left-1&&b.right<=parent.right+1&&!overlap(title,b))&&
+         buttons.every((a,i)=>buttons.slice(i+1).every(b=>!overlap(a,b)));
+     })).toBe(true);
+     await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
+     if(width<=820){
+       const more=header.getByRole("button",{name:"More chat actions"});
+       await more.focus();await page.keyboard.press("Enter");
+       await expect(more).toHaveAttribute("aria-expanded","true");
+       for(const name of ["Preview research desk","Open command palette","Approvals"])await expect(header.getByRole("button",{name,exact:true})).toBeVisible();
+       const pop=header.locator("#dz-head-extra");
+       await expect.poll(()=>pop.evaluate(el=>{const r=el.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight;})).toBe(true);
+       await page.keyboard.press("Escape");await expect(more).toBeFocused();
+       await expect(more).toHaveAttribute("aria-expanded","false");
+     }
+     if(width<=750){
+       const core=async()=>nav.evaluate(el=>{
+          const r=el.getBoundingClientRect();
+          const items=[...el.children].filter(x=>x.matches("button,a")).map(x=>x.getBoundingClientRect());
+          return items.length===6&&items.every(b=>b.width>=40&&b.left>=r.left&&b.right<=r.right&&b.left>=0&&b.right<=innerWidth);
+       });
+       await expect.poll(core).toBe(true);
+       const more=nav.getByRole("button",{name:"More tools",exact:true});
+       await more.focus();await page.keyboard.press("Enter");
+       await expect(more).toHaveAttribute("aria-expanded","true");
+       await expect(nav.getByRole("button",{name:"Computer",exact:true})).toBeVisible();
+       await expect.poll(core).toBe(true);
+       await page.keyboard.press("Escape");await expect(more).toBeFocused();
+       await expect(more).toHaveAttribute("aria-expanded","false");
+       await more.click();await nav.getByRole("button",{name:"Computer",exact:true}).click();
+       await expect(page.getByRole("region",{name:"Computer workspace"})).toBeVisible();
+       await expect.poll(core).toBe(true);
+       await nav.getByRole("button",{name:"Chat",exact:true}).click();
+       await expect(heading).toHaveText(title);
+     }
+     await page.screenshot({path:testInfo.outputPath("long-header-"+width+"-"+theme+".png"),animations:"disabled"});
+   }
+ }
+ await page.setViewportSize({width:320,height:844});
+ await header.getByRole("button",{name:"Rename conversation"}).click();
+ const editor=header.getByRole("textbox",{name:"Conversation title"});
+ await expect(editor).toHaveValue(title);
+ await editor.fill("Renamed fixture");
+ await expect(header.getByRole("button",{name:"Save",exact:true})).toBeVisible();
+ await header.getByRole("button",{name:"Cancel",exact:true}).click();
+ await expect(heading).toHaveText(title);
+ for(const locale of ["ru","ar"]){
+   snapshot.revision++;snapshot.preferences.locale=locale;
+   await page.reload();
+   await expect(page.locator("html")).toHaveAttribute("data-dz-locale",locale);
+   await expect(heading).toHaveText(title);
+   for(const width of [320,390,674]){
+     await page.setViewportSize({width,height:844});
+     const localizedNav=page.locator(".v4-rail");
+     await expect(localizedNav).toHaveAttribute("dir",locale==="ar"?"rtl":"ltr");
+     await expect.poll(()=>localizedNav.evaluate(el=>{
+       const r=el.getBoundingClientRect(),items=[...el.children].filter(x=>x.matches("button,a")).map(x=>x.getBoundingClientRect());
+       return items.length===6&&items.every(b=>b.left>=r.left&&b.right<=r.right&&b.width>=40);
+     })).toBe(true);
+     await expect.poll(()=>header.evaluate(el=>{
+       const title=el.querySelector(".workspace-breadcrumb strong").getBoundingClientRect();
+       return title.width>20&&[...el.querySelectorAll("button")].filter(b=>b.getClientRects().length).every(b=>{
+         const r=b.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth&&(Math.min(title.right,r.right)-Math.max(title.left,r.left)<=1||Math.min(title.bottom,r.bottom)-Math.max(title.top,r.top)<=1);
+       });
+     })).toBe(true);
+     const more=header.locator(".dz-head-more");await more.click();
+     await expect(header.locator("#dz-head-extra")).toBeVisible();
+     await page.keyboard.press("Escape");await expect(more).toBeFocused();
+   }
+   await page.screenshot({path:testInfo.outputPath("long-header-"+locale+".png"),animations:"disabled"});
+ }
 });
