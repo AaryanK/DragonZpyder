@@ -902,3 +902,48 @@ def test_plain_native_routes_are_scoped_and_direct_checkpoint_has_zero_model_cal
         with pytest.raises(PermissionError):
             await native._direct_checkpointed_platform_turn(graph,tool,"personal.surface.open","Open settings","Open settings",config,db,"owner-a",uuid4(),None,authorize=auth)
     asyncio.run(run())
+
+
+def test_extended_native_navigation_and_spoken_project_deletion_review(monkeypatch):
+    from agent_platform import platform_capabilities as p, personal_projects
+    from uuid import uuid4
+    from contextlib import asynccontextmanager
+    import asyncio
+    for prompt,target in [("You can you take me to the files","library"),("take me to the tasks, where I can see the github fork tasks","tasks"),
+                          ("Can you open my projects","projects"),("Go to my connected apps","connections"),("Take me to Activity","activity"),("open appearance settings","customize")]:
+        assert p.surface_target(prompt)==target
+    for prompt in ["Show me my files","Open GitHub projects","Open tasks and delete everything","Do not open my files","Open https://evil.invalid","Open notes.txt"]:
+        assert p.surface_target(prompt) is None
+    assert p.project_deletion_subject("delete project test three")=="test three"
+    assert p.project_deletion_subject("Please remove my project called Testing 34.")=="Testing 34"
+    assert p.normalized_project_label("TEST_3")==p.normalized_project_label("test three")
+    assert p.normalized_project_label("testing_34")==p.normalized_project_label("Testing thirty four")
+    assert p.project_deletion_subject("delete all projects") is None
+    assert p.project_deletion_subject("delete project test three and my files") is None
+    async def run():
+        owned_id,other_id=uuid4(),uuid4();receipts=[];calls=[];allowed=True
+        @asynccontextmanager
+        async def factory():yield object()
+        async def auth(changing):
+            assert changing is False
+            if not allowed:raise PermissionError("revoked")
+        async def list_projects(db,owner,**kwargs):
+            assert owner=="owner-a";return [{"id":str(owned_id),"name":"TEST_3"}]
+        async def preview(db,owner,pid):
+            assert owner=="owner-a" and pid==owned_id;calls.append(pid)
+            return {"id":str(pid),"name":"TEST_3","preview_digest":"a"*64,"can_delete":True,"preserved_conversation_count":2,"detached_membership_count":2,"removed_layout":False,"removed_plan":True,"dependent_projects":[]}
+        monkeypatch.setattr(personal_projects,"list_owned_projects",list_projects)
+        monkeypatch.setattr(personal_projects,"preview_owned_project_deletion",preview)
+        async def forbidden(*args,**kwargs):raise AssertionError("Delete must not dispatch")
+        monkeypatch.setattr(personal_projects,"delete_owned_project",forbidden)
+        binding=p.personal_project_deletion_bindings(owner="owner-a",subject="test three",db_factory=factory,authorize=auth,receipts=receipts,request_id=uuid4(),web_surface=True)
+        tool=p.platform_tool(binding,authorize=auth,default_read="personal.projects.deletion_preview")
+        result=await tool.ainvoke({"operation":"invoke","capability":"personal.projects.deletion_preview","arguments":{}})
+        assert result["status"]=="review_available" and result["preview"]["preserved_conversation_count"]==2
+        assert len(receipts)==1 and receipts[0]["project"]["id"]==str(owned_id)
+        error=await tool.ainvoke({"operation":"invoke","capability":"personal.projects.deletion_preview","arguments":{"project_id":str(other_id)}})
+        assert "Invalid native" in str(error) and calls==[owned_id]
+        allowed=False
+        denied=await tool.ainvoke({"operation":"invoke","capability":"personal.projects.deletion_preview","arguments":{}})
+        assert "authorization unavailable" in str(denied) and calls==[owned_id]
+    asyncio.run(run())

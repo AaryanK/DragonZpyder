@@ -2023,6 +2023,18 @@ async def conversations(request: Request):
     ]}
 
 
+@router.get("/conversations/{conversation_id}/locator")
+async def conversation_locator(conversation_id:UUID,request:Request):
+    """Exact owner-bound lookup for a history link beyond the recent 100."""
+    owner=await _owner(request,changing=False)
+    async with _conversation_db() as db:
+        row=await db.fetchrow("""SELECT id,title,updated_at FROM dz_first_party_conversations
+            WHERE owner_id=$1 AND id=$2""",owner,conversation_id)
+    if row is None:raise HTTPException(404,"Conversation not found")
+    if await _owner(request,changing=False)!=owner:raise HTTPException(403,"Conversation authority revoked")
+    return {"id":str(row["id"]),"title":row["title"],"updated_at":row["updated_at"].isoformat()}
+
+
 @router.patch("/conversations/{conversation_id}")
 async def change_conversation_title(conversation_id: UUID, payload: ConversationTitleInput, request: Request):
     user = await _owner(request, changing=True)
@@ -4137,10 +4149,10 @@ async def _run_checkpointed_turn(agent, prompt, config, db, user, request_id, em
 
 def _direct_platform_answer(capability,result,original_message):
     """Deterministic rendering of a verified native read. No invented values."""
-    from .platform_capabilities import appearance_preset
+    from .platform_capabilities import appearance_preset,surface_label
     if not isinstance(result,dict):return "The native action could not be verified."
     if capability=="personal.surface.open" and (result.get("receipt") or {}).get("status")=="navigation_requested":
-        label={"settings":"Settings","memory":"Memory","connections":"Connected apps","approvals":"Approvals"}.get(result.get("target"),"that Personal surface")
+        label=surface_label(result.get("target"))
         return "Your Personal navigation is ready: "+label+"."
     if capability=="personal.appearance.preview" and (result.get("receipt") or {}).get("status")=="preview_available":
         preset=appearance_preset(original_message)
@@ -4158,6 +4170,11 @@ def _direct_platform_answer(capability,result,original_message):
                     if n>=base:return f"{n/base:.2f} {unit}"
                 return f"{n} B"
             return f"Your Personal storage: {size(result['bytes'])} used of {size(result['byte_limit'])}; {size(result['bytes_remaining'])} remaining. {result['files']} of {result['file_limit']} file slots used."
+    if capability=="personal.projects.deletion_preview":
+        if result.get("status")=="review_available":
+            p=result.get("preview",{})
+            return f"Review deletion of this Personal project: {p.get('preserved_conversation_count',0)} conversations will be kept, and {p.get('detached_membership_count',0)} folder assignments detached. The review will check dependencies and show the current impact. Scheduled tasks and triggers are not cancelled by folder deletion. Nothing was deleted."
+        return "No unique Personal project matched this name. Choose the exact folder in Projects before deletion. Nothing was deleted."
     if capability=="personal.files.open" and result.get("status")=="read_verified":
         return "Verified your file. Use its native Preview or Edit control; edits save a separate copy and keep the original."
     if capability=="personal.files.open":
@@ -4205,7 +4222,7 @@ async def _direct_checkpointed_platform_turn(agent,platform,capability,prompt,or
     current=await read_current_turn(agent,config,turn_id=turn_id,prompt=prompt,require_answer=True)
     report=summarize_agent_result(current)
     report["history_turn_id"]=turn_id
-    if not isinstance(value,dict) or value.get("status") not in {"available","read_verified"}:
+    if not isinstance(value,dict) or value.get("status") not in {"available","read_verified","review_available"}:
         report["status"]="incomplete";report["termination_reason"]="execution_requirements_unmet"
     if emit is not None:emit({"type":"delta","text":answer})
     return report
@@ -4482,19 +4499,20 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     from .personal_inventory import inventory_intent,InventoryIntent
     native_inventory_intent=(inventory_intent(payload.message)
         if automatic and payload.interaction_modality=="text" else InventoryIntent())
-    from .platform_capabilities import surface_target,appearance_intent,recall_only_intent,file_content_intent,inline_presentation_intent,direct_read_capability,appearance_preset
+    from .platform_capabilities import surface_target,appearance_intent,recall_only_intent,file_content_intent,inline_presentation_intent,direct_read_capability,appearance_preset,project_deletion_subject,surface_label
     native_surface_target=surface_target(payload.message) if automatic and payload.interaction_modality=="text" else None
     appearance_requested=appearance_intent(payload.message) if automatic and payload.interaction_modality=="text" else False
     web_native_surface=(request.headers.get("x-dz-client-surface")=="web" and payload.interaction_modality=="text")
     file_content_requested=file_content_intent(payload.message) if automatic and payload.interaction_modality=="text" else None
+    deletion_subject=project_deletion_subject(payload.message) if automatic and payload.interaction_modality=="text" else None
     inline_requested=inline_presentation_intent(payload.message) if automatic and web_native_surface else False
-    platform_relevant=bool(file_content_requested) or platform_intent.relevant or native_inventory_intent.relevant or bool(native_surface_target) or appearance_requested
-    platform_native_only=inline_requested or bool(file_content_requested) or platform_intent.native_only or native_inventory_intent.native_only or bool(native_surface_target) or appearance_requested
+    platform_relevant=bool(deletion_subject) or bool(file_content_requested) or platform_intent.relevant or native_inventory_intent.relevant or bool(native_surface_target) or appearance_requested
+    platform_native_only=bool(deletion_subject) or inline_requested or bool(file_content_requested) or platform_intent.native_only or native_inventory_intent.native_only or bool(native_surface_target) or appearance_requested
     native_direct_only=(automatic and payload.interaction_modality=="text"
         and not payload.attachment_ids and not payload.mcp_connection_ids and not payload.allow_durable
         and (platform_native_only or recall_only_intent(payload.message)))
     direct_capability=(direct_read_capability(payload.message,target=native_surface_target,appearance=appearance_requested,
-        inventory=native_inventory_intent,file_intent=file_content_requested,web=web_native_surface)
+        inventory=native_inventory_intent,file_intent=file_content_requested,project_deletion=deletion_subject,web=web_native_surface)
         if native_direct_only and not payload.allow_computer and not payload.allow_media and not continuation_parent else None)
     platform_receipts=[]
     direct_platform_tool=None
@@ -4736,7 +4754,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         if direct_capability and title_foreground:
             direct_titles={"personal.surface.open":"Personal settings" if native_surface_target=="settings" else "Personal "+str(native_surface_target),
                 "personal.appearance.preview":"Customize chat appearance","personal.appearance.get":"Chat appearance",
-                "personal.files.usage":"Personal storage usage","personal.files.open":"Open Personal file"}
+                "personal.files.usage":"Personal storage usage","personal.files.open":"Open Personal file","personal.projects.deletion_preview":"Review project deletion"}
             title_seed=conversation_titles.TitleSeed(direct_titles[direct_capability])
         title_candidate=False
         if payload.conversation_id is None:
@@ -5134,7 +5152,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                         product_tools.extend(workspace_layout_tools(owner=user,conversation_id=conversation_id,db_factory=_conversation_db,authorize=authorize_product_context))
             if platform_relevant:
                 from .platform_capabilities import (personal_project_bindings,personal_inventory_bindings,platform_tool,
-                    personal_surface_bindings,personal_appearance_bindings,personal_file_content_bindings)
+                    personal_surface_bindings,personal_appearance_bindings,personal_file_content_bindings,personal_project_deletion_bindings)
                 async def authorize_platform(changing):
                     if await _owner(request,changing=changing)!=user:
                         raise PermissionError("Native platform authority revoked")
@@ -5154,6 +5172,12 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                     else:
                         native_admission["appearance"]=("unavailable","not_ready")
                         message += "\n\nPersonal appearance is unavailable. Do not suggest editing website files."
+                if deletion_subject and getattr(request.app.state,"personal_projects_ready",False):
+                    async def authorize_project_review(changing):
+                        await authorize_platform(changing)
+                        _projects_ready(request)
+                    bindings.extend(personal_project_deletion_bindings(owner=user,subject=deletion_subject,db_factory=_conversation_db,
+                        authorize=authorize_project_review,receipts=platform_receipts,request_id=payload.request_id,web_surface=web_native_surface))
                 if platform_intent.relevant:
                     if getattr(request.app.state,"personal_projects_ready",False):
                         async def authorize_projects(changing):
@@ -5392,8 +5416,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             emit({"type":"reset"})
     if native_surface_target and native_direct_only:
         navigation=next((r for r in platform_receipts if r.get("capability")=="personal.surface.open"),None)
-        report["answer"]=("Your Personal navigation is ready: "+{"settings":"Settings","memory":"Memory",
-            "connections":"Connected apps","approvals":"Approvals"}[native_surface_target]+"."
+        report["answer"]=("Your Personal navigation is ready: "+surface_label(native_surface_target)+"."
             if navigation else "I could not prepare that native navigation. You can still use the signed-in navigation menu.")
         # Browser navigation is not independently verified by server dispatch.
         report["objective_verified"]=False
@@ -5408,6 +5431,10 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         report["answer"]=(("Review the suggested appearance in the native editor. " if preset else "Choose your appearance in the native editor below. ")+"Nothing is saved until you confirm the change.\n\n```dz-ui\n"+json.dumps({"version":7,"type":"appearance_editor","title":"Appearance preview",**({"preset":preset} if preset else {})})+"\n```")
         report["objective_verified"]=False
         if emit is not None: emit({"type":"reset"})
+    if deletion_subject and native_direct_only and not any(r.get("capability")=="personal.projects.deletion_preview" for r in platform_receipts):
+        if model_route!="native_direct":report["answer"]="No unique authorized project deletion review was prepared. Open Projects and select the exact folder. Nothing was deleted."
+        report["status"]="incomplete";report["termination_reason"]="execution_requirements_unmet";report["objective_verified"]=False
+        if emit is not None:emit({"type":"reset"})
     if file_content_requested and native_direct_only:
         file_receipt=next((r for r in platform_receipts if r.get("capability")=="personal.files.open"),None)
         if not file_receipt:
