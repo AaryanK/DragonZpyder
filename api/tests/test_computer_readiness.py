@@ -4,7 +4,7 @@ import asyncio
 import httpx
 import pytest
 
-from agent_platform.computer import ComputerScope, ScopedComputerTransport
+from agent_platform.computer import ComputerScope, ScopedComputerTransport, COMPUTER_READINESS_MAX_SECONDS
 from agent_platform.computer_run import ComputerRun, ComputerRunGrant
 
 HOST = "a" * 32
@@ -81,7 +81,7 @@ def test_run_fences_allocation_after_readiness_and_fresh_authority(failure, dire
         backend = "namespace:" + HOST
         personal_files = True
         async def wait_until_ready(self, *, timeout):
-            assert 0 < timeout <= 30
+            assert 0 < timeout <= COMPUTER_READINESS_MAX_SECONDS
             events.append("ready")
             if failure == "readiness":
                 raise TimeoutError("not ready")
@@ -123,6 +123,7 @@ def test_run_fences_allocation_after_readiness_and_fresh_authority(failure, dire
             assert "fence" not in events and "create" not in events and "process" not in events
             assert events[-1] == "release"
             assert run.failure_code == "computer_preallocation_failed"
+            assert run.readiness_timed_out is (failure=="readiness")
         elif failure == "dispatch":
             assert events.count("process" if direct else "create") == 1
             assert "execute" not in events
@@ -289,3 +290,65 @@ def test_virtual_filesystem_missing_file_uses_fixed_error_prefix():
         assert result.error.startswith("File not found")
         assert "private payload" not in result.error
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("ready_at", [37, None])
+def test_cold_probe_late_ready_and_hard_cap_without_wall_clock_wait(monkeypatch,ready_at):
+    from types import SimpleNamespace
+    from agent_platform import computer as module
+    elapsed=0
+    requests=[]
+    async def sleep(seconds):
+        nonlocal elapsed
+        elapsed+=seconds
+    monkeypatch.setattr(module,"time",SimpleNamespace(monotonic=lambda:elapsed))
+    monkeypatch.setattr(module,"asyncio",SimpleNamespace(wait_for=asyncio.wait_for,sleep=sleep))
+    def handler(request):
+        requests.append(request)
+        assert request.method=="GET" and request.url.path=="/health"
+        assert "authorization" not in request.headers and "x-operly-signature" not in request.headers
+        return httpx.Response(200,json=healthy()) if ready_at is not None and elapsed>=ready_at else httpx.Response(503)
+    original=httpx.AsyncClient
+    monkeypatch.setattr(httpx,"AsyncClient",lambda **kw: original(transport=httpx.MockTransport(handler),**kw))
+    if ready_at is not None:
+        asyncio.run(transport().wait_until_ready(timeout=180))
+        assert elapsed==37 and len(requests)==38
+    else:
+        with pytest.raises(TimeoutError,match="before dispatch"):
+            asyncio.run(transport().wait_until_ready(timeout=180))
+        assert elapsed==COMPUTER_READINESS_MAX_SECONDS==75 and len(requests)==75
+
+
+def test_readiness_respects_grant_and_cancellation_no_dispatch():
+    events=[]
+    seen=asyncio.Event()
+    class Admission:
+        async def reserve(self): events.append("reserve")
+        async def mark_dispatched(self): events.append("dispatch")
+        async def release_undispatched(self): events.append("release")
+    class Transport:
+        backend="namespace:"+HOST
+        async def wait_until_ready(self,*,timeout):
+            assert 0<timeout<=45 # 60-second existing grant minus 15s headroom
+            seen.set()
+            await asyncio.Event().wait()
+        async def create(self,**kwargs):
+            raise AssertionError("No signed allocation after cancellation")
+    async def authorize():
+        events.append("authorize")
+    async def scenario():
+        run=ComputerRun(Transport(),ComputerRunGrant(ComputerScope("personal","owner","request"),deadline_seconds=60),
+                        admission=Admission(),authorize=authorize)
+        run.readiness_progress=lambda state: events.append(state)
+        task=asyncio.create_task(run.execute("python.exec",{}))
+        await seen.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert run.failure_code=="computer_preallocation_failed"
+        assert run.readiness_timed_out is False
+        with pytest.raises(RuntimeError,match="stopped"):
+            await run.execute("python.exec",{})
+        await run.close()
+        assert events==["authorize","reserve","checking","release"]
+    asyncio.run(scenario())

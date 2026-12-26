@@ -614,7 +614,7 @@ function RequestCheckpointTrace({data,requestId}){
  const stages=[
   ["Request admitted / stored",record?[record]:[],reports.requests],
   ["Execution scope & checkpoints",journalRows.filter(r=>["scope_started","writer_checkpoint","scope_ended"].includes(r.event)),journal],
-  ["Context / memory retrieval",boundaries.filter(r=>["memory_retrieval","memory_context_exposure","semantic_memory_retrieval","retrieval"].includes(r.stage)),null],
+  ["Context / memory / attachments",boundaries.filter(r=>["memory_retrieval","memory_context_exposure","attachment_context_exposure","semantic_memory_retrieval","retrieval"].includes(r.stage)),null],
   ["Inference",modelRows,data.inference?{state:"available",truncated:data.inference.truncated}:null],
   ["Native capability admission",reports.native_capability_admission?.rows||[],reports.native_capability_admission],
   ["Authorization / approval",

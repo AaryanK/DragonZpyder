@@ -1,5 +1,22 @@
 # Codebase change records
 
+## 2026-12-26 — Selected native text and visual input without Computer allocation
+
+- `api/agent_platform/computer.py`: Bound unsigned namespace health startup probes at 75 seconds (no signed retry); retain pinned runtime identity and short individual GET deadlines.
+- `api/agent_platform/computer_run.py`: Limit pre-dispatch readiness to remaining existing grant minus 15 seconds, fresh authorization after startup, cancellation and no replay, fixed phase progression and distinction of readiness timeout.
+- `api/tests/test_computer_readiness.py`: Simulated 37-second cold readiness, hard 75-second cap, short-grant headroom, cancellation and unchanged allocation fencing.
+- `api/agent_platform/artifacts.py`: Reviewed selected text MIME/extension allowlist, exact owner/file/hash/size readback, strict UTF-8/control rejection, independent valid text sources preserved when another selected source is malformed, complete 8 KiB direct context and bounded independent 256 KiB/4-call text reader. No arbitrary document parser, ambient file lookup or execution.
+- `api/agent_platform/first_party_chat.py`: Scope text materialization to authenticated ledger-backed reduced text turns; recheck owner before and after read, bind selected-only fallback, retain direct input request-local and do not mint new recovery permissions.
+- `api/agent_platform/gateway_client.py`: Attach complete selected text ephemerally at active supervisor inference wire boundary; validate combined image/text envelope and preserve viable modality with explicit fallback when over budget. No raw attachment bytes in graph message, telemetry or logs.
+- `api/agent_platform/harness.py`: Admit only the scoped selected text reader independently of Computer liveness and prefer native input for ordinary reading; do not expose unrelated file or authoring tools.
+- `api/agent_platform/run_telemetry.py`: Fixed attachment-context exposure outcome/count, no source bytes or identifiers.
+- `api/admin_evidence.py`: Project the safe attachment-context exposure stage into existing correlated boundary evidence.
+- `web/frontend/src/admin.jsx`: Include attachment-context exposure in the request context checkpoint inspector.
+- `api/tests/test_first_party_chat.py`: Offline mixed PNG/CSV and text-only wire context, ephemeral reset, MIME/ID/byte/hash/authority/UTF-8/control/offset/call bounds, independent multimodal budget fallback.
+- `api/tests/test_harness_tool_acceptance.py`: Actual reduced graph dispatch of scoped CSV reader while Computer is unavailable, no VM execution.
+
+Production evidence at base 1078e781: a selected 28-byte CSV plus PNG triggered unnecessary Computer import and hit the 30-second readiness deadline before the sleeping runner qualified. Exact API failure 01:43:12.675 UTC; runner listened at 01:43:19.144 UTC. No production Computer budget, policy, sleep or resource changes. No PDF/table quality gate change. Native input injection is ephemeral; explicit text reader tool results retain the existing conversation tool-result semantics.
+
 ## 2026-12-26 — Reviewed connected-app Settings visual reference
 
 - `.github/workflows/web.yml`: Pin run 51876638666 at 653d644a after all 158 functional browser tests passed and all sixteen screenshots were reviewed. Apps/Settings and composer changes reflect automatic context, connection management and clearer scope controls; preserve all original pixel thresholds and comparison count.

@@ -431,7 +431,7 @@ def test_authenticated_reduced_chat_admission_is_request_scoped(monkeypatch):
     assert android["client_surface"] == "android"
     assert android["native_admission"]["genui"] == ("unavailable", "surface_unsupported")
 
-def test_direct_native_image_foreground_entrypoint(monkeypatch):
+def test_direct_native_image_foreground_entrypoint(monkeypatch,caplog):
     """The signed-in request sends typed bytes to the active model, not graph state."""
     import base64
     import hashlib
@@ -449,7 +449,16 @@ def test_direct_native_image_foreground_entrypoint(monkeypatch):
     fid = uuid4()
     owner = "image-owner"
     selected = {"id":str(fid), "content_type":"image/png", "size":len(raw), "sha256":hashlib.sha256(raw).hexdigest(), "filename":"pixel.png"}
+    csv_id=uuid4()
+    csv_raw=b"label,amount\nAMBER-482,17\nX,25\n"
+    csv_meta={"id":str(csv_id),"content_type":"text/csv","size":len(csv_raw),
+              "sha256":hashlib.sha256(csv_raw).hexdigest(),"filename":"values.csv"}
+    bad_id=uuid4()
+    bad_raw=b"\xff\xfe"
+    bad_meta={"id":str(bad_id),"content_type":"text/plain","size":len(bad_raw),
+              "sha256":hashlib.sha256(bad_raw).hexdigest(),"filename":"bad.txt"}
     calls = []
+    caplog.set_level("INFO",logger="agent_platform.gateway_client")
     model = BoundedGatewayChatOpenAI(model="test/active-model",api_key="test",max_tokens=768,
                                     default_headers={"X-DZ-Agent-Role":"supervisor"})
 
@@ -466,10 +475,15 @@ def test_direct_native_image_foreground_entrypoint(monkeypatch):
 
     async def describe(db, *, owner, ids):
         assert owner == "image-owner"
-        return [selected] if fid in ids else []
+        return [meta for file_id,meta in ((fid,selected),(csv_id,csv_meta),(bad_id,bad_meta)) if file_id in ids]
 
     async def get(db, *, owner, file_id):
         calls.append(("read", owner, file_id))
+        if file_id==csv_id:
+            return csv_meta,csv_raw
+        if file_id==bad_id:
+            return bad_meta,bad_raw
+        assert file_id==fid
         return selected,raw
 
     supported = True
@@ -485,6 +499,7 @@ def test_direct_native_image_foreground_entrypoint(monkeypatch):
         assert "data:image" not in prompt
         payload=model._get_request_payload([HumanMessage(content=prompt)])
         body=validate_agent_body(payload, ["test/active-model"], allow_native_images=True)
+        assert body["model"]=="test/active-model"
         recorded.append((prompt, body["messages"][-1]["content"]))
         raise EndOfTest
 
@@ -519,10 +534,31 @@ def test_direct_native_image_foreground_entrypoint(monkeypatch):
     # ContextVar always resets, including exceptional completion.
     assert isinstance(model._get_request_payload([HumanMessage(content=prompt)])["messages"][-1]["content"],str)
     calls.clear()
+    prompt,content=run([fid,csv_id])
+    assert calls == [("read",owner,csv_id),("catalog","test/active-model"),("read",owner,fid)]
+    assert "AMBER-482" not in prompt and "X,25" not in prompt
+    assert "AMBER-482" in content[0]["text"] and "X,25" in content[0]["text"]
+    assert content[1]["image_url"]["url"] == "data:image/png;base64," + base64.b64encode(raw).decode()
+    assert "AMBER-482" not in model._get_request_payload([HumanMessage(content=prompt)])["messages"][-1]["content"]
+    calls.clear()
+    prompt,content=run([fid,csv_id,bad_id])
+    assert calls == [("read",owner,csv_id),("read",owner,bad_id),("catalog","test/active-model"),("read",owner,fid)]
+    assert "AMBER-482" not in prompt and "AMBER-482" in content[0]["text"]
+    assert content[1]["image_url"]["url"] == "data:image/png;base64," + base64.b64encode(raw).decode()
+    assert "AMBER-482" not in caplog.text # only structural counters, no raw attachment source
+    inline=content[0]["text"].split("Only these explicitly included sources have been read; do not infer the contents of any others):\n",1)[1]
+    inline=inline.split("\nThe following are the selected image attachments.",1)[0]
+    import json
+    assert [item["id"] for item in json.loads(inline)]==[str(csv_id)]
+    calls.clear()
     supported=False
     prompt,content=run([fid])
     assert calls == [("catalog","test/active-model")]
     assert isinstance(content,str) and "unavailable" in content
+    calls.clear()
+    prompt,content=run([csv_id])
+    assert calls==[("read",owner,csv_id)]
+    assert isinstance(content,str) and "AMBER-482" in content
     calls.clear()
     run([])
     assert calls == []
@@ -540,3 +576,131 @@ def test_direct_native_image_foreground_entrypoint(monkeypatch):
         urls, reason = await native._selected_native_image_urls(request,owner=owner,selected_ids=[fid],attachments=[supported_metadata],model=model)
         assert not urls and reason=="consent_denied" and not calls
     asyncio.run(rejection_test())
+
+
+def test_bounded_selected_text_manifest_and_reader(monkeypatch):
+    import hashlib
+    import json
+    from langchain_core.tools import ToolException
+    from agent_platform import artifacts
+    owner="selected-owner"; fid=uuid4(); outsider=uuid4()
+    raw=b"label,value\n" + b"x,1\n"*1000
+    meta={"id":str(fid),"filename":"selected.csv","content_type":"text/csv",
+          "size":len(raw),"sha256":hashlib.sha256(raw).hexdigest()}
+    manifest=artifacts.selected_text_manifest([meta],[fid])
+    assert set(manifest)=={fid}
+    assert not artifacts.selected_text_manifest([meta],[outsider])
+    for bad in ({**meta,"content_type":"image/png"},{**meta,"filename":"file.pdf"},
+                {**meta,"size":artifacts.SELECTED_TEXT_FILE_BYTES+1}):
+        assert not artifacts.selected_text_manifest([bad],[fid])
+
+    calls=[]
+    allowed=True
+    data=raw
+    current=meta
+
+    @asynccontextmanager
+    async def db_factory():
+        yield object()
+    async def auth():
+        if not allowed:
+            raise PermissionError("revoked")
+    async def get(db,*,owner,file_id):
+        assert owner=="selected-owner" and file_id==fid
+        calls.append(file_id)
+        return current,data
+    monkeypatch.setattr(artifacts,"get",get)
+
+    async def run():
+        nonlocal allowed,data,current
+        assert (await artifacts.direct_selected_text(db_factory,owner=owner,manifest=manifest,authorize=auth))[0]["text"]==raw.decode()
+        tool=artifacts.selected_text_inspection_tool(db_factory,owner=owner,manifest=manifest,authorize=auth)
+        first=json.loads(await tool.ainvoke({"file_id":str(fid)}))
+        assert len(first["text"])==artifacts.SELECTED_TEXT_CHUNK_CHARS
+        second=json.loads(await tool.ainvoke({"file_id":str(fid),"offset":first["next_offset"]}))
+        assert first["text"]+second["text"]==raw.decode() and second["next_offset"] is None
+        count=len(calls)
+        with pytest.raises(ToolException,match="selected text scope"):
+            await tool.ainvoke({"file_id":str(outsider)})
+        assert len(calls)==count
+        allowed=False
+        assert not await artifacts.direct_selected_text(db_factory,owner=owner,manifest=manifest,authorize=auth)
+        with pytest.raises(ToolException,match="authority denied"):
+            await tool.ainvoke({"file_id":str(fid)})
+        assert len(calls)==count
+        allowed=True
+        data=raw[:-1]+b"0" # exact size, wrong hash
+        assert not await artifacts.direct_selected_text(db_factory,owner=owner,manifest=manifest,authorize=auth)
+        with pytest.raises(ToolException,match="unavailable or invalid"):
+            await tool.ainvoke({"file_id":str(fid)})
+        with pytest.raises(ToolException,match="allowance exhausted"):
+            await tool.ainvoke({"file_id":str(fid)})
+        data=b"CSV\x00"
+        current={**meta,"size":len(data),"sha256":hashlib.sha256(data).hexdigest()}
+        bad=artifacts.selected_text_manifest([current],[fid])
+        assert not await artifacts.direct_selected_text(db_factory,owner=owner,manifest=bad,authorize=auth)
+        data=b"\xff\xfe"
+        current={**meta,"size":len(data),"sha256":hashlib.sha256(data).hexdigest()}
+        bad=artifacts.selected_text_manifest([current],[fid])
+        assert not await artifacts.direct_selected_text(db_factory,owner=owner,manifest=bad,authorize=auth)
+        current={**meta,"size":artifacts.DIRECT_TEXT_BYTES+1}
+        count=len(calls)
+        assert not await artifacts.direct_selected_text(db_factory,owner=owner,
+            manifest=artifacts.selected_text_manifest([current],[fid]),authorize=auth)
+        assert len(calls)==count
+    asyncio.run(run())
+
+
+def test_selected_text_and_vision_budget_fail_independently(monkeypatch):
+    from agent_platform import gateway_client as g
+    from agent_platform.gateway_context import LocalAgentRequestRejected
+    from agent_platform.run_telemetry import RunTelemetry
+    # This tests the local wire transformer, not visual decoding. The other
+    # signed-in fixture uses a real validated PNG.
+    telemetry=RunTelemetry()
+    model="fixture/active"
+    prompt="Read selected data"
+    block={"id":str(uuid4()),"text":"PRIVATE-FIXTURE-123"}
+    img="data:image/png;base64,fixture"
+    payload=lambda: {"messages":[{"role":"user","content":prompt}]}
+    reject_text=True
+    reject_image=False
+    reject_combined=False
+    def preflight(body,**kw):
+        content=body["messages"][-1]["content"]
+        if reject_text and isinstance(content,str) and "PRIVATE-FIXTURE" in content:
+            raise LocalAgentRequestRejected(413,"fixture",code="fixture")
+        if isinstance(content,list) and (reject_image or (reject_combined and "PRIVATE-FIXTURE" in content[0]["text"])):
+            raise LocalAgentRequestRejected(413,"fixture",code="fixture")
+    monkeypatch.setattr(g,"preflight_gateway_payload",preflight)
+    with g.selected_image_input(model,prompt,[img],telemetry,texts=[block]):
+        body=payload()
+        assert g.attach_selected_images(body,model=model,expanded=False)
+        assert body["messages"][0]["content"][1]["image_url"]["url"]==img
+        assert "PRIVATE-FIXTURE" not in body["messages"][0]["content"][0]["text"]
+        assert "did not fit" in body["messages"][0]["content"][0]["text"]
+    reject_text=False
+    reject_image=True
+    with g.selected_image_input(model,prompt,[img],telemetry,texts=[block]):
+        body=payload()
+        assert not g.attach_selected_images(body,model=model,expanded=False)
+        assert "PRIVATE-FIXTURE" in body["messages"][0]["content"]
+        assert "Native image input did not fit" in body["messages"][0]["content"]
+    reject_image=False
+    reject_combined=True
+    with g.selected_image_input(model,prompt,[img],telemetry,texts=[block]):
+        body=payload()
+        assert g.attach_selected_images(body,model=model,expanded=False)
+        assert body["messages"][0]["content"][1]["image_url"]["url"]==img
+        assert "PRIVATE-FIXTURE" not in body["messages"][0]["content"][0]["text"]
+        assert "scoped text reader" in body["messages"][0]["content"][0]["text"]
+        wrong=payload()
+        assert not g.attach_selected_images(wrong,model="different-route",expanded=False)
+        assert wrong["messages"][0]["content"]==prompt
+    body=payload()
+    assert not g.attach_selected_images(body,model=model,expanded=False)
+    assert body["messages"][0]["content"]==prompt
+    diagnostics=telemetry.snapshot(status="completed")
+    import json
+    safe=json.dumps(diagnostics)
+    assert "attachment_context_exposure" in safe and "PRIVATE-FIXTURE" not in safe
