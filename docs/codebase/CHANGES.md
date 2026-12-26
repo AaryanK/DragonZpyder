@@ -1,5 +1,12 @@
 # Codebase change records
 
+## 2026-12-26 — Keep a user's manual layout lock visible in the streamlined header
+
+- `web/frontend/src/PersonalTemplate.jsx`: Retain the manual adaptive-layout lock in the primary chat header after cancelling an automatically selected workspace; only the ordinary Auto action is disclosed in the secondary menu. Keep one control, the existing stored choice and disabled-policy condition, and return focus to the action disclosure when the manual lock is released.
+- `web/frontend/tests/native-routing.spec.js`: Preserve the existing automatic-layout/cancel/manual-lock/next-request assertions and additionally check that the locked mode remains visible without opening the action menu at desktop and mobile widths.
+
+Corrects the repeatable Linux and Windows browser regression at the existing Manual visibility assertion. No visual reference or threshold changes, no permission or persistence changes, no deployment.
+
 ## 2026-12-26 — Join the V4 chat and navigation into a calmer workspace
 
 - `web/frontend/app.html`: Align the existing boot scaffold with the joined V4 shell and mobile dock; preserve inert/authenticated boot and slow-start recovery.

@@ -2829,7 +2829,14 @@ test("fresh native response adapts the workspace without a click and cancel resp
  await expect(page.getByRole("region",{name:"Activity",exact:true})).toBeVisible();
  await controls.getByRole("button",{name:"Cancel",exact:true}).click();
  await expect(controls).toHaveCount(0);
- await expect(page.getByRole("button",{name:"Manual",exact:true})).toBeVisible();
+ const manual=page.getByRole("button",{name:"Manual",exact:true});
+ await expect(manual).toBeVisible();
+ await expect(manual).toHaveAttribute("aria-pressed","true");
+ await expect(page.getByRole("button",{name:"More chat actions"})).toHaveAttribute("aria-expanded","false");
+ await page.setViewportSize({width:390,height:844});
+ await expect(manual).toBeVisible();
+ await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
+ await page.setViewportSize({width:1560,height:900});
  await send("Show the next task.");
  await expect(page.getByText("Task result 2",{exact:true})).toBeVisible();
  await expect(controls).toHaveCount(0);
