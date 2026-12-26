@@ -178,7 +178,7 @@ def test_prior_history_requires_independent_consent_filters_owner_and_augmented_
                 assert args==("a",[cid]) and "history_enabled" in sql
                 return [{"id":cid}]
             assert "LIMIT 8" in sql
-            assert args[:2]==("a",current) and args[2] in ("project","software")
+            assert args[:2]==("a",current) and args[2] in (["project"],["software"])
             return [{"id":cid,"title":"Project notes","updated_at":datetime.now(timezone.utc)}]
         db.fetch=fetch
         calls=[]
@@ -197,7 +197,7 @@ def test_prior_history_requires_independent_consent_filters_owner_and_augmented_
         async def factory():yield db
         async def auth():pass
         ctx=UserContext(owner="a",authorize=auth,identity_db=None,conversation_db=factory,
-            memory_recall_ready=True,history_reader=reader,conversation_id=str(current))
+            memory_recall_ready=True,history_reader=reader,conversation_id=str(current),surface_name="web")
         assert await ctx.search_history("project")=={"status":"disabled","matches":[]}
         assert calls==[]
         await update_memory_settings(db,owner="a",expected_revision=0,recall_enabled=True,suggestions_enabled=False,history_enabled=True)
@@ -205,6 +205,7 @@ def test_prior_history_requires_independent_consent_filters_owner_and_augmented_
         assert len(result["matches"])==1 and result["conversations_scanned"]==1
         assert result["matches"][0]["excerpt"]=="My project uses a Python simulation."
         assert result["matches"][0]["conversation_id"]==str(cid)
+        assert result["matches"][0]["web_link"]==f'/app?conversation={cid}&message={result["matches"][0]["message_id"]}'
         assert calls==[cid]
         async def concept_reader(ident):
             return [message("human","I maintain a programming repository."),message("ai","Software private speculation"),message("human","Dinner yesterday")]
@@ -542,4 +543,166 @@ def test_reviewed_scoped_learning_consolidates_only_same_scope(monkeypatch):
             return result if calls==1 else result[:-1]
         db.fetch=changed
         assert await stable_recall_records(db,owner="a")==[]
+    asyncio.run(run())
+
+
+def test_real_delta_checkpoint_history_recalls_composite_natural_question(monkeypatch):
+    """Real Deep Agents graph and saver; no model provider, no saved memory."""
+    from contextlib import asynccontextmanager
+    import json
+    from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
+    from langchain_core.messages import AIMessage,HumanMessage
+    from langgraph.checkpoint.memory import MemorySaver
+    from agent_platform.execution_contract import personal_thread
+    from agent_platform.harness import build_computer_harness
+    from agent_platform.user_context import materialize_history_messages,user_context_tools
+    from agent_platform.run_telemetry import RunTelemetry
+    from agent_platform import semantic_memory
+
+    monkeypatch.setattr(semantic_memory,"local_model_path",lambda:None)
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED","0")
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_QUICKJS_ENABLED","0")
+    class Script(FakeMessagesListChatModel):
+        def bind_tools(self,tools,**kwargs):return self
+    query=("In our earlier conversations, what was the inventory label and lamp color of the Violet Cormorant lighthouse? "
+           "Please also tell me what you know about DragonZpyder from our previous conversations, not general guesses.")
+    # The tool handles the verbatim composite prompt within its bounded query budget.
+    query_terms=query
+    fact="For a fictional QA example, the Violet Cormorant lighthouse has inventory label G7Q-481-RM and its lamp color is saffron. This is just a made-up detail in our conversation, not a request to create a saved memory. Reply noted."
+    product="DragonZpyder is our fictional QA automation product. We want the owner to control workflows through chat."
+    async def run():
+        db=MemoryDB();seed,older,current,outsider=uuid4(),uuid4(),uuid4(),uuid4()
+        seed_mid,product_mid,outsider_mid=uuid4(),uuid4(),uuid4()
+        saver=MemorySaver()
+        seed_graph=build_computer_harness(Script(responses=[AIMessage(content="Noted")]),saver)
+        def config(owner,cid):return {"configurable":{"thread_id":personal_thread(owner,str(cid))}}
+        for owner,cid,mid,body in (("a",seed,seed_mid,fact),("a",older,product_mid,product),
+                                    ("other",outsider,outsider_mid,"Violet Cormorant is private-other-secret")):
+            await seed_graph.ainvoke({"messages":[HumanMessage(content=body,id=str(mid))]},config(owner,cid))
+        raw=await saver.aget_tuple(config("a",seed))
+        # The regression is specifically the real delta representation used by Deep Agents.
+        assert "messages" not in raw.checkpoint.get("channel_values",{}), raw.checkpoint.keys()
+        hydrated=await materialize_history_messages(seed_graph,owner="a",conversation_id=seed)
+        assert [m.content for m in hydrated if m.type=="human"]==[fact]
+        async def fetch(sql,*args):
+            assert args[0]=="a" and "owner_id=$1" in sql
+            if "id=ANY" in sql:
+                assert "history_enabled" in sql
+                assert outsider not in args[1]
+                return [{"id":cid} for cid in args[1] if cid in (seed,older)]
+            assert "LIMIT 8" in sql and "LIMIT 4" in sql and args[1]==current
+            assert "dragonzpyder" in args[2] and "cormorant" in args[2]
+            return [{"id":seed,"title":"Lighthouse example","updated_at":datetime.now(timezone.utc),"candidate_kind":0},
+                    {"id":older,"title":"DragonZpyder architecture","updated_at":datetime.now(timezone.utc),"candidate_kind":1}]
+        db.fetch=fetch
+        async def auth():pass
+        @asynccontextmanager
+        async def factory():yield db
+        reads=[]
+        async def reader(cid):
+            assert cid in (seed,older)
+            reads.append(cid)
+            # The same graph-state hydration helper reached by native foreground.
+            return await materialize_history_messages(graph,owner="a",conversation_id=cid)
+        telemetry=RunTelemetry()
+        ctx=UserContext(owner="a",authorize=auth,identity_db=None,conversation_db=factory,memory_recall_ready=True,
+                        history_reader=reader,conversation_id=str(current),surface_name="web",telemetry=telemetry)
+        recall=next(t for t in user_context_tools(ctx) if t.name=="user_history_search")
+        assert await recall.ainvoke({"query":query_terms})=={"status":"disabled","matches":[]}
+        assert reads==[] and not db.rows
+        await update_memory_settings(db,owner="a",expected_revision=0,recall_enabled=True,suggestions_enabled=False,history_enabled=True)
+        script=Script(responses=[AIMessage(content="",tool_calls=[{"name":"user_history_search","args":{"query":query_terms},"id":"fixture_call","type":"tool_call"}]),AIMessage(content="Evidence retrieved.")])
+        graph=build_computer_harness(script,saver,product_tools=[recall],telemetry=telemetry)
+        state=await graph.ainvoke({"messages":[HumanMessage(content=query,id=str(uuid4()))]},
+                                  {**config("a",current),"callbacks":[telemetry]})
+        result=json.loads(next(m.content for m in state["messages"] if m.type=="tool" and m.name=="user_history_search"))
+        assert {m["excerpt"] for m in result["matches"]}=={fact,product}
+        assert {m["message_id"] for m in result["matches"]}=={str(seed_mid),str(product_mid)}
+        assert result["conversations_scanned"]==2 and result["unavailable"]==0 and not result["truncated"]
+        assert all(m["web_link"].startswith("/app?conversation=") for m in result["matches"])
+        assert reads==[seed,older] and not db.rows and "private-other-secret" not in str(result)
+        safe=telemetry.snapshot(status="completed")
+        counts={(r["stage"],r["result_count"]) for r in safe["boundary_events"]}
+        assert {("history_retrieval",2),("history_candidates_scanned",2),
+                ("history_candidates_unavailable",0),("history_coverage_truncated",0),
+                ("history_context_exposure",1)} <=counts
+        assert "G7Q-481-RM" not in str(safe) and "DragonZpyder architecture" not in str(safe)
+    asyncio.run(run())
+
+
+@pytest.mark.skipif(not __import__("os").getenv("DRAGONZPYDER_BUDGET_TEST_DSN"),reason="Disposable PostgreSQL fixture required")
+def test_real_postgres_delta_history_recent_and_older_title_candidate(monkeypatch):
+    """Real metadata SQL, consent and DeltaChannel saver across independent chat runs."""
+    import os
+    import asyncpg
+    from urllib.parse import urlsplit,urlunsplit,parse_qsl,urlencode
+    from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
+    from langchain_core.messages import AIMessage,HumanMessage
+    from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+    from agent_platform.execution_contract import personal_thread
+    from agent_platform.harness import build_computer_harness
+    from agent_platform.user_context import materialize_history_messages
+    from agent_platform.memory import prepare_native_memory
+    from agent_platform import semantic_memory
+
+    monkeypatch.setattr(semantic_memory,"local_model_path",lambda:None)
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED","0")
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_QUICKJS_ENABLED","0")
+    class Script(FakeMessagesListChatModel):
+        def bind_tools(self,tools,**kwargs):return self
+    async def run():
+        dsn=os.environ["DRAGONZPYDER_BUDGET_TEST_DSN"]
+        schema="history_delta_test_"+uuid4().hex
+        conn=await asyncpg.connect(dsn)
+        seed,older,current,other=(uuid4() for _ in range(4))
+        seed_mid,older_mid=uuid4(),uuid4()
+        try:
+            await conn.execute(f'CREATE SCHEMA "{schema}"')
+            await conn.execute(f'SET search_path TO "{schema}"')
+            await prepare_native_memory(conn)
+            await conn.execute((Path(__file__).resolve().parents[1]/"agent_platform/migrations/20261122_first_party_chat.sql").read_text())
+            await update_memory_settings(conn,owner="owner-a",expected_revision=0,recall_enabled=True,suggestions_enabled=False,history_enabled=True)
+            parts=urlsplit(dsn)
+            saver_dsn=urlunsplit(parts._replace(query=urlencode([*parse_qsl(parts.query),("options",f"-csearch_path={schema}")])))
+            @asynccontextmanager
+            async def factory():yield conn
+            async def auth():pass
+            def cfg(owner,cid):return {"configurable":{"thread_id":personal_thread(owner,str(cid))}}
+            async with AsyncPostgresSaver.from_conn_string(saver_dsn) as saver:
+                await saver.setup()
+                graph=build_computer_harness(Script(responses=[AIMessage(content="Noted")]),saver)
+                async def create(owner,cid,mid,title,body,days):
+                    await conn.execute("""INSERT INTO dz_first_party_conversations
+                        (id,owner_id,title,updated_at) VALUES($1,$2,$3,now()-($4::integer*interval '1 day'))""",cid,owner,title,days)
+                    await graph.ainvoke({"messages":[HumanMessage(content=body,id=str(mid))]},cfg(owner,cid))
+                fact="The Violet Cormorant lighthouse inventory label is G7Q-481-RM and its lamp color is saffron."
+                product="DragonZpyder owner should control workflows through chat."
+                await create("owner-a",seed,seed_mid,"Fresh fictional QA",fact,0)
+                for days in range(1,10):
+                    await create("owner-a",uuid4(),uuid4(),"Unrelated notes","A garden note about tomatoes.",days)
+                await create("owner-a",older,older_mid,"DragonZpyder architecture",product,20)
+                await create("owner-b",other,uuid4(),"DragonZpyder","PRIVATE OTHER OWNER",0)
+                await conn.execute("INSERT INTO dz_first_party_conversations(id,owner_id,title) VALUES($1,$2,$3)",current,"owner-a","Current chat")
+                raw=await saver.aget_tuple(cfg("owner-a",seed))
+                assert "messages" not in raw.checkpoint.get("channel_values",{})
+            # No original graph object survived; reconstruct against the actual database.
+            async with AsyncPostgresSaver.from_conn_string(saver_dsn) as saver2:
+                graph=build_computer_harness(Script(responses=[AIMessage(content="Unused")]),saver2)
+                async def reader(cid):
+                    assert cid!=other and cid!=current
+                    return await materialize_history_messages(graph,owner="owner-a",conversation_id=cid)
+                ctx=UserContext(owner="owner-a",authorize=auth,identity_db=None,conversation_db=factory,
+                                memory_recall_ready=True,history_reader=reader,conversation_id=str(current),surface_name="web")
+                result=await ctx.search_history("Violet Cormorant lighthouse inventory label lamp color; DragonZpyder")
+                assert {r["message_id"] for r in result["matches"]}=={str(seed_mid),str(older_mid)}
+                assert {r["excerpt"] for r in result["matches"]}=={fact,product}
+                assert result["truncated"] is True
+                assert result["conversations_scanned"]==9 and result["unavailable"]==0
+                assert not await conn.fetchval("SELECT EXISTS(SELECT 1 FROM dz_personal_memory WHERE owner_id=$1)","owner-a")
+                await update_memory_settings(conn,owner="owner-a",expected_revision=1,recall_enabled=True,suggestions_enabled=False,history_enabled=False)
+                assert await ctx.search_history("DragonZpyder")=={"status":"disabled","matches":[]}
+        finally:
+            await conn.execute("RESET search_path")
+            await conn.execute(f'DROP SCHEMA "{schema}" CASCADE')
+            await conn.close()
     asyncio.run(run())

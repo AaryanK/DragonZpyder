@@ -316,6 +316,8 @@ def test_connection_resume_history_has_no_fabricated_user_message():
     ("What token do you remember for Opal Heron?", (), {"memory"}),
     ("What exact code did I save in personal memory?", (), {"memory"}),
     ("What did we discuss in earlier conversations?", (), {"history"}),
+    ("Take me to the chat where I discussed Zpydy", (), {"history","history_navigation"}),
+    ("Find the conversation titled Lab results", (), {"history","history_navigation"}),
     ("Use native GenUI to show an interactive comparison table.", (), {"surface"}),
     ("Read the shared application and do not update it.", (), {"shared"}),
     ("Read the native shared-application and do not update it.", (), {"shared"}),

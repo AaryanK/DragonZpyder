@@ -430,7 +430,8 @@ FROM receipts r CROSS JOIN LATERAL jsonb_array_elements(
     CASE WHEN jsonb_typeof(r.telemetry->'boundary_events')='array'
          THEN r.telemetry->'boundary_events' ELSE '[]'::jsonb END) AS e(event)
 WHERE e.event->>'stage' IN ('model_escalation','model_provider_fallback','model_provider_retry',
-    'memory_retrieval','mcp_describe','mcp_invoke','mcp_discovery','computer_admission',
+    'memory_retrieval','history_retrieval','history_candidates_scanned','history_candidates_unavailable',
+    'history_coverage_truncated','history_context_exposure','mcp_describe','mcp_invoke','mcp_discovery','computer_admission',
     'computer_readiness','computer_allocate','computer_execute','computer_cleanup','computer_warm_claim',
     'memory_context_exposure','attachment_context_exposure','semantic_memory_retrieval','pure_discovery_cache','tool_dispatch',
     'research_search','research_source_read','research_evidence_persist','research_answer_review_persist','graph_node','retrieval')

@@ -4869,3 +4869,27 @@ for(const claim of ["new-before-identity","attachment-during-history","new-no-at
   expect(chats[0].message).toBe("Inspect only this attachment");
   expect(oldReads).toBe(0);
 });
+
+test("owner-authorized history link opens exact chat and highlights unique matching message",async({page})=>{
+  const cid="00000000-0000-4000-8000-000000000071",other="00000000-0000-4000-8000-000000000072",mid="00000000-0000-4000-8000-000000000073";
+  const calls=[];
+  await page.route("**/api/**",r=>r.fulfill({status:410,body:"legacy disabled"}));
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,runtime:"dragonzpyder"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id:other,title:"Most recent"},{id:cid,title:"Recovered discussion"}]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/v2/personal/conversations/*/messages",r=>{
+    const path=new URL(r.request().url()).pathname;calls.push(path);
+    return r.fulfill({json:{messages:[{role:"user",content:"Earlier exact match",message_id:mid},{role:"assistant",content:"Historical answer"},{role:"user",content:"Other message"}]}});
+  });
+  await page.goto("/app?conversation="+cid+"&message="+mid);
+  const match=page.locator('[data-history-match="true"]');
+  await expect(match).toHaveCount(1);
+  await expect(match).toContainText("Earlier exact match");
+  await expect(match).toBeFocused();
+  expect(calls).toEqual(["/dz/v2/personal/conversations/"+cid+"/messages"]);
+  const absent="00000000-0000-4000-8000-000000000074";
+  await page.goto("/app?conversation="+absent+"&message="+mid);
+  await expect(page.getByText("This conversation is not available in your current chat list. Search your chats again.")).toBeVisible();
+  expect(calls).not.toContain("/dz/v2/personal/conversations/"+absent+"/messages");
+});

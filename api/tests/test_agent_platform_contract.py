@@ -150,3 +150,36 @@ def test_scoped_transport_binds_identity_arguments_and_response_nonce(monkeypatc
         ComputerScope("personal","owner-123","task-123",workspace_id="workspace-123")
     with pytest.raises(ValueError):
         ComputerScope("workspace","owner-123","task-123")
+
+
+def test_reviewed_human_route_inventory_is_complete():
+    """Every new static native/identity/caller HTTP action needs a reviewed parity classification; this is not an auth grant."""
+    import ast,json
+    def collect(root):
+        result=[]
+        for source in sorted([*root.glob("api/agent_platform/*.py"),*root.glob("api/identity/*.py"),root/"api/main.py"]):
+            tree=ast.parse(source.read_text())
+            prefixes={}
+            for x in tree.body:
+                if isinstance(x,ast.Assign) and isinstance(x.value,ast.Call) and isinstance(x.value.func,ast.Name) and x.value.func.id in ("APIRouter","FastAPI"):
+                    prefix=next((k.value.value for k in x.value.keywords if k.arg=="prefix" and isinstance(k.value,ast.Constant)),"")
+                    for target in x.targets:
+                        if isinstance(target,ast.Name):prefixes[target.id]=prefix
+            for x in ast.walk(tree):
+                if not isinstance(x,(ast.FunctionDef,ast.AsyncFunctionDef)):continue
+                for d in x.decorator_list:
+                    if not isinstance(d,ast.Call) or not isinstance(d.func,ast.Attribute) or d.func.attr not in ("get","post","put","patch","delete","head","options") or not isinstance(d.func.value,ast.Name) or d.func.value.id not in prefixes or not d.args or not isinstance(d.args[0],ast.Constant):continue
+                    path=prefixes[d.func.value.id]+d.args[0].value
+                    if path.startswith(("/v2/personal","/internal/mcp","/identity/v1","/v2/agents")):
+                        result.append((str(source.relative_to(root)),x.name,d.func.attr.upper(),path))
+        return sorted(result)
+    root=Path(__file__).resolve().parents[2]
+    inventory=json.loads((root/"docs/codebase/HUMAN_CAPABILITY_PARITY.json").read_text())
+    keys=[(r["source"],r["handler"],r["method"],r["path"]) for r in inventory]
+    assert len(keys)==len(set(keys))
+    for r in inventory:
+        assert r["state"] in {"partial","gap","human_or_protocol","external_contract"}
+        assert len(r["evidence"])>20
+    actual=set(collect(root))
+    expected=set(keys)
+    assert actual==expected, {"new_or_changed_route_requiring_parity_review":sorted(actual-expected),"obsolete_inventory":sorted(expected-actual)}
