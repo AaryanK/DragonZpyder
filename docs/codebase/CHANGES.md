@@ -6,7 +6,8 @@
 - `api/agent_platform/first_party_chat.py`: Pass the admitted combined clarification seed to the title job and use a fresh, unbound client on the same reviewed model and original owner/request metering after the primary response commits.
 - `api/agent_platform/user_context.py`: Manual owner rename atomically clears the bounded refinement seed when its schema exists, preserving the legacy title fence during upgrades.
 - `api/agent_platform/migrations/20261122_first_party_chat.sql`: Add nullable bounded-sanitized refinement context for new schemas; optional title startup migration upgrades existing installs without marking historical titles pending.
-- `api/tests/test_conversation_titles.py`: Exact benign recall/project prompt controls, topic-independent title-case semantics, multilingual and sensitive controls, one follow-up refinement, unrelated follow-up exclusion and manual rename fence.
+- `api/tests/test_conversation_titles.py`: Exact benign recall/project prompt controls, topic-independent title-case semantics, multilingual and sensitive controls, one follow-up refinement, unrelated follow-up exclusion, actual gateway payload, manual rename fence, and disposable legacy PostgreSQL schema upgrade.
+- `.github/workflows/dragonzpyder-api.yml`: Include the title tests in API contract and disposable PostgreSQL runs so the existing semantic title suite is an actual merge gate.
 
 ## 2026-12-26 — Conversational workflow builder handoff
 

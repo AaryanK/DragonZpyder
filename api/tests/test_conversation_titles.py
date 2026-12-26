@@ -318,3 +318,70 @@ def test_refinement_exactly_once_and_manual_rename_fence(monkeypatch):
         await titles._summarize(model=first,seed=seed,request_id=manual_rid,**{**binding,"conversation_id":manual})
         assert db.rows[manual]["title"]=="My manual title" and db.rows[manual]["context"] is None
     asyncio.run(check())
+
+def test_fresh_metered_title_client_uses_actual_gateway_payload(monkeypatch):
+    import httpx
+    from agent_platform.gateway_client import BoundedGatewayChatOpenAI
+    monkeypatch.setattr(titles,"_READY",True)
+    async def check():
+        owner="fixture-owner";cid=uuid4();rid=uuid4();db=FakeDB()
+        @asynccontextmanager
+        async def factory():yield db
+        seed=titles.seed_title("What do you know about DragonZpyder from our previous conversations?")
+        await titles.create(db,owner=owner,conversation_id=cid,seed=seed,request_id=rid)
+        captured=[]
+        def gateway(request):
+            captured.append((json.loads(request.content),request.headers))
+            return httpx.Response(200,json={"id":"chatcmpl-fixture","object":"chat.completion","created":1,"model":"fixture/title-model","choices":[{"index":0,"message":{"role":"assistant","content":"DragonZpyder Memory Overview"},"finish_reason":"stop"}],"usage":{"prompt_tokens":40,"completion_tokens":5,"total_tokens":45}})
+        async with httpx.AsyncClient(transport=httpx.MockTransport(gateway),trust_env=False) as client:
+            original=SimpleNamespace(ainvoke=AsyncMock(side_effect=AssertionError("must not reuse original model")))
+            def fresh():
+                return BoundedGatewayChatOpenAI(model="fixture/title-model",base_url="https://fixture.example/internal/agent/v1",api_key="fixture",max_retries=0,max_tokens=768,disable_streaming=True,http_async_client=client,default_headers={"X-DZ-Origin-Request":str(rid)})
+            await titles._summarize(model=original,seed=seed,db_factory=factory,authorize=AsyncMock(),owner=owner,conversation_id=cid,request_id=rid,client_factory=fresh)
+        assert db.rows[cid]["title"]=="DragonZpyder memory overview"
+        assert len(captured)==1 and original.ainvoke.await_count==0
+        payload,headers=captured[0]
+        assert payload.get("max_completion_tokens",payload.get("max_tokens"))==titles._TITLE_OUTPUT_TOKENS
+        assert "tools" not in payload and len(payload["messages"])==2
+        assert payload["messages"][-1]["content"]==seed.semantic_input
+        assert headers["x-dz-origin-request"]==str(rid)
+    asyncio.run(check())
+
+
+def test_real_postgres_legacy_title_upgrade_and_owner_refinement(monkeypatch):
+    import os
+    dsn=os.getenv("DRAGONZPYDER_BUDGET_TEST_DSN")
+    if not dsn:pytest.skip("Requires disposable CI PostgreSQL")
+    import asyncpg
+    monkeypatch.setattr(titles,"_READY",False)
+    async def check():
+        db=await asyncpg.connect(dsn)
+        schema="title_fixture_"+uuid4().hex
+        try:
+            await db.execute(f'CREATE SCHEMA "{schema}"; SET search_path TO "{schema}"')
+            await db.execute("""CREATE TABLE dz_first_party_conversations(id uuid PRIMARY KEY,owner_id text NOT NULL,
+                title text NOT NULL,auto_title_pending boolean NOT NULL DEFAULT false,auto_title_request_id uuid)""")
+            legacy=uuid4()
+            await db.execute("INSERT INTO dz_first_party_conversations(id,owner_id,title) VALUES($1,$2,$3)",legacy,"owner","Historic manual title")
+            @asynccontextmanager
+            async def factory():yield db
+            await titles.prepare(factory)
+            assert titles._READY and await titles.refinement_schema_available(db)
+            assert not await titles.claim_first_objective(db,owner="owner",conversation_id=legacy,seed=titles.seed_title("New project"),request_id=uuid4())
+            cid=uuid4();rid=uuid4()
+            seed=titles.seed_title("Add a new project")
+            assert await titles.create(db,owner="owner",conversation_id=cid,seed=seed,request_id=rid)
+            assert (await db.fetchrow("SELECT auto_title_pending,auto_title_context FROM dz_first_party_conversations WHERE id=$1",cid))["auto_title_context"]==seed.semantic_input
+            assert not await titles.claim_first_objective(db,owner="other",conversation_id=cid,seed=titles.seed_title("For sales dashboard"),request_id=uuid4())
+            refined=await titles.claim_first_objective(db,owner="owner",conversation_id=cid,seed=titles.seed_title("For sales dashboard"),request_id=uuid4())
+            assert refined and refined.semantic_input=="add a new project; for sales dashboard"
+            row=await db.fetchrow("SELECT auto_title_pending,auto_title_context FROM dz_first_party_conversations WHERE id=$1",cid)
+            assert row["auto_title_pending"] is False and row["auto_title_context"] is None
+            await rename_conversation(db,owner="owner",conversation_id=cid,title="Owner manual title")
+            row=await db.fetchrow("SELECT title,auto_title_request_id,auto_title_context FROM dz_first_party_conversations WHERE id=$1",cid)
+            assert row["title"]=="Owner manual title" and row["auto_title_request_id"] is None and row["auto_title_context"] is None
+            assert not await titles.claim_first_objective(db,owner="owner",conversation_id=cid,seed=titles.seed_title("For another report"),request_id=uuid4())
+        finally:
+            await db.execute(f'SET search_path TO public; DROP SCHEMA "{schema}" CASCADE')
+            await db.close()
+    asyncio.run(check())
