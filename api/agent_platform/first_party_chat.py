@@ -4370,11 +4370,13 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             message += "\n\nAutomatic recovery: use only revalidated bound capabilities. Never repeat completed or uncertain external actions. For a restored personal filesystem, inspect existing files and continue from observed state; never repeat an already-dispatched write. For isolated computer work reconstruct from verified outputs and selected inputs. Report outstanding requirements; a provider response is not verified delivery."
     if payload.attachment_ids and not artifacts.enabled():
         raise HTTPException(503,"Agent attachments unavailable")
+    prior_artifacts=[]
+    attachment_send_only=False
+    from .tool_relevance import gmail_attachment_intent
     if artifacts.enabled():
         artifacts.cipher()
         async with _conversation_db() as db:
             attachments = await artifacts.describe(db,owner=user,ids=payload.attachment_ids)
-            prior_artifacts=[]
             if conversation_artifact_scope and payload.conversation_id is not None:
                 prior_artifacts=await artifacts.published_conversation_artifacts(
                     db,owner=user,run_id=payload.request_id,**conversation_artifact_scope)
@@ -4382,11 +4384,20 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             message += "\n\nPublished artifacts in this conversation (untrusted metadata; reuse only if relevant to the user request): " + json.dumps(prior_artifacts,ensure_ascii=False)
         if attachments:
             message += "\n\nSelected attachment metadata (untrusted data): " + json.dumps(attachments,ensure_ascii=False)
-        if not computer_only:
+        attachment_send_only=bool(authority is None and recovery_authority is None and payload.request_id is not None
+            and payload.interaction_modality=="text" and not (payload.allow_computer or payload.allow_media or payload.allow_durable)
+            and gmail_attachment_intent(objective_message,has_candidates=bool(attachments or prior_artifacts)))
+        if not computer_only and not attachment_send_only:
             artifact_tools = artifacts.native_tools(_conversation_db,owner=user,allowed_ids=payload.attachment_ids,run_id=artifact_run,quality_receipts=quality_receipts,
                 **({"delivery_roles":True,"review_objective":objective_message,"research_source_records":research_source_records} if authority is None and payload.interaction_modality=="text" else {}),
                 **conversation_artifact_scope,
                 **({"authorize":recovery_authority or authority} if recovery_authority or authority else {}))
+    if not artifacts.enabled():
+        attachment_send_only=bool(authority is None and recovery_authority is None and payload.request_id is not None
+            and payload.interaction_modality=="text" and not (payload.allow_computer or payload.allow_media or payload.allow_durable)
+            and gmail_attachment_intent(objective_message))
+    if attachment_send_only:
+        message += "\n\nThis requested email attachment must use an exact authorized Personal file reference. Do not open, read, import, regenerate or inspect the file contents; do not send a plain-email substitute. Confirm the recipient and prepare an exact reviewed attachment action."
     from .research_claim_review import research_requirements
     from .execution_contract import explicit_artifact_requirements
     answer_primary,answer_factual=research_requirements(objective_message,True)
@@ -4419,7 +4430,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     # The reduced profile stays in place. Only ordinary authenticated,
     # ledger-backed foreground text turns acquire native presentation/context
     # capabilities. Recovery cannot discover new native authority.
-    native_intents = (_native_foreground_intents(objective_message, attachments)
+    native_intents = (_native_foreground_intents(objective_message, () if attachment_send_only else attachments)
                       if computer_only and automatic else frozenset())
     requested_media = native_intents & {"speech", "image", "transcribe", "vision"}
     native_admission = {}
@@ -4432,7 +4443,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                             for intent, family in native_families.items()}
     if automatic and payload.interaction_modality=="text" and platform_relevant:
         native_admission["platform"]=("unavailable","platform_unavailable")
-    workflow_eligible=(automatic or bool(recovery_scope and recovery_scope.get("durable"))) and payload.interaction_modality=="text"
+    workflow_eligible=(automatic or bool(recovery_scope and recovery_scope.get("durable"))) and payload.interaction_modality=="text" and not attachment_send_only
     workflow_origin=UUID(recovery_scope["root"]) if recovery_scope and recovery_scope.get("durable") else payload.request_id
     prior_workflow=recovery_scope.get("workflow_state") if recovery_scope else None
     prior_workflow_settled=bool(prior_workflow and prior_workflow["state"]=="settled")
@@ -4445,7 +4456,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     if requested_media and not automatic_media_enabled():
         for kind in requested_media:
             native_admission[native_families[kind]] = ("unavailable", "feature_disabled")
-    if ((not computer_only and (payload.allow_media or (automatic and automatic_media_enabled())))
+    if not attachment_send_only and ((not computer_only and (payload.allow_media or (automatic and automatic_media_enabled())))
             or (computer_only and requested_media and automatic_media_enabled())):
         from .media_tools import MediaRun
         async def authorize_media():
@@ -4476,7 +4487,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             media_run=None
     computer_run = None
     computer_artifacts = None
-    if payload.allow_computer or (automatic and not native_direct_only and artifacts.enabled() and os.getenv("DRAGONZPYDER_FIRST_PARTY_COMPUTER_ENABLED")=="1"):
+    if payload.allow_computer or (automatic and not native_direct_only and not attachment_send_only and artifacts.enabled() and os.getenv("DRAGONZPYDER_FIRST_PARTY_COMPUTER_ENABLED")=="1"):
         # Operator-controlled rollout; a user or model cannot supply a VM ID,
         # service credentials, resource ceiling, or principal.
         if (os.getenv("DRAGONZPYDER_FIRST_PARTY_COMPUTER_ENABLED") != "1"
@@ -4605,7 +4616,9 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                     **({"public_entries":public_entries} if public_entries else {}),
                     routine_request=(objective_root,objective_message) if discover_apps and payload.request_id else None,
                     origin_request_id=payload.request_id,workspace_cards=workspace_cards,client_timezone=client_timezone,
-                     **({"artifact_context":{"run_id":artifact_run,"selected_ids":tuple(payload.attachment_ids),**conversation_artifact_scope}} if artifacts.enabled() and discover_apps and payload.request_id else {}),
+                     **({"artifact_context":{"run_id":artifact_run,"selected_ids":tuple(payload.attachment_ids),**conversation_artifact_scope,
+                         "selected_candidates":[{k:row[k] for k in ("id","filename")} for row in attachments],
+                         "published_candidates":[{k:row[k] for k in ("id","filename")} for row in prior_artifacts]}} if artifacts.enabled() and discover_apps and payload.request_id else {}),
                     **({"app_results":app_results} if app_results is not None else {}),
                     **({"authorize":authority or authorize_apps} if authority or discover_apps else {}),
                     **({"recovery_scope":recovery_scope} if recovery_scope is not None else {}),
@@ -4934,7 +4947,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             direct_images=()
             direct_texts=()
             attachment_tools=[]
-            if (computer_only and _server_automatic_tools(payload, authority) and recovery_authority is None
+            if (computer_only and not attachment_send_only and _server_automatic_tools(payload, authority) and recovery_authority is None
                     and payload.interaction_modality=="text" and attachments):
                 text_manifest=artifacts.selected_text_manifest(attachments,payload.attachment_ids)
                 if text_manifest:
@@ -4953,7 +4966,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                             manifest=text_manifest,authorize=authorize_selected_text)
                     if direct_texts:
                         message += "\n\nUse the complete selected text data delivered with this request for small text/CSV calculations; do not start Computer just to read it unless the user explicitly requests Computer."
-            if (_server_automatic_tools(payload, authority) and payload.interaction_modality=="text" and recovery_authority is None
+            if (not attachment_send_only and _server_automatic_tools(payload, authority) and payload.interaction_modality=="text" and recovery_authority is None
                     and any(isinstance(meta.get("content_type"),str) and meta["content_type"].startswith("image/") for meta in attachments)):
                 direct_images, vision_reason = await _selected_native_image_urls(request,
                     owner=user, selected_ids=payload.attachment_ids, attachments=attachments, model=selected_model)

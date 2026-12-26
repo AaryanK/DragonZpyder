@@ -6437,3 +6437,15 @@ Production acceptance after PR #387 showed repeated schema failures, including p
 - `api/tests/test_core_harness_reliability.py`: Compact guidance before inference, fixed upper repair budget and unrelated/complex step exclusion.
 - `web/frontend/src/McpActionReview.jsx`: Show verified Sent metadata distinctly from unverified provider response and recipient delivery.
 - `web/frontend/tests/native-routing.spec.js`: Verify exact action receipt copy in Approvals fixture.
+
+
+## 2026-12-26 — Exact Personal Gmail attachment preparation
+- `api/agent_platform/tool_relevance.py`: Narrow natural email-with-file intent, exact explicitly addressed recipient and unambiguous selected/published candidate resolution; reject mixed content modification/no file authorization.
+- `api/agent_platform/first_party_chat.py`: Preserve verified selected and same-conversation published metadata references; pure attachment send avoids Computer admission, native image/text materialization and unrelated workflow/media dispatch.
+- `api/agent_platform/foreground_recovery.py`: Keep the same pure attachment admission ceiling read-only for file handling; do not obtain Computer/Media/workflow scope for a reference-only transfer.
+- `api/agent_platform/mcp_managed_catalog.py`: Use trusted original routine objective even when reduced harness omits the general prefetch objective. Hint one admitted Gmail action and exact owner Contacts lookup; block missing/ambiguous file or recipient, wrong account/schema, extra recipients or plain-send substitute before preparation.
+- `api/agent_platform/mcp_primitive.py`: Advertise the scoped attachment route and contact confirmation requirement via existing single primitive. Read-only generic catalog is not evidence Gmail send is unsupported; exact live schema remains required.
+- `api/agent_platform/mcp_actions.py`: Gmail artifact-bound actions always prepare separately reviewed exact recipient/body/file approvals, one idempotent approval per origin; no automatic routine dispatch or uncertain replay. Plain send and other existing action contracts retained.
+- `api/tests/test_mcp_actions.py`: Verify reduced route hint, missing/foreign/wrong artifact and recipient denial, exact schema review, real PostgreSQL one-shot explicit approval/dispatch and ordinary plain send policy using synthetic nonmusic attachment.
+- `api/tests/test_first_party_request_ledger_postgres.py`: Exercise actual selected-Library email request with provider-free checkpointed model, no Computer transport or content read, foreign file denied.
+- `api/tests/test_shared_artifacts_postgres.py`: Qualify Gmail binding on real same-conversation published receipt and deny missing/mismatched publication, wrong conversation and other owner.

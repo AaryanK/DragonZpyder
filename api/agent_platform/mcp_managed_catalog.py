@@ -685,7 +685,7 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
                            "instruction":"For any live-schema string field requiring file content, set its exact location to null in arguments and pass a binding {file_id,path,encoding}. Path is a JSON array of object keys and array indices; encoding is base64 or utf8 as required by the tool. The server validates resolved arguments. Do not use for URL/path-only tools."}} if getattr(catalog,"_artifact_context",None) is not None and schema_binding_allowed(policy) else {}),
                         **mcp_actions.workflow_action_identity(record,policy,remote),
                         "interactive_form":bool(policy.get("interactive_form")),
-                        "permission":"routine_if_explicit_else_approval" if policy.get("routine_eligible") and getattr(catalog,"_routine_request",None) and record.get("automatic_actions") is True else "account_write_consent_required" if policy.get("routine_eligible") and getattr(catalog,"_routine_request",None) else "exact_user_approval_required"}
+                        "permission":"exact_user_approval_required" if artifact_adapter and getattr(catalog,"_attachment_send_route",None) is not None else "routine_if_explicit_else_approval" if policy.get("routine_eligible") and getattr(catalog,"_routine_request",None) and record.get("automatic_actions") is True else "account_write_consent_required" if policy.get("routine_eligible") and getattr(catalog,"_routine_request",None) else "exact_user_approval_required"}
         except Exception as exc:
             from .workspace_results import failure
             return failure(exc,read=True)
@@ -705,6 +705,30 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
         if getattr(catalog,"_contact_candidates_observed",False):
             return {"status":"failed","error_code":"contact_confirmation_required","executed":False,"retryable":False,
                     "message":"Present the exact contact candidates and ask the user to confirm the intended person before another external action. Even one returned contact is not identity confirmation."}
+        attachment_route=getattr(catalog,"_attachment_send_route",None)
+        if attachment_route is not None:
+            if tool_name!="send_message":
+                return {"status":"failed","error_code":"mcp_policy_denied","executed":False,"retryable":False,
+                        "message":"This file-send request requires the exact reviewed Gmail attachment action. Do not substitute a different write."}
+            if provider_id!=attachment_route["provider_id"]:
+                return {"status":"failed","error_code":"mcp_account_unavailable","executed":False,"retryable":False,
+                        "message":"Choose or connect one authorized Gmail account for this attachment. Nothing was sent."}
+            if not attachment_route["recipient_confirmed"]:
+                return {"status":"failed","error_code":"contact_confirmation_required","executed":False,"retryable":False,
+                        "message":"Confirm the exact recipient email address in a new turn. A saved relation or past message is not current recipient authorization."}
+            to=arguments.get("to") if isinstance(arguments,dict) else None
+            if (not isinstance(to,list) or len(to)!=1 or not isinstance(to[0],str)
+                    or to[0].casefold()!=catalog._attachment_send_addresses[0]
+                    or any(arguments.get(key) for key in ("cc","bcc"))):
+                return {"status":"failed","error_code":"invalid_arguments","executed":False,"retryable":False,
+                        "message":"Use only the exact confirmed recipient in this request, with no extra CC/BCC."}
+            if (not attachment_route["file_ready"] or type(artifact_ids) is not list
+                    or tuple(artifact_ids)!=attachment_route["artifact_ids"] or artifact_bindings is not None):
+                return {"status":"failed","error_code":"artifact_publication_unconfirmed","executed":False,"retryable":False,
+                        "message":"Select the exact ready Personal file or publish it successfully in this chat before preparing the attachment. No plain-email fallback was sent."}
+            if schema_sha256 is None:
+                return {"status":"failed","error_code":"schema_changed","executed":False,"retryable":False,
+                        "message":"Describe the exact Gmail send_message schema first; then prepare the artifact-referenced approval. No action was submitted."}
         if schema_sha256 is not None and not re.fullmatch(r"[a-f0-9]{64}",schema_sha256):
             return {"status":"failed","error_code":"invalid_arguments","executed":False,"retryable":False,
                     "message":"Use the exact described action schema digest."}
@@ -732,6 +756,10 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
                     return draft
                 if draft.get("recovery_reused") is True and draft.get("state")=="completed":
                     return await _dispatch_foreground_draft(catalog,draft,routine)
+                if draft.get("explicit_attachment_review") is True and draft.get("state")!="pending":
+                    return {"action_id":draft["action_id"],"state":draft["state"],"status":"completed" if draft["state"]=="completed" else "unknown" if draft["state"] in {"executing","uncertain"} else "failed",
+                            "tool_name":draft["tool_name"],"executed":draft["state"]=="completed","effect_verified":False,
+                            "receipt":draft.get("receipt"),"do_not_retry":True}
                 if routine and draft.get("routine_request_id")==str(routine[0]):
                     action_id=draft["action_id"]
                     dispatch_attempted=True
@@ -1350,6 +1378,32 @@ async def _managed_catalog_tools(
     )
     catalog._artifact_context = artifact_context if not scheduled and authorize is not None and routine_request is not None else None
     catalog._recovery_scope=recovery_scope
+    # The reduced foreground harness deliberately omits the general objective
+    # prefetch, but the trusted routine request still carries the actual user
+    # objective. Never use model-supplied history or grant a new account here.
+    from .tool_relevance import gmail_attachment_intent,attachment_candidate_ids
+    attachment_context=catalog._artifact_context or {}
+    selected_candidates=attachment_context.get("selected_candidates",[])
+    published_candidates=attachment_context.get("published_candidates",[])
+    query=routine_request[1] if routine_request is not None else None
+    attachment_intent=gmail_attachment_intent(query,has_candidates=bool(selected_candidates or published_candidates)) if not scheduled and authorize is not None and recovery_scope is None else None
+    attachment_route=None
+    if attachment_intent is not None:
+        approved_gmail=[alias for alias in [*selected_account_ids,*sorted(automatic)]
+            if alias in active and active[alias]["provider_id"]=="googlegmail"
+            and (alias in live_aliases or (alias,"send_message") in actions)]
+        people=[alias for alias,entry in catalog._entries.items()
+            if entry.service_id=="googlepeople" and "search_contacts" in entry.readonly_ids and alias not in catalog._public_ids]
+        file_ids=attachment_candidate_ids(query,selected=selected_candidates,published=published_candidates)
+        attachment_route={"provider_id":approved_gmail[0] if len(approved_gmail)==1 else None,
+            "tool_name":"send_message","service":"googlegmail",
+            "recipient_confirmed":len(attachment_intent["addresses"])==1,
+            "file_ready":bool(file_ids),"artifact_ids":file_ids,
+            "contact":({"provider_id":people[0],"service":"googlepeople","tool_name":"search_contacts",
+                        "arguments":{"query":attachment_intent["contact_label"],"maxResults":5}}
+                        if len(people)==1 and attachment_intent["contact_label"] else None)}
+        catalog._attachment_send_route=attachment_route
+        catalog._attachment_send_addresses=attachment_intent["addresses"]
     action_tools = action_catalog_tools(catalog,actions,live_actions=live_actions,live_aliases=frozenset(live_aliases))
     action_describe = next((t for t in action_tools if t.name == "describe_mcp_action"), None)
     def action_candidate(alias, name):
@@ -1378,6 +1432,13 @@ async def _managed_catalog_tools(
             calendar_route=next((r for r in catalog.workspace_read_routes(objective) if r["service"]=="googlecalendar" and r["tool_name"]=="list_events"),None)
             if day and calendar_route:
                 search.metadata["dz_mcp_primary_calendar_day"]={**calendar_route,"arguments":day}
+    if attachment_route is not None:
+        search=next((t for t in bound if t.name=="search_tools"),None)
+        if search is not None:
+            # Only server-selected route identifiers and control states; no
+            # file content, filenames, recipient addresses or provider schema.
+            public_hint={k:attachment_route[k] for k in ("provider_id","tool_name","service","recipient_confirmed","file_ready","contact")}
+            search.metadata={**(search.metadata or {}),"dz_mcp_attachment_send_route":public_hint}
     # No live action or automatic foreground account receives durable authority.
     if scheduled or (selected_account_ids and not automatic and not public_entries):
         bound = [with_workflow_contract(t, MCP_READ_WORKFLOW_CONTRACTS[t.name])
