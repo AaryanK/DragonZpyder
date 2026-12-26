@@ -330,7 +330,7 @@ def test_exact_dag_proposal_foreground_stream_postgres(monkeypatch,caplog,with_d
                 # short first tool call is closer to the observed live shape.
                 assert any(t["function"]["name"]=="surface_web_describe" for t in body["tools"])
                 arguments={"operation":"discover","kind":"finite","arguments":{
-                    "query":"workflow_compare workflow_sum workflow_value"}}
+                    "query":"workflow_compare workflow_sum workflow_value surface_web_describe"}}
             else:
                 if discover_first:
                     receipts=[m for m in body["messages"] if m["role"]=="tool"]
@@ -338,7 +338,7 @@ def test_exact_dag_proposal_foreground_stream_postgres(monkeypatch,caplog,with_d
                     discovery=json.loads(receipts[0]["content"])
                     names=[t["name"] for t in discovery["tools"]]
                     assert len(names)==len(set(names))
-                    assert {"workflow_compare","workflow_sum","workflow_value"}<=set(names)
+                    assert {"workflow_compare","workflow_sum","workflow_value","surface_web_describe"}<=set(names)
                 arguments=call
             message={"role":"assistant","content":None,"tool_calls":[{
                 "id":"call_"+request_id.hex+"_"+str(len(provider_calls)),"type":"function","function":{
@@ -463,6 +463,10 @@ def test_exact_dag_proposal_foreground_stream_postgres(monkeypatch,caplog,with_d
                                       "authority_verified","dag_readiness_verified","plan_validated","draft_persisted",
                                       "draft_prepared","handler_returned"):
                             assert any(f"request_id={request_id}" in m and f"stage={stage} outcome=observed" in m for m in markers),stage
+                        if with_discovery:
+                            for stage in ("discovery_entered","discovery_candidates_bound","discovery_candidates_merged","discovery_returned"):
+                                assert any(f"request_id={request_id}" in m and f"stage={stage} outcome=observed" in m for m in markers),stage
+                        assert not discovery_exception_types
                         assert all("Calculate sales" not in m for m in markers)
                         # Stable accepted request identity must never invoke inference twice.
                         replay=await native._chat_owned(payload,request,owner,events.append)

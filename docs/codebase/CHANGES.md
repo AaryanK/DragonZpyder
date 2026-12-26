@@ -2,7 +2,13 @@
 
 ## 2026-12-26 — Qualify web workflow discovery before proposal
 
-- `api/tests/test_first_party_request_ledger_postgres.py`: Exercise exact five-node foreground proposal after a real workflow discovery call when the web surface capability is admitted, using the real gateway client with mock responses, registry, native draft and checkpointer. This CI-only regression checks whether the deployed route succeeds without adding production traffic.
+- `api/tests/test_first_party_request_ledger_postgres.py`: Exercise exact five-node foreground proposal after a real workflow discovery call when the web surface capability is admitted, using the real gateway client with mock responses, registry, native draft and checkpointer. Deployed-source CI reproduced HTTP 503 and the exact retained `internal_error/other` signature, with the actual discovery constructor raising `CapabilityHubError`. Direct-create control passed. Verify discover-before-create now succeeds while the explicit approval guard leaves zero scheduled workflows.
+
+- `api/agent_platform/workflow_chains.py`: Merge independently authorized foreground and durable discovery candidates only when a duplicate has an identical reviewed contract and exact public/input schemas. Use the durable binding for schema discovery; unknown or incompatible overlap and duplicate within either source remain hard failures. Do not change the actual deterministic execution registry or grants.
+- `api/agent_platform/workflow_primitive.py`: Use the reviewed merge only for universal discovery, record request/operation-correlated discovery stages, and convert a conflicting binding or unavailable authority into a safe tool failure without invoking any handler.
+- `api/agent_platform/run_telemetry.py`: Recognize the fixed capability-hub error class rather than collapsing it to unknown.
+- `api/admin_evidence.py`: Allowlist the capability-hub exception category in request-specific retained diagnostics.
+- `api/tests/test_workflow_capability_bindings.py`: Real separate Web bindings deduplicate to the durable candidate for discovery only; actual execution still rejects duplicate names. Reject incompatible schema/contract, duplicates within either input and unreviewed overlaps. Verify a universal discovery conflict is a safe tool failure with no scheduler call.
 
 ## 2026-12-26 — Qualify exact foreground DAG proposal with PostgreSQL
 

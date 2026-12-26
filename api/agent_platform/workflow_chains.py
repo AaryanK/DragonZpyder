@@ -15,7 +15,8 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from .capability_hub import WorkflowContract, resolve_workflow_bindings
+from .capability_hub import (CapabilityHubError, WorkflowContract,
+                             collect_authorized_tools, resolve_workflow_bindings)
 
 # Output contracts and permitted data bindings are reviewed explicitly.
 CONTRACTS = {
@@ -466,6 +467,34 @@ def workflow_bindings(tools):
 def reviewed_registry(tools):
     # Compatibility projection for callers inspecting the existing registry.
     return {name: binding.tool for name, binding in workflow_bindings(tools).items()}
+
+
+def merge_discovery_candidates(foreground, durable):
+    """Combine independently authorized schema-only candidates, not tool grants.
+
+    The same built-in capability may be bound in foreground now and in the
+    future-workflow discovery scope. Only exact reviewed contracts and schemas
+    may overlap. Prefer the durable binding for its future execution contract.
+    Unknown or conflicting names remain a hard failure; the actual execution
+    registry still rejects every duplicate and is not changed by discovery.
+    """
+    current=collect_authorized_tools({"foreground":foreground})
+    future=collect_authorized_tools({"durable":durable})
+    current_bindings=resolve_workflow_bindings({"foreground":current},legacy_contracts=CONTRACTS)
+    future_bindings=resolve_workflow_bindings({"durable":future},legacy_contracts=CONTRACTS)
+    by_name={item.name:item for item in current}
+    for item in future:
+        name=item.name
+        if name in by_name:
+            previous=current_bindings.get(name)
+            rebound=future_bindings.get(name)
+            if (previous is None or rebound is None
+                    or previous.contract!=rebound.contract
+                    or previous.tool.tool_call_schema.model_json_schema()!=rebound.tool.tool_call_schema.model_json_schema()
+                    or previous.tool.args_schema.model_json_schema()!=rebound.tool.args_schema.model_json_schema()):
+                raise CapabilityHubError("Conflicting workflow discovery binding")
+        by_name[name]=item
+    return list(by_name.values())
 
 
 def discovery_tool(tools, *, agent_tools=()):
