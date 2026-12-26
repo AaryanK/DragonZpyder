@@ -4137,14 +4137,14 @@ async def _run_checkpointed_turn(agent, prompt, config, db, user, request_id, em
 
 def _direct_platform_answer(capability,result,original_message):
     """Deterministic rendering of a verified native read. No invented values."""
-    from .platform_capabilities import appearance_preset
+    from .platform_capabilities import appearance_preset,appearance_preview_text
     if not isinstance(result,dict):return "The native action could not be verified."
     if capability=="personal.surface.open" and (result.get("receipt") or {}).get("status")=="navigation_requested":
         label={"settings":"Settings","memory":"Memory","connections":"Connected apps","approvals":"Approvals"}.get(result.get("target"),"that Personal surface")
         return "Your Personal navigation is ready: "+label+"."
     if capability=="personal.appearance.preview" and (result.get("receipt") or {}).get("status")=="preview_available":
         preset=appearance_preset(original_message)
-        return ("Review the suggested appearance in the native editor. " if preset else "Choose your appearance in the native editor below. ")+"Nothing is saved until you confirm the change.\n\n```dz-ui\n"+json.dumps(
+        return appearance_preview_text(preset)+" "+"Nothing is saved until you confirm the change.\n\n```dz-ui\n"+json.dumps(
             {"version":7,"type":"appearance_editor","title":"Appearance preview",**({"preset":preset} if preset else {})})+"\n```"
     if capability=="personal.appearance.get" and result.get("status")=="available":
         p=result.get("preferences")
@@ -4482,7 +4482,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     from .personal_inventory import inventory_intent,InventoryIntent
     native_inventory_intent=(inventory_intent(payload.message)
         if automatic and payload.interaction_modality=="text" else InventoryIntent())
-    from .platform_capabilities import surface_target,appearance_intent,recall_only_intent,file_content_intent,inline_presentation_intent,direct_read_capability,appearance_preset
+    from .platform_capabilities import surface_target,appearance_intent,recall_only_intent,file_content_intent,inline_presentation_intent,direct_read_capability,appearance_preset,appearance_preview_text
     native_surface_target=surface_target(payload.message) if automatic and payload.interaction_modality=="text" else None
     appearance_requested=appearance_intent(payload.message) if automatic and payload.interaction_modality=="text" else False
     web_native_surface=(request.headers.get("x-dz-client-surface")=="web" and payload.interaction_modality=="text")
@@ -5405,7 +5405,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         # A fixed validated native UI component, never model-generated settings
         # or claims of a saved preference. The user explicitly saves a revision.
         preset=appearance_preset(payload.message)
-        report["answer"]=(("Review the suggested appearance in the native editor. " if preset else "Choose your appearance in the native editor below. ")+"Nothing is saved until you confirm the change.\n\n```dz-ui\n"+json.dumps({"version":7,"type":"appearance_editor","title":"Appearance preview",**({"preset":preset} if preset else {})})+"\n```")
+        report["answer"]=(appearance_preview_text(preset)+" "+"Nothing is saved until you confirm the change.\n\n```dz-ui\n"+json.dumps({"version":7,"type":"appearance_editor","title":"Appearance preview",**({"preset":preset} if preset else {})})+"\n```")
         report["objective_verified"]=False
         if emit is not None: emit({"type":"reset"})
     if file_content_requested and native_direct_only:

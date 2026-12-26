@@ -220,7 +220,7 @@ _SURFACE_TARGETS = {
     "connected apps": "connections", "approvals": "approvals",
 }
 _APPEARANCE_REQUEST = re.compile(
-    r"\b(?:change|customi[sz]e|personalize|adjust|set|update|edit|modify|improve|redesign|style|preview|show|make|switch|read|check)\b"
+    r"\b(?:change|customi[sz]e|personalize|adjust|set|update|edit|modify|improve|redesign|style|preview|show|make|give|switch|read|check)\b"
     r"[^.!?]{0,120}\b(?:my\s+(?:(?:dragonzpyder|chat|account)\s+)?(?:ui|appearance|theme|fonts?|interface|workspace appearance)"
     r"|(?:dragonzpyder(?:'s)?|chat|account)\s+(?:appearance|ui|theme|fonts?|interface|text|look)|appearance (?:editor|preview))\b",
     re.I,
@@ -252,13 +252,37 @@ def inline_presentation_intent(message):
                 and _INLINE_CONTROL.search(message) and _INLINE_SCOPE.search(message)
                 and not _INLINE_MIXED.search(message))
 
+_DEVELOPER_STYLE = re.compile(r"\b(?:developer(?:[- ](?:vibe|look|style|feel|aesthetic|theme|workspace))?|programmer(?:[- ](?:vibe|look|style|feel|aesthetic|theme))?|coding (?:vibe|look|style|feel|aesthetic|theme)|code (?:editor|vibe|look|style|theme)|terminal[- ]inspired|workbench (?:vibe|look|style|theme))\b",re.I)
+_STYLE_DELEGATED = re.compile(r"\b(?:surprise me|your (?:taste|choice|favorite|favourite)|as you see fit|(?:(?:one|something|whatever) (?:that )?)?(?:you|she) (?:would |might |really )?(?:like|prefer|choose|recommend)(?: it| best)?|pick (?:a|the) (?:look|style|theme|appearance)|make it look good)\b",re.I)
+
 def appearance_preset(message):
     if not appearance_intent(message):return None
+    # Only fixed known visual recipes, after native account intent has passed.
+    # A requested developer aesthetic should not be reduced to a generic chooser.
+    if _DEVELOPER_STYLE.search(message) or (re.search(r"\bmonospace(?: font| typography)?\b",message,re.I) and re.search(r"\b(?:appearance|theme|ui|interface|look|style)\b",message,re.I)):
+        dark=bool(re.search(r"\b(?:dark (?:mode|theme|style)|(?:in|with) dark)\b",message,re.I))
+        light=bool(re.search(r"\b(?:light (?:mode|theme|style)|(?:in|with) light)\b",message,re.I))
+        if dark and light:return None
+        return "developer_light" if light else "developer"
     if re.search(r"\b(?:easier to read|more readable|readable|larger (?:font|text)|bigger (?:font|text)|(?:font|text) (?:larger|bigger)|increase (?:the )?(?:font|text) size)\b",message,re.I):return "readable"
     if re.search(r"\b(?:dark mode|dark theme)\b",message,re.I):return "dark"
     if re.search(r"\b(?:light mode|light theme)\b",message,re.I):return "light"
-    if re.search(r"\b(?:beautiful|modern|calm|clean|minimal|elegant)\b",message,re.I):return "calm"
+    if re.search(r"\b(?:beautiful|modern|calm|clean|minimal|elegant)\b",message,re.I) or _STYLE_DELEGATED.search(message):return "calm"
     return None
+
+def appearance_preview_text(preset):
+    if preset=="developer":
+        return "I chose a dark developer workbench: a crisp teal accent, JetBrains Mono, a compact layout and subtle glow. Review the populated preview below."
+    if preset=="developer_light":
+        return "I chose a light developer workbench: a deep teal accent, JetBrains Mono, a compact layout and subtle glow. Review the populated preview below."
+    if preset=="calm":
+        return "I chose a clean, understated teal look with Inter typography and comfortable spacing. Review the populated preview below."
+    if preset=="readable":
+        return "I chose larger Inter text, generous spacing and a softer glow. Review the populated preview below."
+    if preset in {"dark","light"}:
+        return "I prepared the requested "+preset+" theme preview below."
+    return "Choose your appearance in the native editor below."
+
 
 def direct_read_capability(message,*,target=None,appearance=False,inventory=None,file_intent=None,web=False):
     if target and web:return "personal.surface.open"

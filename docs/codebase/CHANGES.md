@@ -6504,3 +6504,12 @@ Production acceptance after PR #387 showed repeated schema failures, including p
 - `web/frontend/tests/native-routing.spec.js`: Readable local preview and explicit CAS, HTML native Library preview and linked copy.
 
 - `api/agent_platform/surfaces/web.py`: Explicitly preserve no model-supplied preferences or actions; allow only the fixed reviewed local preset selector before user Save.
+
+## 2026-12-26 — Concrete reviewed developer appearance preview
+- `api/agent_platform/platform_capabilities.py`: Native account-only developer/style intent selects fixed reviewed dark or light workbench recipe; delegated visual taste selects a concrete calm palette.
+- `api/agent_platform/first_party_chat.py`: Describe the actual selected style and preserve the explicit in-chat Save boundary in both direct and recovered preview path.
+- `api/agent_platform/surfaces/web.py`: Extend fixed version 7 appearance preset enum with developer recipes; no model-supplied arbitrary preferences or action.
+- `web/frontend/src/GenerativeUI.jsx`: Accept only the known developer preset IDs in validated native account editor.
+- `web/frontend/src/AppearanceSettings.jsx`: Populate exact contrast-aware teal palette, supported JetBrains Mono, readable text, compact spacing, controlled glow, and local developer-workbench sample; save only revision-checked deliberate changes without altering unrelated account preferences.
+- `api/tests/test_first_party_chat.py`: Natural wording, external/negative intent exclusion, bounded direct response and exact preset ID.
+- `web/frontend/tests/native-routing.spec.js`: Real dark/light appearance preview, contrast checks, unchanged current account before explicit save, exact revision patch and saved readback.
