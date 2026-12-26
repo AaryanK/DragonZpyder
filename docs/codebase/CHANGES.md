@@ -1,5 +1,21 @@
 # Codebase change records
 
+## 2026-12-26 — Native conversation navigation, appearance, recall and storage
+
+- `api/agent_platform/platform_capabilities.py`: Bind exact owner-authenticated foreground navigation targets and existing appearance editor preview/get plus native file quota through the existing `platform` primitive. These read/presentation receipts authorize no account mutation, arbitrary URL, role, grant or background effect.
+- `api/agent_platform/first_party_chat.py`: Admit natural recall from saved facts and opted-in prior history separately; bind native account appearance and Web presentation for direct requests; suppress unrelated automatic Computer/MCP for exact native-only objectives, retain user-selected attachment/account/durable scope. Exact navigation and appearance preview response projections require real platform receipts and do not claim render confirmation.
+- `api/agent_platform/foreground_recovery.py`: Record initial native-only scope consistently, suppress unrelated automatic authority and do not infer new capabilities on recovery.
+- `api/agent_platform/harness.py`: Tell the reduced harness to use the exact reviewed platform methods for native surface actions, quota and appearance, to use bounded history tool inputs, and to keep unavailable capabilities distinct from missing evidence.
+- `api/agent_platform/user_context.py`: Bound history search query/limit in the model-facing schema and return corrective validation messages before the handler. Preserve all owner, consent, bounded retrieval, source link and history checkpoint fences.
+- `api/agent_platform/personal_inventory.py`: Recognize ordinary native storage/capacity questions without treating an external Drive or write objective as native read authority.
+- `web/frontend/src/workspace-controller.js`: Accept exactly one fixed navigation receipt from the current request, current authenticated owner/session, still-viewing active conversation and visible chat; fixed same-origin destinations only, no stale or replayed response navigation. Recorded dispatch is not proof of actual rendering.
+- `web/frontend/src/NativeFileLibrary.jsx`: Display authoritative account quota and remaining bytes/file slots; distinguish unavailable from zero, retain owner/session fence, classify 429 copy rejection as a capacity error rather than an uncertain write.
+- `api/tests/test_first_party_chat.py`: Exercise natural prompt admission, actual native bindings, exact owner scope/revocation, denial of unbound targets and malformed history arguments.
+- `api/tests/test_first_party_request_ledger_postgres.py`: Exercise native Settings navigation and appearance editor receipts through actual owner-specific foreground ledger/checkpoints with synthetic model; verify idempotent receipt readback, no stored appearance mutation, no cross-owner preference exposure, real native quota from the owner library ledger.
+- `web/frontend/tests/native-routing.spec.js`: Authenticated browser fixture for exact current-request Settings navigation, stale/invalid/foreign destination denial, and real storage quota UI.
+
+Gate: provider-free local regression plus official API/PostgreSQL and Web CI; production rollout and actual user prompt/provider qualification remain outstanding. No production flags, account state, provider calls, deployment or role changes. The UI shape and server grants do not prove every website action works conversationally. See [capability coverage and remaining gates](../native-conversation-coverage.md).
+
 ## 2026-12-26 — Qualify admin integration with native platform and history capabilities
 
 - `.github/workflows/dragonzpyder-api.yml`: Combine both API test lists without dropping conversation-title, workflow, structured-trace and existing contract checks; include owner-only native admin authorization/revocation tests in normal CI.

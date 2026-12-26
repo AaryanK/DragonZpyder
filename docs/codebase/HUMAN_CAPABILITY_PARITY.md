@@ -11,6 +11,10 @@ inventory only; neither model nor router can use it as an authorization grant. I
 not enumerate dynamically mounted runtime routes, legacy Operly UI routes, client-only
 actions or external provider schemas.
 
+## Incremental native conversation coverage
+
+The [current conversation/surface coverage matrix](../native-conversation-coverage.md) documents exact Personal navigation receipts, account appearance preview, bounded natural history recall and file quota as incremental source changes. The route inventory still deliberately records partial/gap classifications for broader lifecycle operations; browser dispatch does not prove rendering. No production acceptance is claimed.
+
 ## What is implemented and missing
 
 | Area | Existing authoritative code | Remaining human-to-agent parity |

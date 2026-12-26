@@ -3315,6 +3315,15 @@ def _native_foreground_intents(message: str, attachments=()) -> frozenset[str]:
     intents = set()
     if re.search(r"\b(?:personal memory|saved memor(?:y|ies)|memory recall|remember about|do you remember|what (?:do|did) you remember|what (?:do|did) you know about me|recall my|recall what|saved (?:fact|preference)s?|my preferences|my usual)\b", text):
         intents.add("memory")
+    # Natural recall is often phrased without the word "history." Saved
+    # facts and opted-in previous chats are distinct authorized sources.
+    if re.search(r"\b(?:what (?:do|did) you (?:remember|recall) about|do you remember (?:about|what)|check (?:your|my) memory|recall what)\b",text):
+        intents.add("memory")
+        if not re.search(r"\b(?:saved memor(?:y|ies)|personal memory|saved (?:fact|preference)s?|memory only)\b",text):
+            intents.add("history")
+    from .platform_capabilities import appearance_intent
+    if appearance_intent(message):
+        intents.update(("appearance","surface"))
     if re.search(r"\b(previous|earlier|past|prior|last) (?:conversation|chat|discussion|message)s?\b|\bwhat did (?:i|we) (?:say|discuss|talk about)\b", text):
         intents.add("history")
     if re.search(r"\b(?:take me to|open|find|show|locate|jump to|go to|navigate to)\b.{0,60}\b(?:chat|conversation|discussion|message)s?\b.{0,80}\b(?:where|in which|about|called|titled|named|when)\b",text):
@@ -4378,8 +4387,15 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     from .personal_inventory import inventory_intent,InventoryIntent
     native_inventory_intent=(inventory_intent(payload.message)
         if automatic and payload.interaction_modality=="text" else InventoryIntent())
-    platform_relevant=platform_intent.relevant or native_inventory_intent.relevant
-    platform_native_only=platform_intent.native_only or native_inventory_intent.native_only
+    from .platform_capabilities import surface_target,appearance_intent,recall_only_intent
+    native_surface_target=surface_target(payload.message) if automatic and payload.interaction_modality=="text" else None
+    appearance_requested=appearance_intent(payload.message) if automatic and payload.interaction_modality=="text" else False
+    web_native_surface=(request.headers.get("x-dz-client-surface")=="web" and payload.interaction_modality=="text")
+    platform_relevant=platform_intent.relevant or native_inventory_intent.relevant or bool(native_surface_target) or appearance_requested
+    platform_native_only=platform_intent.native_only or native_inventory_intent.native_only or bool(native_surface_target) or appearance_requested
+    native_direct_only=(automatic and payload.interaction_modality=="text"
+        and not payload.attachment_ids and not payload.mcp_connection_ids and not payload.allow_durable
+        and (platform_native_only or recall_only_intent(payload.message)))
     platform_receipts=[]
     # The reduced profile stays in place. Only ordinary authenticated,
     # ledger-backed foreground text turns acquire native presentation/context
@@ -4389,7 +4405,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     requested_media = native_intents & {"speech", "image", "transcribe", "vision"}
     native_admission = {}
     native_families = {"memory":"memory", "history":"history", "surface":"genui",
-                       "shared":"shared_app", "image":"media_image", "vision":"media_vision",
+                       "shared":"shared_app", "appearance":"appearance", "image":"media_image", "vision":"media_vision",
                        "speech":"media_speech", "transcribe":"media_transcription"}
     if computer_only and automatic:
         native_admission = {family: ("unavailable", "not_ready") if intent in native_intents
@@ -4441,7 +4457,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             media_run=None
     computer_run = None
     computer_artifacts = None
-    if payload.allow_computer or (automatic and artifacts.enabled() and os.getenv("DRAGONZPYDER_FIRST_PARTY_COMPUTER_ENABLED")=="1"):
+    if payload.allow_computer or (automatic and not native_direct_only and artifacts.enabled() and os.getenv("DRAGONZPYDER_FIRST_PARTY_COMPUTER_ENABLED")=="1"):
         # Operator-controlled rollout; a user or model cannot supply a VM ID,
         # service credentials, resource ceiling, or principal.
         if (os.getenv("DRAGONZPYDER_FIRST_PARTY_COMPUTER_ENABLED") != "1"
@@ -4520,7 +4536,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         # Native-only Projects do not need remote app discovery. Explicit
         # selected connections and genuinely mixed requests retain their scope.
         discover_apps = (authority is None and payload.interaction_modality == "text"
-                         and not (platform_native_only and not chosen))
+                         and not (native_direct_only and not chosen))
         live_actions=set() if discover_apps else None
         async def authorize_apps():
             if recovery_authority is not None:
@@ -4984,11 +5000,27 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                     if getattr(request.app.state,"personal_conversation_layouts_ready",False):
                         product_tools.extend(workspace_layout_tools(owner=user,conversation_id=conversation_id,db_factory=_conversation_db,authorize=authorize_product_context))
             if platform_relevant:
-                from .platform_capabilities import personal_project_bindings,personal_inventory_bindings,platform_tool
+                from .platform_capabilities import (personal_project_bindings,personal_inventory_bindings,platform_tool,
+                    personal_surface_bindings,personal_appearance_bindings)
                 async def authorize_platform(changing):
                     if await _owner(request,changing=changing)!=user:
                         raise PermissionError("Native platform authority revoked")
                 bindings=[]
+                if native_surface_target:
+                    bindings.extend(personal_surface_bindings(target=native_surface_target,web_surface=web_native_surface,
+                        authorize=authorize_platform,receipts=platform_receipts,request_id=payload.request_id))
+                    if not web_native_surface:
+                        native_admission["platform"]=("unavailable","surface_unsupported")
+                        message += "\n\nThis client cannot apply a native browser navigation receipt. Do not claim it opened."
+                if appearance_requested:
+                    if getattr(request.app.state,"personal_appearance_ready",False):
+                        bindings.extend(personal_appearance_bindings(owner=user,db_factory=_conversation_db,
+                            authorize=authorize_platform,receipts=platform_receipts,request_id=payload.request_id,
+                            web_surface=web_native_surface))
+                        native_admission["appearance"]=("admitted","explicit_request")
+                    else:
+                        native_admission["appearance"]=("unavailable","not_ready")
+                        message += "\n\nPersonal appearance is unavailable. Do not suggest editing website files."
                 if platform_intent.relevant:
                     if getattr(request.app.state,"personal_projects_ready",False):
                         async def authorize_projects(changing):
@@ -5175,8 +5207,8 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     # A native project action is credited only by its committed readback.
     # In a single native-create request, suppress any unsupported model claim.
     if platform_intent.requested_create and platform_intent.native_only:
-        if platform_receipts:
-            project=platform_receipts[0]
+        project=next((r for r in platform_receipts if r.get("capability")=="personal.projects.create"),None)
+        if project:
             report["answer"]=("Added " if project["created"] else "Verified ")+project["name"]+" in your Personal Projects."
         elif not platform_intent.can_create:
             report["answer"]=("I can add a project directly to your Personal Projects. What should I name it? You can also ask me to choose a name."
@@ -5193,6 +5225,24 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             report["objective_verified"]=False
         if emit is not None:
             emit({"type":"reset"})
+    if native_surface_target and native_direct_only:
+        navigation=next((r for r in platform_receipts if r.get("capability")=="personal.surface.open"),None)
+        report["answer"]=("Your Personal navigation is ready: "+{"settings":"Settings","memory":"Memory",
+            "connections":"Connected apps","approvals":"Approvals"}[native_surface_target]+"."
+            if navigation else "I could not prepare that native navigation. You can still use the signed-in navigation menu.")
+        # Browser navigation is not independently verified by server dispatch.
+        report["objective_verified"]=False
+        if not navigation:
+            report["status"]="incomplete"
+            report["termination_reason"]="execution_requirements_unmet"
+        if emit is not None: emit({"type":"reset"})
+    if appearance_requested and native_direct_only and any(r.get("capability")=="personal.appearance.preview" for r in platform_receipts):
+        # A fixed validated native UI component, never model-generated settings
+        # or claims of a saved preference. The user explicitly saves a revision.
+        report["answer"]="Choose your appearance in the native editor below. Nothing is saved until you confirm the change.\n\n```dz-ui\n"+json.dumps(
+            {"version":7,"type":"appearance_editor","title":"Appearance preview"})+"\n```"
+        report["objective_verified"]=False
+        if emit is not None: emit({"type":"reset"})
     # For a dispatched scheduling request, only persisted owner-scoped state can
     # establish whether a goal was scheduled. Never echo model assertions in lieu
     # of a receipt. Ordinary chat and workflow inspections remain unchanged.

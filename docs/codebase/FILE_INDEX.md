@@ -2,6 +2,8 @@
 
 ## Native platform capabilities
 
+- [`docs/native-conversation-coverage.md`](../../docs/native-conversation-coverage.md) — Native conversation role/surface coverage and remaining action acceptance gates.
+
 - [`api/agent_platform/personal_inventory.py`](../../api/agent_platform/personal_inventory.py) — Read-only task source metadata, per-source availability and conservative native inventory intent.
 
 - [`api/agent_platform/platform_capabilities.py`](../../api/agent_platform/platform_capabilities.py) — Run-local typed native platform discovery/invocation, exact current authority and verified receipts.

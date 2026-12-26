@@ -477,6 +477,20 @@ async function openConversation(id, { archived = false, passive = false, message
   }finally{if(historyLoadingVersion===version)historyLoadingVersion=null;}
 }
 
+// Only a bounded native response receipt, never model prose or a supplied URL,
+// may request navigation. The caller additionally fences the live session,
+// active conversation and visible document before applying it.
+function nativeNavigationPath(result,requestId){
+  if(result?.dispatch!=="dragonzpyder_first_party"||result.request_id!==requestId||
+    result.status!=="completed"||result.error_code||!Array.isArray(result.platform_receipts))return null;
+  const items=result.platform_receipts.filter(r=>r?.capability==="personal.surface.open");
+  if(items.length!==1)return null;
+  const r=items[0];
+  if(r.request_id!==requestId||r.status!=="navigation_requested"||r.effect_certainty!=="not_applicable"||
+    Object.keys(r).length!==5)return null;
+  const targets={settings:"/account",memory:"/app?panel=memory",connections:"/app?panel=connections",approvals:"/app?panel=approvals"};
+  return typeof r.target==="string"&&Object.hasOwn(targets,r.target)?targets[r.target]:null;
+}
 function runtimeMessage(result) {
   if (!result || typeof result !== "object") return "No valid result was returned; outcome unconfirmed.";
   return String(result.message || result.result?.message || result.output || "No final answer was returned; outcome unconfirmed.");
@@ -888,6 +902,15 @@ async function sendMessage(message, { companion = false, fromComposer = false, w
       const id=String(result.conversation_id);
       const title=state.conversations.find(item=>item.id===id&&!item.archived)?.title;
       if(typeof title==="string")void refreshGeneratedTitle(requestSession,id,title);
+    }
+    // Do not navigate for a stale/background response, restored transcript,
+    // another owner's session, unsent edits, or an unconfirmed effect.
+    const navigation=nativeNavigationPath(result,requestId);
+    if(navigation&&ownsView()&&state.firstParty&&!state.archiveSelected
+      &&location.pathname==="/app"&&document.visibilityState==="visible"
+      &&chatMain?.closest(".workspace")?.getAttribute("aria-hidden")!=="true"
+      &&!state.draft.trim()&&!state.agentFiles.length){
+      location.assign(navigation);
     }
     // MCP tools may request Kernel approval inside the model run. The agent's
     // visible prose is not a trustworthy approval ID; use only backend rows.

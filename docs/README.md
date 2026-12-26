@@ -26,6 +26,7 @@ Start at [CODEBASE.md](../CODEBASE.md), [file inventory](../docs/codebase/FILE_I
 | [`identity-phase-j.md`](identity-phase-j.md) | Documentation: identity phase j; check date and canonical status. | Indexed |
 | [`identity-phase-k.md`](identity-phase-k.md) | Documentation: identity phase k; check date and canonical status. | Indexed |
 | [`identity-production-pending-import.md`](identity-production-pending-import.md) | Documentation: identity production pending import; check date and canonical status. | Indexed |
+| [`native-conversation-coverage.md`](native-conversation-coverage.md) | Native conversation coverage, role/surface fences and remaining acceptance gates. | Source and test-gated increment |
 | [`one-login-operational-gates.md`](one-login-operational-gates.md) | Documentation: one login operational gates; check date and canonical status. | Indexed |
 | [`one-login-web.md`](one-login-web.md) | Documentation: one login web; check date and canonical status. | Indexed |
 | [`operly-optional-oauth-mcp.md`](operly-optional-oauth-mcp.md) | Documentation: operly optional oauth mcp; check date and canonical status. | Indexed |

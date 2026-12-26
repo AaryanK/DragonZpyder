@@ -590,12 +590,14 @@ test("Library lists authenticated files with real download destinations and filt
   await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Test User"}}));
   await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
   await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
-  await page.route("**/dz/v2/personal/files",r=>r.fulfill({json:{files:[{id,filename:"report.pdf",direction:"generated",size:1234},{id:"00000000-0000-4000-8000-000000000044",filename:"notes.txt",direction:"upload",size:80}]}}));
+  await page.route("**/dz/v2/personal/files",r=>r.fulfill({json:{files:[{id,filename:"report.pdf",direction:"generated",size:1234},{id:"00000000-0000-4000-8000-000000000044",filename:"notes.txt",direction:"upload",size:80}],usage:{bytes:2048,byte_limit:2048,files:2,file_limit:100}}}));
   await page.goto("/app");
   await page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Files",exact:true}).click();
   const dialog=page.locator('[aria-label="DragonZpyder file library"][role="region"],[aria-label="DragonZpyder file library"][role="dialog"]');
   await expect(dialog.getByRole("link",{name:"Download report.pdf"})).toHaveAttribute("href","/dz/v2/personal/files/"+id);
   await expect(dialog.getByText("2 of 2 files")).toBeVisible();
+  await expect(dialog.getByRole("region",{name:"Storage quota"})).toContainText("2.0 KiB used of 2.0 KiB · 0 B remaining");
+  await expect(dialog.getByRole("region",{name:"Storage quota"})).toContainText("Storage quota reached");
   await expect(dialog.locator(".v4-file-card")).toHaveCount(2);
   await expect(dialog.locator(".fe15-file-visual[data-file-kind=file]")).toHaveCount(2);
   await expect(dialog.locator(".fe15-file-visual").first()).toContainText(/PDF document|File/);
@@ -4934,3 +4936,36 @@ test("owner-authorized history link opens exact chat and highlights unique match
   await expect(page.getByText("This conversation is not available in your current chat list. Search your chats again.")).toBeVisible();
   expect(calls).not.toContain("/dz/v2/personal/conversations/"+absent+"/messages");
 });
+
+for(const mode of ["confirmed","wrong-request","arbitrary-destination"]){
+ test("native chat Settings navigation respects exact receipt: "+mode,async({page})=>{
+  const cid="00000000-0000-4000-8000-000000000071";
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{native_chat_enabled:true,request_ledger_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Ada",id:"fixture-owner"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/v2/personal/workflows",r=>r.fulfill({json:{workflows:[]}}));
+  await page.route("**/dz/v2/personal/goals",r=>r.fulfill({json:{goals:[]}}));
+  await page.route("**/dz/v2/personal/projects",r=>r.fulfill({json:{projects:[]}}));
+  await page.route("**/dz/v2/personal/chat",r=>{
+    const body=r.request().postDataJSON();
+    expect(body.message).toBe("Take me to my settings");
+    return r.fulfill({json:{conversation_id:cid,request_id:body.request_id,dispatch:"dragonzpyder_first_party",status:"completed",
+      message:"Your Personal navigation is ready: Settings.",
+      platform_receipts:[{capability:"personal.surface.open",target:mode==="arbitrary-destination"?"https://evil.example":"settings",
+         request_id:mode==="wrong-request"?cid:body.request_id,effect_certainty:"not_applicable",status:"navigation_requested"}]}});
+  });
+  await page.context().addCookies([{name:"__Host-dz_csrf",value:"test-csrf",url:"https://127.0.0.1:5189",secure:true,sameSite:"Lax"}]);
+  await page.goto("/app");
+  await expect(page.locator("#message-input")).toBeEditable();
+  await page.locator("#message-input").fill("Take me to my settings");
+  await page.locator("#composer").evaluate(form=>form.requestSubmit());
+  if(mode==="confirmed")await expect(page).toHaveURL(/\/account$/);
+  else {
+    await expect(page.getByText("Your Personal navigation is ready: Settings.",{exact:true})).toBeVisible();
+    await expect(page).toHaveURL(/\/app$/);
+  }
+ });
+}
