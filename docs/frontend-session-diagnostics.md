@@ -1,0 +1,24 @@
+# Frontend session diagnostics preview
+
+**Source increment, default off. No production migration, flag, data collection, or paid inference was performed.**
+
+The existing daily client activity and authoritative delivery receipts remain unchanged. Browser diagnostics are an additional, optional observation layer for the authenticated Personal app and settings document. An operator sees a bounded list of consented document sessions and their observed chronology, with a first observed issue (not proven root cause) and exact owner-linked request inspection. There is no screen or session replay, no public anonymous tracking, and no Android, third-party site, or external application capture.
+
+## Privacy and workflow
+
+- The account settings Data & privacy checkbox is opt-in. Authentication and CSRF use the existing first-party browser principal. The server checks the current consent row under an owner transaction lock for every session and event batch. Revocation deletes all retained owner sessions and cascading events; late appends are rejected. A user may still revoke an existing consent when the platform capture flag is off.
+- Session UUIDs are server-issued per loaded document; no stable device or cross-reload browser fingerprint. Client prelude keeps at most eight fixed boot/hydration/render observations in memory pending prior account consent. No payload is sent without verified current ownership and consent. Anonymous or denied consent discards that buffer.
+- Event enum covers observed React shell state, light/dark/system theme, product surface, navigation, explicit bootstrap/hydration categories, safe recognized first-party endpoint labels/status/duration, request applied/unconfirmed, generic browser errors and pagehide/pageshow. React commit state is not guaranteed pixel paint. No raw URLs/query strings, user text, filenames, stack/message, credentials, DOM, screenshots, hidden reasoning, arbitrary event labels or cross-site monitoring. Uninstrumented transports and browser crashes are not visible. Exact request UUID is retained only after the server confirms it belongs to the authenticated owner; pre-dispatch/unknown IDs are omitted.
+- 24-hour per-document lifetime; at most 30 sessions per owner UTC day, 240 events per document and 1,200 per owner day. Batches up to 16, request body 8 KiB, 2-second local flush, no retries of the user's work. Duplicate (session, ordinal) retains the first record. Failed diagnostic delivery may be lost. Client ordinal and elapsed time are relative to a document, not cross-machine causal time. Any pagehide is best-effort, not evidence of exact browser closure. No guaranteed data for a failed boot before JS runs.
+- Seven-day read cutoff and bounded existing-worker pruning of expired sessions; actual removal can lag if maintenance is unavailable. Disabled capture does not block retention cleanup. The existing Admin native session check and actor audit gate access, with pseudonymous owner reference derived by the existing server HMAC. Request-specific browser metadata remains independent of server execution and outcome authority.
+
+## Separate rollout
+
+1. Review this migration and restore procedure; verify a recoverable backup, exact database role/schema/grants, and admin access audit. Apply `20261226_frontend_diagnostics.sql` **only** to the Personal conversation database following separate authorization. No automatic DDL.
+2. Capture defaults off; enable `DRAGONZPYDER_FRONTEND_DIAGNOSTICS_ENABLED=1` only after explicit approval and verify deployed code and user-facing consent control. The migration/feature do not authorize collection for all accounts; each owner must separately opt in.
+3. Use synthetic account browser reload/navigation/error, no private sessions, then confirm Admin shows fixed enums and exact request-linked evidence where available. Compare bounded overhead with capture off/on; record missing and truncated observations. No performance or production qualification yet.
+4. Disable the flag for rollback; users may still revoke retained consent, and the maintenance worker prunes expired sessions. Do not drop tables, widen permissions, or replay any work without authorization.
+
+## Verification scope
+
+Provider-free Python tests for input rejection, auth/CSRF delegation and default-off behavior passed locally. Disposable PostgreSQL tests cover schema idempotency, consent, cross-owner access, owner-linked and denied request IDs, duplicate ordinals and retention; local PostgreSQL is unavailable. Production frontend build passed. Three synthetic local Chromium cases passed: consented render/navigation, safe HTTP 503 and generic JS errors, best-effort pagehide and distinct reload session; declined consent creates no diagnostics; mobile Admin session timeline and exact request link without horizontal overflow. Web CI and provider-free PostgreSQL CI remain pending.

@@ -74,3 +74,8 @@ See [implementation flow](docs/codebase/IMPLEMENTATION.md#research-desk-workspac
 ## Product-neutral runtime (design review)
 
 See [the product-neutral runtime proposal](docs/product-neutral-runtime-design.md) for the proposed V4 refinement, shared capability/admission contracts, provider and surface boundaries, durable graph and telemetry migration, and release gates. The canonical V4 contract remains authoritative; the proposal does not change the runtime.
+
+
+### Frontend session diagnostics preview
+
+See [browser session diagnostics](docs/frontend-session-diagnostics.md) for optional consent, bounded browser observations and audited admin/request drilldown. Not an execution receipt, session replay or deployed claim.

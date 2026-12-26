@@ -1971,6 +1971,19 @@ async def evidence(ledger, view, request_id=None, *, filters=None, request=None)
         result["note"] = ("Logical connection roles may point to the same physical database. "
                           "Public schema metadata only; counts are PostgreSQL estimates; "
                           "column visibility depends on grants. Hatchet and runner-only stores not included.")
+    elif view in {"frontend_sessions","frontend_session"}:
+        import os
+        from agent_platform.frontend_diagnostics import SESSION_ROWS, SESSION_EVENTS, enabled
+        result["capture_enabled"]=enabled()
+        key=os.getenv("DRAGONZPYDER_ADMIN_TOKEN","")
+        report=await _read(_conversation_db,SESSION_ROWS,request_id if view=="frontend_session" else None) if len(key)>=40 else {"state":"unavailable","rows":[],"truncated":False}
+        for row in report["rows"]:
+            row["owner_reference"]=owner_operational_reference(row.pop("owner_id"),key)
+        result["sources"]["frontend_sessions"]=report
+        if view=="frontend_session":
+            result["session_id"]=str(request_id)
+            result["sources"]["frontend_events"]=await _read(_conversation_db,SESSION_EVENTS,request_id,limit=240) if len(report["rows"])==1 else {"state":"unavailable","rows":[],"truncated":False}
+        result["note"]=("Opted-in authenticated browser documents only; seven days of retained observations. A reload creates a new document session. Event time is client-relative; server receipt times indicate delivery, not execution order. A pagehide is best-effort and does not establish exact browser closure. No raw URLs, user content, DOM, error strings, or credentials; no session replay. Missing, disabled, capped, unconsented or unreachable sources are unknown.")
     elif view == "recent":
         if filters is None:
             result["sources"]["requests"] = await _read(_conversation_db, RECENT)
@@ -2026,6 +2039,8 @@ async def evidence(ledger, view, request_id=None, *, filters=None, request=None)
                 _read(_conversation_db, JOURNAL_EVENTS,request_id,limit=1024),
                 _read(_conversation_db, COMPUTER_REQUEST_DIAGNOSTICS,request_id))
             result["sources"].update(zip(names, reports))
+            from agent_platform.frontend_diagnostics import REQUEST_EVENTS
+            result["sources"]["frontend_request_events"]=await _read(_conversation_db,REQUEST_EVENTS,request_id,limit=240)
             result["sources"]["structured_request_trace"]=await _read(
                 _conversation_db,REQUEST_TRACE_EVENTS,request_id,limit=1024)
             diagnostic_names = ("tool_failure_details","context_attribution","retry_history",
