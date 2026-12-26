@@ -14,7 +14,8 @@ from time import monotonic_ns
 from langchain_core.callbacks import BaseCallbackHandler
 
 from .tool_outcomes import tool_outcome
-from .inference_telemetry import current_operation_id
+from .inference_telemetry import current_operation_id, tool_operation_id
+from .request_trace import TraceEvents, fixed_tool, valid_operation
 
 _MAX_ACTIVE = 256
 _MAX_OBSERVATIONS = 256
@@ -167,7 +168,7 @@ def safe_exception_code(error):
 def tool_family(name):
     if not isinstance(name,str):
         return "other"
-    if name in _NATIVE or name in {"platform","workflow","workflow_state_count","verify_source_excerpt","observe_source_claim","inspect_research_claims_for_review","record_research_claim_review","record_research_answer_review","select_capabilities","memory_search","discover_workflow_tools","discover_mcp_actions","describe_mcp_action","prepare_mcp_action","discover_events"}:
+    if name in _NATIVE or name in {"platform","user_history_search","user_chats_search","workflow","workflow_state_count","verify_source_excerpt","observe_source_claim","inspect_research_claims_for_review","record_research_claim_review","record_research_answer_review","select_capabilities","memory_search","discover_workflow_tools","discover_mcp_actions","describe_mcp_action","prepare_mcp_action","discover_events"}:
         return name
     if name == "mcp":
         return "mcp_capability"
@@ -187,8 +188,10 @@ class RunTelemetry(BaseCallbackHandler):
         super().__init__()
         self._clock=clock
         self._origin=clock()
+        self.trace=TraceEvents(clock=clock)
         self._lock=Lock()
         self._active={}
+        self._active_tool_refs={}
         self._counts=Counter()
         self._tool_counts=Counter()
         self._latencies=Counter()
@@ -224,6 +227,10 @@ class RunTelemetry(BaseCallbackHandler):
         import secrets
         self._invocation_salt=secrets.token_bytes(16)
 
+
+    def trace_record(self,stage,outcome,**kwargs):
+        try:self.trace.record(stage,outcome,**kwargs)
+        except Exception:pass
 
     def record_execution_limits(self,*,deadline_seconds,graph_supersteps):
         with self._lock:
@@ -368,6 +375,9 @@ class RunTelemetry(BaseCallbackHandler):
                 "offset_ms":round(max(0,self._clock()-self._origin)/1_000_000,3),
                 "available":number(available),"requested":number(requested),
                 "exposed":number(exposed),"capacity":number(capacity)})
+        self.trace_record("tool_selection","returned",metadata={"action":action,
+            "available":number(available),"requested":number(requested),
+            "exposed":number(exposed),"capacity":number(capacity)})
 
     def record_native_capability_admission(self, family, outcome, reason):
         """Record a trusted platform/surface admission decision, never user text."""
@@ -388,8 +398,10 @@ class RunTelemetry(BaseCallbackHandler):
                 "sequence":len(self._native_admission)+1, "family":family, "outcome":outcome, "reason":reason,
                 "offset_ms":round(max(0,self._clock()-self._origin)/1_000_000,3),
             })
+        if outcome!="not_requested":
+            self.trace_record("capability_admission",outcome,metadata={"family":family,"admission_reason":reason})
 
-    def record_boundary(self,stage,outcome,*,duration_ms=None,result_count=None,connection_key=None,score_count=None,mean_score=None,resource_id=None,error_code=None):
+    def record_boundary(self,stage,outcome,*,duration_ms=None,result_count=None,connection_key=None,score_count=None,mean_score=None,resource_id=None,error_code=None,operation_id=None,trace_tool=None,trace_parent=None,exception_kind=None,effect_certainty="unknown"):
         # Fixed operational codes only. No raw errors, content, account IDs,
         # connector aliases, computer commands, or model-generated labels.
         if stage not in {"model_escalation","model_provider_fallback","model_provider_retry","pure_discovery_cache",
@@ -399,7 +411,7 @@ class RunTelemetry(BaseCallbackHandler):
                          "computer_warm_claim","memory_context_exposure","attachment_context_exposure","semantic_memory_retrieval","tool_dispatch",
                          "research_search","research_source_read","research_evidence_persist","research_answer_review_persist","graph_node","retrieval"}:
             return
-        if outcome not in {"attempted","returned","failed","cancelled","denied","unknown","retained","confirmed","unconfirmed"}:
+        if outcome not in {"attempted","returned","failed","cancelled","denied","unknown","retained","confirmed","unconfirmed","approval_required"}:
             return
         import math
         duration=duration_ms if type(duration_ms) in (int,float) and math.isfinite(duration_ms) and 0<=duration_ms<=1e9 else None
@@ -420,9 +432,15 @@ class RunTelemetry(BaseCallbackHandler):
                 "offset_ms":round(max(0,self._clock()-self._origin)/1_000_000,3),
                 "duration_ms":round(duration,3) if duration is not None else None,"result_count":count,"connection_key":key,
                 "score_count":scored,"mean_backend_score":round(score,6) if score is not None else None,
-                "operation_id":current_operation_id(),
+                "operation_id":valid_operation(operation_id) or current_operation_id(),
                 "error_code":error_code if isinstance(error_code,str) and error_code in _DIAGNOSTIC_CODES else None,
                 "resource_id":resource_id if isinstance(resource_id,str) and re.fullmatch(r"[0-9a-f]{32}",resource_id) else None})
+        if stage=="computer_readiness" or (stage=="computer_admission" and outcome=="denied"):
+            effect_certainty="not_dispatched"
+        self.trace_record(stage,outcome,operation_id=operation_id,parent_operation_id=trace_parent,
+                          tool_name=trace_tool,duration_ms=duration,
+                          reason_code=error_code,exception_kind=exception_kind,
+                          effect_certainty=effect_certainty,metadata={"result_count":count})
 
     def record_retry(self,operation_id,attempt,outcome,reason_code,effect_certainty):
         import re
@@ -441,6 +459,9 @@ class RunTelemetry(BaseCallbackHandler):
                 "offset_ms":int(max(0,self._clock()-self._origin)/1_000_000),
                 "backoff_ms":0 if outcome=="attempted" else None,
                 "effect_certainty":effect_certainty if effect_certainty in {"not_dispatched","unknown"} else "unknown"})
+        self.trace_record("retry",outcome,operation_id=operation_id,reason_code=reason_code,
+                          effect_certainty="receipt_observed" if outcome=="returned" else effect_certainty,
+                          metadata={"attempt":attempt,"parent_attempt":attempt-1})
 
     def record_route(self,route):
         tier=getattr(route,"tier",None)
@@ -460,7 +481,7 @@ class RunTelemetry(BaseCallbackHandler):
             return None
         return min(len(params["tools"]),100000)
 
-    def _start(self,run_id,kind,family,parent_run_id=None,exposed_count=None):
+    def _start(self,run_id,kind,family,parent_run_id=None,exposed_count=None,tool_name=None):
         with self._lock:
             if run_id in self._active:
                 self._overflow=True
@@ -475,7 +496,8 @@ class RunTelemetry(BaseCallbackHandler):
             if len(self._observations)<_MAX_OBSERVATIONS:
                 index=len(self._observations)
                 self._observations.append({
-                    "sequence":index+1,"kind":kind,"family":family,"operation_id":current_operation_id(),
+                    "sequence":index+1,"kind":kind,"family":family,"operation_id":current_operation_id() if kind=="model" else None,
+                    **({"tool_name":fixed_tool(tool_name)} if kind=="tool" else {}),
                     "started_offset_ms":round(max(0,started-self._origin)/1_000_000,3),
                     "duration_ms":None,"outcome":"unfinished",
                     "exposed_tool_count":exposed_count,"proposed_tool_count":None,
@@ -485,6 +507,13 @@ class RunTelemetry(BaseCallbackHandler):
                 self._omitted_observations+=1
             self._remember_parent(run_id,parent_run_id,index,kind=="tool" and family=="task")
             self._active[run_id]=(kind,family,started,index)
+            if kind=="tool" and self.trace.active:
+                self._active_tool_refs[run_id]=self.trace._ref(tool_name,"tool")
+        self.trace_record(kind+"_callback","attempted",tool_name=tool_name,
+                          callback_id=run_id,parent_callback_id=parent_run_id,
+                          use_current_operation=kind=="model",
+                          parent_operation_id=current_operation_id() if kind=="tool" else None,
+                          metadata={"family":family,"exposed_tool_count":exposed_count})
 
     def _measure_context(self,run_id,messages,kwargs):
         """Measure serialized callback-visible content, not provider tokens."""
@@ -525,6 +554,9 @@ class RunTelemetry(BaseCallbackHandler):
                     "model_call_sequence":active[3]+1,"component":component,
                     "bytes":amount,"measurement":"exact","tokens":None,
                     "reserved_output_tokens":reserve if type(reserve) is int and 0<reserve<=1000000 else None})
+        self.trace_record("model_context","returned",callback_id=run_id,
+                          metadata={"model_call_sequence":active[3]+1,
+                                    **{key+"_bytes":value for key,value in parts.items()}})
 
     def on_chat_model_start(self,serialized,messages,*,run_id,**kwargs):
         self._start(run_id,"model","model",kwargs.get("parent_run_id"),self._tool_schema_count(kwargs))
@@ -547,19 +579,31 @@ class RunTelemetry(BaseCallbackHandler):
 
     def on_tool_start(self,serialized,input_str,*,run_id,**kwargs):
         name=(serialized or {}).get("name") or kwargs.get("name")
-        self._start(run_id,"tool",tool_family(name),kwargs.get("parent_run_id"))
+        self._start(run_id,"tool",tool_family(name),kwargs.get("parent_run_id"),tool_name=name)
 
-    def _finish(self,run_id,status,usage=None,proposed_count=None,error_code=None):
+    def _finish(self,run_id,status,usage=None,proposed_count=None,error_code=None,tool_name=None,call_id=None,exception_kind=None):
         with self._lock:
             started=self._active.pop(run_id,None)
             if started is None:
                 self._overflow=True
                 return
             kind,family,start,index=started
+            capability_ref=self._active_tool_refs.pop(run_id,None)
+            operation=tool_operation_id(call_id) if kind=="tool" else None
+            parent=self._relationships.get(run_id,(None,None,False))[0]
             self._counts[kind+"_"+status]+=1
             elapsed=max(0,self._clock()-start)
             self._latencies[kind]+=elapsed
             if index is not None:
+                observation=self._observations[index]
+                if operation is not None:
+                    # Exact returned ToolMessage call ID, not a guessed sequence.
+                    observation["operation_id"]=operation
+                operation=observation.get("operation_id") or operation
+                if kind=="tool":
+                    # The start callback identifies the registered callable;
+                    # an output caption cannot change its name.
+                    tool_name=observation.get("tool_name")
                 self._observations[index]["duration_ms"]=round(elapsed/1_000_000,3)
                 self._observations[index]["outcome"]=status
                 self._observations[index]["proposed_tool_count"]=proposed_count
@@ -573,6 +617,14 @@ class RunTelemetry(BaseCallbackHandler):
                 else:
                     self._input_tokens+=usage[0]
                     self._output_tokens+=usage[1]
+        self.trace_record(kind+"_callback",status,operation_id=operation,tool_name=tool_name,
+                          callback_id=run_id,parent_callback_id=parent,capability_ref=capability_ref,
+                          use_current_operation=kind=="model",
+                          duration_ms=elapsed/1_000_000,reason_code=error_code,
+                          exception_kind=exception_kind,metadata={"family":family,
+                              "proposed_tool_count":proposed_count,
+                              **({"input_tokens":usage[0],"output_tokens":usage[1]} if usage else {})},
+                          effect_certainty="receipt_observed" if status=="returned" else "unknown")
 
     def on_llm_end(self,response,*,run_id,**kwargs):
         # Only aggregate a single known generation per input. Missing or
@@ -602,7 +654,7 @@ class RunTelemetry(BaseCallbackHandler):
         self._finish(run_id,"returned",usage,proposed_count)
 
     def on_llm_error(self,error,*,run_id,**kwargs):
-        self._finish(run_id,"failed",error_code=safe_exception_code(error))
+        self._finish(run_id,"failed",error_code=safe_exception_code(error),exception_kind=safe_exception_kind(error))
 
     def on_tool_end(self,output,*,run_id,**kwargs):
         outcome=tool_outcome(output)
@@ -618,6 +670,7 @@ class RunTelemetry(BaseCallbackHandler):
                 if (isinstance(messages, list) and len(messages) == 1
                         and isinstance(messages[0], ToolMessage)):
                     outcome = tool_outcome(messages[0])
+                    output = messages[0]
         if outcome=="returned" and getattr(output,"name",None) in {"web_search","web_fetch"}:
             from .execution_contract import research_receipt
             snippets, reads = research_receipt(output)
@@ -628,7 +681,8 @@ class RunTelemetry(BaseCallbackHandler):
                     for value in values:
                         if len(target)<200:
                             target.add(sha256(value.encode()).digest())
-        self._finish(run_id,outcome,error_code=safe_tool_error_code(output) if outcome in {"failed","unknown"} else None)
+        self._finish(run_id,outcome,error_code=safe_tool_error_code(output) if outcome in {"failed","unknown"} else None,
+                     tool_name=getattr(output,"name",None),call_id=getattr(output,"tool_call_id",None))
 
     def requested_source_evidence(self, prompt):
         """Compare explicitly requested public HTTPS URLs with direct read receipts.
@@ -676,7 +730,7 @@ class RunTelemetry(BaseCallbackHandler):
                     "semantic_claims_verified":False}
 
     def on_tool_error(self,error,*,run_id,**kwargs):
-        self._finish(run_id,"failed",error_code=safe_exception_code(error))
+        self._finish(run_id,"failed",error_code=safe_exception_code(error),exception_kind=safe_exception_kind(error))
 
     def journal_observations(self):
         # Only fixed callback fields, no ancestry IDs or content. The writer

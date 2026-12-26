@@ -898,3 +898,36 @@ def test_recovery_workflow_requires_original_conversation():
     db.fetchval.return_value=True
     db.fetchrow.return_value={"state":"active","plan":{"conversation_id":str(uuid4())}}
     assert asyncio.run(workflow_recovery_state(db,owner="owner",cid=cid,root=root,origins=[root]))["state"]=="blocked"
+
+
+def test_admitted_request_trace_preserves_scope_and_no_replay(ledger,monkeypatch):
+    from agent_platform import execution_journal as journal
+    from agent_platform.request_trace import trace_context
+    monkeypatch.setenv("DRAGONZPYDER_STRUCTURED_TRACE_ENABLED","1")
+    captured=[]
+    class Scope:
+        collector=None
+        async def close(self,outcome):
+            captured.extend(self.collector.trace.rows())
+    async def begin(*args,**kwargs):
+        return Scope()
+    monkeypatch.setattr(journal,"begin",begin)
+    invocations=[]
+    async def execute(payload,*args,**kwargs):
+        collector=native._failure_capture.get()["collector"]
+        assert trace_context.get() is collector.trace
+        collector.trace_record("representation_prepared","returned",metadata={"message_bytes":17})
+        invocations.append(payload.request_id)
+        return {"status":"completed","answer":"Fixture answer","objective_verified":False}
+    monkeypatch.setattr(native,"_execute_chat",execute)
+    async def run():
+        rid=uuid4()
+        payload=native.ChatInput(message="PRIVATE TRACE INPUT",request_id=rid)
+        await native.chat(payload,object())
+        await native.chat(payload,object()) # durable readback, no second dispatch
+        assert invocations==[rid] and trace_context.get() is None
+        assert [row["stage"] for row in captured]==[
+            "request_admission","representation_prepared","objective_outcome","ledger_persistence","scope_final"]
+        assert captured[2]["metadata"]=={"status":"completed","objective_verified":False}
+        assert "PRIVATE TRACE INPUT" not in str(captured)
+    asyncio.run(run())

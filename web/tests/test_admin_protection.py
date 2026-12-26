@@ -351,3 +351,64 @@ def test_error_group_proxy_requires_native_admin_and_forwards_only_group_fields(
             assert len(calls)==1
         finally:
             client.app.state.http=original
+
+
+def test_owner_request_proxy_validates_reference_and_drops_unreviewed_fields(monkeypatch):
+    monkeypatch.setenv("DRAGONZPYDER_ADMIN_TOKEN","A"*48)
+    async def allowed(request):
+        request.state.admin_subject="fixture-admin"
+        return "allowed"
+    monkeypatch.setattr(main,"admin_auth_status",allowed)
+    calls=[]
+    ref="a"*24
+    def upstream(request):
+        calls.append(request)
+        assert request.url.path=="/internal/admin/evidence"
+        assert request.headers["authorization"]=="Bearer "+"A"*48
+        assert request.headers.get("cookie","")==""
+        assert dict(request.url.params)=={"view":"owner_requests","owner_reference":ref}
+        return httpx.Response(200,json={"view":"owner_requests","sources":{"owner_requests":{"state":"available","rows":[]}}})
+    with TestClient(app) as client:
+        original=client.app.state.http
+        client.app.state.http=httpx.AsyncClient(transport=httpx.MockTransport(upstream))
+        try:
+            path="/admin/api/evidence?view=owner_requests&owner_reference="+ref
+            assert client.get(path).status_code==403
+            headers={"cookie":"__Host-dz_identity=fixture"}
+            assert client.get(path.replace(ref,"owner@example.test"),headers=headers).status_code==400
+            assert not calls
+            result=client.get(path+"&owner_id=private&sql=untrusted",headers=headers)
+            assert result.status_code==200 and result.headers["cache-control"]=="no-store"
+            assert len(calls)==1 and "A"*48 not in result.text
+        finally:
+            client.app.state.http=original
+
+def test_private_native_admin_role_verifier_requires_service_and_live_native_session(monkeypatch):
+    from hashlib import sha256
+    monkeypatch.setenv("DRAGONZPYDER_ADMIN_EMAILS","owner@example.test")
+    monkeypatch.setenv("DRAGONZPYDER_ADMIN_TOKEN","A"*48)
+    calls=[]
+    def upstream(request):
+        calls.append(request)
+        assert request.url.path=="/identity/v1/me"
+        if request.headers.get("cookie")=="__Host-dz_identity=valid":
+            return httpx.Response(200,json={"id":"owner-subject","email":"owner@example.test"})
+        return httpx.Response(200,json={"id":"other-subject","email":"other@example.test"})
+    with TestClient(app) as client:
+        previous=client.app.state.http
+        client.app.state.http=httpx.AsyncClient(transport=httpx.MockTransport(upstream))
+        try:
+            path="/internal/admin/native-authority"
+            assert client.get(path,headers={"cookie":"__Host-dz_identity=valid","x-role":"admin"}).status_code==403
+            assert not calls
+            bearer={"authorization":"Bearer "+"A"*48}
+            assert client.get(path,headers={**bearer,"cookie":"__Host-operly_session=valid"}).status_code==403
+            assert not calls
+            assert client.get(path,headers={**bearer,"cookie":"__Host-dz_identity=other"}).status_code==403
+            answer=client.get(path,headers={**bearer,"cookie":"__Host-dz_identity=valid"})
+            assert answer.status_code==200 and answer.json()=={"actor":sha256(b"owner-subject").hexdigest()[:24]}
+            assert answer.headers["cache-control"]=="no-store"
+            assert "owner@example.test" not in answer.text and "A"*48 not in answer.text
+            monkeypatch.setenv("DRAGONZPYDER_ADMIN_EMAILS","other@example.test")
+            assert client.get(path,headers={**bearer,"cookie":"__Host-dz_identity=valid"}).status_code==403
+        finally:client.app.state.http=previous

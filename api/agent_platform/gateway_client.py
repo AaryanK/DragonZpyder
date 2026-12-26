@@ -239,16 +239,34 @@ class BoundedGatewayChatOpenAI(ChatOpenAI):
         log.info("DZ_AGENT_CONTEXT source=%s role=%s bytes=%d instruction_bytes=%d user_bytes=%d assistant_bytes=%d tool_result_bytes=%d schema_bytes=%d",
                  source, role, wire_bytes, sizes["instructions"], sizes["user"],
                  sizes["assistant"], sizes["tool_results"], schema_bytes)
+        from .request_trace import trace_context, trace_event, schema_shape_fingerprint
+        trace_meta={}
+        trace_collector=trace_context.get()
+        if trace_collector is not None and trace_collector.active:
+            trace_meta={"wire_bytes":wire_bytes,"schema_bytes":schema_bytes,
+                "instruction_bytes":sizes["instructions"],"user_bytes":sizes["user"],
+                "assistant_bytes":sizes["assistant"],"tool_result_bytes":sizes["tool_results"],
+                "schema_count":len(payload.get("tools") or [])}
+            try:
+                fingerprint=schema_shape_fingerprint(payload.get("tools") or [])
+                if fingerprint:
+                    trace_meta["schema_shape_sha256"]=fingerprint
+            except Exception:
+                pass
         try:
             preflight_gateway_payload(payload, model=self.model_name, expanded=expanded,
                                       output_ceiling=ceiling, voice_stream=voice,
                                       allow_native_images=native_images)
         except LocalAgentRequestRejected as exc:
+            trace_event("model_wire_preflight","failed",metadata=trace_meta,
+                        reason_code="resource_exhausted" if exc.status==413 else "invalid_arguments",
+                        effect_certainty="not_dispatched")
             # All exception text is a fixed protocol validation label.
             # Never log prompts, schemas, arguments, identities or credentials.
             log.warning("DZ_AGENT_PREFLIGHT_REJECTED code=%s status=%s reason=%s",
                         exc.code, exc.status, exc.message)
             raise
+        trace_event("model_wire_preflight","returned",metadata=trace_meta,effect_certainty="not_dispatched")
         return payload
 
     def _bounded_summary_plan(self, input_, kwargs, config=None):

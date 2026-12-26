@@ -52,11 +52,18 @@ def workflow_trace(stage, error=None):
     if not origin or len(origin)!=3 or not isinstance(origin[1],UUID) or ident is None:
         return
     log=logging.getLogger(__name__)
+    from .request_trace import trace_event
     if error is None:
+        trace_event("workflow."+stage,"returned",operation_id=ident,tool_name="workflow")
         log.info("DZ_WORKFLOW_BOUNDARY request_id=%s operation_id=%s stage=%s outcome=observed",
             str(origin[1]),ident,stage)
     else:
-        from .run_telemetry import safe_exception_kind
+        from .run_telemetry import safe_exception_kind,safe_exception_code
+        try:
+            trace_event("workflow."+stage,"failed",operation_id=ident,tool_name="workflow",
+                        reason_code=safe_exception_code(error),exception_kind=safe_exception_kind(error))
+        except Exception:
+            pass  # preserve the original workflow exception
         log.warning("DZ_WORKFLOW_BOUNDARY request_id=%s operation_id=%s stage=%s outcome=raised kind=%s",
             str(origin[1]),ident,stage,safe_exception_kind(error))
 
