@@ -6437,3 +6437,8 @@ Production acceptance after PR #387 showed repeated schema failures, including p
 - `web/frontend/src/workspace-controller.js`: Show unavailable history links once as a persistent notice rather than duplicating the same status in a toast.
 
 - `docs/codebase/HUMAN_CAPABILITY_PARITY.json`: record the exact owner-bound conversation locator as partial native history navigation, no additional authority.
+
+## 2026-12-26 — Copy the current native conversation locator
+- `web/frontend/src/PersonalTemplate.jsx`: Current authenticated owner-scoped native chat header copies canonical URL; no public share permission, no archive or unverified conversation.
+- `web/frontend/src/design-tokens.css`: Compact persistent header affordance and accessible clipboard status, preserve narrow viewport sizing.
+- `web/frontend/tests/native-routing.spec.js`: Mock clipboard and exact owner chat selection; copied route contains only native conversation ID and no token.

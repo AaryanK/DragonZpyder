@@ -5299,11 +5299,20 @@ test("history locator opens exact owned chat outside recent list, never another 
   const path=new URL(r.request().url()).pathname;calls.push(path);
   return r.fulfill({json:{messages:[{role:"user",content:"Planetary gearbox exact source",message_id:mid},{role:"assistant",content:"Verified existing answer"}]}});
  });
+ await page.addInitScript(()=>{Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:async value=>{window.__copiedChatLink=value;}}});});
  await page.goto("/app?conversation="+cid+"&message="+mid);
  await expect(page.locator('[data-history-match="true"]')).toContainText("Planetary gearbox exact source");
  expect(calls).toEqual(["/dz/v2/personal/conversations/"+cid+"/messages"]);
+ const copy=page.getByRole("button",{name:"Copy chat link",exact:true});
+ await expect(copy).toBeVisible();await copy.click();
+ await expect(copy.getByRole("status")).toHaveText("Chat link copied");
+ const copied=await page.evaluate(()=>window.__copiedChatLink);
+ expect(new URL(copied).pathname).toBe("/app");expect(new URL(copied).search).toBe("?conversation="+cid);
+ await page.goto(copied);await expect(page.getByText("Planetary gearbox exact source")).toBeVisible();
+ await page.setViewportSize({width:390,height:844});await expect(copy).toBeVisible();
  await page.goto("/app?conversation="+foreign+"&message="+mid);
  await expect(page.getByText("This conversation is not available to your current account. Search your chats again.").first()).toBeVisible();
+ await expect(copy).toHaveCount(0);
  expect(calls).not.toContain("/dz/v2/personal/conversations/"+foreign+"/messages");
 });
 
