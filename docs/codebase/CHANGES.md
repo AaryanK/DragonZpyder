@@ -1,5 +1,20 @@
 # Codebase change records
 
+## 2026-12-26 — Canonical V4 cold boot and safe native surface restoration
+
+- `web/frontend/app.html`: Introduce a responsive, content-free first-paint scaffold with a readable status and slow-start recovery choices. Keep SSR content accessible with JavaScript disabled, and hide/inert the interactive root only while the bootstrap is pending. Use a validated theme-only tab hint or device/system preference for the scaffold; no account data, role, credentials, or permission cache.
+- `web/frontend/src/PersonalTemplate.jsx`: Render V4 in both the anonymous server and first React render; explicit `?ui=v3` alone selects V3. Release scaffold after runtime, initial authorized chat selection, route surface and appearance settle; preserve session error focus. Persist only allowlisted native panel names in the URL and restore under current native session; preserve independent conversation locators.
+- `web/frontend/src/ProductAppearance.jsx`: Remember only resolved light/dark paint mode in the current browser tab after accepting a server appearance receipt; clear on appearance/session teardown. The revisioned owner-scoped snapshot remains authoritative, no account snapshot stored or appearance mutation added.
+- `web/frontend/src/ui-preferences.js`: Bounded tab-local light/dark paint hint; existing explicit local preference saves keep it synchronized. No new network request or permission.
+- `web/frontend/src/runtime.jsx`: Initialize presentation-only bootstrap completion state to false in anonymous server and browser snapshots.
+- `web/frontend/src/workspace-controller.js`: Mark first authorized conversation hydration complete independently of the approvals feed; release also on auth/error completion. No changes to existing retrieval, recovery, authorization, consent or scheduling logic.
+- `web/frontend/src/pages.jsx`: Report adapter startup failure as a terminal boot outcome, allowing the existing session error and retry UI to appear.
+- `web/frontend/scripts/check-build.mjs`: Assert canonical V4 static markup, no V3 welcome/sidebar path in normal prerender, and the readable loading status; existing controller-ID and asset checks retained.
+- `web/frontend/playwright.config.mjs`: Include first-render regressions in the standard Linux and Windows browser suite.
+- `web/frontend/tests/app-boot.spec.js`: Browser fixtures separately hold the compiled entry and account appearance, sample visible frames, verify V4 throughout, theme and desktop/mobile viewport, Activity refresh/new-tab URL allowlist, auth and appearance failures, rollback and no-JS fallback. Synthetic same-origin routes only, no data or permission mutations.
+
+Scope: presentation and read-only route restoration; no new service call, production flag, schema migration, deployment, or metered inference. Broader retirement of the compatibility drawer/command events, legacy transport and shared CSS/DOM contracts needs independent parity evidence before removal. Local Vite production/prerender/desktop build and 63 Web static/unit checks passed; final browser fixtures and repository CI remain candidate qualification. Production live verification is pending.
+
 ## 2026-12-26 — Qualify admin integration with native platform and history capabilities
 
 - `.github/workflows/dragonzpyder-api.yml`: Combine both API test lists without dropping conversation-title, workflow, structured-trace and existing contract checks; include owner-only native admin authorization/revocation tests in normal CI.

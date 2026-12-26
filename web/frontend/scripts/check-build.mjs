@@ -27,10 +27,14 @@ for (const [name, markup] of [["home", home], ["app", app], ["account", account]
     name + ": found old static-template navigation");
 }
 assert.match(app, /id="composer"/);
-for (const section of ["new-chat", "conversation-search", "workspace-breadcrumb", "welcome-section-title"]) {
+for (const section of ["new-chat", "conversation-search", "workspace-breadcrumb", "v4-welcome-content"]) {
   assert.ok(app.includes('class="' + section + '"') || app.includes('id="' + section + '"'),
     "Redesigned Personal workspace missing: " + section);
 }
+// Normal /app must prerender the same V4 layout the hydrated client uses.
+assert.match(app,/class="app-shell dz-luminous-v4"/,"V4 must be the default server shell");
+assert.doesNotMatch(app,/class="sidebar-navigation"|What shall we work on\?/,"V3 must not render on the ordinary prerender path");
+assert.match(app,/id="dz-app-boot-status"/,"A readable pre-hydration status is required");
 // The old workspace switcher and duplicate login form are deliberately removed.
 assert.doesNotMatch(app, /class="workspace-switcher"/);
 assert.doesNotMatch(app, /id="login-form"/);

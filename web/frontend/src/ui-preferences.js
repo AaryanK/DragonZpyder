@@ -2,6 +2,12 @@
  * permissions, URLs, arbitrary CSS/HTML, scripts or selectors are accepted. */
 const key="dragonzpyder:ui-preferences:v1";
 const themeKey="dragonzpyder:workspace-theme";
+// An optional, tab-local paint hint only. The account snapshot remains
+// authoritative: no identity, account settings or permissions are stored.
+const bootThemeKey="dragonzpyder:boot-theme";
+export function rememberBootTheme(theme){
+  try{if(theme==="light"||theme==="dark")sessionStorage.setItem(bootThemeKey,theme);else sessionStorage.removeItem(bootThemeKey);}catch{}
+}
 export const defaultUiPreferences=Object.freeze({version:1,theme:"light",density:"comfortable",textSize:"normal",reducedMotion:false,highContrast:false});
 export const uiPreferenceSchema=Object.freeze({
   version:1,
@@ -39,6 +45,7 @@ export function applyUiPreferences(value){
 }
 export function saveUiPreferences(value){
   const prefs=applyUiPreferences(value);
+  rememberBootTheme(prefs.theme);
   try{localStorage.setItem(key,JSON.stringify(prefs));localStorage.setItem(themeKey,prefs.theme);return true;}
   catch{return false;}
 }

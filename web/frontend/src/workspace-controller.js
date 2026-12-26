@@ -212,7 +212,12 @@ async function bootstrapAuth() {
       return;
     }
     setRuntimeStatus("online", "Chat ready");
-    await Promise.all([loadConversations({ restoreLatest: true, passive: true }), refreshApprovals()]);
+    // Release the presentation gate when the initial authorized conversation
+    // selection has settled; an independent approvals feed must not delay paint.
+    const history=loadConversations({ restoreLatest: true, passive: true }).finally(()=>{
+      if(!lifetime.signal.aborted)patchWorkspace({bootstrapComplete:true});
+    });
+    await Promise.all([history, refreshApprovals()]);
     if(lifetime.signal.aborted||!state.session)return;
     if(state.firstParty&&state.nativeCapabilities.request_ledger_enabled===true)void restoreTrackedExecution();
     if(state.firstParty&&(state.nativeCapabilities.goal_management_enabled===true||state.nativeCapabilities.durable_workflows_enabled===true||state.nativeCapabilities.request_ledger_enabled===true))startWorkflowWatch();
@@ -226,6 +231,8 @@ async function bootstrapAuth() {
     }
     setRuntimeStatus("error", "Chat unavailable");
     showAuth(error.message || "DragonZpyder runtime is unavailable.");
+  } finally {
+    if(!lifetime.signal.aborted)patchWorkspace({bootstrapComplete:true});
   }
 }
 

@@ -54,7 +54,7 @@ function CompatibilityAdapters({ page }) {
         if(await optional(()=>import("../../mesh.js"),"direct models"))await optional(()=>import("../../mesh-picker.js"),"model picker");
       }
     };
-    initialise().catch(() => {if(!disposed)patchWorkspace({authError:"The workspace could not start. Try again.",runtime:{mode:"error",text:"Workspace unavailable"}});});
+    initialise().catch(() => {if(!disposed)patchWorkspace({authError:"The workspace could not start. Try again.",runtime:{mode:"error",text:"Workspace unavailable"},bootstrapComplete:true});});
     return()=>{disposed=true;stop?.();};
   }, [page]);
   return null;

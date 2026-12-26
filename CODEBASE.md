@@ -61,7 +61,7 @@ See [model preflight](api/agent_platform/model_capabilities.py), [media tools](a
 The scoped sandbox runner's optional shared PostgreSQL coordination lives in [coordination.mjs](apps/sandbox_runner/coordination.mjs). See its [rollout contract](apps/sandbox_runner/README.md) before changing replica count.
 
 ## V4 presentation shell
-[`LuminousShell.jsx`](web/frontend/src/LuminousShell.jsx) is the presentation-only shell and welcome component; [`PersonalTemplate.jsx`](web/frontend/src/PersonalTemplate.jsx) remains the live controller adapter. See the [frontend guide](web/frontend/src/README.md). This is a first increment, not complete prototype parity.
+[`LuminousShell.jsx`](web/frontend/src/LuminousShell.jsx) is the presentation-only shell and welcome component; [`PersonalTemplate.jsx`](web/frontend/src/PersonalTemplate.jsx) remains the live controller adapter. See the [frontend guide](web/frontend/src/README.md). V4 is now the normal server/hydration shell; see [first-paint and legacy retirement boundaries](docs/codebase/IMPLEMENTATION.md#v4-shell-presentation-boundary-2026-12-05). This is not complete prototype parity.
 
 ### Web Surface tools
 The canonical chat path and capability hub bind `surface_web_describe` for Web text requests. See [Web renderer](web/frontend/src/GenerativeUI.jsx) and [frontend guide](web/frontend/src/README.md). No new runtime or permission.
