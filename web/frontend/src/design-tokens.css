@@ -996,6 +996,3 @@ html[data-workspace-theme] #app-shell.dz-luminous-v4 .empty-state{justify-conten
 @container (min-width:840px){.fe15-execution-workbench{grid-template-columns:minmax(0,1.1fr) minmax(300px,.9fr)}}
 @container (max-width:430px){.fe15-graph-navigation .fe15-graph-toolbar{justify-content:flex-start}.fe15-node-result-grid{grid-template-columns:minmax(0,1fr)}.fe15-graph-map{width:82px;height:54px}}
 
-.fe15-workflow-overview{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:0;margin:0;list-style:none;min-width:0}
-.fe15-workflow-overview li{display:flex;align-items:center;gap:5px;padding:5px 8px;border:1px solid var(--dz-shell-line);border-radius:8px;background:var(--dz-shell-surface);font-size:12px}
-.fe15-workflow-overview li strong{font-variant-numeric:tabular-nums}

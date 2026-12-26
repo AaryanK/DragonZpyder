@@ -3,7 +3,7 @@
 ## 2026-12-26 — Receipt-first interactive workflow and Activity inspector
 
 - `web/frontend/src/WorkflowReview.jsx`: Add responsive bounded zoom, fit, orientation, keyboard/pointer panning and compact overview/minimap; label declared value, condition and order-only relationships without implying data transfer; retain plan editor and recorded state semantics.
-- `web/frontend/src/NativeGoals.jsx`: Consolidate Activity workflow overview, prioritize failed/blocked node details, add searchable status filters without removing graph topology, show safe diagnostic and next-step guidance, expected and actual recorded result, and genuine attempt/receipt evidence.
+- `web/frontend/src/NativeGoals.jsx`: Retain the established Activity overview, prioritize failed/blocked node details, add searchable status filters without removing graph topology, show safe diagnostic and next-step guidance, expected and actual recorded result, and genuine attempt/receipt evidence.
 - `web/frontend/src/design-tokens.css`: Scoped compact responsive workbench, graph controls, statuses, layout, minimap and focus treatment.
 - `web/frontend/tests/native-routing.spec.js`: Exercise fork/join lineage, failure guidance, filters, mobile pan, zoom, horizontal layout, fit, selection and screenshots without changing underlying scheduler semantics.
 
