@@ -3426,7 +3426,8 @@ def _workflow_draft_message(record):
         ({"start_at":plan["start_at"]} if plan.get("start_at") else
          {"start_after_confirmation_minutes":plan["start_after_minutes"]}))
     review={"type":record["kind"],"objective":plan["objective"],"trigger":trigger,
-            "phases":plan["phases"],"scope":scope}
+            "phases":plan["phases"],"scope":scope,
+            **({"execution_mode":"dag_v1"} if plan.get("execution_mode")=="dag_v1" else {})}
     return ("Workflow proposal only — nothing has been scheduled. Review the exact plan below. "
             "Relative timing begins after confirmation. Current workflow limits still apply.\n\n"
             +json.dumps(review,ensure_ascii=False,separators=(",",":"))

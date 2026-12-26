@@ -1,5 +1,12 @@
 # Tracked file inventory
 
+## Native DAG preview
+
+- [`api/agent_platform/native_dag.py`](../../api/agent_platform/native_dag.py) — Dependency-ready pure-tool node claims, receipts, retry and cancellation fences.
+- [`api/agent_platform/migrations/20261225_native_dag.sql`](../../api/agent_platform/migrations/20261225_native_dag.sql) — Additive node and attempt ledger.
+- [`api/tests/test_native_dag_postgres.py`](../../api/tests/test_native_dag_postgres.py) — Real PostgreSQL and ASGI concurrent fork/join, branch and lifecycle acceptance.
+- [`docs/native-dag-preview.md`](../../docs/native-dag-preview.md) — Preview contract, rollout fence, limitations and generalized executor roadmap.
+
 ## Computer cold-start readiness regression
 
 - [`api/tests/test_computer_readiness.py`](../../api/tests/test_computer_readiness.py) — Offline namespace wake, dispatch fence, timeout/revocation, and readiness telemetry regressions.

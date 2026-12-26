@@ -1,5 +1,17 @@
 # Codebase change records
 
+## 2026-12-25 — Versioned dependency-ready native DAG preview
+
+- `api/agent_platform/native_dag.py`: Concurrent reviewed pure chain waves; atomic capacity, per-node attempt leases, typed parent predicates/joins, branch-aware failure and cancellation. No external effects admitted.
+- `api/agent_platform/migrations/20261225_native_dag.sql`: Additive per-node and per-attempt lifecycle tables, without modifying existing serial graph plans.
+- `api/agent_platform/native_workflows.py`: Opt-in DAG plan and status schema, immutable historical serialization, existing budget/Hatchet/maintenance dispatch and owner cancellation.
+- `api/agent_platform/workflow_conversation.py`: Owner-scoped failure projection identifies graph failure without treating the successful-node count as a serial phase position.
+- `api/agent_platform/first_party_chat.py`: Include DAG mode in exact workflow proposal review; keep explicit confirmation.
+- `api/tests/test_native_dag_postgres.py`: Test real disposable PostgreSQL and authenticated wake entrypoint with scripted authority/scheduler, overlapping real pure-tool execution, joins and failure/recovery/cancellation receipts.
+- `.github/workflows/dragonzpyder-api.yml`: Include the DAG acceptance fixture in the real PostgreSQL integration gate.
+
+Opt-in finite preview only. User-authorized native inference, connected MCP, artifact and Computer executors, alternative join policies, external callers and recurring/event DAGs remain follow-on qualification; no production migration or live Hatchet change.
+
 ## 2026-12-25 — Full integration qualification follow-up
 
 - `api/tests/test_progress_guard.py`: Assert approval waits separately from failed or unknown tool outcomes, preserve actual graph stop after exactly one tool and one model call, and independently assert callback receipt categories.
