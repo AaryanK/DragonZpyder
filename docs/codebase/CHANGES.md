@@ -1,5 +1,26 @@
 # Codebase change records
 
+## 2026-12-26 — Propose exact unambiguous scheduled accounts without manual picker
+
+- `api/agent_platform/native_dag.py`: Restrict candidate account inventory to authenticated current active records and exact reviewed scheduled tool names; automatic discovery is only a proposal ceiling.
+- `api/agent_platform/native_workflows.py`: Revalidate proposal candidates and freeze only explicitly referenced account aliases; deny ambiguous or unavailable reads before scheduling.
+- `api/agent_platform/first_party_chat.py`: Reuse authorized unique opted-in account discovery for schema-only scheduled proposals with fresh owner/account revalidation and no durable grant.
+- `api/agent_platform/harness.py`: Remove only unreviewed foreground broker read schemas from the workflow discovery candidate projection when the mixed gate is active; actual foreground bindings remain unchanged.
+- `api/tests/test_native_dag_postgres.py`: Verify proposal-only Gmail/Calendar account selection, manual restriction, ambiguity/revocation, exact action draft with zero scheduling, and actual broker disconnected account denial.
+- `web/frontend/tests/native-routing.spec.js`: Assert ordinary natural prompt requires no manual MCP picker before showing the server-owned exact mixed-plan review.
+
+## 2026-12-26 — Gated DAG one-shot inference and exact artifact handoff
+
+- `api/agent_platform/capability_hub.py`: Add explicit metered inference effect classification; no continuation or blind replay of that effect.
+- `api/agent_platform/native_dag.py`: Bind one bounded no-tool model response under the immutable parent gateway budget; independently verify declared artifact input and output identities and storage readback.
+- `api/agent_platform/native_workflows.py`: Restrict inference to finite DAG mode and preserve explicit selected attachments only for gated handoff.
+- `api/agent_platform/workflow_chains.py`: Define the reviewed typed workflow inference schema with literal instruction and data-only binding; discovery never grants the tool.
+- `api/tests/test_native_dag_postgres.py`: Test gateway parent-budget binding without real inference, actual encrypted artifact readback and cross-owner denial in disposable PostgreSQL.
+- `web/frontend/src/WorkflowReview.jsx`: Allow editing reviewed mixed graphs with explicitly declared artifact outputs.
+- `web/frontend/src/transcript-store.js`: Accept exact finite mixed review metadata with bounded selected attachment IDs and server-pinned tool contracts.
+
+Depends on the reviewed mixed DAG draft; separate default-off inference and artifact gates, no live calls or rollout.
+
 ## 2026-12-26 — Reviewed mixed-tool DAG increment
 
 - `api/agent_platform/native_dag.py`: Add default-off reviewed mixed-node binding, attempt-scoped Computer isolation, current authority and fail-closed non-pure outcome handling.
