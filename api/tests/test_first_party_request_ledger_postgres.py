@@ -165,8 +165,11 @@ def test_late_original_failure_evidence_after_checkpoint_recovery(monkeypatch, c
         db=await asyncpg.connect(DSN)
         owner="late-failure-"+uuid4().hex
         cid,rid,success=uuid4(),uuid4(),uuid4()
-        migration=Path(__file__).resolve().parents[1]/"agent_platform/migrations/20261125_first_party_request_ledger.sql"
-        await db.execute(migration.read_text())
+        migrations=Path(__file__).resolve().parents[1]/"agent_platform/migrations"
+        # DIAGNOSTIC_COVERAGE unions foreground and native workflow receipts,
+        # so provision both real ledger schemas in this disposable database.
+        await db.execute((migrations/"20261125_first_party_request_ledger.sql").read_text())
+        await db.execute((migrations/"20261126_native_workflows.sql").read_text())
         recovered={"status":"incomplete","termination_reason":"interrupted_execution_recovered",
                    "objective_verified":False,"message":"Recovered checkpoint"}
         normal={"status":"completed","objective_verified":True,"message":"Completed"}
