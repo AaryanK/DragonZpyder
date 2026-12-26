@@ -1,5 +1,18 @@
 # Codebase change records
 
+## 2026-12-26 — Reduce cold Computer startup without weakening readiness gates
+
+- `apps/sandbox_runner/namespace_backend.mjs`: Combine the independent fresh-guest cross-user filesystem and actual Chromium localhost/screenshot tests in one empty namespace invocation, saving one launch while preserving the original owner snapshot and all network, descendant cleanup, handoff, rollback, concurrent-guest and persistent-disk checks. Require confirmed cleanup and successful helper receipts at each positive gate; log fixed stage names, outcomes and monotonic durations only.
+- `apps/sandbox_runner/server.mjs`: Start serving only after coordination and full Computer namespace qualification; restrict MCP execution separately to its verified instance preflight. Do not delay already-qualified Computer serving for unrelated MCP startup. Keep signed authentication and replay fences before admission; a pending MCP gate never authorizes provider invocation.
+- `apps/sandbox_runner/mcp_runner.mjs`: Bound authenticated startup wait to four seconds and eight waiters, reject timeout, cancellation and invalid readiness receipts before any user provider dispatch.
+- `apps/sandbox_runner/namespace_backend.test.mjs`: Offline exact qualification sequence fixtures require both fresh filesystem separation and real browser check evidence, all six cleanup receipts, rollback and workspace handoff. Negative cases cannot proceed to subsequent probes.
+- `apps/sandbox_runner/mcp_runner.test.mjs`: Prove delayed verified startup, bounded admission, aborted requests, timeout and invalid receipt handling.
+- `api/agent_platform/first_party_chat.py`: Share one concise Computer progress reporter across direct child operations without changing any per-operation health, authority or dispatch gates.
+- `api/agent_platform/computer_run.py`: Add request-local readiness message coalescing; no authority changes or synthetic success.
+- `api/tests/test_computer_readiness.py`: Verify independent reporters emit short status messages once per request while preserving existing readiness fence regressions.
+
+Scope: All runtime isolation probes still execute on every boot; no cache, forged build attestation, relaxed namespace policy, budget, image security or environment changes. Guest launches in the base qualification decrease from seven to six; the independent MCP preflight is off the Computer critical path. Offline tests are not Railway cold-start timings; the exact image CI and authorized production qualification remain required.
+
 ## 2026-12-26 — Qualify admin integration with native platform and history capabilities
 
 - `.github/workflows/dragonzpyder-api.yml`: Combine both API test lists without dropping conversation-title, workflow, structured-trace and existing contract checks; include owner-only native admin authorization/revocation tests in normal CI.

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {EventEmitter} from "node:events";
-import {encodeMcpOperation,decodeMcpReceipt,createMcpAdmission} from "./mcp_runner.mjs";
+import {encodeMcpOperation,decodeMcpReceipt,createMcpAdmission,createMcpStartupGate} from "./mcp_runner.mjs";
 
 test("MCP operation contract excludes arbitrary commands and limits input",()=>{
   assert.equal(encodeMcpOperation({op:"check"}).toString(),'{"op":"check"}');
@@ -49,4 +49,33 @@ test("queued MCP cancellation and timeout do not execute or consume a slot",asyn
   release();
   const next=await admit();
   next();
+});
+
+test("restricted MCP preflight only opens its independent gate on a verified receipt",async()=>{
+  let finish;
+  const gate=createMcpStartupGate({check:()=>new Promise(resolve=>finish=resolve),waitMs:1000,maxWaiting:1});
+  assert.equal(gate.ready,false);
+  assert.equal(await gate.wait(),false);
+  gate.start();
+  const waiter=gate.wait();
+  assert.equal(await gate.wait(),false); // limit pending authenticated callers
+  assert.equal(gate.ready,false);
+  finish({ok:true,value:{ready:true}});
+  assert.equal(await waiter,true);
+  assert.equal(gate.ready,true);
+  assert.equal(await gate.wait(),true);
+});
+test("MCP startup timeout, invalid receipt and abort do not admit provider execution",async()=>{
+  let finish;
+  const gate=createMcpStartupGate({check:()=>new Promise(resolve=>finish=resolve),waitMs:10,maxWaiting:2});
+  gate.start();
+  const response=new EventEmitter();
+  const cancelled=gate.wait(response);
+  response.destroyed=true;response.emit("close");
+  assert.equal(await cancelled,false);
+  assert.equal(await gate.wait(),false);
+  finish({ok:false,value:{ready:true}});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(gate.ready,false);
+  assert.equal(await gate.wait(),false);
 });
