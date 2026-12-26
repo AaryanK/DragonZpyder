@@ -210,3 +210,6 @@ Provider presentation uses `UiIcon.jsx`'s local mark and display-name helper in 
 Adaptive desk registry: trusted optional Files and Activity reuse recorded artifact cards and execution evidence. Automatic layouts are fresh final-response previews, reversible, disabled per chat on automatic cancel, never persisted without the existing save. Keyboard and drag order share the typed draft. No external renderer yet.
 
 McpAppHost.jsx implements the official ext-apps 2.1.0 AppBridge over double opaque sandbox frames and a source-checked bounded relay. The browser never connects directly to the provider or receives OAuth credentials; only the authenticated host routes reviewed read calls. Up to two independent views per account picker; no writes or network permissions. Apps panel and catalogue reuse the same component. Disabled until backend host gate enabled and qualified.
+
+
+[frontend-diagnostics.js](frontend-diagnostics.js) and [DiagnosticConsent.jsx](DiagnosticConsent.jsx) implement optional, server-consented browser diagnostics, independent of the request lifecycle; admin.jsx provides bounded session/request evidence.

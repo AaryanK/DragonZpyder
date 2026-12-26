@@ -61,3 +61,6 @@ Recurring/event task browser fixture covers authenticated owner-record rendering
 Canonical native voice browser fixture tests session start/end and AudioWorklet setup without WebRTC plus fail-closed readiness. Synthetic API/audio fixtures, not real speech acceptance.
 
 Native approval inbox fixture checks user-initiated inline load, exact trusted receipt filtering and canonical account-wide inbox without automatic mutation. No live external action in tests.
+
+
+[frontend-diagnostics.spec.js](frontend-diagnostics.spec.js) exercises synthetic opted-in navigation, refresh and safe browser issues, declined consent and responsive Admin timeline.

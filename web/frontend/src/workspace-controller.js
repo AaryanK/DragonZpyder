@@ -1,3 +1,4 @@
+import {diagnosticEvent,diagnosticHttp,startFrontendDiagnostics,stopFrontendDiagnostics} from "./frontend-diagnostics.js";
 import {ApiError,getCookie,errorDetail,requestJson,workspaceState as state,patchWorkspace,setWorkspaceDraft,clearWorkspaceConsent,readMcpPreference,saveMcpPreference,clearMcpSelection,subscribeWorkspace} from "./runtime.jsx";
 import {clearRememberedWidgets} from "./WidgetState.jsx";
 import {readPersonalDraft,savePersonalDraft,clearPersonalDrafts} from "./draft-storage.js";
@@ -135,6 +136,7 @@ function setSession(session){
     // A changed authenticated identity invalidates all selection-owned async
     // work, transcripts and unsent attachments before the new owner is exposed.
     if(previous){
+      stopFrontendDiagnostics();
       discardAllRuns();historyLoadingVersion=null;
       patchWorkspace({selectionVersion:state.selectionVersion+1,conversationId:null,archiveSelected:false,conversations:[],historyState:"loading",draft:"",agentFiles:[],approvals:[]});
       clearCapabilityConsent();showEmptyState();
@@ -203,6 +205,8 @@ async function bootstrapAuth() {
     window.dispatchEvent(new CustomEvent("dragonzpyder:runtime-mode", { detail: { firstParty: state.firstParty } }));
     await ensurePersonalSession();
     if(lifetime.signal.aborted)return;
+    if(state.firstParty&&state.nativeCapabilities.frontend_diagnostics_enabled===true&&state.session?.accountId)void startFrontendDiagnostics(state.session.accountId);
+    else stopFrontendDiagnostics();
 
     hideAuth();
     if (state.firstParty && state.session.nativeChatEnabled === false) {
@@ -687,6 +691,7 @@ async function recoverNativeRequest(requestId,onEvent,session=state.session){
 }
 
 async function streamNativeRequest(body,requestId,onEvent,session){
+  const observedStart=performance.now();let observedHttp=false;
   try{
     if(state.session!==session)throw Error("Session changed before execution.");
     const csrf=sessionCsrf();
@@ -696,6 +701,7 @@ async function streamNativeRequest(body,requestId,onEvent,session){
       headers:{"Content-Type":"application/json","Accept":"text/event-stream","X-DZ-CSRF":csrf,"X-DZ-Client-Surface":"web","X-DZ-Client-Timezone":Intl.DateTimeFormat().resolvedOptions().timeZone||""},
       body:JSON.stringify(body)
     });
+    diagnosticHttp("/dz/v2/personal/chat/stream",observedStart,{status:response.status,outcome:response.ok?"returned":"failed",category:response.ok?undefined:"http_error",requestId});observedHttp=true;
     if(!response.ok){
       const payload=await response.json();
       if([400,401,403,404,422,429].includes(response.status))throw errorDetail(payload,response.status);
@@ -724,6 +730,7 @@ async function streamNativeRequest(body,requestId,onEvent,session){
       }
     }finally{try{await reader.cancel();}catch{}}
   }catch(error){
+    if(!observedHttp&&state.session===session)diagnosticHttp("/dz/v2/personal/chat/stream",observedStart,{outcome:"failed",category:"network_error",requestId});
     if(error instanceof ApiError&&[400,401,403,404,422,429].includes(error.status))throw error;
     if(error instanceof ApiError&&error.code==="execution_outcome_uncertain")throw error;
   }
@@ -880,6 +887,7 @@ async function sendMessage(message, { companion = false, fromComposer = false, w
       }
       clientActivity("response_applied");
       const appliedMs=Math.round(performance.now()-deliveryStart);
+      diagnosticEvent("response_applied",{surface:"chat",outcome:"returned",request_id:requestId,duration_ms:appliedMs});
       const metrics=appliedMs<=3600000?{first_delta_ms:firstDeltaMs,applied_ms:appliedMs,visible_at_apply:document.visibilityState==="visible"&&ownsView()}:{};
       void api("/dz/v2/personal/requests/"+encodeURIComponent(requestId)+"/delivery-receipt",{method:"POST",body:metrics}).catch(()=>{});
     }
@@ -900,6 +908,7 @@ async function sendMessage(message, { companion = false, fromComposer = false, w
     if(state.session!==requestSession)return;
     progress.finish(null,error);
     clientActivity("request_unconfirmed");
+    diagnosticEvent("request_unconfirmed",{surface:"chat",outcome:"unknown",request_id:requestId});
     pending.update({pending:false,error:true});
     // The draft is recoverable on an ordinary failure, but never restore an
     // uncertain-delivery request where pressing Send could duplicate an action.
@@ -1217,6 +1226,6 @@ void bootstrapAuth();
 
 listen(window,"dragonzpyder:mesh-disabled",()=>{ if(state.conversationId)openConversation(state.conversationId, { archived: state.archiveSelected });else showEmptyState(); });
 
-activeController=()=>{unsubscribeIntent();discardAllRuns();lifetime.abort();resizeObserver?.disconnect();clearInterval(workflowWatchTimer);clearTimeout(showToast.timer);activeController=null;};
+activeController=()=>{stopFrontendDiagnostics();unsubscribeIntent();discardAllRuns();lifetime.abort();resizeObserver?.disconnect();clearInterval(workflowWatchTimer);clearTimeout(showToast.timer);activeController=null;};
 return activeController;
 }

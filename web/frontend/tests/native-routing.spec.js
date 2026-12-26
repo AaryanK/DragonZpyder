@@ -3150,6 +3150,7 @@ test("FE15 responsive visual review matrix",async({page},testInfo)=>{
   await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
   await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
   await page.route("**/dz/v2/personal/projects",r=>r.fulfill({json:{projects:[]}}));
+  await page.route("**/dz/v2/personal/frontend-diagnostics/consent",r=>r.fulfill({json:{available:false,enabled:false}}));
   await page.route("**/dz/v2/personal/appearance",r=>r.fulfill({json:{revision:1,preferences:{theme:"light",accent:"#ed7a3c"}}}));
   await page.route("**/dz/internal/mcp/providers",r=>r.fulfill({json:{providers:[{provider_id:"googlegmail",description:"Email",requested_scopes:["read"]},{provider_id:"github",description:"Repositories",requested_scopes:[]}]}}));
   await page.route("**/dz/internal/mcp/connections",r=>r.fulfill({json:{connections:[{connection_id:alias,provider_id:"googlegmail",label:"Work email",status:"active",automatic_chat:true,automatic_actions:false,scopes:["read"]}]}}));
@@ -3196,6 +3197,7 @@ test("FE15 responsive visual review matrix",async({page},testInfo)=>{
     }
     await page.goto("/account");
     await expect(page.getByRole("heading",{name:"Settings",exact:true})).toBeVisible();
+    await expect(page.getByLabel("Browser diagnostics availability")).toContainText("Diagnostics unavailable");
     await capture("settings",viewport.width);
   }
 });
