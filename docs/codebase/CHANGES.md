@@ -1,5 +1,13 @@
 # Codebase change records
 
+## 2026-12-26 — Fresh conversation integrity during hydration
+
+- `web/frontend/src/workspace-controller.js`: Make explicit New chat and draft/attachment activity authoritative over passive history and recovery restoration. Fence stale transcript reads by session and selection, preserve immutable attachment request scope, and invalidate selection-owned state on identity changes.
+- `web/frontend/src/runtime.jsx`: Expose workspace subscription for the controller to recognize composer intent synchronously.
+- `web/frontend/src/WorkspaceControls.jsx`: Use human-readable provider names when the account label is a raw provider identifier; reject stale asynchronous screen capture completion after selection or session changes.
+- `web/frontend/src/PersonalTemplate.jsx`: Fence asynchronous camera capture to the originating selection and session.
+- `web/frontend/tests/native-routing.spec.js`: Delay identity, history, request recovery and actual file upload, asserting new-chat requests omit the old conversation ID and carry exactly the selected attachment.
+
 ## 2026-12-26 — Reviewed connected-app Settings visual reference
 
 - `.github/workflows/web.yml`: Pin run 51876638666 at 653d644a after all 158 functional browser tests passed and all sixteen screenshots were reviewed. Apps/Settings and composer changes reflect automatic context, connection management and clearer scope controls; preserve all original pixel thresholds and comparison count.
