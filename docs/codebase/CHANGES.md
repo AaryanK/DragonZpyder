@@ -1,5 +1,14 @@
 # Codebase change records
 
+## 2026-12-26 — General semantic conversation titles and one clarification
+
+- `api/agent_platform/conversation_titles.py`: Live typed telemetry showed unexpected-name rejection for benign memory and project title requests, inference-unavailable for composite recall, and intentional sanitized-input exclusion for a private synthetic memory seed. Normalize title-case words grounded in any sanitized direct objective, use bounded Unicode-aware lexical grounding, preserve private/unknown-name denial, and allow meaningful semantic titles without a closed topical whitelist. Accept visible single text blocks, classify only safe gateway failure kinds, and use an asynchronous 192-token cap with no retry or tool binding. A short ambiguous first objective retains only its bounded sanitized seed for one clarification, clears it atomically afterward, and never reads memory/tool/assistant outputs for a title.
+- `api/agent_platform/first_party_chat.py`: Pass the admitted combined clarification seed to the title job and use a fresh, unbound client on the same reviewed model and original owner/request metering after the primary response commits.
+- `api/agent_platform/user_context.py`: Manual owner rename atomically clears the bounded refinement seed when its schema exists, preserving the legacy title fence during upgrades.
+- `api/agent_platform/migrations/20261122_first_party_chat.sql`: Add nullable bounded-sanitized refinement context for new schemas; optional title startup migration upgrades existing installs without marking historical titles pending.
+- `api/tests/test_conversation_titles.py`: Exact benign recall/project prompt controls, topic-independent title-case semantics, multilingual and sensitive controls, one follow-up refinement, unrelated follow-up exclusion, actual gateway payload, manual rename fence, and disposable legacy PostgreSQL schema upgrade.
+- `.github/workflows/dragonzpyder-api.yml`: Include the title tests in API contract and disposable PostgreSQL runs so the existing semantic title suite is an actual merge gate.
+
 ## 2026-12-26 — Conversational workflow builder handoff
 
 - `web/frontend/src/WorkflowReview.jsx`: Project the exact generated workflow-review request into a human-readable, editable card showing objective, timing, dependencies, conditions and acceptance requirements. Preserve the original request verbatim behind explicit advanced disclosure; the agent still reviews an unchanged structured graph before any confirmation. Bind editor to originating identity and selection version. Present human step labels and guided optional branch controls; keep exact condition and deterministic tool graph in advanced disclosures.

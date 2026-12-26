@@ -4545,8 +4545,10 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         keep_warm = False
         try:
             if payload.conversation_id is not None and title_foreground:
-                title_candidate=await conversation_titles.claim_first_objective(db,owner=user,
+                refined_seed=await conversation_titles.claim_first_objective(db,owner=user,
                     conversation_id=conversation_id,seed=title_seed,request_id=payload.request_id)
+                title_candidate=refined_seed is not None
+                if refined_seed is not None:title_seed=refined_seed
             # Recheck after acquiring the conversation lock: two simultaneous
             # continuation clicks may both have passed the reservation preflight.
             # A previously advanced request cannot be replayed by a second click.
@@ -5402,9 +5404,19 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         async def authorize_title():
             if await _owner(request,changing=True)!=user:
                 raise PermissionError("Conversation title authority revoked")
+        def title_client():
+            # Fresh unbound client, same reviewed model and original metered
+            # owner/request. Never expose tool, memory or workspace context.
+            from .inference_telemetry import origin_context,role_context,modality_context
+            origin=origin_context.set((user,payload.request_id,None))
+            role=role_context.set("supervisor")
+            modality=modality_context.set("text")
+            try:return model_client(model_override=selected_model.model_name)
+            finally:
+                modality_context.reset(modality);role_context.reset(role);origin_context.reset(origin)
         capture["title_job"]={"model":selected_model,"seed":title_seed,"db_factory":_conversation_db,
                               "authorize":authorize_title,"owner":user,"conversation_id":conversation_id,
-                              "request_id":payload.request_id}
+                              "request_id":payload.request_id,"client_factory":title_client}
     usage_evidence = None
     try:
         from usage_ledger import ledger

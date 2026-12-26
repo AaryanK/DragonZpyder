@@ -7,6 +7,8 @@ CREATE TABLE IF NOT EXISTS dz_first_party_conversations (
     title text NOT NULL CHECK (length(title) BETWEEN 1 AND 80),
     auto_title_pending boolean NOT NULL DEFAULT false,
     auto_title_request_id uuid,
+    auto_title_context text, -- bounded sanitized ambiguous objective for one refinement
+
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now()
 );
