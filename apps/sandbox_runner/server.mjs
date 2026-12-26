@@ -6,8 +6,8 @@ import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Sandbox, SandboxNotFoundError } from "railway";
-import { NamespaceComputerBackend } from "./namespace_backend.mjs";
-import { runMcpOperation, MAX_ARTIFACT_INPUT } from "./mcp_runner.mjs";
+import { NamespaceComputerBackend, qualifyStage } from "./namespace_backend.mjs";
+import { runMcpOperation, MAX_ARTIFACT_INPUT, createMcpStartupGate } from "./mcp_runner.mjs";
 import { openCoordination, coordinationScopeHash } from "./coordination.mjs";
 import { SCOPED_TOOLS, parseCreate, parseScope, verifyScope, parseToolArguments, bootstrapFailure, confirmProviderAbsence } from "./scope.mjs";
 
@@ -37,7 +37,7 @@ const coordinationDsn = String(process.env.DRAGONZPYDER_RUNNER_COORDINATION_DSN 
 const coordination = coordinationDsn ? openCoordination(coordinationDsn) : null;
 const runnerMode=process.env.DRAGONZPYDER_RUNNER_BACKEND||"railway_vm";
 if(!["railway_vm","namespace"].includes(runnerMode))throw new Error("Invalid runner backend");
-let mcpExecutionReady=false;
+const mcpStartup=createMcpStartupGate({check:()=>runMcpOperation({op:"check"})});
 const personalFilesEnabled=process.env.DRAGONZPYDER_COMPUTER_PERSISTENT_FILES_ENABLED==="1";
 const personalFilesKey=process.env.DRAGONZPYDER_COMPUTER_WORKSPACE_KEY||"";
 if(personalFilesEnabled&&(runnerMode!=="namespace"||!/^[0-9a-fA-F]{64}$/.test(personalFilesKey)))throw new Error("Personal filesystem configuration invalid");
@@ -529,7 +529,7 @@ const server = http.createServer(async (req, res) => {
       service: "dragonzpyder-sandbox-runner",
       protocol: "scoped-v2",
       computer_runtime: true,
-      mcp_execution_ready: mcpExecutionReady,
+      mcp_execution_ready: mcpStartup.ready,
       legacy_vm_create_enabled: !namespaceRuntime && process.env.DRAGONZPYDER_RUNNER_VM_CREATE_ENABLED === "1",
       isolation: namespaceRuntime?"railway-linux-namespace":"railway-sandbox",
       ...(namespaceRuntime?{namespace_host_id:namespaceRuntime.host,max_active_sessions:namespaceRuntime.maxSessions,personal_files:personalFilesEnabled}:{}),
@@ -582,8 +582,12 @@ const server = http.createServer(async (req, res) => {
       if(mcpArtifactRoute!==Object.hasOwn(payload??{},"artifact_bound"))
         return sendJson(res,422,{detail:"Invalid MCP artifact route"});
       // Same authenticated private control plane, independent of user sessions.
-      if (req.method !== "POST" || !namespaceRuntime || !coordination || !mcpExecutionReady || process.env.DRAGONZPYDER_MCP_EXECUTION_HOST_ENABLED !== "1")
+      if (req.method !== "POST" || !namespaceRuntime || !coordination || process.env.DRAGONZPYDER_MCP_EXECUTION_HOST_ENABLED !== "1")
         return sendJson(res,503,{detail:"Restricted MCP execution host disabled"});
+      if(!await mcpStartup.wait(res)){
+        if(res.destroyed)return;
+        return sendJson(res,503,{detail:"Restricted MCP execution host not ready"});
+      }
       return sendJson(res,200,await runMcpOperation(payload,res));
     }
     if (pathname === "/v2/computer/process" && req.method === "POST") {
@@ -637,20 +641,16 @@ if (!RUNNER_SIGNING_KEY) { console.error("DRAGONZPYDER_RUNNER_SIGNING_KEY is req
 if (safeEqual(RUNNER_TOKEN, RUNNER_SIGNING_KEY)) { console.error("DRAGONZPYDER_RUNNER_TOKEN and DRAGONZPYDER_RUNNER_SIGNING_KEY must be different"); process.exit(1); }
 if (!namespaceRuntime && !ENVIRONMENT_ID) { console.error("RAILWAY_ENVIRONMENT_ID is required"); process.exit(1); }
 if (coordination) {
-  try { await coordination.init(); }
+  try { await qualifyStage("coordination",()=>coordination.init()); }
   catch { console.error("Runner shared coordination initialization failed"); process.exit(1); }
 } else { console.warn("Runner uses process-local coordination: keep exactly one replica"); }
 if(namespaceRuntime){
-  try{await coordination.initNamespace();await namespaceRuntime.init();}
+  try{await qualifyStage("namespace_coordination",()=>coordination.initNamespace());await qualifyStage("computer_qualification",()=>namespaceRuntime.init());}
   catch{console.error("DZ_NAMESPACE_QUALIFICATION_FAILED");process.exit(1);}
-  if(process.env.DRAGONZPYDER_MCP_EXECUTION_HOST_ENABLED==="1"){
-    try{
-      const receipt=await runMcpOperation({op:"check"});
-      if(receipt.value?.ready!==true)throw new Error("MCP readiness not confirmed");
-      mcpExecutionReady=true;
-      console.info("DZ_MCP_EXECUTION_HOST_READY");
-    }catch{console.warn("DZ_MCP_EXECUTION_HOST_PREFLIGHT_FAILED");}
-  }
+  // Computer serving still requires successful namespace qualification. The
+  // independent MCP preflight no longer postpones the qualified Computer's
+  // listen callback, and its own signed route stays fail closed until ready.
+  if(process.env.DRAGONZPYDER_MCP_EXECUTION_HOST_ENABLED==="1")mcpStartup.start();
   setInterval(()=>void namespaceRuntime.reap().catch(()=>console.warn("DZ_NAMESPACE_REAPER_UNAVAILABLE")),15000).unref();
 }
 server.listen(PORT, "0.0.0.0", () => {

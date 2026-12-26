@@ -5,7 +5,7 @@ import httpx
 import pytest
 
 from agent_platform.computer import ComputerScope, ScopedComputerTransport, COMPUTER_READINESS_MAX_SECONDS
-from agent_platform.computer_run import ComputerRun, ComputerRunGrant
+from agent_platform.computer_run import ComputerRun, ComputerRunGrant, readiness_progress_reporter
 
 HOST = "a" * 32
 
@@ -352,3 +352,16 @@ def test_readiness_respects_grant_and_cancellation_no_dispatch():
         await run.close()
         assert events==["authorize","reserve","checking","release"]
     asyncio.run(scenario())
+
+def test_progress_deduplicates_warm_checks_per_request():
+    events = []
+    announce = readiness_progress_reporter(events.append)
+    for state in ("checking", "checking", "ready", "checking", "ready", "unknown"):
+        announce(state)
+    assert events == [
+        {"type": "phase", "message": "Starting Computer…"},
+        {"type": "phase", "message": "Computer ready"},
+    ]
+    # Another request uses an independent reporter.
+    readiness_progress_reporter(events.append)("checking")
+    assert events[-1] == {"type": "phase", "message": "Starting Computer…"}

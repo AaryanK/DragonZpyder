@@ -81,6 +81,46 @@ export function createMcpAdmission({capacity=2,maxWaiting=8,waitMs=15000}={}) {
     });
   };
 }
+// The Computer and the restricted MCP host have independent qualification
+// receipts. A pending MCP startup is not authority to run a provider call.
+// Bound authenticated waiters and their delay; no request bodies or provider
+// data enter readiness diagnostics, and an aborted waiter never dispatches.
+export function createMcpStartupGate({check,waitMs=4000,maxWaiting=8}={}){
+  if(typeof check!=="function")throw new Error("Missing MCP startup check");
+  let state="idle",pending=null,waiting=0;
+  function start(){
+    if(state!=="idle")return;
+    state="starting";
+    const started=performance.now();
+    pending=Promise.resolve().then(check).then(receipt=>{
+      state=receipt?.ok===true&&receipt.value?.ready===true?"ready":"failed";
+    },()=>{state="failed";}).finally(()=>{
+      console.info("DZ_COMPUTER_STARTUP_STAGE "+JSON.stringify({stage:"mcp_preflight",outcome:state==="ready"?"pass":"failed",duration_ms:Math.round(performance.now()-started)}));
+      if(state==="ready")console.info("DZ_MCP_EXECUTION_HOST_READY");
+      else console.warn("DZ_MCP_EXECUTION_HOST_PREFLIGHT_FAILED");
+    });
+  }
+  function wait(response){
+    if(response?.destroyed)return Promise.resolve(false);
+    if(state==="ready")return Promise.resolve(true);
+    if(state!=="starting"||waiting>=maxWaiting)return Promise.resolve(false);
+    waiting++;
+    return new Promise(resolve=>{
+      let settled=false;
+      const finish=value=>{
+        if(settled)return;settled=true;waiting--;clearTimeout(timer);
+        response?.off("close",cancel);
+        resolve(value&&!response?.destroyed);
+      };
+      const cancel=()=>finish(false);
+      const timer=setTimeout(cancel,waitMs);
+      response?.once("close",cancel);
+      pending.then(()=>finish(state==="ready"),cancel);
+      if(response?.destroyed)cancel();
+    });
+  }
+  return {start,wait,get ready(){return state==="ready";}};
+}
 const admitMcp=createMcpAdmission();
 
 export function encodeMcpOperation(operation) {

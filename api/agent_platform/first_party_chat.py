@@ -4490,9 +4490,11 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 max_calls=256 if os.getenv("RAILWAY_ENVIRONMENT_NAME") == "production" else 16)
             computer_run.telemetry=run_telemetry
             if emit is not None:
-                computer_run.readiness_progress=lambda state: emit({"type":"phase","message":
-                    "Checking Computer readiness (it may be waking from sleep)" if state=="checking"
-                    else "Computer is ready; checking operation permission"})
+                # Direct personal operations each have their own health fence.
+                # Keep that fence, but announce the warm-up once per request;
+                # repeated warm health checks are not user-visible progress.
+                from .computer_run import readiness_progress_reporter
+                computer_run.readiness_progress=readiness_progress_reporter(emit)
             computer_artifacts=ComputerArtifacts(run=computer_run,db_factory=_conversation_db,
                 owner=user,run_id=artifact_run,allowed_ids=payload.attachment_ids,quality_receipts=quality_receipts,**conversation_artifact_scope)
         except (KeyError,ValueError,RuntimeError):

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
-import {namespaceArgs,namespaceId,validateSnapshot,NamespaceComputerBackend,personalFilesIdentity} from "./namespace_backend.mjs";
+import {namespaceArgs,namespaceId,validateSnapshot,NamespaceComputerBackend,personalFilesIdentity,qualifyNamespace} from "./namespace_backend.mjs";
 import {openCoordination,coordinationScopeHash} from "./coordination.mjs";
 import {parseScope} from "./scope.mjs";
 const host="0123456789abcdef0123456789abcdef";
@@ -257,4 +257,70 @@ test("read-only reaper polling does not lock a live session against publication"
   }finally{releaseStatus();await reaper;}
   assert.equal(runtime.sessions.size,1);
   await runtime.destroy(one.id,a);
+});
+
+// Synthetic receipts exercise the whole startup workflow, not the live kernel.
+// The real namespace image CI still executes these exact guest probes.
+function qualificationFixture(failedStage=-1){
+  const aSnapshot=[{path:"user-a.txt",kind:"file",data:Buffer.from("synthetic A").toString("base64"),executable:false}];
+  let calls=0;
+  const run=async (input,options)=>{
+    const index=calls++;
+    let result;
+    const ok=(stdout,workspace)=>({cleanup:true,workspace,packet:{ok:true,result:{stdout,exit_code:0}}});
+    switch(index){
+      case 0:
+        assert.deepEqual(input,{probe:true});
+        result={probe:true,pid:1,uid:10001,cleanup:true,namespaces:Object.fromEntries(["pid","mnt","net","ipc","user","uts"].map(n=>[n,"synthetic-"+n]))};break;
+      case 1:
+        assert.match(input.arguments.code,/user-a.txt/);
+        assert.deepEqual(input.workspace,[]);
+        result=ok("56088",aSnapshot);break;
+      case 2:
+        assert.match(input.arguments.code,/assert not Path\('user-a.txt'\)/);
+        assert.match(input.arguments.code,/assert not Path\('\/app'\)/);
+        assert.match(input.arguments.code,/docker.sock/);
+        assert.match(input.arguments.code,/page.screenshot/);
+        assert.match(input.arguments.code,/127\.0\.0\.1/);
+        assert.equal(options.timeoutSeconds,60);
+        assert.deepEqual(input.workspace,[]);
+        result=ok("isolated\nbrowser-qualified",[]);break;
+      case 3:
+        assert.match(input.arguments.command,/setsid/);assert.deepEqual(input.workspace,aSnapshot);
+        result=ok("launched",aSnapshot);break;
+      case 4:
+        assert.match(input.arguments.code,/read_text/);assert.deepEqual(input.workspace,aSnapshot);
+        result=ok("restored",aSnapshot);break;
+      case 5:
+        assert.match(input.arguments.code,/symlink_to/);assert.deepEqual(input.workspace,aSnapshot);
+        result={cleanup:true,workspace:aSnapshot,packet:{ok:false,error_type:"WorkspaceSnapshotRejected"}};break;
+      default:assert.fail("unexpected qualification call");
+    }
+    if(index===failedStage)result.cleanup=false;
+    return result;
+  };
+  return {run,calls:()=>calls};
+}
+test("startup preserves isolation, browser, cleanup and rollback with one fewer guest launch",async()=>{
+  const fixture=qualificationFixture();
+  await qualifyNamespace(fixture.run);
+  assert.equal(fixture.calls(),6);
+});
+test("each startup gate fails closed without continuing after an unconfirmed cleanup receipt",async()=>{
+  for(let stage=0;stage<6;stage++){
+    const fixture=qualificationFixture(stage);
+    await assert.rejects(qualifyNamespace(fixture.run),/qualification failed/);
+    assert.equal(fixture.calls(),stage+1);
+  }
+});
+test("a fresh guest cannot be accepted on a browser-only or cross-user-only receipt",async()=>{
+  for(const stdout of ["isolated","browser-qualified","isolated\nbrowser-qualified\nextra"]){
+    const fixture=qualificationFixture();
+    await assert.rejects(qualifyNamespace(async(input,options)=>{
+      const r=await fixture.run(input,options);
+      if(fixture.calls()===3)r.packet.result.stdout=stdout;
+      return r;
+    }),/cross-user filesystem or Chromium/);
+    assert.equal(fixture.calls(),3);
+  }
 });
