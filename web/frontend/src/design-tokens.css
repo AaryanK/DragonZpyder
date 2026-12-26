@@ -745,17 +745,18 @@ body:has(.v4-settings-shell){background:var(--dz-shell-bg)}
 .fe15-graph-scroll{overflow:auto;max-width:100%;max-height:560px;min-width:0;border:1px solid var(--dz-shell-line);border-radius:12px;background:var(--dz-shell-bg);padding:4px;overscroll-behavior:contain}
 .fe15-graph-canvas{position:relative;margin-inline:auto}
 .fe15-graph-edges{position:absolute;inset:0;color:var(--dz-shell-accent);pointer-events:none}
-.fe15-graph-node{position:absolute;box-sizing:border-box;width:208px;height:144px;border:1px solid var(--dz-shell-line);border-inline-start:4px solid var(--fe15-node-color,var(--dz-shell-line));border-radius:10px;display:grid;grid-template-rows:minmax(0,1fr) auto;gap:5px;align-content:stretch;padding:8px 10px;min-width:0;background:var(--dz-shell-surface);overflow:hidden}
+.fe15-graph-node{position:absolute;box-sizing:border-box;width:208px;height:144px;grid-template-columns:minmax(0,1fr);border:1px solid var(--dz-shell-line);border-inline-start:4px solid var(--fe15-node-color,var(--dz-shell-line));border-radius:10px;display:grid;grid-template-rows:minmax(0,1fr) auto;gap:5px;align-content:stretch;padding:8px 10px;min-width:0;background:var(--dz-shell-surface);overflow:hidden}
 .fe15-graph-node[data-selected=true]{outline:2px solid var(--dz-shell-accent);outline-offset:1px}
 .fe15-graph-node[draggable=true]{cursor:grab}
-.fe15-graph-node button,.fe15-graph-node>div{display:grid;grid-template-rows:auto minmax(0,1fr) auto;align-content:stretch;align-items:start;gap:5px;text-align:left;min-width:0;min-height:0;padding:0;background:transparent;border:0;color:inherit}
-.fe15-graph-node[data-node-state]>button,.fe15-graph-node[data-node-state]>div{border-radius:8px;background:color-mix(in srgb,var(--fe15-node-color) 7%,var(--dz-shell-surface));padding:5px 6px}
+.fe15-graph-node>button,.fe15-graph-node>div{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto;align-content:stretch;align-items:start;gap:5px;text-align:left;min-width:0;min-height:0;padding:0;background:transparent;border:0;color:inherit}
+#app-shell.dz-luminous-v4 .fe15-graph-node[data-node-state]>button,.fe15-graph-node[data-node-state]>div{box-sizing:border-box;border:0;min-height:0;border-radius:8px;background:color-mix(in srgb,var(--fe15-node-color) 7%,var(--dz-shell-surface));padding:5px 6px}
 .fe15-graph-pan{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:5px 0}.fe15-graph-pan small{flex:1;min-width:100px;line-height:1.3}.fe15-graph-pan button{min-width:36px;min-height:36px;border:1px solid var(--dz-shell-line);border-radius:8px;color:inherit;background:transparent}
 .fe15-graph-pan button:disabled{opacity:.45;cursor:not-allowed}
 .fe15-graph-node strong{overflow:hidden;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow-wrap:anywhere;line-height:1.25;font-size:13px}
 .fe15-graph-node small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px}
-.fe15-node-status{font-size:11px;font-weight:700;display:flex;align-items:center;gap:5px;min-height:18px;line-height:1.2;white-space:normal;overflow-wrap:anywhere;padding:3px 5px;border-radius:5px;background:color-mix(in srgb,var(--fe15-node-color) 16%,transparent);width:max-content;max-width:100%}
+.fe15-node-status{position:relative;box-sizing:border-box;justify-self:start;inline-size:fit-content;max-inline-size:100%;min-inline-size:0;min-block-size:18px;font-size:11px;font-weight:700;line-height:1.2;white-space:normal;overflow-wrap:anywhere;padding-block:3px;padding-inline:21px 5px;border-radius:5px;background:color-mix(in srgb,var(--fe15-node-color) 16%,transparent)}
 .fe15-node-status:before,.fe15-state-dot{content:"";display:inline-block;flex:none;width:9px;height:9px;border-radius:50%;background:var(--fe15-node-color,var(--dz-shell-line));border:1px solid currentColor}
+.fe15-node-status:before{position:absolute;inset-inline-start:5px;inset-block-start:4px}
 [data-node-state=completed],[data-node-state=verified]{--fe15-node-color:#23864d}
 .fe15-graph-legend{display:flex;flex-wrap:wrap;gap:8px 12px;padding:0;margin:7px 0;list-style:none;font-size:11px}.fe15-graph-legend li{display:flex;align-items:center;gap:5px}
 [data-node-state=running],[data-node-state=serial_current]{--fe15-node-color:#2778dc}
