@@ -1,5 +1,6 @@
 """Synthetic title semantics, privacy, bounded inference and persistence fences."""
 import asyncio
+import json
 from contextlib import asynccontextmanager
 from time import monotonic
 from types import SimpleNamespace
@@ -223,3 +224,20 @@ def test_title_diagnostics_correlate_outcome_without_prompt_or_title_text(monkey
     import logging
     with caplog.at_level(logging.INFO,logger=titles.log.name):
         asyncio.run(check())
+
+
+def test_workflow_builder_title_uses_only_human_objective_and_preserves_privacy():
+    graph = {"objective": "Prepare a recurring sales report", "execution_mode": "dag_v1",
+             "trigger": {"type": "once", "detail": "after confirmation"},
+             "phases": [{"id": "phase_1", "objective": "Compare unrelated values",
+                         "tool_chain": {"steps": [{"tool": "workflow_compare", "arguments": {"credential": "private-fixture"}}]}}]}
+    raw = titles._WORKFLOW_REQUEST_PREFIX + json.dumps(graph, indent=2)
+    seed = titles.seed_title(raw)
+    assert seed == titles.seed_title(graph["objective"])
+    assert seed.semantic_input and "sales" in seed.semantic_input
+    assert "comparison" not in seed.fallback.casefold()
+    assert "credential" not in seed.semantic_input and "private fixture" not in seed.semantic_input
+    graph["objective"] = "My password is private"
+    assert titles.seed_title(titles._WORKFLOW_REQUEST_PREFIX + json.dumps(graph)).semantic_input is None
+    invalid = titles.seed_title(titles._WORKFLOW_REQUEST_PREFIX + '{"objective":"secret"')
+    assert invalid.fallback == "Workflow proposal" and invalid.semantic_input is None

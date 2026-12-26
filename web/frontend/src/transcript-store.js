@@ -19,6 +19,27 @@ export function workflowTimingLabel(timing){
   const {value,unit}=timing;
   return value+" "+(value===1?unit.slice(0,-1):unit);
 }
+// A display projection of the exact generated request. No new authority,
+// hidden transport or replacement text: the original remains the chat payload
+// and is available verbatim in disclosure, including historical messages.
+export const workflowRequestPrefix="Prepare a NEW workflow proposal for review, without scheduling or modifying an existing proposal or registered workflow. Use this graph and trigger; re-evaluate all available tool contracts, bindings, output acceptance and current permissions. Do not assume previously authorized scope is reusable.\n";
+export function parseWorkflowRequest(raw){
+  if(typeof raw!=="string"||raw.length>15000||!raw.startsWith(workflowRequestPrefix))return null;
+  const body=raw.slice(workflowRequestPrefix.length),suffixAt=body.indexOf("\nAttached: ");
+  const encoded=suffixAt<0?body:body.slice(0,suffixAt);
+  try{
+    const graph=JSON.parse(encoded),keys=Object.keys(graph||{}).sort().join(",");
+    if(keys!=="execution_mode,objective,phases,trigger"||JSON.stringify(graph,null,2)!==encoded||typeof graph.objective!=="string"||!graph.objective.trim()||graph.objective.length>4000||!["serial","dag_v1"].includes(graph.execution_mode)||!graph.trigger||Object.keys(graph.trigger).sort().join(",")!=="detail,type"||!["once","recurring","event"].includes(graph.trigger.type)||typeof graph.trigger.detail!=="string"||!graph.trigger.detail.trim()||graph.trigger.detail.length>200||!Array.isArray(graph.phases)||!graph.phases.length||graph.phases.length>6)return null;
+    const seen=new Set();
+    for(const phase of graph.phases){
+      if(!phase||typeof phase.id!=="string"||!/^[a-z][a-z0-9_]{0,39}$/.test(phase.id)||seen.has(phase.id)||typeof phase.objective!=="string"||!phase.objective.trim()||phase.objective.length>2000||!Array.isArray(phase.depends_on)||phase.depends_on.some(id=>!seen.has(id))||!workflowPhaseTiming(phase)||!Array.isArray(phase.required_artifact_names)||!phase.required_artifact_names.every(x=>typeof x==="string")||!Array.isArray(phase.required_tool_steps)||!phase.required_tool_steps.every(x=>typeof x==="string")||!(phase.expected_answer==null||typeof phase.expected_answer==="string"))return null;
+      if(phase.run_if!=null&&(!phase.depends_on.includes(phase.run_if.phase_id)||!Array.isArray(phase.run_if.path)||!phase.run_if.path.every(v=>typeof v==="string"||Number.isInteger(v))||typeof phase.run_if.equals!=="boolean"))return null;
+      if(phase.wait_after_dependencies_seconds!=null&&(!Number.isInteger(phase.wait_after_dependencies_seconds)||phase.wait_after_dependencies_seconds<0||phase.wait_after_dependencies_seconds>604800))return null;
+      seen.add(phase.id);
+    }
+    return {graph,attachmentNote:suffixAt<0?"":body.slice(suffixAt+1)};
+  }catch{return null;}
+}
 export function validWorkflowReview(record,requestId,conversationId){
   if(!record||!["finite","cron"].includes(record.kind)||!workflowId(requestId)||!workflowId(conversationId))return false;
   const plan=record.plan;

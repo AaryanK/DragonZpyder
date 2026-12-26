@@ -1,5 +1,18 @@
 # Codebase change records
 
+## 2026-12-26 — Conversational workflow builder handoff
+
+- `web/frontend/src/WorkflowReview.jsx`: Project the exact generated workflow-review request into a human-readable, editable card showing objective, timing, dependencies, conditions and acceptance requirements. Preserve the original request verbatim behind explicit advanced disclosure; the agent still reviews an unchanged structured graph before any confirmation. Bind editor to originating identity and selection version. Present human step labels and guided optional branch controls; keep exact condition and deterministic tool graph in advanced disclosures.
+- `web/frontend/src/transcript-store.js`: Parse only bounded canonical builder request strings for display and confirmation fencing; unrecognized input is rendered literally and raw original remains intact.
+- `web/frontend/src/NativeGoals.jsx`: Capture workflow editor origin at the actual build/revise action; do not rebind to another chat on rendering.
+- `web/frontend/src/PersonalTemplate.jsx`: Display the prepared card instead of raw technical textarea, with ordinary chat preserved and historical exact messages re-projected after reload.
+- `web/frontend/src/workspace-controller.js`: Block confirming an older proposal while a newly edited workflow request is still staged.
+- `web/frontend/src/design-tokens.css`: Provide responsive readable workflow cards and a bounded native edit dialog.
+- `api/agent_platform/conversation_titles.py`: Exact workflow builder transport projects only its bounded human objective into existing privacy-aware title policy; raw tool values and phase details never enter extra title inference.
+- `api/tests/test_conversation_titles.py`: Verify objective-only title grounding, sensitive objective handling and malformed transport fail-closed behavior.
+- `web/frontend/scripts/test-workspace-runtime.mjs`: Reject malformed/unrecognized display projections and assert exact builder/attachment parsing.
+- `web/frontend/tests/native-routing.spec.js`: Exercise task-builder cards, explicit advanced exact text, phase conditions/timing, modal edit, persistence, unchanged submitted graph, fresh server review, confirmation scope and historical reload.
+
 ## 2026-12-26 — Qualify web workflow discovery before proposal
 
 - `api/tests/test_first_party_request_ledger_postgres.py`: Exercise exact five-node foreground proposal after a real workflow discovery call when the web surface capability is admitted, using the real gateway client with mock responses, registry, native draft and checkpointer. Deployed-source CI reproduced HTTP 503 and the exact retained `internal_error/other` signature, with the actual discovery constructor raising `CapabilityHubError`. Direct-create control passed. Verify discover-before-create now succeeds while the explicit approval guard leaves zero scheduled workflows.

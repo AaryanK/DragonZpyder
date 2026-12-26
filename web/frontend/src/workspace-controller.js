@@ -1,7 +1,7 @@
 import {ApiError,getCookie,errorDetail,requestJson,workspaceState as state,patchWorkspace,setWorkspaceDraft,clearWorkspaceConsent,readMcpPreference,saveMcpPreference,clearMcpSelection,subscribeWorkspace} from "./runtime.jsx";
 import {clearRememberedWidgets} from "./WidgetState.jsx";
 import {readPersonalDraft,savePersonalDraft,clearPersonalDrafts} from "./draft-storage.js";
-import { createExecutionProgress, restoreExecutionProgress, getTranscriptSnapshot, validWorkflowReview, validMcpAppResults, clearTranscript, setTranscriptVisibility, setTranscriptFiles, setTranscriptNotice, addTranscriptRow, appendWorkflowResults, applyMcpActionUpdates, retainTranscript, restoreTranscript, releaseTranscript } from "./transcript-store.js";
+import { createExecutionProgress, restoreExecutionProgress, getTranscriptSnapshot, validWorkflowReview, parseWorkflowRequest, validMcpAppResults, clearTranscript, setTranscriptVisibility, setTranscriptFiles, setTranscriptNotice, addTranscriptRow, appendWorkflowResults, applyMcpActionUpdates, retainTranscript, restoreTranscript, releaseTranscript } from "./transcript-store.js";
 
 // Browser transport orchestration. React owns the workspace presentation.
 // Initialize only after the workspace has mounted, never during prerender.
@@ -1123,6 +1123,8 @@ function confirmWorkflowReview(rowId,origin){
   if(!state.nativeCapabilities.automatic_tools_enabled||!state.nativeCapabilities.request_ledger_enabled||!state.nativeCapabilities.agent_stream_enabled)return {ok:false,message:"Workflow confirmation is unavailable."};
   const row=getTranscriptSnapshot().rows.filter(x=>!x.workflowResultId&&!x.mcpActionId&&!x.recoveredResponse).at(-1);
   if(!row||row.id!==rowId||row.role!=="assistant"||row.pending||row.error||!validWorkflowReview(row.workflowDraft,row.widgetRequestId,origin.conversationId)||Date.parse(row.workflowDraft.expires_at)<=Date.now())return {ok:false,message:"This proposal is no longer current. Request a fresh review."};
+  // A builder revision must obtain a new server review before confirmation.
+  if(parseWorkflowRequest(state.draft))return {ok:false,message:"Send or clear the revised workflow request before confirming the older proposal."};
   // Do not alter an unrelated draft or inherit newly selected attachments.
   void sendMessage("confirm workflow "+row.widgetRequestId,{workflowConfirmation:true});
   return {ok:true};

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import json
 import re
 import unicodedata
 from dataclasses import dataclass
@@ -136,9 +137,53 @@ def _language(text: str) -> str:
     return "en"
 
 
+# Exact builder review transport is preserved for chat execution. The optional
+# title path sees only the edited objective, never tool arguments, bindings,
+# schedules, or phase contents. Ordinary user-written text is unaffected.
+_WORKFLOW_REQUEST_PREFIX = (
+    "Prepare a NEW workflow proposal for review, without scheduling or modifying an existing proposal or registered workflow. "
+    "Use this graph and trigger; re-evaluate all available tool contracts, bindings, output acceptance and current permissions. "
+    "Do not assume previously authorized scope is reusable.\n"
+)
+
+
+def _workflow_objective(message: str) -> str | None:
+    if not message.startswith(_WORKFLOW_REQUEST_PREFIX):
+        return None
+    try:
+        graph = json.loads(message[len(_WORKFLOW_REQUEST_PREFIX):])
+        if (
+            isinstance(graph, dict)
+            and set(graph) == {"objective", "execution_mode", "trigger", "phases"}
+            and graph["execution_mode"] in ("serial", "dag_v1")
+            and isinstance(graph["trigger"], dict)
+            and set(graph["trigger"]) == {"type", "detail"}
+            and graph["trigger"]["type"] in ("once", "recurring", "event")
+            and isinstance(graph["trigger"]["detail"], str)
+            and 0 < len(graph["trigger"]["detail"]) <= 200
+            and isinstance(graph["phases"], list)
+            and 1 <= len(graph["phases"]) <= 6
+            and isinstance(graph["objective"], str)
+            and 0 < len(graph["objective"].strip()) <= 4000
+        ):
+            return graph["objective"]
+    except (ValueError, TypeError, RecursionError):
+        pass
+    # Do not leak malformed structured requests into a title inference.
+    return ""
+
+
 def seed_title(message: str) -> TitleSeed:
     # Inspect at most the admitted message size, not the conversation/history.
-    text = unicodedata.normalize("NFKC", message[:12000]).strip()
+    bounded = message[:12000]
+    objective = _workflow_objective(bounded)
+    if objective is not None:
+        if not objective:
+            return TitleSeed("Workflow proposal")
+        # Apply the normal privacy rules even to the bounded human objective.
+        # No raw graph text or tool information is copied into this extra call.
+        return seed_title(objective) if not objective.startswith(_WORKFLOW_REQUEST_PREFIX) else TitleSeed("Workflow proposal")
+    text = unicodedata.normalize("NFKC", bounded).strip()
     lang = _language(text)
     greeting, generic, private = _GENERIC[lang]
     if not text or _GREETINGS.fullmatch(text):
