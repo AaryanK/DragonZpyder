@@ -259,6 +259,7 @@ test("canonical native voice uses owner-scoped session start and hangup without 
   await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Test User"}}));
   await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
   await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/v2/personal/voice/availability",r=>r.fulfill({json:{available:true,code:"voice_admission_available"}}));
   await page.route("**/dz/v2/personal/voice/sessions",r=>{
     expect(r.request().headers()["x-dz-csrf"]).toBe("native-voice-csrf");
     expect(r.request().headers()["x-csrf-token"]).toBeUndefined();
@@ -5464,3 +5465,43 @@ test("native budget workbench edits categories and scenarios, previews atomic sa
  await expect(inline.getByLabel("Plan amount 4",{exact:true})).toHaveValue("65");
  expect(foreignReads).toBe(0);expect(modelCalls).toBe(0);expect(writes).toHaveLength(2);
 });
+
+
+for(const preflightBlocked of [true,false]){
+ test("native voice daily admission is explicit without retry: "+(preflightBlocked?"preflight":"race"),async({page})=>{
+  await page.context().addCookies([{name:"__Host-dz_csrf",value:"native-voice-csrf",url:"https://127.0.0.1:5189",secure:true,sameSite:"Lax"}]);
+  await page.addInitScript(()=>{
+    window.__voiceAdmissionFixture={mic:0,stopped:0};
+    const track={enabled:true,stop(){window.__voiceAdmissionFixture.stopped++;}};
+    Object.defineProperty(navigator,"mediaDevices",{configurable:true,value:{getUserMedia:async()=>{
+      window.__voiceAdmissionFixture.mic++;
+      return {getTracks:()=>[track],getAudioTracks:()=>[track]};
+    }}});
+    Object.defineProperty(window,"AudioContext",{configurable:true,value:class {}});
+    Object.defineProperty(window,"AudioWorkletNode",{configurable:true,value:class {}});
+  });
+  let starts=0,availability=0,ends=0;const denied={available:false,code:"voice_owner_daily_limit",outcome:"not_submitted",retry_after_seconds:3600};
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{openrouter_voice_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true,voice_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Test User"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/v2/personal/voice/availability",r=>{availability++;return r.fulfill({json:preflightBlocked?denied:{available:true,code:"voice_admission_available"}})});
+  await page.route("**/dz/v2/personal/voice/sessions",r=>{starts++;return r.fulfill({status:429,headers:{"Retry-After":"3600"},json:{detail:denied}})});
+  await page.route("**/dz/v2/personal/voice/sessions/*/end",r=>{ends++;return r.fulfill({status:404})});
+  await page.goto("/app");
+  await page.locator("#companion-open").click();
+  const panel=page.getByRole("dialog",{name:"Live companion"});
+  await expect(panel.getByRole("alert")).toContainText("Your daily voice-session limit is reached.");
+  await expect(panel.getByRole("alert")).toContainText("Try again after");
+  await expect(panel.getByRole("alert")).toContainText("You can keep using text chat.");
+  await expect(panel.getByRole("button",{name:"Back to chat"})).toBeVisible();
+  expect(availability).toBe(1);expect(starts).toBe(preflightBlocked?0:1);expect(ends).toBe(0);
+  const fixture=await page.evaluate(()=>window.__voiceAdmissionFixture);
+  expect(fixture.mic).toBe(preflightBlocked?0:1);
+  expect(fixture.stopped).toBe(preflightBlocked?0:1);
+  await panel.getByRole("button",{name:"Back to chat"}).click();
+  await expect(panel).toBeHidden();
+ });
+}

@@ -608,10 +608,12 @@ def test_voice_gateway_accepts_compatible_tail_and_records_malformed_no_replay(m
         def frame(choice):
             return {"id":"gen-fixture","model":model,"choices":[choice]}
         frames=[frame({"index":0,"delta":{"role":"assistant"},"finish_reason":None}),
-                frame({"index":0,"delta":{"content":"Valid answer."},"finish_reason":"stop"}),
-                {"choices":[],"usage":{"prompt_tokens":6,"completion_tokens":3,"total_tokens":9}}]
-        delta={} if len(paid_attempts)==1 else {"content":"PRIVATE MALFORMED TAIL"}
-        frames.append(frame({"index":0,"delta":delta,"finish_reason":"stop"}))
+                frame({"index":0,"delta":{"content":"Valid answer."},"finish_reason":"stop","native_finish_reason":"stop"})]
+        delta={"content":"","role":"assistant"} if len(paid_attempts)==1 else {"content":"PRIVATE MALFORMED TAIL","role":"assistant"}
+        frames.append({**frame({"index":0,"delta":delta,"finish_reason":"stop","native_finish_reason":"stop"}),
+                       "usage":{"prompt_tokens":6,"completion_tokens":3,"total_tokens":9}})
+        # Failure preserves only usage that was observed before rejection.
+        if len(paid_attempts)>1:frames.insert(-1,{"choices":[],"usage":{"prompt_tokens":6,"completion_tokens":3,"total_tokens":9}})
         body="".join("data: "+json.dumps(frame)+"\n\n" for frame in frames)+"data: [DONE]\n\n"
         return httpx.Response(200,content=body,headers={"content-type":"text/event-stream"})
     origin=origin_headers("fixture-owner",uuid4())
@@ -628,7 +630,7 @@ def test_voice_gateway_accepts_compatible_tail_and_records_malformed_no_replay(m
             assert good.json()["choices"][0]["message"]["content"]=="Valid answer."
             assert good.headers["x-dragonzpyder-audit"]=="persisted"
             assert charges[-1]["response"]["usage"]["total_tokens"]==9
-            assert "agent_stream_duplicate_finish_normalized" in caplog.text and "duplicate_finishes=1" in caplog.text
+            assert "agent_stream_duplicate_finish_normalized" in caplog.text and "duplicate_finishes=1" in caplog.text and "documented_usage_tails=1" in caplog.text
             assert origin["X-DZ-Origin-Request"] in caplog.text
             bad=client.post(path,json=body,headers=headers)
             assert bad.status_code==502,bad.text
@@ -637,6 +639,6 @@ def test_voice_gateway_accepts_compatible_tail_and_records_malformed_no_replay(m
             assert charges[-1]["failure_code"]=="agent_stream_post_finish_data"
             assert charges[-1]["origin_request_id"]==origin["X-DZ-Origin-Request"]
             assert charges[-1]["response"]["usage"]["total_tokens"]==9
-            assert "PRIVATE MALFORMED TAIL" not in str(charges[-1]["response"])+caplog.text+bad.text
+            assert "tail_shape=" in caplog.text and "PRIVATE MALFORMED TAIL" not in str(charges[-1]["response"])+caplog.text+bad.text
         finally:
             monkeypatch.setattr(main.ledger,"pool",None)

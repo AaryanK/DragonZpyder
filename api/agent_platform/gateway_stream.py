@@ -8,7 +8,7 @@ from .gateway_protocol import AgentProtocolError, MAX_AGENT_TOOL_ARGUMENTS, MAX_
 
 
 class StreamProtocolError(AgentProtocolError):
-    def __init__(self, code, *, frames, finish_seen, tool_fragments_seen, accounting):
+    def __init__(self, code, *, frames, finish_seen, tool_fragments_seen, accounting, tail_shape=None):
         # Only producer-owned shape counters and accounting metadata. The
         # original SSE frame, exception text, reasoning or tool payload is not retained.
         super().__init__(502,"Provider stream rejected before completion",code=code)
@@ -16,6 +16,7 @@ class StreamProtocolError(AgentProtocolError):
         self.finish_seen=finish_seen
         self.tool_fragments_seen=tool_fragments_seen
         self.accounting=accounting
+        self.tail_shape=tail_shape or {}
 
 
 _MAX_TRAILING_FRAMES=8
@@ -35,6 +36,9 @@ class CompletionAssembler:
         self.frames = 0
         self.trailing_frames=0
         self.duplicate_finishes=0
+        self.documented_usage_tails=0
+        self.native_finish=None
+        self.tail_shape={}
 
     def _accounting(self):
         # Preserve only already-observed bounded numeric usage and actual
@@ -60,7 +64,7 @@ class CompletionAssembler:
     def _reject(self,code,*,poison=True):
         if poison:self.rejected=True
         raise StreamProtocolError(code,frames=self.frames,finish_seen=self.finish is not None,
-            tool_fragments_seen=bool(self.calls),accounting=self._accounting()) from None
+            tool_fragments_seen=bool(self.calls),accounting=self._accounting(),tail_shape=self.tail_shape) from None
 
     def _metadata(self,value):
         for field in ("id","model","provider"):
@@ -70,30 +74,65 @@ class CompletionAssembler:
         if isinstance(value.get("usage"),dict):
             self.usage=value["usage"]
 
-    def _tail(self,choice):
-        # Some compatible providers send a final zero-index no-op chunk
-        # before their empty-choice usage receipt and [DONE], sometimes
-        # repeating exactly the terminal marker. Normalization is restricted
-        # to the same reason and a reviewed empty delta; conflicting reasons
-        # and any payload are rejected, and the existing tail bound applies.
+    @staticmethod
+    def _shape(choice,usage):
+        # Fixed key names and bounded shape labels only, never raw delta
+        # values, native finish labels or names of unreviewed keys.
+        def shape(item):
+            if item is None:return "null"
+            if isinstance(item,str):return "empty_string" if item=="" else "string"
+            if isinstance(item,list):return "empty_list" if item==[] else "list"
+            if isinstance(item,dict):return "empty_object" if not item else "object"
+            return "other"
+        allowed={"content","role","reasoning","reasoning_content","tool_calls","reasoning_details"}
+        delta=choice.get("delta")
+        result={"usage":isinstance(usage,dict),"delta":shape(delta),
+            "finish_reason":shape(choice.get("finish_reason")),
+            "native_finish_reason":shape(choice.get("native_finish_reason")),
+            "logprobs":shape(choice.get("logprobs")),
+            "unknown_choice_fields":min(255,len(set(choice)-{"index","delta","finish_reason","native_finish_reason","logprobs"}))}
+        if isinstance(delta,dict):
+            result["unknown_delta_fields"]=min(255,len(set(delta)-allowed))
+            for key in sorted(allowed):
+                if key in delta:result[key]=shape(delta[key])
+        return result
+
+    def _tail(self,choice,usage):
+        # OpenRouter's documented Chat Completions usage chunk repeats both
+        # finish_reason and native_finish_reason with an empty content delta
+        # and role=assistant, just before [DONE]. Treat it as accounting
+        # metadata only, never a second completion. (Official streaming
+        # reference: https://openrouter.ai/docs/api_reference/streaming)
+        self.tail_shape=self._shape(choice,usage)
         if any(k not in {"index","delta","finish_reason","logprobs","native_finish_reason"} for k in choice):
             self._reject("agent_stream_post_finish_data")
-        if choice.get("logprobs") is not None or choice.get("native_finish_reason") is not None:
+        if choice.get("logprobs") is not None:
+            self._reject("agent_stream_post_finish_data")
+        finish=choice.get("finish_reason")
+        if finish is not None and (not isinstance(finish,str) or finish!=self.finish):
+            self._reject("agent_stream_finish_conflict")
+        accounting=(isinstance(usage,dict) and any(type(usage.get(key)) is int and 0<=usage[key]<=1_000_000_000
+            for key in ("prompt_tokens","completion_tokens","total_tokens")) and finish==self.finish)
+        native=choice.get("native_finish_reason")
+        if native is not None and (not accounting or not isinstance(native,str) or native!=self.native_finish):
             self._reject("agent_stream_post_finish_data")
         delta=choice.get("delta")
         if delta is None:delta={}
         if not isinstance(delta,dict):self._reject("agent_stream_delta_invalid")
         for key,value in delta.items():
-            if key in {"content","role","reasoning","reasoning_content"}:
+            if key=="role":
+                if value is not None and value!="" and not (accounting and value=="assistant"):
+                    self._reject("agent_stream_post_finish_data")
+            elif key in {"content","reasoning","reasoning_content"}:
                 if value is not None and value!="":self._reject("agent_stream_post_finish_data")
             elif key in {"tool_calls","reasoning_details"}:
                 if value is not None and value!=[]:self._reject("agent_stream_post_finish_data")
             else:self._reject("agent_stream_post_finish_data")
-        finish=choice.get("finish_reason")
         if finish is not None:
-            if not isinstance(finish,str) or finish!=self.finish:
-                self._reject("agent_stream_finish_conflict")
             self.duplicate_finishes+=1
+        if accounting and (native is not None or delta.get("role")=="assistant"):
+            self.documented_usage_tails+=1
+        self.tail_shape={}
 
     def feed(self,data):
         if self.rejected:self._reject("agent_stream_rejected")
@@ -124,7 +163,7 @@ class CompletionAssembler:
         if type(index) is not int or index!=0:self._reject("agent_stream_choice_index")
         if self.finish is not None:
             if "index" not in choice:self._reject("agent_stream_choice_index")
-            self._tail(choice)
+            self._tail(choice,value.get("usage"))
             self._metadata(value)
             return
         delta=choice.get("delta")
@@ -164,6 +203,11 @@ class CompletionAssembler:
         if finish is not None:
             if finish not in ("stop","length","tool_calls","content_filter"):
                 self._reject("agent_stream_finish_invalid")
+            native=choice.get("native_finish_reason")
+            if native is not None and (not isinstance(native,str) or not 1<=len(native)<=128
+                    or not all(32<=ord(ch)<127 for ch in native)):
+                self._reject("agent_stream_finish_invalid")
+            self.native_finish=native
             self.finish=finish
         self._metadata(value)
 
@@ -200,7 +244,8 @@ async def read_completion_stream(response, on_text=None, diagnostics=None):
     # Filled only after a complete [DONE] receipt. Counts are not provider
     # strings and are not interpreted as proof of the downstream objective.
     if diagnostics is not None:
-        diagnostics.update(frames=assembler.frames,duplicate_finishes=assembler.duplicate_finishes)
+        diagnostics.update(frames=assembler.frames,duplicate_finishes=assembler.duplicate_finishes,
+                           documented_usage_tails=assembler.documented_usage_tails)
     return result
 
 async def sdk_events(produce):

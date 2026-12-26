@@ -6504,3 +6504,15 @@ Production acceptance after PR #387 showed repeated schema failures, including p
 - `web/frontend/tests/native-routing.spec.js`: Readable local preview and explicit CAS, HTML native Library preview and linked copy.
 
 - `api/agent_platform/surfaces/web.py`: Explicitly preserve no model-supplied preferences or actions; allow only the fixed reviewed local preset selector before user Save.
+
+
+## 2026-12-26 — Documented OpenRouter terminal accounting and typed voice allowance
+- `api/agent_platform/gateway_stream.py`: Normalize the documented usage-bearing repeated normalized/native finish with empty delta and assistant role; preserve strict payload/conflict/bounds/DONE checks, record fixed shape only.
+- `api/main.py`: Correlate normalized accounting count and safe rejected frame shape with gateway/origin request IDs without retaining provider values.
+- `api/agent_platform/openrouter_voice.py`: Authenticated local availability, same existing daily/active allowance in preflight and locked start, safe typed reason and UTC Retry-After; no additional provider call when quota blocked and no cap increase.
+- `web/companion.js`: Check native session capacity before microphone acquisition; present explicit daily/active denial, preserve no auto retry or retired transport fallback.
+- `api/tests/test_gateway_stream.py`: Exact documented accounting fixture and private shape redaction; no post-terminal content/reasoning/tool acceptance or incomplete reply.
+- `api/tests/test_fastapi_gateway.py`: Mock OpenRouter SSE documented accounting acceptance with one inference and correlated typed payload rejection.
+- `api/tests/test_openrouter_voice.py`: Real PostgreSQL voice canonical reply/TTS/playback from documented terminal accounting and no TTS/replay on malformed stream; actual three closed-session UTC cap, owner isolation, typed denial and no provider check after local exhaustion.
+- `web/frontend/tests/native-routing.spec.js`: Native session lifecycle preflight and explicit preflight/race quota rejection with no repeat or microphone acquisition when preflight blocked.
+- `docs/first-party-structured-trace.md`: Document upstream terminal accounting shape, safe diagnostic metadata and unchanged quota semantics.
