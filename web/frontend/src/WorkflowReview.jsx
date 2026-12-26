@@ -22,6 +22,8 @@ function WorkflowPhaseSummary({phases}){
       {phase.expected_answer&&<small>Expected answer: {phase.expected_answer}</small>}
       {phase.required_artifact_names?.length>0&&<small>Required files: {phase.required_artifact_names.join(", ")}</small>}
       {phase.required_input_artifact_names?.length>0&&<small>Required input files: {phase.required_input_artifact_names.join(", ")}</small>}
+      {(phase.tool_chain?.steps||[]).filter(s=>s.tool==="workflow_platform_write"&&s.arguments?.capability==="personal.projects.create").map(s=><small key={s.id}>Native action: create private project “{s.arguments?.arguments?.name}”</small>)}
+      {(phase.tool_chain?.steps||[]).filter(s=>["generate_image","generate_speech","inspect_image","transcribe_audio"].includes(s.tool)).map(s=><small key={s.id}>Metered media: {({generate_image:"image generation",generate_speech:"speech audio generation",inspect_image:"image observation",transcribe_audio:"audio transcription"})[s.tool]}</small>)}
       {phase.tool_chain?.steps?.length>0&&<small>{phase.tool_chain.steps.length} defined tool step(s){phase.required_tool_steps?.length>0?" · "+phase.required_tool_steps.length+" required successful":""}</small>}
     </li>;
   })}</ol>;

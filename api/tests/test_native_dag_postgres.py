@@ -270,6 +270,104 @@ def test_dag_native_routes_parallel_recovery_and_cancel(monkeypatch):
                     await wake(budget)
                     assert (await wake(budget))["state"]=="completed"
                     assert (await status(budget))["phase_receipts"][-1]["report"]["chain_output"]==expected
+                # Real reviewed native platform write/read uses shared Personal
+                # Projects service rather than raw model-selected HTTP/SQL.
+                from agent_platform.first_party_chat import prepare_projects
+                from agent_platform.platform_capabilities import dag_platform_descriptors
+                monkeypatch.setenv("DRAGONZPYDER_NATIVE_MIXED_DAG_ENABLED","1")
+                monkeypatch.setenv("DRAGONZPYDER_NATIVE_DAG_PLATFORM_ENABLED","1")
+                app.state.personal_projects_ready=True
+                async with db_factory() as db:
+                    await prepare_projects(db)
+                desc=dag_platform_descriptors()
+                def native_phase(id,tool,cap,args,deps=()):
+                    node=phase(id,deps=deps,tool=tool,args={"capability":cap,
+                        "descriptor_sha256":desc[cap]["descriptor_sha256"],"arguments":args})
+                    node["tool_chain"]["result"]["path"]=["result"]
+                    return node
+                create=native_phase("create","workflow_platform_write","personal.projects.create",{"name":"DAG fixture"})
+                listed=native_phase("list","workflow_platform_read","personal.projects.list",{},["create"])
+                project_goal,_=await submit([create,listed])
+                await wake(project_goal)
+                await wake(project_goal)
+                assert (await wake(project_goal))["state"]=="completed"
+                project_receipts=(await status(project_goal))["phase_receipts"]
+                project_id=UUID(project_receipts[0]["report"]["chain_output"]["project_id"])
+                assert project_receipts[0]["report"]["chain_output"]["effect_certainty"]=="confirmed"
+                assert project_receipts[1]["report"]["chain_output"]["projects"]==[{"id":str(project_id),"name":"DAG fixture"}]
+                assert (await wake(project_goal))["state"]=="completed" # no duplicate project
+                async with db_factory() as db:
+                    assert await db.fetchval("SELECT count(*) FROM dz_personal_projects WHERE owner_id=$1",owner)==1
+                    assert await db.fetchval("SELECT count(*) FROM dz_personal_projects WHERE owner_id=$1",second_owner)==0
+                cancelled_write,_=await submit([create])
+                _,write_claims=await d.claim_wave(UUID(cancelled_write))
+                assert (await http.post("/v2/personal/workflows/"+cancelled_write+"/cancel")).json()["state"]=="cancelled"
+                await d._run_node(UUID(cancelled_write),write_claims[0],app.state)
+                async with db_factory() as db:
+                    assert await db.fetchval("SELECT count(*) FROM dz_personal_projects WHERE owner_id=$1",owner)==1
+                monkeypatch.delenv("DRAGONZPYDER_NATIVE_DAG_PLATFORM_ENABLED")
+                # Existing media provider adapter with actual encrypted MP3
+                # metadata handoff; a synthetic gateway returns bytes/transcript.
+                import json,base64
+                monkeypatch.setenv("DRAGONZPYDER_NATIVE_DAG_ARTIFACTS_ENABLED","1")
+                monkeypatch.setenv("DRAGONZPYDER_NATIVE_DAG_MEDIA_ENABLED","1")
+                monkeypatch.setenv("DRAGONZPYDER_AGENT_MEDIA_ENABLED","1")
+                monkeypatch.setenv("DRAGONZPYDER_AGENT_USE_GATEWAY","1")
+                monkeypatch.setenv("DRAGONZPYDER_AGENT_GATEWAY_BASE_URL","https://gateway.fixture/internal/agent/v1")
+                monkeypatch.setenv("DRAGONZPYDER_AGENT_GATEWAY_TOKEN","fixture-token-"*4)
+                monkeypatch.setenv("DRAGONZPYDER_AGENT_SPEECH_MODEL","test/speech")
+                monkeypatch.setenv("DRAGONZPYDER_AGENT_TRANSCRIPTION_MODEL","test/transcript")
+                fake_mp3=b"ID3"+bytes(range(32))
+                media_calls=[]
+                def media_provider(req):
+                    payload=json.loads(req.content)
+                    media_calls.append(payload["model"])
+                    headers={"x-dragonzpyder-audit":"persisted","x-dragonzpyder-request-id":str(uuid4()),
+                             "x-dragonzpyder-trace-id":uuid4().hex}
+                    if payload["model"]=="test/speech":
+                        assert payload["input"]=="Fixture text"
+                        return httpx.Response(200,content=fake_mp3,headers={**headers,"content-type":"audio/mpeg"})
+                    assert payload["input_audio"]["data"]==base64.b64encode(fake_mp3).decode()
+                    return httpx.Response(200,json={"text":"Fixture transcript"},headers=headers)
+                async with httpx.AsyncClient(transport=httpx.MockTransport(media_provider)) as media_http:
+                    app.state.http=media_http
+                    async with db_factory() as db:
+                        await db.execute((root/"20261126_agent_media_attempts.sql").read_text())
+                    speech=phase("speech",tool="generate_speech",args={"text":"Fixture text"})
+                    speech["required_artifact_names"]=["generated-speech.mp3"]
+                    speech["tool_chain"]["result"]["path"]=["result","artifact"]
+                    transcribe=phase("transcribe",deps=["speech"],tool="transcribe_audio",args={"unused":0},
+                        bindings={"file_id":{"source":"phase:speech","path":["output","id"]}})
+                    transcribe["tool_chain"]["steps"][0]["arguments"]={}
+                    transcribe["required_input_artifact_names"]=["generated-speech.mp3"]
+                    transcribe["tool_chain"]["result"]["path"]=["result","transcript"]
+                    media_goal,_=await submit([speech,transcribe],allow_media=True)
+                    await wake(media_goal)
+                    await wake(media_goal)
+                    assert (await wake(media_goal))["state"]=="completed"
+                    media_receipts=(await status(media_goal))["phase_receipts"]
+                    assert media_receipts[0]["report"]["artifacts"][0]["filename"]=="generated-speech.mp3"
+                    assert media_receipts[1]["report"]["chain_output"]=="Fixture transcript"
+                    assert media_calls==["test/speech","test/transcript"]
+                    # Same goal can have distinct node run IDs. Seed reserved
+                    # prior attempts so the overall workflow quota is exhausted,
+                    # even though the newly claimed transcription node has zero.
+                    cap_goal,_=await submit([speech,transcribe],allow_media=True)
+                    await wake(cap_goal)
+                    _,cap_claims=await d.claim_wave(UUID(cap_goal))
+                    assert len(cap_claims)==1
+                    async with db_factory() as db:
+                        prior=await db.fetchval("SELECT attempt_id FROM dz_native_workflow_node_attempts WHERE goal_id=$1 AND phase_id='speech'",UUID(cap_goal))
+                        for _ in range(3):
+                            await db.execute("""INSERT INTO dz_agent_media_attempts(owner_id,run_id,operation_id,kind,request_sha256,state)
+                                VALUES($1,$2,$3,'speech',$4,'reserved')""",owner,prior,uuid4(),"0"*64)
+                    await d._run_node(UUID(cap_goal),cap_claims[0],app.state)
+                    assert (await wake(cap_goal))["state"]=="blocked"
+                    assert media_calls==["test/speech","test/transcript","test/speech"]
+                    assert len((await status(cap_goal))["phase_receipts"])==1
+                    app.state.http=None
+                for key in ("DRAGONZPYDER_NATIVE_DAG_MEDIA_ENABLED","DRAGONZPYDER_NATIVE_DAG_ARTIFACTS_ENABLED","DRAGONZPYDER_AGENT_MEDIA_ENABLED"):
+                    monkeypatch.delenv(key)
                 # Metered model path uses a synthetic gateway adapter in this
                 # disposable fixture; the scheduler consumes persisted data and
                 # no inference is allowed after gate revocation.
@@ -848,3 +946,115 @@ def test_auto_mcp_accounts_are_exact_proposal_candidates_never_durable_authority
         assert drafts[-1].mcp_connection_ids==[one,two,docs_alias]
         assert dispatched.await_count==0
     asyncio.run(exercise())
+
+def test_versioned_native_platform_dag_descriptor_and_exact_stable_identity(monkeypatch):
+    from agent_platform import platform_capabilities as platform,personal_projects
+    from unittest.mock import AsyncMock
+    from langchain_core.tools import ToolException
+    monkeypatch.setenv("DRAGONZPYDER_NATIVE_DAG_ENABLED","1")
+    monkeypatch.setenv("DRAGONZPYDER_NATIVE_MIXED_DAG_ENABLED","1")
+    monkeypatch.setenv("DRAGONZPYDER_NATIVE_DAG_PLATFORM_ENABLED","1")
+    desc=platform.dag_platform_descriptors()
+    assert desc["personal.projects.create"]["version"]==1
+    node=phase("create",tool="workflow_platform_write",args={"capability":"personal.projects.create",
+        "descriptor_sha256":desc["personal.projects.create"]["descriptor_sha256"],"arguments":{"name":"QA project"}})
+    node["tool_chain"]["result"]["path"]=["result"]
+    plan=w.WorkflowPlan(objective="Create an exact private project",execution_mode="dag_v1",phases=[node],
+        conversation_id=uuid4(),request_id=uuid4())
+    assert w.validate_plan(plan)["capability_contracts"]["workflow_platform_write"]
+    invalid=plan.phases[0].model_copy(deep=True)
+    invalid.tool_chain.steps[0].arguments["descriptor_sha256"]="0"*64
+    with pytest.raises(w.WorkflowPlanRejected,match="dag_platform_descriptor_invalid"):
+        w.validate_plan(plan.model_copy(update={"phases":[invalid]}))
+    with pytest.raises(w.WorkflowPlanRejected,match="dag_platform_requires_dag_mode"):
+        w.validate_plan(plan.model_copy(update={"execution_mode":"serial"}))
+    created={}
+    async def create(db,owner,ident,name,*,authorize):
+        await authorize()
+        assert owner=="owner-one"
+        fresh=ident not in created
+        created[ident]=name
+        return {"id":str(ident),"name":name,"created":fresh}
+    monkeypatch.setattr(personal_projects,"create_owned_project",create)
+    @asynccontextmanager
+    async def db():yield None
+    monkeypatch.setattr(w,"_conversation_db",db)
+    async def authorize():pass
+    async def run():
+        goal=uuid4()
+        row={"owner_id":"owner-one"}
+        app=SimpleNamespace(personal_projects_ready=True)
+        monkeypatch.setattr(w,"require_gate",lambda:"0.50")
+        monkeypatch.setattr(w,"verify_authority",AsyncMock())
+        monkeypatch.setattr(d,"preview_readiness",AsyncMock(return_value={"enabled":True,"reason":None}))
+        schedule=AsyncMock(side_effect=AssertionError("No write before exact approval"))
+        monkeypatch.setattr(w,"schedule",schedule)
+        approved_drafts=[]
+        async def prepare(kind,p):
+            approved_drafts.append(p)
+            return {"status":"waiting_for_approval"}
+        tool=next(t for t in w.native_workflow_tools(owner="owner-one",session_hash="fixture",conversation_id=uuid4(),
+            request_id=uuid4(),attachment_ids=[],mcp_connection_ids=[],allow_computer=False,http=None,prepare_draft=prepare)
+            if t.name=="schedule_workflow")
+        await tool.coroutine(objective="Create a private project",phases=[w.DispatchPhase.model_validate(node)],runtime=None,execution_mode="dag_v1")
+        assert len(approved_drafts)==1 and not created and schedule.await_count==0
+        result=await d.execute_mixed_chain(plan,row,plan.phases[0],uuid4(),goal,{},authorize,app)
+        assert result["output"]["effect_certainty"]=="confirmed"
+        # Stable target across attempt identity changes; actual executor never
+        # replays the write, but its reconciliation identity is deterministic.
+        repeat=await d.execute_mixed_chain(plan,row,plan.phases[0],uuid4(),goal,{},authorize,app)
+        assert repeat["output"]["project_id"]==result["output"]["project_id"] and len(created)==1
+        async def revoked():raise PermissionError("revoked")
+        with pytest.raises(PermissionError):
+            await d.execute_mixed_chain(plan,row,plan.phases[0],uuid4(),goal,{},revoked,app)
+        assert len(created)==1
+    asyncio.run(run())
+
+def test_dag_media_aggregate_allowance_denies_before_provider_dispatch(monkeypatch):
+    from agent_platform import media_tools,artifacts
+    from unittest.mock import AsyncMock
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_MEDIA_ENABLED","1")
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_USE_GATEWAY","1")
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_GATEWAY_BASE_URL","https://gateway.fixture/internal/agent/v1")
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_GATEWAY_TOKEN","fixture-token-"*4)
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_SPEECH_MODEL","test/speech")
+    monkeypatch.setattr(artifacts,"enabled",lambda:True)
+    monkeypatch.setattr(artifacts,"require_capacity",AsyncMock())
+    goal,token=uuid4(),uuid4()
+    active=True
+    executed=[]
+    http=SimpleNamespace(post=AsyncMock(side_effect=AssertionError("Paid provider must not be called")))
+    class DB:
+        @asynccontextmanager
+        async def transaction(self):yield
+        async def execute(self,sql,*args):
+            assert "pg_advisory_xact_lock" in sql
+        async def fetchrow(self,sql,*args):
+            assert args==("owner-one",token,"speech")
+            return {"run_calls":0,"daily_calls":4}
+        async def fetchval(self,sql,*args):
+            executed.append((sql,args))
+            if "SELECT EXISTS" in sql:
+                assert args==(goal,"owner-one",token)
+                return active
+            if "count(*)" in sql:
+                assert args==(goal,"owner-one")
+                assert "dz_native_workflow_node_attempts" in sql
+                return 4
+            raise AssertionError("No media reservation beyond aggregate allowance")
+    @asynccontextmanager
+    async def db():yield DB()
+    async def auth():pass
+    async def run():
+        nonlocal active
+        def binding():
+            return media_tools.MediaRun(owner="owner-one",run_id=token,allowed_ids=[],db_factory=db,
+                authorize=auth,http=http,durable_goal_id=goal,durable_expected_names=["generated-speech.mp3"])
+        with pytest.raises(media_tools.MediaAdmissionDenied,match="run_call_allowance_exhausted"):
+            await binding().invoke("speech",{"input":"fixture","response_format":"mp3"})
+        assert http.post.await_count==0 and len(executed)==2
+        active=False
+        with pytest.raises(PermissionError,match="lease unavailable"):
+            await binding().invoke("speech",{"input":"fixture","response_format":"mp3"})
+        assert http.post.await_count==0
+    asyncio.run(run())

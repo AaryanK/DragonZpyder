@@ -213,3 +213,117 @@ def personal_inventory_bindings(*,owner,db_factory,authorize,intent,files_ready)
             "List this user's ready native Library files by most recent upload or generation; metadata only, no external Drive or file contents",
             "read",InventoryPageArguments,list_files))
     return bindings
+
+# Durable descriptors are versioned separately from mutable foreground intent.
+# The adapter uses the same bound service methods; descriptor discovery never
+# grants invocation, and a plan cannot choose an HTTP route or owner identity.
+DAG_PLATFORM_VERSION=1
+DAG_PLATFORM_SPECS={
+    "personal.projects.list":("read",EmptyArguments),
+    "personal.projects.create":("write",ProjectNameArguments),
+    "personal.tasks.list":("read",TaskListArguments),
+    "personal.files.list":("read",InventoryPageArguments),
+}
+
+
+def dag_platform_descriptors():
+    import hashlib,json
+    out={}
+    for capability,(effect,schema) in DAG_PLATFORM_SPECS.items():
+        descriptor={"capability":capability,"version":DAG_PLATFORM_VERSION,"effect":effect,
+                    "arguments_schema":schema.model_json_schema()}
+        digest=hashlib.sha256(json.dumps(descriptor,sort_keys=True,separators=(",",":"),ensure_ascii=False).encode()).hexdigest()
+        out[capability]={**descriptor,"descriptor_sha256":digest}
+    return out
+
+
+def validate_dag_platform_step(step):
+    """Validate literal capability and exact arguments against a versioned descriptor."""
+    from .native_workflows import WorkflowPlanRejected
+    args=step.arguments
+    cap=args.get("capability")
+    descriptor=dag_platform_descriptors().get(cap) if isinstance(cap,str) else None
+    effect="write" if step.tool=="workflow_platform_write" else "read"
+    if (not descriptor or descriptor["effect"]!=effect or step.bindings
+            or args.get("descriptor_sha256")!=descriptor["descriptor_sha256"]
+            or set(args)!={"capability","descriptor_sha256","arguments"}):
+        raise WorkflowPlanRejected("dag_platform_descriptor_invalid")
+    try:
+        parsed=DAG_PLATFORM_SPECS[cap][1].model_validate(args["arguments"])
+        if cap=="personal.projects.create":
+            from .personal_projects import project_name
+            if parsed.name!=project_name(parsed.name):
+                raise ValueError("Name must already be canonical")
+    except (ValidationError,ValueError,HTTPException):
+        raise WorkflowPlanRejected("dag_platform_arguments_invalid") from None
+    return descriptor,parsed
+
+
+def dag_platform_tools(*,phase=None,goal=None,owner=None,app_state=None,db_factory=None,authorize=None):
+    from langchain_core.tools import tool,ToolException
+    from uuid import uuid5
+    from .native_dag import platform_enabled
+    import json
+
+    def identity(capability,descriptor_sha256,arguments):
+        return json.dumps([capability,descriptor_sha256,arguments],sort_keys=True,separators=(",",":"),ensure_ascii=False)
+
+    allowed={}
+    if phase is not None:
+        for step in phase.tool_chain.steps:
+            if step.tool not in {"workflow_platform_read","workflow_platform_write"}:
+                continue
+            desc,args=validate_dag_platform_step(step)
+            key=identity(desc["capability"],desc["descriptor_sha256"],step.arguments["arguments"])
+            allowed[key]=(desc,args)
+
+    async def invoke(effect,capability,descriptor_sha256,arguments):
+        from .personal_projects import ProjectIntent
+        from .personal_inventory import InventoryIntent
+        from . import artifacts
+        if not platform_enabled() or goal is None or owner is None or authorize is None or db_factory is None:
+            raise ToolException("DAG platform authority unavailable")
+        key=identity(capability,descriptor_sha256,arguments)
+        if key not in allowed or allowed[key][0]["effect"]!=effect:
+            raise ToolException("Native action outside exact reviewed DAG plan")
+        desc,args=allowed[key]
+        async def auth(_=False):
+            await authorize()
+        await auth()
+        if capability.startswith("personal.projects."):
+            if not getattr(app_state,"personal_projects_ready",False):
+                raise ToolException("Native Projects unavailable")
+            # Stable business identity; one exact write per node. A lost
+            # attempt does not authorize replay, but reconciliation can identify
+            # the same private project by its original ID.
+            run_id=uuid5(goal,"dz-dag-platform-v1:"+phase.id)
+            intent=ProjectIntent(relevant=True,requested_create=effect=="write",
+                exact_name=args.name if effect=="write" else None)
+            bindings=personal_project_bindings(owner=owner,request_id=run_id,db_factory=db_factory,
+                authorize=auth,intent=intent,receipts=[])
+        else:
+            bindings=personal_inventory_bindings(owner=owner,db_factory=db_factory,authorize=auth,
+                intent=InventoryIntent(tasks=capability=="personal.tasks.list",files=capability=="personal.files.list"),
+                files_ready=artifacts.enabled())
+        item=next((b for b in bindings if b.capability_id==capability and b.effect==effect),None)
+        if item is None or (effect=="write" and not item.write_authorized):
+            raise ToolException("Reviewed native binding unavailable")
+        if item.arguments.model_json_schema()!=desc["arguments_schema"]:
+            raise ToolException("Native capability schema changed")
+        result=await item.invoke(args)
+        await auth()
+        if effect=="write" and (result.get("effect_certainty")!="confirmed" or result.get("receipt",{}).get("effect_certainty")!="confirmed"):
+            raise ToolException("Native write receipt unconfirmed")
+        return {"capability":capability,"descriptor_sha256":descriptor_sha256,**result}
+
+    @tool
+    async def workflow_platform_read(capability:str,descriptor_sha256:str,arguments:dict[str,Any])->dict:
+        """Reviewed native read; copy the exact versioned capability and literal arguments from DAG platform discovery."""
+        return await invoke("read",capability,descriptor_sha256,arguments)
+
+    @tool
+    async def workflow_platform_write(capability:str,descriptor_sha256:str,arguments:dict[str,Any])->dict:
+        """One explicitly confirmed native write, with exact versioned descriptor and literal arguments. Never invoke in foreground."""
+        return await invoke("write",capability,descriptor_sha256,arguments)
+
+    return [workflow_platform_read,workflow_platform_write]
