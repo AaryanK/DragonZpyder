@@ -24,7 +24,7 @@ def test_fallback_titles_are_semantic_bounded_and_private():
         seed=titles.seed_title(message)
         assert seed.semantic_input is None and "huntertwo" not in seed.fallback and "example" not in seed.fallback
     assert titles.seed_title("Как работает автоматизация?").fallback=="Новый вопрос"
-    assert titles.valid_generated_title("Unknown unrelated planet",mail) is None
+    assert titles.valid_generated_title("Unknown unrelated planet",mail)=="Unknown unrelated planet"
     assert titles.valid_generated_title("Gmail review 123",mail) is None
     assert titles.valid_generated_title("Gmail review with a ridiculous number of words in the title",mail) is None
     started=monotonic()
@@ -183,7 +183,7 @@ def test_schedule_is_opportunistic_and_capped_without_awaiting_provider(monkeypa
     ("Alice on seasons",None),
     ("Secret token 12345",None),
     ("General question",None),
-    ("Gmail inbox review",None),
+    ("Gmail inbox review","Gmail inbox review"),
 ])
 def test_live_seasons_question_accepts_genuine_concept_not_literal_copy(title,expected):
     # Exact synthetic first question from the post-deployment test. The
@@ -223,11 +223,11 @@ def test_title_diagnostics_correlate_outcome_without_prompt_or_title_text(monkey
         assert "Why Earth has seasons" not in caplog.text and "warmer summers" not in caplog.text
         cid2=uuid4(); rid2=uuid4()
         await titles.create(db,owner=owner,conversation_id=cid2,seed=seed,request_id=rid2)
-        model.ainvoke.return_value=SimpleNamespace(content="Gmail inbox review")
+        model.ainvoke.return_value=SimpleNamespace(content="Gmail")
         await titles._summarize(**{**kwargs,"conversation_id":cid2,"request_id":rid2})
         assert db.rows[cid2]["title"]==seed.fallback
-        assert f"request_id={rid2} outcome=fallback reason=ungrounded" in caplog.text
-        assert "Gmail inbox review" not in caplog.text
+        assert f"request_id={rid2} outcome=fallback reason=generic_or_length" in caplog.text
+        assert "Gmail" not in caplog.text
         await rename_conversation(db,owner=owner,conversation_id=cid2,title="My title")
         await titles._summarize(**{**kwargs,"conversation_id":cid2,"request_id":rid2})
         assert f"request_id={rid2} outcome=skipped reason=fence_changed" in caplog.text
@@ -281,7 +281,7 @@ def test_privacy_and_ungrounded_names_preserved():
     seed=titles.seed_title("What do you know about DragonZpyder from our previous conversations?")
     assert titles.valid_generated_title("Alice on DragonZpyder",seed) is None
     assert titles.valid_generated_title("DragonZpyder with Alice",seed) is None
-    assert titles.valid_generated_title("Unknown unrelated topic",seed) is None
+    assert titles.valid_generated_title("Unknown unrelated topic",seed)=="Unknown unrelated topic"
     assert titles.valid_generated_title("Gateway token 1234",seed) is None
     assert "alice" not in (titles.seed_title("Discuss Alice's project").semantic_input or "")
 
@@ -388,3 +388,23 @@ def test_real_postgres_legacy_title_upgrade_and_owner_refinement(monkeypatch):
             await db.execute(f'SET search_path TO public; DROP SCHEMA "{schema}" CASCADE')
             await db.close()
     asyncio.run(check())
+
+
+def test_short_appearance_title_and_bounded_evidence(monkeypatch):
+    seed=titles.seed_title("Can you change my UI and the fonts to be different and a beautiful one?")
+    assert seed.fallback=="Customize chat appearance"
+    assert titles.valid_generated_title("Beautiful Typography Design",seed)=="Beautiful typography design"
+    assert titles.valid_generated_title("Customize Fonts",seed)=="Customize fonts"
+    assert titles.valid_generated_title("Typography",seed) is None
+    assert titles.valid_generated_title("One two three four five six seven eight",seed) is None
+    monkeypatch.delenv("DRAGONZPYDER_TITLE_TRACE_CANDIDATE_ENABLED",raising=False)
+    assert titles.title_trace_metadata(outcome="updated",reason="committed",seed=seed,candidate="Customize Chat Appearance")["title_candidate_state"]=="disabled"
+    monkeypatch.setenv("DRAGONZPYDER_TITLE_TRACE_CANDIDATE_ENABLED","1")
+    captured=titles.title_trace_metadata(outcome="updated",reason="committed",seed=seed,candidate="Customize Chat Appearance")
+    assert captured["title_candidate"]=="Customize Chat Appearance"
+    assert captured["title_fallback"]==seed.fallback
+    for candidate in ("Sony Liv","Alice","password secret","sk-123456789","Some unfamiliar words","person@example.com"):
+        meta=titles.title_trace_metadata(outcome="fallback",reason="unsafe_shape",seed=seed,candidate=candidate)
+        assert meta["title_candidate_state"]=="redacted"
+        assert "title_candidate" not in meta
+    assert titles.title_trace_metadata(outcome="fallback",reason="unknown-private-output",seed=seed) is None

@@ -82,3 +82,18 @@ pricing and retention qualification. Keep high-cardinality IDs in events,
 never metrics labels. Require machine-readable graph causality, explicit
 authority/effect/verification evidence, and independent request outcome
 before advertising a comprehensive observability product.
+
+## Optional conversation title observations
+
+A terminal title-generation observation is separately correlated to the exact
+completed owner/request/conversation. It carries a fixed outcome and reason,
+duration, observation time, an allowlisted fallback where applicable, and a
+candidate-state label. It is not a chat objective failure and uses a separate
+synthetic attempt identity, not invented cross-attempt causality. Candidate
+capture additionally requires `DRAGONZPYDER_TITLE_TRACE_CANDIDATE_ENABLED=1`.
+Only exact, bounded ASCII candidate text whose words are in the reviewed public
+vocabulary is admitted. Unfamiliar words, personal details, credentials and
+non-reviewed language candidates are redacted rather than copied to telemetry.
+Candidate capture is off by default. Existing owner/admin evidence permissions,
+seven-day retention, and fail-open behavior apply; no new DDL is introduced.
+The stored title itself remains user-owned; telemetry is only an observation.

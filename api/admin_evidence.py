@@ -1482,12 +1482,33 @@ from agent_platform.request_trace import (
     _BOOLEAN_FIELDS as _TRACE_BOOLEANS, _FIXED_FIELDS as _TRACE_ENUMS,
 )
 from agent_platform.run_telemetry import _GRAPH_EXCEPTION_KIND as _TRACE_EXCEPTION_KINDS, _DIAGNOSTIC_CODES as _TRACE_CODES
+from agent_platform.conversation_titles import (_TITLE_TRACE_WORDS, _TITLE_TRACE_REASONS,
+    _TITLE_TRACE_OUTCOMES, _TITLE_TRACE_CANDIDATE_STATES)
 
 
 def _trace_literals(values):
     # All callers pass producer-owned constants, never query or provider text.
     return ",".join("'" + value.replace("'","''") + "'" for value in sorted(values))
 
+
+def _title_trace_text_sql(key):
+    # Recheck the same narrow vocabulary and bounded shape at projection.
+    # Do not allow storage text or metadata from other stages to bypass policy.
+    source=f"e.metadata->>'{key}'"
+    return (f"e.stage='title_generation' AND length({source}) BETWEEN 2 AND 48 "
+            f"AND {source} ~ '^[A-Za-z]+( [A-Za-z]+){{0,9}}$' "
+            f"AND NOT EXISTS (SELECT 1 FROM regexp_split_to_table(lower({source}),' ') AS title_word "
+            f"WHERE title_word NOT IN ({_trace_literals(_TITLE_TRACE_WORDS)}))")
+
+
+_TITLE_CANDIDATE_VALID=_title_trace_text_sql("title_candidate")
+_TITLE_TRACE_METADATA=[
+    f"'title_outcome',CASE WHEN e.stage='title_generation' AND e.metadata->>'title_outcome' IN ({_trace_literals(_TITLE_TRACE_OUTCOMES)}) THEN e.metadata->'title_outcome' END",
+    f"'title_reason',CASE WHEN e.stage='title_generation' AND e.metadata->>'title_reason' IN ({_trace_literals(_TITLE_TRACE_REASONS)}) THEN e.metadata->'title_reason' END",
+    f"'title_fallback',CASE WHEN {_title_trace_text_sql('title_fallback')} THEN e.metadata->'title_fallback' END",
+    f"'title_candidate',CASE WHEN e.metadata->>'title_candidate_state'='captured' AND {_TITLE_CANDIDATE_VALID} THEN e.metadata->'title_candidate' END",
+    f"'title_candidate_state',CASE WHEN e.stage='title_generation' AND e.metadata->>'title_candidate_state' IN ({_trace_literals(_TITLE_TRACE_CANDIDATE_STATES)}) THEN CASE WHEN e.metadata->>'title_candidate_state'='captured' AND NOT COALESCE(({_TITLE_CANDIDATE_VALID}),false) THEN to_jsonb('redacted'::text) ELSE e.metadata->'title_candidate_state' END END",
+]
 
 _TRACE_METADATA = ",".join(
     [f"'{key}',CASE WHEN jsonb_typeof(e.metadata->'{key}')='number' AND e.metadata->>'{key}' ~ '^[0-9]{{1,10}}$' THEN e.metadata->'{key}' END"
@@ -1496,6 +1517,7 @@ _TRACE_METADATA = ",".join(
        for key in sorted(_TRACE_BOOLEANS)]
     + [f"'{key}',CASE WHEN e.metadata->>'{key}' IN ({_trace_literals(values)}) THEN e.metadata->'{key}' END"
        for key,values in sorted(_TRACE_ENUMS.items())]
+    + _TITLE_TRACE_METADATA
     + ["'schema_shape_sha256',CASE WHEN e.metadata->>'schema_shape_sha256' ~ '^[0-9a-f]{64}$' THEN e.metadata->'schema_shape_sha256' END"]
 )
 REQUEST_TRACE_EVENTS = f"""
