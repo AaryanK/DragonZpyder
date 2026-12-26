@@ -153,15 +153,16 @@ jobs:
       - name: Verify desktop/mobile interactions, readable UI, and mode-switch safety
         working-directory: web/frontend
         run: npm run test:e2e
-      # Reviewed PI06 personalization reference: run 49481435232 (615b98b).
-      # All 122 functional tests passed; the reviewed settings screenshots add
-      # device text size and high contrast. All sixteen comparisons and the
-      # original thresholds remain mandatory. Replace only after visual review.
+      # Reviewed workflow/consent/navigation reference: run 51870085779 (6663c686).
+      # All 158 functional tests passed; all sixteen screenshots were visually reviewed.
+      # The mobile core navigation and loaded composer catalog are verified, and all
+      # differences reflect intentional UI changes. Keep all sixteen checks and original
+      # thresholds mandatory. Replace only after visual review.
       - name: Download fixed visual reference
         uses: actions/download-artifact@v4
         with:
           name: dragonzpyder-fe15-visual-review
-          run-id: ${{ vars.DZ_VISUAL_BASELINE_RUN_ID || '49481435232' }}
+          run-id: ${{ vars.DZ_VISUAL_BASELINE_RUN_ID || '51870085779' }}
           github-token: ${{ github.token }}
           path: web/frontend/visual-reference
       - name: Compare all sixteen desktop and mobile screenshots
