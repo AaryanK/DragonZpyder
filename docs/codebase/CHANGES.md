@@ -1,5 +1,9 @@
 # Codebase change records
 
+## 2026-12-26 — Review new human-only route inventory
+
+- `docs/codebase/HUMAN_CAPABILITY_PARITY.json`: Review and classify additional native HTTP endpoints as human or runtime protocol only; no implicit model authority or permission change.
+
 ## 2026-12-26 — Clear memory controls and reviewed project deletion
 
 - `.github/workflows/dragonzpyder-api.yml`: Include project deletion confirmation and isolated PostgreSQL contract tests in existing CI jobs.

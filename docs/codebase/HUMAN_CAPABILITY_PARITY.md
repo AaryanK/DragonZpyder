@@ -57,3 +57,5 @@ or claimed success when an unlisted/stale conversation or non-unique message is 
 ## Verified recall repair
 
 The prior raw saver tuple reader missed fresh Deep Agents DeltaChannel messages; actual graph state hydration retrieves them without inference. A disposable PostgreSQL 16.2 saver and metadata fixture verified exact recent and older title-matched owner excerpts after saver restart, current/foreign thread exclusion, no saved-memory entry and consent revocation. A real in-memory saver graph exercised the composite natural request through a scripted user-history tool call, including typed aggregate telemetry; not a live model benchmark. Candidate budget stays bounded: eight recent plus four additional title matches, six-second checkpoint-read window, optional separately bounded local embedding. Coverage is explicitly partial if candidates are unavailable or bounds reached; not an exhaustive searchable index. No raw query, historical text/title, message ID or owner enters the new telemetry boundaries.
+
+Project deletion impact preview and exact confirmation remain human management controls; the native create/list capability cannot delete.
