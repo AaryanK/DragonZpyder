@@ -6240,3 +6240,7 @@ Production acceptance after PR #387 showed repeated schema failures, including p
 - `web/frontend/tests/voice-orb.spec.js`: Exercise microphone failure recovery and presentation controls. Evaluation remains gated.
 - `web/main.py`: Relay bounded authenticated recognition WebSockets. Evaluation remains gated.
 - `web/requirements.txt`: Pin reviewed streaming transport dependencies and MessagePack support as applicable. Evaluation remains gated.
+
+## 2026-12-26 — Library quota compatibility and visual review
+- `web/frontend/src/NativeFileLibrary.jsx`: Render authoritative quota estimates only when server reports valid counters; compact truthful unavailable/reading status preserves files layout on older servers. Maintain existing card size presentation and show precise binary units in quota.
+- `web/frontend/tests/native-routing.spec.js`: Preserve the sixteen screenshot gate; explicitly assert unknown quota in legacy fixture and actual full quota/value/mobile overflow in supported fixture.
