@@ -1,5 +1,12 @@
 # Codebase change records
 
+## 2026-12-26 — Semantic title qualification and categorical diagnostics
+
+- `api/agent_platform/conversation_titles.py`: Accept reviewed shared concept families in addition to literal lexical anchors. Earth's seasons, warm summers and cold winters map to the same subject, even when the user's question omits the word seasons. Preserve a specific local fallback for natural science and media/image/spreadsheet tasks, safe sentence case and limited public celestial possessives; normalize one balanced display wrapper without admitting arbitrary markdown or private names. Keep the approved 96-token, 12-second, post-response metered call and owner/request/fallback compare-and-set unchanged. Correlate fixed admission, inference, validation and CAS update outcomes to the original request ID without logging prompt, model output or title.
+- `api/tests/test_conversation_titles.py`: Reproduce the exact synthetic live seasons question and plausible accurate paraphrases, verify unsafe private names/credentials and unrelated subjects remain rejected, qualify meaningful image and mixed-media fallback and verify private-safe outcome diagnostics plus manual rename fence.
+
+Live evidence at deployed 1078e781: the first question completed and a second correlated model call returned successfully, but the title stayed General question. The previous literal-token gate rejects legitimate conceptual summaries of that exact question. Exact returned title/update reason was not available in retained diagnostics. This patch fixes the demonstrated rejection class and adds the missing causal evidence; live requalification remains required.
+
 ## 2026-12-26 — Reviewed connected-app Settings visual reference
 
 - `.github/workflows/web.yml`: Pin run 51876638666 at 653d644a after all 158 functional browser tests passed and all sixteen screenshots were reviewed. Apps/Settings and composer changes reflect automatic context, connection management and clearer scope controls; preserve all original pixel thresholds and comparison count.

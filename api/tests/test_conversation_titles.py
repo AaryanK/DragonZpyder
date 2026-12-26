@@ -45,6 +45,8 @@ class FakeDB:
             row=self.rows[cid]
             if (row["owner"],row["request"],row["title"])==(owner,rid,old):
                 row.update(title=new,request=None)
+                return "UPDATE 1"
+            return "UPDATE 0"
         return "OK"
     async def fetchval(self,query,*args):
         if "information_schema.columns" in query:return True
@@ -155,3 +157,69 @@ def test_schedule_is_opportunistic_and_capped_without_awaiting_provider(monkeypa
         await asyncio.gather(*list(titles._jobs))
         assert db.rows[cid]["title"]=="Unread Gmail messages"
     asyncio.run(check())
+
+@pytest.mark.parametrize("title,expected",[
+    ("Why Earth has seasons","Why Earth has seasons"),
+    ("The cause of seasons","The cause of seasons"),
+    ("Seasonal temperature changes","Seasonal temperature changes"),
+    ("Earth’s seasonal changes","Earth's seasonal changes"),
+    ("Why Summer and Winter Happen","Why summer and winter happen"),
+    ("**Why Earth has seasons**","Why Earth has seasons"),
+    ("\"Why we have seasons\"","Why we have seasons"),
+    ("John's seasonal changes",None),
+    ("Seasons with Alice",None),
+    ("Alice on seasons",None),
+    ("Secret token 12345",None),
+    ("General question",None),
+    ("Gmail inbox review",None),
+])
+def test_live_seasons_question_accepts_genuine_concept_not_literal_copy(title,expected):
+    # Exact synthetic first question from the post-deployment test. The
+    # scientifically correct term "seasons" does not occur verbatim in it.
+    question=("Explain to a curious beginner why we experience warmer summers and colder winters, "
+        "even though our planet moves closer to and farther from the sun. Give one everyday analogy "
+        "in three sentences. No tools.")
+    seed=titles.seed_title(question)
+    assert seed.fallback=="Why seasons change"
+    assert seed.semantic_input and "seasons" not in seed.semantic_input
+    assert titles.valid_generated_title(title,seed)==expected
+
+
+def test_meaningful_native_media_fallback_without_private_attachment_data():
+    assert titles.seed_title("Describe the image and identify its marker.").fallback=="Image interpretation"
+    combined=titles.seed_title("Analyze the selected image and CSV data.")
+    assert combined.fallback=="Image and spreadsheet analysis"
+    assert "csv" in combined.semantic_input
+    seed=titles.seed_title("Describe the image screenshot.png from my confidential folder")
+    assert seed.semantic_input is None and seed.fallback=="Image interpretation"
+
+
+def test_title_diagnostics_correlate_outcome_without_prompt_or_title_text(monkeypatch,caplog):
+    monkeypatch.setattr(titles,"_READY",True)
+    async def check():
+        db=FakeDB(); owner="fixture-owner"; cid=uuid4(); rid=uuid4()
+        seed=titles.seed_title("Explain warmer summers and colder winters")
+        @asynccontextmanager
+        async def factory():
+            yield db
+        await titles.create(db,owner=owner,conversation_id=cid,seed=seed,request_id=rid)
+        model=SimpleNamespace(ainvoke=AsyncMock(return_value=SimpleNamespace(content="Why Earth has seasons")))
+        kwargs={"model":model,"seed":seed,"db_factory":factory,"authorize":AsyncMock(),"owner":owner,"conversation_id":cid,"request_id":rid}
+        await titles._summarize(**kwargs)
+        assert db.rows[cid]["title"]=="Why Earth has seasons"
+        assert f"request_id={rid} outcome=updated reason=committed" in caplog.text
+        assert "Why Earth has seasons" not in caplog.text and "warmer summers" not in caplog.text
+        cid2=uuid4(); rid2=uuid4()
+        await titles.create(db,owner=owner,conversation_id=cid2,seed=seed,request_id=rid2)
+        model.ainvoke.return_value=SimpleNamespace(content="Gmail inbox review")
+        await titles._summarize(**{**kwargs,"conversation_id":cid2,"request_id":rid2})
+        assert db.rows[cid2]["title"]==seed.fallback
+        assert f"request_id={rid2} outcome=fallback reason=ungrounded" in caplog.text
+        assert "Gmail inbox review" not in caplog.text
+        await rename_conversation(db,owner=owner,conversation_id=cid2,title="My title")
+        await titles._summarize(**{**kwargs,"conversation_id":cid2,"request_id":rid2})
+        assert f"request_id={rid2} outcome=skipped reason=fence_changed" in caplog.text
+        assert db.rows[cid2]["title"]=="My title"
+    import logging
+    with caplog.at_level(logging.INFO,logger=titles.log.name):
+        asyncio.run(check())
