@@ -750,8 +750,11 @@ def test_gmail_attachment_exact_review_reuses_draft_and_only_approved_dispatch(m
         "required":["to","subject","body"],"additionalProperties":False}
     grant=broker.McpGrant(alias,endpoint("gmail"),frozenset({"gmailmcp.googleapis.com"}),{"Authorization":"Bearer fixture-token"},
                          frozenset({"send_message"}),"sdk_auto")
-    tool=SimpleNamespace(name=broker.tool_alias(alias,"send_message"),args_schema=schema,description="Fixture Gmail send")
-    tool.ainvoke=AsyncMock(return_value={"structuredContent":{"id":"fixture-send"}})
+    from agent_platform.mcp_network_boundary import RestrictedTool
+    tool=RestrictedTool(grant,{"name":"send_message","schema":schema,"description":"Fixture Gmail send"})
+    tool.name=broker.tool_alias(alias,"send_message")
+    tool.ainvoke=AsyncMock(side_effect=AssertionError("Never bypass reviewed binary transport"))
+    tool.ainvoke_artifact_bound=AsyncMock(return_value={"structuredContent":{"id":"fixture-send"}})
     monkeypatch.setattr(actions,"resolve",AsyncMock(return_value=({"label":"Fixture Gmail","automatic_actions":True},policy,grant,tool)))
     async def readback(manager,*,owner,payload,sent,arguments,authorize):
         from agent_platform.workspace_results import gmail_sent_metadata
@@ -779,7 +782,7 @@ def test_gmail_attachment_exact_review_reuses_draft_and_only_approved_dispatch(m
             assert draft["arguments"]["attachments"][0]["sha256"]==info["sha256"]
             assert "content" not in draft["arguments"]["attachments"][0]
             assert (await actions.prepare(manager,**kw))["action_id"]==draft["action_id"]
-            assert tool.ainvoke.await_count==0
+            assert tool.ainvoke.await_count==0 and tool.ainvoke_artifact_bound.await_count==0
             with pytest.raises(connections.ConnectionDenied):
                 await actions.prepare(manager,**{**kw,"arguments":{**args,"to":["wrong@example.test"]}})
             with pytest.raises(PermissionError):
@@ -792,13 +795,13 @@ def test_gmail_attachment_exact_review_reuses_draft_and_only_approved_dispatch(m
                 await actions.prepare(manager,**{**kw,"artifact_context":None})
             approve={"owner":owner,"aid":UUID(draft["action_id"]),"approval_digest":draft["approval_digest"],"authorize":AsyncMock()}
             with pytest.raises(connections.ConnectionDenied):await actions.approve(manager,**approve,routine_request=routine)
-            assert tool.ainvoke.await_count==0
+            assert tool.ainvoke.await_count==0 and tool.ainvoke_artifact_bound.await_count==0
             approved=await actions.approve(manager,**approve)
             assert approved["state"]=="completed" and approved["receipt"]["sent_readback"]["status"]=="sent_metadata_verified"
-            assert tool.ainvoke.await_count==1
+            assert tool.ainvoke.await_count==0 and tool.ainvoke_artifact_bound.await_count==1
             assert (await actions.prepare(manager,**kw))["state"]=="completed"
             with pytest.raises(connections.ConnectionDenied):await actions.approve(manager,**approve)
-            assert tool.ainvoke.await_count==1
+            assert tool.ainvoke.await_count==0 and tool.ainvoke_artifact_bound.await_count==1
             # A plain exact send still follows its existing routine policy.
             plain=await actions.prepare(manager,owner=owner,alias=alias,capability="send_message",arguments=args,
                 conversation_id=cid,routine_request=(uuid4(),"Send plain mail to dad@example.test"))
