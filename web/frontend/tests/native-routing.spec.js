@@ -4977,4 +4977,5 @@ test("natural mixed workflow request shows pinned graph scope and actual bound d
  await expect(review.getByRole("region",{name:"Workflow dependency graph"}).locator(".fe15-graph-node")).toHaveCount(3);
  await expect(review.getByRole("button",{name:"Confirm schedule"})).toBeEnabled();
  expect(sent).toHaveLength(1);expect(sent[0].message).not.toContain("confirm workflow");
+ expect(sent[0].mcp_connection_ids||[]).toEqual([]);
 });

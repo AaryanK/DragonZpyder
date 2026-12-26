@@ -145,7 +145,7 @@ async def prepare_dag_schema():
 
 def mixed_enabled():
     """Separate operator gate; pure preview behavior is unchanged."""
-    return os.getenv("DRAGONZPYDER_NATIVE_MIXED_DAG_ENABLED") == "1"
+    return enabled() and os.getenv("DRAGONZPYDER_NATIVE_MIXED_DAG_ENABLED") == "1"
 
 
 def inference_enabled():
@@ -264,6 +264,43 @@ def mcp_accounts(phases):
                 raise WorkflowPlanRejected("dag_mcp_literal_identity_required")
             accounts.add(alias)
     return accounts
+
+
+def proposal_mcp_inventory(rows,selected,automatic,reviewed):
+    """Read-only discovery ceiling from this owner's current authenticated inventory.
+
+    Existing manual selection is restrictive. Automatic aliases were already
+    chosen by automatic_chat_accounts (unique opted-in accounts). Neither
+    selection supplies durable authorization; a frozen plan confirmation and
+    current scheduled provider policy are still mandatory.
+    """
+    allowed=set(selected) if selected else set(automatic)
+    return {r["connection_id"]:frozenset(reviewed[r["provider_id"]].scheduled_tools)
+            for r in rows if r["connection_id"] in allowed and r["status"]=="active"
+            and r["provider_id"] in reviewed}
+
+
+def workflow_mcp_schema_candidates(tools):
+    """Retain reviewed bindings and omit only foreground-only broker read schemas."""
+    from .capability_hub import declared_workflow_contracts
+    from .mcp_managed_catalog import MCP_READ_WORKFLOW_CONTRACTS
+    contracts=declared_workflow_contracts(tools)
+    return [t for t in tools if t.name not in MCP_READ_WORKFLOW_CONTRACTS or t.name in contracts]
+
+
+def reviewed_proposal_accounts(phases,selected,inventory=None):
+    from .native_workflows import WorkflowPlanRejected
+    aliases=mcp_accounts(phases)
+    # Older callers retain exact selected-account-only behavior.
+    allowed=set(selected) if selected or inventory is None else set(inventory)
+    if not aliases<=allowed or inventory is not None and not aliases<=set(inventory):
+        raise WorkflowPlanRejected("dag_mcp_exact_account_selection_required")
+    if inventory is not None:
+        for phase in phases:
+            for step in phase.tool_chain.steps if phase.tool_chain else ():
+                if step.tool in {"describe_tool","invoke_tool"} and step.arguments["tool_name"] not in inventory[step.arguments["provider_id"]]:
+                    raise WorkflowPlanRejected("dag_mcp_tool_not_scheduled")
+    return sorted(aliases)
 
 
 def validate_mixed(plan, contracts, deny):

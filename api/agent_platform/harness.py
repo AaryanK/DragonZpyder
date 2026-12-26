@@ -648,6 +648,13 @@ def build_computer_harness(model, checkpointer, *, computer_run=None, computer_a
         # primitive is exposed for foreground model calls. Reuse these exact
         # scoped web tools rather than constructing a second research scope.
         raw_mcp_candidates = [t for t in (delegated_tools or []) if t.name in MCP_PRIMITIVE_NAMES]
+        # Automatic foreground broker reads are not durable contracts. The
+        # workflow discovery callback may supply a separate scheduled schema for
+        # those two reviewed primitives. Keep the original foreground tool
+        # unchanged, but omit its unreviewed workflow-discovery candidate.
+        from .native_dag import mixed_enabled,workflow_mcp_schema_candidates
+        if workflow_discover is not None and mixed_enabled():
+            raw_mcp_candidates=workflow_mcp_schema_candidates(raw_mcp_candidates)
         candidates=[*tools, *raw_mcp_candidates]
         if workflow_discover is None:
             candidates.extend(state_tools())

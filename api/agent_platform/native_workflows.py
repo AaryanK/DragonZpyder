@@ -1112,7 +1112,7 @@ def native_workflow_tools(*,owner,session_hash,conversation_id,request_id,
                           attachment_ids,mcp_connection_ids,allow_computer,http,origin_budget=None,
                           dispatch_allowed=True,prepare_draft=None,claim=None,
                           cancel_allowed=None,draft_computer=False,client_surface=None,appearance_ready=False,media_allowed=False,client_timezone=None,
-                          origin_run_id=None,authorize_activation=None,recovery_started_at=None):
+                          origin_run_id=None,authorize_activation=None,recovery_started_at=None,draft_mcp_accounts=None):
     """Bind candidate tools; discovery is not permission to dispatch.
 
     First-party model-led turns supply a trusted consent decision and an inert
@@ -1169,7 +1169,10 @@ def native_workflow_tools(*,owner,session_hash,conversation_id,request_id,
         deterministic appearance_get and appearance_update with revision checks.
         Confirmed workflows may update the saved conversation layout using workspace_layout_get and workspace_layout_update with an exact literal layout and same-target expected_revision. Client rendering is separate. Confirmed workflows may update an existing saved dataset in this conversation using workspace_values_get and workspace_values_update. Shared applications may be read or updated with shared_application_get and shared_application_update using a literal application id and same-target revision, live ACL and verified readback. Freeze target identity; values may be literal or a typed scalar array from an earlier structured step. For recurring/event plans bind expected_revision from a same-target read in each wake; require the write step as acceptance evidence.
         Include every write step ID in required_tool_steps. Read-only MCP describe_tool and
-        invoke_tool use selected accounts and the exact discovered schema hash.
+        invoke_tool use selected accounts and the exact discovered schema hash. Unique opted-in app
+        accounts may be proposed in a reviewed mixed DAG without a manual picker; confirmation freezes
+        only accounts and calls actually used. Unavailable or ambiguous accounts need clarification, not
+        blanket reconnect instructions. The scheduled provider policy must permit the exact read.
         For an explicitly requested finite external action use describe_mcp_action in
         the current chat, then invoke_workflow_mcp_action in a deterministic plan.
         For compatible binary/text destinations use invoke_workflow_mcp_artifact_action,
@@ -1209,13 +1212,17 @@ def native_workflow_tools(*,owner,session_hash,conversation_id,request_id,
                     if use_computer and not (allow_computer or draft_computer):
                         raise WorkflowAdmissionRejected(403,"workflow_computer_unavailable","Future isolated compute unavailable")
                     stage="plan_validation"
-                    from .native_dag import mixed_enabled,mcp_accounts,artifact_enabled
+                    from .native_dag import mixed_enabled,mcp_accounts,reviewed_proposal_accounts,artifact_enabled
                     selected_accounts=mcp_connection_ids if execution_mode=="serial" else []
                     if execution_mode=="dag_v1" and mixed_enabled():
-                        aliases=mcp_accounts(phases)
-                        if not aliases <= set(mcp_connection_ids):
-                            raise WorkflowPlanRejected("dag_mcp_exact_account_selection_required")
-                        selected_accounts=sorted(aliases)
+                        inventory=draft_mcp_accounts
+                        if callable(inventory):
+                            aliases=mcp_accounts(phases)
+                            try:
+                                inventory=await inventory() if aliases else {}
+                            except Exception:
+                                raise WorkflowPlanRejected("dag_mcp_inventory_unavailable") from None
+                        selected_accounts=reviewed_proposal_accounts(phases,mcp_connection_ids,inventory)
                     draft=WorkflowPlan(objective=objective,execution_mode=execution_mode,phases=[WorkflowPhase.model_validate(p.model_dump()) for p in phases],
                         start_after_minutes=start_after_minutes,start_after_seconds=start_after_seconds,start_at=start_at,
                         conversation_id=conversation_id,request_id=request_id,

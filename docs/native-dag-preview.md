@@ -288,3 +288,21 @@ graphs, remote business-effect readback/reconciliation, cost/fairness soak,
 and live natural-language/browser/Computer/connector acceptance. Never infer
 that a tool is available or safe for durable execution from its foreground
 schema alone.
+
+
+### Natural connector selection (proposal only)
+
+A mixed DAG proposal can now select exact aliases from the existing unique,
+active, explicitly opted-in automatic chat account inventory even when there
+was no manual app picker selection. Manual selection or selected-only mode
+remains restrictive. Proposal discovery exposes only the existing scheduled
+read schema for current reviewed providers; it does not invoke a read, refresh
+tokens unnecessarily or broaden foreground tools. Before producing a plan,
+the server revalidates owner/session, intersection with the original account
+inventory, current provider policy and exact scheduled read names. It freezes
+only aliases referenced by literal identities in the reviewed plan, never all
+available accounts. Multiple same-provider accounts, revoked connection,
+unknown alias or unscheduled tool produce explicit admission denial. Exact
+action plans still require confirmation before scheduling; automatic read
+opt-in never becomes durable write consent. Every actual wake and broker call
+continues to enforce current selected-account authority.

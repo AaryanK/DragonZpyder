@@ -1,5 +1,14 @@
 # Codebase change records
 
+## 2026-12-26 — Propose exact unambiguous scheduled accounts without manual picker
+
+- `api/agent_platform/native_dag.py`: Restrict candidate account inventory to authenticated current active records and exact reviewed scheduled tool names; automatic discovery is only a proposal ceiling.
+- `api/agent_platform/native_workflows.py`: Revalidate proposal candidates and freeze only explicitly referenced account aliases; deny ambiguous or unavailable reads before scheduling.
+- `api/agent_platform/first_party_chat.py`: Reuse authorized unique opted-in account discovery for schema-only scheduled proposals with fresh owner/account revalidation and no durable grant.
+- `api/agent_platform/harness.py`: Remove only unreviewed foreground broker read schemas from the workflow discovery candidate projection when the mixed gate is active; actual foreground bindings remain unchanged.
+- `api/tests/test_native_dag_postgres.py`: Verify proposal-only Gmail/Calendar account selection, manual restriction, ambiguity/revocation, exact action draft with zero scheduling, and actual broker disconnected account denial.
+- `web/frontend/tests/native-routing.spec.js`: Assert ordinary natural prompt requires no manual MCP picker before showing the server-owned exact mixed-plan review.
+
 ## 2026-12-26 — Gated DAG one-shot inference and exact artifact handoff
 
 - `api/agent_platform/capability_hub.py`: Add explicit metered inference effect classification; no continuation or blind replay of that effect.

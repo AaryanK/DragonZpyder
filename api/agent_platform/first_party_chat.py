@@ -4511,6 +4511,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     if chosen and not mcp_ready:
         raise HTTPException(503, "User-scoped MCP connections unavailable")
     automatic = ()
+    workflow_draft_mcp={}
     public_entries = ()
     if mcp_ready:
         from .mcp_managed_catalog import managed_catalog_tools, automatic_chat_accounts, app_directory_tools
@@ -4540,10 +4541,14 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         if discover_apps:
             try:
                 require_gate()
-                automatic = automatic_chat_accounts(await manager.list_connections(user), chosen, reviewed_providers(),
+                connection_rows=await manager.list_connections(user)
+                reviewed=reviewed_providers()
+                automatic = automatic_chat_accounts(connection_rows, chosen, reviewed,
                     selected_only=payload.mcp_connection_mode=="selected_only")
                 if recovery_scope is not None:
                     automatic=tuple(a for a in automatic if a in recovery_scope["automatic"])
+                from .native_dag import proposal_mcp_inventory
+                workflow_draft_mcp=proposal_mcp_inventory(connection_rows,chosen,automatic,reviewed)
                 tools.extend(app_directory_tools(manager=manager, owner=user,
                     selected_account_ids=chosen, authorize=authorize_apps,live_actions=live_actions,
                     selected_only=payload.mcp_connection_mode=="selected_only" or bool(chosen),
@@ -4552,6 +4557,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             except Exception:
                 # Unavailable connector metadata must not break ordinary chat.
                 automatic = ()
+                workflow_draft_mcp={}
                 logging.getLogger("uvicorn.error").info("MCP app directory unavailable")
         if chosen or automatic or public_entries:
             try:
@@ -4694,6 +4700,25 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                             await claim_workflow_activation(claim_db,owner=user,cid=conversation_id,
                                 root=workflow_origin,kind=kind,target=target,mode=mode)
 
+                async def current_workflow_draft_mcp():
+                    if not workflow_draft_mcp:
+                        return {}
+                    if recovery_authority is not None:
+                        await recovery_authority()
+                    elif await _owner(request,changing=True)!=user:
+                        raise PermissionError("Workflow authority revoked")
+                    await native.verify_authority(user,session_hash)
+                    from .mcp_connections import reviewed_providers
+                    from .mcp_managed_catalog import automatic_chat_accounts
+                    from .native_dag import proposal_mcp_inventory
+                    rows=await manager.list_connections(user)
+                    policies=reviewed_providers()
+                    available=automatic_chat_accounts(rows,chosen,policies,
+                        selected_only=payload.mcp_connection_mode=="selected_only")
+                    # Never widen the original request's discovery ceiling.
+                    current=proposal_mcp_inventory(rows,chosen,[a for a in available if a in automatic],policies)
+                    return {a:names & workflow_draft_mcp[a] for a,names in current.items() if a in workflow_draft_mcp}
+
                 async def prepare_workflow_draft(kind,plan,cron=None):
                     if kind=="finite" and recurring_consent:
                         raise ToolException("Recurring intent cannot be substituted with a finite workflow")
@@ -4736,7 +4761,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                         dispatch_allowed=direct_consent and not recurring_consent and not computer_only,
                         prepare_draft=prepare_workflow_draft,claim=claim_workflow,
                         cancel_allowed=lambda goal:_workflow_command(payload.message,"cancel")==goal,
-                        draft_computer=computer_run is not None,
+                        draft_computer=computer_run is not None,draft_mcp_accounts=current_workflow_draft_mcp,
                         client_surface=(request.headers.get("x-dz-client-surface")
                             if SURFACES.recognizes("dragonzpyder",request.headers.get("x-dz-client-surface")) else None),
                         client_timezone=client_timezone,
@@ -5062,6 +5087,17 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                     candidates=await REGISTRY.bind(scope,BindingContext(
                         user,authorize_discovery,_conversation_db,request.app.state,payload.request_id,
                         tuple(payload.attachment_ids),run_telemetry),REGISTRY.declarations(scope),discovery=True)
+                    from .native_dag import mixed_enabled
+                    if mixed_enabled() and automatic and not chosen:
+                        current=await current_workflow_draft_mcp()
+                        selected=[alias for alias in automatic if current.get(alias)]
+                        if selected:
+                            from .mcp_managed_catalog import MCP_READ_WORKFLOW_CONTRACTS
+                            # These bound objects are used only by workflow discovery to
+                            # describe schemas, not inserted into the foreground harness.
+                            scheduled=await managed_catalog_tools(manager=manager,owner=user,
+                                selected_account_ids=selected,scheduled=True,authorize=authorize_discovery)
+                            candidates.extend(t for t in scheduled if t.name in MCP_READ_WORKFLOW_CONTRACTS)
                     if artifacts.enabled():
                         candidates.extend(artifacts.native_tools(_conversation_db,owner=user,
                             allowed_ids=payload.attachment_ids,run_id=artifact_run,authorize=authorize_discovery))
