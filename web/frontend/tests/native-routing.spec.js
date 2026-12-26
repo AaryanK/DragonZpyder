@@ -74,6 +74,7 @@ test("native Agent mode never calls the Operly proxy and scopes MCP aliases", as
   await expect(page.getByText("DragonZpyder native runtime")).toBeVisible();
   expect(chats.length).toBe(1);
   expect(chats[0].mcp_connection_ids).toEqual([alias]);
+  expect(chats[0].mcp_connection_mode).toBe("selected_only");
   expect(oldRoutes).toEqual([]);
 });
 
@@ -1817,8 +1818,8 @@ test("Account settings loads MCP providers using the confirmed shared session",a
   await page.route("**/dz/internal/mcp/connections",r=>r.fulfill({json:{connections:[]}}));
   await page.route("**/dz/internal/mcp/actions",r=>r.fulfill({json:{enabled:false,actions:[]}}));
   await page.goto("/account");
-  await page.getByRole("button",{name:/Manage connections/}).click();
-  const panel=page.getByRole("dialog",{name:"DragonZpyder MCP connections"});
+  await page.getByRole("link",{name:/Manage connected apps/}).click();
+  const panel=page.getByRole("region",{name:"DragonZpyder MCP connections"});
   await expect(panel.getByText("GitHub",{exact:true})).toBeVisible();
   await expect(panel.locator('[data-provider-brand="github"]')).toBeVisible();
   await expect(panel.getByRole("button",{name:"Connect",exact:true})).toBeEnabled();
@@ -1870,41 +1871,94 @@ test("routine appearance execution stays behind one receipt disclosure after the
 });
 
 
-test("MCP selection survives Account to Chat navigation and refresh, but not identity changes",async({page})=>{
-  const alias="c"+"a".repeat(30), cid="00000000-0000-4000-8000-000000000193";
-  let accountId="mcp-fixture-account",calls=[];
+test("Settings owns connection management and optional chat scope is restrictive, conversation-scoped and owner-bound",async({page},testInfo)=>{
+  const alias="c"+"a".repeat(30),other="c"+"b".repeat(30),expired="c"+"d".repeat(30),cid="00000000-0000-4000-8000-000000000193",next="00000000-0000-4000-8000-000000000194";
+  let accountId="mcp-fixture-account",calls=[],conversations=[];
+  const accounts=[{connection_id:alias,status:"active",label:"GitHub fixture",provider_id:"github",automatic_chat:true,automatic_actions:false,scopes:["repo:read"]},{connection_id:other,status:"active",label:"Gmail fixture",provider_id:"googlegmail",automatic_chat:true,automatic_actions:false,scopes:["https://www.googleapis.com/auth/gmail.readonly"]},{connection_id:expired,status:"revoked",label:"Past Gmail",provider_id:"googlegmail",scopes:[]}];
   await page.context().addCookies([{name:"__Host-dz_csrf",value:"mcp-fixture-csrf",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
   await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{id:accountId,display_name:"Fixture account",email:"fixture@example.test"}}));
   await page.route("**/dz/recovery/status",r=>r.fulfill({json:{enabled:false}}));
   await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
   await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{}}));
   await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
-  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations}}));
+  await page.route("**/dz/v2/personal/conversations/*/messages",r=>r.fulfill({json:{messages:[{role:"assistant",content:"Fixture reply"}]}}));
   await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
-  await page.route("**/dz/internal/mcp/providers",r=>r.fulfill({json:{providers:[{provider_id:"github",description:"GitHub",requested_scopes:[]}]}}));
-  await page.route("**/dz/internal/mcp/connections",r=>r.fulfill({json:{connections:[{connection_id:alias,status:"active",label:"GitHub fixture",provider_id:"github",scopes:[]}]}}));
+  await page.route("**/dz/internal/mcp/providers",r=>r.fulfill({json:{providers:[{provider_id:"github",description:"GitHub",requested_scopes:[]},{provider_id:"googlegmail",description:"Gmail",requested_scopes:["https://www.googleapis.com/auth/gmail.readonly"]}]}}));
+  await page.route("**/dz/internal/mcp/connections",r=>r.fulfill({json:{connections:accounts}}));
   await page.route("**/dz/internal/mcp/actions",r=>r.fulfill({json:{enabled:false,actions:[]}}));
   await page.route("**/dz/v2/personal/chat",r=>{
-    calls.push(r.request().postDataJSON());
-    return r.fulfill({json:{conversation_id:cid,message:"Fixture reply",dispatch:"dragonzpyder_first_party",execution_receipts:{status:"completed",tool_names:[],failed_tool_count:0}}});
+    const body=r.request().postDataJSON();calls.push(body);
+    const id=body.conversation_id||(conversations.length?next:cid);
+    if(!conversations.some(c=>c.id===id))conversations.unshift({id,title:id===cid?"Original conversation":"New conversation"});
+    return r.fulfill({json:{conversation_id:id,message:"Fixture reply "+calls.length,dispatch:"dragonzpyder_first_party",execution_receipts:{status:"completed",tool_names:[],failed_tool_count:0}}});
   });
   await page.goto("/account");
-  await page.getByRole("button",{name:/Manage connections/}).click();
-  await page.getByRole("dialog",{name:"DragonZpyder MCP connections"}).getByRole("checkbox",{name:"GitHub fixture",exact:true}).check();
-  await page.goto("/app");
-  const indicator=page.locator("#composer").getByRole("button",{name:"Manage apps selected for chat"});
-  await expect(indicator).toContainText("Apps · 1");
+  await page.getByRole("link",{name:/Manage connected apps/}).click();
+  const settings=page.getByRole("region",{name:"Connected apps settings"});
+  await expect(settings.getByRole("heading",{name:"Connected apps",exact:true})).toBeVisible();
+  await expect(settings.getByRole("checkbox",{name:"Allow automatic chat reads for GitHub fixture"})).toBeChecked();
+  await expect(settings.getByRole("checkbox",{name:"GitHub fixture",exact:true})).toHaveCount(0);
+  await expect(settings.getByRole("checkbox",{name:"Allow foreground writes for Gmail fixture"})).toBeDisabled();
+  await settings.getByText(/Expired and disconnected apps/).click();
+  await expect(settings.getByText(/Past Gmail · Revoked/)).toBeVisible();
+  await settings.getByRole("searchbox",{name:"Search apps"}).fill("github");
+  await expect(settings.getByText("GitHub",{exact:true})).toBeVisible();
+  await settings.getByRole("searchbox",{name:"Search apps"}).fill("");
+  for(const width of [320,390,1365]){
+    await page.setViewportSize({width,height:850});
+    await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
+    await expect.poll(()=>settings.locator(".dz-settings-app-center").evaluate(el=>{const body=el.querySelector(".dz-center-body");return el.clientHeight>350&&body.clientHeight>=body.scrollHeight-1;})).toBe(true);
+    await page.evaluate(()=>scrollTo(0,0));
+    await page.screenshot({path:testInfo.outputPath("settings-connected-"+width+".png"),animations:"disabled",fullPage:true});
+  }
+  await page.getByRole("navigation",{name:"Settings navigation"}).getByRole("link",{name:"Back to chat"}).click();
+  const indicator=page.locator("#composer").getByRole("button",{name:"Chat app scope"});
+  await expect(indicator).toHaveText("Apps · Auto");
+  const send=async(text,n)=>{await page.locator("#message-input").fill(text);await page.locator("#composer").evaluate(form=>form.requestSubmit());await expect.poll(()=>calls.length).toBe(n);await expect(page.getByText("Fixture reply "+n,{exact:true})).toBeVisible();};
+  await send("Use relevant apps automatically",1);
+  expect(calls[0].mcp_connection_ids).toBeUndefined();
+  expect(calls[0].mcp_connection_mode).toBeUndefined();
+  await indicator.click();
+  const picker=page.getByRole("region",{name:"Chat app access"});
+  await expect(picker.getByRole("radio",{name:"Automatic (recommended)"})).toBeChecked();
+  await picker.getByRole("radio",{name:"Only chosen apps"}).check();
+  await picker.getByRole("checkbox",{name:/GitHub fixture/}).check();
+  await expect(picker.getByRole("checkbox",{name:/Gmail fixture/})).not.toBeChecked();
+  await page.keyboard.press("Escape");
+  await expect(indicator).toHaveText("Apps · 1");
+  await send("Only use this account",2);
+  expect(calls[1].mcp_connection_ids).toEqual([alias]);
+  expect(calls[1].mcp_connection_mode).toBe("selected_only");
   await page.reload();
-  await expect(indicator).toContainText("Apps · 1");
-  await page.locator("#message-input").fill("Read my repository");
-  await page.locator("#composer").evaluate(form=>form.requestSubmit());
-  await expect.poll(()=>calls.length).toBe(1);
-  expect(calls[0].mcp_connection_ids).toEqual([alias]);
+  await expect(indicator).toHaveText("Apps · 1");
+  await indicator.click();
+  await picker.getByRole("button",{name:"Clear chosen apps"}).click();
+  await page.keyboard.press("Escape");
+  await expect(indicator).toHaveText("Apps · None");
+  await send("No connected apps for this chat",3);
+  expect(calls[2].mcp_connection_mode).toBe("selected_only");
+  expect(calls[2].mcp_connection_ids).toEqual([]);
+  await page.locator("#new-chat").click();
+  await expect(indicator).toHaveText("Apps · Auto");
+  await send("New chat defaults to auto",4);
+  expect(calls[3].mcp_connection_mode).toBeUndefined();
+  expect(calls[3].mcp_connection_ids).toBeUndefined();
+  await page.locator("#sidebar").getByRole("button",{name:"Original conversation",exact:true}).click();
+  await expect(indicator).toHaveText("Apps · None");
+  for(const width of [320,390]){
+    await page.setViewportSize({width,height:850});
+    await indicator.click();
+    await expect(picker).toBeVisible();
+    await expect(indicator.locator("span")).toBeVisible();
+    await expect.poll(()=>picker.evaluate(el=>{const b=el.getBoundingClientRect();return b.left>=0&&b.right<=innerWidth&&b.top>=0&&b.bottom<=innerHeight;})).toBe(true);
+    await page.screenshot({path:testInfo.outputPath("chat-scope-"+width+".png"),animations:"disabled"});
+    await page.keyboard.press("Escape");await expect(indicator).toBeFocused();
+  }
   accountId="different-fixture-account";
   await page.reload();
-  await expect(indicator).toHaveText("Apps");
+  await expect(indicator).toHaveText("Apps · Auto");
 });
-
 
 test("inline MCP account consent continues the same conversation without replaying the original prompt",async({page})=>{
   const cid="00000000-0000-4000-8000-000000000197",alias="c"+"a".repeat(30);
@@ -4420,7 +4474,7 @@ test("Google permissions are explicit, narrow, and responsive in both themes",as
   ].map(([provider_id,scopes])=>({provider_id,requested_scopes:scopes.map(x=>prefix+x)}));
   await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
   await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
-  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Consent fixture"}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{id:"consent-fixture-owner",display_name:"Consent fixture"}}));
   await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
   await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
   await page.route("**/dz/internal/mcp/providers",r=>r.fulfill({json:{providers}}));
@@ -4434,9 +4488,7 @@ test("Google permissions are explicit, narrow, and responsive in both themes",as
     // No external popup or live authorization is performed in this fixture.
     window.open=()=>({closed:false,opener:null,location:{replace(){}},close(){this.closed=true;}});
   });
-  await page.goto("/app");
-  await showAdvancedRail(page);
-  await page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Apps",exact:true}).click();
+  await page.goto("/account?section=connected-apps#dz-connections");
   const setup=page.getByRole("region",{name:"Google Workspace setup"});
   const gmail=setup.locator('[data-workspace-provider="googlegmail"]');
   const chat=setup.locator('[data-workspace-provider="googlechat"]');
@@ -4596,7 +4648,7 @@ test("Google batch preserves reviewed scopes across reload, detached popup, canc
   await expect(progress.getByText("1 of 3 services connected")).toBeVisible();
   expect(starts).toHaveLength(1);
   // Preserve exact remaining scopes and receipt state after browser reload.
-  await page.reload();await openApps();
+  await page.goto("/account?section=connected-apps#dz-connections");
   await expect(progress.getByText("1 of 3 services connected")).toBeVisible();
   await progress.getByRole("button",{name:"Continue to Google Drive"}).click();
   await expect.poll(()=>starts.length).toBe(2);

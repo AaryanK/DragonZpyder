@@ -8,10 +8,10 @@ import { NativeFileLibrary } from "./NativeFileLibrary.jsx";
 import {McpAppPicker} from "./McpAppHost.jsx";
 import {NativeMcpWorkspace} from "./NativeMcpWorkspace.jsx";
 export { ReadOnlyArtifactPreview, supportsArtifactPreview } from "./NativeFileLibrary.jsx";
-import { useWorkspaceState,workspaceState,patchWorkspace,requestJson,setMcpSelection } from "./runtime.jsx";
+import { useWorkspaceState,workspaceState,patchWorkspace,requestJson,setMcpSelection,normalizeMcpCatalog } from "./runtime.jsx";
 
 /** Browser UI for DragonZpyder's own OAuth MCP store. No bearer credentials
- * enter React. Agent tools use only the explicitly selected opaque aliases.
+ * enter React. The server admits relevant owner-authorized apps, or a chat restriction.
  */
 async function nativeRequest(path,options={}){
   if(!path.startsWith("/dz/internal/mcp/"))throw Error("Invalid MCP request");
@@ -24,11 +24,7 @@ async function nativeRequest(path,options={}){
 const aliasValid=v=>typeof v==="string"&&/^c[a-f0-9]{30}$/.test(v);
 const providerValid=v=>typeof v==="string"&&/^[a-z][a-z0-9_-]{1,30}$/.test(v);
 const scopesOf=v=>Array.isArray(v)?v.filter(x=>typeof x==="string"&&x.length<=160).slice(0,100):null;
-const cleanCatalog=(p,c)=>{
-  if(!Array.isArray(p.providers)||!Array.isArray(c.connections)||p.providers.some(x=>!providerValid(x?.provider_id))||c.connections.some(x=>!aliasValid(x?.connection_id)||!providerValid(x.provider_id)||typeof x.status!=="string"))throw Error("Invalid connected apps catalog.");
-  return {providers:p.providers.map(x=>({provider_id:x.provider_id,description:typeof x.description==="string"?x.description.slice(0,320):"",requested_scopes:scopesOf(x.requested_scopes),interactive_views:x.interactive_views===true,native_tools:x.native_tools===true})),
-    connections:c.connections.map(x=>({connection_id:x.connection_id,provider_id:x.provider_id,label:typeof x.label==="string"?x.label.slice(0,160):"",status:x.status==="active"||x.status==="expired"||x.status==="revoked"?x.status:"unknown",automatic_chat:x.automatic_chat===true,automatic_actions:x.automatic_chat===true&&x.automatic_actions===true,scopes:scopesOf(x.scopes),expires_at:typeof x.expires_at==="string"&&Number.isFinite(Date.parse(x.expires_at))?x.expires_at:null}))};
-};
+const cleanCatalog=normalizeMcpCatalog;
 // Exact reviewed Google OAuth permissions. Unknown permissions are not selectable;
 // do not infer read access from a substring or request an entire provider grant.
 const googleScopePrefix="https://www.googleapis.com/auth/";
@@ -333,7 +329,7 @@ export function McpConnectionInline({request,origin,parentRequestId}){
   </section>;
 }
 
-export function NativeMcpCenter({ onClose, page = "connections", embedded=false, initialProvider="" }) {
+export function NativeMcpCenter({ onClose, page = "connections", embedded=false, initialProvider="", settings=false }) {
   const [activePage,setActivePage]=useState(["tasks","library","activity"].includes(page)?page:"connections");
   const dialogRef=useRef(null);
   useModalFocus(dialogRef,!embedded);
@@ -412,7 +408,7 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false,
       const records=cleanCatalog(p,c);
       if(!current())return;
       const active=new Set(records.connections.filter(x=>x.status==="active").map(x=>x.connection_id));
-      setMcpSelection(workspaceState.selectedMcpConnections.filter(id=>active.has(id)));
+      setMcpSelection(workspaceState.selectedMcpConnections.filter(id=>active.has(id)),{mode:workspaceState.mcpConnectionMode});
       patchWorkspace({mcpCatalog:{session,...records,status:"ready",lastVerifiedAt:new Date().toISOString(),error:""}});
     }catch(e){
       if(current())patchWorkspace({mcpCatalog:{...prior,status:prior.lastVerifiedAt?"stale":"unavailable",error:e.message||"Could not read DragonZpyder connections."}});
@@ -599,7 +595,7 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false,
       if(!live())return;
       // A confirmed local revocation is authoritative even if refresh fails.
       const prior=catalogFor(session);
-      setMcpSelection(workspaceState.selectedMcpConnections.filter(id=>id!==connection.connection_id));
+      setMcpSelection(workspaceState.selectedMcpConnections.filter(id=>id!==connection.connection_id),{mode:workspaceState.mcpConnectionMode});
       patchWorkspace({mcpCatalog:{...prior,connections:prior.connections.map(x=>x.connection_id===connection.connection_id?{...x,status:"revoked"}:x)}});
       if(mounted.current){
         setSuccess("Disconnected locally; future tool calls are no longer authorized.");await refresh();
@@ -614,7 +610,7 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false,
     if(checked&&selected.length>=10&&!selected.includes(id))return;
     setMcpSelection(checked?[...new Set([...selected,id])]:selected.filter(x=>x!==id));
   };
-  const content=<section ref={dialogRef} className={"dz-center-shell"+(embedded?" v4-embedded-center":"")} role={embedded?"region":"dialog"} aria-modal={embedded?undefined:true}
+  const content=<section ref={dialogRef} className={"dz-center-shell"+(embedded?" v4-embedded-center":"")+(settings?" dz-settings-app-center":"")} role={embedded?"region":"dialog"} aria-modal={embedded?undefined:true}
       aria-label={activePage==="library"?"DragonZpyder file library":["tasks","activity"].includes(activePage)?"DragonZpyder Personal goals":"DragonZpyder MCP connections"}>
       {!embedded&&<aside className="dz-center-rail">
         <div className="dz-center-brand"><img src="/brand-icon.png" alt="" width="32" height="32"/><strong>DragonZpyder</strong></div>
@@ -623,10 +619,10 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false,
         <div className="dz-center-rail-foot">External services are optional.</div>
       </aside>}
       <div className="dz-center-content">
-        <header className="dz-center-top"><strong>{activePage==="library"?"Files":activePage==="tasks"?(embedded?"Tasks":"Activity"):activePage==="activity"?"Activity":embedded?"Apps":"Connections & tools"}</strong><button type="button" onClick={onClose} aria-label="Close capability center"><UiIcon name="close"/> {embedded?"Back to chat":"Close"}</button></header>
+        {!settings&&<header className="dz-center-top"><strong>{activePage==="library"?"Files":activePage==="tasks"?(embedded?"Tasks":"Activity"):activePage==="activity"?"Activity":embedded?"Apps":"Connections & tools"}</strong><button type="button" onClick={onClose} aria-label="Close capability center"><UiIcon name="close"/> {embedded?"Back to chat":"Close"}</button></header>}
         <div className="dz-center-body">
-          {activePage==="library"?<NativeFileLibrary onClose={onClose} dashboard={embedded}/>:["tasks","activity"].includes(activePage)?<NativeGoals dashboard={embedded} activityOnly={activePage==="activity"} onNewTask={embedded?onClose:undefined}/>:<div className={"dz-center-stack"+(embedded?" v4-apps-page":"")}><div className="dz-center-intro"><h2>Connected apps</h2><p>Connect the apps you use every day. Choose what DragonZpyder can read or change when you ask. Google and other app providers control the permissions they grant; automatic chat access cannot expand those permissions. Background work and some actions require separate approval.</p></div>
-          {embedded&&<><div className="dz-center-search"><UiIcon name="search"/><input type="search" aria-label="Search apps" placeholder="Search connected accounts or providers" value={appQuery} onChange={e=>setAppQuery(e.target.value)}/></div>{(ready||stale)&&<div className="v4-stat-grid"><article><small>Connected accounts</small><strong>{connections.filter(x=>x.status==="active").length}</strong></article><article><small>Selected for chat</small><strong>{selection.length}</strong></article><article><small>Reviewed providers</small><strong>{providers.length}</strong></article></div>}</>}
+          {activePage==="library"?<NativeFileLibrary onClose={onClose} dashboard={embedded}/>:["tasks","activity"].includes(activePage)?<NativeGoals dashboard={embedded} activityOnly={activePage==="activity"} onNewTask={embedded?onClose:undefined}/>:<div className={"dz-center-stack"+(embedded?" v4-apps-page":"")}><div className="dz-center-intro"><h2>Connected apps</h2><p>Connect the apps you use every day. Chats can use your relevant authorized apps automatically; you do not need to select them again. Read access and requested changes are separate, and some actions still require approval. Google and other providers control the permissions they grant.</p>{!settings&&<p><a href="/account?section=connected-apps#dz-connections">Manage connected apps in Settings ↗</a></p>}</div>
+          {embedded&&<><div className="dz-center-search"><UiIcon name="search"/><input type="search" aria-label="Search apps" placeholder="Search connected accounts or providers" value={appQuery} onChange={e=>setAppQuery(e.target.value)}/></div>{(ready||stale)&&<div className="v4-stat-grid"><article><small>Connected accounts</small><strong>{connections.filter(x=>x.status==="active").length}</strong></article><article><small>{settings?"Automatic reads":"Chat restriction"}</small><strong>{settings?connections.filter(x=>x.status==="active"&&x.automatic_chat).length:workspace.mcpConnectionMode==="selected_only"?selection.length:"Auto"}</strong></article><article><small>Reviewed providers</small><strong>{providers.length}</strong></article></div>}</>}
           {!session&&<p role="status">A confirmed signed-in DragonZpyder session is required to load connected apps.</p>}
           {session&&!workspace.firstParty&&<p role="alert">Connected apps require a first-party DragonZpyder session.</p>}
           {error&&<div className="dz-center-error" role="alert">{error}</div>}
@@ -636,24 +632,23 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false,
           {!["connections","tasks","library","activity"].includes(page) && <p>Other legacy workspace controls are not
             available in first-party mode. Business operations remain inside
             the linked provider's explicit MCP permissions.</p>}
-          {ready&&<NativeMcpWorkspace accounts={connections.filter(a=>a.status==="active"&&providers.some(p=>p.provider_id===a.provider_id&&p.native_tools))} session={session} scope={workspace.conversationId}/>}
+          {!settings&&ready&&<NativeMcpWorkspace accounts={connections.filter(a=>a.status==="active"&&providers.some(p=>p.provider_id===a.provider_id&&p.native_tools))} session={session} scope={workspace.conversationId}/>}
           <div className="dz-center-section-header">
             <h3>Connected to your workspace</h3>
             <button type="button" disabled={busy} onClick={() => void refresh()}>Refresh</button>
           </div>
-          {busy&&<p role="status">Checking connections…</p>}{ready&&!busy&&connections.length === 0 && <p>No connected MCP accounts. You can still
-            use DragonZpyder's core agent without an Operly account.</p>}
-          <div className={embedded?"v4-app-grid":"dz-center-list"}>{connections.filter(account=>!embedded||appMatch(account.label,account.provider_id,providerName(account.provider_id))).sort((a,b)=>embedded?Number(googleProvider(b.provider_id))-Number(googleProvider(a.provider_id)):0).map((account,index,listed) => <React.Fragment key={account.connection_id}>{embedded&&(index===0||googleProvider(account.provider_id)!==googleProvider(listed[index-1].provider_id))&&<h4 className="fe15-app-group">{googleProvider(account.provider_id)?"Google Workspace":"Other connected services"}</h4>}<div className={"dz-center-row"+(embedded?" v4-app-card":"")}>
+          {busy&&<p role="status">Checking connections…</p>}{ready&&!busy&&connections.length === 0 && <p>No connected apps yet. You can still use DragonZpyder without connecting any apps.</p>}
+          <div className={embedded?"v4-app-grid":"dz-center-list"}>{connections.filter(account=>(!settings||account.status==="active")&&(!embedded||appMatch(account.label,account.provider_id,providerName(account.provider_id)))).sort((a,b)=>embedded?Number(googleProvider(b.provider_id))-Number(googleProvider(a.provider_id)):0).map((account,index,listed) => <React.Fragment key={account.connection_id}>{embedded&&(index===0||googleProvider(account.provider_id)!==googleProvider(listed[index-1].provider_id))&&<h4 className="fe15-app-group">{googleProvider(account.provider_id)?"Google Workspace":"Other connected services"}</h4>}<div className={"dz-center-row"+(embedded?" v4-app-card":"")}>
             <div className={embedded?"v4-app-symbol":"dz-center-provider-symbol"}><ProviderIcon provider={account.provider_id}/>{embedded&&<span>{statusLabel(account.status)}</span>}</div>
             <div className="dz-center-row-body">
               <strong className="fe15-app-name">{providerName(account.provider_id)}</strong>
-              <label className="fe15-permission"><input type="checkbox" aria-label={account.label||providerName(account.provider_id)} disabled={busy||!ready||account.status!=="active"||(!selection.includes(account.connection_id)&&selection.length>=10)}
+              {!settings&&<label className="fe15-permission"><input type="checkbox" aria-label={account.label||providerName(account.provider_id)} disabled={busy||!ready||account.status!=="active"||(!selection.includes(account.connection_id)&&selection.length>=10)}
                 checked={selection.includes(account.connection_id)}
                 onChange={e=>toggle(account.connection_id,e.target.checked)}/>
-                {" "} Select for this chat</label>
+                {" "} Only use this account in this chat</label>}
               <small>{account.label&&account.label!==providerName(account.provider_id)&&account.label!==account.provider_id?account.label+" · ":""}{statusLabel(account.status)}{account.status==="active"?(account.automatic_chat?" · Automatic chat reads enabled":" · Manual access only"):""}</small>
-              {account.status==="active"&&<label className="fe15-permission"><input type="checkbox" aria-label={"Allow automatic chat reads for "+(account.label||account.provider_id)} checked={account.automatic_chat} disabled={busy||!ready} onChange={e=>void setAutomatic(account,e.target.checked)}/> Read relevant app data</label>}
-              {account.status==="active"&&<label className="fe15-permission"><input type="checkbox" aria-label={"Allow foreground writes for "+(account.label||account.provider_id)} checked={account.automatic_actions} disabled={busy||!ready||googleProvider(account.provider_id)&&!account.automatic_actions&&!hasGoogleWrite(account.scopes||[])} onChange={e=>void setAutomatic(account,e.target.checked||account.automatic_chat,e.target.checked)}/> Make requested changes</label>}
+              {account.status==="active"&&<label className="fe15-permission"><input type="checkbox" aria-label={"Allow automatic chat reads for "+(account.label||account.provider_id)} checked={account.automatic_chat} disabled={busy||!ready} onChange={e=>void setAutomatic(account,e.target.checked)}/> Read relevant app data automatically</label>}
+              {account.status==="active"&&<label className="fe15-permission"><input type="checkbox" aria-label={"Allow foreground writes for "+(account.label||account.provider_id)} checked={account.automatic_actions} disabled={busy||!ready||googleProvider(account.provider_id)&&!account.automatic_actions&&!hasGoogleWrite(account.scopes||[])} onChange={e=>void setAutomatic(account,e.target.checked||account.automatic_chat,e.target.checked)}/> Make requested changes (when authorized)</label>}
               {account.status==="active"&&googleProvider(account.provider_id)&&!hasGoogleWrite(account.scopes||[])&&<small>Current Google permissions do not grant reviewed change access. Enabling chat access cannot expand Google permissions.</small>}
               {ready&&account.status==="active"&&<ConnectionReadiness key={session+":"+account.connection_id+":"+account.automatic_chat} account={account} session={session} disabled={busy||!ready} onReconnect={googleProvider(account.provider_id)&&providers.some(p=>p.provider_id===account.provider_id)?()=>void disconnect(account,true):null}/>}
               <ScopeDetails scopes={account.scopes}/>
@@ -664,6 +659,7 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false,
             {account.status==="active"?<button className="dz-center-small-button" type="button" disabled={busy||!ready} onClick={()=>void disconnect(account)}>Disconnect</button>:
               providers.some(p=>p.provider_id===account.provider_id)&&(!googleProvider(account.provider_id)||workspaceProviders.some(p=>p.provider_id===account.provider_id))&&<button className="dz-center-small-button" type="button" disabled={busy||!ready} onClick={()=>googleProvider(account.provider_id)?prepareWorkspaceReconnect(account.provider_id):void connect(account.provider_id)}>Reconnect (new authorization)</button>}
           </div></React.Fragment>)}</div>
+          {settings&&connections.some(a=>a.status!=="active")&&<details className="dz-app-history"><summary>Expired and disconnected apps ({connections.filter(a=>a.status!=="active").length})</summary><p>Recorded connection status. Disconnected or expired accounts cannot be used by chat. Any new authorization must be reviewed again.</p><div className="dz-center-list">{connections.filter(a=>a.status!=="active"&&appMatch(a.label,a.provider_id,providerName(a.provider_id))).map(a=><article className="dz-center-row" key={a.connection_id}><ProviderIcon provider={a.provider_id}/><div className="dz-center-row-body"><strong>{providerName(a.provider_id)}</strong><small>{a.label} · {statusLabel(a.status)}</small>{a.expires_at&&<small>Recorded token expiry: {new Date(a.expires_at).toLocaleString()}</small>}<ScopeDetails scopes={a.scopes}/></div>{providers.some(p=>p.provider_id===a.provider_id)&&(!googleProvider(a.provider_id)||workspaceProviders.some(p=>p.provider_id===a.provider_id))&&<button type="button" disabled={busy||!ready} onClick={()=>googleProvider(a.provider_id)?prepareWorkspaceReconnect(a.provider_id):void connect(a.provider_id)}>Reconnect (new authorization)</button>}</article>)}</div></details>}
           {batch.length>0&&<section className="dz-google-review dz-google-setup" aria-label="Google connection progress">
             <h3>{batch.filter(x=>x.status==="connected").length} of {batch.length} services connected</h3>
             <p>Complete each Google consent separately. Your chosen permissions remain saved while you finish or return later.</p>
@@ -698,7 +694,7 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false,
             <button className="dz-center-small-button" type="button" disabled={busy||!ready} onClick={() => void connect(p.provider_id)}>Connect</button>
           </div>)}</div>
           {embedded&&!busy&&!error&&appQuery.trim()&&!connections.some(x=>appMatch(x.label,x.provider_id,providerName(x.provider_id)))&&!providers.some(x=>appMatch(x.provider_id,x.description,providerName(x.provider_id)))&&<p role="status">No matching accounts or providers.</p>}
-          <McpActionReview/>
+          {!settings&&<McpActionReview/>}{settings&&<p><a href="/app?panel=approvals">Review requests needing approval in chat ↗</a></p>}
           <p className="dz-center-fineprint">Read-only capabilities require a reviewed tool
             policy. Mutating business actions require independent authorization
             and approval. Connecting does not grant all provider permissions.</p></div>}

@@ -1,5 +1,18 @@
 # Codebase change records
 
+## 2026-12-25 — Connected app management in Settings and automatic chat scope
+
+- `web/frontend/src/AccountTemplate.jsx`: Add a canonical owner-confirmed Connected apps Settings route and retain the normal Account section as a link to it; reuse the existing native manager and consent queue.
+- `web/frontend/src/NativeMcpCenter.jsx`: Present scoped connection state, automatic read/change controls, read-only readiness, searchable authorization setup and revoked/expired history without chat selection on Settings. Preserve existing compatibility route and consent receipts.
+- `web/frontend/src/runtime.jsx`: Share bounded owner-scoped catalog normalization and store optional restrictive text-chat account choices by owner and conversation in tab storage; never restore the old account-wide selection as a new chat's default.
+- `web/frontend/src/workspace-controller.js`: Capture the explicit app mode/aliases along with the immutable request context; submit selected-only IDs including an empty list, otherwise omit overrides. Preserve restrictions on conversation binding/reopen, reset on New chat, and leave approved continuations to their existing server-bound authority.
+- `web/frontend/src/PersonalTemplate.jsx`: Route chat app interaction to the distinct app-scope control, support the existing approval destination link and avoid advanced rail flash before routing resolves.
+- `web/frontend/src/WorkspaceControls.jsx`: Show automatic app access by default and offer an optional only-chosen/none scope, not a permission grant; canonical Settings link and a read-only catalog lookup, keyboard dismissal and safe stale-state reporting.
+- `web/frontend/src/workspace-center.css`: Make the Settings manager scroll in document flow, with responsive permission/history cards and a bounded keyboard-accessible chat scope popover.
+- `web/frontend/tests/native-routing.spec.js`: Exercise canonical Settings, automatic request omission, selected-only exact and empty payloads, conversation and owner isolation, mobile geometry, provider permission checks and consent queue continuity from the compatibility route.
+
+The server contract for mcp_connection_mode is qualified in the companion MCP change. No existing grant, backend authorization, voice policy, deployment or visual baseline is modified by this UI candidate.
+
 ## 2026-12-26 — Keep Google cancellation regression executable in offline CI
 
 - `api/tests/test_mcp_connections.py`: Run the same pending OAuth cancellation, owner/session/provider/native fencing and replay denial assertions inside `asyncio.run`, avoiding a dependency on pytest-asyncio that the MCP offline-contract workflow does not install. No production behavior or test assertions changed.

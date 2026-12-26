@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { renderMarkdown } from "./markdown.js";
 import { useWorkspaceState, workspaceState, patchWorkspace, setWorkspaceDraft, setWorkspaceConsent, setExecutionStrategy } from "./runtime.jsx";
 import {readUiPreferences,saveUiPreferences} from "./ui-preferences.js";
-import { CommandPalette, QuickAddMenu, WorkspaceHub, SidebarToggle, ModeSwitchConfirm, useModalFocus } from "./WorkspaceControls.jsx";
+import { CommandPalette, QuickAddMenu, ChatAppScope, WorkspaceHub, SidebarToggle, ModeSwitchConfirm, useModalFocus } from "./WorkspaceControls.jsx";
 import { WorkspaceCenter } from "./WorkspaceCenter.jsx";
 import { NativeMcpCenter, McpConnectionInline } from "./NativeMcpCenter.jsx";
 import { ReadOnlyArtifactPreview, ArtifactPreviewWorkspace, ArtifactEditorWorkspace, supportsArtifactPreview, supportsArtifactEditing } from "./NativeFileLibrary.jsx";
@@ -216,7 +216,7 @@ export function PersonalTemplate() {
   const profileAccount={receipt:appearance.receipt,pending:appearance.pending,error:appearance.error,loading:!!state.session&&!appearance.receipt&&!appearance.error,discovery:appearance.receipt?.preferences?.adaptiveTaskDiscovery===true,setTaskProfile:appearance.setTaskProfile};
   const desk=useWorkspaceDesk(state,v4,appearance.receipt?.preferences?.workspacePreset||"auto",appearance.receipt?.preferences?.adaptiveSuggestions??true,appearance.receipt?.feedback||{},appearance.feedback,appearance.receipt?.preferences?.taskWorkspaceProfiles||{},profileAccount);
   const previewDesk=value=>{if(surface==="chat"&&desk.propose(value))setContextOpen(false);};
-  React.useEffect(()=>{if(v4&&state.firstParty&&state.session){const panel=new URLSearchParams(location.search).get("panel");if(panel==="memory"||panel==="connections")setSurface(panel);}},[v4,state.firstParty,Boolean(state.session)]);
+  React.useEffect(()=>{if(v4&&state.firstParty&&state.session){const panel=new URLSearchParams(location.search).get("panel");if(["memory","connections","approvals"].includes(panel))setSurface(panel);}},[v4,state.firstParty,Boolean(state.session),state.profile?.id]);
   React.useEffect(()=>{if(!v4)return;const escape=e=>{if(e.key!=="Escape"||e.defaultPrevented||Array.from(document.querySelectorAll("[aria-modal=true]")).some(el=>el.getClientRects().length>0))return;if(contextOpen){setContextOpen(false);requestAnimationFrame(()=>document.querySelector(".v4-panel-toggle")?.focus());}else if(surface!=="chat")showChat();};window.addEventListener("keydown",escape);return()=>window.removeEventListener("keydown",escape);},[v4,surface,contextOpen]);
   React.useEffect(()=>{if(appearance.receipt)setTheme(appearance.effectiveTheme);},[appearance.receipt,appearance.effectiveTheme]);
   React.useEffect(()=>{setV4(new URLSearchParams(window.location.search).get("ui")!=="v3");},[]);
@@ -232,7 +232,7 @@ export function PersonalTemplate() {
   const t=key=>shellText(locale,key);
   // Stay compact while history hydrates; otherwise a new user's advanced
   // disclosure can flash open and change beneath their first click.
-  const firstRun=state.firstParty&&!state.conversations.length&&!state.conversationId;
+  const firstRun=!state.routingResolved||(state.firstParty&&!state.conversations.length&&!state.conversationId);
   const chatTitle=state.conversations.find(c=>c.id===state.conversationId)?.title||t("New chat");
   React.useEffect(()=>setTheme(readUiPreferences().theme),[]);
   function toggleTheme(){const next=theme==="light"?"dark":"light";if(appearance.receipt){void appearance.update({theme:next});return;}if(v4&&state.firstParty&&state.session){patchWorkspace({toast:"Account appearance is unavailable. Try again in Settings."});return;}saveUiPreferences({...readUiPreferences(),theme:next});setTheme(next);}
@@ -337,7 +337,7 @@ export function PersonalTemplate() {
           <div className="composer-toolbar">
             <div className="composer-left">
               <QuickAddMenu camera={<CameraAttachment />} navigateCenter={openCenter}/>
-              {state.firstParty&&state.session&&!state.archiveSelected&&<button type="button" className="v4-composer-tasks" onClick={()=>openCenter("connections")} aria-label={t("Manage apps selected for chat")} title={state.mcpCatalog?.session===state.session?(state.mcpCatalog.connections||[]).filter(x=>state.selectedMcpConnections.includes(x.connection_id)).map(x=>x.label||x.provider_id).join(", ")||"Choose connected apps":"Choose connected apps"}><UiIcon name="plug" size={18}/><span>{t("Apps")}{state.selectedMcpConnections.length?" · "+state.selectedMcpConnections.length:""}</span></button>}
+              {state.firstParty&&state.session&&!state.archiveSelected&&<ChatAppScope disabled={busy}/>}
               <details id="dz-tools-menu" className="dz-tools-menu" hidden={!state.firstParty||!state.session||state.archiveSelected||!toolOptions.length}><summary><UiIcon name="tools" size={18}/><span id="dz-tools-label">Tools{toolCount?" · "+toolCount:""}</span></summary><div className="dz-tools-popover"><strong>Tools for this message</strong>{toolOptions.map(([key,cap,label])=><label key={key} className="mesh-switch native-consent"><input id={"native-"+key+"-consent"} type="checkbox" checked={state.consent[key]&&state.nativeCapabilities[cap]===true} disabled={busy} onChange={e=>setWorkspaceConsent(key,e.target.checked)}/> {label}</label>)}</div></details>
               {state.firstParty&&state.session&&!state.archiveSelected&&state.nativeCapabilities.adaptive_model_selection_enabled===true&&<select className="mesh-select" aria-label="Execution strategy for this message" title="Uses only independently reviewed eligible models; otherwise the default is retained." disabled={busy} value={state.consent.strategy||"default"} onChange={e=>setExecutionStrategy(e.target.value)}><option value="default">Default strategy</option><option value="personalized">Personalized</option><option value="adaptive">Adaptive to task</option><option value="economy">Cost efficiency</option><option value="speed">Speed</option><option value="quality">Quality first</option></select>}
               {v4&&state.firstParty&&state.session&&<button type="button" className="v4-composer-tasks" aria-label={t("Open scheduled tasks")} title={t("Open scheduled tasks")} onClick={()=>openCenter("tasks")}><UiIcon name="tasks" size={18}/><span>{t("Tasks")}</span></button>}

@@ -1,7 +1,7 @@
 import { UiIcon, ProviderIcon, providerName } from "./UiIcon.jsx";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { useWorkspaceState, workspaceState, requestJson, setMcpSelection } from "./runtime.jsx";
+import { useWorkspaceState, workspaceState, requestJson, setMcpSelection, patchWorkspace, normalizeMcpCatalog } from "./runtime.jsx";
 
 // Progressive disclosure for the existing Personal chat. Controls call existing
 // production adapters; they never bypass permission checks or create new APIs.
@@ -28,7 +28,7 @@ const COMMANDS = [
   { title: "Choose Agent / AI Mesh", hint: "Mode", words: "model select agent mesh", run: () => document.getElementById("mesh-switch")?.focus() },
   { title: "Review pending approvals", hint: "Safety", words: "approve permissions actions", run: () => act("approvals-top") },
   { title: "Open workspace navigation", hint: "Navigate", words: "agents jobs projects memory files automations", run: openWorkspace },
-  { title: "Connected apps", hint: "Connections", words: "google canva account tools providers", run: () => openCenter("connections") },
+  { title: "Connected apps", hint: "Connections", words: "google canva account tools providers", run: () => workspaceState.firstParty?location.assign("/account?section=connected-apps#dz-connections"):openCenter("connections") },
   { title: "Discover personal tools", hint: "Capabilities", words: "functions tool catalog capabilities", run: openPersonalTools },
   { title: "Tasks and goals", hint: "Automation", words: "scheduled jobs goals execution", run: () => openCenter("tasks") },
   { title: "Your workspaces", hint: "Scopes", words: "workspace memberships business", run: openBusinessWorkspaces },
@@ -293,6 +293,56 @@ export function ScreenCapture() {
   </>;
 }
 
+// The picker is a restrictive text-chat preference, never authorization. It
+// shares the owner-scoped catalog with the Settings manager and performs GETs.
+export function ChatAppScope({disabled=false}) {
+  const state=useWorkspaceState(),session=state.session,scope=state.conversationId;
+  const [open,setOpen]=useState(false),[query,setQuery]=useState(""),[retry,setRetry]=useState(0);
+  const parent=useRef(null),toggle=useRef(null);
+  const selected=state.selectedMcpConnections,restrict=state.mcpConnectionMode==="selected_only";
+  const catalog=state.mcpCatalog?.session===session?state.mcpCatalog:null;
+  const accounts=(catalog?.connections||[]).filter(a=>a.status==="active");
+  const ready=catalog?.status==="ready";
+  useEffect(()=>{setOpen(false);setQuery("");},[session,scope]);
+  useEffect(()=>{
+    if(!open||!session)return;
+    const controller=new AbortController(),prior=workspaceState.mcpCatalog?.session===session?workspaceState.mcpCatalog:{session,providers:[],connections:[],lastVerifiedAt:null};
+    const current=()=>!controller.signal.aborted&&workspaceState.session===session;
+    patchWorkspace({mcpCatalog:{...prior,status:"loading",error:""}});
+    Promise.all([requestJson("/dz/internal/mcp/providers",{signal:controller.signal}),requestJson("/dz/internal/mcp/connections",{signal:controller.signal})]).then(([p,c])=>{
+      const records=normalizeMcpCatalog(p,c);
+      if(!current())return;
+      patchWorkspace({mcpCatalog:{session,...records,status:"ready",lastVerifiedAt:new Date().toISOString(),error:""}});
+    }).catch(()=>{if(current())patchWorkspace({mcpCatalog:{...prior,status:prior.lastVerifiedAt?"stale":"unavailable",error:"Could not verify connected apps."}});});
+    return()=>{controller.abort();if(workspaceState.session===session&&workspaceState.mcpCatalog?.status==="loading")patchWorkspace({mcpCatalog:{...prior,status:prior.lastVerifiedAt?"stale":"idle"}});};
+  },[open,session,retry]);
+  useEffect(()=>{
+    if(!open)return;
+    const away=e=>{if(!parent.current?.contains(e.target))setOpen(false);};
+    const escape=e=>{if(e.key==="Escape"){e.preventDefault();e.stopPropagation();setOpen(false);toggle.current?.focus();}};
+    document.addEventListener("pointerdown",away);document.addEventListener("keydown",escape,true);
+    return()=>{document.removeEventListener("pointerdown",away);document.removeEventListener("keydown",escape,true);};
+  },[open]);
+  const choose=(id,value)=>{if(!ready||disabled)return;setMcpSelection(value?[...selected,id]:selected.filter(x=>x!==id));};
+  return <div ref={parent} className="dz-chat-app-scope">
+    <button ref={toggle} type="button" className="v4-composer-tasks" disabled={disabled} onClick={()=>setOpen(x=>!x)} aria-expanded={open} aria-controls="dz-chat-app-scope-panel" aria-label="Chat app scope" title={restrict?"Only the selected accounts can be considered for this chat":"Relevant authorized apps are available automatically"}><UiIcon name="plug" size={18}/><span>Apps · {restrict?(selected.length?selected.length:"None"):"Auto"}</span></button>
+    {open&&<section id="dz-chat-app-scope-panel" className="dz-chat-app-popover" aria-label="Chat app access">
+      <strong>Apps for this chat</strong>
+      <p>Use relevant authorized apps automatically, or limit this chat to specific accounts. Neither choice changes your permissions.</p>
+      <label><input type="radio" name="dz-app-scope" checked={!restrict} disabled={disabled} onChange={()=>setMcpSelection([],{mode:"automatic"})}/> Automatic (recommended)</label>
+      <label><input type="radio" name="dz-app-scope" checked={restrict} disabled={disabled} onChange={()=>setMcpSelection([], {mode:"selected_only"})}/> Only chosen apps</label>
+      {catalog?.status==="loading"&&<p role="status">Checking connected apps…</p>}
+      {["unavailable","stale"].includes(catalog?.status)&&<p role="status">Could not verify the app list. Existing restrictions are kept. <button type="button" onClick={()=>setRetry(n=>n+1)}>Retry</button></p>}
+      {restrict&&<><p>{selected.length?selected.length+" selected":"No connected apps will be used for this chat."}</p>{selected.length>0&&<button type="button" onClick={()=>setMcpSelection([])}>Clear chosen apps</button>}{ready&&selected.some(id=>!accounts.some(a=>a.connection_id===id))&&<p role="status">A chosen account is no longer active. Remove it by clearing your choices; this restriction will not broaden automatically.</p>}
+        <input type="search" aria-label="Find connected app" placeholder="Find connected app" value={query} onChange={e=>setQuery(e.target.value)}/>
+        <div className="dz-chat-app-choices">{accounts.filter(a=>(a.label+" "+providerName(a.provider_id)).toLowerCase().includes(query.toLowerCase())).map(a=><label key={a.connection_id}><input type="checkbox" checked={selected.includes(a.connection_id)} disabled={disabled||!ready||(!selected.includes(a.connection_id)&&selected.length>=10)} onChange={e=>choose(a.connection_id,e.target.checked)}/><span><strong>{a.label||providerName(a.provider_id)}</strong><small>{a.automatic_chat?"Read permission enabled":"Automatic read permission off"}</small></span></label>)}</div>
+      </>}
+      {!restrict&&ready&&<p role="status">{accounts.filter(a=>a.automatic_chat).length} connected account(s) with automatic reads enabled. The server checks relevance and current permission before using them.</p>}
+      <a href="/account?section=connected-apps#dz-connections">Manage connected apps in Settings ↗</a>
+    </section>}
+  </div>;
+}
+
 export function QuickAddMenu({ camera, navigateCenter=openCenter }) {
   const state=useWorkspaceState(),session=state.session;
   const [open, setOpen] = useState(false),[query,setQuery]=useState(""),[inventory,setInventory]=useState(null),[loading,setLoading]=useState(false);
@@ -321,6 +371,7 @@ export function QuickAddMenu({ camera, navigateCenter=openCenter }) {
       if(selected.includes(id)){setMcpSelection(selected.filter(x=>x!==id));return;}
       if(selected.length<10){setMcpSelection([...selected,id]);document.getElementById("message-input")?.focus();return;}
     }
+    if(!matches.length){location.assign("/account?section=connected-apps&provider="+encodeURIComponent(p.provider_id)+"#dz-connections");return;}
     navigateCenter("connections",p.provider_id);
   };
   const parent = useRef(null);
@@ -356,10 +407,10 @@ export function QuickAddMenu({ camera, navigateCenter=openCenter }) {
           const matches=accounts.filter(x=>x.provider_id===p.provider_id);
           const selected=matches.length===1&&state.selectedMcpConnections.includes(matches[0].connection_id);
           return <button type="button" key={p.provider_id} className="dz-menu-action dz-provider-option" aria-pressed={matches.length===1?selected:undefined} onClick={()=>choose(p)}>
-            <span aria-hidden="true"><ProviderIcon provider={p.provider_id}/></span><span><strong>{nameOf(p.provider_id)}</strong>{typeof p.description==="string"&&p.description&&<small className="dz-provider-description" title={p.description.slice(0,320)}>{p.description.slice(0,160)}</small>}<small className="dz-provider-state">{selected?"Selected for chat":matches.length?"Connected · "+(matches.length>1?"Choose account":"select for chat"):"Connect to use"}</small></span>
+            <span aria-hidden="true"><ProviderIcon provider={p.provider_id}/></span><span><strong>{nameOf(p.provider_id)}</strong>{typeof p.description==="string"&&p.description&&<small className="dz-provider-description" title={p.description.slice(0,320)}>{p.description.slice(0,160)}</small>}<small className="dz-provider-state">{selected?"Only selected for this chat":matches.length?"Connected · "+(matches.length>1?"Choose account":"limit this chat to this app"):"Connect to use"}</small></span>
           </button>;
         })}</div>
-        <button type="button" className="dz-menu-action fe15-manage-apps" onClick={()=>{setOpen(false);navigateCenter("connections");}}><span aria-hidden="true"><UiIcon name="settings"/></span><span><strong>Manage apps</strong><small>Account access and permissions</small></span></button>
+        <a className="dz-menu-action fe15-manage-apps" href="/account?section=connected-apps#dz-connections"><span aria-hidden="true"><UiIcon name="settings"/></span><span><strong>Manage apps</strong><small>Account access and permissions in Settings</small></span></a>
       </>}
 
     </div>
