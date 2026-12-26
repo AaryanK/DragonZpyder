@@ -1,5 +1,9 @@
 # Codebase change records
 
+## 2026-12-26 — Keep Google cancellation regression executable in offline CI
+
+- `api/tests/test_mcp_connections.py`: Run the same pending OAuth cancellation, owner/session/provider/native fencing and replay denial assertions inside `asyncio.run`, avoiding a dependency on pytest-asyncio that the MCP offline-contract workflow does not install. No production behavior or test assertions changed.
+
 ## 2026-12-25 — Resumable multi-service Google consent progression
 
 - `web/frontend/src/NativeMcpCenter.jsx`: Preserve the reviewed per-service scope sets and progress in an owner-keyed, credential-free browser queue, reconcile verified owner connection receipts independently of cross-origin popup handles, explicitly open one consent per step, and retain completed/pending/stopped entries across reload/callback tabs. Display progress, next service, check, cancel, retry and skip. Retry only after a confirmed pending attempt cancellation or a definite pre-issuance refusal. Existing active connections never get disconnected by a batch.
