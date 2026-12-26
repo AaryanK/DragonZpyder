@@ -85,13 +85,18 @@ async def admission_capability_scope(request,owner,payload):
     from .personal_projects import project_intent
     from .personal_inventory import inventory_intent
     from .platform_capabilities import surface_target,appearance_intent,recall_only_intent,inline_presentation_intent,file_content_intent
+    from .capability_overview import self_description_intent
+    overview_requested=self_description_intent(payload.message)
     native_project_only=(payload.interaction_modality=="text" and not scope["selected"]
         and not payload.attachment_ids and not payload.allow_durable
         and (project_intent(payload.message).native_only or inventory_intent(payload.message).native_only
              or bool(surface_target(payload.message)) or appearance_intent(payload.message) or recall_only_intent(payload.message)
-             or bool(file_content_intent(payload.message)) or (request.headers.get("x-dz-client-surface")=="web" and inline_presentation_intent(payload.message))))
+             or bool(file_content_intent(payload.message)) or overview_requested or (request.headers.get("x-dz-client-surface")=="web" and inline_presentation_intent(payload.message))))
     if native_project_only and not payload.allow_computer:
         scope.update(computer=False,computer_isolated=False,computer_persistent=False,computer_backend=None)
+    if native_project_only and overview_requested:
+        scope["durable"]=False
+        if not payload.allow_media:scope["media"]=False
     manager=getattr(request.app.state,"mcp_connections",None)
     if manager is not None and os.getenv("DRAGONZPYDER_MCP_USER_CONNECTIONS_ENABLED")=="1" and not native_project_only:
         try:

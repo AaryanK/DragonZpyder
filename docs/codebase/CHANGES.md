@@ -6432,3 +6432,4 @@ Production acceptance after PR #387 showed repeated schema failures, including p
 - `api/tests/test_first_party_request_ledger_postgres.py`: Qualify real graph checkpoint/ledger replay with independent owner consent, app metadata and zero inference for standalone capability overview.
 
 - `api/agent_platform/README.md`: Document capability overview direct path and privacy boundaries.
+- `api/agent_platform/foreground_recovery.py`: Apply the same metadata-only standalone overview scope before recovery admission and replay, avoiding redundant unrelated connector discovery or durable grants.
