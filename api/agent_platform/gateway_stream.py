@@ -175,15 +175,22 @@ class CompletionAssembler:
 
 
 async def read_completion_stream(response, on_text=None):
+    import httpx
     assembler = CompletionAssembler()
-    async for line in response.aiter_lines():
-        if line.startswith("data:"):
-            previous = len(assembler.content)
-            assembler.feed(line[5:].lstrip())
-            if on_text is not None and not assembler.calls and len(assembler.content)>previous:
-                await on_text(assembler.content[previous:])
-            if assembler.done:
-                break
+    try:
+        async for line in response.aiter_lines():
+            if line.startswith("data:"):
+                previous = len(assembler.content)
+                assembler.feed(line[5:].lstrip())
+                if on_text is not None and not assembler.calls and len(assembler.content)>previous:
+                    await on_text(assembler.content[previous:])
+                if assembler.done:
+                    break
+    except httpx.HTTPError:
+        # The upstream already accepted the request and sent HTTP 200.
+        # A body interruption is an uncertain paid completion, not a
+        # transport-connect error that may trigger another inference.
+        assembler._reject("agent_stream_transport_interrupted")
     return assembler.response()
 
 async def sdk_events(produce):

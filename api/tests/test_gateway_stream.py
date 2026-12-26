@@ -121,3 +121,20 @@ def test_stream_gateway_receipt_is_not_a_transport_retry():
     assert inference_failure_code(error)=="INFERENCE_STREAM_REJECTED"
     assert inference_recovery_reason(error) is None
     assert safe_exception_code(error)=="agent_stream_post_finish_data"
+
+
+def test_accepted_stream_transport_interruption_is_not_retryable():
+    import asyncio,httpx
+    from agent_platform.gateway_stream import read_completion_stream
+    from agent_platform.gateway_protocol import stream_failure_code
+    class Interrupted:
+        async def aiter_lines(self):
+            yield 'data: {"id":"gen-fixture","choices":[{"index":0,"delta":{"content":"Partial private text"},"finish_reason":null}]}'
+            yield 'data: {"choices":[],"usage":{"prompt_tokens":4,"completion_tokens":2}}'
+            raise httpx.ReadError("private upstream details")
+    with pytest.raises(AgentProtocolError) as failure:
+        asyncio.run(read_completion_stream(Interrupted()))
+    error=failure.value
+    assert stream_failure_code(error)=="agent_stream_transport_interrupted"
+    assert error.accounting["usage"]=={"prompt_tokens":4,"completion_tokens":2}
+    assert "private" not in str(error)+str(error.accounting)

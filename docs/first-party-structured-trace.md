@@ -92,7 +92,7 @@ receipt are compatible; duplicate finish markers, nonzero/malformed choices
 and post-finish content, tools or reasoning are rejected. Rejections carry
 fixed protocol reason codes into correlated gateway usage and agent diagnostics.
 Known numeric usage observed before rejection is not silently discarded, but
-unknown cost or missing receipt is not zero. A rejected paid stream is neither
+unknown cost or missing receipt is not zero. A body interruption after the provider accepted HTTP 200 is also a typed stream rejection, not transport-connect retry. A rejected paid stream is neither
 an ordinary transport retry nor a recoverable partial answer: no automatic
 non-stream inference fallback, tool execution, or speech from partial output.
 Voice logs link fixed transcription, canonical chat, speech and playback

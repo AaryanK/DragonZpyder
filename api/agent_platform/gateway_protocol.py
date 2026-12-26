@@ -21,7 +21,7 @@ STREAM_FRAME_CODES=frozenset({
     "agent_stream_choice_shape","agent_stream_choice_index","agent_stream_delta_invalid",
     "agent_stream_tool_fragment","agent_stream_finish_invalid","agent_stream_duplicate_finish",
     "agent_stream_post_finish_data","agent_stream_incomplete","agent_stream_after_done",
-    "agent_stream_incomplete_tools","agent_stream_rejected",
+    "agent_stream_incomplete_tools","agent_stream_transport_interrupted","agent_stream_rejected",
 })
 
 def stream_failure_code(error):
@@ -34,7 +34,7 @@ def stream_failure_code(error):
         if isinstance(current,AgentProtocolError):
             code=current.code
             if isinstance(code,str) and code in STREAM_FRAME_CODES:return code
-        elif type(current).__module__.startswith(("openai","langchain_openai")) and getattr(current,"status_code",None)==502:
+        elif type(current).__module__.startswith(("openai","langchain_openai")) and (getattr(current,"status_code",None)==502 or type(current).__name__=="APIError" and getattr(current,"status_code",None) is None):
             body=getattr(current,"body",None)
             detail=body.get("error",body) if isinstance(body,dict) else None
             if isinstance(detail,dict) and detail.get("type")=="dragonzpyder_inference_error":
