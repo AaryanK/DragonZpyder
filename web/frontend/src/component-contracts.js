@@ -432,6 +432,24 @@ export const WIDGET_CONTRACTS=Object.freeze([
     ]
   },
   {
+    "id": "budget_workspace",
+    "versions": [
+      7
+    ],
+    "placement": "inline_panel",
+    "state": "conversation_revision",
+    "source": "generated",
+    "interactions": [
+      "edit",
+      "add_row",
+      "remove_row",
+      "compare",
+      "preview",
+      "save",
+      "reload"
+    ]
+  },
+  {
     "id": "workspace_sheet",
     "versions": [
       7

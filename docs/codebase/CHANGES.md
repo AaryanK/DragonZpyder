@@ -1,5 +1,21 @@
 # Codebase change records
 
+## 2026-12-26 — Native budget workbench and proposed media surface inventory
+
+- `web/frontend/src/budget-state.js`: Define bounded budget rows, exact minor-unit calculation, scenario comparison and fixed typed dataset projection.
+- `web/frontend/src/BudgetWorkspace.jsx`: Add chat-native editable categories, plan/scenario amounts, live totals/expense comparison, explicit reviewed save and conflict/readback UI.
+- `web/frontend/src/budget-workspace.css`: Scoped responsive budget presentation and accessible controls, no model-specified scripts or styles.
+- `web/frontend/src/workspace-state.js`: Expose verified revision and optional all-companion atomic batch fences; explicitly confirmed composite reload.
+- `web/frontend/src/GenerativeUI.jsx`: Validate/register budget widget at bounded path-compatible placement, charge its render cost, retain local state and reuse existing docking.
+- `web/frontend/src/component-contracts.js`: Register reviewed budget widget state and interaction metadata.
+- `api/agent_platform/surfaces/web.py`: Mirror budget contract; focus discovery guidance; add explicitly non-executable versioned media/timecode action inventory.
+- `api/tests/test_surface_registry.py`: Assert focused budget discovery, contract parity and no executable media action authority.
+- `api/tests/test_native_workflows_postgres.py`: Qualify four typed budget datasets, all-or-nothing revision fences, exact readback and cross-owner/conversation denial.
+- `web/frontend/scripts/test-workspace-runtime.mjs`: Cover actual budget schema, exact amounts, scenarios, row addition/removal and hidden value rejection.
+- `web/frontend/tests/native-routing.spec.js`: Exercise budget editing, comparison, confirmation, atomic save including unchanged companion datasets, reload, owner conversation and docked view state; mobile screenshot.
+- `docs/workspace-authoring-qualification.md`: Distinguish implemented local budget, existing persistence and proposed future media action contract from unverified live capability.
+- `docs/codebase/FILE_INDEX.md`: Index new budget modules and scoped CSS.
+
 ## 2026-12-26 — Qualify admin integration with native platform and history capabilities
 
 - `.github/workflows/dragonzpyder-api.yml`: Combine both API test lists without dropping conversation-title, workflow, structured-trace and existing contract checks; include owner-only native admin authorization/revocation tests in normal CI.

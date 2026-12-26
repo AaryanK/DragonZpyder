@@ -4934,3 +4934,98 @@ test("owner-authorized history link opens exact chat and highlights unique match
   await expect(page.getByText("This conversation is not available in your current chat list. Search your chats again.")).toBeVisible();
   expect(calls).not.toContain("/dz/v2/personal/conversations/"+absent+"/messages");
 });
+
+
+test("native budget workbench edits categories and scenarios, previews atomic save, and restores only its conversation",async({page},testInfo)=>{
+ const cid="00000000-0000-4000-8000-000000000951",other="00000000-0000-4000-8000-000000000952",rid="00000000-0000-4000-8000-000000000953";
+ const data={version:7,type:"budget_workspace",title:"Monthly budget workspace",currency:"USD",rows:[
+   {label:"Salary",kind:"income",planned_minor:150000,scenario_minor:150000},
+   {label:"Rent",kind:"expense",planned_minor:70000,scenario_minor:70000},
+   {label:"Groceries",kind:"expense",planned_minor:25000,scenario_minor:30000}
+ ]};
+ const fence=value=>"\x60\x60\x60dz-ui\n"+JSON.stringify(value)+"\n\x60\x60\x60";
+ const saved=new Map(),writes=[];let modelCalls=0,foreignReads=0;
+ await page.context().addCookies([{name:"__Host-dz_csrf",value:"test",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
+ await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+ await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{request_ledger_enabled:true,artifacts_enabled:true}}));
+ await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+ await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{id:"budget-owner",display_name:"Budget fixture"}}));
+ await page.route("**/dz/v2/personal/appearance",r=>r.fulfill({json:{revision:0,preferences:{workspacePreset:"auto"}}}));
+ await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id:cid,title:"Budget conversation"},{id:other,title:"Other conversation"}]}}));
+ await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+ await page.route("**/dz/v2/personal/projects",r=>r.fulfill({json:{projects:[],conversation_layouts_enabled:true}}));
+ await page.route("**/dz/v2/personal/conversations/*/layout",r=>r.fulfill({json:{revision:0,layout:null,previous_layout:null}}));
+ await page.route("**/dz/v2/personal/conversations/"+cid+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",widget_request_id:rid,content:fence(data)+"\n\n"+fence({...data,title:"Invalid budget",script:"alert(1)"})}]}}));
+ await page.route("**/dz/v2/personal/conversations/"+other+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",content:"Other conversation only."}]}}));
+ await page.route("**/dz/v2/personal/conversations/*/widgets/**",r=>{
+   const url=new URL(r.request().url()),parts=url.pathname.split("/");
+   if(!url.pathname.includes(cid)){foreignReads++;return r.fulfill({status:404,json:{detail:"Not found"}});}
+   expect(r.request().method()).toBe("GET");
+   return r.fulfill({json:saved.get(parts.at(-2))||{revision:0,values:null}});
+ });
+ await page.route("**/dz/v2/personal/conversations/"+cid+"/workspace-values/batch",r=>{
+   const body=r.request().postDataJSON(),datasets=body.datasets;
+   expect(datasets).toHaveLength(4);expect(datasets.map(d=>d.path)).toEqual(["0.0","0.1","0.2","0.3"]);
+   for(const d of datasets){expect(d.request_id).toBe(rid);expect(d.values).toHaveLength(16);expect(d.expected_revision).toBe((saved.get(d.path)||{revision:0}).revision);expect(createHash("sha256").update(d.schema_json).digest("hex")).toBe(d.digest);}
+   expect(datasets.map(d=>d.value_kind)).toEqual(["text","text","numeric","numeric"]);
+   writes.push(datasets);
+   const receipts=datasets.map(d=>{const prior=saved.get(d.path)||{revision:0,values:null};const next={revision:JSON.stringify(prior.values)===JSON.stringify(d.values)?prior.revision:prior.revision+1,values:d.values};saved.set(d.path,next);return {request_id:d.request_id,path:d.path,digest:d.digest,...next};});
+   return r.fulfill({json:{datasets:receipts}});
+ });
+ await page.route("**/dz/v2/personal/chat",r=>{modelCalls++;return r.fulfill({status:500,json:{detail:"No model should be called"}});});
+ await page.route("**/dz/v2/personal/goals",r=>r.fulfill({json:{goals:[]}}));
+ await page.route("**/dz/v2/personal/workflows",r=>r.fulfill({json:{workflows:[]}}));
+ await page.goto("/app");
+ const widget=page.getByRole("region",{name:data.title,exact:true});
+ await expect(widget.getByLabel("Planned balance")).toHaveText("$550.00");
+ await expect(widget.getByLabel("Scenario balance")).toHaveText("$500.00");
+ await expect(page.getByRole("region",{name:"Invalid budget",exact:true})).toHaveCount(0);
+ await widget.getByLabel("Plan amount 3").fill("300");
+ await expect(widget.getByLabel("Planned balance")).toHaveText("$500.00");
+ await widget.getByRole("button",{name:"+ Add expense"}).click();
+ await widget.getByLabel("Category 4").fill("Internet");
+ await widget.getByLabel("Plan amount 4").fill("50");
+ await widget.getByLabel("Scenario amount 4").fill("60");
+ await expect(widget.getByLabel("Planned balance")).toHaveText("$450.00");
+ await expect(widget.getByLabel("Scenario balance")).toHaveText("$440.00");
+ await expect(widget.getByLabel("Internet scenario expense")).toHaveAttribute("value","6000");
+ await widget.getByRole("button",{name:"+ Add income"}).click();
+ await widget.getByRole("button",{name:"Remove category 5"}).click();
+ await expect(widget.getByLabel("Category 5")).toHaveCount(0);
+ await widget.getByLabel("Plan amount 4").fill("");
+ await expect(widget.getByLabel("Planned balance")).toHaveText("Unavailable");
+ await expect(widget.getByRole("button",{name:"Review budget save"})).toBeDisabled();
+ await widget.getByLabel("Plan amount 4").fill("50");
+ await widget.getByRole("button",{name:"Review budget save"}).click();
+ await expect(widget.getByText(/Save exactly these 4 rows/)).toBeVisible();
+ expect(writes).toHaveLength(0);
+ await widget.getByRole("button",{name:"Confirm budget save"}).click();
+ await expect(widget.getByText(/Saved to this conversation · confirmed revisions/)).toBeVisible();
+ expect(writes).toHaveLength(1);
+ expect(writes[0][0].values.slice(0,5)).toEqual(["Salary","Rent","Groceries","Internet",""]);
+ expect(writes[0][2].values.slice(0,4)).toEqual(["1500","700","300","50"]);
+ await widget.getByLabel("Plan amount 4").fill("60");
+ await widget.getByRole("button",{name:"Review budget save"}).click();
+ await widget.getByRole("button",{name:"Confirm budget save"}).click();
+ await expect(widget.getByText(/confirmed revisions 1 \/ 1 \/ 2 \/ 1/)).toBeVisible();
+ expect(writes).toHaveLength(2);expect(writes[1]).toHaveLength(4);
+ await page.setViewportSize({width:390,height:844});
+ await expect(widget.getByLabel("Planned balance")).toHaveText("$440.00");
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
+ await widget.screenshot({path:testInfo.outputPath("budget-workspace-mobile.png"),animations:"disabled"});
+ await page.setViewportSize({width:1365,height:850});
+ await page.locator("#sidebar").getByRole("button",{name:"Other conversation",exact:true}).click();
+ await expect(page.getByText("Other conversation only.",{exact:true})).toBeVisible();
+ await expect(widget).toHaveCount(0);
+ await page.locator("#sidebar").getByRole("button",{name:"Budget conversation",exact:true}).click();
+ await expect(widget.getByLabel("Plan amount 4")).toHaveValue("60");
+ await page.reload();
+ await expect(widget.getByLabel("Plan amount 4")).toHaveValue("60");
+ await expect(widget.getByLabel("Scenario balance")).toHaveText("$440.00");
+ await widget.getByRole("button",{name:"Open in workspace",exact:true}).click();
+ const work=page.getByRole("region",{name:"Work Area",exact:true});
+ await expect(work.getByLabel("Plan amount 4")).toHaveValue("60");
+ await work.getByLabel("Plan amount 4").fill("65");
+ await expect(page.locator(".workspace").getByLabel("Plan amount 4")).toHaveValue("65");
+ expect(foreignReads).toBe(0);expect(modelCalls).toBe(0);expect(writes).toHaveLength(2);
+});
