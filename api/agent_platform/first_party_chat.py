@@ -4290,6 +4290,11 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     from .personal_projects import project_intent,ProjectIntent
     platform_intent=(project_intent(payload.message)
         if automatic and payload.interaction_modality=="text" else ProjectIntent())
+    from .personal_inventory import inventory_intent,InventoryIntent
+    native_inventory_intent=(inventory_intent(payload.message)
+        if automatic and payload.interaction_modality=="text" else InventoryIntent())
+    platform_relevant=platform_intent.relevant or native_inventory_intent.relevant
+    platform_native_only=platform_intent.native_only or native_inventory_intent.native_only
     platform_receipts=[]
     # The reduced profile stays in place. Only ordinary authenticated,
     # ledger-backed foreground text turns acquire native presentation/context
@@ -4305,7 +4310,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         native_admission = {family: ("unavailable", "not_ready") if intent in native_intents
                             else ("not_requested", "not_relevant")
                             for intent, family in native_families.items()}
-    if automatic and payload.interaction_modality=="text" and platform_intent.relevant:
+    if automatic and payload.interaction_modality=="text" and platform_relevant:
         native_admission["platform"]=("unavailable","platform_unavailable")
     workflow_eligible=(automatic or bool(recovery_scope and recovery_scope.get("durable"))) and payload.interaction_modality=="text"
     workflow_origin=UUID(recovery_scope["root"]) if recovery_scope and recovery_scope.get("durable") else payload.request_id
@@ -4430,7 +4435,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         # Native-only Projects do not need remote app discovery. Explicit
         # selected connections and genuinely mixed requests retain their scope.
         discover_apps = (authority is None and payload.interaction_modality == "text"
-                         and not (platform_intent.native_only and not chosen))
+                         and not (platform_native_only and not chosen))
         live_actions=set() if discover_apps else None
         async def authorize_apps():
             if recovery_authority is not None:
@@ -4886,20 +4891,30 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                         product_tools.extend(workspace_value_tools(owner=user,conversation_id=conversation_id,db_factory=_conversation_db,authorize=authorize_product_context))
                     if getattr(request.app.state,"personal_conversation_layouts_ready",False):
                         product_tools.extend(workspace_layout_tools(owner=user,conversation_id=conversation_id,db_factory=_conversation_db,authorize=authorize_product_context))
-            if platform_intent.relevant:
-                if getattr(request.app.state,"personal_projects_ready",False):
-                    from .platform_capabilities import personal_project_bindings,platform_tool
-                    async def authorize_platform(changing):
-                        if await _owner(request,changing=changing)!=user:
-                            raise PermissionError("Native platform authority revoked")
-                        _projects_ready(request)
-                    project_bindings=personal_project_bindings(owner=user,request_id=payload.request_id,
-                        db_factory=_conversation_db,authorize=authorize_platform,intent=platform_intent,
-                        receipts=platform_receipts)
-                    product_tools.append(platform_tool(project_bindings,authorize=authorize_platform))
+            if platform_relevant:
+                from .platform_capabilities import personal_project_bindings,personal_inventory_bindings,platform_tool
+                async def authorize_platform(changing):
+                    if await _owner(request,changing=changing)!=user:
+                        raise PermissionError("Native platform authority revoked")
+                bindings=[]
+                if platform_intent.relevant:
+                    if getattr(request.app.state,"personal_projects_ready",False):
+                        async def authorize_projects(changing):
+                            await authorize_platform(changing)
+                            _projects_ready(request)
+                        bindings.extend(personal_project_bindings(owner=user,request_id=payload.request_id,
+                            db_factory=_conversation_db,authorize=authorize_projects,intent=platform_intent,
+                            receipts=platform_receipts))
+                    else:
+                        message += "\n\nNative Personal Projects are unavailable on this request. Do not suggest connecting an external app as a substitute."
+                if native_inventory_intent.relevant:
+                    bindings.extend(personal_inventory_bindings(owner=user,db_factory=_conversation_db,
+                        authorize=authorize_platform,intent=native_inventory_intent,files_ready=artifacts.enabled()))
+                    if native_inventory_intent.files and not artifacts.enabled():
+                        message += "\n\nNative Personal Library is unavailable on this request. Do not query an external Drive as a substitute."
+                if bindings:
+                    product_tools.append(platform_tool(bindings,authorize=authorize_platform))
                     native_admission["platform"]=("admitted","explicit_request")
-                else:
-                    message += "\n\nNative Personal Projects are unavailable on this request. Do not suggest connecting an external app as a substitute."
             surface = request.headers.get("x-dz-client-surface") if "surface" in native_intents else None
             if "surface" in native_intents:
                 native_admission["genui"] = (("admitted", "explicit_request") if surface == "web" and SURFACES.recognizes("dragonzpyder", surface)

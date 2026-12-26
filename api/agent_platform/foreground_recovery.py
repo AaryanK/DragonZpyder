@@ -83,8 +83,9 @@ async def admission_capability_scope(request,owner,payload):
         except (KeyError,ValueError,RuntimeError):
             scope["computer"]=False
     from .personal_projects import project_intent
+    from .personal_inventory import inventory_intent
     native_project_only=(payload.interaction_modality=="text" and not scope["selected"]
-                         and project_intent(payload.message).native_only)
+                         and (project_intent(payload.message).native_only or inventory_intent(payload.message).native_only))
     manager=getattr(request.app.state,"mcp_connections",None)
     if manager is not None and os.getenv("DRAGONZPYDER_MCP_USER_CONNECTIONS_ENABLED")=="1" and not native_project_only:
         try:
