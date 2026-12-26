@@ -263,3 +263,12 @@ def test_usage_ledger_context_revision_persistence_and_owner_scoped_projection(m
         finally:
             await db.close()
     asyncio.run(run())
+
+
+def test_native_visual_inference_has_no_encrypted_raw_payload_capture():
+    db=UsageLedger()
+    db.encryption_key=b"m"*32
+    body={"messages":[{"role":"user","content":[{"type":"text","text":"private prompt"},
+        {"type":"image_url","image_url":{"url":"data:image/png;base64,private bytes"}}]}]}
+    assert db.encrypt(body,{"content":"private result"},"image-request") is None
+    assert digest(body)

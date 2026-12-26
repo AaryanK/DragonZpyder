@@ -252,6 +252,15 @@ class UsageLedger:
     def encrypt(self, request_payload, response_payload, request_id: str):
         if self.encryption_key is None:
             return None
+        # Native foreground image input is ephemeral: retain usage, digest and
+        # structural accounting but never copy its prompt, image or derived
+        # response to the optional encrypted payload audit.
+        if isinstance(request_payload, dict) and any(
+            isinstance(message, dict) and isinstance(message.get("content"), list)
+            and any(isinstance(part, dict) and part.get("type") == "image_url"
+                    for part in message["content"])
+            for message in request_payload.get("messages", [])):
+            return None
         import secrets
         nonce = secrets.token_bytes(12)
         data = json.dumps({"request": request_payload, "response": response_payload},

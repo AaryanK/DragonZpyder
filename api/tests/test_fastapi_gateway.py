@@ -523,3 +523,59 @@ def test_personal_live_computer_status_probes_dispatched_namespace_without_recor
     assert result["sessions"][0]["live_state"]=="running"
     assert result["sessions"][0]["live_verified"] is True
     assert "sandbox_id" not in result["sessions"][0]
+
+
+def test_native_visual_input_requires_correlated_foreground_supervisor(monkeypatch):
+    import base64
+    import json
+    from io import BytesIO
+    from uuid import uuid4
+    from PIL import Image
+    import httpx
+    import main
+    from agent_platform.inference_telemetry import origin_headers
+
+    token="v"*44
+    model="test/vision-active"
+    monkeypatch.setenv("DRAGONZPYDER_APP_KEYS_JSON",json.dumps({"agent-runtime":token}))
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_TOOL_CALLS_ENABLED","1")
+    monkeypatch.setenv("OPENROUTER_API_KEY","not-real")
+    monkeypatch.setenv("DRAGONZPYDER_RUNTIME_ALLOWED_MODELS",model)
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME","production")
+    monkeypatch.delenv("DRAGONZPYDER_AGENT_PAID_TEST_MAX_KEY_LIMIT_USD",raising=False)
+    monkeypatch.delenv("DRAGONZPYDER_STAGING_PAID_TEST_CAP_USD",raising=False)
+    requests=[]
+    charges=[]
+    async def record(**event):
+        charges.append(event)
+        return True
+    def upstream(req):
+        requests.append(json.loads(req.content))
+        return httpx.Response(200,json={"id":"gen-fixture","model":model,
+            "choices":[{"message":{"role":"assistant","content":"red"},"finish_reason":"stop"}],
+            "usage":{"prompt_tokens":42,"completion_tokens":1,"total_tokens":43,"cost":0.000001}})
+    buf=BytesIO()
+    Image.new("RGB",(2,2),"red").save(buf,format="PNG")
+    parts=[{"type":"text","text":"Describe"},{"type":"image_url","image_url":{"url":"data:image/png;base64,"+base64.b64encode(buf.getvalue()).decode()}}]
+    body={"model":model,"messages":[{"role":"user","content":parts}],"max_tokens":100}
+    headers={"Authorization":"Bearer "+token}
+    origin=origin_headers("fixture-owner",uuid4())
+    with TestClient(app) as client:
+        monkeypatch.setattr(main.ledger,"pool",object())
+        monkeypatch.setattr(main.ledger,"record",record)
+        client.app.state.http=httpx.AsyncClient(transport=httpx.MockTransport(upstream))
+        path="/internal/agent/v1/chat/completions"
+        try:
+            for h in [headers,{**headers,**origin,"X-DZ-Agent-Role":"builder"},
+                      {**headers,**origin,"X-DZ-Workflow-Phase":"0"},
+                      {**headers,**origin,"X-DZ-Interaction-Modality":"voice"},
+                      {**headers,**origin,"X-DragonZpyder-Parent-Job-Id":str(uuid4())}]:
+                assert client.post(path,json=body,headers=h).status_code==400
+            assert not requests
+            result=client.post(path,json=body,headers={**headers,**origin})
+            assert result.status_code==200,result.text
+            assert requests[0]["messages"][0]["content"]==parts
+            assert requests[0]["model"]==model
+            assert charges[-1]["origin_request_id"]==origin["X-DZ-Origin-Request"]
+        finally:
+            monkeypatch.setattr(main.ledger,"pool",None)

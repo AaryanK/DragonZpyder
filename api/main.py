@@ -1086,7 +1086,11 @@ async def _inference(prefix: str, request: Request, stream_sink=None):
                     decoded = json.loads(raw)
                     if agent_protocol:
                         try:
-                            body = validate_agent_body({**decoded,"stream":False} if stream_sink is not None else decoded, models())
+                            body = validate_agent_body(
+                                {**decoded,"stream":False} if stream_sink is not None else decoded, models(),
+                                allow_native_images=(parent_job_id is None and correlation.get("agent_role")=="supervisor"
+                                    and correlation.get("workflow_phase") is None
+                                    and request.headers.get("x-dz-interaction-modality")!="voice"))
                             # Preserve the smaller evaluation and reserved-job
                             # envelopes. Production foreground capacity is not
                             # a grant to increase a paid parent's reservation.

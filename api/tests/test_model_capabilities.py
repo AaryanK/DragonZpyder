@@ -61,3 +61,14 @@ def test_preflight_does_not_accept_unrelated_or_duplicate_model_ids():
     assert parse_tool_capability({"data": [model()]}, "openai/gpt-oss-120b")
     with pytest.raises(ModelCapabilityUnavailable):
         parse_tool_capability({"data": [model(), model()]}, "openai/gpt-oss-120b")
+
+
+@pytest.mark.parametrize("modalities,expected", [(["text","image"],True),(["text"],False),(None,False)])
+def test_active_model_image_input_is_catalog_bound(modalities,expected):
+    from agent_platform.model_capabilities import advertised_image_input
+    async def check():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(lambda req:
+            httpx.Response(200,json={"data":[{**model(),"architecture":{"input_modalities":modalities}}]}))) as client:
+            assert await advertised_image_input("openai/gpt-oss-120b",client=client) is expected
+            assert not await advertised_image_input("other/model",client=client)
+    asyncio.run(check())

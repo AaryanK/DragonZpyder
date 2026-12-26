@@ -1,5 +1,23 @@
 # Codebase change records
 
+## 2026-12-25 — Direct selected-image inference on the active metered model
+
+- `api/agent_platform/first_party_chat.py`: Resolve only owner-selected PNG/JPEG/WebP bytes after trusted route modality discovery, owner revalidation, MIME and byte-budget checks. Bind transient input on ordinary foreground text, not recovery, worker or voice turns; avoid a duplicate specialist when direct input is available. Recognize hyphenated shared-application wording without widening mutation authority.
+- `api/agent_platform/model_capabilities.py`: Check the active exact model's trusted catalog input modalities and tool support only when selected images need inspection, with fail-closed unavailable handling.
+- `api/agent_platform/gateway_client.py`: Attach typed inline images only to the matching current user turn on the supervisor's metered route, outside graph state and summarization. Apply canonical wire budget and explicit fallback notice.
+- `api/agent_platform/gateway_context.py`: Mirror the narrowly authorized native image gateway protocol in local preflight.
+- `api/agent_platform/gateway_protocol.py`: Validate latest-user-only image blocks, inline MIME signatures, count and aggregate bytes and decoded image dimensions; reject remote URLs, historical or tool/assistant image content and unauthorized scopes.
+- `api/main.py`: Enable typed input solely on authenticated correlated foreground agent supervisor gateway calls, never parent/workflow/voice routes.
+- `api/usage_ledger.py`: Preserve metered usage/digest/structural evidence without retaining native image request/response payloads in optional encrypted audit captures.
+- `api/agent_platform/harness.py`: Recognize native scope denial in the existing bounded admission guidance.
+- `api/tests/test_first_party_chat.py`: Exercise authenticated foreground gateway-message shape, transient bytes, no greeting lookup and owner/MIME/budget/unsupported-route exclusions, plus hyphenated shared-app selection.
+- `api/tests/test_agent_gateway_protocol.py`: Assert inline image shape, explicit scope, MIME and byte rejection and current-turn-only input.
+- `api/tests/test_model_capabilities.py`: Check exact active model and advertised vision modality.
+- `api/tests/test_usage_audit.py`: Assert no native visual input or derived result is retained in encrypted payload audit.
+- `api/tests/test_fastapi_gateway.py`: Exercise the authenticated FastAPI gateway and synthetic provider response, rejecting uncorrelated, specialist, workflow, parent and voice requests.
+
+The active route must advertise image input; unavailable routes do not trigger an unapproved route switch. Existing authorized specialist/Computer alternatives are distinguishable; large/unavailable images are not represented as inspected. Signed-in provider execution and routing metadata freshness remain deployment qualification gates.
+
 ## 2026-12-25 — Full integration qualification follow-up
 
 - `api/tests/test_progress_guard.py`: Assert approval waits separately from failed or unknown tool outcomes, preserve actual graph stop after exactly one tool and one model call, and independently assert callback receipt categories.
