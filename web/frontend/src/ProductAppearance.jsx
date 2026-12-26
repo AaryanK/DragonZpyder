@@ -1,6 +1,6 @@
 import React,{useEffect,useRef,useState} from "react";
 import {requestJson} from "./runtime.jsx";
-import {applyUiPreferences,readUiPreferences} from "./ui-preferences.js";
+import {applyUiPreferences,readUiPreferences,rememberBootTheme} from "./ui-preferences.js";
 import {fontIds,fontChoice} from "./FontCatalog.js";
 import {validTaskProfiles,sameTaskProfiles,changeTaskProfile} from "./adaptive-workspace-policy.js";
 
@@ -34,6 +34,7 @@ function apply(p){
  const local=readUiPreferences();
  const theme=p.theme==="system"?(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light"):p.theme;
  applyUiPreferences({...local,theme,density:p.density==="compact"?"compact":"comfortable"});
+ rememberBootTheme(theme);
  root.style.setProperty("--dz-account-font",fontChoice(p.font).stack);
  root.dataset.dzLocale=p.locale;
  root.dataset.v4Appearance="true";root.dataset.v4Nav=p.navPosition;root.dataset.v4Font=p.font;root.dataset.v4Density=p.density;root.dataset.v4Labels=String(p.navLabels);
@@ -48,6 +49,7 @@ function clear(){
  delete root.dataset.dzLocale;
  for(const key of ["v4Appearance","v4Nav","v4Font","v4Density","v4Labels"])delete root.dataset[key];
  for(const key of ["accent","ambient","glow","font-scale","sidebar","radius","blur","message-width"])root.style.removeProperty("--v4-pref-"+key);
+ rememberBootTheme(null);
  applyUiPreferences(readUiPreferences());
 }
 const route="/dz/v2/personal/appearance";

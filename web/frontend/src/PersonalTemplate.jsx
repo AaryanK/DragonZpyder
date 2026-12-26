@@ -174,13 +174,30 @@ function PersonalMemoryPanel({compact=false,embedded=false,onClose}={}) {
 
 // Layout and copy are the existing DragonZpyder design, now authored as JSX.
 // Do not reintroduce the former static HTML templates.
+// Only non-sensitive native page names are durable URLs. These are locators,
+// never permission: restore them only after the current session is confirmed.
+const nativePanels=new Set(["tasks","library","connections","memory","projects","activity","computer","customize","approvals"]);
+function readRoutePanel(){
+  if(typeof window==="undefined")return "chat";
+  const panels=new URLSearchParams(window.location.search).getAll("panel");
+  return panels.length===1&&nativePanels.has(panels[0])?panels[0]:"chat";
+}
+function writeRoutePanel(panel){
+  try{
+    const url=new URL(window.location.href);
+    if(nativePanels.has(panel))url.searchParams.set("panel",panel);
+    else url.searchParams.delete("panel");
+    if(url.href!==window.location.href)window.history.replaceState(window.history.state,"",url);
+  }catch{} // Presentation-only navigation never blocks a supported action.
+}
+
 export function PersonalTemplate() {
   const state=useWorkspaceState();
   const [avatarFailed,setAvatarFailed]=React.useState(false);
   const [theme,setTheme]=React.useState("light");
-  // V4 changes presentation only. Keep identical SSR and hydration markup;
-  // the explicit V3 rollback URL is evaluated after mounting.
-  const [v4,setV4]=React.useState(false);
+  // The primary shell is V4 in both SSR and the first React render. The
+  // explicit V3 rollback URL alone changes it, behind the boot scaffold.
+  const [v4,setV4]=React.useState(true);
   const [contextOpen,setContextOpen]=React.useState(false);
   const compactHead=useCompactViewport(820),[headMoreOpen,setHeadMoreOpen]=React.useState(false);
   const headMoreRef=React.useRef(null),headMoreToggle=React.useRef(null);
@@ -212,21 +229,27 @@ export function PersonalTemplate() {
     };
   },[]);
   React.useEffect(()=>{if(v4&&surface!=="chat")secondaryRef.current?.focus();},[v4,surface]);
-  const showChat=()=>{setSurface("chat");setContextOpen(false);patchWorkspace({sidebarOpen:false});requestAnimationFrame(()=> (document.querySelector(".dz-workflow-request-draft")||document.getElementById("message-input"))?.focus());};
-  React.useEffect(()=>{setSurface("chat");setContextOpen(false);},[state.profile?.id,state.firstParty,state.session]);
+  const selectSurface=page=>{
+    if(v4&&state.firstParty&&state.session)writeRoutePanel(page);
+    setSurface(page);
+  };
+  const showChat=()=>{selectSurface("chat");setContextOpen(false);patchWorkspace({sidebarOpen:false});requestAnimationFrame(()=> (document.querySelector(".dz-workflow-request-draft")||document.getElementById("message-input"))?.focus());};
+  React.useLayoutEffect(()=>{
+    setSurface(v4&&state.firstParty&&state.session?readRoutePanel():"chat");
+    setContextOpen(false);setProviderFocus("");
+  },[v4,state.profile?.id,state.firstParty,state.session]);
   const appearance=useProductAppearance(v4&&state.firstParty?state.session:null);
   const profileAccount={receipt:appearance.receipt,pending:appearance.pending,error:appearance.error,loading:!!state.session&&!appearance.receipt&&!appearance.error,discovery:appearance.receipt?.preferences?.adaptiveTaskDiscovery===true,setTaskProfile:appearance.setTaskProfile};
   const desk=useWorkspaceDesk(state,v4,appearance.receipt?.preferences?.workspacePreset||"auto",appearance.receipt?.preferences?.adaptiveSuggestions??true,appearance.receipt?.feedback||{},appearance.feedback,appearance.receipt?.preferences?.taskWorkspaceProfiles||{},profileAccount);
   const previewDesk=value=>{if(surface==="chat"&&desk.propose(value))setContextOpen(false);};
-  React.useEffect(()=>{if(v4&&state.firstParty&&state.session){const panel=new URLSearchParams(location.search).get("panel");if(["memory","connections","approvals"].includes(panel))setSurface(panel);}},[v4,state.firstParty,Boolean(state.session),state.profile?.id]);
   React.useEffect(()=>{if(!v4)return;const escape=e=>{if(e.key!=="Escape"||e.defaultPrevented||Array.from(document.querySelectorAll("[aria-modal=true]")).some(el=>el.getClientRects().length>0))return;if(contextOpen){setContextOpen(false);requestAnimationFrame(()=>document.querySelector(".v4-panel-toggle")?.focus());}else if(surface!=="chat")showChat();};window.addEventListener("keydown",escape);return()=>window.removeEventListener("keydown",escape);},[v4,surface,contextOpen]);
   React.useEffect(()=>{if(appearance.receipt)setTheme(appearance.effectiveTheme);},[appearance.receipt,appearance.effectiveTheme]);
   React.useEffect(()=>{setV4(new URLSearchParams(window.location.search).get("ui")!=="v3");},[]);
-  const openCenter=(page,provider="")=>{setProviderFocus(page==="connections"?provider:"");patchWorkspace({sidebarOpen:false});if(v4&&state.firstParty&&state.session){setContextOpen(false);setSurface(page);return;}window.dispatchEvent(new CustomEvent("dragonzpyder:center-open",{detail:{page}}));};
+  const openCenter=(page,provider="")=>{setProviderFocus(page==="connections"?provider:"");patchWorkspace({sidebarOpen:false});if(v4&&state.firstParty&&state.session){setContextOpen(false);selectSurface(page);return;}window.dispatchEvent(new CustomEvent("dragonzpyder:center-open",{detail:{page}}));};
   const navigateV4=page=>{
     if(page==="chat"){showChat();return;}
     if(["tasks","library","connections","activity"].includes(page)){openCenter(page);return;}
-    setSurface(page);setContextOpen(false);
+    selectSurface(page);setContextOpen(false);
     patchWorkspace(page==="approvals"?{sidebarOpen:false,approvalOpen:false}:{sidebarOpen:false});
     if(page==="approvals")void state.refreshApprovals?.();
   };
@@ -237,6 +260,20 @@ export function PersonalTemplate() {
   const firstRun=!state.routingResolved||(state.firstParty&&!state.conversations.length&&!state.conversationId);
   const chatTitle=state.conversations.find(c=>c.id===state.conversationId)?.title||t("New chat");
   React.useEffect(()=>setTheme(readUiPreferences().theme),[]);
+  // Keep the static boot scaffold visible until shell, authorized conversation
+  // selection and account appearance have actually committed. There is no
+  // extra API request for this, nor an artificial minimum loading duration.
+  React.useLayoutEffect(()=>{
+    if(typeof document==="undefined"||!document.documentElement.hasAttribute("data-dz-app-boot")||!state.bootstrapComplete)return;
+    if(v4!==(new URLSearchParams(window.location.search).get("ui")!=="v3"))return;
+    if(v4&&state.firstParty&&state.session){
+      if((!appearance.receipt&&!appearance.error)||surface!==readRoutePanel())return;
+      if(appearance.receipt&&theme!==appearance.effectiveTheme)return;
+    }
+    window.dragonzpyderFinishAppBoot?.();
+    if(state.authError)document.getElementById("retry-session")?.focus();
+    else if(surface!=="chat")secondaryRef.current?.focus();
+  },[state.bootstrapComplete,state.firstParty,state.session,state.authError,v4,surface,appearance.receipt,appearance.error,appearance.effectiveTheme,theme]);
   function toggleTheme(){const next=theme==="light"?"dark":"light";if(appearance.receipt){void appearance.update({theme:next});return;}if(v4&&state.firstParty&&state.session){patchWorkspace({toast:"Account appearance is unavailable. Try again in Settings."});return;}saveUiPreferences({...readUiPreferences(),theme:next});setTheme(next);}
   React.useEffect(()=>setAvatarFailed(false),[state.profile]);
   React.useEffect(()=>{if(!state.profileMenuOpen)return;const close=e=>{if(e.type==="keydown"){if(e.key==="Escape"){patchWorkspace({profileMenuOpen:false});document.getElementById("profile-button")?.focus();}}else if(!document.getElementById("profile-menu")?.contains(e.target)&&!document.getElementById("profile-button")?.contains(e.target))patchWorkspace({profileMenuOpen:false});};document.addEventListener("keydown",close);document.addEventListener("click",close);return()=>{document.removeEventListener("keydown",close);document.removeEventListener("click",close);};},[state.profileMenuOpen]);
