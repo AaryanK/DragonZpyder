@@ -36,5 +36,5 @@ export function DiagnosticConsent({ownerId,children}){
   <label className="diagnostic-consent-toggle"><input type="checkbox" checked={value.enabled===true} disabled={busy} onChange={e=>void change(e.target.checked)}/> Share browser diagnostics</label>
   {value.available===false&&<small>Collection is disabled by the platform. You can still withdraw consent and remove stored sessions.</small>}
   {notice&&<small role="status">{notice}</small>}</div></div>}</div>
-  <p className="footnote"><a href="/privacy.html">Privacy notice</a> · <a href="/terms.html">Terms of use</a>{ownerId&&!showControl&&<span aria-label="Browser diagnostics availability"> · {value?"Diagnostics unavailable":"Checking diagnostics…"}</span>}{notice&&!showControl&&<small role="status"> {notice}</small>}</p></>;
+  <p className="footnote"><a href="/privacy.html">Privacy notice</a> · <a href="/terms.html">Terms of use</a>{ownerId&&!showControl&&<span aria-label="Browser diagnostics availability" title={value?"Diagnostics unavailable":"Checking diagnostics preference"}> · {value?"Diagnostics N/A":"Checking…"}</span>}{notice&&!showControl&&<small role="status"> {notice}</small>}</p></>;
 }

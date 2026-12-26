@@ -100,7 +100,8 @@ test("Disabled platform shows compact status, but revocation remains available t
  await expect(page.getByText(/You can still withdraw consent and remove stored sessions/)).toBeVisible();
  expect(sessions).toHaveLength(0);expect(batches).toHaveLength(0);expect(consent.writes).toEqual([]);
  await checkbox.click();
- await expect(page.getByLabel("Browser diagnostics availability")).toContainText("Diagnostics unavailable");
+ await expect(page.getByLabel("Browser diagnostics availability")).toContainText("Diagnostics N/A");
+ await expect(page.getByLabel("Browser diagnostics availability")).toHaveAttribute("title","Diagnostics unavailable");
  await expect(page.getByText("Disabled. Stored browser diagnostic sessions were removed.")).toBeVisible();
  await expect(checkbox).toHaveCount(0);
  expect(consent.writes).toEqual([{enabled:false}]);
@@ -111,7 +112,8 @@ for(const mode of ["unavailable","malformed"]){
  const consent={enabled:false,available:false,fail:mode==="unavailable",malformed:mode==="malformed",writes:[]};
  const {sessions,batches}=await setup(page,consent);
  await page.goto("/account");
- await expect(page.getByLabel("Browser diagnostics availability")).toContainText("Diagnostics unavailable");
+ await expect(page.getByLabel("Browser diagnostics availability")).toContainText("Diagnostics N/A");
+ await expect(page.getByLabel("Browser diagnostics availability")).toHaveAttribute("title","Diagnostics unavailable");
  await expect(page.getByRole("link",{name:"Privacy notice",exact:true})).toBeVisible();
  await expect(page.getByRole("checkbox",{name:"Share browser diagnostics"})).toHaveCount(0);
  expect(consent.writes).toEqual([]);expect(sessions).toHaveLength(0);expect(batches).toHaveLength(0);

@@ -3197,7 +3197,8 @@ test("FE15 responsive visual review matrix",async({page},testInfo)=>{
     }
     await page.goto("/account");
     await expect(page.getByRole("heading",{name:"Settings",exact:true})).toBeVisible();
-    await expect(page.getByLabel("Browser diagnostics availability")).toContainText("Diagnostics unavailable");
+    await expect(page.getByLabel("Browser diagnostics availability")).toContainText("Diagnostics N/A");
+ await expect(page.getByLabel("Browser diagnostics availability")).toHaveAttribute("title","Diagnostics unavailable");
     await capture("settings",viewport.width);
   }
 });

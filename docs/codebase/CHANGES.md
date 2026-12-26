@@ -6258,3 +6258,8 @@ Production acceptance after PR #387 showed repeated schema failures, including p
 - `web/frontend/tests/frontend-diagnostics.spec.js`: Exercise explicit Settings opt-in/out at both widths, disabled-platform revocation and transport failure without opening a diagnostic session.
 - `web/frontend/tests/native-routing.spec.js`: Preserve all sixteen fixed visual reference checks, explicitly verify unavailable diagnostics in the platform-disabled Settings fixture.
 - `web/account.css`: Explicit opt-in control keeps a 44px labelled target and readable inline label on both desktop and mobile; no visual changes when unavailable.
+
+## 2026-12-26 — Narrow Settings diagnostics status
+- `web/frontend/src/DiagnosticConsent.jsx`: Short visible unavailable status with explicit full diagnostic label/title avoids wrapping the mobile privacy footer; no change to available consent or disabled-but-opted-in revocation.
+- `web/frontend/tests/frontend-diagnostics.spec.js`: Assert visible compact status and full unavailable title rather than reducing consent or revoke coverage.
+- `web/frontend/tests/native-routing.spec.js`: Preserve all existing fixed screenshot gates; verify compact visible and fully labelled status in disabled platform Settings.
