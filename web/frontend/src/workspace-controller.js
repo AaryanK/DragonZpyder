@@ -1,4 +1,4 @@
-import {ApiError,getCookie,errorDetail,requestJson,workspaceState as state,patchWorkspace,setWorkspaceDraft,clearWorkspaceConsent,readMcpSelection,clearMcpSelection} from "./runtime.jsx";
+import {ApiError,getCookie,errorDetail,requestJson,workspaceState as state,patchWorkspace,setWorkspaceDraft,clearWorkspaceConsent,readMcpPreference,saveMcpPreference,clearMcpSelection} from "./runtime.jsx";
 import {clearRememberedWidgets} from "./WidgetState.jsx";
 import {readPersonalDraft,savePersonalDraft,clearPersonalDrafts} from "./draft-storage.js";
 import { createExecutionProgress, restoreExecutionProgress, getTranscriptSnapshot, validWorkflowReview, validMcpAppResults, clearTranscript, setTranscriptVisibility, setTranscriptFiles, setTranscriptNotice, addTranscriptRow, appendWorkflowResults, applyMcpActionUpdates, retainTranscript, restoreTranscript, releaseTranscript } from "./transcript-store.js";
@@ -61,7 +61,8 @@ function bindRunConversation(run,id){
   const oldScope=run.scope;
   run.conversationId=id;run.scope="native:"+id;
   if(oldScope!==run.scope&&drafts.has(oldScope)){drafts.set(run.scope,drafts.get(oldScope));drafts.delete(oldScope);}
-  if(viewingRun(run)){draftScope=run.scope;patchWorkspace({conversationId:id});}
+  if(oldScope!==run.scope&&run.mcpPreference)saveMcpPreference(run.session?.accountId,id,run.mcpPreference.mcpConnectionMode,run.mcpPreference.selectedMcpConnections);
+  if(viewingRun(run)){draftScope=run.scope;patchWorkspace({conversationId:id,...(run.mcpPreference||readMcpPreference(run.session?.accountId,id))});}
   syncRunIndicator();
 }
 function returnToRunning(id){
@@ -70,7 +71,7 @@ function returnToRunning(id){
   switchDraftScope(run.scope);
   const version=state.selectionVersion+1;run.viewVersion=version;
   recoveryView=null;
-  patchWorkspace({selectionVersion:version,conversationId:run.conversationId,sidebarOpen:false,welcomeVisible:false});
+  patchWorkspace({selectionVersion:version,conversationId:run.conversationId,...(run.conversationId?readMcpPreference(run.session?.accountId,run.conversationId):run.mcpPreference||readMcpPreference(run.session?.accountId)),sidebarOpen:false,welcomeVisible:false});
   setArchiveMode(false);restoreTranscript(run.transcript);syncRunIndicator();
   scrollToBottom(true);
   if(run.finished)discardRun(run);
@@ -115,8 +116,8 @@ function hideAuth(){patchWorkspace({authError:""});}
 function setSession(session){
   const changed=state.session!==session;
   if(changed)clearRememberedWidgets();
-  patchWorkspace({session,profile:session?{displayName:session.displayName||"",avatarAvailable:session.avatarAvailable===true}:null,...(changed?{selectedMcpConnections:state.firstParty?readMcpSelection(session?.accountId):[],mcpCatalog:null,workflowSync:null,nativeApprovalSummary:null}:{})});
-  if(!session){clearMcpSelection();discardAllRuns();patchWorkspace({draft:"",agentFiles:[],lastRequestId:null,selectedMcpConnections:[],approvals:[],sending:false});clearCapabilityConsent();clearTrackedExecution();}
+  patchWorkspace({session,profile:session?{displayName:session.displayName||"",avatarAvailable:session.avatarAvailable===true}:null,...(changed?{...readMcpPreference(state.firstParty?session?.accountId:null,state.conversationId),mcpCatalog:null,workflowSync:null,nativeApprovalSummary:null}:{})});
+  if(!session){clearMcpSelection();discardAllRuns();patchWorkspace({draft:"",agentFiles:[],lastRequestId:null,selectedMcpConnections:[],mcpConnectionMode:"automatic",approvals:[],sending:false});clearCapabilityConsent();clearTrackedExecution();}
   else if(changed&&state.firstParty&&session.accountId){
     // Restore only once the native identity endpoint confirmed the owner.
     patchWorkspace({draft:readPersonalDraft(session.accountId,"new")});
@@ -254,7 +255,8 @@ function clearConversationSelection() {
   if(state.firstParty&&state.session?.accountId)savePersonalDraft(state.session.accountId,"new","");
   switchDraftScope("new:"+version);recoveryView=null;
   patchWorkspace({selectionVersion:version});
-  patchWorkspace({conversationId:null});
+  saveMcpPreference(state.session?.accountId,null,"automatic",[]);
+  patchWorkspace({conversationId:null,selectedMcpConnections:[],mcpConnectionMode:"automatic"});
   setArchiveMode(false);syncRunIndicator();
   
   showEmptyState();
@@ -268,10 +270,12 @@ function setArchiveMode(active) {
   syncComposerAction();
 }
 
-let historyLoadVersion=0;
+let historyLoadVersion=0,titleRefreshEpoch=0;
 async function renameCurrentConversation(id,title){
   const session=state.session;
   if(!state.firstParty||!session||state.archiveSelected||state.conversationId!==id)throw Error("Conversation changed.");
+  // Invalidate any in-flight title poll before the manual rename begins.
+  titleRefreshEpoch++;
   const receipt=await api("/dz/v2/personal/conversations/"+encodeURIComponent(id),{method:"PATCH",body:{title}});
   if(receipt?.id!==id||typeof receipt.title!=="string")throw Error("Rename outcome not confirmed.");
   if(state.session===session){
@@ -279,6 +283,29 @@ async function renameCurrentConversation(id,title){
     await loadConversations();
   }
   return receipt;
+}
+
+// Optional title generation happens after the primary response is persisted.
+// Refresh only the owner-scoped live list, never the archive or active transcript.
+async function refreshGeneratedTitle(session,id,initialTitle){
+  const epoch=titleRefreshEpoch;
+  for(const delay of [1500,3000,7000]){
+    await new Promise(resolve=>setTimeout(resolve,delay));
+    if(state.session!==session||!state.firstParty||titleRefreshEpoch!==epoch)return;
+    const current=state.conversations.find(item=>item.id===id&&!item.archived);
+    if(!current||current.title!==initialTitle)return;
+    try{
+      const rows=await api("/dz/v2/personal/conversations",{csrf:false});
+      if(state.session!==session||titleRefreshEpoch!==epoch||state.conversations.find(item=>item.id===id&&!item.archived)?.title!==initialTitle)return;
+      const updated=rows.conversations?.find(item=>item.id===id);
+      if(typeof updated?.title==="string"&&updated.title!==initialTitle){
+        patchWorkspace({conversations:state.conversations.map(item=>item.id===id&&!item.archived?{...item,title:updated.title}:item)});
+        for(const run of runs.values())if(run.session===session&&run.conversationId===id)run.title=updated.title;
+        syncRunIndicator();
+        return;
+      }
+    }catch(error){return;}
+  }
 }
 
 async function loadConversations({ restoreLatest = false } = {}) {
@@ -292,6 +319,11 @@ async function loadConversations({ restoreLatest = false } = {}) {
     patchWorkspace({conversations:state.firstParty?(Array.isArray(rows.conversations)?rows.conversations:[]):(Array.isArray(rows)?rows:[])});
     if (state.firstParty) {
       const live = state.conversations;
+      for(const run of runs.values()){
+        const canonical=live.find(item=>item.id===run.conversationId);
+        if(run.session===session&&typeof canonical?.title==="string")run.title=canonical.title;
+      }
+      syncRunIndicator();
       try {
         const archived = [];
         let offset = 0;
@@ -339,7 +371,7 @@ async function openConversation(id, { archived = false } = {}) {
   const version=state.selectionVersion+1;patchWorkspace({selectionVersion:version});
   setArchiveMode(archived);
   if(window.dragonzpyderMesh?.isActive())window.dragonzpyderMesh.disable();
-  patchWorkspace({conversationId:id});syncRunIndicator();
+  patchWorkspace({conversationId:id,...readMcpPreference(archived?null:state.session?.accountId,id)});syncRunIndicator();
   
   patchWorkspace({sidebarOpen:false});
   showMessages();
@@ -638,14 +670,16 @@ async function streamNativeRequest(body,requestId,onEvent,session){
   return await recoverNativeRequest(requestId,onEvent,session);
 }
 
-async function submitViaClientAdapter(message,requestId,{files=[],allowComputer=false,allowMedia=false,allowDurable=false,workflowConfirmation=false,resumeRequestId, resumeIncompleteRequestId,onEvent,session,conversationId,executionStrategy}={}){
+async function submitViaClientAdapter(message,requestId,{files=[],allowComputer=false,allowMedia=false,allowDurable=false,workflowConfirmation=false,resumeRequestId, resumeIncompleteRequestId,onEvent,session,conversationId,executionStrategy,mcpPreference}={}){
   const body={message},capabilities=state.nativeCapabilities;
   if(state.session!==session)throw Error("Session changed before execution.");
   if(conversationId)body.conversation_id=conversationId;
   if(state.firstParty){
     if(resumeRequestId)body.resume_request_id=resumeRequestId;
     if(!resumeRequestId&&!resumeIncompleteRequestId&&!workflowConfirmation&&capabilities.adaptive_model_selection_enabled===true&&["economy","speed","quality","personalized","adaptive"].includes(executionStrategy))body.execution_strategy=executionStrategy;
-    if(!resumeRequestId&&!workflowConfirmation&&state.selectedMcpConnections.length)body.mcp_connection_ids=[...state.selectedMcpConnections];
+    if(!resumeRequestId&&!resumeIncompleteRequestId&&!workflowConfirmation&&mcpPreference?.mcpConnectionMode==="selected_only"){
+      body.mcp_connection_ids=[...mcpPreference.selectedMcpConnections];body.mcp_connection_mode="selected_only";
+    }
     if(capabilities.request_ledger_enabled)body.request_id=requestId;
     if(resumeIncompleteRequestId){
       if(!validRequestId(resumeIncompleteRequestId)||!conversationId||!body.request_id)throw Error("Invalid continuation identity");
@@ -702,6 +736,7 @@ async function sendMessage(message, { companion = false, fromComposer = false, w
   const requestSession=state.session;
   const requestConversation=state.conversationId;
   const requestConsent={...state.consent};
+  const mcpPreference={mcpConnectionMode:state.mcpConnectionMode,selectedMcpConnections:[...state.selectedMcpConnections]};
   const executionStrategy=fromComposer&&!companion?requestConsent.strategy:undefined;
   const requestScope=draftScope;
   if(allowNavigation)patchWorkspace({selectionVersion:state.selectionVersion+1});
@@ -723,8 +758,10 @@ async function sendMessage(message, { companion = false, fromComposer = false, w
   if(state.firstParty&&state.nativeCapabilities.request_ledger_enabled===true)trackExecution(requestId);
   const progress=createExecutionProgress(clean);
   pending.update({progress});
-  const title=state.conversations.find(item=>item.id===requestConversation)?.title||clean.slice(0,80);
-  const run=allowNavigation?{id:requestId,session:requestSession,conversationId:requestConversation,scope:requestScope,title,viewVersion:state.selectionVersion,transcript:retainTranscript(),finished:false}:null;
+  // A canonical title is supplied by the server. Never copy input text (which
+  // can contain credentials or personal information) into navigation previews.
+  const title=state.conversations.find(item=>item.id===requestConversation)?.title||"New chat";
+  const run=allowNavigation?{id:requestId,session:requestSession,conversationId:requestConversation,scope:requestScope,title,mcpPreference,viewVersion:state.selectionVersion,transcript:retainTranscript(),finished:false}:null;
   if(run)runs.set(run.id,run);else legacyRequestId=requestId;
   syncRunIndicator();
   const ownsView=()=>state.session===requestSession&&(!run||viewingRun(run));
@@ -735,7 +772,7 @@ async function sendMessage(message, { companion = false, fromComposer = false, w
     const deliveryStart=performance.now();
     let firstDeltaMs=null;
     let preview="";
-    const result = await submitViaClientAdapter(clean, requestId,{files:selectedFiles,allowComputer,allowMedia,allowDurable,workflowConfirmation,resumeRequestId,resumeIncompleteRequestId,session:requestSession,conversationId:requestConversation,executionStrategy,onEvent:event=>{
+    const result = await submitViaClientAdapter(clean, requestId,{files:selectedFiles,allowComputer,allowMedia,allowDurable,workflowConfirmation,resumeRequestId,resumeIncompleteRequestId,session:requestSession,conversationId:requestConversation,executionStrategy,mcpPreference,onEvent:event=>{
       if(state.session!==requestSession)return;
       if(event.type==="request_identity"&&event.request_id===requestId){bindRunConversation(run,event.conversation_id);return;}
       progress.event(event);
@@ -746,7 +783,11 @@ async function sendMessage(message, { companion = false, fromComposer = false, w
     if(state.session!==requestSession)return;
     if(result.conversation_id){
       if(run)bindRunConversation(run,String(result.conversation_id));
-      else if(ownsView())patchWorkspace({conversationId:String(result.conversation_id)});
+      else if(ownsView()){
+        const id=String(result.conversation_id);
+        if(!requestConversation&&validRequestId(id))saveMcpPreference(requestSession?.accountId,id,mcpPreference.mcpConnectionMode,mcpPreference.selectedMcpConnections);
+        patchWorkspace({conversationId:id,...mcpPreference});
+      }
     }
     const blocker = result.error_code ? String(result.error_code) : "";
     const text = runtimeMessage(result);
@@ -775,6 +816,11 @@ async function sendMessage(message, { companion = false, fromComposer = false, w
       void api("/dz/v2/personal/requests/"+encodeURIComponent(requestId)+"/delivery-receipt",{method:"POST",body:metrics}).catch(()=>{});
     }
     await Promise.all([loadConversations({ restoreLatest: !run }), refreshApprovals()]);
+    if(result.dispatch==="dragonzpyder_first_party"&&result.conversation_title_refresh===true&&result.conversation_id&&state.session===requestSession){
+      const id=String(result.conversation_id);
+      const title=state.conversations.find(item=>item.id===id&&!item.archived)?.title;
+      if(typeof title==="string")void refreshGeneratedTitle(requestSession,id,title);
+    }
     // MCP tools may request Kernel approval inside the model run. The agent's
     // visible prose is not a trustworthy approval ID; use only backend rows.
     if (state.approvals.some(row => row.approval_source === "kernel"

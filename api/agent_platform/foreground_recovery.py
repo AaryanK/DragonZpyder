@@ -89,7 +89,8 @@ async def admission_capability_scope(request,owner,payload):
             from .mcp_connections import reviewed_providers,require_gate
             from .mcp_adapter import FIRST_PARTY_PUBLIC_FLAG,reviewed_public_catalog_entries
             require_gate()
-            scope["automatic"]=list(automatic_chat_accounts(await manager.list_connections(owner),scope["selected"],reviewed_providers()))
+            scope["automatic"]=list(automatic_chat_accounts(await manager.list_connections(owner),scope["selected"],reviewed_providers(),
+                selected_only=getattr(payload,"mcp_connection_mode","automatic")=="selected_only"))
             scope["public"]=[entry.grant.provider_id for entry in reviewed_public_catalog_entries(enabled_flag=FIRST_PARTY_PUBLIC_FLAG)]
         except Exception:
             pass
@@ -774,7 +775,8 @@ async def resume_one(request, *, db_factory=None):
     original_payload=chat.ChatInput.model_validate(admission["payload"])
     payload=chat.ChatInput(message=original["message"],conversation_id=cid,request_id=successor,
         resume_incomplete_request_id=parent,attachment_ids=original_payload.attachment_ids,
-        mcp_connection_ids=scope["selected"],allow_computer=scope["computer"],allow_media=scope["media"])
+        mcp_connection_ids=scope["selected"],mcp_connection_mode=original_payload.mcp_connection_mode,
+        allow_computer=scope["computer"],allow_media=scope["media"])
     scope.update(session_hash=session,owner=owner,conversation_id=str(cid),successor=str(successor))
     token=active_scope.set(scope)
     try:

@@ -1,5 +1,6 @@
 import React, {useState,useEffect,useRef,useCallback} from "react";
-import {identityRequest as request,patchWorkspace,readMcpSelection,clearMcpSelection} from "./runtime.jsx";
+import {identityRequest as request,patchWorkspace,readMcpPreference,clearMcpSelection} from "./runtime.jsx";
+import { NativeMcpCenter } from "./NativeMcpCenter.jsx";
 import { WorkspaceCenter } from "./WorkspaceCenter.jsx";
 import {clearPersonalDrafts} from "./draft-storage.js";
 import { AppearanceSettings } from "./AppearanceSettings.jsx";
@@ -10,6 +11,8 @@ import "./workspace-center.css";
 // Do not reintroduce the former static HTML templates.
 export function AccountTemplate() {
   const [passwordVisible,setPasswordVisible]=useState(false);
+  const [connectedAppsView,setConnectedAppsView]=useState(false);
+  useEffect(()=>{setConnectedAppsView(new URLSearchParams(location.search).get("section")==="connected-apps");},[]);
   const auth=useAccountController();
   const {mode,busy,profile,notice,loading,show,submit,action,googleRevision,activeRecovery,migrationRecovery,profileName,setProfileName,loginPassword,setLoginPassword,resetEmail,setResetEmail,recoveryEmail}=auth;
   const [avatarFailed,setAvatarFailed]=useState(false);
@@ -68,8 +71,11 @@ export function AccountTemplate() {
 <button className="submit" type="submit" disabled={busy}>Update password</button></form><p className="links"><button type="button" data-mode="login" className={mode==="login"?"selected":undefined} onClick={()=>show("login")}>Back to sign in</button></p></section>
 <section id="profile-panel" className="account-panel dz-account-dashboard" hidden={loading||mode!=="profile"}>
 <div className="dz-account-heading"><h2>Settings</h2><p>Manage your account, privacy and DragonZpyder experience.</p></div>
-<div className="v4-settings-layout"><nav className="dz-account-shortcuts" aria-label="Account sections">
-<a href="#dz-profile">Profile</a><a href="#dz-appearance">Appearance</a><a href="#dz-capabilities">Capabilities</a><a href="#dz-notifications">Notifications</a><a href="#dz-data">Data &amp; privacy</a><a href="#dz-identities">Sign-in methods</a><a href="#dz-connections">Connections</a><a href="#dz-workspaces">Workspaces</a>
+{connectedAppsView&&mode==="profile"&&!loading?<section className="dz-account-apps" id="dz-connections" aria-label="Connected apps settings">
+<nav className="dz-app-settings-nav" aria-label="Settings navigation"><a href="/account#dz-connections">← All settings</a><a href="/app">Back to chat</a></nav>
+<NativeMcpCenter embedded settings onClose={()=>location.assign("/account#dz-connections")}/>
+</section>:<div className="v4-settings-layout"><nav className="dz-account-shortcuts" aria-label="Account sections">
+<a href="#dz-profile">Profile</a><a href="#dz-appearance">Appearance</a><a href="#dz-capabilities">Capabilities</a><a href="#dz-notifications">Notifications</a><a href="#dz-data">Data &amp; privacy</a><a href="#dz-identities">Sign-in methods</a><a href="/account?section=connected-apps#dz-connections">Connected apps</a><a href="#dz-workspaces">Workspaces</a>
 </nav><div className="v4-settings-content">
 <section className="dz-account-group" id="dz-profile"><div className="dz-account-group-heading"><div><h3>Profile</h3><p id="profile-email" className="muted small">{profile?.email||""}</p></div><span className="dz-account-symbol dz-account-avatar"><span id="account-profile-fallback" hidden={profile?.avatar_available===true&&!avatarFailed}>{profile?.display_name?.trim().split(/\s+/).slice(0,2).map(p=>Array.from(p)[0]).join("").toUpperCase()||"?"}</span><img id="account-profile-avatar" alt="" src={profile?.avatar_available===true&&!avatarFailed?"/dz/identity/v1/avatar":undefined} hidden={!profile?.avatar_available||avatarFailed} onError={()=>setAvatarFailed(true)} referrerPolicy="no-referrer"/></span></div>
 <form id="profile-form" className="dz-account-form" onSubmit={e=>submit(e,"profile")}><label htmlFor="profile-name">Display name</label><input id="profile-name" value={profileName} onChange={e=>setProfileName(e.target.value)} required maxLength="200" autoComplete="name"/><button className="submit" type="submit" disabled={busy}>Save changes</button></form></section>
@@ -79,14 +85,14 @@ export function AccountTemplate() {
 <section className="dz-account-group" id="dz-data"><div className="dz-account-group-heading"><div><h3>Data &amp; privacy</h3><p className="muted small">Manage your stored work and explicitly saved memories.</p></div><span className="dz-account-symbol"><UiIcon name="shield"/></span></div><div className="dz-account-resource-list"><div className="dz-account-resource"><span className="dz-account-resource-mark"><UiIcon name="file"/></span><div><strong>Files and revisions</strong><small>Read and download your generated and uploaded artifacts.</small></div><button type="button" className="dz-account-resource-action" onClick={()=>window.dispatchEvent(new CustomEvent("dragonzpyder:center-open",{detail:{page:"library"}}))}>Open library ↗</button></div><div className="dz-account-resource"><span className="dz-account-resource-mark"><UiIcon name="idea"/></span><div><strong>Personal memory</strong><small>Review or remove stored memories and recall consent.</small></div><a href="/app?panel=memory">Manage memory ↗</a></div></div><p className="footnote"><a href="/privacy.html">Privacy notice</a> · <a href="/terms.html">Terms of use</a></p></section>
 <section className="dz-account-group" id="dz-identities"><div className="dz-account-group-heading"><div><h3>Sign-in methods</h3></div><span className="dz-account-symbol"><UiIcon name="shield"/></span></div>
 <div id="linked-identities" className="identity-list">{profile&&<span className="identity">{profile.identity_origin==="operly_import"?"Imported from Operly":profile.identity_origin||"DragonZpyder"}</span>}</div><p className="footnote">Google sign-in does not automatically grant Gmail or Calendar access. Connected services require separate authorization.</p></section>
-<section className="dz-account-group" id="dz-connections"><div className="dz-account-group-heading"><div><h3>Connections &amp; tools</h3></div><span className="dz-account-symbol"><UiIcon name="plug"/></span></div>
+<section className="dz-account-group" id="dz-connections"><div className="dz-account-group-heading"><div><h3>Connected apps</h3></div><span className="dz-account-symbol"><UiIcon name="plug"/></span></div>
 <div className="dz-account-resource-list">
-<div className="dz-account-resource"><span className="dz-account-resource-mark"><UiIcon name="plug"/></span><div><strong>Connected services</strong><small>Manage authorized apps and tools.</small></div><button className="dz-account-resource-action" type="button" onClick={() => window.dispatchEvent(new CustomEvent("dragonzpyder:center-open", { detail: { page: "connections" } }))}>Manage connections ↗</button></div>
+<div className="dz-account-resource"><span className="dz-account-resource-mark"><UiIcon name="plug"/></span><div><strong>Connected apps</strong><small>Connect apps once, review automatic read and change permissions, check access, or disconnect.</small></div><a className="dz-account-resource-action" href="/account?section=connected-apps#dz-connections">Manage connected apps ↗</a></div>
 <div className="dz-account-resource"><span className="dz-account-resource-mark"><UiIcon name="tasks"/></span><div><strong>Agent capabilities</strong><small>View supported actions and approvals from the workspace.</small></div><a href="/app">Open workspace ↗</a></div>
 </div><p className="footnote">Connections are separate from sign-in.</p></section>
 <section className="dz-account-group" id="dz-workspaces"><div className="dz-account-group-heading"><div><h3>Your workspaces</h3></div><span className="dz-account-symbol"><UiIcon name="panel"/></span></div>
 <div id="workspace-list" className="dz-account-workspaces"><p className="muted small">Business workspace access is managed separately.</p></div><a className="business-link" href="https://operly.dragonzpyder.xyz/" target="_blank" rel="noopener noreferrer">Open business workspaces ↗</a></section>
-<div className="dz-account-footer"><a href="/app">Back to chat</a><button id="account-logout" type="button" disabled={busy} onClick={()=>action("logout")}>Sign out</button></div></div></div>
+<div className="dz-account-footer"><a href="/app">Back to chat</a><button id="account-logout" type="button" disabled={busy} onClick={()=>action("logout")}>Sign out</button></div></div></div>}
 </section>
 <div className="tabs dz-auth-switch" id="mode-tabs" hidden={loading||!["login","signup"].includes(mode)} role="group" aria-label="Account access"><span id="account-mode-prompt">{mode==="signup"?"Already have an account?":"New to DragonZpyder?"}</span><button type="button" data-mode="login" className={mode==="login"?"selected":undefined} onClick={()=>show("login")}>Sign in</button><button type="button" data-mode="signup" className={mode==="signup"?"selected":undefined} onClick={()=>show("signup")}>Create account</button></div>
 </section>
@@ -178,7 +184,7 @@ function useAccountController(){
           if(location.pathname==="/login"&&!["forgot","reset"].includes(requested)){location.replace("/app");return;}
           // Share only the server-confirmed identity with account-scoped panels.
           // The MCP API independently rechecks the browser cookie and CSRF.
-          patchWorkspace({firstParty:true,routingResolved:true,session:{scope:"personal",accountId:p.id},profile:{id:p.id,displayName:p.display_name||""},selectedMcpConnections:readMcpSelection(p.id),mcpCatalog:null,nativeApprovalSummary:null});
+          patchWorkspace({firstParty:true,routingResolved:true,session:{scope:"personal",accountId:p.id},profile:{id:p.id,displayName:p.display_name||""},...readMcpPreference(p.id),mcpCatalog:null,nativeApprovalSummary:null});
           setProfile(p);setProfileName(p.display_name||"");setPage("profile");setLoading(false);return;}
       }catch(error){if(c.signal.aborted)return;if(![401,403].includes(error.status)){setPage("unavailable");report("Unable to check your session. Refresh this page to try again.",true);setLoading(false);return;}}
       if(location.pathname==="/account"&&!params.has("mode")){location.replace("/login"+(adminNext()?"?next=%2Fadmin":""));return;}
@@ -241,7 +247,7 @@ function useAccountController(){
     if(url.origin!=="https://discord.com"||url.pathname!=="/oauth2/authorize")throw Error("Invalid Discord authorization URL.");
     location.assign(url.href);
   });};
-  const action=kind=>{if(kind==="logout"&&mode==="profile")void run(async()=>{await request("/dz/identity/v1/logout",{method:"POST",body:{}});clearMcpSelection();clearPersonalDrafts();patchWorkspace({session:null,profile:null,selectedMcpConnections:[],mcpCatalog:null,nativeApprovalSummary:null});location.replace("/login");});};
+  const action=kind=>{if(kind==="logout"&&mode==="profile")void run(async()=>{await request("/dz/identity/v1/logout",{method:"POST",body:{}});clearMcpSelection();clearPersonalDrafts();patchWorkspace({session:null,profile:null,selectedMcpConnections:[],mcpConnectionMode:"automatic",mcpCatalog:null,nativeApprovalSummary:null});location.replace("/login");});};
   return {mode,busy,profile,notice,loading,show,submit,action,googleRevision,googleCredential,discordLogin,activeRecovery,migrationRecovery,profileName,setProfileName,loginPassword,setLoginPassword,resetEmail,setResetEmail,recoveryEmail};
 }
 

@@ -214,3 +214,45 @@ html .dz-center-rail{min-height:0;overflow-y:auto}
 .dz-google-progress li li{display:list-item;list-style:disc;border:0;padding:4px 0;line-height:1.4}
 .dz-google-progress details summary{cursor:pointer;min-height:32px;padding:5px 0;box-sizing:border-box}
 .dz-google-progress details ul{padding-inline-start:18px;margin:0}
+
+/* Canonical account settings uses the same connection manager and consent
+   queue without the chat-specific capability center or an inner modal scroll. */
+.dz-app-settings-nav{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:12px 0 20px}
+.dz-account-apps .dz-settings-app-center{display:block;width:100%;height:auto;max-height:none;overflow:visible;background:var(--dz-shell-surface);box-shadow:none;border-radius:16px}
+.dz-account-apps .dz-settings-app-center .dz-center-content{display:block;height:auto;min-height:0;overflow:visible}
+.dz-account-apps .dz-settings-app-center .dz-center-body{display:block;flex:none;height:auto;min-height:0;overflow:visible;max-height:none;padding:clamp(12px,3vw,28px)}
+.dz-account-apps .dz-settings-app-center .v4-app-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:12px}
+.dz-account-apps .dz-settings-app-center .v4-app-card{display:flex;flex-direction:column;align-items:stretch;gap:12px;border:1px solid var(--dz-shell-line);border-radius:14px;padding:14px;background:var(--dz-shell-bg);min-width:0}
+.dz-account-apps .v4-app-symbol{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.dz-account-apps .v4-app-symbol img{width:28px;height:28px;object-fit:contain}
+.dz-account-apps .fe15-app-group{grid-column:1/-1;margin:6px 0}
+.dz-account-apps .v4-stat-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.dz-account-apps .v4-stat-grid article{display:grid;gap:6px;padding:12px;border:1px solid var(--dz-shell-line);border-radius:12px;overflow-wrap:anywhere}
+.dz-account-apps .v4-stat-grid article strong{font-size:22px}
+.dz-account-apps .fe15-permission{display:flex;align-items:flex-start;gap:8px;min-height:36px;line-height:1.45;cursor:pointer}
+.dz-account-apps input:is([type="checkbox"],[type="radio"]){width:18px;height:18px;min-width:18px;margin:2px 0;accent-color:var(--dz-shell-accent);flex:none}
+.dz-account-apps .dz-center-row-body{overflow-wrap:anywhere;min-width:0}
+.dz-account-apps .dz-center-row-body small{display:block;margin:6px 0}
+.dz-account-apps .dz-app-history{border:1px solid var(--dz-shell-line);border-radius:12px;padding:12px;overflow-wrap:anywhere}
+.dz-account-apps .dz-app-history summary{cursor:pointer;font-weight:600}
+.dz-account-apps .dz-app-history .dz-center-row{flex-wrap:wrap;min-width:0}
+.dz-account-apps .dz-center-shell a:focus-visible,.dz-account-apps button:focus-visible,.dz-account-apps input:focus-visible{outline:2px solid var(--dz-shell-accent);outline-offset:2px}
+@media(max-width:480px){.dz-account-apps .v4-stat-grid{grid-template-columns:minmax(0,1fr)}.dz-account-apps .dz-settings-app-center .dz-center-body{padding:10px}.dz-account-apps .dz-settings-app-center .v4-app-grid{grid-template-columns:minmax(0,1fr)}}
+
+/* Text-chat app restriction. No grants are changed here. */
+.dz-chat-app-scope{display:flex;position:relative;align-items:center;min-width:0}
+.dz-chat-app-popover{position:absolute;z-index:35;inset-block-end:calc(100% + 8px);inset-inline-start:0;width:min(340px,calc(100vw - 30px));max-height:min(55dvh,480px);overflow:auto;box-sizing:border-box;padding:14px;display:grid;gap:10px;color:var(--dz-shell-text);background:var(--dz-shell-surface);border:1px solid var(--dz-shell-line);border-radius:14px;box-shadow:0 8px 26px #0003}
+.dz-chat-app-popover p{margin:0;font-size:13px;line-height:1.45;color:var(--dz-shell-muted)}
+.dz-chat-app-popover label{display:flex;gap:8px;padding:5px 0;align-items:flex-start;line-height:1.4;cursor:pointer}
+.dz-chat-app-popover label input{margin:3px 0 0;flex:none;accent-color:var(--dz-shell-accent);width:18px;height:18px}
+.dz-chat-app-popover small{display:block;color:var(--dz-shell-muted)}
+.dz-chat-app-popover input[type="search"]{min-width:0;width:100%;padding:8px;border:1px solid var(--dz-shell-line);border-radius:8px;color:inherit;background:var(--dz-shell-bg)}
+.dz-chat-app-popover a{color:var(--dz-shell-accent);font-size:13px}
+.dz-chat-app-choices{display:grid;gap:6px;min-width:0}
+.dz-chat-app-choices span{min-width:0;overflow-wrap:anywhere}
+.dz-chat-app-popover :is(button,a,input):focus-visible{outline:2px solid var(--dz-shell-accent);outline-offset:2px}
+@media(max-width:520px){.dz-chat-app-scope{position:static}.dz-chat-app-popover{inset-inline:6px;width:auto;max-width:none}}
+
+/* Keep the actual automatic/restricted state visible on phones, not just the plug icon. */
+#app-shell.dz-luminous-v4 .dz-chat-app-scope .v4-composer-tasks span{display:inline!important;white-space:nowrap}
+@media(max-width:520px){#app-shell.dz-luminous-v4 .dz-chat-app-scope .v4-composer-tasks{width:auto;gap:4px;padding-inline:7px;font-size:11px}}

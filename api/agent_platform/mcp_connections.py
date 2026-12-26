@@ -1218,6 +1218,8 @@ class OAuthConnectionManager:
                     tokens = await self._refresh_locked(db, row, owner, alias, tokens, provider)
         if tokens is None:
             raise ConnectionDenied("OAuth access expired; reconnect required", code="mcp_reconnect_required")
+        if automatic_chat and provider.requested_scopes and not set(tokens.get("scope",[])) & set(provider.requested_scopes):
+            raise ConnectionDenied("No current reviewed provider scope for automatic access", code="mcp_scope_mismatch")
         if action and not required<=set(tokens.get("scope",[])):
             raise ConnectionDenied("Action scope revoked or reduced", code="mcp_scope_mismatch")
         # Import only here: no OAuth secret is serialized to a LangGraph state.

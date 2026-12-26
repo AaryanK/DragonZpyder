@@ -289,6 +289,10 @@ async def lifespan(app: FastAPI):
                         cap, remaining,
                     )
             await prepare_production_schema()
+            if agent_runtime is not None and os.getenv("DRAGONZPYDER_FIRST_PARTY_CHAT_ENABLED")=="1":
+                from agent_platform.conversation_titles import prepare as prepare_conversation_titles
+                from agent_platform.first_party_chat import _conversation_db
+                await prepare_conversation_titles(_conversation_db)
             from agent_platform.first_party_chat import prepare_execution_progress
             await prepare_execution_progress()
             from agent_platform.hatchet_cron import prepare as prepare_native_cron

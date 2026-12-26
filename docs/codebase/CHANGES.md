@@ -1,5 +1,47 @@
 # Codebase change records
 
+## 2026-12-25 — First-objective conversation summaries
+
+- `api/agent_platform/conversation_titles.py`: Commit a bounded, topic-oriented local fallback instead of prompt prefixes. Use an optional one-call, 96-token, 12-second, globally bounded asynchronous summary on the existing metered route with only sanitized first-objective input and strict title validation. Private/credential-shaped requests, greetings, schema or route unavailability do not launch an inference. Owner/session rechecks and request-bound compare-and-set protect manual renames and existing conversations.
+- `api/agent_platform/first_party_chat.py`: Canonical creation, interrupted recovery and first meaningful foreground turn share title policy. Schedule optional agent summary only after the original ledger response is committed; never wait for it, discover new tools, or replay title generation on later turns.
+- `api/agent_platform/user_context.py`: Manual owner rename atomically revokes a pending asynchronous title candidate, including matching placeholder or fallback titles.
+- `api/agent_platform/migrations/20261122_first_party_chat.sql`: New installs initialize explicit pending and summary-request state; existing conversation rows default to immutable.
+- `api/main.py`: Optional bounded additive title schema readiness; schema failure preserves deterministic safe titles and does not block chat.
+- `web/frontend/src/workspace-controller.js`: No raw input in ephemeral navigation titles; read bounded owner-scoped live titles after an async summary without changing transcript, selected conversation or archived history.
+- `api/tests/test_first_party_chat.py`: Verify canonical persisted title through the actual authenticated foreground entrypoint before graph inference.
+- `api/tests/test_conversation_titles.py`: Synthetic Gmail and workflow summaries, private input exclusion, greeting deferral, bounded local work, followup immutability, async result fence and manual rename race.
+
+No production migration, provider call or deployment was performed. The local topic fallback cannot express every question with model-level nuance; asynchronous summary is best-effort and intentionally skipped for sensitive or unsupported inputs. Manual user titles and existing historical names are never rewritten.
+
+## 2026-12-25 — Connected app management in Settings and automatic chat scope
+
+- `web/frontend/src/AccountTemplate.jsx`: Add a canonical owner-confirmed Connected apps Settings route and retain the normal Account section as a link to it; reuse the existing native manager and consent queue.
+- `web/frontend/src/NativeMcpCenter.jsx`: Present scoped connection state, automatic read/change controls, read-only readiness, searchable authorization setup and revoked/expired history without chat selection on Settings. Preserve existing compatibility route and consent receipts.
+- `web/frontend/src/runtime.jsx`: Share bounded owner-scoped catalog normalization and store optional restrictive text-chat account choices by owner and conversation in tab storage; never restore the old account-wide selection as a new chat's default.
+- `web/frontend/src/workspace-controller.js`: Capture the explicit app mode/aliases along with the immutable request context; submit selected-only IDs including an empty list, otherwise omit overrides. Preserve restrictions on conversation binding/reopen, reset on New chat, and leave approved continuations to their existing server-bound authority.
+- `web/frontend/src/PersonalTemplate.jsx`: Route chat app interaction to the distinct app-scope control, support the existing approval destination link and avoid advanced rail flash before routing resolves.
+- `web/frontend/src/WorkspaceControls.jsx`: Show automatic app access by default and offer an optional only-chosen/none scope, not a permission grant; canonical Settings link and a read-only catalog lookup, keyboard dismissal and safe stale-state reporting.
+- `web/frontend/src/workspace-center.css`: Make the Settings manager scroll in document flow, with responsive permission/history cards and a bounded keyboard-accessible chat scope popover.
+- `web/frontend/tests/native-routing.spec.js`: Exercise canonical Settings, automatic request omission, selected-only exact and empty payloads, conversation and owner isolation, mobile geometry, provider permission checks and consent queue continuity from the compatibility route.
+
+The server contract for mcp_connection_mode is qualified in the companion MCP change. No existing grant, backend authorization, voice policy, deployment or visual baseline is modified by this UI candidate.
+
+## 2026-12-26 — Relevant foreground connected-app routing without per-chat selection
+
+- `api/agent_platform/first_party_chat.py`: Introduce optional `mcp_connection_mode=automatic|selected_only`; default/empty automatic selection admits only active unique owner-consented foreground accounts. Explicit nonempty selection and selected-only mode restrict the account ceiling, including selected-only empty. Preserve previous automatic request fingerprints, keep live grant checks and existing voice/workflow authority separate.
+- `api/agent_platform/foreground_recovery.py`: Record the same restrictive automatic admission ceiling and restore exact original mode during owner-bound recovery. Old snapshots retain the existing automatic default; recovery never widens scope.
+- `api/agent_platform/mcp_connections.py`: Recheck current reviewed scope intersection on automatic grants after token refresh; reject missing/reduced scopes rather than treating connection status as proof of access.
+- `api/agent_platform/mcp_broker.py`: Add a trusted non-secret service identifier to the run-scoped catalog; exact opaque aliases still bind dispatch.
+- `api/agent_platform/mcp_managed_catalog.py`: Restrict explicit selections, revalidate automatic inventory and consent, present relevant reviewed read service/name pairs, and resolve only advertised/reviewed actions through the generic read redirect. Add one deadline-bounded transient metadata retry with fresh owner grant and sanitized error evidence; no mutation replay. Reject malformed args and changed schema before preparing interactive reads, retain exact digest through the isolated provider-read action path. Existing owner-keyed schema cache remains live-grant fenced.
+- `api/agent_platform/mcp_primitive.py`: Preserve a single model-visible MCP primitive with a precise local relevant-read route hint. Resolve one clearly leading reviewed schema during search (not eager remote discovery on greetings), use digest on invoke, and return exact schema with structured invalid-argument failure without dispatching a provider operation.
+- `api/agent_platform/tool_relevance.py`: Bounded provider-neutral lexical concepts and read-intent verbs rank already-authorized manifest reads, separating service labels from requested object; no authorization or provider inference.
+- `api/tests/test_mcp_connections.py`: Exercise fresh automatic two-service foreground admission, no provider I/O before explicit read, exact service/schema, transport-connect retry, cached authorization, malformed args, single read, revoked consent, cross-owner, empty scope and restrictive selection cases.
+- `api/tests/test_dynamic_mcp_onboarding.py`: Supply realistic owner-projected granted scopes in synthetic inventory fixtures; retain explicit dynamic action discovery and approval tests.
+- `api/tests/test_google_workspace_mcp.py`: Rank all nine reviewed Google service manifests for natural email, calendar and Drive reads; no schema hint on greeting or mutation.
+- `api/tests/test_first_party_chat.py`: Restore exact original selected-only connection mode across connection resume; preserve legacy automatic fingerprint while a restrictive mode has distinct identity.
+
+Qualification: 241 offline MCP, primitive and dynamic onboarding tests passed, seven existing skips. Local ChatInput/connection-resume/fingerprint check uses the actual function in a clean Python environment. This is synthetic relevance and security qualification, not live provider latency or success evidence; no production provider, config, account or grant changes.
+
 ## 2026-12-26 — Keep Google cancellation regression executable in offline CI
 
 - `api/tests/test_mcp_connections.py`: Run the same pending OAuth cancellation, owner/session/provider/native fencing and replay denial assertions inside `asyncio.run`, avoiding a dependency on pytest-asyncio that the MCP offline-contract workflow does not install. No production behavior or test assertions changed.

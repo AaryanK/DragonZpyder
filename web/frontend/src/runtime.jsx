@@ -70,7 +70,7 @@ export function identityRequest(path,options={}){
 // intentionally anonymous, so prerendering cannot expose account data.
 const initialWorkspace=Object.freeze({
   session:null,profile:null,firstParty:false,routingResolved:false,
-  selectedMcpConnections:[],mcpCatalog:null,workflowSync:null,nativeApprovalSummary:null,nativeCapabilities:{},agentFiles:[],
+  selectedMcpConnections:[],mcpConnectionMode:"automatic",mcpCatalog:null,workflowSync:null,nativeApprovalSummary:null,nativeCapabilities:{},agentFiles:[],
   conversationId:null,archiveSelected:false,selectionVersion:0,
   conversations:[],historyState:"loading",approvals:[],sending:false,lastRequestId:null,runningRequests:[],recoveredRequests:[],activeRunCount:0,runLimitReached:false,recoveryLocked:false,
   runtime:{mode:null,text:"Checking runtime…"},authError:"",toast:"",
@@ -88,24 +88,45 @@ export function patchWorkspace(patch){
 }
 // Tab-local preferences are not credentials or authorization. Only restore
 // against the identity confirmed by the server; the API rechecks every alias.
-const mcpSelectionKey="dz.mcp.selection.v1";
+const mcpSelectionKey="dz.mcp.selection.v2";
 const validMcpAliases=ids=>Array.isArray(ids)?[...new Set(ids.filter(x=>typeof x==="string"&&/^c[a-f0-9]{30}$/.test(x)))].slice(0,10):[];
-export function readMcpSelection(accountId){
-  if(typeof accountId!=="string"||!accountId)return [];
+const scopeKey=id=>typeof id==="string"&&/^[0-9a-f-]{36}$/i.test(id)?"native:"+id:"new";
+const defaultMcp=()=>({selectedMcpConnections:[],mcpConnectionMode:"automatic"});
+function storedMcp(accountId){
+  if(typeof accountId!=="string"||!accountId)return null;
   try{
     const item=JSON.parse(sessionStorage.getItem(mcpSelectionKey)||"null");
-    if(!item||item.accountId!==accountId){sessionStorage.removeItem(mcpSelectionKey);return [];}
-    return validMcpAliases(item.ids);
-  }catch{return [];}
+    return item?.accountId===accountId&&item.scopes&&typeof item.scopes==="object"&&!Array.isArray(item.scopes)?item:{accountId,scopes:{}};
+  }catch{return {accountId,scopes:{}};}
 }
-export function clearMcpSelection(){try{sessionStorage.removeItem(mcpSelectionKey);}catch{}}
-export function setMcpSelection(ids){
-  const next=validMcpAliases(ids),accountId=workspaceState.session?.accountId;
-  if(workspaceState.firstParty&&typeof accountId==="string"&&accountId){
-    try{sessionStorage.setItem(mcpSelectionKey,JSON.stringify({accountId,ids:next}));}catch{}
-  }
-  patchWorkspace({selectedMcpConnections:next});
+export function readMcpPreference(accountId,conversationId=null){
+  const item=storedMcp(accountId)?.scopes[scopeKey(conversationId)];
+  return item?.mode==="selected_only"?{selectedMcpConnections:validMcpAliases(item.ids),mcpConnectionMode:"selected_only"}:defaultMcp();
 }
+export function readMcpSelection(accountId,conversationId=null){return readMcpPreference(accountId,conversationId).selectedMcpConnections;}
+export function clearMcpSelection(){try{sessionStorage.removeItem(mcpSelectionKey);sessionStorage.removeItem("dz.mcp.selection.v1");}catch{}}
+export function saveMcpPreference(accountId,conversationId,mode,ids){
+  const item=storedMcp(accountId);
+  if(!item)return;
+  const scope=scopeKey(conversationId),scopes=item.scopes;
+  if(mode==="selected_only"){delete scopes[scope];scopes[scope]={mode,ids:validMcpAliases(ids)};}
+  else delete scopes[scope];
+  try{sessionStorage.setItem(mcpSelectionKey,JSON.stringify(item));}catch{}
+}
+export function setMcpSelection(ids,{mode="selected_only"}={}){
+  const selectedMcpConnections=mode==="selected_only"?validMcpAliases(ids):[];
+  const mcpConnectionMode=mode==="selected_only"?"selected_only":"automatic";
+  if(workspaceState.firstParty)saveMcpPreference(workspaceState.session?.accountId,workspaceState.conversationId,mcpConnectionMode,selectedMcpConnections);
+  patchWorkspace({selectedMcpConnections,mcpConnectionMode});
+}
+const mcpAliasValid=v=>typeof v==="string"&&/^c[a-f0-9]{30}$/.test(v);
+const mcpProviderValid=v=>typeof v==="string"&&/^[a-z][a-z0-9_-]{1,30}$/.test(v);
+const mcpScopesOf=v=>Array.isArray(v)?v.filter(x=>typeof x==="string"&&x.length<=160).slice(0,100):null;
+export const normalizeMcpCatalog=(p,c)=>{
+  if(!Array.isArray(p.providers)||!Array.isArray(c.connections)||p.providers.some(x=>!mcpProviderValid(x?.provider_id))||c.connections.some(x=>!mcpAliasValid(x?.connection_id)||!mcpProviderValid(x.provider_id)||typeof x.status!=="string"))throw Error("Invalid connected apps catalog.");
+  return {providers:p.providers.map(x=>({provider_id:x.provider_id,description:typeof x.description==="string"?x.description.slice(0,320):"",requested_scopes:mcpScopesOf(x.requested_scopes),interactive_views:x.interactive_views===true,native_tools:x.native_tools===true})),
+    connections:c.connections.map(x=>({connection_id:x.connection_id,provider_id:x.provider_id,label:typeof x.label==="string"?x.label.slice(0,160):"",status:x.status==="active"||x.status==="expired"||x.status==="revoked"?x.status:"unknown",automatic_chat:x.automatic_chat===true,automatic_actions:x.automatic_chat===true&&x.automatic_actions===true,scopes:mcpScopesOf(x.scopes),expires_at:typeof x.expires_at==="string"&&Number.isFinite(Date.parse(x.expires_at))?x.expires_at:null}))};
+};
 export function useWorkspaceState(){
   return React.useSyncExternalStore(subscribeWorkspace,()=>workspaceState,()=>initialWorkspace);
 }

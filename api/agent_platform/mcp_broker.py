@@ -345,6 +345,7 @@ class CatalogGrant:
     grant: McpGrant
     readonly_ids: frozenset[str]
     description: str = ""
+    service_id: str = ""
 
 
 class McpRunCatalog:

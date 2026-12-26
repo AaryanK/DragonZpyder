@@ -268,7 +268,7 @@ def test_history_app_results_require_exact_turn_identity():
 def test_connection_resume_restores_exact_original_request_and_scope():
     parent,cid,root,attachment=uuid4(),uuid4(),uuid4(),uuid4()
     original=native.ChatInput(message="Create exactly five slides",conversation_id=cid,
-        request_id=parent,attachment_ids=[attachment],mcp_connection_ids=["c"+"a"*30])
+        request_id=parent,attachment_ids=[attachment],mcp_connection_ids=["c"+"a"*30],mcp_connection_mode="selected_only")
     saved={"termination_reason":"external_connection_required","conversation_id":str(cid),
         "mcp_connection_request":{"provider_id":"googleslides","mode":"connect"},
         "connection_resume":{"payload":original.model_dump(mode="json"),"root_request_id":str(root)}}
@@ -278,6 +278,10 @@ def test_connection_resume_restores_exact_original_request_and_scope():
     restored,origin=native._resume_payload(request,saved)
     assert restored.message==original.message and restored.attachment_ids==[attachment]
     assert restored.mcp_connection_ids==original.mcp_connection_ids
+    assert restored.mcp_connection_mode=="selected_only"
+    assert native.ChatInput(message="fixture").mcp_connection_mode=="automatic"
+    assert native._fingerprint(native.ChatInput(message="fixture"))==native._fingerprint(native.ChatInput(message="fixture",mcp_connection_mode="automatic"))
+    assert native._fingerprint(native.ChatInput(message="fixture",mcp_connection_mode="selected_only"))!=native._fingerprint(native.ChatInput(message="fixture"))
     assert not restored.allow_durable and origin==root
     assert restored.request_id==request.request_id and restored.resume_request_id==parent
     for change in ({"conversation_id":uuid4()},{"request_id":uuid4()},{"interaction_modality":"voice"}):
@@ -334,10 +338,13 @@ def test_authenticated_reduced_chat_admission_is_request_scoped(monkeypatch):
     owner = "native-owner"
     calls = []
     observed = []
+    created_titles = []
     settings = {"recall_enabled": True, "history_enabled": False}
 
     class DB:
         async def execute(self, query, *args):
+            if "INSERT INTO dz_first_party_conversations" in query:
+                created_titles.append(args[2])
             return "OK"
         async def fetchval(self, query, *args):
             assert "pg_try_advisory_lock" in query
@@ -394,9 +401,14 @@ def test_authenticated_reduced_chat_admission_is_request_scoped(monkeypatch):
         return observed[-1]
 
     greeting = check("Hello!")
+    assert created_titles[-1]=="New chat"
     assert greeting["memory_tools"] == greeting["product_tools"] == []
     assert greeting["media_run"] is None and greeting["client_surface"] is None
     assert not calls and all(outcome == "not_requested" for _,outcome,_ in admissions)
+    check("Check unread Gmail messages")
+    assert created_titles[-1]=="Gmail review"
+    check("Create a recurring workflow")
+    assert created_titles[-1]=="Workflow schedule"
     admissions.clear()
     recall = check("What code did I save in personal memory?")
     assert [tool.name for tool in recall["memory_tools"]] == ["memory_search"]
