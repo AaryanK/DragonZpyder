@@ -2162,7 +2162,12 @@ async def messages(conversation_id: UUID, request: Request):
         except (asyncpg.UndefinedTableError, asyncpg.UndefinedColumnError):
             pass
     for row in rows:
-        row.pop("_history_turn_id",None)
+        turn_id=row.pop("_history_turn_id",None)
+        # Owner-scoped native transcript locator; do not expose tool,
+        # assistant, synthetic or arbitrary checkpoint identifiers.
+        if row.get("role")=="user":
+            try:row["message_id"]=str(UUID(str(turn_id)))
+            except (ValueError,TypeError,AttributeError):pass
     from .workflow_conversation import results as workflow_results
     async with _conversation_db() as db:
         background = await workflow_results(db, user, conversation_id)
@@ -3329,6 +3334,8 @@ def _native_foreground_intents(message: str, attachments=()) -> frozenset[str]:
         intents.add("memory")
     if re.search(r"\b(previous|earlier|past|prior|last) (?:conversation|chat|discussion|message)s?\b|\bwhat did (?:i|we) (?:say|discuss|talk about)\b", text):
         intents.add("history")
+    if re.search(r"\b(?:take me to|open|find|show|locate|jump to|go to|navigate to)\b.{0,60}\b(?:chat|conversation|discussion|message)s?\b.{0,80}\b(?:where|in which|about|called|titled|named|when)\b",text):
+        intents.update(("history","history_navigation"))
     if re.search(r"\b(?:native |shared |saved |my |our )?(?:shared[- ]application|shared[- ]spreadsheet|shared[- ]table|native[- ]spreadsheet|native[- ]table|saved[- ]dataset|workspace[- ]dataset)s?\b", text):
         intents.add("shared")
         if (re.search(r"\b(?:edit|update|change|modify|replace|add to|remove from|delete from|save changes to)\b.{0,80}\b(?:shared|native|saved|workspace)\b", text)
@@ -4860,12 +4867,13 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 async def read_personal_history_checkpoint(cid):
                     # The context facade has already owner-filtered this ID and
                     # rechecks history consent before and after reading it.
-                    from .execution_contract import personal_thread
+                    from .user_context import materialize_history_messages
                     async with _conversation_db() as history_db:
                         await _require_conversation(history_db,user=user,conversation_id=cid)
-                    config={"configurable":{"thread_id":personal_thread(user,str(cid))}}
-                    saved=await runtime._checkpointer.aget_tuple(config)
-                    return (saved.checkpoint.get("channel_values") or {}).get("messages",[]) if saved else []
+                    # Reuse the already constructed graph (the closure executes
+                    # only once a tool is called). Its state API hydrates
+                    # messages including DeltaChannel writes, without a model call.
+                    return await materialize_history_messages(agent,owner=user,conversation_id=cid)
                 user_context=UserContext(
                     owner=user,authorize=authorize_product_context,identity_db=_identity_db,
                     conversation_db=_conversation_db,connections=getattr(request.app.state,"mcp_connections",None),
@@ -4877,11 +4885,15 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                     projects_ready=bool(getattr(request.app.state,"personal_projects_ready",False)),
                     project_plans_ready=bool(getattr(request.app.state,"personal_project_plans_ready",False)),
                     workflows_ready=os.getenv("DRAGONZPYDER_NATIVE_DURABLE_WORKFLOWS_ENABLED")=="1",
+                    telemetry=run_telemetry,
+                    surface_name="web" if payload.interaction_modality=="text" and request.headers.get("x-dz-client-surface")=="web" else None,
                     history_reader=read_personal_history_checkpoint if history_opted_in and runtime._checkpointer is not None else None)
                 if computer_only:
-                    if "history" in native_intents and history_opted_in:
-                        product_tools.extend(t for t in user_context_tools(user_context)
-                                             if t.name == "user_history_search")
+                    if "history" in native_intents:
+                        names={"user_history_search"} if history_opted_in else set()
+                        if "history_navigation" in native_intents:
+                            names.add("user_chats_search")
+                        product_tools.extend(t for t in user_context_tools(user_context) if t.name in names)
                     if any(t.name == "user_history_search" for t in product_tools):
                         native_admission["history"] = ("admitted", "explicit_request")
                     if "shared" in native_intents and getattr(request.app.state,"personal_shared_applications_ready",False):

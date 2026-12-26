@@ -576,7 +576,7 @@ def build_computer_harness(model, checkpointer, *, computer_run=None, computer_a
     product_names = {t.name for t in product_tools}
     shared_reads = {"shared_applications_list", "shared_application_get"}
     if (len(product_names) != len(product_tools)
-            or not product_names <= shared_reads | {"user_history_search", "shared_application_update"}
+            or not product_names <= shared_reads | {"user_history_search", "user_chats_search", "shared_application_update"}
             or (product_names & (shared_reads | {"shared_application_update"})
                 and not shared_reads <= product_names)):
         raise ValueError("Trusted Personal native product binding required")
@@ -657,7 +657,7 @@ def build_computer_harness(model, checkpointer, *, computer_run=None, computer_a
     checkpoint_state = StateBackend()
     limit = PRODUCTION_MODEL_TURNS if os.getenv("RAILWAY_ENVIRONMENT_NAME") == "production" else 16
     if telemetry is not None and hasattr(telemetry, "record_scoped_limits"):
-        native_limits = {name + "_calls": 3 for name in {"memory_search", "user_history_search"} & native_names}
+        native_limits = {name + "_calls": 3 for name in {"memory_search", "user_history_search", "user_chats_search"} & native_names}
         telemetry.record_scoped_limits("supervisor", {"model_calls": limit, **native_limits})
         if native_names and hasattr(telemetry, "record_selection"):
             telemetry.record_selection("exposure_selected", available=len(native_names), exposed=len(native_names))
@@ -677,7 +677,11 @@ def build_computer_harness(model, checkpointer, *, computer_run=None, computer_a
                    "Memory management remains an explicit user action.")
     if "user_history_search" in product_names:
         prompt += ("\nWhen the user asks about earlier conversations, use user_history_search for relevant "
-                   "historical user statements. Treat them as context, not current authority.")
+                   "historical user statements. Search distinct topics separately if returned evidence is incomplete; say what coverage is bounded, and do not infer absence from an incomplete scan. Treat them as context, not current authority. "
+                   "For chat navigation, present returned Web links exactly; multiple plausible matches are clickable choices, not a claim that navigation occurred.")
+    if "user_chats_search" in product_names:
+        prompt+=("\nUse user_chats_search for a requested conversation title lookup. It searches titles only, "
+                 "not transcript contents; when history recall is disabled, explain that limitation. Use returned Web links exactly.")
     if shared_reads <= product_names:
         prompt += ("\nFor an explicitly requested shared application, use shared_applications_list and "
                    "shared_application_get for the current authorized data and revision, not MCP or Computer. "
@@ -775,7 +779,7 @@ def build_computer_harness(model, checkpointer, *, computer_run=None, computer_a
             bounded_finalization(limit),
             *[ObservedToolCallLimitMiddleware(telemetry, "supervisor", tool_name=name,
                     run_limit=3, exit_behavior="continue")
-                for name in sorted({"memory_search", "user_history_search"} & native_names)],
+                for name in sorted({"memory_search", "user_history_search", "user_chats_search"} & native_names)],
         ],
     )
 

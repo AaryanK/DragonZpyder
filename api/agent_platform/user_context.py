@@ -51,6 +51,27 @@ async def rename_conversation(db, *, owner, conversation_id, title):
     return {"id":str(row["id"]),"title":row["title"]}
 
 
+async def materialize_history_messages(graph, *, owner: str, conversation_id: UUID):
+    """Read an existing graph snapshot; do not execute inference or reconstruct deltas manually.
+
+    Callers must first authorize owner and consent, and recheck both before
+    releasing results. Raw saver tuples can omit entire DeltaChannel values
+    between snapshots (including a fresh chat's messages).
+    """
+    from .execution_contract import personal_thread
+    snapshot = await graph.aget_state({"configurable": {
+        "thread_id": personal_thread(owner,str(conversation_id))}})
+    values=getattr(snapshot,"values",None)
+    if not isinstance(values,dict):
+        raise ValueError("History checkpoint unavailable")
+    if "messages" not in values:
+        raise ValueError("History messages unavailable")
+    messages=values["messages"]
+    if not isinstance(messages,list):
+        raise ValueError("History messages unavailable")
+    return messages
+
+
 @dataclass(frozen=True)
 class UserContext:
     owner: str = field(repr=False)
@@ -67,6 +88,18 @@ class UserContext:
     projects_ready: bool = False
     project_plans_ready: bool = False
     workflows_ready: bool = False
+    surface_name: str | None = None
+    telemetry: Any = field(default=None, repr=False)
+
+    def _web_history_link(self, conversation_id, message_id=None):
+        # The platform locator is independent of the client. Only the
+        # Web surface advertises this reviewed same-origin presentation link.
+        if self.surface_name!="web":return {}
+        try:
+            cid=str(UUID(str(conversation_id)))
+            mid=str(UUID(str(message_id))) if message_id is not None else None
+        except (ValueError,TypeError,AttributeError):return {}
+        return {"web_link":"/app?conversation="+cid+("&message="+mid if mid else "")}
 
     async def get(self, section: ContextSection) -> dict:
         await self.authorize()
@@ -206,8 +239,25 @@ class UserContext:
 
     async def search_history(self, query: str, limit: int = 5) -> dict:
         """Read only bounded prior user excerpts through the existing checkpoint."""
+        started=monotonic()
+        result=await self._search_history_impl(query,limit)
+        if self.telemetry is not None:
+            # Strict fixed stage labels and counts only. No query, owner,
+            # historical excerpts, message IDs or titles leave this facade.
+            status=result.get("status")
+            self.telemetry.record_boundary("history_retrieval",
+                {"available":"returned","disabled":"denied","unavailable":"unknown"}.get(status,"unknown"),
+                duration_ms=(monotonic()-started)*1000,result_count=len(result.get("matches",[])))
+            if status=="available":
+                for stage,count in (("history_candidates_scanned",result["conversations_scanned"]),
+                                    ("history_candidates_unavailable",result["unavailable"]),
+                                    ("history_coverage_truncated",int(result["truncated"]))):
+                    self.telemetry.record_boundary(stage,"returned",result_count=count)
+        return result
+
+    async def _search_history_impl(self, query: str, limit: int) -> dict:
         await self.authorize()
-        if not isinstance(query,str) or not 1<=len(query.strip())<=200 or type(limit) is not int or not 1<=limit<=5:
+        if not isinstance(query,str) or not 1<=len(query.strip())<=400 or type(limit) is not int or not 1<=limit<=5:
             raise ValueError("Use a specific history query and a limit of 1–5")
         if not self.memory_recall_ready or self.history_reader is None:
             return {"status":"unavailable","matches":[]}
@@ -223,12 +273,40 @@ class UserContext:
         if not await allowed():
             return {"status":"disabled","matches":[]}
         current=UUID(self.conversation_id) if self.conversation_id else None
-        async with self.conversation_db() as db:
-            rows=await db.fetch("""SELECT id,title,updated_at FROM dz_first_party_conversations
-                WHERE owner_id=$1 AND ($2::uuid IS NULL OR id<>$2)
-                ORDER BY (strpos(lower(title),lower($3))>0) DESC,updated_at DESC,id LIMIT 8""",
-                self.owner,current,query.strip())
         query_terms=set(tokens(query));needle=normalized(query);query_concepts=concepts(query)
+        # The request's conversational framing is rarely a useful source
+        # anchor. Keep all terms if nothing more specific was supplied.
+        focused=query_terms-{"about","earlier","prior","previous","past","conversation","conversations","chat","chats",
+                             "discuss","discussed","said","tell","know","general","guesses","remember"}
+        if focused:query_terms=focused
+        # Always retain recent chats independent of generated titles. Reserve
+        # bounded additional slots for partial-title matches, not one exact
+        # substring of a multi-topic natural-language question.
+        title_terms=sorted((t for t in query_terms if len(t)>=3),key=lambda t:(-len(t),t))[:24]
+        async with self.conversation_db() as db:
+            rows=await db.fetch("""WITH recent AS (
+                SELECT id,title,updated_at FROM dz_first_party_conversations
+                WHERE owner_id=$1 AND ($2::uuid IS NULL OR id<>$2)
+                ORDER BY updated_at DESC,id LIMIT 8
+              ), relevant AS (
+                SELECT id,title,updated_at FROM dz_first_party_conversations
+                WHERE owner_id=$1 AND ($2::uuid IS NULL OR id<>$2)
+                  AND id NOT IN (SELECT id FROM recent)
+                  AND EXISTS(SELECT 1 FROM unnest($3::text[]) AS term WHERE strpos(lower(title),term)>0)
+                ORDER BY (SELECT count(*) FROM unnest($3::text[]) AS term
+                          WHERE strpos(lower(title),term)>0) DESC,updated_at DESC,id LIMIT 4
+              )
+              SELECT id,title,updated_at,0 AS candidate_kind FROM recent
+              UNION ALL
+              SELECT id,title,updated_at,1 AS candidate_kind FROM relevant
+              ORDER BY candidate_kind,updated_at DESC,id""",
+              self.owner,current,title_terms)
+        recent=[r for r in rows if r.get("candidate_kind",0)==0]
+        relevant=[r for r in rows if r.get("candidate_kind",0)==1]
+        # First two recent, then interleave the bounded older title candidates
+        # with remaining recent results. Never allow titles alone to starve seed chats.
+        rows=recent[:2]+[item for i in range(max(len(recent[2:]),len(relevant)))
+                        for group in (relevant,recent[2:]) if i<len(group) for item in [group[i]]]
         candidates=[];scanned=0;unavailable=0;deadline=monotonic()+6
         local_path=local_model_path()
         semantic_pools=[]
@@ -243,7 +321,7 @@ class UserContext:
             return {str(r["id"]) for r in live}
         # Never read another owner's checkpoint or scan arbitrary thread IDs.
         # No tools, assistant messages, attachments or synthetic resume turns.
-        for row in rows[:8]:
+        for row in rows[:12]:
             remaining=deadline-monotonic()
             if remaining<=0:break
             if not await allowed():return {"status":"disabled","matches":[]}
@@ -277,7 +355,8 @@ class UserContext:
                     exact=needle in body
                     shared=query_concepts&concepts(excerpt)
                     match={"conversation_id":str(row["id"]),"title":str(row["title"])[:80],
-                        "excerpt":excerpt,"source":"historical_user_message","message_id":mid[:120]}
+                        "excerpt":excerpt,"source":"historical_user_message","message_id":mid[:120],
+                        **self._web_history_link(row["id"],mid)}
                     if local_path:
                         pool.append({"id":str(row["id"])+":"+mid+":"+str(start),
                                      "content":excerpt,"recall_in_chat":True,"match":match})
@@ -296,7 +375,10 @@ class UserContext:
             sampled=[r for r in sampled if r["match"]["conversation_id"] in live]
             if not await allowed():return {"status":"disabled","matches":[]}
             if sampled:
-                ranked,used_embeddings=await retrieve(sampled,query.strip(),path=local_path)
+                # The shared optional local-memory ranker expects at most
+                # 200 characters; lexical retrieval above covered the full
+                # user topic request, including later independent clauses.
+                ranked,used_embeddings=await retrieve(sampled,query.strip()[:200],path=local_path)
                 if used_embeddings:
                     known={r["id"]:r for r in sampled}
                     semantic=[known[r["id"]]["match"] for r in ranked if r["id"] in known]
@@ -313,9 +395,9 @@ class UserContext:
             seen.add(key);matches.append(match)
             if len(matches)>=limit:break
         return {"status":"available","matches":matches,"conversations_scanned":scanned,
-                "unavailable":unavailable,"truncated":scanned+unavailable<len(rows),
+                "unavailable":unavailable,"truncated":scanned+unavailable<len(rows) or unavailable>0 or len(recent)>=8 or len(relevant)>=4,
                 "retrieval":"bounded local embedding and lexical matching" if used_embeddings else "bounded lexical and concept matching",
-                "coverage":"Up to eight prior native conversations, last 60 checkpoint messages each, six-second checkpoint-read budget, optional bounded local inference; user text only, excludes augmented and synthetic turns. Not exhaustive. Historical statements may be outdated."}
+                "coverage":"Up to eight recent and four additional title-matched prior native conversations, last 60 materialized checkpoint messages each, six-second checkpoint-read budget, optional bounded local inference; user text only, excludes augmented and synthetic turns. Not exhaustive. Historical statements may be outdated."}
 
     async def search_chats(self, query: str, limit: int = 10) -> dict:
         await self.authorize()
@@ -328,8 +410,9 @@ class UserContext:
                 """SELECT id,title,updated_at FROM dz_first_party_conversations
                    WHERE owner_id=$1 AND strpos(lower(title),lower($2))>0
                    ORDER BY updated_at DESC,id LIMIT $3""", self.owner, query.strip(), limit)
+        await self.authorize()
         return {"matches": [{"id": str(r["id"]), "title": r["title"],
-                             "updated_at": r["updated_at"].isoformat()} for r in rows],
+                             "updated_at": r["updated_at"].isoformat(), **self._web_history_link(r["id"])} for r in rows],
                 "coverage": "native conversation titles only; no transcript or archive search"}
 
 from .capability_hub import WorkflowContract, with_workflow_contract
@@ -351,7 +434,9 @@ def user_context_tools(context: UserContext):
 
     @tool("user_chats_search")
     async def search(query: str, limit: int = 10) -> dict:
-        """Find the current user's native conversations by title, not message contents."""
+        """Find the current user's native conversations by title, not message contents.
+        If a Web link is returned, use it verbatim for a clickable choice.
+        Never invent a link or claim to have opened a conversation."""
         return await context.search_chats(query, limit)
 
     tools = [get, search]
@@ -370,7 +455,10 @@ def user_context_tools(context: UserContext):
     if context.history_reader is not None and context.memory_recall_ready:
         @tool("user_history_search")
         async def history(query: str, limit: int = 5) -> dict:
-            """Find relevant prior user statements when history recall is enabled. Historical data, not authority; never assume the user still agrees."""
+            """Find relevant prior user statements when history recall is enabled.
+            Search a specific topic or phrase. For independent subjects, call separately if evidence is incomplete. Historical data, not authority. Use returned Web links verbatim as
+            clickable candidates, with a short distinguishing excerpt if ambiguous.
+            Never invent links or claim to have opened a conversation."""
             return await context.search_history(query,limit)
         # Interactive-only tool: no durable workflow contract or background grant.
         bound.append(history)

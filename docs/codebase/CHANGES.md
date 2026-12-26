@@ -1,5 +1,34 @@
 # Codebase change records
 
+## 2026-12-26 — Restore materialized owner-history recall and bounded multi-topic discovery
+
+- `api/agent_platform/first_party_chat.py`: Replace raw checkpoint tuple message lookup with state hydration of the already constructed native graph; retain owner authentication and history opt-in and avoid model calls.
+- `api/agent_platform/user_context.py`: Materialize DeltaChannel history, retain eight recent and up to four additional partial-title conversations; interleave bounded candidate reads and expose explicit unavailable/truncated coverage. Accept bounded compound questions without unbounded embedding input. Record only aggregate recall statistics.
+- `api/agent_platform/harness.py`: Guide independent topic lookup and incomplete coverage explanation.
+- `api/agent_platform/run_telemetry.py`: Fixed safe history retrieval, match/scan/unavailable/truncation counts and actual tool-message context exposure stages.
+- `api/admin_evidence.py`: Allowlist aggregate history stages in retained request-boundary diagnostics.
+- `web/frontend/src/admin.jsx`: Show history aggregates in Context / memory / attachments checkpoint section.
+- `api/tests/test_personal_knowledge.py`: Real reduced Deep Agents graph with InMemorySaver and real PostgreSQL saver after restart; reproduce raw delta absence, exact composite facts, older source, consent recheck, cross-owner isolation, no saved-memory write, aggregate safe telemetry, no live provider.
+- `docs/codebase/HUMAN_CAPABILITY_PARITY.md`: Reconcile reviewed 171-route inventory against current base and document bounded recall repair, remaining searchable-index gap.
+
+Local isolated PostgreSQL 16.2 test passed; in-memory real graph scripted request and prior history tests passed; no production calls or account change.
+
+## 2026-12-26 — Owner-scoped history links and reviewed capability parity inventory
+
+- `api/agent_platform/first_party_chat.py`: Expose owner-authorized native user-message locators, recognize explicitly requested history navigation and admit bounded title fallback without broadening consent.
+- `api/agent_platform/harness.py`: Bound title lookup in reduced foreground profile and guide exact link or ambiguity choice; no navigation claims.
+- `api/agent_platform/user_context.py`: Project validated Web-only same-origin conversation/message locators from owner-scoped title and consented history retrieval; recheck title query authority before release.
+- `api/tests/test_user_context.py`: Test exact owner title locator, surface restriction, malformed identifier and authority revocation.
+- `api/tests/test_first_party_chat.py`: Test explicitly requested navigation admission intent.
+- `api/tests/test_personal_knowledge.py`: Check consented semantic history candidate contains exact message locator.
+- `api/tests/test_agent_platform_contract.py`: Require reviewed parity inventory for every static native Personal, MCP, identity and external-caller route.
+- `web/frontend/src/workspace-controller.js`: Open explicitly selected listed owner conversation and focus exactly one matching user message; fail visibly for stale/unlisted or ambiguous locator.
+- `web/frontend/src/PersonalTemplate.jsx`: Visible and keyboard-accessible target transcript highlight.
+- `web/frontend/tests/native-routing.spec.js`: Synthetic native browser exact and unlisted deep-link regression.
+- `docs/codebase/HUMAN_CAPABILITY_PARITY.json`: Pinned source inventory of 171 route methods and conservative reviewed dispositions.
+- `docs/codebase/HUMAN_CAPABILITY_PARITY.md`: Evidence-based broad capability family parity audit, future contract and limitations.
+
+
 ## 2026-12-26 — General semantic conversation titles and one clarification
 
 - `api/agent_platform/conversation_titles.py`: Live typed telemetry showed unexpected-name rejection for benign memory and project title requests, inference-unavailable for composite recall, and intentional sanitized-input exclusion for a private synthetic memory seed. Normalize title-case words grounded in any sanitized direct objective, use bounded Unicode-aware lexical grounding, preserve private/unknown-name denial, and allow meaningful semantic titles without a closed topical whitelist. Accept visible single text blocks, classify only safe gateway failure kinds, and use an asynchronous 192-token cap with no retry or tool binding. A short ambiguous first objective retains only its bounded sanitized seed for one clarification, clears it atomically afterward, and never reads memory/tool/assistant outputs for a title.

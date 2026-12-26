@@ -24,6 +24,13 @@ const hasComposerIntent=()=>Boolean(state.draft||state.agentFiles.length||state.
 const unsubscribeIntent=subscribeWorkspace(()=>{if(hasComposerIntent())claimSelection();});
 const autoSelectionAllowed=()=>!initialSelectionClaimed&&!hasComposerIntent()&&!state.sending&&!lifetime.signal.aborted;
 const validRequestId=id=>typeof id==="string"&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(id);
+// A user-clicked Web history link is a locator, never authority. Only the
+// current authenticated owner's native list and message endpoint are used.
+const urlParams=new URLSearchParams(location.search);
+const deepConversation=urlParams.get("conversation"),deepMessage=urlParams.get("message");
+let pendingHistoryLink=urlParams.getAll("conversation").length===1&&validRequestId(deepConversation)
+  &&urlParams.getAll("message").length<=1&&(!deepMessage||validRequestId(deepMessage))
+  ? {conversationId:deepConversation.toLowerCase(),messageId:deepMessage?.toLowerCase()||null}:null;
 const viewingRun=run=>Boolean(run&&state.session===run.session&&state.selectionVersion===run.viewVersion);
 const liveRuns=()=>[...runs.values()].filter(run=>!run.finished&&run.session===state.session);
 const parallelAvailable=()=>state.firstParty&&state.nativeCapabilities.request_ledger_enabled===true&&state.nativeCapabilities.agent_stream_enabled===true;
@@ -379,8 +386,15 @@ async function loadConversations({ restoreLatest = false, passive = false } = {}
     // Initial authentication populates the sidebar but otherwise leaves a
     // blank message pane. Restore the newest authorized Personal conversation.
     // Ordinary post-send refreshes must not change the current selection.
-    if (restoreLatest && state.selectionVersion===viewVersion && !state.conversationId && !hasComposerIntent() && state.conversations.length && (!passive||autoSelectionAllowed())) {
-      await openConversation(state.conversations[0].id, { archived: Boolean(state.conversations[0].archived), passive });
+    if (restoreLatest && state.selectionVersion===viewVersion && !state.conversationId && !hasComposerIntent() && (!passive||autoSelectionAllowed())) {
+      if(state.firstParty&&pendingHistoryLink){
+        const {conversationId,messageId}=pendingHistoryLink;pendingHistoryLink=null;
+        if(state.conversations.some(c=>!c.archived&&validRequestId(c.id)&&c.id.toLowerCase()===conversationId))
+          await openConversation(conversationId,{passive,messageId});
+        else showToast("This conversation is not available in your current chat list. Search your chats again.",5000);
+      }else if(state.conversations.length){
+        await openConversation(state.conversations[0].id,{archived:Boolean(state.conversations[0].archived),passive});
+      }
     }
   } catch (error) {
     if (state.session !== session || loadVersion!==historyLoadVersion || lifetime.signal.aborted) return;
@@ -391,7 +405,7 @@ async function loadConversations({ restoreLatest = false, passive = false } = {}
   }
 }
 
-async function openConversation(id, { archived = false, passive = false } = {}) {
+async function openConversation(id, { archived = false, passive = false, messageId = null } = {}) {
   if (!id || !state.session || legacyBusy || (archived && !state.firstParty)) return;
   const session=state.session;
   if(!passive){claimSelection();explicitFresh=false;}
@@ -433,16 +447,26 @@ async function openConversation(id, { archived = false, passive = false } = {}) 
     if (version !== state.selectionVersion || state.session!==session || lifetime.signal.aborted) return;
     clearTranscript({visible:true});
     const history = state.firstParty ? rows.messages : rows;
+    const target=state.firstParty&&validRequestId(messageId)&&Array.isArray(history)&&history.filter(row=>row.role==="user"&&typeof row.content==="string"&&row.content.trim().length>0&&row.message_id===messageId).length===1?messageId:null;
     for (const row of Array.isArray(history) ? history : []) {
       if (row.role !== "user" && row.role !== "assistant") continue;
       if(typeof row.content!=="string"||!row.content.trim())continue;
-      appendMessage(row.role === "user" ? "user" : "assistant", row.content, { restoring: true, sourceHashes:state.firstParty?row.source_hashes:undefined,widgetRequestId:state.firstParty&&validRequestId(row.widget_request_id)?row.widget_request_id:undefined,receipts:state.firstParty?row.execution_receipts:undefined,progress:state.firstParty&&row.role==="assistant"?restoreExecutionProgress(row.recorded_progress):undefined,artifacts:state.firstParty&&Array.isArray(row.artifacts)?row.artifacts:[],mcpConnectionRequest:state.firstParty?row.mcp_connection_request:undefined,workflowDraft:state.firstParty?row.workflow_draft:undefined,mcpAppResults:state.firstParty&&validRequestId(row.widget_request_id)&&row.recovered_response!==true?validMcpAppResults(row.mcp_app_results):[],workspaceCards:state.firstParty&&validRequestId(row.widget_request_id)&&row.recovered_response!==true?row.workspace_cards:[],recoveredResponse:state.firstParty&&row.recovered_response===true,continuationAvailable:state.firstParty&&row.continuation_available===true,recoveryRequiresReconciliation:row.recovery_requires_reconciliation===true });
+      appendMessage(row.role === "user" ? "user" : "assistant", row.content, { restoring: true, historyNavigateMatch:Boolean(target&&row.role==="user"&&row.message_id===target), sourceHashes:state.firstParty?row.source_hashes:undefined,widgetRequestId:state.firstParty&&validRequestId(row.widget_request_id)?row.widget_request_id:undefined,receipts:state.firstParty?row.execution_receipts:undefined,progress:state.firstParty&&row.role==="assistant"?restoreExecutionProgress(row.recorded_progress):undefined,artifacts:state.firstParty&&Array.isArray(row.artifacts)?row.artifacts:[],mcpConnectionRequest:state.firstParty?row.mcp_connection_request:undefined,workflowDraft:state.firstParty?row.workflow_draft:undefined,mcpAppResults:state.firstParty&&validRequestId(row.widget_request_id)&&row.recovered_response!==true?validMcpAppResults(row.mcp_app_results):[],workspaceCards:state.firstParty&&validRequestId(row.widget_request_id)&&row.recovered_response!==true?row.workspace_cards:[],recoveredResponse:state.firstParty&&row.recovered_response===true,continuationAvailable:state.firstParty&&row.continuation_available===true,recoveryRequiresReconciliation:row.recovery_requires_reconciliation===true });
     }
     if(state.firstParty&&Array.isArray(rows.artifacts)&&rows.artifacts.length){
       setTranscriptFiles(rows.artifacts);
     }
     if(state.firstParty){appendWorkflowResults(rows.workflow_results,id);applyMcpActionUpdates(rows.mcp_action_updates,id);}
-    scrollToBottom(true);
+    if(target){
+      requestAnimationFrame(()=>requestAnimationFrame(()=>{
+        if(state.session!==session||state.selectionVersion!==version||state.conversationId!==id)return;
+        const selected=document.querySelector('[data-history-match="true"]');
+        if(selected){followingLatest=false;selected.scrollIntoView({block:"center"});selected.focus({preventScroll:true});updateLatestControl();}
+      }));
+    }else{
+      scrollToBottom(true);
+      if(messageId)showToast("Conversation opened; the matching message is not in the available transcript.",5000);
+    }
   } catch (error) {
     if (version !== state.selectionVersion || state.session!==session || lifetime.signal.aborted) return;
     if (archived) {

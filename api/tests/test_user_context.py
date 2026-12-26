@@ -99,3 +99,27 @@ def test_current_conversation_rename_is_owner_bound_and_rechecks_authority():
             await rename.ainvoke({"title":"Not authorized"})
         assert db.fetchrow.await_count==2
     asyncio.run(run())
+
+def test_navigation_links_are_web_only_owner_scoped_and_revocation_checked():
+    from uuid import uuid4
+    async def run():
+        cid, mid = uuid4(), uuid4()
+        auth=AsyncMock()
+        db=AsyncMock()
+        db.fetch.return_value=[{"id":cid,"title":"Exact conversation","updated_at":datetime.now(timezone.utc)}]
+        @asynccontextmanager
+        async def factory():
+            yield db
+        context=UserContext(owner="owner",authorize=auth,identity_db=None,conversation_db=factory,surface_name="web")
+        result=await context.search_chats("Exact",3)
+        assert result["matches"][0]["web_link"]==f"/app?conversation={cid}"
+        assert context._web_history_link(cid,mid)=={"web_link":f"/app?conversation={cid}&message={mid}"}
+        assert context._web_history_link("javascript:alert(1)")=={}
+        assert auth.await_count==2
+        from dataclasses import replace
+        context=replace(context,surface_name="android")
+        assert "web_link" not in (await context.search_chats("Exact",3))["matches"][0]
+        auth.side_effect=[None, PermissionError("revoked")]
+        with pytest.raises(PermissionError):
+            await context.search_chats("Exact",3)
+    asyncio.run(run())
