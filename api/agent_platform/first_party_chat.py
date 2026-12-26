@@ -2142,6 +2142,7 @@ async def messages(conversation_id: UUID, request: Request):
                         response->'progress_events' AS response_progress,
                         response->'stream_metrics' AS response_stream_metrics,
                         response->>'history_turn_id' AS history_turn_id,
+                        response->>'admin_read_only' AS admin_read_only,
                         response->>'status' AS response_status,
                         response->>'recovery_requires_reconciliation' AS recovery_requires_reconciliation,
                         response->>'continuation_available' AS continuation_available,
@@ -2251,7 +2252,7 @@ def _restore_ledger_answers(rows, evidence_rows):
     # Keep them visible without inventing their position among old turns.
     existing=Counter(row["content"] for row in restored if row["role"]=="assistant")
     legacy=[r for r in evidence_rows if not r.get("history_turn_id")
-            and r.get("response_status")=="incomplete" and isinstance(r.get("request_id"),UUID)
+            and (r.get("response_status")=="incomplete" or r.get("admin_read_only") in ("true",True)) and isinstance(r.get("request_id"),UUID)
             and isinstance(r.get("message"),str) and r["message"].strip()]
     for receipt in reversed(legacy):
         message=receipt["message"][:MAX_AGENT_RESPONSE_TEXT]
@@ -3531,6 +3532,38 @@ def _resume_payload(incoming: ChatInput, saved: dict) -> tuple[ChatInput, UUID]:
         "resume_incomplete_request_id":None}),root
 
 
+async def _execute_native_admin_turn(payload, request, user, conversation_id, authority):
+    """Serialize a privileged read without entering the personal graph."""
+    from . import native_admin, conversation_titles
+    async def live_authority():
+        if authority is not None:
+            await authority()
+        elif await _owner(request,changing=True)!=user:
+            raise PermissionError("Administrator session revoked")
+        async with _conversation_db() as check_db:
+            if await check_db.fetchval("""SELECT cancel_requested FROM dz_first_party_chat_requests
+                WHERE owner_id=$1 AND request_id=$2""",user,payload.request_id):
+                raise PermissionError("Administrator request cancelled")
+    async with _conversation_db() as db:
+        if payload.conversation_id is not None:
+            await _require_conversation(db,user=user,conversation_id=conversation_id)
+        else:
+            await conversation_titles.create(db,owner=user,conversation_id=conversation_id,
+                seed=conversation_titles.TitleSeed("Platform telemetry"))
+        lock_key="dragonzpyder-first-party:"+user+":"+str(conversation_id)
+        if not await db.fetchval("SELECT pg_try_advisory_lock(hashtextextended($1,0))",lock_key):
+            raise HTTPException(409,"Conversation is already processing another message")
+        try:
+            receipt,answer=await native_admin.run(request,owner=user,request_id=payload.request_id,
+                conversation_id=conversation_id,question=payload.message,modality=payload.interaction_modality,
+                live_authority=live_authority)
+            await db.execute("UPDATE dz_first_party_conversations SET updated_at=now() WHERE id=$1 AND owner_id=$2",
+                             conversation_id,user)
+        finally:
+            await db.execute("SELECT pg_advisory_unlock(hashtextextended($1,0))",lock_key)
+    return receipt,answer,live_authority
+
+
 async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None, *, authority=None, recovery_authority=None, voice_context=(), voice_readonly=False):
     if voice_readonly:
         from .fish_voice_policy import enhanced
@@ -3606,30 +3639,35 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
             or payload.resume_incomplete_request_id==payload.request_id
             or os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED")!="1"):
         raise HTTPException(422,"Continuation requires a different request ID in the original conversation")
-    if payload.attachment_ids:
+    from . import native_admin
+    native_admin_turn=(recovery_authority is None and payload.resume_request_id is None
+        and payload.resume_incomplete_request_id is None and native_admin.admin_intent(payload.message))
+    if payload.attachment_ids and not native_admin_turn:
         if len(set(payload.attachment_ids)) != len(payload.attachment_ids):
             raise HTTPException(422, "Duplicate attachment IDs")
         from .artifacts import describe
         async with _conversation_db() as db:
             await describe(db,owner=user,ids=payload.attachment_ids)
-    if payload.allow_computer:
+    if payload.allow_computer and not native_admin_turn:
         if os.getenv("DRAGONZPYDER_FIRST_PARTY_COMPUTER_ENABLED") != "1":
             raise HTTPException(503,"Isolated computer execution unavailable")
         if payload.request_id is None:
             raise HTTPException(422,"Computer execution requires durable request identity")
-    if payload.allow_media:
+    if payload.allow_media and not native_admin_turn:
         from .media_tools import enabled as media_enabled
         if not media_enabled() or payload.request_id is None:
             raise HTTPException(503,"Authorized media execution unavailable")
     # Explicit legacy client capability requests retain their readiness check.
     # Automatic model discovery does not fail an ordinary chat on scheduler downtime.
-    if payload.allow_durable:
+    if payload.allow_durable and not native_admin_turn:
         from .native_workflows import enabled as workflows_enabled
         if not workflows_enabled() or payload.request_id is None:
             raise HTTPException(503,"Durable workflow scheduling unavailable")
     # Non-ledger legacy mode stays restricted; ledger-enabled first-party
     # requests use a server-issued or client-supplied durable identity.
     if payload.request_id is None:
+        if native_admin_turn:
+            raise HTTPException(503,"Administrator telemetry requires durable request identity")
         return await _execute_chat(payload, request, user, payload.conversation_id or uuid4())
     if os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED") != "1":
         raise HTTPException(503, "Request ledger is not enabled")
@@ -3657,7 +3695,7 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
             if prior is not None:
                 previous_objective=json.loads(prior["response"]) if isinstance(prior["response"],str) else prior["response"]
         admission=(admitted_objective(request_id,payload.message,parent=parent_request,previous=previous_objective)
-                   if authority is None and payload.interaction_modality=="text" else None)
+                   if authority is None and payload.interaction_modality=="text" and not native_admin_turn else None)
         if recovery_authority is not None:
             if admission is None:
                 raise HTTPException(409,"Original objective unavailable for recovery")
@@ -3729,9 +3767,14 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
         # Preserve the ledger fingerprint of the exact submitted request.
         # Model discovery is independent of dispatch consent.
         from observability import operation_span
+        private_admin_answer=None
+        admin_live_authority=None
         with operation_span("personal.request.execute",parent_headers={}) as span:
             span.set_attribute("dragonzpyder.origin_request_id",str(request_id))
-            if recovery_authority is not None:
+            if native_admin_turn:
+                result,private_admin_answer,admin_live_authority=await _execute_native_admin_turn(
+                    payload,request,user,conversation_id,authority)
+            elif recovery_authority is not None:
                 result=await _execute_chat(payload,request,user,conversation_id,emit,recovery_authority=recovery_authority)
             elif authority is not None:
                 result = await _execute_chat(payload, request, user, conversation_id, emit, authority=authority, **({"voice_context":voice_context} if voice_context else {}), **({"voice_readonly":True} if voice_readonly else {}))
@@ -3759,7 +3802,7 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
             result["stream_metrics"] = progress.metrics()
         async with _conversation_db() as db:
             from .hatchet_library_events import ready as event_ready,publish
-            if (event_ready() and authority is None and result.get("status")=="completed"
+            if (event_ready() and authority is None and result.get("status")=="completed" and not native_admin_turn
                     and not any(result.get(k) for k in ("event_subscription","workflow","cron","workflow_draft"))):
                 async with db.transaction():
                     committed=await db.fetchval("""UPDATE dz_first_party_chat_requests SET status='completed',
@@ -3779,6 +3822,13 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
         # inference. Never await it or run it on a replay/continuation.
         if capture.get("title_job") and conversation_titles.schedule(**capture["title_job"]):
             result["conversation_title_refresh"]=True
+        if private_admin_answer is not None:
+            try:
+                await native_admin.authorize(request,user,admin_live_authority)
+            except (PermissionError,HTTPException):
+                pass  # Only the generic receipt is persisted and returned.
+            else:
+                result={**result,"message":private_admin_answer}
         return {k:v for k,v in result.items() if k not in {"connection_resume","incomplete_resume","objective_admission","recovery_source_records"}}
     except BaseException as exc:
         journal_outcome = "scope_cancelled" if isinstance(exc,asyncio.CancelledError) else "scope_raised"

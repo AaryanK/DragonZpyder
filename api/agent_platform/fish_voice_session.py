@@ -14,6 +14,7 @@ from fastapi import HTTPException, Request
 from starlette.websockets import WebSocketDisconnect
 
 from . import openrouter_voice as voice
+from . import native_admin
 from .fish_realtime_protocol import ASR_MODEL, asr_audio
 from .fish_realtime_transport import asr_key, asr_socket, decode, send, asr_limits, stream_tts, tts_config
 from .fish_voice_preview import Preview, eligible
@@ -109,7 +110,7 @@ async def final_turn(owner,session_id,event,transcript,request,progress=None,rea
             choices=row["mcp_connection_ids"]
             if isinstance(choices,str):choices=json.loads(choices)
             async def reauthorize():await voice.authority(owner,session_id)
-            readonly=bool(readonly and policy.enhanced() and not choices and canonical_readonly_request(transcript))
+            readonly=bool(readonly and policy.enhanced() and not choices and not native_admin.admin_intent(transcript) and canonical_readonly_request(transcript))
             if progress and progress.preview and (not progress.preview.permits(transcript,choices) or (progress.preview.general and not readonly)):
                 progress.preview.cancel()
             context=()
@@ -291,10 +292,11 @@ async def run(ws,session_id):
                             if enhanced and resumed_count!=last_pause_update:
                                 await send(provider,policy.pause_update(resumed_count))
                                 last_pause_update=resumed_count
+                            privileged_intent=native_admin.admin_intent(event["text"])
                             topic=discussion_request(event["text"],working=working,history=discussion_history,
-                                automatic=enhanced) if discussion_enabled() else None
-                            status_turn=working and progress is not None and status_question(event["text"])
-                            if enhanced and not topic and not status_turn and semantic_candidate(event["text"],working,discussion_history):
+                                automatic=enhanced) if discussion_enabled() and not privileged_intent else None
+                            status_turn=not privileged_intent and working and progress is not None and status_question(event["text"])
+                            if enhanced and not privileged_intent and not topic and not status_turn and semantic_candidate(event["text"],working,discussion_history):
                                 try:
                                     route_id=await reserve_discussion(owner,session_id,uuid5(eid,"semantic-route"),routing=True)
                                     async def authorize_route():await voice.authority(owner,session_id)
@@ -337,20 +339,21 @@ async def run(ws,session_id):
                             turns.put_nowait((eid,event["text"],event.get("language_code")))
                         else:
                             await publish(event)
-                async def play_preview(eid,preview,channel='preview'):
+                async def play_preview(eid,preview,channel='preview',admin_guard=None):
                     # All provider speech streams share one audio admission lane.
                     if preview.invalid:return False
                     async with speech_lock:
                         if preview.invalid:return False
-                        return await play_speech(eid,preview,channel)
+                        return await play_speech(eid,preview,channel,admin_guard=admin_guard)
 
-                async def play_speech(eid,preview,channel):
+                async def play_speech(eid,preview,channel,admin_guard=None):
                     # Wait for the first admitted phrase before opening synthesis.
                     config=tts_config()
                     if not config:return False
                     while not preview.invalid and not preview.ended and preview.phrases.empty():
                         await asyncio.sleep(.025)
                     if preview.invalid or preview.phrases.empty():return False
+                    if admin_guard is not None:await admin_guard()
                     reserve=Decimal("0.06") if channel in ("discussion","canonical") or getattr(preview,"general",False) else Decimal("0.02")
                     if not await verify_fish_budget(ws.app.state.http,config[0],"tts:write",reserve):
                         return False
@@ -370,9 +373,13 @@ async def run(ws,session_id):
                             yield policy.pronunciation(phrase) if enhanced else phrase
                     async def relay():
                         nonlocal total,first_audio
+                        next_admin_check=0.0
+                        if admin_guard is not None:await admin_guard()
                         async for audio in stream_tts(phrases(),configuration=config):
                             if preview.invalid:return False
                             await voice.authority(owner,session_id)
+                            if admin_guard is not None and time.monotonic()>=next_admin_check:
+                                await admin_guard();next_admin_check=time.monotonic()+5
                             for offset in range(0,len(audio),4800):
                                 if preview.invalid:return False
                                 chunk=audio[offset:offset+4800]
@@ -454,11 +461,12 @@ async def run(ws,session_id):
                             await asyncio.gather(player,return_exceptions=True)
                         last_activity=time.monotonic()
 
-                async def committed_audio(eid,answer,utterance):
+                async def committed_audio(eid,answer,utterance,admin_guard=None):
                     # Canonical result must already have committed; the socket never
                     # speaks provisional tool claims. Fence all existing segment
                     # attempts so legacy HTTP cannot replay this audio generation.
                     try:
+                        if admin_guard is not None:await admin_guard()
                         parts=voice.segments(answer)
                         if not parts:return
                         async with voice._conversation_db() as db:
@@ -483,7 +491,7 @@ async def run(ws,session_id):
                             finally:utterance.ended=True
                         feeder=asyncio.create_task(feed())
                         try:
-                            ok=await play_preview(eid,utterance,channel="canonical")
+                            ok=await play_preview(eid,utterance,channel="canonical",admin_guard=admin_guard)
                             if not ok:utterance.cancel()
                             await publish({"kind":"canonical_done" if ok and utterance.audio_available else "canonical_reset","event_id":str(eid)})
                         finally:
@@ -505,8 +513,9 @@ async def run(ws,session_id):
                         admission=await voice.authority(owner,session_id)
                         choices=admission["mcp_connection_ids"]
                         if isinstance(choices,str):choices=json.loads(choices)
-                        readonly=bool(enhanced and not choices and canonical_readonly_request(transcript))
-                        preview=Preview(general=readonly) if (os.getenv("DRAGONZPYDER_FISH_TOKEN_TTS_EVALUATION")=="1"
+                        privileged_intent=native_admin.admin_intent(transcript)
+                        readonly=bool(enhanced and not choices and not privileged_intent and canonical_readonly_request(transcript))
+                        preview=Preview(general=readonly) if (not privileged_intent and os.getenv("DRAGONZPYDER_FISH_TOKEN_TTS_EVALUATION")=="1"
                             and tts_config() and (readonly or eligible(transcript,choices))
                             and not (discussion_task and not discussion_task.done())) else None
                         active_preview=preview;active_eid=eid
@@ -535,13 +544,24 @@ async def run(ws,session_id):
                                 else:
                                     early=bool(await player) and preview.matches(result["message"])
                                 await publish({"kind":"preview_done" if early else "preview_reset","event_id":str(eid)})
-                            if enhanced:
-                                # A storage failure cannot hide a committed task result.
+                            admin_result=result.get("admin_read_only") is True
+                            admin_guard=None
+                            if admin_result and result.get("admin_report_archived"):
+                                async def admin_guard():
+                                    async def live():await voice.authority(owner,session_id)
+                                    await native_admin.authorize(req,owner,live)
+                                try:await admin_guard()
+                                except (PermissionError,HTTPException):
+                                    result={**result,"message":"Administrator access is no longer available in this session.","admin_report_archived":False}
+                                    admin_guard=None
+                            if enhanced and not admin_result:
+                                # No privileged telemetry in ordinary voice history.
                                 try:
                                     if await policy.save_exchange(voice._conversation_db,owner,session_id,eid,"canonical",transcript,result["message"],epoch=epoch):
                                         shared_history.append(("canonical",transcript,result["message"]));del shared_history[:-8]
                                 except Exception:pass
                             canonical_audio=bool(enhanced and not early and tts_config() and
+                                (not admin_result or admin_guard is not None) and
                                 not (discussion_task and not discussion_task.done()) and turns.empty() and not speech_open)
                             if canonical_audio and committed_task and not committed_task.done():
                                 committed_speech.cancel()
@@ -549,7 +569,7 @@ async def run(ws,session_id):
                             await publish({"kind":"answer","data":{**result,"preview_spoken":early,"canonical_audio_pending":canonical_audio}})
                             if canonical_audio:
                                 committed_eid=eid;committed_speech=DiscussionSpeech()
-                                committed_task=asyncio.create_task(committed_audio(eid,result["message"],committed_speech))
+                                committed_task=asyncio.create_task(committed_audio(eid,result["message"],committed_speech,admin_guard=admin_guard))
                                 committed_task.add_done_callback(lambda done:None if done.cancelled() else done.exception())
                         finally:
                             if preview:preview.cancel()

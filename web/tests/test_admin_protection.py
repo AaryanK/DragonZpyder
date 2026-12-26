@@ -351,3 +351,34 @@ def test_error_group_proxy_requires_native_admin_and_forwards_only_group_fields(
             assert len(calls)==1
         finally:
             client.app.state.http=original
+
+
+def test_private_native_admin_role_verifier_requires_service_and_live_native_session(monkeypatch):
+    from hashlib import sha256
+    monkeypatch.setenv("DRAGONZPYDER_ADMIN_EMAILS","owner@example.test")
+    monkeypatch.setenv("DRAGONZPYDER_ADMIN_TOKEN","A"*48)
+    calls=[]
+    def upstream(request):
+        calls.append(request)
+        assert request.url.path=="/identity/v1/me"
+        if request.headers.get("cookie")=="__Host-dz_identity=valid":
+            return httpx.Response(200,json={"id":"owner-subject","email":"owner@example.test"})
+        return httpx.Response(200,json={"id":"other-subject","email":"other@example.test"})
+    with TestClient(app) as client:
+        previous=client.app.state.http
+        client.app.state.http=httpx.AsyncClient(transport=httpx.MockTransport(upstream))
+        try:
+            path="/internal/admin/native-authority"
+            assert client.get(path,headers={"cookie":"__Host-dz_identity=valid","x-role":"admin"}).status_code==403
+            assert not calls
+            bearer={"authorization":"Bearer "+"A"*48}
+            assert client.get(path,headers={**bearer,"cookie":"__Host-operly_session=valid"}).status_code==403
+            assert not calls
+            assert client.get(path,headers={**bearer,"cookie":"__Host-dz_identity=other"}).status_code==403
+            answer=client.get(path,headers={**bearer,"cookie":"__Host-dz_identity=valid"})
+            assert answer.status_code==200 and answer.json()=={"actor":sha256(b"owner-subject").hexdigest()[:24]}
+            assert answer.headers["cache-control"]=="no-store"
+            assert "owner@example.test" not in answer.text and "A"*48 not in answer.text
+            monkeypatch.setenv("DRAGONZPYDER_ADMIN_EMAILS","other@example.test")
+            assert client.get(path,headers={**bearer,"cookie":"__Host-dz_identity=valid"}).status_code==403
+        finally:client.app.state.http=previous
