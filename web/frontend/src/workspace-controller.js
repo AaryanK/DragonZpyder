@@ -871,6 +871,13 @@ async function sendMessage(message, { companion = false, fromComposer = false, w
     // Best-effort receipt after applying a persisted native response to client state.
     // Never delay completion, retry execution, or acknowledge a different session.
     if(result.dispatch==="dragonzpyder_first_party"&&result.request_id===requestId&&state.session===requestSession){
+      // Re-fetch the owner-scoped inventory only from an exact confirmed native
+      // project receipt; assistant prose cannot add or spoof a sidebar folder.
+      if(Array.isArray(result.platform_receipts)&&result.platform_receipts.some(receipt=>
+        receipt?.capability==="personal.projects.create"&&receipt.effect_certainty==="confirmed"&&
+        validRequestId(receipt.project_id)&&typeof receipt.created==="boolean")){
+        patchWorkspace({projectInventoryRevision:(state.projectInventoryRevision||0)+1});
+      }
       clientActivity("response_applied");
       const appliedMs=Math.round(performance.now()-deliveryStart);
       const metrics=appliedMs<=3600000?{first_delta_ms:firstDeltaMs,applied_ms:appliedMs,visible_at_apply:document.visibilityState==="visible"&&ownsView()}:{};

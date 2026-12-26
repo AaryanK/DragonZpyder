@@ -1,5 +1,12 @@
 # Tracked file inventory
 
+## Native platform capabilities
+
+- [`api/agent_platform/personal_inventory.py`](../../api/agent_platform/personal_inventory.py) — Read-only task source metadata, per-source availability and conservative native inventory intent.
+
+- [`api/agent_platform/platform_capabilities.py`](../../api/agent_platform/platform_capabilities.py) — Run-local typed native platform discovery/invocation, exact current authority and verified receipts.
+- [`api/agent_platform/personal_projects.py`](../../api/agent_platform/personal_projects.py) — Shared owner-scoped Projects store, request identity and explicit naming intent.
+
 ## Reviewed human-to-agent capability parity
 
 - [`docs/codebase/HUMAN_CAPABILITY_PARITY.json`](../../docs/codebase/HUMAN_CAPABILITY_PARITY.json) — Static exact route inventory with conservative reviewed parity dispositions.

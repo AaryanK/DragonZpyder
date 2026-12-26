@@ -18,19 +18,10 @@ async def list_files(request: Request, offset: int=0, limit: int=100):
     if not 0<=offset<=10000 or not 1<=limit<=100:
         raise HTTPException(422,"Invalid pagination")
     owner=await _owner(request,changing=False)
-    artifacts.cipher()
     async with _conversation_db() as db:
-        try:
-            rows=await db.fetch("""SELECT id,filename,content_type,byte_count,sha256,direction,created_at,
-                parent_artifact_id::text AS parent_artifact_id,editor_source IS NOT NULL AS editable_source
-                FROM dz_agent_artifacts WHERE owner_id=$1 AND storage_state='ready'
-                ORDER BY created_at DESC,id DESC LIMIT $2 OFFSET $3""",owner,limit+1,offset)
-        except asyncpg.UndefinedColumnError:
-            rows=await db.fetch("""SELECT id,filename,content_type,byte_count,sha256,direction,created_at
-                FROM dz_agent_artifacts WHERE owner_id=$1 AND storage_state='ready'
-                ORDER BY created_at DESC,id DESC LIMIT $2 OFFSET $3""",owner,limit+1,offset)
+        inventory=await artifacts.list_owned_file_metadata(db,owner=owner,offset=offset,limit=limit)
         usage=await artifacts.storage_usage(db,owner=owner)
-    return {"files":[{**artifacts.metadata(row),"created_at":row["created_at"].isoformat(),"parent_artifact_id":row.get("parent_artifact_id"),"editable_source":bool(row.get("editable_source"))} for row in rows[:limit]],"usage":usage,"next_offset":offset+limit if len(rows)>limit else None}
+    return {**inventory,"usage":usage}
 
 
 @router.post("")

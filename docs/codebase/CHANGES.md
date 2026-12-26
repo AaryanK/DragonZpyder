@@ -1,5 +1,37 @@
 # Codebase change records
 
+## 2026-12-26 — Read native scheduled tasks and recent files through platform
+
+- `api/agent_platform/personal_inventory.py`: Conservative native list intent and bounded owner-scoped task metadata projection from the same finite workflow, recurring, event and legacy goal ledgers as Tasks UI. Explicit per-source availability/truncation, recorded status only, no provider IDs, session references, raw plan bodies, filters, inferred next cron wakes or mutations.
+- `api/agent_platform/platform_capabilities.py`: Register read-only `personal.tasks.list` and `personal.files.list` on the existing progressively discoverable native platform primitive. Task sources can page separately; file listing accepts only bounded pagination, returns Library metadata not content, and never grants external account access.
+- `api/agent_platform/artifacts.py`: Share bounded owner-scoped ready-file metadata service with native Library HTTP and platform inventory, without reading file bytes or object keys.
+- `api/agent_platform/artifact_http.py`: Existing Library GET uses the shared metadata service and preserves its response and storage usage contract.
+- `api/agent_platform/first_party_chat.py`: Admit the same platform primitive for relevant native task/file listing even without Projects readiness; maintain independent readiness and identity for each family, avoid unrelated MCP discovery for native-only inventory requests, do not substitute external Drive for unavailable native Library.
+- `api/agent_platform/foreground_recovery.py`: Avoid unrelated automatic account discovery when the current authenticated request is native inventory-only.
+- `api/agent_platform/harness.py`: Tell the reduced native harness to use platform list contracts before guessing task IDs or connected providers; qualify unavailable sources and file metadata.
+- `api/tests/test_first_party_request_ledger_postgres.py`: Real disposable PostgreSQL finite/recurring/event/legacy records, own and foreign artifacts, exact live-style scheduled-tasks and recent-files prompts through the actual native foreground graph with synthetic model only. Verify all four sources, bounded metadata and pagination, cross-owner exclusion, no file-content read or MCP access, no scheduling, and explicit partial-source readiness.
+
+No task or file mutation, new scheduler grant, actual provider call or production data access. Scope is metadata listing only, not task cancellation or file content.
+
+
+## 2026-12-26 — Native Personal Projects through a stable platform capability
+
+- `api/agent_platform/personal_projects.py`: Shared owner-bound Projects service for existing HTTP and native chat; preserve project lock, 100-project cap, identity conflict handling, exact committed readback and no external permission. Bind one stable create ID per authorized request and conservatively recognize a current-user explicit name or delegated name; vague, conditional and external-target requests cannot mutate native Projects.
+- `api/agent_platform/platform_capabilities.py`: Introduce one interactive native `platform` discover/describe/invoke primitive with typed registered capabilities and server-owned scope. First family is Personal Projects list/create; separate readiness/read/write checks, explicit current-turn authorization, exact receipt and no arbitrary API path, owner ID, credential, schedule or implicit tool grant. Future platform functions register checked bindings, not new public primitive names.
+- `api/agent_platform/first_party_chat.py`: Existing Projects GET/POST use shared service; native text requests admit platform only when pertinent, avoid unrelated app discovery for native-only project requests, preserve exact project receipt, give a plain-language naming clarification or truthful unconfirmed result, and prevent auto-recovery of unknown project mutations.
+- `api/agent_platform/foreground_recovery.py`: Preserve selected accounts and avoid unrelated automatic MCP account discovery during native-only project admission.
+- `api/agent_platform/harness.py`: Add trusted platform binding and native-first project guidance to reduced and standard Personal harnesses. No workflow, voice or external authority.
+- `api/agent_platform/tool_outcomes.py`: Classify only trusted platform envelopes as native controlled outcomes; unknown effects stop subsequent inference rather than replaying.
+- `api/agent_platform/run_telemetry.py`: Add fixed platform admission, callback and native failure family (no input names, owner IDs or project content in telemetry).
+- `api/admin_evidence.py`: Project fixed platform admission and callback failure family in privileged evidence.
+- `web/frontend/src/workspace-controller.js`: Invalidate project inventory only on exact current-session, request-matching confirmed native create receipt.
+- `web/frontend/src/PersonalTemplate.jsx`: Refresh sidebar from the same owner-scoped Projects GET when a confirmed chat receipt arrives; do not fabricate a folder or issue a second mutation.
+- `api/tests/test_first_party_request_ledger_postgres.py`: Synthetic model through actual foreground graph, two-turn vague/authorized project request, real PostgreSQL project service and HTTP list/create, owner isolation, no MCP discovery, verified receipt and replay, wrong name/owner/raw route/revocation controls.
+- `web/frontend/tests/native-routing.spec.js`: Browser fixture for exact native receipt and real inventory refresh without a duplicate API POST. FE15 visual capture waits for the actual composer bottom-scroll state before screenshot (verified mobile hydration race; no baseline or threshold change).
+
+Scope: this first typed platform family covers interactive creation and listing only. Rename, delete, assignment, planning, workflow trigger integration and additional platform families require separate reviewed contracts. No production project, account, provider or deployment change.
+
+
 ## 2026-12-26 — Honest DAG node status visuals and settled progress
 
 - `api/agent_platform/native_workflows.py`: Read bounded owner-scoped node status counts for listed DAG goals within the same repeatable-read snapshot as the parent cursor. Return settled nodes only if the ledger matches the declared count and successful cursor; existing serial or unavailable historical ledgers retain safe legacy readback without inventing counts.
