@@ -5023,9 +5023,10 @@ test("native budget workbench edits categories and scenarios, previews atomic sa
  await expect(widget.getByLabel("Plan amount 4")).toHaveValue("60");
  await expect(widget.getByLabel("Scenario balance")).toHaveText("$440.00");
  await widget.getByRole("button",{name:"Open in workspace",exact:true}).click();
- const work=page.getByRole("region",{name:"Work Area",exact:true});
- await expect(work.getByLabel("Plan amount 4")).toHaveValue("60");
- await work.getByLabel("Plan amount 4").fill("65");
- await expect(page.locator(".workspace").getByLabel("Plan amount 4")).toHaveValue("65");
+ const work=page.locator(".dz-application-pane[aria-label=\"Monthly budget workspace\"]");
+ const inline=page.locator(".v4-generated-ui[aria-label=\"Monthly budget workspace\"]").filter({has:page.getByRole("button",{name:"Open in workspace",exact:true})});
+ await expect(work.getByLabel("Plan amount 4",{exact:true})).toHaveValue("60");
+ await work.getByLabel("Plan amount 4",{exact:true}).fill("65");
+ await expect(inline.getByLabel("Plan amount 4",{exact:true})).toHaveValue("65");
  expect(foreignReads).toBe(0);expect(modelCalls).toBe(0);expect(writes).toHaveLength(2);
 });
