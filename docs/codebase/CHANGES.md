@@ -6421,4 +6421,15 @@ Production acceptance after PR #387 showed repeated schema failures, including p
 - `web/frontend/src/GenerativeUI.jsx`: Validate only reviewed preset enum and render authenticated preview.
 - `web/frontend/tests/native-routing.spec.js`: Readable local preview and explicit CAS, HTML native Library preview and linked copy.
 
+## 2026-12-26 — Broader native navigation, exact project review and source locator
+- `api/agent_platform/platform_capabilities.py`: Fixed native Files/Tasks/Projects/Apps navigation target aliases; exact owner-bound spoken project deletion review only, normalized unique name and current preview.
+- `api/agent_platform/first_party_chat.py`: Use existing direct native checkpoint for exact project review; owner-authenticated locator for old chat beyond recent 100.
+- `api/agent_platform/foreground_recovery.py`: Preserve native-only project review recovery ceiling.
+- `api/tests/test_first_party_chat.py`: Natural target and exact spoken project review without any deletion dispatch or foreign ID access.
+- `web/frontend/src/workspace-controller.js`: Validated fixed native routes, exact current-request deletion review receipt, and owner locator for explicit link beyond recent list.
+- `web/frontend/src/PersonalTemplate.jsx`: Reuse native ProjectDeletionReview inline with current session and latest task fence.
+- `web/frontend/src/ProjectDeletionReview.jsx`: Inline origin fence and explicit scheduled task/trigger warning; existing digest confirmation retained.
+- `web/frontend/tests/native-routing.spec.js`: Verify exact old owner chat outside list, foreign rejection, actual inline review and exact explicit DELETE confirmation.
+
+
 - `api/agent_platform/surfaces/web.py`: Explicitly preserve no model-supplied preferences or actions; allow only the fixed reviewed local preset selector before user Save.

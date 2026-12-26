@@ -18,10 +18,10 @@ export function verifiedProjectDeletion(v,preview){
 }
 
 /** Explicit owner-bound review. Never infer deletion from silence or retry an uncertain mutation. */
-export function ProjectDeletionReview({project,session,onCancel,onDeleted}){
+export function ProjectDeletionReview({project,session,onCancel,onDeleted,origin}){
  const [preview,setPreview]=React.useState(null),[busy,setBusy]=React.useState(true),[error,setError]=React.useState(""),[refreshKey,setRefreshKey]=React.useState(0),[uncertain,setUncertain]=React.useState(false);
  const active=React.useRef(null),flight=React.useRef(false),heading=React.useRef(null);
- const valid=c=>active.current===c&&!c.signal.aborted&&workspaceState.session===session&&workspaceState.firstParty;
+ const valid=c=>active.current===c&&!c.signal.aborted&&workspaceState.session===session&&workspaceState.firstParty&&(!origin||(workspaceState.conversationId===origin.conversationId&&workspaceState.selectionVersion===origin.selectionVersion&&!workspaceState.archiveSelected));
  const path="/dz/v2/personal/projects/"+encodeURIComponent(project.id);
  React.useEffect(()=>{
   heading.current?.focus();
@@ -56,7 +56,7 @@ export function ProjectDeletionReview({project,session,onCancel,onDeleted}){
  }
  return <section className="v4-product-card dz-project-delete-review" aria-label="Delete project review">
  <h3 ref={heading} tabIndex={-1}>Review deletion: {preview?.name||project.name}</h3>
- <p>Only the folder and its disclosed organization data will be removed. Conversations, their files, and recorded work are not deleted.</p>
+ <p>Only the folder and its disclosed organization data will be removed. Conversations, their files, and recorded work are not deleted. Scheduled tasks and triggers are not cancelled; review them separately.</p>
  {busy&&!preview&&<p role="status">Checking deletion impact…</p>}
  {error&&<p role="alert">{error}</p>}
  {preview&&<><dl className="dz-delete-impact"><dt>Conversations kept</dt><dd>{preview.preserved_conversation_count}</dd><dt>Folder assignments detached</dt><dd>{preview.detached_membership_count}</dd><dt>Saved project layout</dt><dd>{preview.removed_layout?"Removed":"None"}</dd><dt>Saved project plan</dt><dd>{preview.removed_plan?"Removed":"None"}</dd></dl>

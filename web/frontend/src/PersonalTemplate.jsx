@@ -663,6 +663,18 @@ function resolveArtifactLinks(text,files){
   const normalized=text.replace(/\]\(\/v2\/personal\/files\/([0-9a-f-]{36})\)/gi,(match,id)=>files.some(f=>validArtifact(f)&&f.id===id)?"](/dz/v2/personal/files/"+encodeURIComponent(id)+")":match);
   return normalized.replace(/\]\((?:sandbox:)?\/mnt\/data\/([^\s)]+)\)/g,(match,encoded)=>{try{const name=decodeURIComponent(encoded);const matches=files.filter(f=>validArtifact(f)&&f.filename===name);return matches.length===1?"](/dz/v2/personal/files/"+encodeURIComponent(matches[0].id)+")":match;}catch{return match;}});
 }
+function InlineProjectDeletion({project,origin}){
+ const state=useWorkspaceState();
+ const [closed,setClosed]=React.useState(false),[receipt,setReceipt]=React.useState(null);
+ const current=origin&&state.firstParty&&state.session===origin.session&&state.conversationId===origin.conversationId&&state.selectionVersion===origin.selectionVersion&&!state.archiveSelected;
+ if(!current)return null;
+ if(receipt)return <p role="status">Folder deleted. {receipt.preserved_conversation_count} conversations kept.</p>;
+ if(closed)return <p role="status">Deletion review closed. Open Projects and refresh before another action.</p>;
+ return <ProjectDeletionReview project={project} session={origin.session} origin={origin} onCancel={()=>setClosed(true)} onDeleted={value=>{
+   if(workspaceState.session!==origin.session||workspaceState.conversationId!==origin.conversationId||workspaceState.selectionVersion!==origin.selectionVersion||value.id!==project.id)return;
+   setReceipt(value);patchWorkspace({projectInventoryRevision:(workspaceState.projectInventoryRevision||0)+1});
+ }}/>;
+}
 function TranscriptRow({row,files,inlineFiles=[],v4=false,onStage,origin,onNavigate,latestTask=false,continueApproval=false,appearance,onLayoutPreview,continueIncomplete}){
   const isUser=row.role==="user",pending=row.pending===true;
   const workflowRequest=v4&&isUser&&!row.plain?parseWorkflowRequest(row.content):null;
@@ -671,6 +683,7 @@ function TranscriptRow({row,files,inlineFiles=[],v4=false,onStage,origin,onNavig
     {row.progress&&pending&&<ExecutionCard store={row.progress.store}/> }
     {workflowRequest?<WorkflowRequestCard raw={row.content} prepared={workflowRequest}/>:review?<WorkflowReview row={row} origin={origin} latest={latestTask}/>:pending&&!row.content?<div className="message-content"><span className="thinking"><i/><i/><i/></span></div>:<MarkdownBody text={row.content} plain={isUser||row.plain||(row.error&&row.receipts?.presentation_status!=="independent_content_retained")} streaming={pending} error={row.error} files={Array.isArray(row.artifacts)&&row.artifacts.length?row.artifacts:files} sourceHashes={row.sourceHashes} allowUI={v4&&!isUser} onStage={!isUser&&!pending&&!row.error?onStage:undefined} origin={!isUser&&!pending&&!row.error&&origin?{...origin,requestId:row.widgetRequestId}:undefined} onNavigate={onNavigate} evidence={!isUser&&!row.error?{store:row.progress?.store,receipt:row.receipts,artifacts:row.artifacts,mcpAppResults:row.mcpAppResults,appearance,onLayoutPreview}:undefined}/>}
     {v4&&!isUser&&!pending&&!row.error&&<WorkspaceResultCards cards={row.workspaceCards}/>}
+    {v4&&origin&&latestTask&&!pending&&!row.error&&row.projectDeletionReview&&<InlineProjectDeletion project={row.projectDeletionReview} origin={origin}/>}
     {inlineFiles.length>0&&<section className="v4-message-artifacts" aria-label="Files from this response"><h3>Files from this response</h3><ArtifactLinks files={inlineFiles}/></section>}
     {!isUser&&!pending&&<MessageCopy text={row.content}/>}
     {!isUser&&!pending&&row.receipts?.presentation_status==="independent_content_retained"&&<div className="message-meta">Independent answer retained · {row.receipts.objective_status==="requirements_unconfirmed"?"Required outcome unconfirmed":"Objective not independently verified"}</div>}

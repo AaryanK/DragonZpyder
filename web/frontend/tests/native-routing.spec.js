@@ -4965,8 +4965,9 @@ test("owner-authorized history link opens exact chat and highlights unique match
   await expect(match).toBeFocused();
   expect(calls).toEqual(["/dz/v2/personal/conversations/"+cid+"/messages"]);
   const absent="00000000-0000-4000-8000-000000000074";
+  await page.route("**/dz/v2/personal/conversations/"+absent+"/locator",r=>r.fulfill({status:404,json:{detail:"Conversation not found"}}));
   await page.goto("/app?conversation="+absent+"&message="+mid);
-  await expect(page.getByText("This conversation is not available in your current chat list. Search your chats again.")).toBeVisible();
+  await expect(page.getByText("This conversation is not available to your current account. Search your chats again.")).toBeVisible();
   expect(calls).not.toContain("/dz/v2/personal/conversations/"+absent+"/messages");
 });
 
@@ -5281,3 +5282,58 @@ for(const mode of ["verified","wrong-request","verified-html"]){
   expect(copies[0].parent_artifact_id).toBe(id);
  });
 }
+
+test("history locator opens exact owned chat outside recent list, never another owner's chat",async({page})=>{
+ const cid="00000000-0000-4000-8000-000000000071",recent="00000000-0000-4000-8000-000000000072",mid="00000000-0000-4000-8000-000000000073";
+ const foreign="00000000-0000-4000-8000-000000000074",calls=[];
+ await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+ await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+ await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{id:"fixture",display_name:"Ada"}}));
+ await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id:recent,title:"Recent chat"}]}}));
+ await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+ await page.route("**/dz/v2/personal/conversations/*/locator",r=>{
+  const path=new URL(r.request().url()).pathname;
+  return path.includes(cid)?r.fulfill({json:{id:cid,title:"Planetary gearbox",updated_at:"2026-12-20T10:00:00Z"}}):r.fulfill({status:404,json:{detail:"Conversation not found"}});
+ });
+ await page.route("**/dz/v2/personal/conversations/*/messages",r=>{
+  const path=new URL(r.request().url()).pathname;calls.push(path);
+  return r.fulfill({json:{messages:[{role:"user",content:"Planetary gearbox exact source",message_id:mid},{role:"assistant",content:"Verified existing answer"}]}});
+ });
+ await page.goto("/app?conversation="+cid+"&message="+mid);
+ await expect(page.locator('[data-history-match="true"]')).toContainText("Planetary gearbox exact source");
+ expect(calls).toEqual(["/dz/v2/personal/conversations/"+cid+"/messages"]);
+ await page.goto("/app?conversation="+foreign+"&message="+mid);
+ await expect(page.getByText("This conversation is not available to your current account. Search your chats again.").first()).toBeVisible();
+ expect(calls).not.toContain("/dz/v2/personal/conversations/"+foreign+"/messages");
+});
+
+test("native chat project deletion review requires exact current impact and explicit confirmation",async({page})=>{
+ const cid="00000000-0000-4000-8000-000000000071",project="00000000-0000-4000-8000-000000000081";
+ const preview={id:project,name:"TEST_3",preview_digest:"a".repeat(64),can_delete:true,detached_membership_count:2,preserved_conversation_count:2,removed_layout:false,removed_plan:true,dependent_projects:[]};
+ let deletes=[];
+ await page.context().addCookies([{name:"__Host-dz_csrf",value:"test-csrf",url:"https://127.0.0.1:5189",secure:true,sameSite:"Lax"}]);
+ await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+ await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{native_chat_enabled:true,request_ledger_enabled:true}}));
+ await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+ await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Ada",id:"fixture-owner"}}));
+ await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
+ await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+ await page.route("**/dz/v2/personal/workflows",r=>r.fulfill({json:{workflows:[]}}));
+ await page.route("**/dz/v2/personal/goals",r=>r.fulfill({json:{goals:[]}}));
+ await page.route("**/dz/v2/personal/projects",r=>r.fulfill({json:{projects:[],project_deletion_preview_enabled:true}}));
+ await page.route("**/dz/v2/personal/projects/"+project+"/deletion-preview",r=>r.fulfill({json:preview}));
+ await page.route("**/dz/v2/personal/projects/"+project,r=>{expect(r.request().method()).toBe("DELETE");deletes.push(r.request().postDataJSON());return r.fulfill({json:{...preview,deleted:true,conversations_preserved:true}});});
+ await page.route("**/dz/v2/personal/chat",r=>{
+   const b=r.request().postDataJSON();expect(b.message).toBe("delete project test three");
+   return r.fulfill({json:{request_id:b.request_id,conversation_id:cid,dispatch:"dragonzpyder_first_party",status:"completed",message:"Review deletion; nothing was deleted.",platform_receipts:[{capability:"personal.projects.deletion_preview",request_id:b.request_id,status:"review_available",effect_certainty:"not_applicable",project:{id:project,name:"TEST_3"}}]}});
+ });
+ await page.goto("/app");await expect(page.locator("#message-input")).toBeEditable();
+ await page.locator("#message-input").fill("delete project test three");await page.locator("#composer").evaluate(f=>f.requestSubmit());
+ const review=page.getByRole("region",{name:"Delete project review"});
+ await expect(review.getByText("Review deletion: TEST_3")).toBeVisible();
+ await expect(review.getByText(/Scheduled tasks and triggers are not cancelled/)).toBeVisible();
+ expect(deletes).toHaveLength(0);
+ await review.getByRole("button",{name:"Confirm delete folder"}).click();
+ await expect(page.getByText("Folder deleted. 2 conversations kept.")).toBeVisible();
+ expect(deletes).toEqual([{confirm:true,expected_digest:preview.preview_digest}]);
+});
