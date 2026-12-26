@@ -27,6 +27,9 @@ test("admin home exposes the key operator tasks and every existing evidence view
   for(const label of ["Find a request","What went wrong?","Live activity","Warnings","Inspect a request by ID","Tool performance","Did the response arrive?","Missing diagnostic data","Scheduled work & automations","Background workers","Files, computers, media & voice","Capability checks","Engagement & retention","Budgets & cost records","Compare invoices","Database inventory"]){
     await expect(nav.getByRole("button",{name:label,exact:true})).toHaveCount(1);
   }
+  expect(await nav.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+  const start=await nav.getByRole("button",{name:"Home",exact:true}).boundingBox(),frame=await nav.boundingBox();
+  expect(start.x+start.width).toBeLessThanOrEqual(frame.x+frame.width+1);
   await page.getByRole("button",{name:/Find a conversation request/}).click();
   await expect(page).toHaveURL(/#evidence\/recent$/);
   await page.getByRole("button",{name:"Inspect →",exact:true}).click();

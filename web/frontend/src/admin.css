@@ -241,3 +241,17 @@ button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible{ou
 .admin-flow-node.node-attention{border-top:3px solid #d97772}
 .admin-flow-node.node-approval{border-top:3px solid #cf9c38}
 @media(max-width:440px){.admin-flow-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.admin-flow-node{padding:8px}.admin-trace-overview{padding:10px}.admin-flow-node strong{font-size:12px}}
+/* Single-column nav must not wrap into a clipped horizontal column. */
+.admin-nav{flex-wrap:nowrap;overflow-x:hidden;align-items:stretch}
+.admin-nav-links{flex:none;width:100%;max-width:100%}
+.admin-nav-group{min-width:0}
+.admin-nav-group button{width:100%;overflow-wrap:anywhere}
+.admin-inspection-layout .admin-header{padding-bottom:12px}
+.admin-inspection-layout .admin-header h1{font-size:27px;line-height:1.15}
+.admin-inspection-layout .admin-header .eyebrow{margin:7px 0 3px}
+.admin-inspection-layout .admin-header p{margin-top:4px}
+.admin-inspection-layout .ops-shell{margin-top:16px}
+.admin-inspection-layout .admin-page-heading{margin-bottom:12px}
+.admin-request-lookup{padding:10px 13px;margin:10px 0}
+.admin-request-lookup:not([open]){border-color:transparent;padding:4px 0}
+@media(max-width:760px){.admin-nav-group button{width:auto;max-width:100%}}
