@@ -696,6 +696,38 @@
     "evidence": "Surface/session/transport, notification consent or client-reported receipt; not independent model authority"
   },
   {
+    "source": "api/agent_platform/frontend_diagnostics.py",
+    "handler": "consent_status",
+    "method": "GET",
+    "path": "/v2/personal/frontend-diagnostics/consent",
+    "state": "human_or_protocol",
+    "evidence": "Owner account consent status; foreground model access is intentionally unavailable."
+  },
+  {
+    "source": "api/agent_platform/frontend_diagnostics.py",
+    "handler": "record_events",
+    "method": "POST",
+    "path": "/v2/personal/frontend-diagnostics/events",
+    "state": "human_or_protocol",
+    "evidence": "Browser runtime protocol submits bounded allowlisted events after owner-session consent; no agent invocation."
+  },
+  {
+    "source": "api/agent_platform/frontend_diagnostics.py",
+    "handler": "start_session",
+    "method": "POST",
+    "path": "/v2/personal/frontend-diagnostics/session",
+    "state": "human_or_protocol",
+    "evidence": "Browser runtime protocol starts one authorized opaque diagnostic session after consent."
+  },
+  {
+    "source": "api/agent_platform/frontend_diagnostics.py",
+    "handler": "update_consent",
+    "method": "PUT",
+    "path": "/v2/personal/frontend-diagnostics/consent",
+    "state": "human_or_protocol",
+    "evidence": "Explicit human account opt-in or revocation with CSRF; no model authority to change diagnostic consent."
+  },
+  {
     "source": "api/agent_platform/hatchet_cron.py",
     "handler": "list_crons",
     "method": "GET",

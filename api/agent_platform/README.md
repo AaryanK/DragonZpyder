@@ -301,3 +301,7 @@ Confirmed contextual HTTP subscriptions receive bounded classified metadata unde
 ### Reviewed memory and project management
 
 Projects deletion uses owner-scoped advisory locking in personal_projects.py. The impact preview digest is a stale-review fence, not authorization; DELETE rechecks identity and CSRF and confirms that retained conversations still exist. Unexpected cascading foreign keys and incoming project dependencies block deletion.
+
+
+
+Optional consented [browser session diagnostics](frontend_diagnostics.py) records fixed-category, owner-scoped frontend observations independently of execution receipts; no automatic DDL.
