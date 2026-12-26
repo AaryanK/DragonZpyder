@@ -1691,6 +1691,7 @@ async def status():
     staging = ({"staging_release": {"environment": "staging", "commit_sha": sha if len(sha)==40 and all(c in "0123456789abcdef" for c in sha) else None}}
                if os.getenv("RAILWAY_ENVIRONMENT_NAME")=="staging" else {})
     return {**staging, "native_chat_enabled": enabled,
+            "frontend_diagnostics_enabled": enabled and os.getenv("DRAGONZPYDER_FRONTEND_DIAGNOSTICS_ENABLED") == "1",
             "adaptive_model_selection_enabled": enabled and adaptive_model_enabled(),
             "web_search_enabled": enabled and os.getenv("DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED") == "1",
             "modular_voice_enabled": False,  # Retired transport; compatibility field.
@@ -3012,6 +3013,8 @@ async def reconcile_interrupted_requests(runtime, *, db_factory=_conversation_db
     except Exception:logging.getLogger("uvicorn.error").warning("Voice context retention cleanup deferred")
     from .execution_journal import prune_request_traces
     await prune_request_traces(db_factory)
+    from .frontend_diagnostics import prune_frontend_diagnostics
+    await prune_frontend_diagnostics(db_factory)
     if (runtime is None or runtime._checkpointer is None or
             os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED")!="1"):
         return 0

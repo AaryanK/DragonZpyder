@@ -1,4 +1,5 @@
 import React from "react";
+import {diagnosticRender} from "./frontend-diagnostics.js";
 import { createPortal } from "react-dom";
 import { renderMarkdown } from "./markdown.js";
 import { useWorkspaceState, workspaceState, patchWorkspace, setWorkspaceDraft, setWorkspaceConsent, setExecutionStrategy } from "./runtime.jsx";
@@ -193,6 +194,7 @@ export function PersonalTemplate() {
     return()=>{document.removeEventListener("pointerdown",outside);document.removeEventListener("keydown",escape,true);};
   },[v4,compactHead,headMoreOpen]);
   const [surface,setSurface]=React.useState("chat");
+  React.useEffect(()=>{diagnosticRender({shell:v4?"v4":"legacy",theme,nextSurface:surface});},[v4,theme,surface]);
   const [providerFocus,setProviderFocus]=React.useState("");
   const secondaryRef=React.useRef(null),voiceDialogRef=React.useRef(null);
   const [voiceDialogOpen,setVoiceDialogOpen]=React.useState(false);

@@ -1248,12 +1248,13 @@ async def admin_route(request: Request):
             return JSONResponse({"detail": "Native administrator session required"}, status_code=403,
                                 headers={"cache-control": "no-store"})
         view = params.get("view", "coverage")
-        if view not in {"catalog", "recent", "request", "conversation", "coverage", "tools", "workflows", "product", "incidents", "hatchet", "resources", "costs", "capabilities", "live", "delivery", "alerts", "invoices", "analytics", "errors", "error_group", "mcp", "owner_ops", "owner_requests"}:
+        if view not in {"catalog", "recent", "request", "conversation", "coverage", "tools", "workflows", "product", "incidents", "hatchet", "resources", "costs", "capabilities", "live", "delivery", "alerts", "invoices", "analytics", "errors", "error_group", "mcp", "owner_ops", "owner_requests", "frontend_sessions", "frontend_session"}:
             return JSONResponse({"detail": "Invalid evidence view"}, status_code=400)
         forwarded = {"view": view}
-        if view == "request":
+        if view in {"request","frontend_session"}:
+            key="request_id" if view=="request" else "session_id"
             try:
-                forwarded["request_id"] = str(UUID(params.get("request_id", "")))
+                forwarded[key] = str(UUID(params.get(key, "")))
             except ValueError:
                 return JSONResponse({"detail": "Invalid request UUID"}, status_code=400)
         if view == "conversation":

@@ -161,3 +161,6 @@ V4 secondary pages: Memory, Approvals and Customize use existing authorized oper
 
 - [test_native_api_events.py](test_native_api_events.py): local synthetic route growth (1,001 operations), authenticated final-response checks, private route and data exclusion, interrupted streams and failure isolation.
 - [test_native_workflows_postgres.py](test_native_workflows_postgres.py): actual database conditional insertion and owner isolation under parallel requests, late activation, cancellation and existing idempotent dispatch. Requires the existing CI PostgreSQL fixture; not run locally in the connector-only checkout.
+
+
+[test_frontend_diagnostics.py](test_frontend_diagnostics.py) verifies privacy validation and authorized route fences plus a disposable PostgreSQL lifecycle test.

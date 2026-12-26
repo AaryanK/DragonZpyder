@@ -364,6 +364,7 @@ const ADMIN_GROUPS=[
  ["evidence/tools","Tool performance","Review observed tool outcomes and connected-app history."],
  ["observations","Individual model calls","See models actually used, tokens, time, errors and cost."],
  ["evidence/delivery","Did the response arrive?","Check client acknowledgments and response timing."],
+ ["evidence/frontend_sessions","Browser session diagnostics","Inspect consented render, navigation, and request observations."],
  ["evidence/coverage","Missing diagnostic data","Find missing receipts and trace coverage."],
  ["langfuse","Detailed trace records","Inspect Langfuse observation metadata."]]],
  ["Automations and capabilities",[
@@ -393,10 +394,10 @@ const ADMIN_PAGES=ADMIN_GROUPS.flatMap(([,pages])=>pages);
 function adminRoute(){
  const raw=location.hash.slice(1),parts=raw.split("/");
  if(raw==="evidence")return "evidence/recent";
- if(parts.length===3&&parts[0]==="evidence"&&(["request","conversation"].includes(parts[1])&&evidenceUuid(parts[2])||parts[1]==="owner_requests"&&/^[0-9a-f]{24}$/.test(parts[2])))return raw;
+ if(parts.length===3&&parts[0]==="evidence"&&(["request","conversation","frontend_session"].includes(parts[1])&&evidenceUuid(parts[2])||parts[1]==="owner_requests"&&/^[0-9a-f]{24}$/.test(parts[2])))return raw;
  return ADMIN_PAGES.some(([id])=>id===raw)?raw:"overview";
 }
-function adminPage(route){if(route.startsWith("evidence/owner_requests/"))return ["evidence/owner_requests","Request-owner activity","Inspect a bounded owner request history and open exact checkpoints."];return ADMIN_PAGES.find(([id])=>id===route.split("/").slice(0,2).join("/"))||ADMIN_PAGES[0];}
+function adminPage(route){if(route.startsWith("evidence/frontend_session/"))return ["evidence/frontend_sessions","Browser session timeline","Inspect bounded, client-reported observations; missing events are unknown."];if(route.startsWith("evidence/owner_requests/"))return ["evidence/owner_requests","Request-owner activity","Inspect a bounded owner request history and open exact checkpoints."];return ADMIN_PAGES.find(([id])=>id===route.split("/").slice(0,2).join("/"))||ADMIN_PAGES[0];}
 function AdminNavigation({route,choose}){
  const [search,setSearch]=useState(""),[mobileOpen,setMobileOpen]=useState(false);
  const q=search.trim().toLowerCase(),isId=evidenceUuid(q);
@@ -882,6 +883,19 @@ function CallbackGroupDrilldown({group,onClose,onRequestInspect}){
     <p className="data-note">{data.note}</p></>}
  </section>;
 }
+function BrowserSessionTimeline({data,choose}){
+ const session=data.sources?.frontend_sessions,events=data.sources?.frontend_events;
+ const list=Array.isArray(session?.rows)?session.rows:[];
+ const rows=Array.isArray(events?.rows)?events.rows:[];
+ const selected=data.view==="frontend_session";
+ const firstIssue=rows.find(e=>e.stage==="runtime_error"||e.outcome==="failed");
+ return <section aria-label="Browser session evidence"><h3>{selected?"Recorded browser timeline":"Recent consented browser sessions"}</h3><p className="data-note">Capture: {data.capture_enabled===true?"enabled":data.capture_enabled===false?"disabled":"unknown"} · Browser-reported, not session replay. Missing observations may mean consent was absent, the network failed, retention expired or the collector reached its limit. A recorded pagehide does not prove the browser closed.</p>
+ {selected&&<button onClick={()=>choose("evidence/frontend_sessions")}>← All browser sessions</button>}
+ {session?.state!=="available"?<p role="status">Browser session source unavailable.</p>:!list.length?<p>No retained consented browser sessions matched. This does not establish zero browser activity.</p>:<div className="admin-owner-list">{list.map(r=><article className="admin-owner-row" key={r.session_id}><div className="admin-owner-identity"><StatusPill tone={r.issue_observed?"attention":"neutral"}>{r.issue_observed?"Issue observed":"No issue in returned observations"}</StatusPill><strong style={{overflowWrap:"anywhere"}}>{r.session_id}</strong><small>Owner reference: {r.owner_reference||"Unavailable"}</small><small>{formatLocalTimestamp(r.created_at)} · {formatInteger(r.observed_events)} observations</small><small>{r.pagehide_observed?"Pagehide observed; closure unknown":"No pagehide observed; closure unknown"}</small></div>{!selected&&evidenceUuid(r.session_id)&&<button className="admin-inspect" onClick={()=>choose("evidence/frontend_session/"+r.session_id)}>Inspect browser session →</button>}</article>)}</div>}
+ {session?.truncated&&<p className="data-note">More retained sessions omitted from this snapshot.</p>}
+ {selected&&<><p className="data-note">{events?.state==="available"?`${rows.length} retained observations, ordered by browser ordinal. Offsets are relative to this document; gaps/late receipts are possible.`:"Browser event source unavailable."}</p>{firstIssue&&<section className="table-box"><h3>First observed issue (not necessarily root cause)</h3><p>{firstIssue.stage} · {firstIssue.category||firstIssue.outcome} · {firstIssue.endpoint||firstIssue.surface||"Unknown area"}{firstIssue.status_code?" · HTTP "+firstIssue.status_code:""}</p><p>{firstIssue.request_id?"Inspect the exact owner-linked request for server evidence.":"Inspect the corresponding frontend render or endpoint; no owner-linked request receipt returned."}</p>{evidenceUuid(firstIssue.request_id)&&<button onClick={()=>choose("evidence/request/"+firstIssue.request_id)}>Inspect request →</button>}</section>}</>}
+ </section>
+}
 function EvidencePanel({route,choose,askAboutRequest}){
   const view=route.split("/")[1]||"recent",requestId=route.split("/")[2]||"";
   const [input,setInput]=useState(requestId),[exporting,setExporting]=useState(false),[exportNote,setExportNote]=useState("");
@@ -891,10 +905,10 @@ function EvidencePanel({route,choose,askAboutRequest}){
   const [errorSearch,setErrorSearch]=useState(""),[errorSource,setErrorSource]=useState("all"),[pauseEvidence,setPauseEvidence]=useState(false),[selectedGroup,setSelectedGroup]=useState(null);
   useEffect(()=>{setSelectedGroup(null)},[view]);
   useEffect(()=>{
-    if(["request","conversation"].includes(view)&&!requestId){setData(null);setError("");setBusy(false);return;}
+    if(["request","conversation","frontend_session"].includes(view)&&!requestId){setData(null);setError("");setBusy(false);return;}
     const controller=new AbortController();
     setBusy(true);setData(null);setError("");
-    const params=new URLSearchParams({view,...(view==="request"?{request_id:requestId}:view==="conversation"?{conversation_id:requestId}:view==="recent"?{...recentFilter,offset:String(offset)}:{})});
+    const params=new URLSearchParams({view,...(view==="request"?{request_id:requestId}:view==="conversation"?{conversation_id:requestId}:view==="frontend_session"?{session_id:requestId}:view==="recent"?{...recentFilter,offset:String(offset)}:{})});
     fetch("/admin/api/evidence?"+params,{credentials:"same-origin",cache:"no-store",signal:controller.signal})
       .then(async r=>{if(!r.ok)throw Error("Evidence service HTTP "+r.status);return r.json()})
       .then(r=>{if(!controller.signal.aborted)setData(r)})
@@ -908,7 +922,7 @@ function EvidencePanel({route,choose,askAboutRequest}){
     return ()=>clearTimeout(timer);
   },[view,busy,revision,pauseEvidence]);
   const inspectRequest=id=>{if(!evidenceUuid(id)){setError("Invalid request identifier; no evidence lookup sent.");return;}setInput(id);choose("evidence/request/"+id);setRevision(v=>v+1);};
-  const currentData=data?.view===view&&(view!=="request"||String(data.request_id).toLowerCase()===requestId.toLowerCase())&&(view!=="conversation"||data.conversation_id===requestId)?data:null;
+  const currentData=data?.view===view&&(view!=="request"||String(data.request_id).toLowerCase()===requestId.toLowerCase())&&(view!=="conversation"||data.conversation_id===requestId)&&(view!=="frontend_session"||data.session_id===requestId)?data:null;
   const sourceEntries=Object.entries(currentData?.sources||{});
   const searchTerm=errorSearch.trim().toLowerCase();
   const displayEntries=view!=="errors"?sourceEntries:sourceEntries.filter(([name])=>errorSource==="all"||name===errorSource)
@@ -924,12 +938,12 @@ function EvidencePanel({route,choose,askAboutRequest}){
     {busy&&<p role="status">Loading recorded activity…</p>}{error&&<p role="alert">{error}</p>}
     {view==="errors"&&<div className="toolbar"><label>Search returned error records <input type="search" value={errorSearch} maxLength={200} onChange={e=>setErrorSearch(e.target.value)} placeholder="Failure code, provider, service or revision"/></label><label>Error source <select value={errorSource} onChange={e=>setErrorSource(e.target.value)}><option value="all">All sources</option>{sourceEntries.map(([name])=><option key={name} value={name}>{friendlyEvidenceName(name)}</option>)}</select></label><button type="button" onClick={()=>{setErrorSearch("");setErrorSource("all");setSelectedGroup(null)}}>Clear error filters</button><button type="button" onClick={()=>setPauseEvidence(p=>!p)}>{pauseEvidence?"Resume automatic refresh":"Pause automatic refresh"}</button></div>}
     {view==="errors"&&selectedGroup&&<CallbackGroupDrilldown group={selectedGroup} onClose={()=>setSelectedGroup(null)} onRequestInspect={inspectRequest}/>}
-    {currentData&&<>{view==="errors"&&<p className="data-note">{matchedRows} matching rows from returned, bounded evidence. Sources can overlap; this is not a count of unique incidents. Unavailable or omitted records are not searched. Export includes the entire returned evidence, not only filtered rows.</p>}{view==="analytics"&&<AnalyticsSummary data={data} choose={choose}/>} <Freshness data={data} busy={busy} error={error} interval={["live","alerts","errors"].includes(view)?15:null} paused={pauseEvidence}/>{view==="recent"&&<RecentRequestList report={data.sources?.requests} onInspect={inspectRequest}/>}{view==="request"&&<RequestInvestigation data={data} requestId={requestId} choose={choose} askAboutRequest={askAboutRequest}/>}
+    {currentData&&<>{view==="errors"&&<p className="data-note">{matchedRows} matching rows from returned, bounded evidence. Sources can overlap; this is not a count of unique incidents. Unavailable or omitted records are not searched. Export includes the entire returned evidence, not only filtered rows.</p>}{view==="analytics"&&<AnalyticsSummary data={data} choose={choose}/>} <Freshness data={data} busy={busy} error={error} interval={["live","alerts","errors"].includes(view)?15:null} paused={pauseEvidence}/>{view==="recent"&&<RecentRequestList report={data.sources?.requests} onInspect={inspectRequest}/>}{view==="request"&&<><RequestInvestigation data={data} requestId={requestId} choose={choose} askAboutRequest={askAboutRequest}/>{data.sources?.frontend_request_events&&<section className="table-box"><h3>Browser-side request observations</h3><p className="data-note">{data.sources.frontend_request_events.state==="available"?`${data.sources.frontend_request_events.rows.length} owner-linked events in retained, consented sessions.`:"Browser observations unavailable; no conclusion about client activity."}</p>{[...new Set((data.sources.frontend_request_events.rows||[]).map(e=>e.session_id))].filter(evidenceUuid).map(id=><button key={id} onClick={()=>choose("evidence/frontend_session/"+id)}>Inspect browser session →</button>)}</section>}</>}{["frontend_sessions","frontend_session"].includes(view)&&<BrowserSessionTimeline data={data} choose={choose}/>}
       <div className="toolbar"><button onClick={()=>downloadEvidence(data)}>Download diagnostic data (JSONL)</button>{data.pagination&&view==="recent"&&<><button disabled={busy||offset===0} onClick={()=>setOffset(o=>Math.max(0,o-100))}>Previous page</button><span>Page {Math.floor(offset/100)+1}</span><button disabled={busy||data.pagination.next_offset==null} onClick={()=>setOffset(data.pagination.next_offset)}>Next page</button></>}</div>
       {view==="request"?<>
         {["failure_diagnostic","tool_events","browser_delivery","workflows"].map(name=><EvidenceTable key={name} title={friendlyEvidenceName(name)} report={data.sources?.[name]} onRequestInspect={inspectRequest}/>)}
         <details className="admin-details"><summary>Detailed execution records and technical diagnostics</summary>{Object.entries(data.sources||{}).filter(([name])=>!["failure_diagnostic","tool_events","browser_delivery","workflows",...DETAIL_VIEWS.map(([key])=>key),"callback_tool_failures","gateway_context_sizes"].includes(name)).map(([name,report])=><EvidenceTable key={name} title={friendlyEvidenceName(name)} report={report} onRequestInspect={inspectRequest}/>)}</details>
-      </>:view==="recent"?<details className="admin-details"><summary>Raw returned request records</summary>{displayEntries.map(([name,report])=><EvidenceTable key={name} title={friendlyEvidenceName(name)} report={report}/>)}</details>:displayEntries.map(([name,report])=>view==="catalog"?<section key={name}><h2>{name} connection</h2><EvidenceTable title={name+" tables"} report={report.tables}/><EvidenceTable title={name+" columns"} report={report.columns}/></section>:<EvidenceTable key={name} title={friendlyEvidenceName(name)} report={report} onRequestInspect={inspectRequest} onGroupInspect={view==="errors"&&name==="recent_callback_failure_groups"?row=>{setSelectedGroup(row);setPauseEvidence(true)}:undefined}/>)}
+      </>:view==="recent"?<details className="admin-details"><summary>Raw returned request records</summary>{displayEntries.map(([name,report])=><EvidenceTable key={name} title={friendlyEvidenceName(name)} report={report}/>)}</details>:displayEntries.filter(([name])=>!["frontend_sessions","frontend_session"].includes(view)||name!=="frontend_sessions").map(([name,report])=>view==="catalog"?<section key={name}><h2>{name} connection</h2><EvidenceTable title={name+" tables"} report={report.tables}/><EvidenceTable title={name+" columns"} report={report.columns}/></section>:<EvidenceTable key={name} title={friendlyEvidenceName(name)} report={report} onRequestInspect={inspectRequest} onGroupInspect={view==="errors"&&name==="recent_callback_failure_groups"?row=>{setSelectedGroup(row);setPauseEvidence(true)}:undefined}/>)}
       {data.note&&<details className="admin-details"><summary>What this data can and cannot tell you</summary><p>{data.note}</p></details>}
       {view==="request"&&<>{data.inference?<><p>Recorded inference calls: {data.inference.recorded_calls??"Unknown"}{data.inference.truncated?" · truncated":""}</p><OpsTable title="Correlated inference observations" rows={data.inference.observations} columns={OBS_COLUMNS}/></>:<p>Inference correlation unavailable or withheld.</p>}</>}
     </>}
