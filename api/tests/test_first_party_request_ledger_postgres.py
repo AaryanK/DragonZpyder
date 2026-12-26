@@ -152,3 +152,63 @@ def test_postgres_recovery_workflow_claim_is_idempotent(monkeypatch):
             await db.execute("DELETE FROM dz_first_party_chat_requests WHERE owner_id=$1",owner)
             await db.close()
     asyncio.run(scenario())
+
+
+def test_late_original_failure_evidence_after_checkpoint_recovery(monkeypatch, caplog):
+    """Simulate a status poll winning before the separate best-effort failure write."""
+    import json
+    from agent_platform.run_telemetry import RunTelemetry
+    from admin_evidence import FAILED_CHAT, FAILED_CALLBACK_RECEIPTS, DIAGNOSTIC_COVERAGE
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_DATABASE_URL",DSN)
+    monkeypatch.setattr(native,"_failure_evidence_ready",True)
+    async def scenario():
+        db=await asyncpg.connect(DSN)
+        owner="late-failure-"+uuid4().hex
+        cid,rid,success=uuid4(),uuid4(),uuid4()
+        migration=Path(__file__).resolve().parents[1]/"agent_platform/migrations/20261125_first_party_request_ledger.sql"
+        await db.execute(migration.read_text())
+        recovered={"status":"incomplete","termination_reason":"interrupted_execution_recovered",
+                   "objective_verified":False,"message":"Recovered checkpoint"}
+        normal={"status":"completed","objective_verified":True,"message":"Completed"}
+        telemetry=RunTelemetry()
+        try:
+            await db.execute("""INSERT INTO dz_first_party_chat_requests(owner_id,request_id,fingerprint,conversation_id,status)
+                  VALUES($1,$2,$3,$4,'uncertain')""",owner,rid,"a"*64,cid)
+            # The recovery write commits before _save_failure_evidence gets its DB connection.
+            await db.execute("""UPDATE dz_first_party_chat_requests SET status='completed',response=$3::jsonb
+                  WHERE owner_id=$1 AND request_id=$2""",owner,rid,json.dumps(recovered))
+            await db.execute("""INSERT INTO dz_first_party_chat_requests(owner_id,request_id,fingerprint,conversation_id,status,response)
+                  VALUES($1,$2,$3,$4,'completed',$5::jsonb)""",owner,success,"b"*64,cid,json.dumps(normal))
+            capture={"stage":"execution","collector":telemetry}
+            async def fail(*args,**kwargs):
+                raise TypeError("private payload must never persist")
+            monkeypatch.setattr(native,"_invoke_cancellable",fail)
+            token=native._failure_capture.set(capture)
+            try:
+                with pytest.raises(HTTPException) as error:
+                    await native._run_checkpointed_turn(object(),"Fixture objective",{},db,owner,rid,None)
+            finally:
+                native._failure_capture.reset(token)
+            assert error.value.status_code==503 and capture["graph_failure_code"]=="invalid_arguments"
+            assert "private payload" not in caplog.text
+            assert str(rid) in caplog.text and "invalid_arguments" in caplog.text
+            await native._save_failure_evidence(owner,rid,error.value,capture)
+            row=await db.fetchrow("SELECT status,response,failure_evidence FROM dz_first_party_chat_requests WHERE owner_id=$1 AND request_id=$2",owner,rid)
+            assert row["status"]=="completed" and json.loads(row["response"])==recovered
+            evidence=json.loads(row["failure_evidence"])
+            assert evidence["failure_code"]=="invalid_arguments" and evidence["stage"]=="execution"
+            assert "private payload" not in row["failure_evidence"]
+            diagnostic=await db.fetchrow(FAILED_CHAT,rid)
+            assert diagnostic["diagnostic_disposition"]=="recovered_incomplete" and diagnostic["failure_code"]=="invalid_arguments"
+            assert len(await db.fetch(FAILED_CALLBACK_RECEIPTS,rid))==1
+            assert (await db.fetchrow(DIAGNOSTIC_COVERAGE,rid))["retained_receipts"]==1
+            # Duplicate late receipts and wrong-owner writes cannot overwrite.
+            await native._save_failure_evidence(owner,rid,TimeoutError("private"),{"stage":"execution","collector":telemetry})
+            await native._save_failure_evidence("other-"+owner,rid,TimeoutError(),capture)
+            assert json.loads(await db.fetchval("SELECT failure_evidence FROM dz_first_party_chat_requests WHERE owner_id=$1 AND request_id=$2",owner,rid))==evidence
+            await native._save_failure_evidence(owner,success,TimeoutError(),capture)
+            assert await db.fetchval("SELECT failure_evidence FROM dz_first_party_chat_requests WHERE owner_id=$1 AND request_id=$2",owner,success) is None
+        finally:
+            await db.execute("DELETE FROM dz_first_party_chat_requests WHERE owner_id=$1",owner)
+            await db.close()
+    asyncio.run(scenario())

@@ -1426,3 +1426,98 @@ def test_reduced_selected_text_read_survives_computer_unavailability(monkeypatch
         assert receipt.status=="success" and json.loads(receipt.content)["text"]==raw.decode()
         assert reads==[(owner,fid)]
     asyncio.run(run())
+
+
+def test_reduced_graph_exact_five_node_dag_proposal_only(monkeypatch):
+    """Provider-free reproduction of the exact five-node proposal shape.
+
+    This proves valid native tool/schema/graph dispatch, not the original
+    production model's unknown arguments or live scheduler execution.
+    """
+    import json
+    from contextlib import asynccontextmanager
+    from agent_platform import native_workflows as native, native_dag as dag, first_party_chat as chat
+    from agent_platform.harness import build_computer_harness
+    from agent_platform.inference_telemetry import origin_context
+    from agent_platform.run_telemetry import RunTelemetry
+    from agent_platform.tool_outcomes import tool_outcome
+
+    owner="synthetic-workflow-owner"
+    rid,cid=uuid4(),uuid4()
+    for flag in ("DRAGONZPYDER_NATIVE_DAG_ENABLED","DRAGONZPYDER_NATIVE_DURABLE_WORKFLOWS_ENABLED",
+                 "DRAGONZPYDER_AGENT_ARTIFACTS_ENABLED","DRAGONZPYDER_AGENT_USE_GATEWAY",
+                 "DRAGONZPYDER_AGENT_PARALLEL_GATEWAY_ENABLED"):
+        monkeypatch.setenv(flag,"1")
+    monkeypatch.setenv("DRAGONZPYDER_NATIVE_DURABLE_MAX_USD","0.50")
+    monkeypatch.setenv("HATCHET_CLIENT_TOKEN","fixture-only")
+    monkeypatch.setenv("DRAGONZPYDER_NATIVE_DURABLE_WORKER_TOKEN","fixture-"+"x"*40)
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME","production")
+    monkeypatch.delenv("DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED",raising=False)
+    records=[]
+    async def authority(*args,**kwargs):
+        pass
+    @asynccontextmanager
+    async def db_factory():
+        yield None
+    async def ready(db):
+        return {"enabled":True,"reason":None}
+    async def prepare(kind,plan,cron=None):
+        record=chat._make_workflow_draft(kind,plan,cron)
+        records.append(record)
+        return {"status":"waiting_for_approval","draft_id":str(rid),"kind":kind,
+                "digest":record["digest"],"message":"Nothing scheduled"}
+    async def forbidden(*args,**kwargs):
+        raise AssertionError("An inert proposal must not reserve budget or schedule execution")
+    monkeypatch.setattr(native,"verify_authority",authority)
+    monkeypatch.setattr(native,"_conversation_db",db_factory)
+    monkeypatch.setattr(dag,"preview_readiness",ready)
+    monkeypatch.setattr(native,"schedule",forbidden)
+    monkeypatch.setattr(native,"create_budget",forbidden)
+
+    def phase(ident,tool,args,deps=(),bindings=None,run_if=None):
+        return {"id":ident,"objective":"Compute "+ident,"required_artifact_names":[],"expected_answer":None,
+                "required_tool_steps":["calculate"],"depends_on":list(deps),"wait_after_dependencies_seconds":0,
+                "wait_after_previous_minutes":0,"wait_after_previous_seconds":0,"run_if":run_if,
+                "tool_chain":{"steps":[{"id":"calculate","tool":tool,"arguments":args,
+                    **({"bindings":bindings} if bindings else {})}],
+                    "result":{"source":"calculate","path":["result","value"]}}}
+    phases=[
+        phase("phase_1","workflow_compare",{"left":2,"right":2}),
+        phase("phase_2","workflow_sum",{"values":[12,30]},["phase_1"]),
+        phase("phase_3","workflow_sum",{"values":[8,9]},["phase_1"]),
+        phase("phase_4","workflow_compare",{"operator":"gt"},["phase_2","phase_3"],
+            {"left":{"source":"phase:phase_2","path":["output"]},
+             "right":{"source":"phase:phase_3","path":["output"]}}),
+        phase("phase_5","workflow_value",{"value":True},["phase_1"],
+            run_if={"phase_id":"phase_1","path":[],"equals":False}),
+    ]
+    args={"objective":"Calculate sales 42 and costs 17 and join: sales greater than costs; skip optional branch.",
+          "phases":phases,"execution_mode":"dag_v1","start_after_seconds":1}
+
+    async def run():
+        handlers=native.native_workflow_tools(owner=owner,session_hash="fixture",conversation_id=cid,
+            request_id=rid,attachment_ids=[],mcp_connection_ids=[],allow_computer=False,http=None,
+            dispatch_allowed=False,prepare_draft=prepare)
+        model=ToolScript(responses=[scripted_call("workflow",{"operation":"create","kind":"finite","arguments":args}),
+            AIMessage(content="Review confirmed proposal.")])
+        telemetry=RunTelemetry()
+        saver=MemorySaver()
+        graph=build_computer_harness(model,saver,workflow_tools=handlers,telemetry=telemetry)
+        token=origin_context.set((owner,rid,None))
+        try:
+            config={"configurable":{"thread_id":"dag-proposal-fixture"},"callbacks":[telemetry],
+                    "metadata":{"computer_only":True}}
+            result=await graph.ainvoke({"messages":[{"role":"user","content":"Prepare proposal only; do not schedule."}]},config=config)
+        finally:
+            origin_context.reset(token)
+        receipts=[m for m in result["messages"] if getattr(m,"type",None)=="tool" and getattr(m,"name",None)=="workflow"]
+        assert len(receipts)==1 and tool_outcome(receipts[0])=="approval_required"
+        assert len(records)==1
+        assert records[0]["plan"]["execution_mode"]=="dag_v1"
+        assert len(records[0]["plan"]["phases"])==5
+        assert json.loads(receipts[0].content)["digest"]==records[0]["digest"]
+        assert len(json.dumps(records[0],ensure_ascii=False))<10000
+        assert chat._validate_workflow_draft(records[0],rid,cid).execution_mode=="dag_v1"
+        snapshot=telemetry.snapshot(status="incomplete")
+        assert any(e.get("stage")=="tool_dispatch" and e.get("outcome")=="attempted" for e in snapshot["boundary_events"])
+    asyncio.run(run())
