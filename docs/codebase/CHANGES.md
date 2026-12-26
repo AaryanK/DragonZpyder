@@ -6253,3 +6253,8 @@ Production acceptance after PR #387 showed repeated schema failures, including p
 - `web/frontend/src/NativeFileLibrary.jsx`: Send expected source digest and classify definitive quota/collision rejection.
 - `web/frontend/tests/native-routing.spec.js`: Exercise exact receipt, stale rejection, explicit editor save and original-preserving linked copy.
 - `api/tests/test_first_party_request_ledger_postgres.py`: Exercise named file request through actual foreground graph and ledger while preserving metadata-only inventory tests.
+
+
+## 2026-12-26 — Library quota compatibility and visual review
+- `web/frontend/src/NativeFileLibrary.jsx`: Render authoritative quota estimates only when server reports valid counters; compact truthful unavailable/reading status preserves files layout on older servers. Maintain existing card size presentation and show precise binary units in quota.
+- `web/frontend/tests/native-routing.spec.js`: Preserve the sixteen screenshot gate; explicitly assert unknown quota in legacy fixture and actual full quota/value/mobile overflow in supported fixture.

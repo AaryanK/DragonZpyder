@@ -598,6 +598,11 @@ test("Library lists authenticated files with real download destinations and filt
   await expect(dialog.getByText("2 of 2 files")).toBeVisible();
   await expect(dialog.getByRole("region",{name:"Storage quota"})).toContainText("2.0 KiB used of 2.0 KiB · 0 B remaining");
   await expect(dialog.getByRole("region",{name:"Storage quota"})).toContainText("Storage quota reached");
+  await expect(dialog.getByRole("progressbar",{name:"Storage bytes used"})).toHaveAttribute("value","2048");
+  await page.setViewportSize({width:390,height:844});
+  await expect(dialog.getByRole("region",{name:"Storage quota"})).toContainText("0 B remaining");
+  await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
+  await page.setViewportSize({width:1365,height:850});
   await expect(dialog.locator(".v4-file-card")).toHaveCount(2);
   await expect(dialog.locator(".fe15-file-visual[data-file-kind=file]")).toHaveCount(2);
   await expect(dialog.locator(".fe15-file-visual").first()).toContainText(/PDF document|File/);
@@ -3194,6 +3199,7 @@ test("FE15 responsive visual review matrix",async({page},testInfo)=>{
       await nav.getByRole("button",{name:label,exact:true}).click();
       await expect(page.locator(selector).first()).toBeVisible();
       if(label==="Apps"){const logo=page.locator('img[data-provider-brand="googlegmail"]').first();await expect(logo).toBeVisible();await expect.poll(()=>logo.evaluate(el=>el.complete&&el.naturalWidth>0)).toBe(true);}
+      if(label==="Files"){await expect(page.getByLabel("Storage quota status")).toHaveText("· Storage usage unavailable");}
       await capture(label.toLowerCase(),viewport.width);
     }
     await page.goto("/account");
