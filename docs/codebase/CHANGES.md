@@ -28,6 +28,15 @@
 - `web/frontend/src/transcript-store.js`: Accept only correctly pinned finite mixed media scope matching actual tool names.
 - `web/frontend/src/WorkflowReview.jsx`: Show exact native project action and metered media operation labels in the review card.
 - `web/frontend/scripts/test-workflow-fixtures.mjs`: Verify correctly scoped server-pinned speech artifact review and mismatched media scope denial.
+## 2026-12-26 — Exact Computer publication recovery and remote Calendar failure category
+
+- `api/agent_platform/harness.py`: Instruct the Computer to confirm nonempty relative paths and byte sizes in the producing command and reconcile one missing export before retry, without extra preflight dispatch.
+- `api/agent_platform/computer_artifacts.py`: Distinguish a verified missing-file export from an uncertain publication with a fixed safe recovery instruction and no storage success claim.
+- `api/tests/test_computer_readiness.py`: Assert typed missing-file publication failure, no storage write, and safe guidance.
+- `apps/sandbox_runner/mcp_runner.mjs`: Preserve the exact Calendar events-not-returned category from the restricted MCP runner and bounded diagnostics.
+- `apps/sandbox_runner/mcp_runner.test.mjs`: Accept only the exact allowlisted category and deny additional private fields and unknown error categories.
+
+No change to namespace qualification, persistent shared workspace or provider grants. The exact old Computer deployment is not evidence of the new startup path.
 
 ## 2026-12-26 — Propose exact unambiguous scheduled accounts without manual picker
 
@@ -6616,3 +6625,36 @@ Production acceptance after PR #387 showed repeated schema failures, including p
 - `api/tests/test_core_harness_reliability.py`: Compact guidance before inference, fixed upper repair budget and unrelated/complex step exclusion.
 - `web/frontend/src/McpActionReview.jsx`: Show verified Sent metadata distinctly from unverified provider response and recipient delivery.
 - `web/frontend/tests/native-routing.spec.js`: Verify exact action receipt copy in Approvals fixture.
+
+
+## 2026-12-26 — Exact Personal Gmail attachment preparation
+- `api/agent_platform/tool_relevance.py`: Narrow natural email-with-file intent, exact explicitly addressed recipient and unambiguous selected/published candidate resolution; reject mixed content modification/no file authorization.
+- `api/agent_platform/first_party_chat.py`: Preserve verified selected and same-conversation published metadata references; pure attachment send avoids Computer admission, native image/text materialization and unrelated workflow/media dispatch.
+- `api/agent_platform/foreground_recovery.py`: Keep the same pure attachment admission ceiling read-only for file handling; do not obtain Computer/Media/workflow scope for a reference-only transfer.
+- `api/agent_platform/mcp_managed_catalog.py`: Use trusted original routine objective even when reduced harness omits the general prefetch objective. Hint one admitted Gmail action and exact owner Contacts lookup; block missing/ambiguous file or recipient, wrong account/schema, extra recipients or plain-send substitute before preparation.
+- `api/agent_platform/mcp_primitive.py`: Advertise the scoped attachment route and contact confirmation requirement via existing single primitive. Read-only generic catalog is not evidence Gmail send is unsupported; exact live schema remains required.
+- `api/agent_platform/mcp_actions.py`: Gmail artifact-bound actions always prepare separately reviewed exact recipient/body/file approvals, one idempotent approval per origin; no automatic routine dispatch or uncertain replay. Plain send and other existing action contracts retained.
+- `api/tests/test_mcp_actions.py`: Verify reduced route hint, missing/foreign/wrong artifact and recipient denial, exact schema review, real PostgreSQL one-shot explicit approval/dispatch and ordinary plain send policy using synthetic nonmusic attachment.
+- `api/tests/test_first_party_request_ledger_postgres.py`: Exercise actual selected-Library email request with provider-free checkpointed model, no Computer transport or content read, foreign file denied.
+- `api/tests/test_shared_artifacts_postgres.py`: Qualify Gmail binding on real same-conversation published receipt and deny missing/mismatched publication, wrong conversation and other owner.
+## 2026-12-26 — Concrete reviewed developer appearance preview
+- `api/agent_platform/platform_capabilities.py`: Native account-only developer/style intent selects fixed reviewed dark or light workbench recipe; delegated visual taste selects a concrete calm palette.
+- `api/agent_platform/first_party_chat.py`: Describe the actual selected style and preserve the explicit in-chat Save boundary in both direct and recovered preview path.
+- `api/agent_platform/surfaces/web.py`: Extend fixed version 7 appearance preset enum with developer recipes; no model-supplied arbitrary preferences or action.
+- `web/frontend/src/GenerativeUI.jsx`: Accept only the known developer preset IDs in validated native account editor.
+- `web/frontend/src/AppearanceSettings.jsx`: Populate exact contrast-aware teal palette, supported JetBrains Mono, readable text, compact spacing, controlled glow, and local developer-workbench sample; save only revision-checked deliberate changes without altering unrelated account preferences.
+- `api/tests/test_first_party_chat.py`: Natural wording, external/negative intent exclusion, bounded direct response and exact preset ID.
+- `web/frontend/tests/native-routing.spec.js`: Real dark/light appearance preview, contrast checks, unchanged current account before explicit save, exact revision patch and saved readback.
+
+## 2026-12-26 — Documented OpenRouter terminal accounting and typed voice allowance
+- `api/agent_platform/gateway_stream.py`: Normalize the documented usage-bearing repeated normalized/native finish with empty delta and assistant role; preserve strict payload/conflict/bounds/DONE checks, record fixed shape only.
+- `api/main.py`: Correlate normalized accounting count and safe rejected frame shape with gateway/origin request IDs without retaining provider values.
+- `api/agent_platform/openrouter_voice.py`: Authenticated local availability, same existing daily/active allowance in preflight and locked start, safe typed reason and UTC Retry-After; no additional provider call when quota blocked and no cap increase.
+- `web/companion.js`: Check native session capacity before microphone acquisition; present explicit daily/active denial, preserve no auto retry or retired transport fallback.
+- `api/tests/test_gateway_stream.py`: Exact documented accounting fixture and private shape redaction; no post-terminal content/reasoning/tool acceptance or incomplete reply.
+- `api/tests/test_fastapi_gateway.py`: Mock OpenRouter SSE documented accounting acceptance with one inference and correlated typed payload rejection.
+- `api/tests/test_openrouter_voice.py`: Real PostgreSQL voice canonical reply/TTS/playback from documented terminal accounting and no TTS/replay on malformed stream; actual three closed-session UTC cap, owner isolation, typed denial and no provider check after local exhaustion.
+- `web/frontend/tests/native-routing.spec.js`: Native session lifecycle preflight and explicit preflight/race quota rejection with no repeat or microphone acquisition when preflight blocked.
+- `docs/first-party-structured-trace.md`: Document upstream terminal accounting shape, safe diagnostic metadata and unchanged quota semantics.
+
+- `docs/codebase/HUMAN_CAPABILITY_PARITY.json`: Review the exact authenticated availability route as a human/session-protocol read, not independent capability authority.

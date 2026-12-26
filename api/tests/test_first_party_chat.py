@@ -1091,3 +1091,34 @@ def test_reviewed_file_and_connection_lifecycle_intents(monkeypatch):
         await tool.ainvoke({"operation":"invoke","capability":"personal.files.cleanup_review","arguments":{}})
         assert len(receipts)==2
     asyncio.run(run())
+
+
+def test_reviewed_developer_appearance_and_delegated_design_presets():
+    import json
+    from agent_platform import platform_capabilities as p, first_party_chat as native
+    cases=[
+      ("change my appearance to one that she would like it to be, to give a developer vibe","developer"),
+      ("Can you give my chat UI a developer look?","developer"),
+      ("Make my appearance feel like a terminal-inspired workbench","developer"),
+      ("Change my account theme to a light theme with monospace typography","developer_light"),
+      ("Customize my chat appearance like a code editor in dark mode","developer"),
+      ("Change my appearance to something you would like","calm"),
+      ("Make my chat appearance your choice","calm"),
+      ("Surprise me and modify my appearance","calm"),
+      ("modify my appearance",None),
+      ("Change my font to monospace",None),
+    ]
+    receipt={"receipt":{"status":"preview_available"}}
+    for prompt,expected in cases:
+        assert p.appearance_intent(prompt),prompt
+        assert p.appearance_preset(prompt)==expected,prompt
+        answer=native._direct_platform_answer("personal.appearance.preview",receipt,prompt)
+        assert "Nothing is saved" in answer
+        payload=json.loads(answer.split("```dz-ui\n",1)[1].split("\n```",1)[0])
+        assert payload.get("preset")==expected
+        assert set(payload)<= {"version","type","title","preset"}
+        if expected and expected.startswith("developer"):
+            assert "JetBrains Mono" in answer and "teal" in answer
+    for prompt in ["Don't modify my appearance to a developer theme","Modify my website appearance with dark developer look","Modify my appearance in a photo to developer style","Modify my appearance and write a developer guide"]:
+        assert p.appearance_preset(prompt) is None
+    assert p.appearance_preset("Modify my chat theme to dark mode or light theme in a developer style") is None

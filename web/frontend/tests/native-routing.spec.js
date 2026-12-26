@@ -259,6 +259,7 @@ test("canonical native voice uses owner-scoped session start and hangup without 
   await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Test User"}}));
   await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
   await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/v2/personal/voice/availability",r=>r.fulfill({json:{available:true,code:"voice_admission_available"}}));
   await page.route("**/dz/v2/personal/voice/sessions",r=>{
     expect(r.request().headers()["x-dz-csrf"]).toBe("native-voice-csrf");
     expect(r.request().headers()["x-csrf-token"]).toBeUndefined();
@@ -5574,3 +5575,86 @@ test("review file and connected-account lifecycle only changes exact explicitly 
  await cr.getByRole("button",{name:"Confirm disconnect"}).click();
  await expect(cr.getByText(/Local connection revoked and verified/)).toBeVisible();expect(writes).toEqual([file,alias]);
 });
+
+for(const preset of ["developer","developer_light"]){
+ test(`developer appearance recipe ${preset}: real preview before explicit revision-checked Save`,async({page})=>{
+  const cid="00000000-0000-4000-8000-000000000231",rid="00000000-0000-4000-8000-000000000232";
+  const dark=preset==="developer",theme=dark?"dark":"light",initial=dark?"light":"dark",accent=dark?"#59d8c6":"#08766b",ambient=dark?"#173e45":"#add9d2";
+  const fence=d=>["\x60\x60\x60dz-ui",JSON.stringify(d),"\x60\x60\x60"].join("\n");
+  let snapshot={revision:3,preferences:{theme:initial,accent:"#ed7a3c",ambient:null,font:"system",fontScale:100,density:"comfortable",glow:100,cornerRadius:24,glassBlur:12,navPosition:"top",locale:"ne",adaptiveSuggestions:false,adaptiveLearning:false,adaptiveTaskDiscovery:false,workspacePreset:"chat"}},writes=[];
+  await page.context().addCookies([{name:"__Host-dz_csrf",value:"test",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{request_ledger_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{id:"appearance-preset-owner",display_name:"Appearance fixture"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id:cid,title:"Developer aesthetic"}]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/v2/personal/conversations/"+cid+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",widget_request_id:rid,content:fence({version:7,type:"appearance_editor",title:"Appearance preview",preset})}]}}));
+  await page.route("**/dz/v2/personal/appearance",r=>{if(r.request().method()==="PATCH"){const b=r.request().postDataJSON();writes.push(b);expect(b.expected_revision).toBe(snapshot.revision);snapshot={revision:snapshot.revision+1,preferences:{...snapshot.preferences,...b.patch}};}return r.fulfill({json:snapshot});});
+  await page.goto("/app");
+  const widget=page.getByRole("region",{name:"Appearance preview",exact:true}).first(), sample=widget.locator(".dz-appearance-sample");
+  await expect(widget.getByText("Developer workbench preview",{exact:true})).toBeVisible();
+  await expect(sample).toHaveAttribute("data-preview-theme",theme);
+  await expect(sample).toHaveCSS("--sample-accent",accent);
+  await expect(sample).toHaveCSS("--sample-ambient",ambient);
+  await expect(widget.getByRole("combobox",{name:"Typography",exact:true})).toHaveValue("google_jetbrainsmono");
+  await expect(widget.getByRole("combobox",{name:"Density",exact:true})).toHaveValue("compact");
+  await expect(widget.getByRole("slider",{name:/Font size/})).toHaveValue("115");
+  const contrast=await sample.evaluate(el=>{
+   const rgb=rgba=>rgba.match(/\d+/g).slice(0,3).map(Number),lum=a=>a.map(v=>v/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4).reduce((acc,v,i)=>acc+v*[.2126,.7152,.0722][i],0);
+   const style=getComputedStyle(el),bg=lum(rgb(style.backgroundColor)),fg=lum(rgb(style.color)),hex=style.getPropertyValue("--sample-accent").trim(),icon=lum([1,3,5].map(i=>parseInt(hex.slice(i,i+2),16)));
+   const ratio=(a,b)=>(Math.max(a,b)+.05)/(Math.min(a,b)+.05);return {text:ratio(fg,bg),accent:ratio(icon,bg)};
+  });
+  expect(contrast.text).toBeGreaterThan(4.5);expect(contrast.accent).toBeGreaterThan(4.5);
+  expect(writes).toHaveLength(0);
+  await expect(page.locator("html")).toHaveAttribute("data-workspace-theme",initial);
+  await expect(page.locator("html")).toHaveAttribute("data-v4-font","system");
+  await expect.poll(()=>page.locator("html").evaluate(el=>el.style.getPropertyValue("--v4-pref-accent"))).toBe("#ed7a3c");
+  await widget.getByRole("button",{name:"Save appearance"}).click();
+  await expect.poll(()=>writes.length).toBe(1);
+  expect(writes[0]).toEqual({expected_revision:3,patch:{theme,accent,ambient,font:"google_jetbrainsmono",fontScale:115,density:"compact",glow:22,cornerRadius:12,glassBlur:0}});
+  await expect(page.locator("html")).toHaveAttribute("data-workspace-theme",theme);
+  await expect(page.locator("html")).toHaveAttribute("data-v4-font","google_jetbrainsmono");
+  expect(snapshot.preferences.locale).toBe("ne");expect(snapshot.preferences.navPosition).toBe("top");expect(snapshot.preferences.workspacePreset).toBe("chat");expect(snapshot.preferences.adaptiveLearning).toBe(false);
+ });
+}
+
+
+for(const preflightBlocked of [true,false]){
+ test("native voice daily admission is explicit without retry: "+(preflightBlocked?"preflight":"race"),async({page})=>{
+  await page.context().addCookies([{name:"__Host-dz_csrf",value:"native-voice-csrf",url:"https://127.0.0.1:5189",secure:true,sameSite:"Lax"}]);
+  await page.addInitScript(()=>{
+    window.__voiceAdmissionFixture={mic:0,stopped:0};
+    const track={enabled:true,stop(){window.__voiceAdmissionFixture.stopped++;}};
+    Object.defineProperty(navigator,"mediaDevices",{configurable:true,value:{getUserMedia:async()=>{
+      window.__voiceAdmissionFixture.mic++;
+      return {getTracks:()=>[track],getAudioTracks:()=>[track]};
+    }}});
+    Object.defineProperty(window,"AudioContext",{configurable:true,value:class {}});
+    Object.defineProperty(window,"AudioWorkletNode",{configurable:true,value:class {}});
+  });
+  let starts=0,availability=0,ends=0;const denied={available:false,code:"voice_owner_daily_limit",outcome:"not_submitted",retry_after_seconds:3600};
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{openrouter_voice_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true,voice_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Test User"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/v2/personal/voice/availability",r=>{availability++;return r.fulfill({json:preflightBlocked?denied:{available:true,code:"voice_admission_available"}})});
+  await page.route("**/dz/v2/personal/voice/sessions",r=>{starts++;return r.fulfill({status:429,headers:{"Retry-After":"3600"},json:{detail:denied}})});
+  await page.route("**/dz/v2/personal/voice/sessions/*/end",r=>{ends++;return r.fulfill({status:404})});
+  await page.goto("/app");
+  await page.locator("#companion-open").click();
+  const panel=page.getByRole("dialog",{name:"Live companion"});
+  await expect(panel.getByRole("alert")).toContainText("Your daily voice-session limit is reached.");
+  await expect(panel.getByRole("alert")).toContainText("Try again after");
+  await expect(panel.getByRole("alert")).toContainText("You can keep using text chat.");
+  await expect(panel.getByRole("button",{name:"Back to chat"})).toBeVisible();
+  expect(availability).toBe(1);expect(starts).toBe(preflightBlocked?0:1);expect(ends).toBe(0);
+  const fixture=await page.evaluate(()=>window.__voiceAdmissionFixture);
+  expect(fixture.mic).toBe(preflightBlocked?0:1);
+  expect(fixture.stopped).toBe(preflightBlocked?0:1);
+  await panel.getByRole("button",{name:"Back to chat"}).click();
+  await expect(panel).toBeHidden();
+ });
+}

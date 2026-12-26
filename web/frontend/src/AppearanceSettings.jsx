@@ -17,14 +17,22 @@ export function AppearanceSettings({ownerId}){
  const account=useProductAppearance(ownerId||null);
  return <AppearanceEditor ownerId={ownerId} account={account}/>;
 }
-function AppearancePreview({draft}){
+function AppearancePreview({draft,preset}){
+ const developer=preset==="developer"||preset==="developer_light";
  const dark=draft.theme==="dark"||(draft.theme==="system"&&typeof matchMedia==="function"&&matchMedia("(prefers-color-scheme: dark)").matches);
  const style={fontFamily:fontChoice(draft.font).stack,fontSize:(14*draft.fontScale/100)+"px","--sample-accent":draft.accent||"#f47731","--sample-ambient":draft.ambient||"#ffaf72","--sample-radius":draft.cornerRadius+"px","--sample-gap":draft.density==="compact"?"6px":draft.density==="spacious"?"18px":"12px","--sample-glow":draft.glow/150,"--sample-blur":draft.glassBlur+"px","--sample-sidebar":Math.round(draft.sidebarWidth/2.5)+"px","--sample-width":Math.round(draft.messageWidth/1.65)+"px"};
- return <div className="dz-appearance-sample" data-preview-theme={dark?"dark":"light"} data-preview-nav={draft.navPosition} style={style} aria-label="Appearance preview"><div className="fe15-preview-header"><strong>Workspace preview</strong><small>Illustration · not saved</small></div><div className="dz-sample-workspace"><aside>{[["chat","Chat"],["tasks","Tasks"],["folder","Files"],["tools","Apps"]].map(([icon,name])=><span key={name}><UiIcon name={icon} size={17}/>{draft.navLabels&&<span>{name}</span>}</span>)}</aside><div className="dz-sample-thread"><small>{({auto:"Adaptive workspace",chat:"Chat",research:"Research",documents:"Documents and files",development:"Development",apps:"Connected apps"})[draft.workspacePreset]||"Workspace"}</small><div className="dz-sample-user">Help me plan my day.</div><div>Here is a simple plan for your day.</div><div className="fe15-preview-result"><UiIcon name="tasks"/><div><strong>Daily plan</strong><small>Priorities · schedule · follow-ups</small></div></div><div className="dz-sample-compose">Message DragonZpyder <span>↑</span></div></div></div></div>;
+ return <div className="dz-appearance-sample" data-preview-theme={dark?"dark":"light"} data-preview-nav={draft.navPosition} style={style} aria-label="Appearance preview"><div className="fe15-preview-header"><strong>{developer?"Developer workbench preview":"Workspace preview"}</strong><small>Illustration · not saved</small></div><div className="dz-sample-workspace"><aside>{[["chat","Chat"],["tasks","Tasks"],["folder","Files"],["tools","Apps"]].map(([icon,name])=><span key={name}><UiIcon name={icon} size={17}/>{draft.navLabels&&<span>{name}</span>}</span>)}</aside><div className="dz-sample-thread"><small>{({auto:"Adaptive workspace",chat:"Chat",research:"Research",documents:"Documents and files",development:"Development",apps:"Connected apps"})[draft.workspacePreset]||"Workspace"}</small><div className="dz-sample-user">{developer?"Review my project setup.":"Help me plan my day."}</div><div>{developer?"Here is a sample engineering checklist.":"Here is a simple plan for your day."}</div><div className="fe15-preview-result"><UiIcon name={developer?"tools":"tasks"}/><div><strong>{developer?"Workspace checks":"Daily plan"}</strong><small>{developer?"Files · tests · next steps":"Priorities · schedule · follow-ups"}</small></div></div><div className="dz-sample-compose">Message DragonZpyder <span>↑</span></div></div></div></div>;
 }
 function draftPreset(current,preset){
  if(preset==="readable")return {...current,font:"google_inter",fontScale:Math.max(current.fontScale,115),density:"spacious",glow:Math.min(current.glow,50)};
- if(preset==="calm")return {...current,font:"google_inter",accent:"#347b79",ambient:"#a2d4cf",glow:35,density:"comfortable"};
+ if(preset==="calm"){
+  const dark=current.theme==="dark"||(current.theme==="system"&&typeof matchMedia==="function"&&matchMedia("(prefers-color-scheme: dark)").matches);
+  return {...current,font:"google_inter",accent:dark?"#59d8c6":"#08766b",ambient:dark?"#27766e":"#a2d4cf",glow:35,density:"comfortable"};
+ }
+ if(preset==="developer"||preset==="developer_light"){
+  const dark=preset==="developer";
+  return {...current,theme:dark?"dark":"light",accent:dark?"#59d8c6":"#08766b",ambient:dark?"#173e45":"#add9d2",glow:22,font:"google_jetbrainsmono",fontScale:Math.max(current.fontScale,115),density:"compact",cornerRadius:12,glassBlur:0};
+ }
  if(preset==="dark"||preset==="light")return {...current,theme:preset};
  return current;
 }
@@ -44,7 +52,7 @@ export function AppearanceEditor({ownerId,account,embedded=false,previewPreset})
  return <section className="dz-account-group dz-appearance-settings" id={embedded?undefined:"dz-appearance"}>
  <div className="dz-account-group-heading"><div><h3>Appearance</h3><p className="muted small">{ownerId?"Saved to your DragonZpyder account.":"Saved on this device."}</p></div><span className="dz-account-symbol"><UiIcon name="sun"/></span></div>
  {ownerId?<>{!account.receipt?<p role="status">{account.error||"Loading appearance…"}</p>:<>
- <fieldset disabled={account.pending} className="v4-appearance-fields"><div className="fe15-appearance-layout"><AppearancePreview draft={draft}/><div className="fe15-appearance-controls"><h4>Look and feel</h4><div className="dz-preference-grid">
+ <fieldset disabled={account.pending} className="v4-appearance-fields"><div className="fe15-appearance-layout"><AppearancePreview draft={draft} preset={embedded?previewPreset:undefined}/><div className="fe15-appearance-controls"><h4>Look and feel</h4><div className="dz-preference-grid">
  {select("Theme","theme",[["light","Light"],["dark","Dark"],["system","System"]])}
  {color("Accent","accent","#f47731")}{color("Background glow","ambient","#ffaf72")}
  {slider("Glow intensity","glow",0,150)}

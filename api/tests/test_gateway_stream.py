@@ -190,3 +190,48 @@ def test_duplicate_terminal_without_done_cannot_report_normalized_completion():
         asyncio.run(read_completion_stream(MissingDone(),diagnostics=diagnostics))
     assert rejected.value.code=="agent_stream_incomplete"
     assert diagnostics=={}
+
+
+def test_documented_openrouter_terminal_usage_chunk_repeats_assistant_and_native_reason():
+    a=CompletionAssembler()
+    chunk(a,{"content":"Confirmed answer"})
+    a.feed(json.dumps({"choices":[{"index":0,"delta":{"content":"","role":"assistant"},
+        "finish_reason":"stop","native_finish_reason":"native_stop"}]}))
+    final={"choices":[{"index":0,"delta":{"content":"","role":"assistant"},
+        "finish_reason":"stop","native_finish_reason":"native_stop"}],
+        "usage":{"prompt_tokens":21,"completion_tokens":4,"total_tokens":25}}
+    a.feed(json.dumps(final))
+    with pytest.raises(AgentProtocolError) as missing:
+        a.response()
+    assert missing.value.code=="agent_stream_incomplete"
+    a.feed("[DONE]")
+    result=validate_agent_response(a.response(),"test")
+    assert result["choices"][0]["message"]["content"]=="Confirmed answer"
+    assert result["usage"]["total_tokens"]==25
+    assert a.duplicate_finishes==1 and a.documented_usage_tails==1
+    assert "native_stop" not in json.dumps(result)
+
+
+@pytest.mark.parametrize("choice,usage,code",[
+    ({"index":0,"delta":{"role":"assistant"},"finish_reason":"stop","native_finish_reason":"stop"},None,"agent_stream_post_finish_data"),
+    ({"index":0,"delta":{"role":"assistant"},"finish_reason":"stop","native_finish_reason":"OTHER PRIVATE"}, {"total_tokens":4},"agent_stream_post_finish_data"),
+    ({"index":0,"delta":{"role":"user"},"finish_reason":"stop","native_finish_reason":"stop"}, {"total_tokens":4},"agent_stream_post_finish_data"),
+    ({"index":0,"delta":{"role":"assistant","content":"PRIVATE TEXT"},"finish_reason":"stop","native_finish_reason":"stop"}, {"total_tokens":4},"agent_stream_post_finish_data"),
+    ({"index":0,"delta":{"reasoning":"PRIVATE REASONING"},"finish_reason":"stop","native_finish_reason":"stop"}, {"total_tokens":4},"agent_stream_post_finish_data"),
+    ({"index":0,"delta":{"tool_calls":[{"id":"PRIVATE"}]},"finish_reason":"stop","native_finish_reason":"stop"}, {"total_tokens":4},"agent_stream_post_finish_data"),
+    ({"index":0,"delta":{"PRIVATE KEY":"PRIVATE VALUE"},"finish_reason":"stop","native_finish_reason":"stop"}, {"total_tokens":4},"agent_stream_post_finish_data"),
+    ({"index":0,"delta":{"role":"assistant"},"finish_reason":"length","native_finish_reason":"stop"}, {"total_tokens":4},"agent_stream_finish_conflict"),
+])
+def test_documented_accounting_shape_still_rejects_payload_and_logs_only_shape(choice,usage,code):
+    a=CompletionAssembler()
+    a.feed(json.dumps({"choices":[{"index":0,"delta":{"content":"Before finish"},"finish_reason":"stop","native_finish_reason":"stop"}]}))
+    with pytest.raises(AgentProtocolError) as rejected:
+        a.feed(json.dumps({"choices":[choice],"usage":usage}))
+    e=rejected.value
+    assert e.code==code and e.finish_seen
+    assert e.tail_shape["delta"]=="object" and e.tail_shape["usage"] is isinstance(usage,dict)
+    assert "PRIVATE" not in str(e.tail_shape)+str(e.accounting)+str(e)
+    assert set(e.tail_shape)<= {"usage","delta","finish_reason","native_finish_reason","logprobs",
+        "unknown_choice_fields","unknown_delta_fields","role","content","reasoning","reasoning_content","tool_calls","reasoning_details"}
+    with pytest.raises(AgentProtocolError):
+        a.response()

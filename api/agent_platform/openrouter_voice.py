@@ -343,6 +343,49 @@ async def authority(owner,session_id):
     except Exception:raise HTTPException(403,"Voice authority revoked") from None
     return row
 
+async def _session_availability(db,owner):
+    """Owner-scoped admission snapshot. Limits unchanged; no account counts
+    or provider budget/provider calls in this public projection."""
+    counts=await db.fetchrow("""SELECT
+       count(*) FILTER(WHERE state IN ('starting','active','unknown') AND owner_id=$1
+          AND NOT (transport='openrouter' AND state='active' AND expires_at<=now())) AS active,
+       count(*) FILTER(WHERE state='active' AND transport='openrouter' AND expires_at>now()) AS global_active,
+       count(*) FILTER(WHERE owner_id=$1 AND created_at>=date_trunc('day',now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') AS daily,
+       count(*) FILTER(WHERE transport='openrouter' AND created_at>=date_trunc('day',now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') AS global_daily,
+       GREATEST(1,ceil(extract(epoch FROM (((date_trunc('day',now() AT TIME ZONE 'UTC')+interval '1 day') AT TIME ZONE 'UTC')-now()))))::int AS retry_after
+       FROM dz_native_voice_sessions""",owner)
+    # Closed/failed-turn sessions still count toward daily admission limits.
+    # A daily limit outranks temporary active contention.
+    if counts["daily"]>=3:code="voice_owner_daily_limit"
+    elif counts["global_daily"]>=12:code="voice_service_daily_limit"
+    elif counts["active"]:code="voice_owner_session_active"
+    elif counts["global_active"]>=2:code="voice_service_busy"
+    else:return {"available":True,"code":"voice_admission_available"}
+    return {"available":False,"code":code,"outcome":"not_submitted",
+        **({"retry_after_seconds":counts["retry_after"]} if code.endswith("daily_limit") else {})}
+
+
+def _deny_session_admission(admission,session_id):
+    if not admission["available"]:
+        log.info("Voice session admission denied code=%s session_id=%s",admission["code"],session_id)
+        raise HTTPException(429,admission,headers={"Retry-After":str(admission["retry_after_seconds"])}
+                            if "retry_after_seconds" in admission else None)
+
+
+@router.get("/v2/personal/voice/availability")
+async def availability(request:Request):
+    owner=await _owner(request,changing=False)
+    if not enabled():
+        return JSONResponse({"available":False,"code":"voice_service_unavailable","outcome":"not_submitted"},
+                            headers={"cache-control":"no-store"})
+    try:
+        async with _conversation_db() as db:
+            result=await _session_availability(db,owner)
+    except Exception:
+        result={"available":False,"code":"voice_admission_unknown","outcome":"not_submitted"}
+    return JSONResponse(result,headers={"cache-control":"no-store"})
+
+
 @router.post("/v2/personal/voice/sessions")
 @router.post("/v2/personal/voice/openrouter/start",include_in_schema=False)
 async def start(payload:SessionOffer,request:Request):
@@ -350,10 +393,14 @@ async def start(payload:SessionOffer,request:Request):
     if not enabled():raise HTTPException(503,"OpenRouter voice unavailable")
     if len(set(payload.mcp_connection_ids))!=len(payload.mcp_connection_ids) or any(not re.fullmatch(r"c[a-f0-9]{30}",x) for x in payload.mcp_connection_ids):
         raise HTTPException(422,"Invalid voice account selection")
-    if not await speech_budget_ready(request.app.state.http):
-        raise HTTPException(503,"OpenRouter speech admission or accounting unavailable")
     ref=session_reference(request)
     await verify_authority(owner,ref)
+    # Reject a known local quota before contacting the speech provider. The
+    # same authoritative check repeats under the existing admission locks.
+    async with _conversation_db() as db:
+        _deny_session_admission(await _session_availability(db,owner),payload.session_id)
+    if not await speech_budget_ready(request.app.state.http):
+        raise HTTPException(503,"OpenRouter speech admission or accounting unavailable")
     if payload.delegate and payload.source not in ("discord","telephony","external"):
         raise HTTPException(422,"Bridge grant requires an explicit external source")
     bridge_token="dzv_"+secrets.token_urlsafe(32) if payload.delegate else None
@@ -380,14 +427,7 @@ async def start(payload:SessionOffer,request:Request):
             if payload.conversation_id:await _require_conversation(db,user=owner,conversation_id=payload.conversation_id)
             await db.execute("""UPDATE dz_native_voice_sessions SET state='closed'
                 WHERE transport='openrouter' AND state='active' AND expires_at<=now()""")
-            counts=await db.fetchrow("""SELECT
-                count(*) FILTER(WHERE state IN ('starting','active','unknown') AND owner_id=$1) AS active,
-                count(*) FILTER(WHERE state='active' AND transport='openrouter') AS global_active,
-                count(*) FILTER(WHERE owner_id=$1 AND created_at>=date_trunc('day',now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') AS daily,
-                count(*) FILTER(WHERE transport='openrouter' AND created_at>=date_trunc('day',now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') AS global_daily
-                FROM dz_native_voice_sessions""",owner)
-            if counts["active"] or counts["global_active"]>=2 or counts["daily"]>=3 or counts["global_daily"]>=12:
-                raise HTTPException(429,"Voice session allowance reached")
+            _deny_session_admission(await _session_availability(db,owner),payload.session_id)
             expiry=await db.fetchval("""INSERT INTO dz_native_voice_sessions
                 (owner_id,session_id,state,expires_at,transport,agent_mode,conversation_id,mcp_connection_ids,session_reference,source_channel,bridge_token_sha256)
                 VALUES($1,$2,'active',now()+$8::int*interval '1 second','openrouter',TRUE,$3,$4::jsonb,$5,$6,$7)

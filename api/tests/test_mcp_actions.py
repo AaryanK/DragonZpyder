@@ -690,3 +690,196 @@ def test_described_foreground_action_schema_drift_rejected_before_preparation(mo
         asyncio.run(actions.prepare(SimpleNamespace(),owner="owner",alias="c"+"a"*30,
             capability="update",arguments={"value":1},described_schema_sha256="a"*64))
     assert resolve.await_count==1
+
+
+def test_attachment_route_preflight_does_not_prepare_wrong_file_or_recipient(monkeypatch):
+    from agent_platform.mcp_managed_catalog import action_catalog_tools
+    monkeypatch.setattr(actions,"action_enabled",lambda:True)
+    alias="c"+"a"*30; fid=str(uuid4()); digest="a"*64
+    route={"provider_id":alias,"recipient_confirmed":True,"file_ready":True,"artifact_ids":(fid,)}
+    prepare=AsyncMock(return_value={"action_id":str(uuid4()),"state":"pending","expires_at":"fixture","tool_name":"send_message","explicit_attachment_review":True})
+    monkeypatch.setattr(actions,"prepare",prepare)
+    @asynccontextmanager
+    async def operation(*args):yield
+    cat=SimpleNamespace(scheduled=False,_attachment_send_route=route,_attachment_send_addresses=("dad@example.test",),
+        _authorize=AsyncMock(),_operation=operation,_artifact_context={"fixture":True},manager=object(),owner="owner")
+    tools=action_catalog_tools(cat,[(alias,"send_message"),(alias,"other_write")])
+    action=next(t for t in tools if t.name=="prepare_mcp_action")
+    good={"provider_id":alias,"tool_name":"send_message","arguments":{"to":["dad@example.test"],"subject":"Fixture","body":"Fixture"},
+          "artifact_ids":[fid],"schema_sha256":digest}
+    async def exercise():
+        for patch,reason in (
+            ({"tool_name":"other_write"},"mcp_policy_denied"),
+            ({"arguments":{"to":["other@example.test"]}},"invalid_arguments"),
+            ({"arguments":{"to":["dad@example.test"],"bcc":["other@example.test"]}},"invalid_arguments"),
+            ({"artifact_ids":[str(uuid4())]},"artifact_publication_unconfirmed"),
+            ({"artifact_ids":None},"artifact_publication_unconfirmed"),
+            ({"schema_sha256":None},"schema_changed"),
+        ):
+            result=await action.ainvoke({**good,**patch})
+            assert result["error_code"]==reason and result["executed"] is False
+        route["recipient_confirmed"]=False
+        assert (await action.ainvoke(good))["error_code"]=="contact_confirmation_required"
+        route["recipient_confirmed"]=True;route["file_ready"]=False
+        assert (await action.ainvoke(good))["error_code"]=="artifact_publication_unconfirmed"
+        route["file_ready"]=True
+        assert prepare.await_count==0
+        result=await action.ainvoke(good)
+        assert result["state"]=="pending_user_approval" and result["executed"] is False
+        assert prepare.await_count==1 and prepare.await_args.kwargs["artifact_ids"]==[fid]
+        assert prepare.await_args.kwargs["described_schema_sha256"]==digest
+    asyncio.run(exercise())
+
+
+@pytest.mark.skipif(not os.getenv("MCP_TEST_DATABASE_URL"),reason="requires isolated MCP PostgreSQL CI")
+def test_gmail_attachment_exact_review_reuses_draft_and_only_approved_dispatch(monkeypatch):
+    import asyncpg,hashlib,base64
+    from uuid import UUID
+    from agent_platform import artifacts,first_party_chat
+    from agent_platform.google_workspace_mcp import endpoint,ISSUER
+    owner="mail-fixture-"+str(uuid4());alias="c"+"a"*30;fid=uuid4();run=uuid4();cid=uuid4()
+    blob=b"synthetic attachment fixture"
+    info={"id":str(fid),"filename":"fixture.txt","content_type":"text/plain","size":len(blob),"sha256":hashlib.sha256(blob).hexdigest()}
+    @asynccontextmanager
+    async def db_factory():yield object()
+    async def require(db,*,owner,file_id,selected_ids,run_id,conversation_id=None):
+        if owner!=fixture_owner or file_id!=fid or run_id!=run or conversation_id!=cid:
+            raise PermissionError("wrong artifact scope")
+    fixture_owner=owner
+    async def describe(db,*,owner,ids):
+        assert owner==fixture_owner and ids==[fid];return [info]
+    async def get(db,*,owner,file_id):
+        assert owner==fixture_owner and file_id==fid;return info,blob
+    monkeypatch.setattr(first_party_chat,"_conversation_db",db_factory)
+    monkeypatch.setattr(artifacts,"require_run_artifact",require)
+    monkeypatch.setattr(artifacts,"describe",describe)
+    monkeypatch.setattr(artifacts,"get",get)
+    monkeypatch.setattr(actions,"require_action_gate",lambda:None)
+    monkeypatch.setattr(actions,"routine_request_matches",lambda *args:True)
+    policy={"provider":"googlegmail","endpoint":endpoint("gmail"),"issuer":ISSUER,"tool":"send_message",
+        "mode":"sdk_auto","required_scopes":[],"interactive_form":False,"routine_eligible":True}
+    schema={"type":"object","properties":{"to":{"type":"array","items":{"type":"string"}},"subject":{"type":"string"},
+        "body":{"type":"string"},"attachments":{"type":"array","items":{"type":"object","properties":{"filename":{"type":"string"},
+            "mimeType":{"type":"string"},"content":{"type":"string"}},"required":["filename","mimeType","content"],"additionalProperties":False}}},
+        "required":["to","subject","body"],"additionalProperties":False}
+    grant=broker.McpGrant(alias,endpoint("gmail"),frozenset({"gmailmcp.googleapis.com"}),{"Authorization":"Bearer fixture-token"},
+                         frozenset({"send_message"}),"sdk_auto")
+    from agent_platform.mcp_network_boundary import RestrictedTool
+    tool=RestrictedTool(grant,{"name":"send_message","schema":schema,"description":"Fixture Gmail send"})
+    tool.name=broker.tool_alias(alias,"send_message")
+    tool.ainvoke=AsyncMock(side_effect=AssertionError("Never bypass reviewed binary transport"))
+    tool.ainvoke_artifact_bound=AsyncMock(return_value={"structuredContent":{"id":"fixture-send"}})
+    monkeypatch.setattr(actions,"resolve",AsyncMock(return_value=({"label":"Fixture Gmail","automatic_actions":True},policy,grant,tool)))
+    async def readback(manager,*,owner,payload,sent,arguments,authorize):
+        from agent_platform.workspace_results import gmail_sent_metadata
+        await authorize()
+        assert owner==fixture_owner
+        msg={"id":"fixture-send","labelIds":["SENT"],"subject":arguments["subject"],"toRecipients":arguments["to"],
+             "attachments":[{"filename":"fixture.txt","mimeType":"text/plain"}]}
+        assert gmail_sent_metadata(sent,{"structuredContent":msg},arguments)
+        assert base64.b64decode(arguments["attachments"][0]["content"])==blob
+        return {"status":"sent_metadata_verified","attachment_count":1,"attachment_bytes_verified":False,"recipient_delivery_verified":False}
+    monkeypatch.setattr(actions,"_verify_sent_attachment_metadata",readback)
+    args={"to":["dad@example.test"],"subject":"Fixture","body":"Fixture"}
+    routine=(run,"Send this file to dad@example.test")
+    async def run_test():
+        pool=await asyncpg.create_pool(os.environ["MCP_TEST_DATABASE_URL"],min_size=1,max_size=4)
+        try:
+            async with pool.acquire() as db:
+                await db.execute((Path(__file__).resolve().parents[1]/"agent_platform/migrations/20261205_mcp_action_approvals.sql").read_text())
+            manager=SimpleNamespace(pool=pool,cipher=connections.CredentialCipher(Fernet.generate_key().decode()))
+            kw={"owner":owner,"alias":alias,"capability":"send_message","arguments":args,"conversation_id":cid,
+                "origin_request_id":run,"routine_request":routine,"artifact_ids":[str(fid)],
+                "artifact_context":{"run_id":run,"selected_ids":(),"conversation_id":cid}}
+            draft=await actions.prepare(manager,**kw)
+            assert draft["state"]=="pending" and draft["explicit_attachment_review"] and "routine_request_id" not in draft
+            assert draft["arguments"]["attachments"][0]["sha256"]==info["sha256"]
+            assert "content" not in draft["arguments"]["attachments"][0]
+            assert (await actions.prepare(manager,**kw))["action_id"]==draft["action_id"]
+            assert tool.ainvoke.await_count==0 and tool.ainvoke_artifact_bound.await_count==0
+            with pytest.raises(connections.ConnectionDenied):
+                await actions.prepare(manager,**{**kw,"arguments":{**args,"to":["wrong@example.test"]}})
+            with pytest.raises(PermissionError):
+                await actions.prepare(manager,**{**kw,"conversation_id":uuid4(),"artifact_context":{**kw["artifact_context"],"conversation_id":uuid4()}})
+            with pytest.raises(PermissionError):
+                await actions.prepare(manager,**{**kw,"owner":"foreign"})
+            with pytest.raises(PermissionError):
+                await actions.prepare(manager,**{**kw,"artifact_ids":[str(uuid4())]})
+            with pytest.raises(connections.ConnectionDenied):
+                await actions.prepare(manager,**{**kw,"artifact_context":None})
+            approve={"owner":owner,"aid":UUID(draft["action_id"]),"approval_digest":draft["approval_digest"],"authorize":AsyncMock()}
+            with pytest.raises(connections.ConnectionDenied):await actions.approve(manager,**approve,routine_request=routine)
+            assert tool.ainvoke.await_count==0 and tool.ainvoke_artifact_bound.await_count==0
+            approved=await actions.approve(manager,**approve)
+            assert approved["state"]=="completed" and approved["receipt"]["sent_readback"]["status"]=="sent_metadata_verified"
+            assert tool.ainvoke.await_count==0 and tool.ainvoke_artifact_bound.await_count==1
+            assert (await actions.prepare(manager,**kw))["state"]=="completed"
+            with pytest.raises(connections.ConnectionDenied):await actions.approve(manager,**approve)
+            assert tool.ainvoke.await_count==0 and tool.ainvoke_artifact_bound.await_count==1
+            # A plain exact send still follows its existing routine policy.
+            plain=await actions.prepare(manager,owner=owner,alias=alias,capability="send_message",arguments=args,
+                conversation_id=cid,routine_request=(uuid4(),"Send plain mail to dad@example.test"))
+            assert plain.get("routine_request_id") and not plain.get("explicit_attachment_review")
+        finally:
+            async with pool.acquire() as db:await db.execute("DELETE FROM dz_mcp_action_approvals WHERE owner_id=$1",owner)
+            await pool.close()
+    asyncio.run(run_test())
+
+
+def test_reduced_catalog_attachment_route_uses_original_user_intent_and_confirmed_candidates(monkeypatch):
+    from agent_platform import mcp_managed_catalog as managed
+    from agent_platform.mcp_primitive import unified_mcp_tool
+    from agent_platform.google_workspace_mcp import endpoint,ISSUER
+    from agent_platform.tool_relevance import gmail_attachment_intent,attachment_candidate_ids
+    gmail,people="c"+"a"*30,"c"+"b"*30; fid=str(uuid4()); other=str(uuid4()); owner="fixture-owner"
+    def provider(kind,ident,reads,approvals=()):
+        return SimpleNamespace(provider_id=ident,mcp_url=endpoint(kind),issuer=ISSUER,sdk_mode="sdk_auto",readonly_tools=frozenset(reads),
+            scheduled_tools=frozenset(),requested_scopes=(),approval_tools=approvals,resource_uris=frozenset(),
+            prompt_names=frozenset(),description=ident)
+    providers={"googlegmail":provider("gmail","googlegmail",["get_message"],(("send_message",()),)),
+               "googlepeople":provider("people","googlepeople",["search_contacts"])}
+    monkeypatch.setattr(managed,"reviewed_providers",lambda:providers)
+    monkeypatch.setattr(actions,"action_enabled",lambda:True)
+    monkeypatch.setattr(actions,"prepare",AsyncMock())
+    class Manager:
+        async def list_connections(self,who):
+            assert who==owner
+            return [{"connection_id":alias,"provider_id":kind,"status":"active","automatic_chat":True,"scopes":[],"label":"Private fixture"}
+                for alias,kind in ((gmail,"googlegmail"),(people,"googlepeople"))]
+    async def auth():pass
+    async def exercise():
+        selected=[{"id":fid,"filename":"fixture.txt"}]
+        context={"selected_candidates":selected,"published_candidates":[{"id":other,"filename":"different.txt"}]}
+        request="Please email this file to my dad. Let me review it before you send."
+        assert gmail_attachment_intent(request,has_candidates=True)["contact_label"]=="dad"
+        assert gmail_attachment_intent("Send an email to my dad",has_candidates=True) is None
+        assert gmail_attachment_intent("Summarize this file then send it to dad@example.test",has_candidates=True) is None
+        assert attachment_candidate_ids(request,selected=selected,published=context["published_candidates"])==(fid,)
+        assert attachment_candidate_ids(request,published=selected+context["published_candidates"])==()
+        assert attachment_candidate_ids("Send fixture.txt to dad@example.test",published=selected+context["published_candidates"])==(fid,)
+        async def catalog(query,ctx,account_ids=()):
+            return await managed.managed_catalog_tools(manager=Manager(),owner=owner,selected_account_ids=list(account_ids),
+                automatic_account_ids=() if account_ids else (gmail,people),scheduled=False,objective=None,authorize=auth,
+                routine_request=(uuid4(),query),artifact_context=ctx,live_actions=set())
+        tools=await catalog(request,context)
+        [primitive]=unified_mcp_tool(tools)
+        assert "search_contacts" in primitive.description and "confirm the intended email address" in primitive.description
+        assert "do not send or prepare" in primitive.description.lower()
+        assert "Private fixture" not in primitive.description and fid not in primitive.description
+        async def invoke(tools,arguments):
+            action=next(t for t in tools if t.name=="prepare_mcp_action")
+            return await action.ainvoke(arguments)
+        args={"provider_id":gmail,"tool_name":"send_message","arguments":{"to":["dad@example.test"]},"artifact_ids":[fid],"schema_sha256":"a"*64}
+        assert (await invoke(tools,args))["error_code"]=="contact_confirmation_required"
+        exact=await catalog("Send this file to dad@example.test",context)
+        [primitive]=unified_mcp_tool(exact)
+        assert "directly describe_mcp_action" in primitive.description and gmail in primitive.description
+        empty=await catalog("Attach and send the file to dad@example.test",None)
+        [primitive]=unified_mcp_tool(empty)
+        assert "No unambiguous ready selected or published" in primitive.description
+        assert (await invoke(empty,args))["error_code"]=="artifact_publication_unconfirmed"
+        plain=await catalog("Send an email to dad@example.test",context)
+        [primitive]=unified_mcp_tool(plain)
+        assert "For this confirmed-recipient attachment request" not in primitive.description
+        assert actions.prepare.await_count==0
+    asyncio.run(exercise())

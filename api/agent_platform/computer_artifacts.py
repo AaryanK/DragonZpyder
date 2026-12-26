@@ -257,6 +257,9 @@ def computer_artifact_tools(binding):
         try:
             return await binding.publish(path,filename,content_type)
         except ComputerReceiptFailure as error:
+            if error.code=="filesystem_not_found":
+                raise ToolException(json.dumps({"error_code":error.code,"artifact_published":False,
+                    "message":"No artifact was published: the exact workspace-relative file was not found. Inspect its containing directory once; retry only after confirming a corrected path or a successful file-producing command. Do not repeat the same missing export."})) from None
             raise ToolException(json.dumps({"error_code":error.code,"message":"Artifact publication unconfirmed; inspect the exact workspace-relative path and reconcile the result before retrying."})) from None
         except ToolException:
             raise

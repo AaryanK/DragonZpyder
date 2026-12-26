@@ -1307,8 +1307,8 @@ async def _inference(prefix: str, request: Request, stream_sink=None):
                                         stream_diagnostics={}
                                         streamed_response=await read_completion_stream(upstream,on_text=stream_sink,diagnostics=stream_diagnostics)
                                         if stream_diagnostics["duplicate_finishes"]:
-                                            log.info("Voice provider stream terminal normalized reason=agent_stream_duplicate_finish_normalized frames=%d duplicate_finishes=%d request_id=%s origin_request_id=%s",
-                                                stream_diagnostics["frames"],stream_diagnostics["duplicate_finishes"],request_id,
+                                            log.info("Voice provider stream terminal normalized reason=agent_stream_duplicate_finish_normalized frames=%d duplicate_finishes=%d documented_usage_tails=%d request_id=%s origin_request_id=%s",
+                                                stream_diagnostics["frames"],stream_diagnostics["duplicate_finishes"],stream_diagnostics["documented_usage_tails"],request_id,
                                                 correlation.get("origin_request_id") or "unrecorded")
                                     except StreamProtocolError as stream_error:
                                         # Preserve known usage/IDs only; never log the rejected frame,
@@ -1317,9 +1317,9 @@ async def _inference(prefix: str, request: Request, stream_sink=None):
                                         provider_response=stream_error.accounting or None
                                         generation_id=stream_error.accounting.get("id")
                                         served_model=stream_error.accounting.get("model")
-                                        log.warning("Voice provider stream rejected reason=%s frames=%d finish_seen=%s tool_fragments_seen=%s request_id=%s origin_request_id=%s",
+                                        log.warning("Voice provider stream rejected reason=%s frames=%d finish_seen=%s tool_fragments_seen=%s tail_shape=%s request_id=%s origin_request_id=%s",
                                             stream_error.code,stream_error.frames,stream_error.finish_seen,stream_error.tool_fragments_seen,
-                                            request_id,correlation.get("origin_request_id") or "unrecorded")
+                                            stream_error.tail_shape,request_id,correlation.get("origin_request_id") or "unrecorded")
                                         raise GatewayError(502,"Provider stream rejected before completion",code=stream_error.code) from None
                         else:
                             upstream = await request.app.state.http.post(

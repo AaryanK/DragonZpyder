@@ -65,8 +65,12 @@ async def admission_capability_scope(request,owner,payload):
     from .media_tools import enabled as media_enabled
     from .native_workflows import enabled as durable_enabled
     computer_only = payload.interaction_modality == "text" and computer_only_text_enabled()
+    from .tool_relevance import gmail_attachment_intent
+    file_send_only=bool(payload.interaction_modality=="text"
+        and not (payload.allow_computer or payload.allow_media or payload.allow_durable)
+        and gmail_attachment_intent(payload.message,has_candidates=bool(payload.attachment_ids)))
     scope={"selected":list(payload.mcp_connection_ids),"automatic":[],"public":[],
-        "computer":artifacts.enabled() and os.getenv("DRAGONZPYDER_FIRST_PARTY_COMPUTER_ENABLED")=="1",
+        "computer":not file_send_only and artifacts.enabled() and os.getenv("DRAGONZPYDER_FIRST_PARTY_COMPUTER_ENABLED")=="1",
         "computer_isolated":False,"computer_persistent":False,"computer_backend":None,"media":not computer_only and media_enabled(),
         "durable":durable_enabled(),"computer_only":computer_only}
     # An early admission cannot prove a computer was ever allocated; a fresh
@@ -92,11 +96,13 @@ async def admission_capability_scope(request,owner,payload):
         and (project_intent(payload.message).native_only or inventory_intent(payload.message).native_only
              or bool(surface_target(payload.message)) or appearance_intent(payload.message) or recall_only_intent(payload.message)
              or bool(file_content_intent(payload.message)) or bool(project_deletion_subject(payload.message)) or file_cleanup_intent(payload.message) or bool(connection_lifecycle_intent(payload.message)) or overview_requested or (request.headers.get("x-dz-client-surface")=="web" and inline_presentation_intent(payload.message))))
-    if native_project_only and not payload.allow_computer:
+    if (native_project_only and not payload.allow_computer) or file_send_only:
         scope.update(computer=False,computer_isolated=False,computer_persistent=False,computer_backend=None)
     if native_project_only and overview_requested:
         scope["durable"]=False
         if not payload.allow_media:scope["media"]=False
+    if file_send_only:
+        scope.update(media=False,durable=False)
     manager=getattr(request.app.state,"mcp_connections",None)
     if manager is not None and os.getenv("DRAGONZPYDER_MCP_USER_CONNECTIONS_ENABLED")=="1" and not native_project_only:
         try:

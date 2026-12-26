@@ -139,12 +139,15 @@ def test_postgres_voice_turn_and_speech_replay_fences(monkeypatch):
         from agent_platform.gateway_protocol import AgentProtocolError,validate_agent_response
         class FixtureSSE:
             async def aiter_lines(self):
-                def line(delta,finish=None):
-                    return "data: "+json.dumps({"id":"gen-fixture","model":"test","choices":[{"index":0,"delta":delta,"finish_reason":finish}]})
+                def line(delta,finish=None,usage=None):
+                    return "data: "+json.dumps({"id":"gen-fixture","model":"test",
+                        "choices":[{"index":0,"delta":delta,"finish_reason":finish,"native_finish_reason":finish}],
+                        **({"usage":usage} if usage is not None else {})})
                 yield line({"content":"Confirmed answer."},"stop")
-                # Exact repeated terminal marker vs payload masquerading as one.
-                yield line({"content":"UNCONFIRMED EXTRA TEXT"} if payload.request_id==uuid5(sid,str(bad_event)) else {},"stop")
-                yield "data: "+json.dumps({"choices":[],"usage":{"prompt_tokens":5,"completion_tokens":2}})
+                # Documented OpenRouter accounting frame repeats terminal
+                # reason/role; identical metadata cannot conceal payload.
+                yield line({"content":"UNCONFIRMED EXTRA TEXT","role":"assistant"} if payload.request_id==uuid5(sid,str(bad_event)) else {"content":"","role":"assistant"},
+                    "stop",{"prompt_tokens":5,"completion_tokens":2})
                 yield "data: [DONE]"
         try:
             completion=validate_agent_response(await read_completion_stream(FixtureSSE()),"test")
@@ -227,6 +230,27 @@ def test_postgres_voice_turn_and_speech_replay_fences(monkeypatch):
                 await voice.speech(sid,event,0,request)
             assert closed.value.status_code==403
             assert calls==["/audio/transcriptions","canonical_chat","/audio/speech","/audio/transcriptions","canonical_chat"]
+            # Closed sessions still consume the existing UTC-day cap.
+            async with db_factory() as db:
+                for _ in range(2):
+                    await db.execute("""INSERT INTO dz_native_voice_sessions
+                        (owner_id,session_id,state,expires_at,transport,agent_mode,conversation_id,session_reference)
+                        VALUES($1,$2,'closed',now()+interval '5 minutes','openrouter',TRUE,$3,'test-session-ref')""",owner,uuid4(),cid)
+            availability=json.loads((await voice.availability(request)).body)
+            assert availability["available"] is False and availability["code"]=="voice_owner_daily_limit"
+            assert 1<=availability["retry_after_seconds"]<=86400 and set(availability)=={"available","code","outcome","retry_after_seconds"}
+            current_owner=owner+"-stranger"
+            assert json.loads((await voice.availability(request)).body)["available"] is True
+            current_owner=owner
+            monkeypatch.setattr(voice,"session_reference",lambda request:"test-session-ref")
+            async def forbidden_budget(*args):raise AssertionError("Blocked quota must not call provider")
+            monkeypatch.setattr(voice,"speech_budget_ready",forbidden_budget)
+            with pytest.raises(HTTPException) as quota:
+                await voice.start(voice.SessionOffer(session_id=uuid4()),request)
+            assert quota.value.status_code==429 and quota.value.detail["code"]=="voice_owner_daily_limit"
+            assert quota.value.headers["Retry-After"]==str(quota.value.detail["retry_after_seconds"])
+            async with db_factory() as db:
+                assert await db.fetchval("SELECT count(*) FROM dz_native_voice_sessions WHERE owner_id=$1",owner)==3
         finally:
             async with db_factory() as db:
                 for table in ("dz_openrouter_voice_speech","dz_openrouter_voice_turns","dz_native_voice_sessions","dz_first_party_chat_requests"):
@@ -583,3 +607,24 @@ def test_fish_pcm_stream_finishes_only_after_accounting(monkeypatch,persisted):
     assert len(calls)==3 and len(events)==1 and len(releases)==1
     assert events[0]["requested_model"]=="fish-audio/s3-pro-free"
     assert "नमस्ते" not in str(events)
+
+
+@pytest.mark.parametrize("counts,expected",[
+    ({"daily":3,"active":1},"voice_owner_daily_limit"),
+    ({"global_daily":12},"voice_service_daily_limit"),
+    ({"active":1},"voice_owner_session_active"),
+    ({"global_active":2},"voice_service_busy"),
+    ({},"voice_admission_available"),
+])
+def test_voice_session_availability_safe_typed_reason(counts,expected):
+    from unittest.mock import AsyncMock
+    record={"daily":0,"active":0,"global_daily":0,"global_active":0,"retry_after":3600,**counts}
+    db=SimpleNamespace(fetchrow=AsyncMock(return_value=record))
+    result=asyncio.run(voice._session_availability(db,"owner-fixture"))
+    assert result["code"]==expected
+    assert result["available"] is (expected=="voice_admission_available")
+    assert not set(result)&{"daily","active","global_daily","global_active"}
+    assert db.fetchrow.await_args.args[1]=="owner-fixture"
+    if expected.endswith("daily_limit"):
+        with pytest.raises(HTTPException) as denied:voice._deny_session_admission(result,uuid4())
+        assert denied.value.headers=={"Retry-After":"3600"} and denied.value.status_code==429

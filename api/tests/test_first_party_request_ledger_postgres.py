@@ -1087,3 +1087,103 @@ def test_natural_capability_overview_real_checkpoint_and_owner_consent(monkeypat
                 await db.execute(f"DELETE FROM {table} WHERE owner_id=ANY($1::text[])",[owner,other])
             await db.close()
     asyncio.run(run())
+
+
+def test_selected_library_email_attachment_does_not_wake_computer_or_read_bytes(monkeypatch):
+    """Natural selected-file email request on the actual checkpointed chat path."""
+    import base64,json
+    from types import SimpleNamespace
+    from urllib.parse import urlsplit
+    from uuid import UUID
+    from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
+    from langchain_core.messages import AIMessage
+    from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+    from agent_platform import runtime,conversation_titles,artifacts,mcp_managed_catalog,mcp_connections,mcp_actions,computer
+    from agent_platform.google_workspace_mcp import endpoint,ISSUER
+    from agent_platform.execution_contract import personal_thread
+    if urlsplit(DSN).path!="/budget_test":raise RuntimeError("Requires disposable budget_test")
+    for flag in ("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED","DRAGONZPYDER_FIRST_PARTY_COMPUTER_HARNESS",
+                 "DRAGONZPYDER_FOREGROUND_RECOVERY_ENABLED","DRAGONZPYDER_MCP_USER_CONNECTIONS_ENABLED",
+                 "DRAGONZPYDER_AGENT_ARTIFACTS_ENABLED","DRAGONZPYDER_FIRST_PARTY_COMPUTER_ENABLED"):
+        monkeypatch.setenv(flag,"1")
+    for flag in ("DRAGONZPYDER_AGENT_MEDIA_ENABLED","DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED",
+                 "DRAGONZPYDER_NATIVE_DURABLE_WORKFLOWS_ENABLED","DRAGONZPYDER_AGENT_USE_GATEWAY"):
+        monkeypatch.setenv(flag,"0")
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME","production")
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_DATABASE_URL",DSN)
+    monkeypatch.setenv("DRAGONZPYDER_IDENTITY_GRANT_HASH_KEY",uuid4().hex+uuid4().hex)
+    monkeypatch.setenv("DRAGONZPYDER_ARTIFACT_KEY_B64",base64.b64encode(bytes(range(32))).decode())
+    monkeypatch.setenv("DRAGONZPYDER_ARTIFACT_STORAGE_BACKEND","postgres")
+    monkeypatch.setattr(conversation_titles,"_READY",False)
+    owner,other="mail-selected-"+uuid4().hex,"other-mail-"+uuid4().hex
+    gmail,people="c"+"a"*30,"c"+"b"*30
+    def provider(kind,ident,reads,approvals=()):
+        return SimpleNamespace(provider_id=ident,mcp_url=endpoint(kind),issuer=ISSUER,sdk_mode="sdk_auto",readonly_tools=frozenset(reads),
+            scheduled_tools=frozenset(),requested_scopes=(),approval_tools=approvals,resource_uris=frozenset(),prompt_names=frozenset(),description=ident)
+    providers={"googlegmail":provider("gmail","googlegmail",["get_message"],(("send_message",()),)),
+               "googlepeople":provider("people","googlepeople",["search_contacts"])}
+    monkeypatch.setattr(mcp_connections,"reviewed_providers",lambda:providers)
+    monkeypatch.setattr(mcp_managed_catalog,"reviewed_providers",lambda:providers)
+    monkeypatch.setattr(mcp_connections,"require_gate",lambda:None)
+    monkeypatch.setattr(mcp_actions,"action_enabled",lambda:True)
+    class Manager:
+        async def list_connections(self,who):
+            assert who==owner
+            return [{"connection_id":alias,"provider_id":kind,"status":"active","automatic_chat":True,
+                "scopes":[],"label":"Private fixture"} for alias,kind in ((gmail,"googlegmail"),(people,"googlepeople"))]
+    seen=[]
+    def forbidden_transport(*args,**kw):
+        seen.append("computer");raise AssertionError("Attachment-only send must not construct Computer transport")
+    monkeypatch.setattr(computer.ScopedComputerTransport,"from_environment",classmethod(forbidden_transport))
+    async def forbidden_read(*args,**kw):
+        seen.append("file-content");raise AssertionError("Attachment-only send must not read the file")
+    monkeypatch.setattr(artifacts,"get",forbidden_read)
+    monkeypatch.setattr(artifacts,"direct_selected_text",forbidden_read)
+    class Model(FakeMessagesListChatModel):
+        def bind_tools(self,tools,**kwargs):
+            names={t.name if hasattr(t,"name") else t.get("function",{}).get("name") for t in tools}
+            assert "mcp" in names and "computer_shell" not in names and "inspect_attachment" not in names
+            mcp=next(t for t in tools if getattr(t,"name",None)=="mcp")
+            assert "search_contacts" in mcp.description and "confirm the intended email address" in mcp.description
+            return self
+    monkeypatch.setattr(runtime,"model_client",lambda **kwargs:Model(responses=[AIMessage(content="Please confirm the intended email address first. Nothing was sent.")]))
+    async def auth(request,*,changing):return request.fixture_owner
+    monkeypatch.setattr(native,"_owner",auth)
+    async def run():
+        db=await asyncpg.connect(DSN)
+        migrations=Path(__file__).resolve().parents[1]/"agent_platform/migrations"
+        try:
+            for sql in ("20261122_first_party_chat.sql","20261125_first_party_request_ledger.sql","20261125_shared_artifacts.sql"):
+                await db.execute((migrations/sql).read_text())
+            await db.execute("ALTER TABLE dz_agent_artifacts ADD COLUMN IF NOT EXISTS editor_source bytea")
+            own=await artifacts.put(db,owner=owner,name="fixture.txt",mime="text/plain",data=b"PRIVATE_FILE_BODY_123")
+            foreign=await artifacts.put(db,owner=other,name="foreign.txt",mime="text/plain",data=b"PRIVATE_OTHER_BODY_456")
+            async with AsyncPostgresSaver.from_conn_string(DSN) as saver:
+                await saver.setup()
+                request=SimpleNamespace(headers={"x-dz-client-surface":"web"},cookies={"__Host-dz_identity":uuid4().hex},
+                    fixture_owner=owner,app=SimpleNamespace(state=SimpleNamespace(agent_runtime=SimpleNamespace(_checkpointer=saver),
+                        mcp_connections=Manager(),http=None)))
+                prompt="Please email this file to my dad. Let me review it before you send."
+                with pytest.raises(HTTPException) as failure:
+                    await native._chat_owned(native.ChatInput(message=prompt,request_id=uuid4(),attachment_ids=[UUID(foreign["id"])]),request,owner)
+                assert failure.value.status_code==404
+                result=await native._chat_owned(native.ChatInput(message=prompt,request_id=uuid4(),attachment_ids=[UUID(own["id"])]),request,owner)
+                assert result["execution_telemetry"]["model_returned"]==1
+                assert not result["capability_selection"]["computer_bound"]
+                assert "Nothing was sent" in result["message"]
+                assert "PRIVATE_FILE_BODY" not in json.dumps(result) and "PRIVATE_OTHER_BODY" not in json.dumps(result)
+                assert seen==[]
+                from agent_platform.harness import build_computer_harness
+                class CheckpointModel(FakeMessagesListChatModel):
+                    def bind_tools(self,tools,**kwargs):return self
+                graph=build_computer_harness(CheckpointModel(responses=[AIMessage(content="checkpoint")]),saver)
+                cid=result["conversation_id"]
+                snapshot=await graph.aget_state({"configurable":{"thread_id":personal_thread(owner,cid)}})
+                content=str(snapshot.values["messages"])
+                assert "fixture.txt" in content and "PRIVATE_FILE_BODY" not in content and "PRIVATE_OTHER_BODY" not in content
+                await saver.adelete_thread(personal_thread(owner,cid))
+        finally:
+            for table in ("dz_agent_artifacts","dz_execution_journal","dz_first_party_chat_requests","dz_first_party_conversations"):
+                await db.execute(f"DELETE FROM {table} WHERE owner_id=ANY($1::text[])",[owner,other])
+            await db.close()
+    asyncio.run(run())
