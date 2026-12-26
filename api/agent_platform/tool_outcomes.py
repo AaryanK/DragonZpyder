@@ -14,7 +14,7 @@ from .mcp_primitive import mcp_operation
 APPROVAL = frozenset({"approval_required", "waiting_for_approval", "pending_approval"})
 FAILURE = frozenset({"error", "failed", "denied", "blocked", "cancelled", "timeout"})
 UNKNOWN = frozenset({"unknown", "uncertain", "outcome_unknown", "outcome_unconfirmed"})
-NATIVE_CONTROL = frozenset({"workflow","schedule_workflow", "inspect_workflow", "stop_workflow",
+NATIVE_CONTROL = frozenset({"platform","workflow","schedule_workflow", "inspect_workflow", "stop_workflow",
                             "schedule_cron_workflow", "inspect_cron_workflow", "confirm_workflow",
                             "prepare_event_workflow", "confirm_event_workflow",
                             "inspect_image", "transcribe_audio", "generate_image", "generate_speech",

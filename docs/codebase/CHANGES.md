@@ -1,5 +1,23 @@
 # Codebase change records
 
+## 2026-12-26 — Native Personal Projects through a stable platform capability
+
+- `api/agent_platform/personal_projects.py`: Shared owner-bound Projects service for existing HTTP and native chat; preserve project lock, 100-project cap, identity conflict handling, exact committed readback and no external permission. Bind one stable create ID per authorized request and conservatively recognize a current-user explicit name or delegated name; vague, conditional and external-target requests cannot mutate native Projects.
+- `api/agent_platform/platform_capabilities.py`: Introduce one interactive native `platform` discover/describe/invoke primitive with typed registered capabilities and server-owned scope. First family is Personal Projects list/create; separate readiness/read/write checks, explicit current-turn authorization, exact receipt and no arbitrary API path, owner ID, credential, schedule or implicit tool grant. Future platform functions register checked bindings, not new public primitive names.
+- `api/agent_platform/first_party_chat.py`: Existing Projects GET/POST use shared service; native text requests admit platform only when pertinent, avoid unrelated app discovery for native-only project requests, preserve exact project receipt, give a plain-language naming clarification or truthful unconfirmed result, and prevent auto-recovery of unknown project mutations.
+- `api/agent_platform/foreground_recovery.py`: Preserve selected accounts and avoid unrelated automatic MCP account discovery during native-only project admission.
+- `api/agent_platform/harness.py`: Add trusted platform binding and native-first project guidance to reduced and standard Personal harnesses. No workflow, voice or external authority.
+- `api/agent_platform/tool_outcomes.py`: Classify only trusted platform envelopes as native controlled outcomes; unknown effects stop subsequent inference rather than replaying.
+- `api/agent_platform/run_telemetry.py`: Add fixed platform admission, callback and native failure family (no input names, owner IDs or project content in telemetry).
+- `api/admin_evidence.py`: Project fixed platform admission and callback failure family in privileged evidence.
+- `web/frontend/src/workspace-controller.js`: Invalidate project inventory only on exact current-session, request-matching confirmed native create receipt.
+- `web/frontend/src/PersonalTemplate.jsx`: Refresh sidebar from the same owner-scoped Projects GET when a confirmed chat receipt arrives; do not fabricate a folder or issue a second mutation.
+- `api/tests/test_first_party_request_ledger_postgres.py`: Synthetic model through actual foreground graph, two-turn vague/authorized project request, real PostgreSQL project service and HTTP list/create, owner isolation, no MCP discovery, verified receipt and replay, wrong name/owner/raw route/revocation controls.
+- `web/frontend/tests/native-routing.spec.js`: Browser fixture for exact native receipt and real inventory refresh without a duplicate API POST.
+
+Scope: this first typed platform family covers interactive creation and listing only. Rename, delete, assignment, planning, workflow trigger integration and additional platform families require separate reviewed contracts. No production project, account, provider or deployment change.
+
+
 ## 2026-12-26 — Conversational workflow builder handoff
 
 - `web/frontend/src/WorkflowReview.jsx`: Project the exact generated workflow-review request into a human-readable, editable card showing objective, timing, dependencies, conditions and acceptance requirements. Preserve the original request verbatim behind explicit advanced disclosure; the agent still reviews an unchanged structured graph before any confirmation. Bind editor to originating identity and selection version. Present human step labels and guided optional branch controls; keep exact condition and deterministic tool graph in advanced disclosures.

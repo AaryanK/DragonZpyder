@@ -4836,3 +4836,44 @@ for(const claim of ["new-before-identity","attachment-during-history","new-no-at
   expect(chats[0].message).toBe("Inspect only this attachment");
   expect(oldReads).toBe(0);
 });
+
+
+test("confirmed native platform project receipt refreshes the chat sidebar without a second write",async({page})=>{
+ const cid="00000000-0000-4000-8000-000000000071",pid="00000000-0000-4000-8000-000000000072";
+ let projects=[],reads=0,writes=0,chats=0;
+ await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+ await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{native_chat_enabled:true,request_ledger_enabled:true}}));
+ await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+ await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Ada",id:"fixture-owner"}}));
+ await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
+ await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+ await page.route("**/dz/v2/personal/workflows",r=>r.fulfill({json:{workflows:[]}}));
+ await page.route("**/dz/v2/personal/goals",r=>r.fulfill({json:{goals:[]}}));
+ await page.route("**/dz/v2/personal/projects",r=>{
+  if(r.request().method()!=="GET"){writes++;return r.fulfill({status:405});}
+  reads++;return r.fulfill({json:{projects}});
+ });
+ await page.route("**/dz/v2/personal/chat",r=>{
+  chats++;
+  const body=r.request().postDataJSON();
+  projects=[{id:pid,name:"Temporary QA Test",conversations:[]}];
+  return r.fulfill({json:{conversation_id:cid,request_id:body.request_id,dispatch:"dragonzpyder_first_party",status:"completed",
+    message:"Added Temporary QA Test in your Personal Projects.",
+    platform_receipts:[{capability:"personal.projects.create",effect_certainty:"confirmed",project_id:pid,name:"Temporary QA Test",created:true}]}});
+ });
+ await page.context().addCookies([{name:"__Host-dz_csrf",value:"test-csrf",url:"https://127.0.0.1:5189",secure:true,sameSite:"Lax"}]);
+ await page.goto("/app");
+ const sidebar=page.getByRole("button",{name:"Open sidebar",exact:true});
+ if(await sidebar.isVisible())await sidebar.click();
+ await expect(page.getByRole("button",{name:"Manage project folders"})).toBeVisible();
+ await expect.poll(()=>reads).toBeGreaterThan(0);
+ const initialReads=reads;
+ await expect(page.locator(".v4-sidebar-folder")).toHaveCount(0);
+ await page.locator("#message-input").fill("Create a project named Temporary QA Test");
+ await page.locator("#composer").evaluate(form=>form.requestSubmit());
+ await expect(page.getByText("Added Temporary QA Test in your Personal Projects.",{exact:true})).toBeVisible();
+ await expect(page.locator(".v4-sidebar-folder").getByText("Temporary QA Test",{exact:true})).toBeVisible();
+ expect(reads).toBeGreaterThan(initialReads);
+ expect(chats).toBe(1);
+ expect(writes).toBe(0);
+});
