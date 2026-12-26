@@ -1,5 +1,16 @@
 # Codebase change records
 
+## 2026-12-26 — Qualify exact foreground DAG proposal with PostgreSQL
+
+- `api/tests/test_first_party_request_ledger_postgres.py`: Add an isolated no-provider regression for the five-node dependency proposal through the actual foreground request ledger, native authority SQL, DAG schema probe, reviewed exact draft persistence, actual PostgreSQL checkpointer, production-style gateway client with synthetic HTTP responses and public streaming callbacks. Verify approval-required result, exact draft integrity/readback, no native workflow registration or budget dispatch, and same-request replay without inference. The exact production-style synthetic path reaches approval with one model request (the unresolved approval guard ends the graph), so the historical production failure is not reproduced. Add an explicitly injected observer failure to exercise the safe trace and retained failure-kind projection before actual handler dispatch, and verify real execution-journal writes. No scheduling or retry authority changes, no production flag change.
+
+- `api/agent_platform/workflow_primitive.py`: Emit fixed request/operation-correlated workflow stage markers at route, schema, observer and handler boundaries; safe exception category only when raised. Preserve existing validation, effect uncertainty and no-replay handling.
+- `api/agent_platform/native_workflows.py`: Correlate actual authority verification, DAG readiness, plan validation and proposal callback return; do not assert scheduling.
+- `api/agent_platform/first_party_chat.py`: Correlate durable exact draft write separately from handler return and retain the original allowlisted exception category when sanitizing a graph error.
+- `api/agent_platform/run_telemetry.py`: Fixed safe exception-kind mapping, distinct from existing user-facing failure codes; never return arbitrary class names or text.
+- `api/admin_evidence.py`: Project only reviewed failure-kind values on the existing unique-request, retained-failure fence.
+- `web/frontend/src/admin.jsx`: Show the optional safe exception category in request-level diagnostic notes.
+
 ## 2026-12-26 — Preserve original failure diagnostics across incomplete checkpoint recovery
 
 - `api/agent_platform/first_party_chat.py`: Fix diagnostic-write race when a status poll commits the exact incomplete checkpoint-recovery response before the original best-effort failure receipt is saved. The original owner/request and null-only failure evidence fence remains; normal completed results stay untouched, and no ledger status/response is changed. Preserve the typed graph exception classification before sanitizing the public HTTP response; log only request UUID and reviewed safe code, never raw exception arguments/messages/stack, prompts or credentials.
