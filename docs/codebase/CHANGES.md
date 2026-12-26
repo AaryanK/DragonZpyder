@@ -1,5 +1,9 @@
 # Codebase change records
 
+## 2026-12-26 — Qualify web workflow discovery before proposal
+
+- `api/tests/test_first_party_request_ledger_postgres.py`: Exercise exact five-node foreground proposal after a real workflow discovery call when the web surface capability is admitted, using the real gateway client with mock responses, registry, native draft and checkpointer. This CI-only regression checks whether the deployed route succeeds without adding production traffic.
+
 ## 2026-12-26 — Qualify exact foreground DAG proposal with PostgreSQL
 
 - `api/tests/test_first_party_request_ledger_postgres.py`: Add an isolated no-provider regression for the five-node dependency proposal through the actual foreground request ledger, native authority SQL, DAG schema probe, reviewed exact draft persistence, actual PostgreSQL checkpointer, production-style gateway client with synthetic HTTP responses and public streaming callbacks. Verify approval-required result, exact draft integrity/readback, no native workflow registration or budget dispatch, and same-request replay without inference. The exact production-style synthetic path reaches approval with one model request (the unresolved approval guard ends the graph), so the historical production failure is not reproduced. Add an explicitly injected observer failure to exercise the safe trace and retained failure-kind projection before actual handler dispatch, and verify real execution-journal writes. No scheduling or retry authority changes, no production flag change.

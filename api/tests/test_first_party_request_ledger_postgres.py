@@ -220,7 +220,8 @@ def test_late_original_failure_evidence_after_checkpoint_recovery(monkeypatch, c
     asyncio.run(scenario())
 
 
-def test_exact_dag_proposal_foreground_stream_postgres(monkeypatch,caplog):
+@pytest.mark.parametrize("with_discovery",[False,True],ids=["direct-create","discover-before-create-web"])
+def test_exact_dag_proposal_foreground_stream_postgres(monkeypatch,caplog,with_discovery):
     """Provider-free foreground request with real authority query and persistence.
 
     Mock only browser session resolution and the gateway HTTP response. The
@@ -303,17 +304,45 @@ def test_exact_dag_proposal_foreground_stream_postgres(monkeypatch,caplog):
         "phases":phases,"execution_mode":"dag_v1","start_after_seconds":1}}
     provider_calls=[]
     events=[]
+    discover_first=with_discovery
+    expected_calls=2 if with_discovery else 1
+    discovery_exception_types=[]
+    # Reproduce the existing dynamic registry path, not a fake tool list.
+    from agent_platform import workflow_chains
+    original_discovery=workflow_chains.discovery_tool
+    def observed_discovery(*args,**kwargs):
+        try:
+            return original_discovery(*args,**kwargs)
+        except Exception as error:
+            discovery_exception_types.append(type(error).__name__)
+            raise
+    monkeypatch.setattr(workflow_chains,"discovery_tool",observed_discovery)
     # Exact model-facing universal tool call, returned through the production
     # client and protocol; the MockTransport never opens a network connection.
     def response(req):
         body=json.loads(req.content)
         provider_calls.append(body)
         assert req.url.host=="gateway.fixture.invalid"
-        if len(provider_calls)==1:
+        if len(provider_calls)==1 or (discover_first and len(provider_calls)==2):
             assert any(t["function"]["name"]=="workflow" for t in body["tools"])
+            if discover_first and len(provider_calls)==1:
+                # Real model guidance requires discovery before create. The
+                # short first tool call is closer to the observed live shape.
+                assert any(t["function"]["name"]=="surface_web_describe" for t in body["tools"])
+                arguments={"operation":"discover","kind":"finite","arguments":{
+                    "query":"workflow_compare workflow_sum workflow_value"}}
+            else:
+                if discover_first:
+                    receipts=[m for m in body["messages"] if m["role"]=="tool"]
+                    assert len(receipts)==1
+                    discovery=json.loads(receipts[0]["content"])
+                    names=[t["name"] for t in discovery["tools"]]
+                    assert len(names)==len(set(names))
+                    assert {"workflow_compare","workflow_sum","workflow_value"}<=set(names)
+                arguments=call
             message={"role":"assistant","content":None,"tool_calls":[{
-                "id":"call_"+request_id.hex,"type":"function","function":{
-                    "name":"workflow","arguments":json.dumps(call)}}]}
+                "id":"call_"+request_id.hex+"_"+str(len(provider_calls)),"type":"function","function":{
+                    "name":"workflow","arguments":json.dumps(arguments)}}]}
             finish="tool_calls"
         else:
             raise AssertionError("Unexpected inference call")
@@ -346,6 +375,7 @@ def test_exact_dag_proposal_foreground_stream_postgres(monkeypatch,caplog):
     monkeypatch.setattr(native,"_owner",owner_from_browser)
 
     async def scenario():
+        nonlocal discover_first
         db=await asyncpg.connect(DSN)
         try:
             migrations=base/"agent_platform/migrations"
@@ -380,7 +410,8 @@ def test_exact_dag_proposal_foreground_stream_postgres(monkeypatch,caplog):
                         request=SimpleNamespace(headers={"x-dz-client-surface":"web"},
                             cookies={"__Host-dz_identity":fixture_cookie},
                             app=SimpleNamespace(state=SimpleNamespace(agent_runtime=SimpleNamespace(_checkpointer=saver),http=async_http)))
-                        payload=native.ChatInput(message="Prepare proposal only; do not schedule. "+json.dumps(call),
+                        payload=native.ChatInput(message=(("Review a dependency graph. " if with_discovery else "")+
+                            "Prepare proposal only; do not schedule. "+json.dumps(call)),
                             request_id=request_id,mcp_connection_mode="selected_only")
                         try:
                             result=await native._chat_owned(payload,request,owner,events.append)
@@ -390,7 +421,7 @@ def test_exact_dag_proposal_foreground_stream_postgres(monkeypatch,caplog):
                             # Synthetic fixture only: report safe typed receipt fields, not payloads.
                             evidence=json.loads(diagnostic) if diagnostic else {}
                             pytest.fail("Foreground proposal raised: "+str({k:evidence.get(k) for k in
-                                ("category","stage","failure_code")}))
+                                ("category","stage","failure_code","failure_kind")})+" discovery_exception_types="+str(discovery_exception_types))
                         assert result["status"]=="incomplete" and result["termination_reason"]=="workflow_confirmation_required"
                         assert result["workflow_draft"]["plan"]["execution_mode"]=="dag_v1"
                         assert len(result["workflow_draft"]["plan"]["phases"])==5
@@ -416,11 +447,11 @@ def test_exact_dag_proposal_foreground_stream_postgres(monkeypatch,caplog):
                         checkpoint=await check.aget_state(config)
                         receipts=[m for m in checkpoint.values["messages"]
                                   if getattr(m,"type",None)=="tool" and getattr(m,"name",None)=="workflow"]
-                        assert len(receipts)==1
-                        assert json.loads(receipts[0].content)["digest"]==persisted["digest"]
+                        assert len(receipts)==expected_calls
+                        assert json.loads(receipts[-1].content)["digest"]==persisted["digest"]
                         # The production progress guard stops at unresolved approval,
                         # so no second model call is needed to synthesize a proposal.
-                        assert len(provider_calls)==1
+                        assert len(provider_calls)==expected_calls
                         journal=await db.fetch("""SELECT event,family,outcome FROM dz_execution_journal
                             WHERE owner_id=$1 AND request_id=$2""",owner,request_id)
                         assert any(r["event"]=="scope_started" for r in journal)
@@ -435,7 +466,7 @@ def test_exact_dag_proposal_foreground_stream_postgres(monkeypatch,caplog):
                         assert all("Calculate sales" not in m for m in markers)
                         # Stable accepted request identity must never invoke inference twice.
                         replay=await native._chat_owned(payload,request,owner,events.append)
-                        assert replay["workflow_draft"]==persisted and len(provider_calls)==1
+                        assert replay["workflow_draft"]==persisted and len(provider_calls)==expected_calls
 
                         # Inject a precise synthetic failure between universal
                         # schema validation and actual handler entry. This is NOT
@@ -448,6 +479,7 @@ def test_exact_dag_proposal_foreground_stream_postgres(monkeypatch,caplog):
                             return original(*args,**{**kwargs,"observe":fail})
                         monkeypatch.setattr(primitive,"workflow_primitive",broken_observer)
                         provider_calls.clear()
+                        discover_first=False
                         failed_id=uuid4()
                         failed_payload=payload.model_copy(update={"request_id":failed_id})
                         with pytest.raises(HTTPException) as failure:
