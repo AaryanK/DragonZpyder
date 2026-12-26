@@ -6235,3 +6235,17 @@ Production acceptance after PR #387 showed repeated schema failures, including p
 - `web/frontend/tests/voice-orb.spec.js`: Exercise microphone failure recovery and presentation controls. Evaluation remains gated.
 - `web/main.py`: Relay bounded authenticated recognition WebSockets. Evaluation remains gated.
 - `web/requirements.txt`: Pin reviewed streaming transport dependencies and MessagePack support as applicable. Evaluation remains gated.
+
+## 2026-12-26 — Exact Google Workspace result card actions
+
+- `api/agent_platform/workspace_card_actions.py`: Restrict source selection to completed recent owner/conversation/request receipts and fixed operations.
+- `api/agent_platform/mcp_actions.py`: Idempotent exact source action preparation; existing digest, one-shot claim, live authorization and uncertain outcome fencing retained.
+- `api/agent_platform/mcp_connection_http.py`: CSRF-authenticated source-selection endpoint with live reviewed schema and provider-bound account authorization. Gmail selected read and Calendar title change review only.
+- `api/agent_platform/mcp_managed_catalog.py`: Bind exact foreground reviewed account to successful Gmail/Calendar card projection.
+- `api/agent_platform/workspace_results.py`: Project exact selected message or calendar event identity from observed provider read and account context; never infer calendar identity from free-form search.
+- `api/tests/test_mcp_interactive.py`: Fixture regression of source ownership, exact account arguments, stale/missing/duplicate selection, revoked permission and provider readback mismatch.
+- `api/tests/test_mcp_actions.py`: PostgreSQL duplicate source approval and uncertain receipt regression.
+- `web/frontend/src/PersonalTemplate.jsx`: Pass current origin request context to server-recorded cards only.
+- `web/frontend/src/WorkspaceResultCards.jsx`: Explicit selected message read and proposed event title edit using exact review, never direct provider writes.
+- `web/frontend/src/workspace-center.css`: Scoped responsive source control styles.
+- `web/frontend/tests/native-routing.spec.js`: Chat fixture test proving selection, approval only on explicit click, exact source arguments and uncertain receipt.

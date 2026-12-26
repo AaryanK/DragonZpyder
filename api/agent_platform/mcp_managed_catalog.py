@@ -405,7 +405,7 @@ class ManagedMcpRunCatalog(McpRunCatalog):
         if self._workspace_cards is not None:
             from .google_workspace_mcp import endpoint,SERVICES
             service=next((n for n in SERVICES if grant.url==endpoint(n)),None)
-            if service:self.capture_workspace(service,tool_name,arguments,safe)
+            if service:self.capture_workspace(service,tool_name,arguments,safe,account=provider_id if provider_id not in self._public_ids else None)
         data = json.dumps(safe, default=str, sort_keys=True).encode("utf-8")
         truncated = len(data) > 32000
         if not truncated and self._app_results is not None and provider_id not in self._public_ids:
@@ -418,11 +418,11 @@ class ManagedMcpRunCatalog(McpRunCatalog):
         }
 
 
-    def capture_workspace(self,service,name,arguments,result):
+    def capture_workspace(self,service,name,arguments,result,*,account=None):
         if self._workspace_cards is None or len(self._workspace_cards)>=24:return
         from .workspace_results import cards
         try:
-            for card in cards(service,name,arguments,result):
+            for card in cards(service,name,arguments,result,account=account):
                 if card not in self._workspace_cards and len(self._workspace_cards)<24:self._workspace_cards.append(card)
         except (TypeError,ValueError,AttributeError):
             pass  # Presentation must not change execution outcomes.

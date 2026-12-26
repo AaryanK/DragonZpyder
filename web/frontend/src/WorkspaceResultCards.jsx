@@ -1,4 +1,6 @@
 import React from "react";
+import {requestJson,workspaceState,useWorkspaceState} from "./runtime.jsx";
+import {McpActionReview} from "./McpActionReview.jsx";
 import {ProviderIcon,UiIcon} from "./UiIcon.jsx";
 
 const kinds={email:{label:"Gmail",link:"Open in Gmail",provider:"googlegmail"},event:{label:"Google Calendar",link:"Open event",provider:"googlecalendar"},document:{label:"Google Workspace",link:"Open file",provider:"googledrive"}};
@@ -25,6 +27,7 @@ export function validWorkspaceCards(value){
     const row={kind:item.kind,title:item.title,url};
     for(const key of ["detail","when","end","preview"])if(typeof item[key]==="string")row[key]=item[key].slice(0,key==="preview"?maxPreview:300);
     if(["snippet","body_excerpt"].includes(item.preview_kind))row.preview_kind=item.preview_kind;
+    if(typeof item.source_ref==="string"&&/^[a-f0-9]{64}$/.test(item.source_ref)&&["email","event"].includes(item.kind))row.source_ref=item.source_ref;
     clean.push(row);
   }
   return clean;
@@ -104,7 +107,41 @@ const noticeCopy={
 function Notices({rows,service}){
   return [...new Set(rows.filter(r=>r.kind==="notice"&&r.service===service).map(r=>r.state))].map(state=><p className="dz-workspace-result-notice" role="status" data-result-state={state} key={state}>{noticeCopy[state]}</p>);
 }
-function EmailList({records,notices,zone}){
+const uuid=v=>typeof v==="string"&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(v);
+function CardAction({item,origin}){
+  const state=useWorkspaceState(),[editing,setEditing]=React.useState(false),[title,setTitle]=React.useState(item.title);
+  const [busy,setBusy]=React.useState(false),[status,setStatus]=React.useState(""),[blocked,setBlocked]=React.useState(false),[read,setRead]=React.useState(null),[approval,setApproval]=React.useState(null);
+  const flight=React.useRef(null);
+  const current=()=>Boolean(origin?.session&&uuid(origin.requestId)&&uuid(origin.conversationId)&&workspaceState.firstParty&&workspaceState.session===origin.session&&workspaceState.conversationId===origin.conversationId&&workspaceState.selectionVersion===origin.selectionVersion&&!workspaceState.archiveSelected);
+  React.useEffect(()=>()=>{flight.current?.abort();flight.current=null;},[origin?.session,origin?.conversationId,origin?.requestId,origin?.selectionVersion,item.source_ref]);
+  async function submit(){
+    if(!current()||!item.source_ref||flight.current||blocked||approval)return;
+    const c=new AbortController();flight.current=c;setBusy(true);setStatus("Checking selected source…");
+    try{
+      const r=await requestJson("/dz/internal/mcp/workspace-card-action",{method:"POST",signal:c.signal,body:{conversation_id:origin.conversationId,request_id:origin.requestId,source_ref:item.source_ref,action:item.kind==="email"?"read_message":"edit_event_title",...(item.kind==="event"?{title:title.trim()}:{})}});
+      if(c.signal.aborted||!current())return;
+      if(item.kind==="email"){
+        const row=validWorkspaceCards([r?.card])[0];
+        if(r?.kind!=="read"||row?.kind!=="email"||!r?.receipt?.result_sha256||!(/^[a-f0-9]{64}$/.test(r.receipt.result_sha256)))throw Error("Unconfirmed read");
+        setRead(row);setStatus("Selected message read returned.");setBlocked(true);
+      }else{
+        const a=r?.approval;
+        if(r?.kind!=="review"||!uuid(a?.action_id)||a.tool_name!=="update_event"||a.arguments?.summary!==title.trim())throw Error("Unconfirmed review");
+        setApproval(a.action_id);setBlocked(true);setStatus(a.state==="pending"?"Title change prepared, not applied. Review the exact action.":"Existing action receipt found. Inspect its recorded state; no repeat.");
+      }
+    }catch{
+      if(!c.signal.aborted&&current()){setBlocked(true);setStatus("Source action unavailable or outcome unconfirmed. Inspect existing approvals or refresh the original result; do not automatically repeat.");}
+    }finally{if(flight.current===c){flight.current=null;if(current())setBusy(false);}}
+  }
+  if(!item.source_ref||!state.firstParty||!current())return null;
+  return <div className="dz-workspace-card-action">
+    {item.kind==="email"?<button type="button" disabled={busy||blocked} onClick={()=>void submit()}>Read selected message</button>:editing?<form onSubmit={e=>{e.preventDefault();void submit();}}><label>New event title<input aria-label="New event title" maxLength={200} value={title} disabled={busy||blocked} onChange={e=>setTitle(e.target.value)}/></label><button type="submit" disabled={busy||blocked||!title.trim()||title.trim()===item.title}>Prepare title change</button></form>:<button type="button" onClick={()=>setEditing(true)}>Edit event title</button>}
+    {status&&<p role="status">{status}</p>}
+    {read&&<p className="dz-workspace-result-preview">{read.preview||"No text excerpt returned."}</p>}
+    {approval&&<McpActionReview key={approval} targetActionId={approval} inline origin={origin} embeddedApp onDecision={result=>setStatus(result.state==="completed"?"Provider response received. Effect not independently verified.":result.state==="uncertain"?"Outcome uncertain. Inspect the provider before another action.":"Review recorded. Check the exact action receipt.")}/>}
+  </div>;
+}
+function EmailList({records,notices,zone,origin}){
   const [expanded,setExpanded]=React.useState(null),[all,setAll]=React.useState(false),[query,setQuery]=React.useState("");
   const normalized=query.trim().toLocaleLowerCase();
   const filtered=records.map((record,index)=>({record,index})).filter(({record})=>!normalized||[record.title,record.detail].some(text=>text?.toLocaleLowerCase().includes(normalized)));
@@ -122,7 +159,7 @@ function EmailList({records,notices,zone}){
           <span className="dz-workspace-result-chevron" aria-hidden="true">{expanded===index?"▴":"▾"}</span>
         </button>
         <div id={id+"-"+index} hidden={expanded!==index} className="dz-workspace-email-detail">
-          {expanded===index&&<>{item.detail&&<p className="dz-workspace-result-muted">From: {item.detail}</p>}{item.preview?<><small>{item.preview_kind==="snippet"?"Returned snippet":"Returned text excerpt"}</small><p className="dz-workspace-result-preview">{item.preview}</p></>:<p className="dz-workspace-result-muted">No message preview returned.</p>}<SourceLink item={item}/></>}
+          {expanded===index&&<>{item.detail&&<p className="dz-workspace-result-muted">From: {item.detail}</p>}{item.preview?<><small>{item.preview_kind==="snippet"?"Returned snippet":"Returned text excerpt"}</small><p className="dz-workspace-result-preview">{item.preview}</p></>:<p className="dz-workspace-result-muted">No message preview returned.</p>}<SourceLink item={item}/><CardAction item={item} origin={origin}/></>}
         </div>
       </li>)}</ul>
       {!shown.length&&<p className="dz-workspace-result-notice">No matching returned messages.</p>}
@@ -131,7 +168,7 @@ function EmailList({records,notices,zone}){
     </>}
   </section>;
 }
-function CalendarList({records,notices,zone}){
+function CalendarList({records,notices,zone,origin}){
   const rows=records.map((item,index)=>({item,index,...eventPresentation(item,zone)})).sort((a,b)=>a.day===null?(b.day===null?0:1):b.day===null?-1:a.key<b.key?-1:a.key>b.key?1:0);
   const first=rows.find(r=>r.day)?.day;
   const [mode,setMode]=React.useState("agenda"),[date,setDate]=React.useState(first||""),[all,setAll]=React.useState(false);
@@ -158,7 +195,7 @@ function CalendarList({records,notices,zone}){
       {mode!=="agenda"&&rows.some(r=>!r.day)&&<p className="dz-workspace-result-footnote">Events without a confirmed date appear in Agenda.</p>}
       {[...groups].map(([day,items])=><section className="dz-workspace-calendar-day" key={day}>
         <h4>{dayLabel(day)}</h4><ul className="dz-workspace-result-list">{items.map(({item,index,label})=><li key={index} className="dz-workspace-calendar-event">
-          <div className="dz-workspace-calendar-event-time">{label}</div><div className="dz-workspace-calendar-event-main"><strong>{item.title}</strong>{item.detail&&<small>{item.detail}</small>}<SourceLink item={item}/></div>
+          <div className="dz-workspace-calendar-event-time">{label}</div><div className="dz-workspace-calendar-event-main"><strong>{item.title}</strong>{item.detail&&<small>{item.detail}</small>}<SourceLink item={item}/><CardAction item={item} origin={origin}/></div>
         </li>)}</ul>
       </section>)}
       {filtered.length>7&&<button type="button" className="dz-workspace-result-more" onClick={()=>setAll(!all)}>{all?"Show fewer events":"Show all "+filtered.length+" returned events in view"}</button>}
@@ -171,14 +208,14 @@ function FileList({records}){
     <strong>{item.title}</strong>{item.detail&&<small>{item.detail}</small>}{item.preview&&<details><summary>Returned preview</summary><p className="dz-workspace-result-preview">{item.preview}</p></details>}<SourceLink item={item}/>
   </li>)}</ul></section>;
 }
-export function WorkspaceResultCards({cards}){
+export function WorkspaceResultCards({cards,origin}){
   const records=validWorkspaceCards(cards);
   if(!records.length)return null;
   const emails=records.filter(r=>r.kind==="email"),events=records.filter(r=>r.kind==="event"),files=records.filter(r=>r.kind==="document");
   const notices=records.filter(r=>r.kind==="notice"),zone=localZone();
   return <section className="dz-workspace-result-cards" aria-label="Google Workspace results">
-    {(emails.length>0||notices.some(n=>n.service==="gmail"))&&<EmailList records={emails} notices={notices} zone={zone}/>}
-    {(events.length>0||notices.some(n=>n.service==="calendar"))&&<CalendarList records={events} notices={notices} zone={zone}/>}
+    {(emails.length>0||notices.some(n=>n.service==="gmail"))&&<EmailList records={emails} notices={notices} zone={zone} origin={origin}/>}
+    {(events.length>0||notices.some(n=>n.service==="calendar"))&&<CalendarList records={events} notices={notices} zone={zone} origin={origin}/>}
     {files.length>0&&<FileList records={files}/>}
   </section>;
 }

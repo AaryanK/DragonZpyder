@@ -154,7 +154,7 @@ def _approval_arguments(payload):
     return preview_arguments(payload["arguments"],payload["artifact_binding"])
 
 
-async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=None,automatic_chat=False,routine_request=None,dynamic=False,app_view=None,provider_read=False,origin_request_id=None,operation_key=None,workspace_plan_digest=None,workspace_read_context=None,workspace_preview_run_id=None,artifact_ids=None,artifact_context=None,artifact_bindings=None,recovery_scope=None,expected_schema_sha256=None):
+async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=None,automatic_chat=False,routine_request=None,dynamic=False,app_view=None,provider_read=False,origin_request_id=None,operation_key=None,workspace_plan_digest=None,workspace_read_context=None,workspace_preview_run_id=None,artifact_ids=None,artifact_context=None,artifact_bindings=None,recovery_scope=None,expected_schema_sha256=None,source_selection_key=None):
     require_action_gate()
     if type(arguments) is not dict or len(canonical(arguments))>16000:
         raise ConnectionDenied("Action arguments exceed bound")
@@ -214,12 +214,21 @@ async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=Non
     secret=grant.headers["Authorization"][7:]
     if secret and (secret in canonical(arguments).decode() or secret in canonical(schema).decode()):
         raise ConnectionDenied("Credential echo in action payload")
-    aid=uuid4()
+    if source_selection_key is not None:
+        if (not isinstance(source_selection_key,str) or len(source_selection_key)!=64
+                or any(ch not in "0123456789abcdef" for ch in source_selection_key)
+                or not conversation_id or not origin_request_id or routine_request is not None
+                or provider_read or app_view is not None or recovery_scope is not None or automatic_chat
+                or expected_schema_sha256 is None or binding is not None):
+            raise ConnectionDenied("Invalid native card action preparation")
+    aid=uuid4() if source_selection_key is None else uuid5(NAMESPACE_URL,digest({"owner":owner,"card_selection":source_selection_key}))
     payload={"connection_id":alias,"account_label":record["label"],"policy":policy,
              "arguments":arguments,"schema_sha256":schema_digest(schema),
              "description_sha256":digest(str(getattr(tool,"description","")))}
     if binding is not None:
         payload["artifact_binding"]=binding
+    if source_selection_key is not None:
+        payload["source_selection_key"]=source_selection_key
     if conversation_id is not None:
         # Bound by the authenticated first-party chat caller, not model arguments.
         payload["conversation_id"]=str(UUID(str(conversation_id)))
@@ -287,6 +296,17 @@ async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=Non
                 payload["recovery_root_request_id"]=recovery_scope["root"]
             fingerprint=digest(payload)
             sealed=manager.cipher.seal(owner,"action:"+str(aid),payload)
+            if source_selection_key is not None:
+                existing=await db.fetchrow("""SELECT *,CASE WHEN state='pending' AND expires_at<=now() THEN 'expired'
+                    WHEN state='executing' AND claimed_at<now()-interval '2 minutes' THEN 'uncertain'
+                    ELSE state END AS visible_state FROM dz_mcp_action_approvals WHERE owner_id=$1 AND id=$2""",owner,aid)
+                if existing is not None:
+                    # Reuse even terminal/uncertain state. Never automatically
+                    # issue another exact action from this source selection.
+                    prior=manager.cipher.open(owner,"action:"+str(aid),existing["encrypted_payload"])
+                    if any(prior.get(k)!=payload.get(k) for k in ("connection_id","policy","arguments","schema_sha256","description_sha256","conversation_id","origin_request_id","source_selection_key")):
+                        raise ConnectionDenied("Card action changed; inspect original approval")
+                    return approval_view(manager,owner,existing)
             if "routine_request_id" in payload:
                 existing=await db.fetchrow("SELECT * FROM dz_mcp_action_approvals WHERE owner_id=$1 AND id=$2",owner,aid)
                 if existing is not None:

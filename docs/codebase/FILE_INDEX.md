@@ -1171,6 +1171,7 @@ Existing paths: `web/main.py`, `web/frontend/src/runtime.jsx`, `web/frontend/src
 
 - [`web/frontend/src/workbook-calc.js`](../../web/frontend/src/workbook-calc.js) — Bounded local arithmetic/SUM evaluation of retained native workbook specifications, without executing formula code.
 
+- [`api/agent_platform/workspace_card_actions.py`](../../api/agent_platform/workspace_card_actions.py) — Owner-bound persisted source selection and fixed native card operations.
 - [`api/agent_platform/workspace_results.py`](../../api/agent_platform/workspace_results.py) — Workspace result validation, fixed error categories and bounded native card projection.
 - [`web/frontend/src/WorkspaceResultCards.jsx`](../../web/frontend/src/WorkspaceResultCards.jsx) — Native receipt-derived Gmail, Calendar and document presentation.
 
