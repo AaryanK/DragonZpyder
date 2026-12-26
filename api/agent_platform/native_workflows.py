@@ -210,11 +210,20 @@ async def require_queue_capacity(db,owner):
         raise WorkflowAdmissionRejected(429,"workflow_queue_full","Scheduled workflow queue allowance exhausted")
 
 
+class DagCondition(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    phase_id:str=Field(pattern=r"^[a-z][a-z0-9_]{0,39}$")
+    path:list[str|int]=Field(default_factory=list,max_length=12)
+    equals:bool=Field(strict=True)
+
+
 class WorkflowPhase(BaseModel):
     model_config=ConfigDict(extra="forbid")
     id:str=Field(pattern=r"^[a-z][a-z0-9_]{0,39}$")
     objective:str=Field(min_length=1,max_length=2000)
     depends_on:list[str]=Field(default_factory=list,max_length=5)
+    run_if:DagCondition|None=None
+    wait_after_dependencies_seconds:int=Field(default=0,ge=0,le=604800,strict=True)
     required_workspace_paths:list[str]=Field(default_factory=list,max_length=32)
     required_artifact_names:list[str]=Field(default_factory=list,max_length=5)
     expected_answer:str|None=Field(default=None,min_length=1,max_length=2000)
@@ -237,6 +246,7 @@ class DispatchPhase(WorkflowPhase):
 class WorkflowPlan(BaseModel):
     model_config=ConfigDict(extra="forbid")
     objective:str=Field(min_length=1,max_length=4000)
+    execution_mode:Literal["serial","dag_v1"]="serial"
     phases:list[WorkflowPhase]=Field(min_length=1,max_length=MAX_STEPS)
     start_after_minutes:int=Field(default=1,ge=1,le=1440,strict=True)
     start_after_seconds:int|None=Field(default=None,ge=1,le=86400,strict=True)
@@ -387,6 +397,8 @@ def trigger_scope(plan, *, dispatched=False):
     an open-ended agent phase renewable write access. Existing native agent
     research schedules remain supported.
     """
+    if plan.execution_mode=="dag_v1":
+        raise WorkflowPlanRejected("dag_preview_finite_only")
     if plan.workspace_snapshot:
         raise WorkflowPlanRejected("trigger_resource_scope_unsupported")
     if plan.allow_media or plan.allow_computer:
@@ -430,6 +442,11 @@ def validate_plan(plan:WorkflowPlan):
     if plan.client_timezone is not None and valid_timezone(plan.client_timezone) is None:
         raise WorkflowPlanRejected("invalid_client_timezone")
     contracts=workflow_plan_contracts(plan)
+    if plan.execution_mode=="dag_v1":
+        from .native_dag import validate_dag
+        validate_dag(plan,contracts)
+    elif any(p.run_if is not None or p.wait_after_dependencies_seconds for p in plan.phases):
+        raise WorkflowPlanRejected("dag_fields_require_dag_mode")
     if plan.allow_appearance != uses_appearance(plan.phases):
         raise WorkflowPlanRejected("invalid_appearance_scope")
     if plan.allow_media != uses_media(plan.phases):
@@ -530,10 +547,15 @@ def validate_plan(plan:WorkflowPlan):
         frozen["capability_contracts"]=pins
     else:
         frozen.pop("capability_contracts")
+    if plan.execution_mode=="serial":
+        frozen.pop("execution_mode")
     # Keep historical plan digests stable when no new handoff fields are used.
     if frozen["workspace_snapshot"] is None:
         frozen.pop("workspace_snapshot")
     for phase in frozen["phases"]:
+        for field in ("run_if","wait_after_dependencies_seconds"):
+            if not phase[field]:
+                phase.pop(field)
         if phase.get("tool_chain") is None:
             phase.pop("tool_chain",None)
         else:
@@ -747,6 +769,9 @@ async def schedule(*,owner,session_hash,plan,http,origin_budget=None,trigger_fir
                  ceiling_usd,state,trigger_grant_kind,event_lineage) VALUES($1,$2,$3,$4,$5,$6::jsonb,$7,$8,'preparing',$9,$10)""",
                 goal_id,owner,session_hash,plan.request_id,plan.conversation_id,
                 json.dumps(frozen),plan_digest(frozen),amount(ceiling),trigger_grant_kind,list(event_lineage))
+            if plan.execution_mode=="dag_v1":
+                from .native_dag import initialize
+                await initialize(db,goal_id,plan)
     # Persist the trusted scheduling context independently of the immutable
     # plan and authorization state. Delayed wakes form new traces linked to
     # this origin, rather than keeping the original span open indefinitely.
@@ -769,8 +794,16 @@ async def schedule(*,owner,session_hash,plan,http,origin_budget=None,trigger_fir
         except Exception as exc:
             code=exc.code if isinstance(exc,WorkflowBudgetAdmissionDenied) else "workflow_budget_unconfirmed"
             async with _conversation_db() as db:
-                await db.execute("""UPDATE dz_native_workflows SET state='blocked',blocked_reason=$2,updated_at=now()
-                    WHERE goal_id=$1 AND state='preparing'""",goal_id,code)
+                if plan.execution_mode=="dag_v1":
+                    async with db.transaction():
+                        changed=await db.fetchval("""UPDATE dz_native_workflows SET state='blocked',blocked_reason=$2,updated_at=now()
+                            WHERE goal_id=$1 AND state='preparing' RETURNING goal_id""",goal_id,code)
+                        if changed:
+                            await db.execute("""UPDATE dz_native_workflow_nodes SET state='blocked',error_code=$2,finished_at=now()
+                                WHERE goal_id=$1 AND state='pending'""",goal_id,code)
+                else:
+                    await db.execute("""UPDATE dz_native_workflows SET state='blocked',blocked_reason=$2,updated_at=now()
+                        WHERE goal_id=$1 AND state='preparing'""",goal_id,code)
             raise WorkflowAdmissionRejected(503,code,"Workflow budget was not admitted; no Hatchet dispatch attempted") from None
     try:
         from hatchet_sdk import Hatchet
@@ -810,8 +843,17 @@ async def schedule(*,owner,session_hash,plan,http,origin_budget=None,trigger_fir
         if immediate:
             log.warning("DZ_TRIGGERED_WAKE_DISPATCH_UNCONFIRMED goal=%s",goal_id)
         async with _conversation_db() as db:
-            await db.execute("""UPDATE dz_native_workflows SET state='uncertain',updated_at=now()
-                WHERE goal_id=$1 AND state='preparing'""",goal_id)
+            if plan.execution_mode=="dag_v1":
+                async with db.transaction():
+                    changed=await db.fetchval("""UPDATE dz_native_workflows SET state='uncertain',updated_at=now()
+                        WHERE goal_id=$1 AND state='preparing' RETURNING goal_id""",goal_id)
+                    if changed:
+                        await db.execute("""UPDATE dz_native_workflow_nodes SET state='blocked',
+                            error_code='dag_dispatch_unconfirmed',finished_at=now()
+                            WHERE goal_id=$1 AND state='pending'""",goal_id)
+            else:
+                await db.execute("""UPDATE dz_native_workflows SET state='uncertain',updated_at=now()
+                    WHERE goal_id=$1 AND state='preparing'""",goal_id)
         return {"goal_id":str(goal_id),"state":"uncertain","objective_verified":False}
     return {"goal_id":str(goal_id),"state":"scheduled","phases":len(plan.phases),"scheduled_wake_at":scheduled_at.isoformat(),
             "objective_verified":False}
@@ -855,6 +897,13 @@ async def workflow_status(owner,goal_id):
             raise HTTPException(404,"Workflow not found")
         phases=await db.fetch("""SELECT sequence,phase_id,report,report_sha256,created_at
             FROM dz_native_workflow_phases WHERE goal_id=$1 ORDER BY sequence""",goal_id)
+        mode=as_json(row["plan"]).get("execution_mode","serial")
+        from .native_dag import preview_available
+        dag_available=await preview_available(db)
+        node_states=[]
+        if mode=="dag_v1":
+            from .native_dag import public_nodes
+            node_states=await public_nodes(db,goal_id)
     results=[]
     for item in phases:
         report=as_json(item["report"])
@@ -864,13 +913,17 @@ async def workflow_status(owner,goal_id):
     from .mcp_durable_grants import status as grant_status,enabled as grant_enabled
     plan_phases=as_json(row["plan"])["phases"]
     next_due=None
-    if row["state"]=="active" and row["blocked_reason"]=="timed_phase_wait" and row["next_sequence"]<len(plan_phases):
+    if mode=="serial" and row["state"]=="active" and row["blocked_reason"]=="timed_phase_wait" and row["next_sequence"]<len(plan_phases):
         if row["next_sequence"]==0:
             next_due=row.get("scheduled_wake_at")
         else:
             due=phase_due_at(WorkflowPlan.model_validate(as_json(row["plan"])),row["next_sequence"],phases[-1]["created_at"] if phases else None)
             next_due=due.isoformat() if due is not None else None
-    return {"connector_grant":grant_status(row),"connector_grant_available":bool(grant_enabled() and row["state"]=="active" and row["next_sequence"]==0 and not row["cancel_requested"] and row.get("connector_grant") is None and as_json(row["plan"]).get("mcp_connection_ids")),
+    if mode=="dag_v1":
+        pending_due=[n["due_at"] for n in node_states if n["state"]=="pending" and n["due_at"] is not None]
+        next_due=min(pending_due) if pending_due else None
+    return {"execution_mode":mode,"durable_dag_preview_enabled":dag_available,**({"node_states":node_states} if mode=="dag_v1" else {}),
+            "connector_grant":grant_status(row),"connector_grant_available":bool(grant_enabled() and row["state"]=="active" and row["next_sequence"]==0 and not row["cancel_requested"] and row.get("connector_grant") is None and as_json(row["plan"]).get("mcp_connection_ids")),
             "goal_id":str(goal_id),"state":row["state"],"completed_phases":row["next_sequence"],
             "total_phases":len(plan_phases),"blocked_reason":row["blocked_reason"],
             "scheduled_wake_at":row.get("scheduled_wake_at") if row["state"]=="active" and row["next_sequence"]==0 else None,
@@ -880,6 +933,7 @@ async def workflow_status(owner,goal_id):
                 "objective":p["objective"],"wait_after_previous_minutes":p.get("wait_after_previous_minutes",0),
                 "wait_after_previous_seconds":p.get("wait_after_previous_seconds",0),
                 "expected_answer":p.get("expected_answer"),"depends_on":p.get("depends_on",[]),
+                **({"run_if":p.get("run_if"),"wait_after_dependencies_seconds":p.get("wait_after_dependencies_seconds",0)} if mode=="dag_v1" else {}),
                 "tool_chain":p.get("tool_chain"),
                 "required_artifact_names":p.get("required_artifact_names",[])[:20],
                 **({"required_tool_steps":p["required_tool_steps"]} if p.get("required_tool_steps") else {})} for p in plan_phases],
@@ -906,8 +960,11 @@ async def list_workflows(request:Request):
             to_jsonb(w)->>'scheduled_wake_at' AS scheduled_wake_at
             FROM dz_native_workflows w WHERE w.owner_id=$1
             ORDER BY updated_at DESC LIMIT 100""",owner)
-    return {"workflows":[{"goal_id":str(r["goal_id"]),
+        from .native_dag import preview_available
+        dag_available=await preview_available(db)
+    return {"durable_dag_preview_enabled":dag_available,"workflows":[{"goal_id":str(r["goal_id"]),
         "conversation_id":str(r["conversation_id"]),
+        "execution_mode":as_json(r["plan"]).get("execution_mode","serial"),
         "objective":as_json(r["plan"])["objective"][:4000],
         "state":r["state"],"completed_phases":r["next_sequence"],
         "total_phases":len(as_json(r["plan"])["phases"]),
@@ -924,7 +981,12 @@ async def status(goal_id:UUID,request:Request):
 
 async def cancel_workflow(owner,goal_id):
     async with _conversation_db() as db:
-        row=await db.fetchval("""UPDATE dz_native_workflows SET cancel_requested=TRUE,
+        async with db.transaction():
+            plan=await db.fetchval("""SELECT plan FROM dz_native_workflows WHERE owner_id=$1 AND goal_id=$2 FOR UPDATE""",owner,goal_id)
+            if plan and as_json(plan).get("execution_mode")=="dag_v1":
+                from .native_dag import cancel_nodes
+                return await cancel_nodes(db,owner,goal_id)
+            row=await db.fetchval("""UPDATE dz_native_workflows SET cancel_requested=TRUE,
             state=CASE WHEN state='inflight' THEN state ELSE 'cancelled' END,updated_at=now()
             WHERE owner_id=$1 AND goal_id=$2 AND state IN ('preparing','active','inflight')
             RETURNING state""",owner,goal_id)
@@ -1019,7 +1081,7 @@ def native_workflow_tools(*,owner,session_hash,conversation_id,request_id,
     dispatch_closed=False
 
     @tool
-    async def schedule_workflow(objective:str,phases:list[DispatchPhase],runtime:ToolRuntime,start_after_minutes:int=1,start_at:datetime|None=None,use_computer:bool=False,start_after_seconds:int|None=None)->dict:
+    async def schedule_workflow(objective:str,phases:list[DispatchPhase],runtime:ToolRuntime,start_after_minutes:int=1,start_at:datetime|None=None,use_computer:bool=False,start_after_seconds:int|None=None,execution_mode:Literal["serial","dag_v1"]="serial")->dict:
         """Propose or schedule an explicitly requested finite workflow of up to six phases.
         Use the real workflow tool for later starts or durable dependencies, not a foreground timer.
         The backend may return a reviewable draft requiring exact user confirmation before dispatch.
@@ -1042,7 +1104,13 @@ def native_workflow_tools(*,owner,session_hash,conversation_id,request_id,
         relevant context, required input artifacts or workspace paths, permitted operations, output
         names and success evidence. Use earlier dependencies to pass actual artifacts or observations;
         do not rely on another phase's conversation memory. Independent phases may be listed separately
-        but this engine executes them in stored order, not concurrently. Do not nest new schedules.
+        but serial mode executes them in stored order, not concurrently. For explicitly requested parallel
+        work, execution_mode=dag_v1 is an opt-in preview for deterministic pure tool chains only:
+        no agent inference, connected account, media, file, or Computer capability. Nodes need explicit
+        earlier depends_on IDs, may use wait_after_dependencies_seconds, and optional run_if referencing
+        a direct parent's selected boolean output (path=[] for a scalar boolean). Every join requires
+        all parents completed; skipped parents skip descendants, and failed parents block descendants.
+        Independent nodes can overlap subject to bounded shared capacity. Do not nest new schedules.
         For an explicitly requested dependency on an existing MCP action in this same chat, set wait_for_mcp_action_id to its exact ID; the worker waits for a completed provider receipt, not proof of external effect. Never invent IDs or execute the action from the workflow.
         Explicitly selected metered media tools may be used in deterministic finite plans.
         Authorized appearance changes may use
@@ -1075,7 +1143,7 @@ def native_workflow_tools(*,owner,session_hash,conversation_id,request_id,
                 await verify_authority(owner,session_hash)
                 # One exact-plan confirmation for unattended external actions,
                 # not a new approval for every invocation during execution.
-                direct = (dispatch_allowed and (not use_computer or allow_computer)
+                direct = (execution_mode=="serial" and dispatch_allowed and (not use_computer or allow_computer)
                           and not workflow_action_keys(phases)
                           and not any(p.tool_chain and any(t.tool in {"appearance_update","workspace_values_update","workspace_layout_update","shared_application_update"} for t in p.tool_chain.steps) for p in phases))
                 if direct and recovery_started_at is not None and start_at is None:
@@ -1087,11 +1155,11 @@ def native_workflow_tools(*,owner,session_hash,conversation_id,request_id,
                     if use_computer and not (allow_computer or draft_computer):
                         raise WorkflowAdmissionRejected(403,"workflow_computer_unavailable","Future isolated compute unavailable")
                     stage="plan_validation"
-                    draft=WorkflowPlan(objective=objective,phases=[WorkflowPhase.model_validate(p.model_dump()) for p in phases],
+                    draft=WorkflowPlan(objective=objective,execution_mode=execution_mode,phases=[WorkflowPhase.model_validate(p.model_dump()) for p in phases],
                         start_after_minutes=start_after_minutes,start_after_seconds=start_after_seconds,start_at=start_at,
                         conversation_id=conversation_id,request_id=request_id,
-                        attachment_ids=attachment_ids,mcp_connection_ids=mcp_connection_ids,
-                        allow_computer=bool(use_computer or allow_computer),client_surface=client_surface,client_timezone=client_timezone,
+                        attachment_ids=attachment_ids if execution_mode=="serial" else [],mcp_connection_ids=mcp_connection_ids if execution_mode=="serial" else [],
+                        allow_computer=bool(use_computer or (execution_mode=="serial" and allow_computer)),client_surface=client_surface,client_timezone=client_timezone,
                         allow_appearance=bool(appearance_ready and uses_appearance(phases)),
                         allow_media=bool(media_allowed and uses_media(phases)))
                     require_acceptance(draft)
@@ -1431,7 +1499,13 @@ async def wake(payload:WorkflowWake,request:Request):
         if payload.scope=="external":
             from .external_workflows import execute_phase as execute_external_phase
             return await execute_external_phase(payload.goal_id,request.app.state)
-        result=await execute_phase(payload.goal_id,request.app.state)
+        async with _conversation_db() as db:
+            mode=await db.fetchval("SELECT plan->>'execution_mode' FROM dz_native_workflows WHERE goal_id=$1",payload.goal_id)
+        if mode=="dag_v1":
+            from .native_dag import execute_wave
+            result=await execute_wave(payload.goal_id)
+        else:
+            result=await execute_phase(payload.goal_id,request.app.state)
     if result.get("state") in ("completed","blocked","uncertain","cancelled"):
         try:
             from .first_party_chat import publish_workflow_push
@@ -1523,6 +1597,8 @@ async def execute_phase(goal_id,app_state):
                 return {"goal_id":str(goal_id),"state":row["state"]}
             owner=row["owner_id"]
             lineage_token=current_event_lineage.set(tuple(row.get("event_lineage") or ()))
+            if as_json(row["plan"]).get("execution_mode")=="dag_v1":
+                raise HTTPException(409,"DAG workflow requires dependency-ready executor")
             recovering=row["state"]=="inflight"
             from .mcp_durable_grants import verify_authority as verify_workflow_authority
             async def authorize():

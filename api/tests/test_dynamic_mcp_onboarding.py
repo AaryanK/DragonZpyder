@@ -69,7 +69,7 @@ def test_independent_discovery_and_dynamic_action_binding(monkeypatch):
     install(monkeypatch)
     alias="c"+"a"*30
     account={"provider_id":"example","connection_id":alias,"status":"active",
-             "automatic_chat":True,"automatic_actions":True}
+             "automatic_chat":True,"automatic_actions":True,"scopes":["documents.read"]}
     manager=SimpleNamespace(list_connections=AsyncMock(return_value=[account]),
         grant_catalog=AsyncMock(return_value=broker.McpGrant(alias,config()["mcp_url"],
             frozenset({"service.example.com"}),{"Authorization":"Bearer synthetic"},
@@ -107,7 +107,7 @@ def test_followup_resolves_dynamic_action_without_model_rediscovery(monkeypatch)
     alias="c"+"a"*30
     other="c"+"b"*30
     account={"provider_id":"example","connection_id":alias,"status":"active",
-             "automatic_chat":True,"automatic_actions":True}
+             "automatic_chat":True,"automatic_actions":True,"scopes":["documents.read"]}
     manager=SimpleNamespace(list_connections=AsyncMock(return_value=[account]),
         grant_catalog=AsyncMock(return_value=broker.McpGrant(alias,config()["mcp_url"],
             frozenset({"service.example.com"}),{"Authorization":"Bearer synthetic"},

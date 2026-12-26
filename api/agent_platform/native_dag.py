@@ -1,0 +1,414 @@
+"""Opt-in dependency-ready native workflow preview.
+
+Every scheduled node is leased in PostgreSQL before execution. The initial
+executor deliberately admits only reviewed pure chains: no costly inference,
+remote effect, sandbox, artifact write, or credential. Future executors must
+provide their own proven effect reconciliation before adopting this lease
+protocol; do not treat expiry as proof a remote effect never happened.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+from datetime import timedelta
+from uuid import uuid4
+
+from fastapi import HTTPException
+
+from .workflow_chains import ChainFailure, ChainOutcomeUnconfirmed, ChainRef, execute_chain, read_ref
+
+log = logging.getLogger(__name__)
+# Conservative API-wide and owner-wide preview caps independent of worker slots.
+GLOBAL_LIMIT = 4
+OWNER_LIMIT = 2
+WAVE_LIMIT = 2
+LEASE_SECONDS = 90
+EXECUTE_SECONDS = 30
+MAX_ATTEMPTS = 2
+PURE_TOOLS = frozenset({"workflow_clock", "workflow_value", "workflow_compare", "workflow_sum",
+                        "workflow_assert", "workflow_table", "workflow_dataset"})
+TERMINAL = frozenset({"completed", "failed", "blocked", "skipped", "cancelled"})
+
+
+def enabled():
+    return os.getenv("DRAGONZPYDER_NATIVE_DAG_ENABLED") == "1"
+
+
+async def preview_available(db):
+    from .native_workflows import enabled as native_enabled
+    if not enabled() or not native_enabled() or not os.getenv("HATCHET_CLIENT_TOKEN"):
+        return False
+    return bool(await db.fetchval("""SELECT bool_and(COALESCE(
+        has_table_privilege(current_user,to_regclass(tbl),priv),false))
+        FROM unnest(ARRAY['dz_native_workflow_nodes','dz_native_workflow_node_attempts']) AS tbl
+        CROSS JOIN unnest(ARRAY['SELECT','INSERT','UPDATE']) AS priv"""))
+
+
+def condition_is_boolean(parent, predicate):
+    """Check the selected *parent output* against reviewed boolean shapes.
+
+    Do not infer a boolean type from arbitrary dynamic provider schemas.
+    An earlier chain's result may be a full envelope, result object or scalar.
+    """
+    ref = parent.tool_chain.result
+    step = next((s for s in parent.tool_chain.steps if s.id == ref.source), None)
+    path = ref.path + predicate.path
+    return step is not None and (
+        path == ["ok"] or
+        (step.tool in {"workflow_compare", "workflow_assert"} and path == ["result", "value"])
+    )
+
+
+def validate_dag(plan, contracts):
+    from .native_workflows import WorkflowPlanRejected
+    def deny(code):
+        raise WorkflowPlanRejected(code)
+    if not enabled():
+        deny("dag_preview_disabled")
+    if (plan.allow_computer or plan.allow_media or plan.allow_appearance or plan.attachment_ids
+        or plan.origin_artifacts or plan.workspace_snapshot or plan.mcp_connection_ids
+        or plan.include_event_context or plan.event_context is not None or plan.event_file_inspection):
+        deny("dag_preview_pure_only")
+    seen = {}
+    for phase in plan.phases:
+        if (phase.id in seen or len(set(phase.depends_on)) != len(phase.depends_on)
+                or not set(phase.depends_on) <= set(seen)):
+            deny("invalid_phase_dependencies")
+        chain = phase.tool_chain
+        if (chain is None or chain.monitor_condition is not None or chain.monitor_key is not None
+                or phase.required_workspace_paths or phase.required_input_artifact_names
+                or phase.required_artifact_names or phase.wait_for_mcp_action_id is not None):
+            deny("dag_preview_pure_only")
+        if any(s.tool not in PURE_TOOLS or s.tool not in contracts or contracts[s.tool].effect != "pure"
+               for s in chain.steps):
+            deny("dag_preview_pure_only")
+        if (phase.wait_after_previous_minutes or phase.wait_after_previous_seconds
+                or phase.wait_after_dependencies_seconds and not phase.depends_on):
+            deny("dag_wait_requires_dependencies")
+        if phase.run_if is not None:
+            predicate = phase.run_if
+            if (predicate.phase_id not in phase.depends_on
+                    or not condition_is_boolean(seen[predicate.phase_id], predicate)):
+                deny("dag_condition_requires_boolean_parent_output")
+        seen[phase.id] = phase
+
+
+async def initialize(db, goal_id, plan):
+    # Must run in the same transaction as the parent insert; schema absence
+    # rolls back admission before any scheduler or budget effect.
+    await db.executemany("""INSERT INTO dz_native_workflow_nodes(goal_id,phase_id,sequence)
+        VALUES($1,$2,$3)""", [(goal_id, p.id, i) for i, p in enumerate(plan.phases)])
+
+
+async def public_nodes(db, goal_id):
+    rows = await db.fetch("""SELECT phase_id,state,attempts,started_at,finished_at,due_at,error_code
+        FROM dz_native_workflow_nodes WHERE goal_id=$1 ORDER BY sequence""", goal_id)
+    return [{k: (v.isoformat() if k in {"started_at", "finished_at", "due_at"} and v is not None else v)
+             for k, v in row.items()} for row in rows]
+
+
+async def cancel_nodes(db, owner, goal_id):
+    # Caller holds the owner-filtered parent row lock. Pure work already in
+    # flight may finish locally but cannot commit receipts after cancellation.
+    state = await db.fetchval("""UPDATE dz_native_workflows SET cancel_requested=TRUE,
+        state='cancelled',updated_at=now() WHERE owner_id=$1 AND goal_id=$2
+        AND state IN ('preparing','active','inflight') RETURNING state""", owner, goal_id)
+    if state:
+        await db.execute("""UPDATE dz_native_workflow_node_attempts SET state='cancelled',
+            finished_at=now(),error_code='workflow_cancelled'
+            WHERE goal_id=$1 AND state='running'""", goal_id)
+        await db.execute("""UPDATE dz_native_workflow_nodes SET state='cancelled',
+            finished_at=now(),attempt_id=NULL,lease_until=NULL,error_code='workflow_cancelled'
+            WHERE goal_id=$1 AND state IN ('pending','running')""", goal_id)
+    return {"goal_id": str(goal_id), "state": state or "not_cancellable", "cancel_requested": bool(state)}
+
+
+async def _close_node(db, goal, phase_id, state, code):
+    await db.execute("""UPDATE dz_native_workflow_nodes SET state=$3,error_code=$4,
+        finished_at=now(),attempt_id=NULL,lease_until=NULL
+        WHERE goal_id=$1 AND phase_id=$2""", goal, phase_id, state, code)
+
+
+async def _block_goal(db, row, code):
+    goal = row["goal_id"]
+    await db.execute("""UPDATE dz_native_workflow_node_attempts SET state='cancelled',
+        finished_at=now(),error_code=$2 WHERE goal_id=$1 AND state='running'""", goal, code)
+    await db.execute("""UPDATE dz_native_workflow_nodes SET state='blocked',finished_at=now(),
+        error_code=$2,attempt_id=NULL,lease_until=NULL
+        WHERE goal_id=$1 AND state IN ('pending','running')""", goal, code)
+    await db.execute("""UPDATE dz_native_workflows SET state='blocked',blocked_reason=$2,updated_at=now() WHERE goal_id=$1 AND state IN ('active','inflight')""", goal, code)
+    return {"state":"blocked", "goal_id":str(goal), "reason":code}
+
+
+def _deps(phase, receipts):
+    return {ident: {"answer": receipts[ident]["answer"],
+                    "artifacts": [], "output": receipts[ident]["chain_output"]}
+            for ident in phase.depends_on}
+
+
+async def _project_terminal(db, row, nodes):
+    from .hatchet_library_events import publish
+    states = [n["state"] for n in nodes]
+    if not all(state in TERMINAL for state in states):
+        return None
+    goal = row["goal_id"]
+    failed = [n["phase_id"] for n in nodes if n["state"] in {"failed","blocked"}]
+    state = "blocked" if failed else "cancelled" if "cancelled" in states else "completed"
+    code = "dag_branch_failed" if failed else None
+    await db.execute("""UPDATE dz_native_workflows SET state=$2,blocked_reason=$3,
+        capacity_retry_at=NULL,updated_at=now()
+        WHERE goal_id=$1 AND state IN ('active','inflight')""", goal, state, code)
+    if state in {"completed","blocked"}:
+        await publish(db,owner=row["owner_id"],event_type="workflow.completed" if state=="completed" else "workflow.failed",
+                      subject=goal,data={} if state=="completed" else {"state":"blocked"})
+    return {"goal_id":str(goal),"state":state,"completed_phases":states.count("completed"),
+            "skipped_phases":states.count("skipped"),"objective_verified":False}
+
+
+async def claim_wave(goal):
+    """Short globally fenced claim; never hold a DB transaction during execution."""
+    from . import native_workflows as native
+    from .mcp_durable_grants import verify_authority
+    async with native._conversation_db() as db:
+        # Authority verification may use a second connection; avoid holding locks
+        # over that operation. Revalidate on each actual invocation and receipt.
+        row = await db.fetchrow("SELECT * FROM dz_native_workflows WHERE goal_id=$1",goal)
+        if row is None:
+            raise HTTPException(404,"Workflow not found")
+        if row["state"] not in ("active","inflight"):
+            return {"goal_id":str(goal),"state":row["state"]}, []
+        try:
+            await verify_authority(row,row["owner_id"],goal)
+            permitted = True
+        except Exception:
+            permitted = False
+        async with db.transaction():
+            await db.execute("SELECT pg_advisory_xact_lock(hashtextextended('dz-native-dag-admission-v1',0))")
+            row = await db.fetchrow("SELECT * FROM dz_native_workflows WHERE goal_id=$1 FOR UPDATE",goal)
+            if row["state"] not in ("active","inflight"):
+                return {"goal_id":str(goal),"state":row["state"]}, []
+            if row["cancel_requested"]:
+                return await cancel_nodes(db,row["owner_id"],goal), []
+            if not permitted:
+                return await _block_goal(db,row,"authority_unavailable"), []
+            try:
+                frozen = native.as_json(row["plan"])
+                if frozen.get("execution_mode")!="dag_v1" or native.plan_digest(frozen)!=row["plan_sha256"]:
+                    raise ValueError("plan integrity")
+                plan = native.WorkflowPlan.model_validate(frozen)
+                native.validate_plan(plan)
+                native.require_acceptance(plan)
+            except Exception:
+                return await _block_goal(db,row,"dag_plan_invalid_or_disabled"), []
+            now = await db.fetchval("SELECT clock_timestamp()")
+            start = row["scheduled_wake_at"]
+            if start is None:
+                return await _block_goal(db,row,"dag_start_unconfirmed"), []
+            nodes = [dict(r) for r in await db.fetch("""SELECT * FROM dz_native_workflow_nodes
+                WHERE goal_id=$1 ORDER BY sequence FOR UPDATE""",goal)]
+            if [n["phase_id"] for n in nodes] != [p.id for p in plan.phases]:
+                return await _block_goal(db,row,"dag_node_ledger_mismatch"), []
+            receipts = {}
+            for item in await db.fetch("""SELECT phase_id,sequence,report,report_sha256
+                FROM dz_native_workflow_phases WHERE goal_id=$1""",goal):
+                report=native.as_json(item["report"])
+                if native.plan_digest(report)!=item["report_sha256"] or item["sequence"]>=len(nodes) or nodes[item["sequence"]]["phase_id"]!=item["phase_id"]:
+                    return await _block_goal(db,row,"dag_receipt_integrity_failure"), []
+                receipts[item["phase_id"]]=report
+            if set(receipts)!={n["phase_id"] for n in nodes if n["state"]=="completed"}:
+                return await _block_goal(db,row,"dag_receipt_gap"), []
+            by_id={n["phase_id"]:n for n in nodes}
+            # Only the pure preview permits retry after lease expiry. An old
+            # attempt cannot commit because its token and lease are checked.
+            for n in nodes:
+                if n["state"]=="running" and n["lease_until"]<=now:
+                    await db.execute("""UPDATE dz_native_workflow_node_attempts SET state='expired',
+                        finished_at=now(),error_code='dag_lease_expired' WHERE goal_id=$1 AND phase_id=$2
+                        AND attempt_id=$3 AND state='running'""",goal,n["phase_id"],n["attempt_id"])
+                    if n["attempts"]>=MAX_ATTEMPTS:
+                        await _close_node(db,goal,n["phase_id"],"failed","dag_retry_exhausted")
+                        n.update(state="failed")
+                    else:
+                        await db.execute("""UPDATE dz_native_workflow_nodes SET state='pending',
+                            attempt_id=NULL,lease_until=NULL,error_code='dag_lease_expired',due_at=$3
+                            WHERE goal_id=$1 AND phase_id=$2""",goal,n["phase_id"],now+timedelta(seconds=1))
+                        n.update(state="pending",due_at=now+timedelta(seconds=1))
+            candidates=[]
+            due_times=[]
+            for phase,n in zip(plan.phases,nodes):
+                if n["state"]=="running":
+                    due_times.append(n["lease_until"])
+                if n["state"]!="pending":
+                    continue
+                parents=[by_id[d] for d in phase.depends_on]
+                if any(p["state"] in {"failed","blocked","cancelled"} for p in parents):
+                    await _close_node(db,goal,phase.id,"blocked","dag_dependency_failed")
+                    n.update(state="blocked")
+                    continue
+                if any(p["state"]=="skipped" for p in parents):
+                    await _close_node(db,goal,phase.id,"skipped","dag_dependency_skipped")
+                    n.update(state="skipped")
+                    continue
+                if any(p["state"]!="completed" for p in parents):
+                    continue
+                due=start if not parents else max(start,max(p["finished_at"] for p in parents)+timedelta(seconds=phase.wait_after_dependencies_seconds))
+                due=max(due,n["due_at"]) if n["due_at"] else due
+                if n["due_at"]!=due:
+                    await db.execute("UPDATE dz_native_workflow_nodes SET due_at=$3 WHERE goal_id=$1 AND phase_id=$2",goal,phase.id,due)
+                    n.update(due_at=due)
+                if due>now:
+                    due_times.append(due)
+                    continue
+                dependencies=_deps(phase,receipts)
+                if phase.run_if:
+                    try:
+                        val=read_ref(ChainRef(source="phase:"+phase.run_if.phase_id,path=["output",*phase.run_if.path]),
+                                     {"phase:"+k:v for k,v in dependencies.items()})
+                        if type(val) is not bool:
+                            raise ValueError("nonboolean")
+                    except Exception:
+                        await _close_node(db,goal,phase.id,"failed","dag_condition_invalid")
+                        n.update(state="failed")
+                        continue
+                    if val is not phase.run_if.equals:
+                        await _close_node(db,goal,phase.id,"skipped","dag_condition_false")
+                        n.update(state="skipped")
+                        continue
+                candidates.append((phase,n,dependencies))
+            terminal=await _project_terminal(db,row,nodes)
+            if terminal:
+                return terminal,[]
+            # The global lock makes count-and-claim atomic across all owners and
+            # API instances. No expired token can commit or retain a slot.
+            counts=await db.fetchrow("""SELECT count(*) AS total,
+                count(*) FILTER (WHERE w.owner_id=$1) AS owned
+                FROM dz_native_workflow_nodes n JOIN dz_native_workflows w USING(goal_id)
+                WHERE n.state='running' AND n.lease_until>$2""",row["owner_id"],now)
+            available=max(0,min(WAVE_LIMIT,GLOBAL_LIMIT-counts["total"],OWNER_LIMIT-counts["owned"]))
+            claims=[]
+            for phase,n,dependencies in candidates[:available]:
+                token=uuid4()
+                lease=now+timedelta(seconds=LEASE_SECONDS)
+                attempt=await db.fetchval("""UPDATE dz_native_workflow_nodes SET state='running',
+                    attempt_id=$3,attempts=attempts+1,lease_until=$4,started_at=$5,error_code=NULL
+                    WHERE goal_id=$1 AND phase_id=$2 AND state='pending' AND attempts<$6
+                    RETURNING attempts""",goal,phase.id,token,lease,now,MAX_ATTEMPTS)
+                if attempt is None:
+                    raise RuntimeError("DAG claim fence lost")
+                await db.execute("""INSERT INTO dz_native_workflow_node_attempts
+                    (goal_id,phase_id,attempt_id,attempt_number,state,started_at)
+                    VALUES($1,$2,$3,$4,'running',$5)""",goal,phase.id,token,attempt,now)
+                claims.append((phase,token,n["sequence"],dependencies,row["owner_id"],row["request_id"]))
+            if candidates and not claims:
+                due_times.append(now+timedelta(seconds=5))
+            if claims:
+                wake_at=min(now+timedelta(seconds=LEASE_SECONDS),*due_times) if due_times else now+timedelta(seconds=LEASE_SECONDS)
+            else:
+                wake_at=min(due_times) if due_times else now+timedelta(seconds=5)
+            # Same trusted Hatchet timed-wait maintenance contract as serial.
+            await db.execute("""UPDATE dz_native_workflows SET blocked_reason='timed_phase_wait',
+                capacity_retry_at=$2,updated_at=now() WHERE goal_id=$1""",goal,wake_at)
+            return {"goal_id":str(goal),"state":"active","reason":"timed_phase_wait","next_wake_at":wake_at.isoformat()},claims
+
+
+async def _run_node(goal, claim):
+    from . import native_workflows as native
+    from .mcp_durable_grants import verify_authority
+    from observability import operation_span
+    phase,token,sequence,dependencies,owner,request_id=claim
+
+    async def authorize():
+        async with native._conversation_db() as db:
+            row=await db.fetchrow("""SELECT w.* FROM dz_native_workflows w
+                JOIN dz_native_workflow_nodes n USING(goal_id)
+                WHERE w.goal_id=$1 AND w.owner_id=$2 AND w.state='active' AND NOT w.cancel_requested
+                AND n.phase_id=$3 AND n.state='running' AND n.attempt_id=$4 AND n.lease_until>clock_timestamp()""",
+                goal,owner,phase.id,token)
+        if row is None or not enabled():
+            raise PermissionError("DAG claim no longer authorized")
+        await verify_authority(row,owner,goal)
+
+    report=None
+    error=None
+    retryable=False
+    with operation_span("api.workflow.dag.node") as span:
+        span.set_attribute("dragonzpyder.goal_id",str(goal))
+        span.set_attribute("dragonzpyder.request_id",str(request_id))
+        span.set_attribute("dragonzpyder.workflow.phase_id",phase.id)
+        span.set_attribute("dragonzpyder.workflow.attempt_id",str(token))
+        try:
+            await authorize()
+            result=await asyncio.wait_for(execute_chain(phase.tool_chain,tools=[],dependencies=dependencies,
+                origin={},authorize=authorize,allow_computer=False),timeout=EXECUTE_SECONDS)
+            if phase.expected_answer is not None and not native.exact_phase_answer(result["answer"],phase.expected_answer):
+                raise ChainFailure("required_answer_mismatch")
+            if not set(phase.required_tool_steps)<=set(result["successful_step_ids"]):
+                raise ChainFailure("required_tool_step_unverified")
+            report={"answer":result["answer"][:4000],"artifacts":[],"tool_names":result["successful_tools"][:40],
+                    "failed_tool_count":result["failed_tool_count"],"chain_output":result["output"],
+                    "successful_step_ids":result["successful_step_ids"],"execution_kind":"tool_chain",
+                    "acceptance_verified":True,"objective_verified":False}
+            await authorize()
+        except PermissionError:
+            error="dag_authority_unavailable"
+        except TimeoutError:
+            error="dag_node_timeout"
+            retryable=True
+        except ChainOutcomeUnconfirmed:
+            # No external effects admitted, but do not silently reinterpret a
+            # contract-level unconfirmed receipt as successful execution.
+            error="dag_pure_receipt_unconfirmed"
+        except ChainFailure as exc:
+            error=str(exc)
+            if not error.startswith("chain_") and error not in {"required_answer_mismatch","required_tool_step_unverified"}:
+                error="dag_chain_failed"
+        except Exception:
+            error="dag_node_failed"
+        if error:
+            span.set_attribute("dragonzpyder.error_code",error)
+        async with native._conversation_db() as db:
+            async with db.transaction():
+                row=await db.fetchrow("""SELECT * FROM dz_native_workflows WHERE goal_id=$1
+                    AND owner_id=$2 FOR UPDATE""",goal,owner)
+                if row is None or row["state"]!="active" or row["cancel_requested"]:
+                    return
+                node=await db.fetchrow("""SELECT * FROM dz_native_workflow_nodes WHERE goal_id=$1
+                    AND phase_id=$2 AND attempt_id=$3 AND state='running' AND lease_until>clock_timestamp()
+                    FOR UPDATE""",goal,phase.id,token)
+                if node is None:
+                    return # Expired or cancelled attempt has no commit authority.
+                if error:
+                    attempt_state="retryable" if retryable and node["attempts"]<MAX_ATTEMPTS else "failed"
+                    await db.execute("""UPDATE dz_native_workflow_node_attempts SET state=$4,
+                        error_code=$5,finished_at=now() WHERE goal_id=$1 AND phase_id=$2 AND attempt_id=$3""",
+                        goal,phase.id,token,attempt_state,error)
+                    if attempt_state=="retryable":
+                        await db.execute("""UPDATE dz_native_workflow_nodes SET state='pending',attempt_id=NULL,
+                            lease_until=NULL,error_code=$3,due_at=now()+interval '1 second'
+                            WHERE goal_id=$1 AND phase_id=$2""",goal,phase.id,error)
+                    else:
+                        await _close_node(db,goal,phase.id,"failed",error)
+                else:
+                    await db.execute("""INSERT INTO dz_native_workflow_phases(goal_id,sequence,phase_id,report,report_sha256)
+                        VALUES($1,$2,$3,$4::jsonb,$5)""",goal,sequence,phase.id,json.dumps(report),native.plan_digest(report))
+                    await db.execute("""UPDATE dz_native_workflow_node_attempts SET state='completed',
+                        finished_at=now() WHERE goal_id=$1 AND phase_id=$2 AND attempt_id=$3""",goal,phase.id,token)
+                    await _close_node(db,goal,phase.id,"completed",None)
+                    await db.execute("UPDATE dz_native_workflows SET next_sequence=next_sequence+1 WHERE goal_id=$1",goal)
+                await db.execute("UPDATE dz_native_workflows SET updated_at=now(),capacity_retry_at=now() WHERE goal_id=$1",goal)
+
+
+async def execute_wave(goal):
+    """Hatchet-authenticated wake: bounded overlapping node executions."""
+    outcome,claims=await claim_wave(goal)
+    if not claims:
+        return outcome
+    results=await asyncio.gather(*(_run_node(goal,claim) for claim in claims),return_exceptions=True)
+    if any(isinstance(r,BaseException) for r in results):
+        # Storage/transport failure retains the attempt lease, not a success.
+        log.warning("DZ_DAG_NODE_COMMIT_UNCONFIRMED goal=%s",goal)
+    # Re-evaluate joins in next worker wake, not by invoking a second executor
+    # while holding the current Hatchet HTTP request.
+    return {"goal_id":str(goal),"state":"active"}

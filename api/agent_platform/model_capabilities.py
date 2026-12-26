@@ -100,3 +100,21 @@ def reviewed_profiles():
         return valid
     except (ValueError,TypeError,OverflowError):
         return []
+
+
+async def advertised_image_input(model_id: str, *, client: httpx.AsyncClient) -> bool:
+    """Use only the fixed trusted catalog, never a guessed slug or another model."""
+    try:
+        response = await client.get(CATALOG_URL,
+            params={"q": model_id, "supported_parameters": "tools"},
+            headers={"accept": "application/json"}, timeout=4.0, follow_redirects=False)
+        if response.status_code != 200 or len(response.content) > MAX_CATALOG_BYTES:
+            return False
+        catalog = response.json()
+        parse_tool_capability(catalog, model_id)
+        row = next(row for row in catalog["data"] if row.get("id") == model_id)
+        architecture = row.get("architecture")
+        modalities = architecture.get("input_modalities") if isinstance(architecture, dict) else None
+        return isinstance(modalities, list) and "image" in modalities and "text" in modalities
+    except (httpx.HTTPError, ModelCapabilityUnavailable, ValueError, TypeError, AttributeError, StopIteration):
+        return False

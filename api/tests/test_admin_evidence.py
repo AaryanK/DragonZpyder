@@ -1498,3 +1498,37 @@ def test_real_postgres_request_disposition_distinguishes_client_ack_approval_and
         finally:
             await db.close()
     asyncio.run(scenario())
+
+
+def test_admin_dispatch_projection_distinguishes_exact_markers_from_nested_callbacks_and_approval():
+    from admin_evidence import request_operation_projection, request_tool_activity_projection
+    ids = ["a"*32, "b"*32, "c"*32, "d"*32]
+    callbacks=[
+        {"source":"chat","operation_id":ids[0],"kind":"tool","family":"mcp_capability","outcome":"failed"},
+        {"source":"chat","operation_id":ids[0],"kind":"tool","family":"mcp_capability","outcome":"failed"},
+        {"source":"chat","operation_id":ids[1],"kind":"tool","family":"discover_workflow_tools","outcome":"approval_required"},
+        {"source":"chat","operation_id":ids[2],"kind":"tool","family":"computer_capability","outcome":"returned"},
+        {"source":"chat","operation_id":ids[3],"kind":"tool","family":"computer_capability","outcome":"unknown"},
+        {"source":"chat","operation_id":None,"kind":"tool","family":"other","outcome":"unknown"},
+    ]
+    boundaries=[{"source":"chat","operation_id":v,"stage":"tool_dispatch","outcome":"attempted"} for v in ids[:3]]
+    boundaries += [
+        {"source":"chat","operation_id":ids[0],"stage":"mcp_describe","outcome":"denied"},
+        {"source":"chat","operation_id":ids[1],"stage":"tool_dispatch","outcome":"unknown"},
+    ]
+    sources={"callback_events":{"state":"available","rows":callbacks},
+             "subsystem_boundaries":{"state":"available","rows":boundaries}}
+    row=request_tool_activity_projection(sources)["rows"][0]
+    assert row["observed_dispatch_ids"]==3
+    assert row["denied_dispatches"]==1 and row["failed_dispatches"]==0
+    assert row["approval_required_dispatches"]==1 and row["returned_dispatches"]==1
+    assert row["approval_with_unconfirmed_observation_dispatches"]==1
+    assert row["mcp_dispatches"]==row["computer_dispatches"]==row["native_dispatches"]==1
+    assert row["unlinked_callback_rows"]==1 and row["correlated_without_dispatch_marker"]==1
+    summary,operations=request_operation_projection(sources)
+    assert summary["rows"][0]["observed_approval_operations"]==1
+    assert summary["rows"][0]["approval_with_unconfirmed_effect_operations"]==1
+    assert summary["rows"][0]["observed_failed_operations"]==0
+    approval=next(r for r in operations["rows"] if r["operation_id"]==ids[1])
+    assert approval["approval_observed"] and approval["effect_unconfirmed_observed"]
+    assert request_tool_activity_projection({})["state"]=="unavailable"

@@ -32,7 +32,7 @@ def encoded_size(value) -> int:
 
 
 def preflight_gateway_payload(payload, *, model, expanded, output_ceiling,
-                              voice_stream=False):
+                              voice_stream=False, allow_native_images=False):
     """Check the serialized model-facing shape; do not mutate the payload."""
     limit = MAX_AGENT_REQUEST_BYTES if expanded else SCOPED_REQUEST_BYTES
     try:
@@ -40,7 +40,7 @@ def preflight_gateway_payload(payload, *, model, expanded, output_ceiling,
             raise AgentProtocolError(413, "Inference request payload exceeds byte budget")
         normalized = ({**payload, "stream": False}
                       if voice_stream and payload.get("stream") is True else payload)
-        body = validate_agent_body(normalized, [model])
+        body = validate_agent_body(normalized, [model], allow_native_images=allow_native_images)
         if type(output_ceiling) is int and body["max_tokens"] > output_ceiling:
             raise AgentProtocolError(400, "Output token limit exceeds configured model budget")
     except AgentProtocolError as exc:

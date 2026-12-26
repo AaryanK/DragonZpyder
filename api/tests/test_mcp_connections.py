@@ -99,8 +99,11 @@ class FakeConn:
             row=self.pool.attempts.get(args[0])
             if not row or row["owner_id"]!=args[1] or row["session_hash"]!=args[2] or row["expires_at"]<=m._NOW():
                 return None
-            if len(args)==4 and (row["native_challenge"]!=args[3] or row["native_callback"] is None):
-                return None
+            if len(args)==4:
+                if "provider_id=$4" in query:
+                    if row["provider_id"]!=args[3]:return None
+                elif row["native_challenge"]!=args[3] or row["native_callback"] is None:
+                    return None
             if "native_challenge IS NULL" in query and row["native_challenge"] is not None:
                 return None
             return self.pool.attempts.pop(args[0])
@@ -1498,3 +1501,115 @@ def test_owner_connection_readiness_revalidates_one_reviewed_schema_without_invo
     response=client.post(path,headers=headers,json={})
     assert response.json()["error_code"]=="mcp_token_refresh_failed" and response.json()["reconnect_required"] is False
     assert discovery.await_count==1
+
+
+def test_google_web_attempt_cancel_is_owner_session_provider_bound_and_one_time(monkeypatch):
+    # The offline MCP CI installs pytest without pytest-asyncio.
+    async def exercise():
+        env(monkeypatch)
+        monkeypatch.setenv("DRAGONZPYDER_GOOGLE_WORKSPACE_MCP_ENABLED", "1")
+        monkeypatch.setenv("DZ_GOOGLE_WORKSPACE_CLIENT_ID", "google-fixture-client")
+        monkeypatch.setenv("DZ_GOOGLE_WORKSPACE_CLIENT_SECRET", "synthetic-secret")
+        monkeypatch.setenv("DRAGONZPYDER_NATIVE_MCP_OAUTH_ENABLED", "1")
+        pool=FakePool()
+        manager=m.OAuthConnectionManager(pool,m.CredentialCipher())
+        state="a"*54
+        attempt=m._digest(state)
+        owner="owner-one"
+        sess="s"*40
+        pool.attempts[attempt]={"owner_id":owner,"session_hash":m._digest(sess),"provider_id":"googlegmail",
+                                "expires_at":m._NOW()+timedelta(minutes=10),"native_challenge":None,"native_callback":None}
+        assert not await manager.cancel_google_web_attempt(owner="owner-two",session_secret=sess,provider_id="googlegmail",attempt_id=attempt)
+        assert not await manager.cancel_google_web_attempt(owner=owner,session_secret="z"*40,provider_id="googlegmail",attempt_id=attempt)
+        assert not await manager.cancel_google_web_attempt(owner=owner,session_secret=sess,provider_id="googledrive",attempt_id=attempt)
+        pool.attempts[attempt]["native_challenge"]="n"*43
+        assert not await manager.cancel_google_web_attempt(owner=owner,session_secret=sess,provider_id="googlegmail",attempt_id=attempt)
+        pool.attempts[attempt]["native_challenge"]=None
+        assert await manager.cancel_google_web_attempt(owner=owner,session_secret=sess,provider_id="googlegmail",attempt_id=attempt)
+        assert not await manager.cancel_google_web_attempt(owner=owner,session_secret=sess,provider_id="googlegmail",attempt_id=attempt)
+        with pytest.raises(m.ConnectionDenied):
+            await manager.finish(owner=owner,session_secret=sess,state=state,code="synthetic-code")
+
+    asyncio.run(exercise())
+
+
+def test_fresh_foreground_automatic_read_uses_exact_service_schema_and_bounded_retry(manager, monkeypatch):
+    from collections import OrderedDict
+    from agent_platform import mcp_managed_catalog as managed
+    from agent_platform import mcp_network_boundary as boundary
+    from agent_platform.mcp_primitive import unified_mcp_tool
+    from agent_platform.mcp_broker import tool_alias
+    import json
+    service, pool=manager
+    schema={"type":"object","properties":{"q":{"type":"string"}},"required":["q"],"additionalProperties":False}
+    calls=[]
+    def sdk_fail():
+        return boundary.ProviderOperationFailure("transport_connect")
+    async def sdk(grants,max_tools=1):
+        grant=grants[0]
+        calls.append(("discover",grant.provider_id))
+        assert grant.capability_ids=={"lookup"}
+        if len(calls)==1:raise sdk_fail()
+        tool=boundary.RestrictedTool(grant,{"name":"lookup","schema":schema,"description":"Find documents"})
+        tool.name=tool_alias(grant.provider_id,"lookup")
+        return [tool]
+    async def remote(operation):
+        calls.append(("invoke",operation["grant"]["provider_id"]))
+        assert operation["name"]=="lookup" and operation["arguments"]=={"q":"fixture"}
+        return {"records":["verified fixture"]}
+    monkeypatch.setattr(managed,"_SCHEMA_CACHE",OrderedDict())
+    monkeypatch.setattr(managed,"discover_granted_mcp_tools",sdk)
+    monkeypatch.setattr(boundary,"run_operation",remote)
+    async def authorize():return None
+    async def run():
+        _, archive=await connect(service,provider="archive")
+        _, library=await connect(service,provider="library")
+        await service.set_automatic_chat("owner-one",archive,True)
+        await service.set_automatic_chat("owner-one",library,True)
+        monkeypatch.setattr(boundary,"enabled",lambda:True)
+        rows=await service.list_connections("owner-one")
+        reviewed=m.reviewed_providers()
+        auto=managed.automatic_chat_accounts(rows,[],reviewed)
+        assert set(auto)=={archive,library}
+        assert managed.automatic_chat_accounts(rows,[archive],reviewed)==()
+        assert managed.automatic_chat_accounts(rows,[],reviewed,selected_only=True)==()
+        assert managed.automatic_chat_accounts(await service.list_connections("owner-two"),[],reviewed)==()
+        # No provider I/O at admission, including a fresh consented chat.
+        tools=await managed.managed_catalog_tools(manager=service,owner="owner-one",selected_account_ids=[],
+            automatic_account_ids=auto,authorize=authorize,objective="find archive documents")
+        primitive=unified_mcp_tool(tools)[0]
+        assert calls==[]
+        assert "archive" in primitive.description and "lookup" in primitive.description
+        async def dispatch(operation,arguments):
+            return await primitive.ainvoke({"type":"tool_call","name":"mcp","id":"fixture","args":{"operation":operation,"arguments":arguments}})
+        found=json.loads((await dispatch("search_tools",{"query":"archive lookup"})).content)
+        assert found[0]["provider_id"]==archive and found[0]["service"]=="archive"
+        assert found[0]["input_schema"]==schema
+        assert found[0]["schema_sha256"]==managed.schema_digest(schema)
+        assert calls==[("discover",archive),("discover",archive)]
+        # Cached schema resolves after fresh grant; malformed arguments never
+        # invoke a provider. A valid reviewed request performs one read.
+        malformed=json.loads((await dispatch("invoke_tool",{"provider_id":archive,"tool_name":"lookup","arguments":{"wrong":"fixture"}})).content)
+        assert malformed["error_code"]=="invalid_arguments" and malformed["executed"] is False
+        assert calls==[("discover",archive),("discover",archive)]
+        result=json.loads((await dispatch("invoke_tool",{"provider_id":archive,"tool_name":"lookup","arguments":{"q":"fixture"},"schema_sha256":found[0]["schema_sha256"]})).content)
+        assert result["result"]=={"records":["verified fixture"]}
+        assert calls[-1]==("invoke",archive)
+        await service.set_automatic_chat("owner-one",archive,False)
+        denied=await dispatch("invoke_tool",{"provider_id":archive,"tool_name":"lookup","arguments":{"q":"fixture"},"schema_sha256":found[0]["schema_sha256"]})
+        assert denied.status=="error" and "mcp_consent_denied" in denied.content
+        assert calls.count(("invoke",archive))==1
+        rows=await service.list_connections("owner-one")
+        assert managed.automatic_chat_accounts(rows,[],reviewed)==(library,)
+        bad=[{**row,"scopes":[]} for row in rows]
+        assert managed.automatic_chat_accounts(bad,[],reviewed)==()
+        explicit=await managed.managed_catalog_tools(manager=service,owner="owner-one",selected_account_ids=[archive],
+            authorize=authorize,objective="archive lookup")
+        search=next(tool for tool in explicit if tool.name=="search_tools")
+        assert all(item["provider_id"]==archive for item in search.invoke({"query":"lookup"}))
+        scoped=managed.app_directory_tools(manager=service,owner="owner-one",selected_account_ids=[archive],
+            selected_only=True,authorize=authorize,live_actions=set())
+        assert "request_app_connection" not in {tool.name for tool in scoped}
+        status=await scoped[0].ainvoke({"query":""})
+        assert next(x for x in status if x["service"]=="library")["access"]=="not_selected"
+    asyncio.run(run())

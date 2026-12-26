@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Annotated
 
 from langchain_core.messages import ToolMessage
@@ -46,8 +47,11 @@ def unified_mcp_tool(delegated_tools):
     async def mcp(operation: str, arguments: dict,
                   tool_call_id: Annotated[str, InjectedToolCallId]) -> ToolMessage:
         """Use connected apps only when the user task needs them.
-        Pass operation and its arguments object. Prefer search_tools(query, limit)
-        for reads; search_apps(query, limit, offset) or list_app_tools(service)
+        Pass operation and its arguments object. For a reviewed read route
+        listed below, describe_tool first with its exact account ID and name;
+        otherwise search_tools(query, limit) finds authorized read routes and
+        may include the leading exact schema and hash. Use that schema directly;
+        never guess required arguments. search_apps(query, limit, offset) or list_app_tools(service)
         for account/capability discovery only when needed. describe_tool(provider_id,
         tool_name) returns the exact schema. invoke_tool(provider_id, tool_name,
         arguments, optional schema_sha256) executes a reviewed read; the backend
@@ -62,6 +66,35 @@ def unified_mcp_tool(delegated_tools):
         """
         if operation not in bound:
             raise ToolException("MCP operation is unavailable for this request")
+        if operation == "search_tools":
+            found=await call(operation,arguments,tool_call_id)
+            if found.status=="error" or "describe_tool" not in bound:
+                return found
+            # Managed search supplies a trusted marker only for a clear leading
+            # reviewed read. Resolve just that schema, with live authorization,
+            # in this same model call. Ambiguous search remains metadata-only.
+            try:
+                rows=json.loads(found.content)
+                top=rows[0] if isinstance(rows,list) and rows else None
+                valid=isinstance(top,dict) and top.get("resolve_schema") is True and top.get("permission")=="reviewed_read_only"
+                if valid:
+                    schema=await call("describe_tool",{"provider_id":top["provider_id"],"tool_name":top["tool_name"]},tool_call_id)
+                    info=json.loads(schema.content)
+                    if (schema.status!="error" and isinstance(info,dict) and
+                            info.get("permission")=="reviewed_read_only" and info.get("provider_id")==top["provider_id"] and
+                            info.get("tool_name")==top["tool_name"] and isinstance(info.get("input_schema"),dict)
+                            and isinstance(info.get("schema_sha256"),str) and re.fullmatch(r"[a-f0-9]{64}",info["schema_sha256"])):
+                        top.update(input_schema=info["input_schema"],schema_sha256=info["schema_sha256"],
+                                   description=info.get("description",""))
+                    elif isinstance(info,dict) and isinstance(info.get("error_code"),str):
+                        # Never discard a typed local/provider denial just
+                        # because this was an optional read schema lookup.
+                        top["schema_error"]={k:info[k] for k in ("error_code","message","retryable","reconnect_required") if k in info}
+                    top.pop("resolve_schema",None)
+                    return found.model_copy(update={"content":json.dumps(rows,ensure_ascii=False)})
+            except (ValueError,TypeError,KeyError):
+                pass
+            return found
         if operation == "invoke_tool" and not arguments.get("schema_sha256"):
             # Resolve only the exact requested capability. The original broker
             # verifies the current schema again at dispatch and rejects mutations.
@@ -83,8 +116,32 @@ def unified_mcp_tool(delegated_tools):
             digest = info.get("schema_sha256")
             if not isinstance(digest, str) or len(digest) != 64:
                 raise ToolException("MCP schema digest unavailable")
+            # Do not spend another provider invocation on guessed or invalid
+            # arguments when the exact schema is already available.
+            actual=info.get("input_schema")
+            if isinstance(actual,dict):
+                try:
+                    from jsonschema.validators import validator_for
+                    from referencing import Registry
+                    validator=validator_for(actual)
+                    validator.check_schema(actual)
+                    validator(actual,registry=Registry()).validate(arguments.get("arguments"))
+                except Exception:
+                    return schema.model_copy(update={"content":json.dumps({**info,"status":"failed",
+                        "error_code":"invalid_arguments","executed":False,
+                        "message":"Correct the arguments using this exact reviewed input schema."})})
             arguments = {**arguments, "schema_sha256": digest}
         return await call(operation, arguments, tool_call_id)
 
+    # A local manifest hint costs no extra model tool or remote discovery.
+    # Only metadata built by the managed server catalog is accepted here.
+    routes=(getattr(bound.get("search_tools"),"metadata",None) or {}).get("dz_mcp_read_routes",[])
+    clean=[]
+    for entry in routes[:3] if isinstance(routes,list) else []:
+        if isinstance(entry,dict) and all(isinstance(entry.get(k),str) for k in ("provider_id","service","tool_name")) and all(
+            re.fullmatch(pattern,entry[k]) for k,pattern in (("provider_id",r"[a-z][a-z0-9_-]{0,30}"),("service",r"[a-z][a-z0-9_-]{0,30}"),("tool_name",r"[A-Za-z0-9_.:-]{1,160}"))):
+            clean.append({k:entry[k] for k in ("provider_id","service","tool_name")})
+    if clean:
+        mcp.description+="\nRelevant reviewed read routes for this objective (not permission to skip live schema/authority checks): "+json.dumps(clean,separators=(",",":"))
     mcp.handle_tool_error = True
     return [mcp]

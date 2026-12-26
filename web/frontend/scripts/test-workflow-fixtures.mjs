@@ -49,3 +49,17 @@ test("workflow review reflects server second-precision precedence and rejects co
  assert.equal(validWorkflowReview({...record,plan:{...record.plan,start_after_seconds:null,start_at:"2027-01-01T09:00:00Z"}},rid,cid),true);
  assert.equal(validWorkflowReview({...record,plan:{...record.plan,phases:[{id:"one",objective:"Invalid first wait",wait_after_previous_seconds:1}]}},rid,cid),false);
 });
+
+test("DAG workflow review accepts exact finite topology and rejects inconsistent conditions",async()=>{
+ const {validWorkflowReview}=await import("../src/transcript-store.js");
+ const cid="00000000-0000-4000-8000-000000000251",rid="00000000-0000-4000-8000-000000000252";
+ const tool_chain={steps:[{id:"calculate",tool:"workflow_compare",arguments:{left:1,right:1}}],result:{source:"calculate",path:["result","value"]}};
+ const root={id:"root",objective:"Compare",depends_on:[],tool_chain,required_artifact_names:[]};
+ const branch={id:"branch",objective:"Follow result",depends_on:["root"],run_if:{phase_id:"root",path:[],equals:true},wait_after_dependencies_seconds:3,tool_chain,required_artifact_names:[]};
+ const plan={request_id:rid,conversation_id:cid,objective:"Synthetic DAG",execution_mode:"dag_v1",start_after_minutes:1,attachment_ids:[],mcp_connection_ids:[],allow_computer:false,phases:[root,branch]};
+ const record={kind:"finite",digest:"a".repeat(64),expires_at:new Date().toISOString(),plan};
+ assert.equal(validWorkflowReview(record,rid,cid),true);
+ for(const phases of [[branch,root],[root,{...branch,depends_on:[]}],[root,{...branch,run_if:{phase_id:"root",path:[],equals:"true"}}],[root,{...branch,wait_after_previous_seconds:3}],[root,{...branch,required_artifact_names:["file.txt"]}]])assert.equal(validWorkflowReview({...record,plan:{...plan,phases}},rid,cid),false);
+ assert.equal(validWorkflowReview({...record,plan:{...plan,allow_computer:true}},rid,cid),false);
+ assert.equal(validWorkflowReview({...record,plan:{...plan,execution_mode:"unknown"}},rid,cid),false);
+});

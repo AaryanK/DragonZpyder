@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { renderMarkdown } from "./markdown.js";
 import { useWorkspaceState, workspaceState, patchWorkspace, setWorkspaceDraft, setWorkspaceConsent, setExecutionStrategy } from "./runtime.jsx";
 import {readUiPreferences,saveUiPreferences} from "./ui-preferences.js";
-import { CommandPalette, QuickAddMenu, WorkspaceHub, SidebarToggle, ModeSwitchConfirm, useModalFocus } from "./WorkspaceControls.jsx";
+import { CommandPalette, QuickAddMenu, ChatAppScope, WorkspaceHub, SidebarToggle, ModeSwitchConfirm, useModalFocus } from "./WorkspaceControls.jsx";
 import { WorkspaceCenter } from "./WorkspaceCenter.jsx";
 import { NativeMcpCenter, McpConnectionInline } from "./NativeMcpCenter.jsx";
 import { ReadOnlyArtifactPreview, ArtifactPreviewWorkspace, ArtifactEditorWorkspace, supportsArtifactPreview, supportsArtifactEditing } from "./NativeFileLibrary.jsx";
@@ -12,7 +12,7 @@ import "./workspace-center.css";
 import { UiIcon } from "./UiIcon.jsx";
 import {useProductAppearance} from "./ProductAppearance.jsx";
 import {AppearanceEditor} from "./AppearanceSettings.jsx";
-import {LuminousShell,LuminousWelcome,LuminousContextPanel,shellText} from "./LuminousShell.jsx";
+import {LuminousShell,LuminousWelcome,LuminousContextPanel,shellText,useCompactViewport} from "./LuminousShell.jsx";
 import {extractGenerativeUI,GenerativeUI} from "./GenerativeUI.jsx";
 import {McpActionReview} from "./McpActionReview.jsx";
 import {WorkflowReview} from "./WorkflowReview.jsx";
@@ -180,6 +180,16 @@ export function PersonalTemplate() {
   // the explicit V3 rollback URL is evaluated after mounting.
   const [v4,setV4]=React.useState(false);
   const [contextOpen,setContextOpen]=React.useState(false);
+  const compactHead=useCompactViewport(820),[headMoreOpen,setHeadMoreOpen]=React.useState(false);
+  const headMoreRef=React.useRef(null),headMoreToggle=React.useRef(null);
+  React.useEffect(()=>{setHeadMoreOpen(false);},[compactHead]);
+  React.useEffect(()=>{
+    if(!v4||!compactHead||!headMoreOpen)return;
+    const outside=e=>{if(!headMoreRef.current?.contains(e.target))setHeadMoreOpen(false);};
+    const escape=e=>{if(e.key==="Escape"){e.preventDefault();e.stopPropagation();setHeadMoreOpen(false);headMoreToggle.current?.focus();}};
+    document.addEventListener("pointerdown",outside);document.addEventListener("keydown",escape,true);
+    return()=>{document.removeEventListener("pointerdown",outside);document.removeEventListener("keydown",escape,true);};
+  },[v4,compactHead,headMoreOpen]);
   const [surface,setSurface]=React.useState("chat");
   const [providerFocus,setProviderFocus]=React.useState("");
   const secondaryRef=React.useRef(null),voiceDialogRef=React.useRef(null);
@@ -206,7 +216,7 @@ export function PersonalTemplate() {
   const profileAccount={receipt:appearance.receipt,pending:appearance.pending,error:appearance.error,loading:!!state.session&&!appearance.receipt&&!appearance.error,discovery:appearance.receipt?.preferences?.adaptiveTaskDiscovery===true,setTaskProfile:appearance.setTaskProfile};
   const desk=useWorkspaceDesk(state,v4,appearance.receipt?.preferences?.workspacePreset||"auto",appearance.receipt?.preferences?.adaptiveSuggestions??true,appearance.receipt?.feedback||{},appearance.feedback,appearance.receipt?.preferences?.taskWorkspaceProfiles||{},profileAccount);
   const previewDesk=value=>{if(surface==="chat"&&desk.propose(value))setContextOpen(false);};
-  React.useEffect(()=>{if(v4&&state.firstParty&&state.session){const panel=new URLSearchParams(location.search).get("panel");if(panel==="memory"||panel==="connections")setSurface(panel);}},[v4,state.firstParty,Boolean(state.session)]);
+  React.useEffect(()=>{if(v4&&state.firstParty&&state.session){const panel=new URLSearchParams(location.search).get("panel");if(["memory","connections","approvals"].includes(panel))setSurface(panel);}},[v4,state.firstParty,Boolean(state.session),state.profile?.id]);
   React.useEffect(()=>{if(!v4)return;const escape=e=>{if(e.key!=="Escape"||e.defaultPrevented||Array.from(document.querySelectorAll("[aria-modal=true]")).some(el=>el.getClientRects().length>0))return;if(contextOpen){setContextOpen(false);requestAnimationFrame(()=>document.querySelector(".v4-panel-toggle")?.focus());}else if(surface!=="chat")showChat();};window.addEventListener("keydown",escape);return()=>window.removeEventListener("keydown",escape);},[v4,surface,contextOpen]);
   React.useEffect(()=>{if(appearance.receipt)setTheme(appearance.effectiveTheme);},[appearance.receipt,appearance.effectiveTheme]);
   React.useEffect(()=>{setV4(new URLSearchParams(window.location.search).get("ui")!=="v3");},[]);
@@ -222,7 +232,7 @@ export function PersonalTemplate() {
   const t=key=>shellText(locale,key);
   // Stay compact while history hydrates; otherwise a new user's advanced
   // disclosure can flash open and change beneath their first click.
-  const firstRun=state.firstParty&&!state.conversations.length&&!state.conversationId;
+  const firstRun=!state.routingResolved||(state.firstParty&&!state.conversations.length&&!state.conversationId);
   const chatTitle=state.conversations.find(c=>c.id===state.conversationId)?.title||t("New chat");
   React.useEffect(()=>setTheme(readUiPreferences().theme),[]);
   function toggleTheme(){const next=theme==="light"?"dark":"light";if(appearance.receipt){void appearance.update({theme:next});return;}if(v4&&state.firstParty&&state.session){patchWorkspace({toast:"Account appearance is unavailable. Try again in Settings."});return;}saveUiPreferences({...readUiPreferences(),theme:next});setTheme(next);}
@@ -283,8 +293,17 @@ export function PersonalTemplate() {
       <header className="workspace-head">
         <button className="icon-btn mobile-only" id="open-sidebar" onClick={()=>patchWorkspace({sidebarOpen:true})} aria-label="Open sidebar"><UiIcon name="menu"/></button>
         <SidebarToggle />
-        <div className="workspace-heading"><div className="workspace-breadcrumb">{v4&&state.firstParty&&state.session&&!state.archiveSelected&&state.conversationId&&typeof state.renameCurrentConversation==="function"?<ConversationTitleEditor key={state.conversationId} id={state.conversationId} title={chatTitle} rename={state.renameCurrentConversation}/>:<strong>{v4?chatTitle:"Personal"}</strong>}</div><div className="runtime-status"><span id="status-dot" data-state={state.runtime.mode||undefined} className={"status-dot "+(state.runtime.mode||"")}></span><span id="status-text" lang={locale} role="status">{t(state.runtime.text)}</span></div></div>
-        <div className="head-actions">{v4&&surface==="chat"&&desk.session&&<button type="button" className="dz-desk-open" aria-label="Preview research desk" title="Preview research desk" onClick={()=>previewDesk(DEFAULT_DESK)}><UiIcon name="panel" size={18}/></button>}{v4&&surface==="chat"&&desk.session&&!desk.layout&&<button type="button" className="dz-desk-open" disabled={desk.accountPreset!=="auto"} aria-pressed={!desk.autoAllowed} onClick={desk.toggleAutomatic} title={desk.autoAllowed?"Disable automatic layouts":"Enable automatic layouts"}>{desk.autoAllowed?"Auto":"Manual"}</button>}{v4&&!desk.layout&&<button type="button" className="v4-panel-toggle" aria-expanded={contextOpen} aria-controls="v4-context" aria-label="Toggle assistant panel" onClick={()=>setContextOpen(x=>!x)}><UiIcon name="panel"/></button>}<button type="button" className="dz-command-trigger" id="dz-command-trigger" title="Search commands · Ctrl/⌘ K" aria-label="Open command palette" onClick={() => window.dispatchEvent(new Event("dragonzpyder:command-open"))}><UiIcon name="search"/></button><button className="theme-toggle" id="workspace-theme-toggle" type="button" onClick={toggleTheme} aria-pressed={theme==="dark"} aria-label={theme==="light"?"Switch to dark appearance":"Switch to light appearance"} title="Toggle appearance"><span id="workspace-theme-icon" aria-hidden="true"><UiIcon name="moon" className="dz-theme-moon"/><UiIcon name="sun" className="dz-theme-sun"/></span></button> <button className="ghost-btn" id="approvals-top" onClick={()=>state.openApprovals?.()}>Approvals</button><button type="button" className="dz-mobile-new" aria-label="New conversation" onClick={() => document.getElementById("new-chat")?.click()}><UiIcon name="edit"/></button><button className="profile-btn" id="profile-button" onClick={()=>patchWorkspace({profileMenuOpen:!state.profileMenuOpen})} aria-label="Account menu" aria-expanded={Boolean(state.profileMenuOpen)}><span id="profile-initial" aria-hidden="true" hidden={avatar}>{state.session?initials:<UiIcon name="user"/>}</span><img id="profile-avatar" alt="" src={avatar?"/dz/identity/v1/avatar":undefined} hidden={!avatar} onError={()=>setAvatarFailed(true)} referrerPolicy="no-referrer"/></button></div>
+        <div className="workspace-heading"><div className="workspace-breadcrumb">{v4&&state.firstParty&&state.session&&!state.archiveSelected&&state.conversationId&&typeof state.renameCurrentConversation==="function"?<ConversationTitleEditor key={state.conversationId} id={state.conversationId} title={chatTitle} rename={state.renameCurrentConversation}/>:<strong title={v4?chatTitle:"Personal"}>{v4?chatTitle:"Personal"}</strong>}</div><div className="runtime-status"><span id="status-dot" data-state={state.runtime.mode||undefined} className={"status-dot "+(state.runtime.mode||"")}></span><span id="status-text" lang={locale} role="status" title={t(state.runtime.text)}>{t(state.runtime.text)}</span></div></div>
+        <div className="head-actions">
+          {v4&&!desk.layout&&<button type="button" className="v4-panel-toggle" aria-expanded={contextOpen} aria-controls="v4-context" aria-label="Toggle assistant panel" onClick={()=>setContextOpen(x=>!x)}><UiIcon name="panel"/></button>}
+          <div ref={headMoreRef} className={v4&&compactHead?"dz-head-overflow compact":"dz-head-overflow"}>
+            {v4&&compactHead&&<button ref={headMoreToggle} type="button" className="dz-head-more" aria-label={t("More chat actions")} title={t("More chat actions")} aria-expanded={headMoreOpen} aria-controls="dz-head-extra" onClick={()=>setHeadMoreOpen(x=>!x)}><UiIcon name="menu" size={18}/></button>}
+            <div className="dz-head-extra" id="dz-head-extra" hidden={v4&&compactHead&&!headMoreOpen} onClick={e=>{if(v4&&compactHead){const action=e.target.closest("button");if(action){setHeadMoreOpen(false);if(action.matches(".theme-toggle,.dz-desk-open[aria-pressed]"))requestAnimationFrame(()=>headMoreToggle.current?.focus());}}}}>
+              {v4&&surface==="chat"&&desk.session&&<button type="button" className="dz-desk-open" aria-label="Preview research desk" title="Preview research desk" onClick={()=>previewDesk(DEFAULT_DESK)}><UiIcon name="panel" size={18}/></button>}{v4&&surface==="chat"&&desk.session&&!desk.layout&&<button type="button" className="dz-desk-open" disabled={desk.accountPreset!=="auto"} aria-pressed={!desk.autoAllowed} onClick={desk.toggleAutomatic} title={desk.autoAllowed?"Disable automatic layouts":"Enable automatic layouts"}>{desk.autoAllowed?"Auto":"Manual"}</button>}<button type="button" className="dz-command-trigger" id="dz-command-trigger" title="Search commands · Ctrl/⌘ K" aria-label="Open command palette" onClick={() => window.dispatchEvent(new Event("dragonzpyder:command-open"))}><UiIcon name="search"/></button><button className="theme-toggle" id="workspace-theme-toggle" type="button" onClick={toggleTheme} aria-pressed={theme==="dark"} aria-label={theme==="light"?"Switch to dark appearance":"Switch to light appearance"} title="Toggle appearance"><span id="workspace-theme-icon" aria-hidden="true"><UiIcon name="moon" className="dz-theme-moon"/><UiIcon name="sun" className="dz-theme-sun"/></span></button> <button className="ghost-btn" id="approvals-top" onClick={()=>state.openApprovals?.()}>Approvals</button>
+            </div>
+          </div>
+          <button type="button" className="dz-mobile-new" aria-label="New conversation" onClick={() => document.getElementById("new-chat")?.click()}><UiIcon name="edit"/></button><button className="profile-btn" id="profile-button" onClick={()=>patchWorkspace({profileMenuOpen:!state.profileMenuOpen})} aria-label="Account menu" aria-expanded={Boolean(state.profileMenuOpen)}><span id="profile-initial" aria-hidden="true" hidden={avatar}>{state.session?initials:<UiIcon name="user"/>}</span><img id="profile-avatar" alt="" src={avatar?"/dz/identity/v1/avatar":undefined} hidden={!avatar} onError={()=>setAvatarFailed(true)} referrerPolicy="no-referrer"/></button>
+        </div>
       </header>
       <main className="chat-main" id="chat-main">
         <section className="empty-state" id="empty-state" hidden={state.welcomeVisible===false} style={state.welcomeVisible===false?{display:"none"}:undefined}>
@@ -318,7 +337,7 @@ export function PersonalTemplate() {
           <div className="composer-toolbar">
             <div className="composer-left">
               <QuickAddMenu camera={<CameraAttachment />} navigateCenter={openCenter}/>
-              {state.firstParty&&state.session&&!state.archiveSelected&&<button type="button" className="v4-composer-tasks" onClick={()=>openCenter("connections")} aria-label={t("Manage apps selected for chat")} title={state.mcpCatalog?.session===state.session?(state.mcpCatalog.connections||[]).filter(x=>state.selectedMcpConnections.includes(x.connection_id)).map(x=>x.label||x.provider_id).join(", ")||"Choose connected apps":"Choose connected apps"}><UiIcon name="plug" size={18}/><span>{t("Apps")}{state.selectedMcpConnections.length?" · "+state.selectedMcpConnections.length:""}</span></button>}
+              {state.firstParty&&state.session&&!state.archiveSelected&&<ChatAppScope disabled={busy}/>}
               <details id="dz-tools-menu" className="dz-tools-menu" hidden={!state.firstParty||!state.session||state.archiveSelected||!toolOptions.length}><summary><UiIcon name="tools" size={18}/><span id="dz-tools-label">Tools{toolCount?" · "+toolCount:""}</span></summary><div className="dz-tools-popover"><strong>Tools for this message</strong>{toolOptions.map(([key,cap,label])=><label key={key} className="mesh-switch native-consent"><input id={"native-"+key+"-consent"} type="checkbox" checked={state.consent[key]&&state.nativeCapabilities[cap]===true} disabled={busy} onChange={e=>setWorkspaceConsent(key,e.target.checked)}/> {label}</label>)}</div></details>
               {state.firstParty&&state.session&&!state.archiveSelected&&state.nativeCapabilities.adaptive_model_selection_enabled===true&&<select className="mesh-select" aria-label="Execution strategy for this message" title="Uses only independently reviewed eligible models; otherwise the default is retained." disabled={busy} value={state.consent.strategy||"default"} onChange={e=>setExecutionStrategy(e.target.value)}><option value="default">Default strategy</option><option value="personalized">Personalized</option><option value="adaptive">Adaptive to task</option><option value="economy">Cost efficiency</option><option value="speed">Speed</option><option value="quality">Quality first</option></select>}
               {v4&&state.firstParty&&state.session&&<button type="button" className="v4-composer-tasks" aria-label={t("Open scheduled tasks")} title={t("Open scheduled tasks")} onClick={()=>openCenter("tasks")}><UiIcon name="tasks" size={18}/><span>{t("Tasks")}</span></button>}
@@ -445,7 +464,7 @@ function ConversationTitleEditor({id,title,rename}){
     catch(e){setError(e.message||"Rename not confirmed.");}
     finally{saving.current=false;setBusy(false);}
   }
-  return editing?<form className="dz-chat-title-editor" onSubmit={save}><input autoFocus aria-label="Conversation title" maxLength={80} required value={draft} disabled={busy} onChange={e=>setDraft(e.target.value)}/><button disabled={busy||!draft.trim()}>Save</button><button type="button" disabled={busy} onClick={()=>setEditing(false)}>Cancel</button>{error&&<small role="alert">{error}</small>}</form>:<span className="dz-chat-title-editor"><strong>{title}</strong><button type="button" aria-label="Rename conversation" title="Rename conversation" onClick={()=>{setDraft(title);setError("");setEditing(true);}}><UiIcon name="edit" size={15}/></button></span>;
+  return editing?<form className="dz-chat-title-editor" onSubmit={save}><input autoFocus aria-label="Conversation title" maxLength={80} required value={draft} disabled={busy} onChange={e=>setDraft(e.target.value)}/><button disabled={busy||!draft.trim()}>Save</button><button type="button" disabled={busy} onClick={()=>setEditing(false)}>Cancel</button>{error&&<small role="alert">{error}</small>}</form>:<span className="dz-chat-title-editor"><strong title={title}>{title}</strong><button type="button" aria-label="Rename conversation" title="Rename conversation" onClick={()=>{setDraft(title);setError("");setEditing(true);}}><UiIcon name="edit" size={15}/></button></span>;
 }
 
 function ConversationList({v4=false}){

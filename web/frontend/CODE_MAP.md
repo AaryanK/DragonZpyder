@@ -26,3 +26,10 @@ Start at [CODEBASE.md](../../CODEBASE.md), [file inventory](../../docs/codebase/
 | [`vite.config.js`](vite.config.js) | Navigation hint: vite.config; source behavior not independently reviewed. | Indexed |
 
 Reviewed entries are source-inspected summaries; indexed entries are navigation only. Neither proves deployment.
+
+## Workflow execution analysis
+
+- [NativeGoals.jsx](src/NativeGoals.jsx): owner-scoped workflow list/detail polling; recorded node state, timing, attempts, diagnostics, receipt and artifact inspection; legacy serial labels; selected-run refresh.
+- [WorkflowReview.jsx](src/WorkflowReview.jsx): layered dependency graph and local, non-executing revision editor. Finite pure DAG preview is gated by recorded readiness or an existing DAG record; other workflows remain serial.
+- [transcript-store.js](src/transcript-store.js): exact server proposal metadata validation, including the finite DAG branch and timing shape.
+- [native-routing.spec.js](tests/native-routing.spec.js): synthetic owner/browser contract for fork/join, diagnostics, keyboard/mobile and updated detail. This does not establish live parallel execution.

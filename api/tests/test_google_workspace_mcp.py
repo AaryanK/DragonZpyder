@@ -109,3 +109,26 @@ def test_google_profiles_do_not_require_manual_write_tool_allowlists(monkeypatch
         assert name not in provider.scheduled_tools
         with pytest.raises(connections.ConnectionDenied):
             mcp_actions.policy_identity(provider, name)
+
+
+def test_foreground_read_routes_rank_service_and_object_without_network():
+    from urllib.parse import urlsplit
+    from agent_platform.mcp_broker import CatalogGrant, McpGrant
+    from agent_platform.mcp_managed_catalog import ManagedMcpRunCatalog
+    entries=[]
+    for i,(service,(_,label,_)) in enumerate(google.SERVICES.items()):
+        alias="c"+str(i)*30
+        url=google.endpoint(service)
+        names=frozenset(google.READ_TOOLS[service])
+        grant=McpGrant(alias,url,frozenset({urlsplit(url).hostname}),{},names,"sdk_auto")
+        entries.append(CatalogGrant(grant,names,"google"+service+" "+label+" via Google Workspace MCP","google"+service))
+    catalog=ManagedMcpRunCatalog(entries,owner="synthetic",manager=None,scheduled=False)
+    for query,service,name in (
+            ("find recent emails from Railway about billing","googlegmail","search_threads"),
+            ("find my calendar appointments next week","googlecalendar","search_events"),
+            ("find recent Drive files","googledrive","list_recent_files")):
+        first=catalog.search(query,limit=3)[0]
+        assert first["service"]==service and first["tool_name"]==name
+        assert first["resolve_schema"] is True
+    assert catalog.search("hello")==[]
+    assert not any(row.get("resolve_schema") for row in catalog.search("send an email"))

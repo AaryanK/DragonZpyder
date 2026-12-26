@@ -398,16 +398,16 @@ function adminRoute(){
 }
 function adminPage(route){return ADMIN_PAGES.find(([id])=>id===route.split("/").slice(0,2).join("/"))||ADMIN_PAGES[0];}
 function AdminNavigation({route,choose}){
- const [search,setSearch]=useState("");
+ const [search,setSearch]=useState(""),[mobileOpen,setMobileOpen]=useState(false);
  const q=search.trim().toLowerCase(),isId=evidenceUuid(q);
  const groups=ADMIN_GROUPS.map(([group,pages])=>[group,pages.filter(page=>!q||page.join(" ").toLowerCase().includes(q))]).filter(([,pages])=>pages.length);
- const go=id=>{choose(id);setSearch("");};
- return <nav className="ops-tabs admin-nav" aria-label="Admin navigation">
- <label className="admin-search-label">Find a page or paste a request ID<input type="search" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search admin…" onKeyDown={e=>{if(e.key==="Enter"&&isId)go("evidence/request/"+q);}}/></label>
+ const go=id=>{choose(id);setSearch("");setMobileOpen(false);};
+ return <nav className="ops-tabs admin-nav" aria-label="Admin navigation"><button className="admin-mobile-menu" aria-expanded={mobileOpen} aria-controls="admin-nav-links" onClick={()=>setMobileOpen(v=>!v)}>{mobileOpen?"Hide admin pages":"Browse admin pages"} {mobileOpen?"▴":"▾"}</button>
+ <label className="admin-search-label">Find a page or paste a request ID<input type="search" value={search} onChange={e=>{setSearch(e.target.value);if(e.target.value)setMobileOpen(true);}} placeholder="Search admin…" onKeyDown={e=>{if(e.key==="Enter"&&isId)go("evidence/request/"+q);}}/></label>
  {isId&&<button onClick={()=>go("evidence/request/"+q)}>Inspect this request →</button>}
- {groups.map(([group,pages])=><div className="admin-nav-group" key={group}><h3>{group}</h3>{pages.map(([id,label,help])=><button key={id} title={help} aria-current={adminPage(route)[0]===id?"page":undefined} aria-pressed={adminPage(route)[0]===id} onClick={()=>go(id)}>{label}</button>)}</div>)}
+ <div id="admin-nav-links" className={"admin-nav-links"+(mobileOpen?" is-open":"")}>{groups.map(([group,pages])=><div className="admin-nav-group" key={group}><h3>{group}</h3>{pages.map(([id,label,help])=><button key={id} title={help} aria-current={adminPage(route)[0]===id?"page":undefined} aria-pressed={adminPage(route)[0]===id} onClick={()=>go(id)}>{label}</button>)}</div>)}
  {!groups.length&&!isId&&<p className="data-note">No matching pages. Try “request”, “cost”, “tools” or “workflow”.</p>}
- <a className="admin-lab-link" href="/tests">Run AI capability tests ↗</a></nav>;
+ <a className="admin-lab-link" href="/tests">Run AI capability tests ↗</a></div></nav>;
 }
 
 function useAdminPoll(path,period=60000){
@@ -479,13 +479,43 @@ function SavedInvestigations({choose}){
 }
 
 function AdminHome({choose}){
+ const latest=useAdminPoll("/admin/api/evidence?view=recent",30000);
  const tasks=[["assistant","Ask the AI to investigate"],["evidence/recent","Find a conversation request"],["evidence/errors","Investigate a failure"],["evidence/live","See what is happening now"],["usage","Check how much the AI costs"],["evidence/workflows","Check scheduled work"],["evidence/mcp","Inspect MCP integrations"],["activity","See who uses the product"],["railway","Check servers and deployments"]];
- return <section className="admin-home"><AdminDashboard choose={choose}/><h3>What do you want to do?</h3><div className="admin-task-grid">{tasks.map(([id,label])=><button key={id} className="admin-task" onClick={()=>choose(id)}><strong>{label}<span aria-hidden="true"> →</span></strong><span>{adminPage(id)[2]}</span></button>)}</div>
- <p className="data-note">The checks below show whether connected data sources respond. Availability alone does not prove product health.</p><Operations source="overview"/></section>;
+ return <section className="admin-home"><section className="admin-ops-desk"><div className="admin-ops-head"><div><p className="admin-kicker">Investigation desk</p><h3>What do you want to do?</h3><p>Start with the requests that need attention, or investigate a specific problem.</p></div><button onClick={()=>choose("evidence/live")}>Open activity →</button></div>
+ <div className="admin-task-grid">{tasks.slice(0,3).map(([id,label])=><button key={id} className="admin-task" onClick={()=>choose(id)}><strong>{label}<span aria-hidden="true"> →</span></strong><span>{adminPage(id)[2]}</span></button>)}</div>
+ <div className="admin-desk-feed"><div className="admin-request-heading"><div><h3>Recent request triage</h3><Freshness data={latest.data} busy={latest.busy} error={latest.error} interval={30} paused={!latest.live}/></div><div className="admin-inline-actions"><button onClick={latest.refresh}>Refresh requests</button><button onClick={()=>latest.setLive(!latest.live)}>{latest.live?"Pause request refresh":"Resume request refresh"}</button></div></div>
+ <RecentRequestList report={latest.data?.sources?.requests} onInspect={id=>choose("evidence/request/"+id)} compact/>
+ <button onClick={()=>choose("evidence/recent")}>Browse all retained requests →</button></div></section>
+ <h3>Explore more</h3><div className="admin-task-grid">{tasks.slice(3).map(([id,label])=><button key={id} className="admin-task" onClick={()=>choose(id)}><strong>{label}<span aria-hidden="true"> →</span></strong><span>{adminPage(id)[2]}</span></button>)}</div>
+ <AdminDashboard choose={choose}/><p className="data-note">Availability of a connected data source is not a product health guarantee.</p><Operations source="overview"/></section>;
 }
 const EVIDENCE_LABELS={requests:"Request record",workflows:"Related workflows",tool_events:"Tool activity (recorded sequence)",callback_receipts:"Execution summaries",callback_events:"Detailed model and tool calls",failure_diagnostic:"Why the request may have failed",failed_callback_receipts:"Failed request execution summaries",failed_callback_events:"Calls in failed requests",failed_workflow_callback_receipts:"Failed workflow execution summaries",failed_workflow_callback_events:"Calls in failed workflows",browser_delivery:"Response delivery to the client",tool_selection:"How tools were selected",failed_chat_tool_selection:"Tool selection in failed requests",failed_workflow_tool_selection:"Tool selection in failed workflows",subsystem_boundaries:"Execution stages",failed_chat_boundaries:"Stages in failed requests",failed_workflow_boundaries:"Stages in failed workflows",browser_client_timings:"Client response timings",durable_execution_journal:"Saved execution history",requests_needing_attention:"Requests needing attention",inference_failure_groups:"Model failure categories",uncertain_request_diagnostic_coverage:"Available failure diagnostics",uncertain_request_failure_groups:"Request failure categories",workflow_attention:"Workflows needing attention",stale_journal_attempts:"Execution attempts needing review",combined_recent_activity:"Combined recent activity",evaluated_rules:"Warning checks",recent_callback_failure_groups:"Recurring callback failure categories",observed_provider_operations:"Observed operations by reviewed MCP provider",gateway_context_sizes:"Gateway context measurements",callback_tool_failures:"Observed tool callback issues",operation_issue_summary:"Operation issue counts",operation_issues:"Correlated operation issues",native_capability_admission:"Native capability admission decisions"};
 function friendlyEvidenceName(name){return EVIDENCE_LABELS[name]||name.replaceAll("_"," ").replace(/^./,s=>s.toUpperCase());}
 const TASK_DISPOSITION_LABELS={objective_completed:"Objective completed",awaiting_approval:"Awaiting approval",blocked:"Blocked",incomplete:"Incomplete",failed:"Failed",cancelled:"Cancelled",deferred:"Deferred",response_returned_with_tool_issues:"Response returned with tool issues",response_returned_unverified:"Response returned; objective unverified",uncertain:"Uncertain",in_progress:"In progress",unknown:"Unknown"};
+// No inferred user identity, prompt, root cause or effect. Only retained dispositions.
+function requestSeverity(row){
+ const status=row?.task_state||row?.execution_status||row?.status;
+ if(["blocked","failed","incomplete","response_returned_with_tool_issues"].includes(status))return "attention";
+ if(status==="awaiting_approval")return "approval";
+ if(["in_progress","accepted","deferred"].includes(status))return "running";
+ if(status==="objective_completed"&&row.objective_completed===true)return "verified";
+ return "unverified";
+}
+const SEVERITY_LABELS={attention:"Needs attention",approval:"Needs approval",running:"In progress or deferred",verified:"Verified complete",unverified:"Unverified or other"};
+function StatusPill({tone,children}){return <span className={"admin-status-pill tone-"+tone}><span aria-hidden="true" className="admin-status-dot"/>{children}</span>;}
+function Freshness({data,busy,error,interval,paused}){
+ return <div className="admin-freshness"><StatusPill tone={error?"attention":busy?"running":"neutral"}>{error?"Source unavailable"+(data?" · retained snapshot":""):busy?"Refreshing recorded data":data?"Snapshot received":"No snapshot"}</StatusPill><small>Observed {formatLocalTimestamp(data?.observed_at)}{interval?" · "+(paused?"Refresh paused":"Checks every "+interval+"s"):" · Manual refresh"}{interval?" · Not a live stream":""}</small></div>;
+}
+function RecentRequestList({report,onInspect,compact=false}){
+ const [filter,setFilter]=useState(compact?"attention":"all"),[query,setQuery]=useState("");
+ const all=rowsAvailable(report),matching=all.filter(r=>(filter==="all"||requestSeverity(r)===filter)&&(!query.trim()||[r.request_id,r.conversation_id,r.task_state,r.execution_status,r.status,SEVERITY_LABELS[requestSeverity(r)]].some(v=>String(v||"").toLowerCase().includes(query.trim().toLowerCase()))));
+ const shown=compact?matching.slice(0,5):matching;
+ return <section className="admin-recent-list" aria-label={compact?"Recent request triage":"Recent request results"}>
+ <div className="admin-filter-row"><label>Search returned requests<input type="search" value={query} onChange={e=>setQuery(e.target.value)} maxLength={100} placeholder="Request ID, conversation or state"/></label><label>Request state<select value={filter} onChange={e=>setFilter(e.target.value)}><option value="all">All returned states</option>{Object.entries(SEVERITY_LABELS).map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></label></div>
+ {report?.state!=="available"?<p className="data-note">Request snapshot unavailable. Unknown is not zero.</p>:<><p className="data-note">{shown.length} shown · {matching.length} matching of {all.length} returned records{report.truncated?" · partial snapshot":""}. Filters apply only to this returned page; use dates or more pages for older records.</p>
+ <div className="admin-request-list">{shown.map((r,i)=><article className="admin-request-list-row" key={r.request_id||i}><div className="admin-list-text"><StatusPill tone={requestSeverity(r)}>{TASK_DISPOSITION_LABELS[r.task_state]||r.execution_status||r.status||"Unknown"}</StatusPill><strong>{r.request_id||"Request ID unavailable"}</strong><small>{formatLocalTimestamp(r.created_at)}{Number.isFinite(r.ledger_elapsed_ms)?" · "+formatInteger(r.ledger_elapsed_ms)+" ms":""} · {r.response_delivered===true?"Client receipt recorded":"Delivery not confirmed"}</small></div>{evidenceUuid(r.request_id)&&<button className="admin-inspect" onClick={()=>onInspect(r.request_id)}>Inspect →</button>}</article>)}</div>{!shown.length&&<p>No matching requests in this snapshot. <button onClick={()=>{setFilter("all");setQuery("");}}>Show all returned states</button></p>}</>}
+ </section>;
+}
 function RequestSummary({data,requestId}){
  const [copy,setCopy]=useState("");
  const report=data.sources?.requests,rows=report?.rows||[];
@@ -564,11 +594,12 @@ function RequestOperationIssues({reports}){
  const row=summaryReport.rows?.[0];
  if(!row)return null;
  const blocks=[["Failed operations",row.observed_failed_operations],["Denied operations",row.observed_denied_operations],["Approval observations",row.observed_approval_operations],["Unconfirmed operations",row.observed_unconfirmed_operations],["Cancelled operations",row.observed_cancelled_operations],["Diagnostic-only operations",row.diagnostic_only_operations]];
- return <section className="admin-investigation" aria-label="Correlated operation issues"><h3>Correlated operation issues</h3><p className="data-note">Counts of observed exact operation IDs within their receipt scope, not a count of distinct tool attempts or confirmed incidents. An approval-only observation is not a failure. Later recovery may have succeeded.{summaryReport.partial_sources?" Some sources are partial or unavailable.":""}</p>
+ return <section className="admin-investigation" aria-label="Correlated operation issues"><h3>Correlated operation issues</h3><p className="data-note">Counts of observed exact operation IDs within their receipt scope, not a count of distinct tool attempts or confirmed incidents. Approval observations may overlap with ambiguous effects and are not automatically failures. Later recovery may have succeeded.{summaryReport.partial_sources?" Some sources are partial or unavailable.":""}</p>
  <div className="stats">{blocks.map(([title,n])=><article className="stat" key={title}><span>{title}</span><strong>{formatInteger(n)}</strong></article>)}</div>
  <p>{formatInteger(row.raw_issue_callback_rows)} callback issue rows · {formatInteger(row.raw_issue_boundary_rows)} issue boundary rows · {formatInteger(row.raw_detail_rows)} detailed diagnostic rows</p>
  <p className="data-note">Without an exact ID: {formatInteger(row.unlinked_callback_rows)} callback rows · {formatInteger(row.unlinked_boundary_rows)} boundary rows · {formatInteger(row.unlinked_detail_rows)} diagnostic rows. These cannot be counted as unique operations or summed into the correlated counts.</p>
- <EvidenceTable title="Operation evidence by exact ID" report={operations}/></section>;
+ {row.approval_with_unconfirmed_effect_operations>0&&<p className="admin-callout">Approval was observed on {row.approval_with_unconfirmed_effect_operations} operation(s) with an unconfirmed observation. Verify authorization and the effect separately before retrying; do not count these as failures without failure evidence.</p>}
+ <details className="admin-details"><summary>Inspect exact operation IDs and original observation counts</summary><EvidenceTable title="Operation evidence by exact ID" report={operations}/></details></section>;
 }
 function RequestCheckpointTrace({data,requestId}){
  const reports=data.sources||{},journal=reports.durable_execution_journal,boundaryKeys=["subsystem_boundaries","failed_chat_boundaries","failed_workflow_boundaries"];
@@ -578,7 +609,8 @@ function RequestCheckpointTrace({data,requestId}){
  const failureDetails=reports.tool_failure_details?.rows||[];
  const record=reports.requests?.rows?.length===1?reports.requests.rows[0]:null;
  const delivery=reports.browser_delivery?.rows||[];
- const [copied,setCopied]=useState("");
+ const [copied,setCopied]=useState(""),[activeStage,setActiveStage]=useState(null);
+ const stageRefs=React.useRef([]);
  const stages=[
   ["Request admitted / stored",record?[record]:[],reports.requests],
   ["Execution scope & checkpoints",journalRows.filter(r=>["scope_started","writer_checkpoint","scope_ended"].includes(r.event)),journal],
@@ -586,7 +618,7 @@ function RequestCheckpointTrace({data,requestId}){
   ["Inference",modelRows,data.inference?{state:"available",truncated:data.inference.truncated}:null],
   ["Native capability admission",reports.native_capability_admission?.rows||[],reports.native_capability_admission],
   ["Authorization / approval",
-   reports.operation_issues?.state==="available"?(reports.operation_issues.rows||[]).filter(r=>r.outcome==="denied"||r.outcome==="approval_required"):
+   reports.operation_issues?.state==="available"?(reports.operation_issues.rows||[]).filter(r=>r.outcome==="denied"||r.outcome==="approval_required"||r.approval_observed===true):
      [...boundaries.filter(r=>r.outcome==="denied"),...callbacks.filter(r=>r.outcome==="approval_required")],
    reports.operation_issues?.state==="available"?reports.operation_issues:null],
   ["Tool boundaries",boundaries.filter(r=>["tool_dispatch","mcp_describe","mcp_invoke","mcp_discovery","computer_admission","computer_readiness","computer_allocate","computer_execute"].includes(r.stage)),null],
@@ -603,39 +635,84 @@ function RequestCheckpointTrace({data,requestId}){
  const logContext={request_id:requestId,request_created_at:record?.created_at??null,request_last_update_at:record?.updated_at??null,
   observed_model_calls:models,observed_operation_issues:(reports.operation_issues?.rows||[]).map(r=>({operation_id:r.operation_id,source:r.source,goal_id:r.goal_id,phase:r.phase,receipt_recorded_at:r.receipt_recorded_at,checkpoint_stages:r.checkpoint_stages,error_codes:r.error_codes,connection_reference:r.connection_reference})),observed_execution_deployments:journalRows.filter(r=>r.deployment_id).map(r=>({attempt_id:r.attempt_id,phase:r.phase,recorded_at:r.recorded_at,deployment_id:r.deployment_id,deployed_sha:r.deployed_sha})).filter((r,i,a)=>a.findIndex(v=>v.attempt_id===r.attempt_id&&v.deployment_id===r.deployment_id)===i),
   note:"Recorded times and IDs for log investigation only; raw Railway logs have not been fetched. A time match alone is not trace correlation."};
+ const stageState=rows=>{
+  const denied=rows.some(r=>["denied","failed","blocked"].includes(r.outcome||r.status||r.state)),approval=rows.some(r=>["approval_required","awaiting_approval"].includes(r.outcome||r.status||r.state)||r.approval_observed===true),unknown=rows.some(r=>["unknown","unconfirmed","unfinished","uncertain"].includes(r.outcome||r.status||r.state)||r.effect_unconfirmed_observed===true);
+  return denied?["attention","Failure or denial observed"]:approval?["approval","Approval observed"]:unknown?["unverified","Unconfirmed observation"]:rows.length?["neutral",rows.length+" recorded"]:["neutral","No receipt"];
+ };
+ const stageCount=stages.filter(([,rows])=>rows.length>0).length;
  if(!record)return null;
  return <section className="admin-investigation">
   <h3>Request checkpoint evidence</h3><p className="data-note">Each row reports observations, not proof of successful completion. Missing stages may be inapplicable, omitted, or unrecorded. Callback offsets are collector-relative; journal times are persisted writer times, not a single causal clock.</p>
-  <div className="stats">{stages.map(([label,rows,report])=><article className="stat" key={label}><span>{label}</span><strong>{rows.length?rows.length+" recorded":report?.state==="unavailable"?"Unavailable":"Not recorded"}</strong>{report?.truncated&&<small>Partial source</small>}</article>)}</div>
-  <EvidenceTable title="Native capability admission decisions" report={reports.native_capability_admission}/>
-  <EvidenceTable title="Execution journal checkpoints and attempts" report={journal}/>
-  <EvidenceTable title="Correlated subsystem boundaries" report={{state:boundaryKeys.some(k=>reports[k]?.state==="available")?"available":"unavailable",rows:boundaries,truncated:boundaryKeys.some(k=>reports[k]?.truncated),partial_sources:boundaryKeys.some(k=>reports[k]?.state!=="available")}}/>
+  <div className="admin-trace-overview"><div className="admin-request-heading"><div><h4>Execution checkpoint map</h4><p className="data-note">Conceptual stage layout, not a causal DAG or completion percentage. Repeated receipts are grouped; select a node to inspect retained observations.</p></div><strong>{stageCount} of {stages.length} stages have records</strong></div><div className="admin-stage-coverage" aria-label="Recorded checkpoint coverage">{stages.map(([label,rows])=><span className={rows.length?"has-record":""} title={label+": "+(rows.length?"recorded":"not recorded")} key={label}/>)}</div>
+  <div className="admin-flow-grid" role="group" aria-label="Execution checkpoint map">{stages.map(([label,rows,report],index)=>{const [tone,status]=stageState(rows);const elapsed=rows.map(r=>r.duration_ms??r.elapsed_ms).filter(n=>typeof n==="number"&&Number.isFinite(n));return <button key={label} type="button" className={"admin-flow-node node-"+tone} aria-pressed={activeStage===index} aria-controls={"admin-stage-"+index} onClick={()=>{setActiveStage(index);const node=stageRefs.current[index];if(node){node.open=true;node.querySelector("summary")?.focus({preventScroll:true});node.scrollIntoView({block:"nearest",behavior:"auto"});}}}><span className="admin-flow-index">{String(index+1).padStart(2,"0")}</span><strong>{label}</strong><StatusPill tone={tone}>{report?.state==="unavailable"&&!rows.length?"Unavailable":status}</StatusPill><small>{rows.length?rows.length+" observation row"+(rows.length===1?"":"s"):"No recorded checkpoint"}{report?.truncated?" · partial":""}{elapsed.length?" · longest "+Math.max(...elapsed).toLocaleString()+" ms":""}</small></button>;})}</div></div>
+  <ol className="admin-checkpoints">{stages.map(([label,rows,report],index)=>{
+   const [tone,recordedStatus]=stageState(rows);
+   const durations=rows.map(r=>r.duration_ms??r.elapsed_ms).filter(n=>typeof n==="number"&&Number.isFinite(n));
+   const status=rows.length?recordedStatus:report?.state==="unavailable"?"Unavailable":"Not recorded";
+   return <li key={label}><details className="admin-stage" id={"admin-stage-"+index} ref={el=>{stageRefs.current[index]=el;}}><summary><span>{label}</span><StatusPill tone={tone}>{status}</StatusPill>{durations.length>0&&<small>{Math.max(...durations).toLocaleString()} ms longest recorded</small>}{report?.truncated&&<small>Partial source</small>}</summary>{rows.length?<EvidenceTable title={label+" observations"} report={{state:"available",rows:rows.slice(0,100),truncated:rows.length>100||Boolean(report?.truncated)}}/>:<p className="data-note">No matching stage evidence was returned. This is not a claim that the stage did not run.</p>}</details></li>;
+  })}</ol>
+  <h3>Native capability admission decisions</h3>
+  <details className="admin-details"><summary>Review native capability decisions, including excluded and unavailable tools</summary><EvidenceTable title="Recorded native capability admission" report={reports.native_capability_admission}/></details>
+  <details className="admin-details"><summary>Inspect all execution journal and subsystem records</summary><EvidenceTable title="Execution journal checkpoints and attempts" report={journal}/><EvidenceTable title="Correlated subsystem boundaries" report={{state:boundaryKeys.some(k=>reports[k]?.state==="available")?"available":"unavailable",rows:boundaries,truncated:boundaryKeys.some(k=>reports[k]?.truncated),partial_sources:boundaryKeys.some(k=>reports[k]?.state!=="available")}}/></details>
   <h3>Railway log correlation context</h3>
   <p className="data-note">Use the actual recorded model-call ID, trace ID, operation ID, deployment identity and UTC time window to investigate Railway logs. Operations and deployment identities are separate scope anchors, not an inferred exact link. These are correlation anchors, not retrieved Railway logs. Deployment IDs can be missing; do not infer them from the current deploy.</p>
   <p>Request UTC window: {record.created_at||"Unknown"} to {record.updated_at||"Unknown"}</p>
-  <OpsTable title="Model-call log correlation anchors" rows={models} columns={[["model_call_id","Model call ID"],["trace_id","Trace ID"],["model","Model"],["recorded_at","Recorded UTC"],["duration_ms","Duration (ms)"],["phase","Workflow phase"],["deployment_id","Gateway deployment ID"],["deployed_sha","Gateway commit"],["failure_code","Failure code"]]}/>
+  <details className="admin-details"><summary>See model-call, trace and deployment anchors</summary><OpsTable title="Model-call log correlation anchors" rows={models} columns={[["model_call_id","Model call ID"],["trace_id","Trace ID"],["model","Model"],["recorded_at","Recorded UTC"],["duration_ms","Duration (ms)"],["phase","Workflow phase"],["deployment_id","Gateway deployment ID"],["deployed_sha","Gateway commit"],["failure_code","Failure code"]]}/></details>
   <button onClick={async()=>{try{await navigator.clipboard.writeText(JSON.stringify(logContext,null,2));setCopied("Copied log correlation context");}catch{setCopied("Copy unavailable");}}}>Copy log correlation context</button><span role="status">{copied}</span>
  </section>;
 }
+const REASON_GUIDANCE={
+ mcp_consent_denied:["Consent was denied","Review the pending consent or connected-app permissions with the account owner."],
+ mcp_scope_mismatch:["The granted scopes do not cover this capability","Inspect the connection’s allowed scopes; reconnect only if required."],
+ mcp_token_refresh_failed:["The connected account token could not be refreshed","Inspect the saved connection before requesting reauthorization."],
+ mcp_reconnect_required:["The provider requires reconnection","Ask the owner to reconnect the affected account, then retry the relevant step."],
+ mcp_account_unavailable:["The connected account is unavailable","Verify the connection exists and is usable for this owner."],
+ mcp_connection_revoked:["The connected account grant was revoked","A new authorized connection is required before using it."],
+ mcp_policy_denied:["Platform policy denied capability access","Review the governing permission policy, not the provider’s service health."],
+ mcp_catalog_denied:["The capability was not admitted by the reviewed catalog","Inspect the configured capability and provider registry."],
+ mcp_operation_quota_exhausted:["The MCP operation quota was exhausted","Review the recorded quota, then retry only within allowed limits."],
+ mcp_schema_rejected:["The capability schema was rejected","Inspect the approved tool schema and recorded stage."],
+ filesystem_not_found:["A required file was not found","Check the resolved workspace-relative location and publication receipt."],
+ computer_nonzero_exit:["The computer process returned a nonzero exit","Inspect its recorded exit status and safe operation anchors; do not replay unknown effects."],
+ computer_deadline:["The computer operation reached its deadline","Inspect dispatch, effect certainty and cleanup before retrying."],
+ rate_limited:["A rate limit was recorded","Check the relevant provider or configured limit before retrying."],
+};
 function RequestInvestigation({data,requestId,choose,askAboutRequest}){
- const reports=data.sources||{},events=reports.tool_events?.rows||[],diagnostics=reports.failure_diagnostic?.rows||[];
+ const reports=data.sources||{},events=rowsAvailable(reports.tool_events),diagnostics=rowsAvailable(reports.failure_diagnostic);
  const inferred=data.inference?.observations||[];
  const known=inferred.filter(x=>x.provider_cost_usd!=null&&Number.isFinite(Number(x.provider_cost_usd)));
  const cost=known.length?known.reduce((s,x)=>s+Number(x.provider_cost_usd),0):null;
- const issue=reports.operation_issue_summary?.rows?.[0];
- const callbacks=reports.callback_tool_failures?.rows||[];
- const observedFailure=(issue?.observed_failed_operations||0)+(issue?.observed_denied_operations||0)>0||callbacks.some(r=>r.outcome==="failed");
- const approvalOnly=issue?.observed_approval_operations>0&&!observedFailure;
+ const tokenRows=inferred.filter(x=>x.total_tokens!=null&&Number.isFinite(Number(x.total_tokens)));
+ const tokens=tokenRows.length?tokenRows.reduce((sum,x)=>sum+Number(x.total_tokens),0):null;
+ const issue=firstAvailable(reports.operation_issue_summary),operations=rowsAvailable(reports.operation_issues),callbacks=rowsAvailable(reports.callback_tool_failures);
+ const observedFailure=(issue.observed_failed_operations||0)+(issue.observed_denied_operations||0)>0||callbacks.some(r=>r.outcome==="failed");
+ const approvalObserved=issue.observed_approval_operations>0||callbacks.some(r=>r.outcome==="approval_required");
+ const unconfirmed=issue.observed_unconfirmed_operations>0;
+ const failures=operations.filter(r=>["failed","denied"].includes(r.outcome));
+ const reasonGroups=new Map();
+ for(const row of failures){
+   const stage=row.checkpoint_stages||"Unrecorded stage",reason=row.error_codes||"Unknown reason",key=stage+"|"+reason;
+   const existing=reasonGroups.get(key)||{stage,reason,count:0};existing.count++;reasonGroups.set(key,existing);
+ }
+ const workflows=rowsAvailable(reports.workflows);
+ const dispatch=firstAvailable(reports.tool_activity_summary);
  return <>
- <section className="admin-investigation"><h3>What happened?</h3>
- {diagnostics.length?diagnostics.map((d,i)=><p key={i}>{FAILURE_HELP[d.failure_category]||"A diagnostic record exists; the exact cause is not confirmed."}{d.failure_stage?" Stage: "+d.failure_stage+".":""}</p>):observedFailure?<p>Failed or denied tool operations were recorded. No matching request-level failure diagnostic was returned; inspect the correlated operation evidence below for the observed stage and any known reason code.</p>:approvalOnly?<p>Approval observations were recorded. Waiting for user approval is not a failed execution, and later approval is not confirmed by this request alone.</p>:<p>No matching request-level failure diagnostic was returned. This does not establish that the request succeeded.</p>}
- <div className="admin-inline-actions"><button onClick={()=>askAboutRequest(requestId)}>Ask the AI about this request →</button><button onClick={()=>choose("observations")}>Browse model calls →</button></div></section>
+ <section className={"admin-investigation admin-causal "+(observedFailure?"has-issue":approvalObserved?"has-approval":"")}><div className="admin-request-heading"><div><p className="admin-kicker">Diagnosis · retained evidence</p><h3>What happened?</h3></div><StatusPill tone={observedFailure?"attention":approvalObserved?"approval":"unverified"}>{observedFailure?"Needs attention":approvalObserved?"Approval observed":"Review evidence"}</StatusPill></div>
+ {observedFailure?<><p className="admin-diagnosis-lead">Failed or denied tool operations were recorded.{issue.observed_denied_operations>0?" "+issue.observed_denied_operations+" denied operation(s).":""}{issue.observed_failed_operations>0?" "+issue.observed_failed_operations+" failed operation(s).":""}</p>
+ {reasonGroups.size>0?<ul className="admin-cause-list">{[...reasonGroups.values()].slice(0,5).map(group=>{const help=REASON_GUIDANCE[group.reason];return <li key={group.stage+"|"+group.reason}><div><strong>{group.count} observed · {help?.[0]|| (group.reason==="Unknown reason"?"Exact reason was not recorded":"Recorded diagnostic code")}</strong><small>Stage: {group.stage} · Code: {group.reason}</small></div><p>{help?.[1]||"Inspect authorization or dispatch evidence at the recorded checkpoint. The exact cause and external effect are not established by this code alone."}</p></li>;})}</ul>:<p>Inspect the operation and callback evidence below; there is no exact correlated tool reason in this snapshot.</p>}</>:approvalObserved?<p className="admin-diagnosis-lead">Approval observations were recorded. Waiting for user approval is not a failed execution, and later approval is not confirmed by this request alone.</p>:diagnostics.length?<p className="admin-diagnosis-lead">{FAILURE_HELP[diagnostics[0].failure_category]||"A diagnostic record exists; the exact cause is not confirmed."}</p>:<p className="admin-diagnosis-lead">No matching request-level failure diagnostic was returned. This does not establish that the request succeeded.</p>}
+ {approvalObserved&&unconfirmed&&<p className="admin-callout">An approval observation and an unconfirmed result can coexist. Verify both before retrying; approval waiting alone is not a failure.</p>}
+ {diagnostics.length>0&&<details className="admin-details"><summary>Request-level diagnostic notes</summary>{diagnostics.map((d,i)=><p key={i}>{FAILURE_HELP[d.failure_category]||"A diagnostic record exists; the exact cause is not confirmed."}{d.failure_stage?" Stage: "+d.failure_stage+".":""}</p>)}</details>}
+ <div className="admin-inline-actions"><button onClick={()=>askAboutRequest(requestId)}>Ask the AI about this request →</button><button onClick={()=>choose("observations")}>Browse model calls →</button><button onClick={()=>choose("evidence/mcp")}>Inspect connected apps →</button></div></section>
+ <RequestSummary key={requestId} data={data} requestId={requestId}/>
+ <section className="admin-investigation admin-run-overview"><h3>Execution footprint</h3><div className="stats">{[["Observed model calls",data.inference?.recorded_calls],["Recorded tokens",tokens],["Observed harness tool dispatch IDs",dispatch.observed_dispatch_ids>0?dispatch.observed_dispatch_ids:null],["Related workflow records",reports.workflows?.state==="available"?workflows.length:null]].map(([label,v])=><article className="stat" key={label}><span>{label}</span><strong>{formatInteger(v)}</strong></article>)}<article className="stat"><span>Recorded model cost</span><strong>{formatUsd(cost)}</strong></article></div>
+ <p className="data-note">Exact dispatch markers identify harness attempts, not confirmed provider effects or unique retry attempts. Missing markers are not counted as zero total calls. {formatInteger(dispatch.correlated_without_dispatch_marker)} correlated operation IDs without dispatch markers; {formatInteger(dispatch.unlinked_callback_rows)} unlinked callback rows; {formatInteger(dispatch.unlinked_dispatch_rows)} unlinked dispatch marker rows. {reports.tool_activity_summary?.partial_sources?"Partial sources.":""}</p>
+ {dispatch.observed_dispatch_ids>0&&<div className="admin-dispatch-grid"><div><strong>Observed dispatch disposition</strong><p>{formatInteger(dispatch.returned_dispatches)} returned · {formatInteger(dispatch.failed_dispatches)} failed · {formatInteger(dispatch.denied_dispatches)} denied · {formatInteger(dispatch.approval_required_dispatches)} approval · {formatInteger(dispatch.unknown_dispatches)} unknown · {formatInteger(dispatch.cancelled_dispatches)} cancelled</p></div><div><strong>Observed capability domain</strong><p>{formatInteger(dispatch.native_dispatches)} native · {formatInteger(dispatch.mcp_dispatches)} MCP · {formatInteger(dispatch.computer_dispatches)} Computer · {formatInteger(dispatch.mixed_or_unclassified_dispatches)} mixed/unclassified</p></div></div>}
+ <p className="data-note">{known.length} of {inferred.length} returned calls have known costs; {tokenRows.length} have recorded total tokens. Values may be partial and exclude infrastructure or external service charges.</p>{workflows.length>0&&<details className="admin-details"><summary>See related workflow states</summary><EvidenceTable title="Related workflow evidence" report={reports.workflows}/></details>}</section>
  <RequestOperationIssues reports={reports}/>
  <RequestCheckpointTrace key={requestId} data={data} requestId={requestId}/>
- <DiagnosticInspector key={requestId} reports={reports}/>
+ <details className="admin-details"><summary>Technical diagnostic inspector</summary><DiagnosticInspector key={requestId} reports={reports}/></details>
  <section className="admin-investigation"><h3>Recorded tool timeline</h3><p className="data-note">Sequence of retained root tool events, not a complete distributed trace. Multiple events may describe one call.</p>
- {reports.tool_events?.state!=="available"?<p>Tool history unavailable.</p>:events.length?<><ol className="admin-timeline">{events.slice(0,40).map((e,i)=><li key={i}><span className="admin-timeline-dot" aria-hidden="true"/><div><strong>{String(e.tool||"Unknown tool").replaceAll("_"," ")}</strong><span>{String(e.reported_outcome||e.status||"Unknown").replaceAll("_"," ")}</span><small>{e.sequence!=null?"Sequence "+e.sequence:""}{e.elapsed_ms!=null?" · "+formatInteger(e.elapsed_ms)+" ms":""}{e.observed_at?" · "+e.observed_at:""}</small></div></li>)}</ol>{(events.length>40||reports.tool_events.truncated)&&<p className="data-note">Timeline is partial. Open recorded tool activity below for all returned records.</p>}</>:<p>No matching tool events were returned.</p>}</section>
- <section className="admin-investigation"><h3>Recorded model cost</h3><p><strong>{formatUsd(cost)}</strong> · {known.length} of {inferred.length} returned calls have known costs.</p><p className="data-note">Not the full request cost when model receipts are missing or truncated. Does not include infrastructure or external service charges.</p></section>
+ {reports.tool_events?.state!=="available"?<p>Tool history unavailable.</p>:events.length?<><ol className="admin-timeline">{events.slice(0,12).map((e,i)=><li key={i}><span className="admin-timeline-dot" aria-hidden="true"/><div><strong>{String(e.tool||"Unknown tool").replaceAll("_"," ")}</strong><span>{String(e.reported_outcome||e.status||"Unknown").replaceAll("_"," ")}</span><small>{e.sequence!=null?"Sequence "+e.sequence:""}{e.elapsed_ms!=null?" · "+formatInteger(e.elapsed_ms)+" ms":""}{e.observed_at?" · "+e.observed_at:""}</small></div></li>)}</ol>{(events.length>12||reports.tool_events.truncated)&&<p className="data-note">Timeline is partial. Open recorded tool activity below for all returned records.</p>}</>:<p>No matching tool events were returned.</p>}</section>
  </>;
 }
 
@@ -751,18 +828,18 @@ function EvidencePanel({route,choose,askAboutRequest}){
   return <section><p className="data-note">Read-only recorded data. Unknown or unavailable does not mean zero activity. Records may be incomplete. Private conversation content and credentials are not shown.</p>
     <div className="admin-inline-actions">{view==="request"&&<button onClick={()=>choose("evidence/recent")}>← Browse recent requests</button>}<button disabled={busy||(view==="request"&&!requestId)} onClick={()=>setRevision(v=>v+1)}>Refresh data</button></div>
     {view==="request"&&!requestId&&<p>Paste a request ID below, or browse recent requests if you do not know it.</p>}
-    {view==="request"&&<form className="toolbar" onSubmit={e=>{e.preventDefault();const id=input.trim();if(!evidenceUuid(id)){setError("Enter a valid request UUID.");return;}inspectRequest(id)}}><label>Request ID (UUID) <input required value={input} onChange={e=>setInput(e.target.value)} maxLength={36}/></label><button disabled={busy}>Inspect</button></form>}
+    {view==="request"&&<details className="admin-details admin-request-lookup" open={!requestId||undefined}><summary>{requestId?"Inspect a different request":"Enter the request identifier"}</summary><form className="toolbar" onSubmit={e=>{e.preventDefault();const id=input.trim();if(!evidenceUuid(id)){setError("Enter a valid request UUID.");return;}inspectRequest(id)}}><label>Request ID (UUID) <input required value={input} onChange={e=>setInput(e.target.value)} maxLength={36}/></label><button disabled={busy}>Inspect</button></form></details>}
     {view==="conversation"&&<><form className="toolbar" onSubmit={e=>{e.preventDefault();const id=input.trim().toLowerCase();if(!evidenceUuid(id)){setError("Enter a valid conversation UUID.");return;}choose("evidence/conversation/"+id);setRevision(v=>v+1)}}><label>Conversation ID (UUID)<input required value={input} onChange={e=>setInput(e.target.value)} maxLength={36}/></label><button disabled={busy}>Inspect conversation</button></form>{currentData&&<div className="toolbar"><button disabled={exporting} onClick={async()=>{setExporting(true);setExportNote("");try{const r=await exportConversationDiagnostics(requestId);setExportNote("Exported "+r.returned+" request identities; "+(r.complete?"all observed sources returned":"partial evidence — see manifest"));}catch(e){setExportNote(e.message||"Export unavailable")}finally{setExporting(false)}}}>{exporting?"Exporting retained evidence…":"Export conversation diagnostics (JSONL)"}</button><span role="status">{exportNote}</span></div>}</>}
     {view==="recent"&&<form className="toolbar" onSubmit={e=>{e.preventDefault();if(recentDraft.conversation_id.trim()&&!evidenceUuid(recentDraft.conversation_id.trim())){setError("Enter a valid conversation UUID or leave it blank.");return;}if(recentDraft.start&&recentDraft.end&&recentDraft.start>recentDraft.end){setError("The start date must not follow the end date.");return;}setOffset(0);setRecentFilter(Object.fromEntries(Object.entries(recentDraft).filter(([,v])=>v.trim()).map(([k,v])=>[k,v.trim()])))}}><label>From (UTC)<input type="date" value={recentDraft.start} onChange={e=>setRecentDraft(d=>({...d,start:e.target.value}))}/></label><label>Through (UTC)<input type="date" value={recentDraft.end} onChange={e=>setRecentDraft(d=>({...d,end:e.target.value}))}/></label><label>Conversation ID (optional)<input maxLength={36} value={recentDraft.conversation_id} onChange={e=>setRecentDraft(d=>({...d,conversation_id:e.target.value}))}/></label><button disabled={busy}>Apply filters</button><button type="button" disabled={busy} onClick={()=>{setRecentDraft({start:"",end:"",conversation_id:""});setRecentFilter({});setOffset(0)}}>Clear</button></form>}
     {busy&&<p role="status">Loading recorded activity…</p>}{error&&<p role="alert">{error}</p>}
     {view==="errors"&&<div className="toolbar"><label>Search returned error records <input type="search" value={errorSearch} maxLength={200} onChange={e=>setErrorSearch(e.target.value)} placeholder="Failure code, provider, service or revision"/></label><label>Error source <select value={errorSource} onChange={e=>setErrorSource(e.target.value)}><option value="all">All sources</option>{sourceEntries.map(([name])=><option key={name} value={name}>{friendlyEvidenceName(name)}</option>)}</select></label><button type="button" onClick={()=>{setErrorSearch("");setErrorSource("all");setSelectedGroup(null)}}>Clear error filters</button><button type="button" onClick={()=>setPauseEvidence(p=>!p)}>{pauseEvidence?"Resume automatic refresh":"Pause automatic refresh"}</button></div>}
     {view==="errors"&&selectedGroup&&<CallbackGroupDrilldown group={selectedGroup} onClose={()=>setSelectedGroup(null)} onRequestInspect={inspectRequest}/>}
-    {currentData&&<>{view==="errors"&&<p className="data-note">{matchedRows} matching rows from returned, bounded evidence. Sources can overlap; this is not a count of unique incidents. Unavailable or omitted records are not searched. Export includes the entire returned evidence, not only filtered rows.</p>}{view==="analytics"&&<AnalyticsSummary data={data} choose={choose}/>} <p className="data-note">Observed at {formatLocalTimestamp(data.observed_at)} (local time) · UTC records remain in the tables.</p>{view==="request"&&<><RequestSummary key={requestId} data={data} requestId={requestId}/><RequestInvestigation data={data} requestId={requestId} choose={choose} askAboutRequest={askAboutRequest}/></>}
+    {currentData&&<>{view==="errors"&&<p className="data-note">{matchedRows} matching rows from returned, bounded evidence. Sources can overlap; this is not a count of unique incidents. Unavailable or omitted records are not searched. Export includes the entire returned evidence, not only filtered rows.</p>}{view==="analytics"&&<AnalyticsSummary data={data} choose={choose}/>} <Freshness data={data} busy={busy} error={error} interval={["live","alerts","errors"].includes(view)?15:null} paused={pauseEvidence}/>{view==="recent"&&<RecentRequestList report={data.sources?.requests} onInspect={inspectRequest}/>}{view==="request"&&<RequestInvestigation data={data} requestId={requestId} choose={choose} askAboutRequest={askAboutRequest}/>}
       <div className="toolbar"><button onClick={()=>downloadEvidence(data)}>Download diagnostic data (JSONL)</button>{data.pagination&&view==="recent"&&<><button disabled={busy||offset===0} onClick={()=>setOffset(o=>Math.max(0,o-100))}>Previous page</button><span>Page {Math.floor(offset/100)+1}</span><button disabled={busy||data.pagination.next_offset==null} onClick={()=>setOffset(data.pagination.next_offset)}>Next page</button></>}</div>
       {view==="request"?<>
         {["failure_diagnostic","tool_events","browser_delivery","workflows"].map(name=><EvidenceTable key={name} title={friendlyEvidenceName(name)} report={data.sources?.[name]} onRequestInspect={inspectRequest}/>)}
         <details className="admin-details"><summary>Detailed execution records and technical diagnostics</summary>{Object.entries(data.sources||{}).filter(([name])=>!["failure_diagnostic","tool_events","browser_delivery","workflows",...DETAIL_VIEWS.map(([key])=>key),"callback_tool_failures","gateway_context_sizes"].includes(name)).map(([name,report])=><EvidenceTable key={name} title={friendlyEvidenceName(name)} report={report} onRequestInspect={inspectRequest}/>)}</details>
-      </>:displayEntries.map(([name,report])=>view==="catalog"?<section key={name}><h2>{name} connection</h2><EvidenceTable title={name+" tables"} report={report.tables}/><EvidenceTable title={name+" columns"} report={report.columns}/></section>:<EvidenceTable key={name} title={friendlyEvidenceName(name)} report={report} onRequestInspect={inspectRequest} onGroupInspect={view==="errors"&&name==="recent_callback_failure_groups"?row=>{setSelectedGroup(row);setPauseEvidence(true)}:undefined}/>)}
+      </>:view==="recent"?<details className="admin-details"><summary>Raw returned request records</summary>{displayEntries.map(([name,report])=><EvidenceTable key={name} title={friendlyEvidenceName(name)} report={report}/>)}</details>:displayEntries.map(([name,report])=>view==="catalog"?<section key={name}><h2>{name} connection</h2><EvidenceTable title={name+" tables"} report={report.tables}/><EvidenceTable title={name+" columns"} report={report.columns}/></section>:<EvidenceTable key={name} title={friendlyEvidenceName(name)} report={report} onRequestInspect={inspectRequest} onGroupInspect={view==="errors"&&name==="recent_callback_failure_groups"?row=>{setSelectedGroup(row);setPauseEvidence(true)}:undefined}/>)}
       {data.note&&<details className="admin-details"><summary>What this data can and cannot tell you</summary><p>{data.note}</p></details>}
       {view==="request"&&<>{data.inference?<><p>Recorded inference calls: {data.inference.recorded_calls??"Unknown"}{data.inference.truncated?" · truncated":""}</p><OpsTable title="Correlated inference observations" rows={data.inference.observations} columns={OBS_COLUMNS}/></>:<p>Inference correlation unavailable or withheld.</p>}</>}
     </>}
@@ -808,7 +885,7 @@ function AdminPage() {
   }, [days, applied, tab]);
   const totals = data?.totals;
   return (
-    <main className="admin-layout">
+    <main className={"admin-layout"+(route.startsWith("evidence/request/")?" admin-inspection-layout":"")}>
       <header className="admin-header">
         <div><a href="/" className="brand"><img src="/brand-icon.png" alt="" width="28" height="28"/> DragonZpyder</a>
           <div className="eyebrow">Private administration</div><h1>Control center</h1>
