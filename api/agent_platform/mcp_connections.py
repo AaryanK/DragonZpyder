@@ -862,6 +862,11 @@ class OAuthConnectionManager:
                  "automatic_chat": automatic_chat is True,
                  "automatic_actions": automatic_chat is True and automatic_actions is True}
 
+    @staticmethod
+    def connection_review_digest(alias,provider,label,scopes,status):
+        import hashlib,json
+        return hashlib.sha256(json.dumps([alias,provider,label,sorted(scopes),status],ensure_ascii=False,separators=(",",":")).encode()).hexdigest()
+
     async def list_connections(self, owner: str) -> list[dict]:
         require_gate()
         async with self.pool.acquire() as db:
@@ -914,7 +919,7 @@ class OAuthConnectionManager:
                     owner, alias, self.cipher.seal(owner, alias, tokens))
         return enabled
 
-    async def disconnect(self, owner: str, alias: str) -> bool:
+    async def disconnect(self, owner: str, alias: str, expected_digest=None) -> bool:
         """Immediately revoke local authority; attempt RFC 7009 revocation."""
         require_gate()
         if not isinstance(alias, str) or not re.fullmatch(r"c[a-f0-9]{30}", alias):
@@ -922,13 +927,18 @@ class OAuthConnectionManager:
         async with self.pool.acquire() as db:
             async with db.transaction():
                 row = await db.fetchrow(
-                    """SELECT provider_id, encrypted_tokens
+                    """SELECT provider_id, encrypted_tokens, display_label, granted_scopes, status
                        FROM dz_mcp_connections
                        WHERE owner_id=$1 AND public_alias=$2 AND status='active'
                        FOR UPDATE""", owner, alias,
                 )
                 if not row:
                     return False
+                if expected_digest is not None:
+                    import hmac
+                    current=self.connection_review_digest(alias,row["provider_id"],row["display_label"],row["granted_scopes"],row["status"])
+                    if not hmac.compare_digest(expected_digest,current):
+                        raise ConnectionDenied("Account authorization changed; review again")
                 tokens = self.cipher.open(owner, alias, row["encrypted_tokens"])
                 await db.execute(
                     """UPDATE dz_mcp_connections SET status='revoked',

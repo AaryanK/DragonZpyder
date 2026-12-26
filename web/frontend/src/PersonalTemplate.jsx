@@ -675,6 +675,57 @@ function InlineProjectDeletion({project,origin}){
    setReceipt(value);patchWorkspace({projectInventoryRevision:(workspaceState.projectInventoryRevision||0)+1});
  }}/>;
 }
+// Live review receipts never perform mutation until a separate current-user click.
+function reviewCurrent(origin){
+ return !!origin&&workspaceState.firstParty&&workspaceState.session===origin.session&&workspaceState.conversationId===origin.conversationId&&workspaceState.selectionVersion===origin.selectionVersion&&!workspaceState.archiveSelected&&!workspaceState.sending&&!workspaceState.recoveryLocked;
+}
+function InlineFileCleanup({review,origin}){
+ const state=useWorkspaceState(), [selected,setSelected]=React.useState([]),[confirm,setConfirm]=React.useState(false),[busy,setBusy]=React.useState(false),[done,setDone]=React.useState(false),[note,setNote]=React.useState(""),[usage,setUsage]=React.useState(review.usage);
+ const lock=React.useRef(false);
+ const remove=async()=>{
+  if(lock.current||!reviewCurrent(origin)||!confirm||!selected.length||done)return;
+  lock.current=true;setBusy(true);let count=0;
+  try{
+   for(const f of review.files.filter(f=>selected.includes(f.id))){
+    if(!reviewCurrent(origin))throw Error("Review context changed");
+    const r=await requestJson("/dz/v2/personal/files/"+encodeURIComponent(f.id)+"?confirm=true&expected_sha256="+f.sha256,{method:"DELETE"});
+    if(r?.deleted!==f.id||r.integrity_verified!==true)throw Error("Unconfirmed");
+    count++;if(!reviewCurrent(origin))return;setUsage(r.usage||usage);
+   }
+   setNote(count+" selected files deleted and verified.");
+  }catch{if(reviewCurrent(origin))setNote(count+" deletions verified. Remaining outcome unconfirmed; refresh Files before retrying.");}
+  finally{setDone(true);setBusy(false);}
+ };
+ if(!origin||state.session!==origin.session||state.conversationId!==origin.conversationId||state.selectionVersion!==origin.selectionVersion)return null;
+ return <section className="approval-inline" aria-label="Review Library cleanup"><b>Review Library cleanup</b>
+  <p>{usage.files} of {usage.file_limit} files · {Math.round(usage.bytes/1024)} of {Math.round(usage.byte_limit/1024)} KiB used.</p>
+  {!done&&<><p>Select only files you no longer need. Nothing is preselected.{review.more?" Showing the latest 20; open Files for more.":""}</p>
+  {review.files.map(f=><label key={f.id} style={{display:"block"}}><input type="checkbox" disabled={busy||confirm} checked={selected.includes(f.id)} onChange={e=>setSelected(old=>e.target.checked?[...old,f.id]:old.filter(id=>id!==f.id))}/>{f.filename} · {Math.ceil(f.size/1024)} KiB</label>)}
+  {confirm?<><p>Permanent deletion may break links or future workflow inputs. Delete these {selected.length} selected files?</p><button className="approve-btn" disabled={busy||!reviewCurrent(origin)} onClick={()=>void remove()}>Confirm selected file deletion</button><button disabled={busy} onClick={()=>setConfirm(false)}>Back</button></>:<button className="approve-btn" disabled={!selected.length||busy||!reviewCurrent(origin)} onClick={()=>setConfirm(true)}>Review selected files</button>}</>}
+  {note&&<p role="status">{note}</p>}
+ </section>;
+}
+function InlineConnectionLifecycle({review,origin}){
+ const state=useWorkspaceState(),[alias,setAlias]=React.useState(""),[confirm,setConfirm]=React.useState(false),[busy,setBusy]=React.useState(false),[note,setNote]=React.useState(""),[done,setDone]=React.useState(false);
+ const locked=React.useRef(false),account=review.accounts.find(a=>a.connection_id===alias);
+ const disconnect=async()=>{
+  if(locked.current||!reviewCurrent(origin)||!account||!confirm||done)return;
+  locked.current=true;setBusy(true);
+  try{const r=await requestJson("/dz/internal/mcp/connections/"+encodeURIComponent(alias)+"?confirm=true&expected_digest="+account.review_digest,{method:"DELETE"});
+   if(r?.disconnected!==true)throw Error("Unconfirmed");
+   if(reviewCurrent(origin))setNote("Local connection revoked and verified. Future app access may require authorization.");
+  }catch{if(reviewCurrent(origin))setNote("Disconnection unconfirmed. Refresh Connected Apps before retrying.");}
+  finally{setDone(true);setBusy(false);}
+ };
+ if(!origin||state.session!==origin.session||state.conversationId!==origin.conversationId||state.selectionVersion!==origin.selectionVersion)return null;
+ if(review.action==="connect")return <McpConnectionInline request={{provider_id:review.provider,mode:"connect"}} origin={origin} additional/>;
+ return <section className="approval-inline" aria-label="Review account disconnection"><b>Review connected account</b>
+  {!review.accounts.length&&<p>No active connection for this app.</p>}
+  {!done&&review.accounts.map(a=><div key={a.connection_id}><label><input type="radio" disabled={busy||confirm} checked={alias===a.connection_id} onChange={()=>setAlias(a.connection_id)}/>{a.label||"Connected account"} ({a.connection_id.slice(-6)})</label><ul>{a.scopes.map(scope=><li key={scope}>{scope}</li>)}</ul></div>)}
+  {!done&&review.accounts.length>0&&(confirm?<><p>Disconnecting this exact account revokes local access for future chats and workflows. Existing provider data is not deleted.</p><button className="approve-btn" disabled={busy||!reviewCurrent(origin)} onClick={()=>void disconnect()}>Confirm disconnect</button><button disabled={busy} onClick={()=>setConfirm(false)}>Back</button></>:<button className="approve-btn" disabled={!account||!reviewCurrent(origin)} onClick={()=>setConfirm(true)}>Review disconnection</button>)}
+  {note&&<p role="status">{note}</p>}
+ </section>;
+}
 function TranscriptRow({row,files,inlineFiles=[],v4=false,onStage,origin,onNavigate,latestTask=false,continueApproval=false,appearance,onLayoutPreview,continueIncomplete}){
   const isUser=row.role==="user",pending=row.pending===true;
   const workflowRequest=v4&&isUser&&!row.plain?parseWorkflowRequest(row.content):null;
@@ -683,6 +734,8 @@ function TranscriptRow({row,files,inlineFiles=[],v4=false,onStage,origin,onNavig
     {row.progress&&pending&&<ExecutionCard store={row.progress.store}/> }
     {workflowRequest?<WorkflowRequestCard raw={row.content} prepared={workflowRequest}/>:review?<WorkflowReview row={row} origin={origin} latest={latestTask}/>:pending&&!row.content?<div className="message-content"><span className="thinking"><i/><i/><i/></span></div>:<MarkdownBody text={row.content} plain={isUser||row.plain||(row.error&&row.receipts?.presentation_status!=="independent_content_retained")} streaming={pending} error={row.error} files={Array.isArray(row.artifacts)&&row.artifacts.length?row.artifacts:files} sourceHashes={row.sourceHashes} allowUI={v4&&!isUser} onStage={!isUser&&!pending&&!row.error?onStage:undefined} origin={!isUser&&!pending&&!row.error&&origin?{...origin,requestId:row.widgetRequestId}:undefined} onNavigate={onNavigate} evidence={!isUser&&!row.error?{store:row.progress?.store,receipt:row.receipts,artifacts:row.artifacts,mcpAppResults:row.mcpAppResults,appearance,onLayoutPreview}:undefined}/>}
     {v4&&!isUser&&!pending&&!row.error&&<WorkspaceResultCards cards={row.workspaceCards}/>}
+    {v4&&origin&&latestTask&&!pending&&!row.error&&row.fileCleanupReview&&<InlineFileCleanup review={row.fileCleanupReview} origin={origin}/>}
+    {v4&&origin&&latestTask&&!pending&&!row.error&&row.connectionLifecycleReview&&<InlineConnectionLifecycle review={row.connectionLifecycleReview} origin={origin}/>}
     {v4&&origin&&latestTask&&!pending&&!row.error&&row.projectDeletionReview&&<InlineProjectDeletion project={row.projectDeletionReview} origin={origin}/>}
     {inlineFiles.length>0&&<section className="v4-message-artifacts" aria-label="Files from this response"><h3>Files from this response</h3><ArtifactLinks files={inlineFiles}/></section>}
     {!isUser&&!pending&&<MessageCopy text={row.content}/>}

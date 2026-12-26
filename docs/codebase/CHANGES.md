@@ -6435,3 +6435,10 @@ Production acceptance after PR #387 showed repeated schema failures, including p
 - `api/agent_platform/surfaces/web.py`: Explicitly preserve no model-supplied preferences or actions; allow only the fixed reviewed local preset selector before user Save.
 
 - `web/frontend/src/workspace-controller.js`: Show unavailable history links once as a persistent notice rather than duplicating the same status in a toast.
+
+### Reviewed native file cleanup and connected-account lifecycle
+- `api/agent_platform/platform_capabilities.py`, `first_party_chat.py`, `foreground_recovery.py`: exact owner-scoped review routes and fail-closed foreground receipts, no tool mutation or guessed unwanted files.
+- `api/agent_platform/artifacts.py`, `artifact_http.py`: existing authorized deletion with an optional reviewed SHA-256 guard and read-back quota receipt.
+- `api/agent_platform/mcp_connections.py`, `mcp_connection_http.py`: scoped account review digest checked under the existing lock before local revocation.
+- `web/frontend/src/workspace-controller.js`, `PersonalTemplate.jsx`, `NativeMcpCenter.jsx`: live-request-bound file and account review; separately confirmed selections; additional Google authorization reviews exact scopes and confirms only a new connection alias.
+- `api/tests/test_first_party_chat.py`, `web/frontend/tests/native-routing.spec.js`: intent, ownership and receipt review regression fixtures.

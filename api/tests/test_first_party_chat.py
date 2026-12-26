@@ -947,3 +947,52 @@ def test_extended_native_navigation_and_spoken_project_deletion_review(monkeypat
         denied=await tool.ainvoke({"operation":"invoke","capability":"personal.projects.deletion_preview","arguments":{}})
         assert "authorization unavailable" in str(denied) and calls==[owned_id]
     asyncio.run(run())
+
+
+def test_reviewed_file_and_connection_lifecycle_intents(monkeypatch):
+    import asyncio
+    from uuid import uuid4
+    from contextlib import asynccontextmanager
+    from agent_platform import platform_capabilities as p, artifacts, mcp_connections
+    assert p.file_cleanup_intent("can you clear the unwanted files please?")
+    assert not p.file_cleanup_intent("Do not clear my files")
+    assert not p.file_cleanup_intent("delete files in Google Drive")
+    assert p.connection_lifecycle_intent("Please disconnect my Google Contacts")==("disconnect","googlepeople")
+    assert p.connection_lifecycle_intent("connect a new Google contact")==("connect","googlepeople")
+    assert p.connection_lifecycle_intent("Do not disconnect my Google Contacts") is None
+    async def run():
+        rid=uuid4(); fid=uuid4(); receipts=[]; allowed=True
+        @asynccontextmanager
+        async def factory(): yield object()
+        async def auth(changing):
+            assert changing is False
+            if not allowed: raise PermissionError("revoked")
+        async def inventory(db,*,owner,offset,limit):
+            assert owner=="owner-a" and limit==20
+            return {"files":[{"id":str(fid),"filename":"old.txt","size":20,"sha256":"a"*64,"direction":"upload","private":"not emitted"}],"next_offset":None}
+        async def usage(db,*,owner):
+            assert owner=="owner-a"
+            return {"files":1,"bytes":20,"file_limit":100,"byte_limit":1024}
+        async def forbidden(*a,**kw): raise AssertionError("Unexpected mutation")
+        monkeypatch.setattr(artifacts,"list_owned_file_metadata",inventory)
+        monkeypatch.setattr(artifacts,"storage_usage",usage)
+        monkeypatch.setattr(artifacts,"delete",forbidden)
+        monkeypatch.setattr(mcp_connections,"reviewed_providers",lambda:{"googlepeople":object()})
+        class Manager:
+            async def list_connections(self,owner):
+                assert owner=="owner-a"
+                return [{"connection_id":"c"+"a"*30,"provider_id":"googlepeople","label":"Home","scopes":["contacts.read"],"status":"active","secret":"not emitted"},{"connection_id":"c"+"b"*30,"provider_id":"googledrive","label":"Drive","scopes":[],"status":"active"}]
+            disconnect=forbidden
+        bindings=p.personal_file_cleanup_bindings(owner="owner-a",db_factory=factory,authorize=auth,receipts=receipts,request_id=rid,web_surface=True)
+        bindings+=p.personal_connection_review_bindings(owner="owner-a",intent=("disconnect","googlepeople"),manager=Manager(),authorize=auth,receipts=receipts,request_id=rid,web_surface=True)
+        tool=p.platform_tool(bindings,authorize=auth)
+        for cap in ("personal.files.cleanup_review","personal.connections.review"):
+            result=await tool.ainvoke({"operation":"invoke","capability":cap,"arguments":{}})
+            assert result["status"]=="review_available"
+        assert len(receipts)==2 and receipts[0]["files"][0]["id"]==str(fid)
+        assert "private" not in str(receipts) and "secret" not in str(receipts)
+        assert len(receipts[1]["accounts"])==1 and len(receipts[1]["accounts"][0]["review_digest"])==64
+        allowed=False
+        await tool.ainvoke({"operation":"invoke","capability":"personal.files.cleanup_review","arguments":{}})
+        assert len(receipts)==2
+    asyncio.run(run())
