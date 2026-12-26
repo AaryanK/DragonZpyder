@@ -1,0 +1,1370 @@
+[
+  {
+    "source": "api/agent_platform/artifact_http.py",
+    "handler": "create_revision",
+    "method": "POST",
+    "path": "/v2/personal/files/{file_id}/revisions",
+    "state": "partial",
+    "evidence": "Computer selected/run files and artifact delivery exist; owner Library management/editor revisions not equivalent"
+  },
+  {
+    "source": "api/agent_platform/artifact_http.py",
+    "handler": "delete",
+    "method": "DELETE",
+    "path": "/v2/personal/files/{file_id}",
+    "state": "partial",
+    "evidence": "Computer selected/run files and artifact delivery exist; owner Library management/editor revisions not equivalent"
+  },
+  {
+    "source": "api/agent_platform/artifact_http.py",
+    "handler": "download",
+    "method": "GET",
+    "path": "/v2/personal/files/{file_id}",
+    "state": "partial",
+    "evidence": "Computer selected/run files and artifact delivery exist; owner Library management/editor revisions not equivalent"
+  },
+  {
+    "source": "api/agent_platform/artifact_http.py",
+    "handler": "editor_source",
+    "method": "GET",
+    "path": "/v2/personal/files/{file_id}/editor",
+    "state": "partial",
+    "evidence": "Computer selected/run files and artifact delivery exist; owner Library management/editor revisions not equivalent"
+  },
+  {
+    "source": "api/agent_platform/artifact_http.py",
+    "handler": "list_files",
+    "method": "GET",
+    "path": "/v2/personal/files",
+    "state": "partial",
+    "evidence": "Computer selected/run files and artifact delivery exist; owner Library management/editor revisions not equivalent"
+  },
+  {
+    "source": "api/agent_platform/artifact_http.py",
+    "handler": "upload",
+    "method": "POST",
+    "path": "/v2/personal/files",
+    "state": "partial",
+    "evidence": "Computer selected/run files and artifact delivery exist; owner Library management/editor revisions not equivalent"
+  },
+  {
+    "source": "api/agent_platform/artifact_http.py",
+    "handler": "verify_xlsx_fixture",
+    "method": "GET",
+    "path": "/v2/personal/files/{file_id}/xlsx-fixture",
+    "state": "partial",
+    "evidence": "Computer selected/run files and artifact delivery exist; owner Library management/editor revisions not equivalent"
+  },
+  {
+    "source": "api/agent_platform/external_callers.py",
+    "handler": "run_external",
+    "method": "POST",
+    "path": "/v2/agents/{caller_id}/run",
+    "state": "external_contract",
+    "evidence": "Configured trusted caller only; not user self-service integration or remote MCP discovery"
+  },
+  {
+    "source": "api/agent_platform/external_workflows.py",
+    "handler": "cancel",
+    "method": "POST",
+    "path": "/v2/agents/{caller_id}/workflows/{goal_id}/cancel",
+    "state": "external_contract",
+    "evidence": "Configured trusted caller only; not user self-service integration or remote MCP discovery"
+  },
+  {
+    "source": "api/agent_platform/external_workflows.py",
+    "handler": "schedule",
+    "method": "POST",
+    "path": "/v2/agents/{caller_id}/workflows",
+    "state": "external_contract",
+    "evidence": "Configured trusted caller only; not user self-service integration or remote MCP discovery"
+  },
+  {
+    "source": "api/agent_platform/external_workflows.py",
+    "handler": "status",
+    "method": "GET",
+    "path": "/v2/agents/{caller_id}/workflows/{goal_id}",
+    "state": "external_contract",
+    "evidence": "Configured trusted caller only; not user self-service integration or remote MCP discovery"
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
+    "handler": "acknowledge_delivery",
+    "method": "POST",
+    "path": "/v2/personal/requests/{request_id}/delivery-receipt",
+    "state": "human_or_protocol",
+    "evidence": "Surface/session/transport, notification consent or client-reported receipt; not independent model authority"
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
+    "handler": "assign_project",
+    "method": "PUT",
+    "path": "/v2/personal/projects/{project_id}/conversations/{conversation_id}",
+    "state": "partial",
+    "evidence": "Limited workspace layout/context primitives; CRUD, extensions, planning and membership parity incomplete"
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
+    "handler": "cancel_goal",
+    "method": "POST",
+    "path": "/v2/personal/goals/{goal_id}/cancel",
+    "state": "gap",
+    "evidence": "Goal management/inspection owner tools absent"
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
+    "handler": "cancel_request",
+    "method": "POST",
+    "path": "/v2/personal/requests/{request_id}/cancel",
+    "state": "gap",
+    "evidence": "Owner telemetry/activity and task recovery inspection lack general agent access"
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
+    "handler": "change_appearance",
+    "method": "PATCH",
+    "path": "/v2/personal/appearance",
+    "state": "partial",
+    "evidence": "appearance_get/update in full profile; reduced admission and feedback differ"
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
+    "handler": "change_conversation_title",
+    "method": "PATCH",
+    "path": "/v2/personal/conversations/{conversation_id}",
+    "state": "partial",
+    "evidence": "user_chat_rename bound to current conversation; reduced profile admission incomplete"
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
+    "handler": "change_memory_settings",
+    "method": "PATCH",
+    "path": "/v2/personal/memory/settings",
+    "state": "gap",
+    "evidence": "Memory management, preference confirmation, settings and explicit user consent have no full agent binding"
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
+    "handler": "chat",
+    "method": "POST",
+    "path": "/v2/personal/chat",
+    "state": "human_or_protocol",
+    "evidence": "Surface/session/transport, notification consent or client-reported receipt; not independent model authority"
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
+    "handler": "chat_stream",
+    "method": "POST",
+    "path": "/v2/personal/chat/stream",
+    "state": "human_or_protocol",
+    "evidence": "Surface/session/transport, notification consent or client-reported receipt; not independent model authority"
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
+    "handler": "client_activity",
+    "method": "POST",
+    "path": "/v2/personal/client-activity",
+    "state": "human_or_protocol",
+    "evidence": "Surface/session/transport, notification consent or client-reported receipt; not independent model authority"
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
+    "handler": "computer_allocations",
+    "method": "GET",
+    "path": "/v2/personal/computer/allocations",
+    "state": "partial",
+    "evidence": "Computer scoped execution available; owner session inspection/reclaim not equivalent"
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
+    "handler": "computer_command",
+    "method": "POST",
+    "path": "/v2/personal/computer/command",
+    "state": "partial",
+    "evidence": "Computer scoped execution available; owner session inspection/reclaim not equivalent"
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
+    "handler": "computer_reclaim",
+    "method": "POST",
+    "path": "/v2/personal/computer/reclaim",
+    "state": "partial",
+    "evidence": "Computer scoped execution available; owner session inspection/reclaim not equivalent"
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
+    "handler": "computer_sessions",
+    "method": "GET",
+    "path": "/v2/personal/computer/sessions",
+    "state": "partial",
+    "evidence": "Computer scoped execution available; owner session inspection/reclaim not equivalent"
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
+    "handler": "confirm_memory_preference",
+    "method": "POST",
+    "path": "/v2/personal/memory/confirm-preference",
+    "state": "gap",
+    "evidence": "Memory management, preference confirmation, settings and explicit user consent have no full agent binding"
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
+    "handler": "conversation_workflow_results",
+    "method": "GET",
+    "path": "/v2/personal/conversations/{conversation_id}/workflow-results",
+    "state": "gap",
+    "evidence": "Owner telemetry/activity and task recovery inspection lack general agent access"
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
+    "handler": "conversations",
+    "method": "GET",
+    "path": "/v2/personal/conversations",
+    "state": "partial",
+    "evidence": "Owner title lookup and consented bounded history search; Web exact deep-link, no archive search"
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
+    "handler": "create_named_workspace",
+    "method": "POST",
+    "path": "/v2/personal/workspaces",
+    "state": "partial",
+    "evidence": "Limited workspace layout/context primitives; CRUD, extensions, planning and membership parity incomplete"
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
+    "handler": "create_project",
+    "method": "POST",
+    "path": "/v2/personal/projects",
+    "state": "partial",
+    "evidence": "Limited workspace layout/context primitives; CRUD, extensions, planning and membership parity incomplete"
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
+    "handler": "create_shared_application",
+    "method": "POST",
+    "path": "/v2/personal/applications",
+    "state": "partial",
+    "evidence": "Authorized shared application tools read/write available selectively; membership/invitation/lifecycle not equivalent"
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
+    "handler": "delete_extension",
+    "method": "DELETE",
+    "path": "/v2/personal/extensions/{identifier}",
+    "state": "partial",
+    "evidence": "Limited workspace layout/context primitives; CRUD, extensions, planning and membership parity incomplete"
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
+    "handler": "delete_project",
+    "method": "DELETE",
+    "path": "/v2/personal/projects/{project_id}",
+    "state": "partial",
+    "evidence": "Limited workspace layout/context primitives; CRUD, extensions, planning and membership parity incomplete"
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
+    "handler": "delete_shared_application",
+    "method": "DELETE",
+    "path": "/v2/personal/applications/{app_id}",
+    "state": "partial",
+    "evidence": "Authorized shared application tools read/write available selectively; membership/invitation/lifecycle not equivalent"
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
+    "handler": "extension_apply",
+    "method": "POST",
+    "path": "/v2/personal/extensions/{identifier}/apply",
+    "state": "partial",
+    "evidence": "Limited workspace layout/context primitives; CRUD, extensions, planning and membership parity incomplete"
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
+    "handler": "extension_read",
+    "method": "POST",
+    "path": "/v2/personal/extensions/{identifier}/read",
+    "state": "partial",
+    "evidence": "Limited workspace layout/context primitives; CRUD, extensions, planning and membership parity incomplete"
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
+    "handler": "forget_memory",
+    "method": "DELETE",
+    "path": "/v2/personal/memory/{memory_id}",
+    "state": "gap",
+    "evidence": "Memory management, preference confirmation, settings and explicit user consent have no full agent binding"
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
+    "handler": "get_memory_settings",
+    "method": "GET",
+    "path": "/v2/personal/memory/settings",
+    "state": "gap",
+    "evidence": "Memory management, preference confirmation, settings and explicit user consent have no full agent binding"
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
+    "handler": "get_project_attention",
+    "method": "GET",
+    "path": "/v2/personal/projects/attention",
+    "state": "partial",
+    "evidence": "Limited workspace layout/context primitives; CRUD, extensions, planning and membership parity incomplete"
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
+    "handler": "get_project_planning",
+    "method": "GET",
+    "path": "/v2/personal/projects/{project_id}/planning",
+    "state": "partial",
+    "evidence": "Limited workspace layout/context primitives; CRUD, extensions, planning and membership parity incomplete"
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
+    "handler": "goal_detail",
+    "method": "GET",
+    "path": "/v2/personal/goals/{goal_id}",
+    "state": "gap",
+    "evidence": "Goal management/inspection owner tools absent"
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
+    "handler": "goals",
+    "method": "GET",
+    "path": "/v2/personal/goals",
+    "state": "gap",
+    "evidence": "Goal management/inspection owner tools absent"
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
+    "handler": "install_extension",
+    "method": "POST",
+    "path": "/v2/personal/extensions",
+    "state": "partial",
+    "evidence": "Limited workspace layout/context primitives; CRUD, extensions, planning and membership parity incomplete"
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
+    "handler": "invite_shared_application",
+    "method": "POST",
+    "path": "/v2/personal/applications/{app_id}/invites",
+    "state": "partial",
+    "evidence": "Authorized shared application tools read/write available selectively; membership/invitation/lifecycle not equivalent"
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
+    "handler": "join_shared_application",
+    "method": "POST",
+    "path": "/v2/personal/applications/join",
+    "state": "partial",
+    "evidence": "Authorized shared application tools read/write available selectively; membership/invitation/lifecycle not equivalent"
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
+    "handler": "learn_layout_choice",
+    "method": "POST",
+    "path": "/v2/personal/appearance/feedback",
+    "state": "partial",
+    "evidence": "appearance_get/update in full profile; reduced admission and feedback differ"
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
+    "handler": "list_extensions",
+    "method": "GET",
+    "path": "/v2/personal/extensions",
+    "state": "partial",
+    "evidence": "Limited workspace layout/context primitives; CRUD, extensions, planning and membership parity incomplete"
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
+    "handler": "list_memory",
+    "method": "GET",
+    "path": "/v2/personal/memory",
+    "state": "partial",
+    "evidence": "memory_search/consented memory; browse all and memory settings differ"
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
+    "handler": "list_named_workspaces",
+    "method": "GET",
+    "path": "/v2/personal/workspaces",
+    "state": "partial",
+    "evidence": "Limited workspace layout/context primitives; CRUD, extensions, planning and membership parity incomplete"
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
+    "handler": "list_projects",
+    "method": "GET",
+    "path": "/v2/personal/projects",
+    "state": "partial",
+    "evidence": "Limited workspace layout/context primitives; CRUD, extensions, planning and membership parity incomplete"
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
+    "handler": "list_shared_applications",
+    "method": "GET",
+    "path": "/v2/personal/applications",
+    "state": "partial",
+    "evidence": "Authorized shared application tools read/write available selectively; membership/invitation/lifecycle not equivalent"
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
+    "handler": "memory_profile",
+    "method": "GET",
+    "path": "/v2/personal/memory/profile",
+    "state": "gap",
+    "evidence": "Memory management, preference confirmation, settings and explicit user consent have no full agent binding"
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
+    "handler": "messages",
+    "method": "GET",
+    "path": "/v2/personal/conversations/{conversation_id}/messages",
+    "state": "partial",
+    "evidence": "Owner title lookup and consented bounded history search; Web exact deep-link, no archive search"
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
+    "handler": "native_status",
+    "method": "GET",
+    "path": "/v2/personal/status",
+    "state": "human_or_protocol",
+    "evidence": "Surface/session/transport, notification consent or client-reported receipt; not independent model authority"
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
+    "handler": "open_extension",
+    "method": "GET",
+    "path": "/v2/personal/extensions/{identifier}",
+    "state": "partial",
+    "evidence": "Limited workspace layout/context primitives; CRUD, extensions, planning and membership parity incomplete"
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
+    "handler": "patch_named_workspace",
+    "method": "PATCH",
+    "path": "/v2/personal/workspaces/{workspace_id}",
+    "state": "partial",
+    "evidence": "Limited workspace layout/context primitives; CRUD, extensions, planning and membership parity incomplete"
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
+    "handler": "push_capability",
+    "method": "GET",
+    "path": "/v2/personal/notifications/push",
+    "state": "human_or_protocol",
+    "evidence": "Surface/session/transport, notification consent or client-reported receipt; not independent model authority"
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
+    "handler": "put_project_planning",
+    "method": "PUT",
+    "path": "/v2/personal/projects/{project_id}/planning",
+    "state": "partial",
+    "evidence": "Limited workspace layout/context primitives; CRUD, extensions, planning and membership parity incomplete"
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
+    "handler": "read_appearance",
+    "method": "GET",
+    "path": "/v2/personal/appearance",
+    "state": "partial",
+    "evidence": "appearance_get/update in full profile; reduced admission and feedback differ"
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
+    "handler": "read_conversation_layout",
+    "method": "GET",
+    "path": "/v2/personal/conversations/{conversation_id}/layout",
+    "state": "partial",
+    "evidence": "GenUI and workspace primitives are surface-aware; not equivalent general object/history CRUD"
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
+    "handler": "read_project_layout",
+    "method": "GET",
+    "path": "/v2/personal/projects/{project_id}/layout",
+    "state": "partial",
+    "evidence": "Limited workspace layout/context primitives; CRUD, extensions, planning and membership parity incomplete"
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
+    "handler": "read_shared_application",
+    "method": "GET",
+    "path": "/v2/personal/applications/{app_id}",
+    "state": "partial",
+    "evidence": "Authorized shared application tools read/write available selectively; membership/invitation/lifecycle not equivalent"
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
+    "handler": "read_workspace_object",
+    "method": "GET",
+    "path": "/v2/personal/conversations/{conversation_id}/objects/{object_id}",
+    "state": "partial",
+    "evidence": "GenUI and workspace primitives are surface-aware; not equivalent general object/history CRUD"
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
+    "handler": "read_workspace_values",
+    "method": "GET",
+    "path": "/v2/personal/conversations/{conversation_id}/widgets/{request_id}/{path}/{digest}",
+    "state": "partial",
+    "evidence": "GenUI and workspace primitives are surface-aware; not equivalent general object/history CRUD"
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
+    "handler": "register_browser_push",
+    "method": "POST",
+    "path": "/v2/personal/notifications/push",
+    "state": "human_or_protocol",
+    "evidence": "Surface/session/transport, notification consent or client-reported receipt; not independent model authority"
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
+    "handler": "remove_named_workspace",
+    "method": "DELETE",
+    "path": "/v2/personal/workspaces/{workspace_id}",
+    "state": "partial",
+    "evidence": "Limited workspace layout/context primitives; CRUD, extensions, planning and membership parity incomplete"
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
+    "handler": "rename_project",
+    "method": "PATCH",
+    "path": "/v2/personal/projects/{project_id}",
+    "state": "partial",
+    "evidence": "Limited workspace layout/context primitives; CRUD, extensions, planning and membership parity incomplete"
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
+    "handler": "request_status",
+    "method": "GET",
+    "path": "/v2/personal/requests/{request_id}",
+    "state": "gap",
+    "evidence": "Owner telemetry/activity and task recovery inspection lack general agent access"
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
+    "handler": "request_telemetry",
+    "method": "GET",
+    "path": "/v2/personal/requests/{request_id}/telemetry",
+    "state": "gap",
+    "evidence": "Owner telemetry/activity and task recovery inspection lack general agent access"
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
+    "handler": "reset_layout_learning",
+    "method": "DELETE",
+    "path": "/v2/personal/appearance/feedback",
+    "state": "partial",
+    "evidence": "appearance_get/update in full profile; reduced admission and feedback differ"
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
+    "handler": "revise_memory",
+    "method": "PATCH",
+    "path": "/v2/personal/memory/{memory_id}",
+    "state": "gap",
+    "evidence": "Memory management, preference confirmation, settings and explicit user consent have no full agent binding"
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
+    "handler": "revoke_shared_invites",
+    "method": "DELETE",
+    "path": "/v2/personal/applications/{app_id}/invites",
+    "state": "partial",
+    "evidence": "Authorized shared application tools read/write available selectively; membership/invitation/lifecycle not equivalent"
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
+    "handler": "revoke_shared_member",
+    "method": "DELETE",
+    "path": "/v2/personal/applications/{app_id}/members/{member_id}",
+    "state": "partial",
+    "evidence": "Authorized shared application tools read/write available selectively; membership/invitation/lifecycle not equivalent"
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
+    "handler": "save_memory",
+    "method": "POST",
+    "path": "/v2/personal/memory",
+    "state": "gap",
+    "evidence": "Memory management, preference confirmation, settings and explicit user consent have no full agent binding"
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
+    "handler": "session",
+    "method": "GET",
+    "path": "/v2/personal/session",
+    "state": "human_or_protocol",
+    "evidence": "Surface/session/transport, notification consent or client-reported receipt; not independent model authority"
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
+    "handler": "shared_application_members",
+    "method": "GET",
+    "path": "/v2/personal/applications/{app_id}/members",
+    "state": "partial",
+    "evidence": "Authorized shared application tools read/write available selectively; membership/invitation/lifecycle not equivalent"
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
+    "handler": "suggest_memory",
+    "method": "POST",
+    "path": "/v2/personal/memory/suggest",
+    "state": "gap",
+    "evidence": "Memory management, preference confirmation, settings and explicit user consent have no full agent binding"
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
+    "handler": "toggle_extension",
+    "method": "PATCH",
+    "path": "/v2/personal/extensions/{identifier}",
+    "state": "partial",
+    "evidence": "Limited workspace layout/context primitives; CRUD, extensions, planning and membership parity incomplete"
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
+    "handler": "unassign_project",
+    "method": "DELETE",
+    "path": "/v2/personal/projects/{project_id}/conversations/{conversation_id}",
+    "state": "partial",
+    "evidence": "Limited workspace layout/context primitives; CRUD, extensions, planning and membership parity incomplete"
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
+    "handler": "unregister_browser_push",
+    "method": "DELETE",
+    "path": "/v2/personal/notifications/push",
+    "state": "human_or_protocol",
+    "evidence": "Surface/session/transport, notification consent or client-reported receipt; not independent model authority"
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
+    "handler": "update_shared_application",
+    "method": "PATCH",
+    "path": "/v2/personal/applications/{app_id}",
+    "state": "partial",
+    "evidence": "Authorized shared application tools read/write available selectively; membership/invitation/lifecycle not equivalent"
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
+    "handler": "write_conversation_layout",
+    "method": "PATCH",
+    "path": "/v2/personal/conversations/{conversation_id}/layout",
+    "state": "partial",
+    "evidence": "GenUI and workspace primitives are surface-aware; not equivalent general object/history CRUD"
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
+    "handler": "write_project_layout",
+    "method": "PATCH",
+    "path": "/v2/personal/projects/{project_id}/layout",
+    "state": "partial",
+    "evidence": "Limited workspace layout/context primitives; CRUD, extensions, planning and membership parity incomplete"
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
+    "handler": "write_workspace_batch",
+    "method": "PATCH",
+    "path": "/v2/personal/conversations/{conversation_id}/workspace-values/batch",
+    "state": "partial",
+    "evidence": "GenUI and workspace primitives are surface-aware; not equivalent general object/history CRUD"
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
+    "handler": "write_workspace_values",
+    "method": "PATCH",
+    "path": "/v2/personal/conversations/{conversation_id}/widgets/{request_id}/{path}/{digest}",
+    "state": "partial",
+    "evidence": "GenUI and workspace primitives are surface-aware; not equivalent general object/history CRUD"
+  },
+  {
+    "source": "api/agent_platform/first_party_voice.py",
+    "handler": "end",
+    "method": "POST",
+    "path": "/v2/personal/voice/{session_id}/end",
+    "state": "human_or_protocol",
+    "evidence": "Surface/session/transport, notification consent or client-reported receipt; not independent model authority"
+  },
+  {
+    "source": "api/agent_platform/hatchet_cron.py",
+    "handler": "list_crons",
+    "method": "GET",
+    "path": "/v2/personal/crons",
+    "state": "gap",
+    "evidence": "User task inspection/lifecycle, trigger and connector-grant management lack equivalent general binding"
+  },
+  {
+    "source": "api/agent_platform/hatchet_cron.py",
+    "handler": "manual_run",
+    "method": "POST",
+    "path": "/v2/personal/crons/{cron_id}/run-now",
+    "state": "gap",
+    "evidence": "User task inspection/lifecycle, trigger and connector-grant management lack equivalent general binding"
+  },
+  {
+    "source": "api/agent_platform/hatchet_cron.py",
+    "handler": "read_cron",
+    "method": "GET",
+    "path": "/v2/personal/crons/{cron_id}",
+    "state": "gap",
+    "evidence": "User task inspection/lifecycle, trigger and connector-grant management lack equivalent general binding"
+  },
+  {
+    "source": "api/agent_platform/hatchet_cron.py",
+    "handler": "stop_cron",
+    "method": "POST",
+    "path": "/v2/personal/crons/{cron_id}/cancel",
+    "state": "gap",
+    "evidence": "User task inspection/lifecycle, trigger and connector-grant management lack equivalent general binding"
+  },
+  {
+    "source": "api/agent_platform/hatchet_library_events.py",
+    "handler": "cancel_subscription",
+    "method": "POST",
+    "path": "/v2/personal/event-subscriptions/{subscription_id}/cancel",
+    "state": "gap",
+    "evidence": "User task inspection/lifecycle, trigger and connector-grant management lack equivalent general binding"
+  },
+  {
+    "source": "api/agent_platform/hatchet_library_events.py",
+    "handler": "confirm_subscription",
+    "method": "POST",
+    "path": "/v2/personal/event-subscriptions/{subscription_id}/confirm",
+    "state": "gap",
+    "evidence": "User task inspection/lifecycle, trigger and connector-grant management lack equivalent general binding"
+  },
+  {
+    "source": "api/agent_platform/hatchet_library_events.py",
+    "handler": "list_events",
+    "method": "GET",
+    "path": "/v2/personal/events",
+    "state": "gap",
+    "evidence": "User task inspection/lifecycle, trigger and connector-grant management lack equivalent general binding"
+  },
+  {
+    "source": "api/agent_platform/hatchet_library_events.py",
+    "handler": "list_subscriptions",
+    "method": "GET",
+    "path": "/v2/personal/event-subscriptions",
+    "state": "gap",
+    "evidence": "User task inspection/lifecycle, trigger and connector-grant management lack equivalent general binding"
+  },
+  {
+    "source": "api/agent_platform/hatchet_library_events.py",
+    "handler": "read_subscription",
+    "method": "GET",
+    "path": "/v2/personal/event-subscriptions/{subscription_id}",
+    "state": "gap",
+    "evidence": "User task inspection/lifecycle, trigger and connector-grant management lack equivalent general binding"
+  },
+  {
+    "source": "api/agent_platform/mcp_connection_http.py",
+    "handler": "app_view_action",
+    "method": "POST",
+    "path": "/internal/mcp/connections/{alias}/app-views/action",
+    "state": "partial",
+    "evidence": "mcp progressive owner-scoped discovery, describe/invoke; app-view and UI administration differs"
+  },
+  {
+    "source": "api/agent_platform/mcp_connection_http.py",
+    "handler": "app_view_read",
+    "method": "POST",
+    "path": "/internal/mcp/connections/{alias}/app-views/read",
+    "state": "partial",
+    "evidence": "mcp progressive owner-scoped discovery, describe/invoke; app-view and UI administration differs"
+  },
+  {
+    "source": "api/agent_platform/mcp_connection_http.py",
+    "handler": "app_views",
+    "method": "GET",
+    "path": "/internal/mcp/connections/{alias}/app-views",
+    "state": "partial",
+    "evidence": "mcp progressive owner-scoped discovery, describe/invoke; app-view and UI administration differs"
+  },
+  {
+    "source": "api/agent_platform/mcp_connection_http.py",
+    "handler": "approve_action",
+    "method": "POST",
+    "path": "/internal/mcp/actions/{action_id}/approve",
+    "state": "human_or_protocol",
+    "evidence": "User authority over exact pending action; agent may propose, never self-approve"
+  },
+  {
+    "source": "api/agent_platform/mcp_connection_http.py",
+    "handler": "automatic_chat",
+    "method": "POST",
+    "path": "/internal/mcp/connections/{alias}/automatic-chat",
+    "state": "gap",
+    "evidence": "Connection settings/readiness, revocation or approval list lacks general owner-native tool parity"
+  },
+  {
+    "source": "api/agent_platform/mcp_connection_http.py",
+    "handler": "callback",
+    "method": "GET",
+    "path": "/internal/mcp/oauth/callback",
+    "state": "human_or_protocol",
+    "evidence": "Explicit client/provider OAuth control; no direct model authorization"
+  },
+  {
+    "source": "api/agent_platform/mcp_connection_http.py",
+    "handler": "cancel_action",
+    "method": "POST",
+    "path": "/internal/mcp/actions/{action_id}/cancel",
+    "state": "human_or_protocol",
+    "evidence": "User authority over exact pending action; agent may propose, never self-approve"
+  },
+  {
+    "source": "api/agent_platform/mcp_connection_http.py",
+    "handler": "cancel_google_attempt",
+    "method": "POST",
+    "path": "/internal/mcp/connections/{provider_id}/cancel-attempt",
+    "state": "human_or_protocol",
+    "evidence": "Explicit client/provider OAuth control; no direct model authorization"
+  },
+  {
+    "source": "api/agent_platform/mcp_connection_http.py",
+    "handler": "connected",
+    "method": "GET",
+    "path": "/internal/mcp/connected",
+    "state": "human_or_protocol",
+    "evidence": "Explicit client/provider OAuth control; no direct model authorization"
+  },
+  {
+    "source": "api/agent_platform/mcp_connection_http.py",
+    "handler": "connection_readiness",
+    "method": "POST",
+    "path": "/internal/mcp/connections/{alias}/readiness",
+    "state": "gap",
+    "evidence": "Connection settings/readiness, revocation or approval list lacks general owner-native tool parity"
+  },
+  {
+    "source": "api/agent_platform/mcp_connection_http.py",
+    "handler": "disconnect",
+    "method": "DELETE",
+    "path": "/internal/mcp/connections/{alias}",
+    "state": "gap",
+    "evidence": "Connection settings/readiness, revocation or approval list lacks general owner-native tool parity"
+  },
+  {
+    "source": "api/agent_platform/mcp_connection_http.py",
+    "handler": "github_setup",
+    "method": "GET",
+    "path": "/internal/mcp/connections/{alias}/github-setup",
+    "state": "gap",
+    "evidence": "Connection settings/readiness, revocation or approval list lacks general owner-native tool parity"
+  },
+  {
+    "source": "api/agent_platform/mcp_connection_http.py",
+    "handler": "list_actions",
+    "method": "GET",
+    "path": "/internal/mcp/actions",
+    "state": "gap",
+    "evidence": "Connection settings/readiness, revocation or approval list lacks general owner-native tool parity"
+  },
+  {
+    "source": "api/agent_platform/mcp_connection_http.py",
+    "handler": "list_connections",
+    "method": "GET",
+    "path": "/internal/mcp/connections",
+    "state": "partial",
+    "evidence": "mcp progressive owner-scoped discovery, describe/invoke; app-view and UI administration differs"
+  },
+  {
+    "source": "api/agent_platform/mcp_connection_http.py",
+    "handler": "native_complete",
+    "method": "POST",
+    "path": "/internal/mcp/connections/native/complete",
+    "state": "human_or_protocol",
+    "evidence": "Explicit client/provider OAuth control; no direct model authorization"
+  },
+  {
+    "source": "api/agent_platform/mcp_connection_http.py",
+    "handler": "native_return",
+    "method": "GET",
+    "path": "/internal/mcp/native/return",
+    "state": "human_or_protocol",
+    "evidence": "Explicit client/provider OAuth control; no direct model authorization"
+  },
+  {
+    "source": "api/agent_platform/mcp_connection_http.py",
+    "handler": "native_start",
+    "method": "POST",
+    "path": "/internal/mcp/connections/{provider_id}/native/start",
+    "state": "human_or_protocol",
+    "evidence": "Explicit client/provider OAuth control; no direct model authorization"
+  },
+  {
+    "source": "api/agent_platform/mcp_connection_http.py",
+    "handler": "native_tool_describe",
+    "method": "POST",
+    "path": "/internal/mcp/connections/{alias}/native-tools/describe",
+    "state": "partial",
+    "evidence": "mcp progressive owner-scoped discovery, describe/invoke; app-view and UI administration differs"
+  },
+  {
+    "source": "api/agent_platform/mcp_connection_http.py",
+    "handler": "native_tool_inventory",
+    "method": "GET",
+    "path": "/internal/mcp/connections/{alias}/native-tools",
+    "state": "partial",
+    "evidence": "mcp progressive owner-scoped discovery, describe/invoke; app-view and UI administration differs"
+  },
+  {
+    "source": "api/agent_platform/mcp_connection_http.py",
+    "handler": "native_tool_submit",
+    "method": "POST",
+    "path": "/internal/mcp/connections/{alias}/native-tools/submit",
+    "state": "partial",
+    "evidence": "mcp progressive owner-scoped discovery, describe/invoke; app-view and UI administration differs"
+  },
+  {
+    "source": "api/agent_platform/mcp_connection_http.py",
+    "handler": "open_app_view",
+    "method": "POST",
+    "path": "/internal/mcp/connections/{alias}/app-views/open",
+    "state": "partial",
+    "evidence": "mcp progressive owner-scoped discovery, describe/invoke; app-view and UI administration differs"
+  },
+  {
+    "source": "api/agent_platform/mcp_connection_http.py",
+    "handler": "probe_connection",
+    "method": "POST",
+    "path": "/internal/mcp/connections/{alias}/probe",
+    "state": "gap",
+    "evidence": "Connection settings/readiness, revocation or approval list lacks general owner-native tool parity"
+  },
+  {
+    "source": "api/agent_platform/mcp_connection_http.py",
+    "handler": "providers",
+    "method": "GET",
+    "path": "/internal/mcp/providers",
+    "state": "partial",
+    "evidence": "mcp progressive owner-scoped discovery, describe/invoke; app-view and UI administration differs"
+  },
+  {
+    "source": "api/agent_platform/mcp_connection_http.py",
+    "handler": "start",
+    "method": "POST",
+    "path": "/internal/mcp/connections/{provider_id}/start",
+    "state": "partial",
+    "evidence": "mcp connection request can propose; user completes OAuth"
+  },
+  {
+    "source": "api/agent_platform/modular_voice.py",
+    "handler": "end",
+    "method": "POST",
+    "path": "/v2/personal/voice/modular/{session_id}/end",
+    "state": "human_or_protocol",
+    "evidence": "Surface/session/transport, notification consent or client-reported receipt; not independent model authority"
+  },
+  {
+    "source": "api/agent_platform/native_workflows.py",
+    "handler": "approve_connector_grant",
+    "method": "POST",
+    "path": "/v2/personal/workflows/{goal_id}/connector-grant",
+    "state": "gap",
+    "evidence": "User task inspection/lifecycle, trigger and connector-grant management lack equivalent general binding"
+  },
+  {
+    "source": "api/agent_platform/native_workflows.py",
+    "handler": "cancel",
+    "method": "POST",
+    "path": "/v2/personal/workflows/{goal_id}/cancel",
+    "state": "gap",
+    "evidence": "User task inspection/lifecycle, trigger and connector-grant management lack equivalent general binding"
+  },
+  {
+    "source": "api/agent_platform/native_workflows.py",
+    "handler": "create_workflow",
+    "method": "POST",
+    "path": "/v2/personal/workflows",
+    "state": "partial",
+    "evidence": "workflow proposal; exact user confirmation remains independent"
+  },
+  {
+    "source": "api/agent_platform/native_workflows.py",
+    "handler": "list_workflows",
+    "method": "GET",
+    "path": "/v2/personal/workflows",
+    "state": "gap",
+    "evidence": "User task inspection/lifecycle, trigger and connector-grant management lack equivalent general binding"
+  },
+  {
+    "source": "api/agent_platform/native_workflows.py",
+    "handler": "resume",
+    "method": "POST",
+    "path": "/v2/personal/workflows/{goal_id}/resume",
+    "state": "gap",
+    "evidence": "User task inspection/lifecycle, trigger and connector-grant management lack equivalent general binding"
+  },
+  {
+    "source": "api/agent_platform/native_workflows.py",
+    "handler": "review_connector_grant",
+    "method": "GET",
+    "path": "/v2/personal/workflows/{goal_id}/connector-grant",
+    "state": "gap",
+    "evidence": "User task inspection/lifecycle, trigger and connector-grant management lack equivalent general binding"
+  },
+  {
+    "source": "api/agent_platform/native_workflows.py",
+    "handler": "revoke_connector_grant",
+    "method": "DELETE",
+    "path": "/v2/personal/workflows/{goal_id}/connector-grant",
+    "state": "gap",
+    "evidence": "User task inspection/lifecycle, trigger and connector-grant management lack equivalent general binding"
+  },
+  {
+    "source": "api/agent_platform/native_workflows.py",
+    "handler": "status",
+    "method": "GET",
+    "path": "/v2/personal/workflows/{goal_id}",
+    "state": "gap",
+    "evidence": "User task inspection/lifecycle, trigger and connector-grant management lack equivalent general binding"
+  },
+  {
+    "source": "api/agent_platform/native_workflows.py",
+    "handler": "status_by_request",
+    "method": "GET",
+    "path": "/v2/personal/workflows/by-request/{request_id}",
+    "state": "gap",
+    "evidence": "User task inspection/lifecycle, trigger and connector-grant management lack equivalent general binding"
+  },
+  {
+    "source": "api/agent_platform/openrouter_voice.py",
+    "handler": "clear_voice_context",
+    "method": "DELETE",
+    "path": "/v2/personal/voice/sessions/{session_id}/context",
+    "state": "human_or_protocol",
+    "evidence": "Surface/session/transport, notification consent or client-reported receipt; not independent model authority"
+  },
+  {
+    "source": "api/agent_platform/openrouter_voice.py",
+    "handler": "end",
+    "method": "POST",
+    "path": "/v2/personal/voice/openrouter/{session_id}/end",
+    "state": "human_or_protocol",
+    "evidence": "Surface/session/transport, notification consent or client-reported receipt; not independent model authority"
+  },
+  {
+    "source": "api/agent_platform/openrouter_voice.py",
+    "handler": "end",
+    "method": "POST",
+    "path": "/v2/personal/voice/sessions/{session_id}/end",
+    "state": "human_or_protocol",
+    "evidence": "Surface/session/transport, notification consent or client-reported receipt; not independent model authority"
+  },
+  {
+    "source": "api/agent_platform/openrouter_voice.py",
+    "handler": "playback_receipt",
+    "method": "POST",
+    "path": "/v2/personal/voice/sessions/{session_id}/playback/{event_id}/{index}",
+    "state": "human_or_protocol",
+    "evidence": "Surface/session/transport, notification consent or client-reported receipt; not independent model authority"
+  },
+  {
+    "source": "api/agent_platform/openrouter_voice.py",
+    "handler": "speech",
+    "method": "POST",
+    "path": "/v2/personal/voice/openrouter/{session_id}/speech/{event_id}/{index}",
+    "state": "human_or_protocol",
+    "evidence": "Surface/session/transport, notification consent or client-reported receipt; not independent model authority"
+  },
+  {
+    "source": "api/agent_platform/openrouter_voice.py",
+    "handler": "speech",
+    "method": "POST",
+    "path": "/v2/personal/voice/sessions/{session_id}/speech/{event_id}/{index}",
+    "state": "human_or_protocol",
+    "evidence": "Surface/session/transport, notification consent or client-reported receipt; not independent model authority"
+  },
+  {
+    "source": "api/agent_platform/openrouter_voice.py",
+    "handler": "start",
+    "method": "POST",
+    "path": "/v2/personal/voice/openrouter/start",
+    "state": "human_or_protocol",
+    "evidence": "Surface/session/transport, notification consent or client-reported receipt; not independent model authority"
+  },
+  {
+    "source": "api/agent_platform/openrouter_voice.py",
+    "handler": "start",
+    "method": "POST",
+    "path": "/v2/personal/voice/sessions",
+    "state": "human_or_protocol",
+    "evidence": "Surface/session/transport, notification consent or client-reported receipt; not independent model authority"
+  },
+  {
+    "source": "api/agent_platform/openrouter_voice.py",
+    "handler": "turn",
+    "method": "POST",
+    "path": "/v2/personal/voice/openrouter/{session_id}/turn",
+    "state": "human_or_protocol",
+    "evidence": "Surface/session/transport, notification consent or client-reported receipt; not independent model authority"
+  },
+  {
+    "source": "api/agent_platform/openrouter_voice.py",
+    "handler": "turn",
+    "method": "POST",
+    "path": "/v2/personal/voice/sessions/{session_id}/turn",
+    "state": "human_or_protocol",
+    "evidence": "Surface/session/transport, notification consent or client-reported receipt; not independent model authority"
+  },
+  {
+    "source": "api/agent_platform/openrouter_voice.py",
+    "handler": "turn_status",
+    "method": "GET",
+    "path": "/v2/personal/voice/sessions/{session_id}/turn/{event_id}",
+    "state": "human_or_protocol",
+    "evidence": "Surface/session/transport, notification consent or client-reported receipt; not independent model authority"
+  },
+  {
+    "source": "api/agent_platform/personal_history_http.py",
+    "handler": "archive_conversations",
+    "method": "GET",
+    "path": "/v2/personal/archive/conversations",
+    "state": "gap",
+    "evidence": "Imported archive read UI; no agent transcript/archive search"
+  },
+  {
+    "source": "api/agent_platform/personal_history_http.py",
+    "handler": "archive_messages",
+    "method": "GET",
+    "path": "/v2/personal/archive/conversations/{conversation_id}/messages",
+    "state": "gap",
+    "evidence": "Imported archive read UI; no agent transcript/archive search"
+  },
+  {
+    "source": "api/identity/active_recovery_http.py",
+    "handler": "complete",
+    "method": "POST",
+    "path": "/identity/v1/recovery/complete",
+    "state": "human_or_protocol",
+    "evidence": "Identity login, recovery, relying-party or consent protocol; not general model authority"
+  },
+  {
+    "source": "api/identity/active_recovery_http.py",
+    "handler": "start",
+    "method": "POST",
+    "path": "/identity/v1/recovery/start",
+    "state": "human_or_protocol",
+    "evidence": "Identity login, recovery, relying-party or consent protocol; not general model authority"
+  },
+  {
+    "source": "api/identity/browser_authorize.py",
+    "handler": "interactive_authorization",
+    "method": "GET",
+    "path": "/identity/v1/authorize",
+    "state": "human_or_protocol",
+    "evidence": "Identity login, recovery, relying-party or consent protocol; not general model authority"
+  },
+  {
+    "source": "api/identity/browser_authorize.py",
+    "handler": "interactive_script",
+    "method": "GET",
+    "path": "/identity/v1/authorize/interactive.js",
+    "state": "human_or_protocol",
+    "evidence": "Identity login, recovery, relying-party or consent protocol; not general model authority"
+  },
+  {
+    "source": "api/identity/browser_authorize.py",
+    "handler": "interactive_styles",
+    "method": "GET",
+    "path": "/identity/v1/authorize/style.css",
+    "state": "human_or_protocol",
+    "evidence": "Identity login, recovery, relying-party or consent protocol; not general model authority"
+  },
+  {
+    "source": "api/identity/browser_authorize.py",
+    "handler": "issuer_google_script",
+    "method": "GET",
+    "path": "/identity/v1/signin/google.js",
+    "state": "human_or_protocol",
+    "evidence": "Identity login, recovery, relying-party or consent protocol; not general model authority"
+  },
+  {
+    "source": "api/identity/browser_authorize.py",
+    "handler": "issuer_google_signin",
+    "method": "GET",
+    "path": "/identity/v1/signin/google",
+    "state": "human_or_protocol",
+    "evidence": "Identity login, recovery, relying-party or consent protocol; not general model authority"
+  },
+  {
+    "source": "api/identity/http_bridge.py",
+    "handler": "authorization_code_token",
+    "method": "POST",
+    "path": "/identity/v1/token",
+    "state": "human_or_protocol",
+    "evidence": "Identity login, recovery, relying-party or consent protocol; not general model authority"
+  },
+  {
+    "source": "api/identity/http_bridge.py",
+    "handler": "browser_authorize",
+    "method": "POST",
+    "path": "/identity/v1/authorize",
+    "state": "human_or_protocol",
+    "evidence": "Identity login, recovery, relying-party or consent protocol; not general model authority"
+  },
+  {
+    "source": "api/identity/login_http.py",
+    "handler": "login_with_password",
+    "method": "POST",
+    "path": "/identity/v1/password/login",
+    "state": "human_or_protocol",
+    "evidence": "Identity login, recovery, relying-party or consent protocol; not general model authority"
+  },
+  {
+    "source": "api/identity/login_http.py",
+    "handler": "logout_identity",
+    "method": "POST",
+    "path": "/identity/v1/logout",
+    "state": "human_or_protocol",
+    "evidence": "Identity login, recovery, relying-party or consent protocol; not general model authority"
+  },
+  {
+    "source": "api/identity/login_http.py",
+    "handler": "native_avatar",
+    "method": "GET",
+    "path": "/identity/v1/avatar",
+    "state": "human_or_protocol",
+    "evidence": "Identity login, recovery, relying-party or consent protocol; not general model authority"
+  },
+  {
+    "source": "api/identity/login_http.py",
+    "handler": "native_profile",
+    "method": "GET",
+    "path": "/identity/v1/me",
+    "state": "partial",
+    "evidence": "user_context_get: display name only; reduced foreground admission incomplete"
+  },
+  {
+    "source": "api/identity/login_http.py",
+    "handler": "native_profile_update",
+    "method": "PATCH",
+    "path": "/identity/v1/me",
+    "state": "gap",
+    "evidence": "Account-profile mutation lacks typed owner agent binding"
+  },
+  {
+    "source": "api/identity/mobile_provider.py",
+    "handler": "callback",
+    "method": "GET",
+    "path": "/identity/v1/mobile/{provider}/callback",
+    "state": "human_or_protocol",
+    "evidence": "Identity login, recovery, relying-party or consent protocol; not general model authority"
+  },
+  {
+    "source": "api/identity/mobile_provider.py",
+    "handler": "capabilities",
+    "method": "GET",
+    "path": "/identity/v1/mobile/capabilities",
+    "state": "human_or_protocol",
+    "evidence": "Identity login, recovery, relying-party or consent protocol; not general model authority"
+  },
+  {
+    "source": "api/identity/mobile_provider.py",
+    "handler": "redeem",
+    "method": "POST",
+    "path": "/identity/v1/mobile/{provider}/redeem",
+    "state": "human_or_protocol",
+    "evidence": "Identity login, recovery, relying-party or consent protocol; not general model authority"
+  },
+  {
+    "source": "api/identity/mobile_provider.py",
+    "handler": "start",
+    "method": "GET",
+    "path": "/identity/v1/mobile/{provider}/start",
+    "state": "human_or_protocol",
+    "evidence": "Identity login, recovery, relying-party or consent protocol; not general model authority"
+  },
+  {
+    "source": "api/identity/native_recovery_http.py",
+    "handler": "complete_recovery",
+    "method": "POST",
+    "path": "/identity/v1/import-proof/recovery/complete",
+    "state": "human_or_protocol",
+    "evidence": "Identity login, recovery, relying-party or consent protocol; not general model authority"
+  },
+  {
+    "source": "api/identity/native_recovery_http.py",
+    "handler": "start_recovery",
+    "method": "POST",
+    "path": "/identity/v1/import-proof/recovery/start",
+    "state": "human_or_protocol",
+    "evidence": "Identity login, recovery, relying-party or consent protocol; not general model authority"
+  },
+  {
+    "source": "api/identity/pending_proof_http.py",
+    "handler": "pending_google_complete",
+    "method": "POST",
+    "path": "/identity/v1/import-proof/google/complete",
+    "state": "human_or_protocol",
+    "evidence": "Identity login, recovery, relying-party or consent protocol; not general model authority"
+  },
+  {
+    "source": "api/identity/pending_proof_http.py",
+    "handler": "pending_google_start",
+    "method": "POST",
+    "path": "/identity/v1/import-proof/google/start",
+    "state": "human_or_protocol",
+    "evidence": "Identity login, recovery, relying-party or consent protocol; not general model authority"
+  },
+  {
+    "source": "api/identity/pending_proof_http.py",
+    "handler": "pending_password",
+    "method": "POST",
+    "path": "/identity/v1/import-proof/password",
+    "state": "human_or_protocol",
+    "evidence": "Identity login, recovery, relying-party or consent protocol; not general model authority"
+  },
+  {
+    "source": "api/identity/provider_http.py",
+    "handler": "complete_discord",
+    "method": "GET",
+    "path": "/identity/v1/provider/discord/callback",
+    "state": "human_or_protocol",
+    "evidence": "Identity login, recovery, relying-party or consent protocol; not general model authority"
+  },
+  {
+    "source": "api/identity/provider_http.py",
+    "handler": "complete_google",
+    "method": "POST",
+    "path": "/identity/v1/provider/google/complete",
+    "state": "human_or_protocol",
+    "evidence": "Identity login, recovery, relying-party or consent protocol; not general model authority"
+  },
+  {
+    "source": "api/identity/provider_http.py",
+    "handler": "signup_google",
+    "method": "POST",
+    "path": "/identity/v1/provider/google/signup",
+    "state": "human_or_protocol",
+    "evidence": "Identity login, recovery, relying-party or consent protocol; not general model authority"
+  },
+  {
+    "source": "api/identity/provider_http.py",
+    "handler": "start_provider",
+    "method": "POST",
+    "path": "/identity/v1/provider/{provider}/start",
+    "state": "human_or_protocol",
+    "evidence": "Identity login, recovery, relying-party or consent protocol; not general model authority"
+  },
+  {
+    "source": "api/identity/relying_party_status.py",
+    "handler": "native_projection",
+    "method": "POST",
+    "path": "/identity/v1/relying-party/native-projection",
+    "state": "human_or_protocol",
+    "evidence": "Identity login, recovery, relying-party or consent protocol; not general model authority"
+  },
+  {
+    "source": "api/identity/relying_party_status.py",
+    "handler": "relying_party_status",
+    "method": "POST",
+    "path": "/identity/v1/relying-party/status",
+    "state": "human_or_protocol",
+    "evidence": "Identity login, recovery, relying-party or consent protocol; not general model authority"
+  }
+]

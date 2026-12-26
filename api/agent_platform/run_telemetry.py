@@ -393,7 +393,8 @@ class RunTelemetry(BaseCallbackHandler):
         # Fixed operational codes only. No raw errors, content, account IDs,
         # connector aliases, computer commands, or model-generated labels.
         if stage not in {"model_escalation","model_provider_fallback","model_provider_retry","pure_discovery_cache",
-                         "memory_retrieval","mcp_describe","mcp_invoke","mcp_discovery",
+                         "memory_retrieval","history_retrieval","history_candidates_scanned","history_candidates_unavailable",
+                         "history_coverage_truncated","history_context_exposure","mcp_describe","mcp_invoke","mcp_discovery",
                          "computer_admission","computer_readiness","computer_allocate","computer_execute","computer_cleanup",
                          "computer_warm_claim","memory_context_exposure","attachment_context_exposure","semantic_memory_retrieval","tool_dispatch",
                          "research_search","research_source_read","research_evidence_persist","research_answer_review_persist","graph_node","retrieval"}:
@@ -536,6 +537,10 @@ class RunTelemetry(BaseCallbackHandler):
                       and getattr(m,"name",None)=="memory_search")
             if count:
                 self.record_boundary("memory_context_exposure","returned",result_count=count)
+            history_count=sum(1 for m in messages[0] if getattr(m,"type",None)=="tool"
+                              and getattr(m,"name",None)=="user_history_search")
+            if history_count:
+                self.record_boundary("history_context_exposure","returned",result_count=history_count)
 
     def on_llm_start(self,serialized,prompts,*,run_id,**kwargs):
         self._start(run_id,"model","model",kwargs.get("parent_run_id"),self._tool_schema_count(kwargs))
@@ -705,7 +710,7 @@ class RunTelemetry(BaseCallbackHandler):
                 if boundary["outcome"] not in ("failed","denied","unconfirmed","cancelled","unknown"):
                     continue
                 stage=boundary["stage"]
-                family="computer" if stage.startswith("computer_") else "mcp" if stage.startswith("mcp_") else "native" if stage.startswith("research_") or stage in {"memory_retrieval","semantic_memory_retrieval"} else "other"
+                family="computer" if stage.startswith("computer_") else "mcp" if stage.startswith("mcp_") else "native" if stage.startswith(("research_","history_")) or stage in {"memory_retrieval","semantic_memory_retrieval"} else "other"
                 details.append({"sequence":len(details)+1,"call_sequence":None,
                     "operation_id":boundary.get("operation_id"),"tool_family":family,
                     "stage":"admission" if stage in {"computer_admission","computer_readiness"} else "cleanup" if stage=="computer_cleanup" else "execution",

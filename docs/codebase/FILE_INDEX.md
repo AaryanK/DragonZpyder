@@ -1,5 +1,10 @@
 # Tracked file inventory
 
+## Reviewed human-to-agent capability parity
+
+- [`docs/codebase/HUMAN_CAPABILITY_PARITY.json`](../../docs/codebase/HUMAN_CAPABILITY_PARITY.json) — Static exact route inventory with conservative reviewed parity dispositions.
+- [`docs/codebase/HUMAN_CAPABILITY_PARITY.md`](../../docs/codebase/HUMAN_CAPABILITY_PARITY.md) — Source audit, boundaries and operation coverage contract.
+
 ## Native DAG preview
 
 - [`api/agent_platform/native_dag.py`](../../api/agent_platform/native_dag.py) — Dependency-ready pure-tool node claims, receipts, retry and cancellation fences.
