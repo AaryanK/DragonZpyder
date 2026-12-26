@@ -443,7 +443,7 @@ test("DAG graph renders fork join, recorded concurrent states, diagnostics and l
   let version=0,reads=0;
   const phases=[
     {id:"root",title:"Extract and reconcile sales, regional costs, and the complete weekly operational report with all supporting records",depends_on:[],objective:"Extract values"},
-    {id:"left",title:"Calculate sales",depends_on:["root"]},
+    {id:"left",title:"Calculate sales",depends_on:["root"],expected_answer:"42",tool_chain:{steps:[{id:"calculate",tool:"workflow_value",bindings:{value:{source:"phase:root",path:["output","sales"]}}}],result:{source:"calculate",path:["result"]}}},
     {id:"right",title:"Calculate costs",depends_on:["root"],run_if:{phase_id:"root",path:["eligible"],equals:true}},
     {id:"join",title:"Combine figures",depends_on:["left","right"]},
     {id:"independent",title:"Optional audit",depends_on:["root"],run_if:{phase_id:"root",path:["eligible"],equals:false}}
@@ -476,6 +476,9 @@ test("DAG graph renders fork join, recorded concurrent states, diagnostics and l
   await expect(graph.locator("[data-node-id=left]")).toHaveAttribute("data-level","1");
   await expect(graph.locator("[data-node-id=right]")).toHaveAttribute("data-level","1");
   await expect(graph.locator("[data-from=right][data-to=join]")).toBeAttached();
+  await expect(graph.locator("[data-from=root][data-to=left]")).toHaveAttribute("data-edge-kind","value");
+  await expect(graph.locator("[data-from=root][data-to=right]")).toHaveAttribute("data-edge-kind","condition");
+  await expect(graph.locator("[data-from=right][data-to=join]")).toHaveAttribute("data-edge-kind","order");
   await expect(analysis.getByText("2 nodes reported running in the same recorded snapshot.")).toBeVisible();
   await expect(analysis.getByText(/No overlapping chain execution intervals recorded yet/)).toBeVisible();
   await expect(analysis.getByRole("progressbar")).toHaveAttribute("value","1");
@@ -507,6 +510,14 @@ test("DAG graph renders fork join, recorded concurrent states, diagnostics and l
   await expect(graph.locator("[data-from=right][data-to=join]")).toHaveAttribute("data-node-state","blocked");
   await expect(selected.getByRole("heading",{name:"Calculate costs",exact:true})).toBeVisible();
   await expect(selected.getByText("chain_step_failed")).toBeVisible();
+  await expect(selected.getByText(/A tool step failed/)).toBeVisible();
+  await analysis.getByLabel("Step status").selectOption("Issues");
+  await expect(analysis.locator(".fe15-node-list").getByRole("button")).toHaveCount(2);
+  await expect(graph.locator("[data-node-id=left]")).toHaveAttribute("data-match","false");
+  await analysis.getByRole("searchbox",{name:"Find a step"}).fill("does-not-match");
+  await expect(analysis.getByText(/No matching steps/)).toBeVisible();
+  await expect(graph.locator(".fe15-graph-node")).toHaveCount(5);
+  await analysis.getByRole("button",{name:"Clear filters"}).click();
   await expect(selected.getByText("4.0 s")).toBeVisible();
   await expect(selected.getByText("2.0 s")).toBeVisible();
   await expect(selected.getByText("att_"+"2".repeat(32))).toBeVisible();
@@ -514,6 +525,8 @@ test("DAG graph renders fork join, recorded concurrent states, diagnostics and l
   await expect(analysis.getByRole("progressbar")).toHaveAttribute("value","5");
   await analysis.getByRole("button",{name:/Calculate sales Completed/}).click();
   await expect(selected.getByText("Sales result 42")).toBeVisible();
+  await expect(selected.getByRole("heading",{name:"Actual recorded result"})).toBeVisible();
+  await expect(selected.getByText("Declared value reference · Completed",{exact:true})).toBeVisible();
   await expect(selected.getByText("0.150 ms")).toBeVisible();
   await expect(selected.getByText("2026-12-25T00:00:01.000050Z")).toBeVisible();
   await expect(selected.getByText("eval",{exact:true})).toBeVisible();
@@ -531,6 +544,17 @@ test("DAG graph renders fork join, recorded concurrent states, diagnostics and l
   await expect(graph.getByRole("button",{name:"Scroll diagram left"})).toBeEnabled();
   await graph.screenshot({path:testInfo.outputPath("dag-status-mobile.png"),animations:"disabled"});
   expect(await graph.locator(".fe15-graph-scroll").evaluate(el=>el.scrollWidth>el.clientWidth)).toBeTruthy();
+  await expect(graph.getByRole("img",{name:"Diagram overview and visible area"})).toBeVisible();
+  await graph.getByRole("button",{name:"Zoom in"}).click();
+  await expect(graph.getByLabel("Diagram zoom level")).toHaveText("115%");
+  await graph.getByRole("button",{name:"Horizontal",exact:true}).click();
+  await expect(graph.getByRole("button",{name:"Horizontal",exact:true})).toHaveAttribute("aria-pressed","true");
+  await graph.getByRole("button",{name:"Fit graph"}).click();
+  await expect.poll(async()=>parseInt(await graph.getByLabel("Diagram zoom level").innerText(),10)).toBeLessThan(100);
+  await expect(graph.locator(".fe15-graph-node")).toHaveCount(5);
+  await expect(selected.getByRole("heading",{name:"Calculate sales",exact:true})).toBeVisible();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(391);
+  await graph.screenshot({path:testInfo.outputPath("dag-fit-horizontal-mobile.png"),animations:"disabled"});
   version=2;
   await activity.getByRole("button",{name:"Refresh workflows"}).click();
   await expect(activity.getByText("5 of 5 steps settled · 4 successful · 1 skipped",{exact:true})).toBeVisible();

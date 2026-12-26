@@ -41,7 +41,17 @@ export function WorkflowRequestCard({raw,prepared,composer=false,disabled=false}
 }
 
 // Layout from declared dependencies; serial plans retain recorded order rather than imply concurrency.
-const graphLayout=(nodes,mode)=>{
+// Plan-level lineage only: a binding/condition declares an input relationship,
+// but its presence does not establish that a runtime value was transferred.
+export const workflowDependencyKind=(node,parentId)=>{
+  const source="phase:"+parentId,chain=node?.tool_chain;
+  const matches=ref=>ref&&typeof ref==="object"&&ref.source===source;
+  const steps=Array.isArray(chain?.steps)?chain.steps.slice(0,12):[];
+  if(matches(chain?.result)||matches(chain?.monitor_key)||steps.some(step=>Object.values(step?.bindings||{}).some(matches)))return "value";
+  if(node?.run_if?.phase_id===parentId||matches(chain?.monitor_condition)||steps.some(step=>matches(step?.when)))return "condition";
+  return "order";
+};
+const graphLayout=(nodes,mode,orientation)=>{
   const byId=new Map(nodes.map(n=>[n.id,n])),depths=new Map(),visiting=new Set();
   let invalid=byId.size!==nodes.length;
   const depth=id=>{
@@ -55,34 +65,63 @@ const graphLayout=(nodes,mode)=>{
   nodes.forEach(n=>depth(n.id));
   const levels=[];
   nodes.forEach((n,i)=>{const level=mode==="serial"||invalid?i:depths.get(n.id);(levels[level]??=[]).push(n);});
-  const nodeHeight=144,rowHeight=182;
-  const width=Math.max(240,...levels.map(row=>row.length*224+16)),height=Math.max(nodeHeight+16,levels.length*rowHeight+16);
+  const nodeHeight=144,nodeWidth=208,rowHeight=182,columnWidth=252,vertical=orientation==="vertical";
+  const width=vertical?Math.max(240,...levels.map(row=>row.length*224+16)):Math.max(240,levels.length*columnWidth+16);
+  const height=vertical?Math.max(nodeHeight+16,levels.length*rowHeight+16):Math.max(nodeHeight+16,...levels.map(row=>row.length*rowHeight+16));
   const positions=new Map();
-  levels.forEach((row,i)=>row.forEach((node,j)=>positions.set(node.id,{x:(width-row.length*224)/2+j*224+8,y:8+i*rowHeight,level:i})));
-  const edges=nodes.flatMap(n=>(Array.isArray(n.depends_on)?n.depends_on:[]).filter(id=>positions.has(id)&&positions.get(id).level<positions.get(n.id).level).map(id=>({from:id,to:n.id})));
-  return {positions,width,height,edges,invalid,nodeHeight};
+  levels.forEach((row,i)=>row.forEach((node,j)=>positions.set(node.id,vertical
+      ?{x:(width-row.length*224)/2+j*224+8,y:8+i*rowHeight,level:i}
+      :{x:8+i*columnWidth,y:(height-row.length*rowHeight)/2+j*rowHeight+8,level:i})));
+  const edges=nodes.flatMap(n=>(Array.isArray(n.depends_on)?n.depends_on:[]).filter(id=>positions.has(id)&&positions.get(id).level<positions.get(n.id).level).map(id=>({from:id,to:n.id,kind:workflowDependencyKind(n,id)})));
+  return {positions,width,height,edges,invalid,nodeHeight,nodeWidth};
 };
-export function WorkflowDependencyGraph({nodes,selected,onSelect,onReorder,mode="serial",states}){
-  const uid=React.useId().replace(/[^a-zA-Z0-9_-]/g,""),[dragged,setDragged]=React.useState(null),scroller=React.useRef(null),[pan,setPan]=React.useState({left:false,right:false});
-  const rows=nodes.slice(0,20),{positions,width,height,edges,invalid,nodeHeight}=graphLayout(rows,mode);
+const graphZoom=value=>Math.max(0.05,Math.min(1.6,Math.round(value*100)/100));
+export function WorkflowDependencyGraph({nodes,selected,onSelect,onReorder,mode="serial",states,matchingIds}){
+  const uid=React.useId().replace(/[^a-zA-Z0-9_-]/g,""),[dragged,setDragged]=React.useState(null),scroller=React.useRef(null),pointer=React.useRef(null),nextScroll=React.useRef(null);
+  const [orientation,setOrientation]=React.useState("vertical"),[zoom,setZoom]=React.useState(1),[grabbing,setGrabbing]=React.useState(false);
+  const [viewport,setViewport]=React.useState({x:0,y:0,width:0,height:0,left:false,right:false,up:false,down:false});
+  const rows=nodes.slice(0,20),{positions,width,height,edges,invalid,nodeHeight,nodeWidth}=graphLayout(rows,mode,orientation);
   const visualState=id=>states?.get(id)?.displayState||states?.get(id)?.state||"unknown";
-  const measurePan=React.useCallback(()=>{const el=scroller.current;if(!el)return;const next={left:el.scrollLeft>1,right:el.scrollLeft<el.scrollWidth-el.clientWidth-1};setPan(prev=>prev.left===next.left&&prev.right===next.right?prev:next);},[]);
-  React.useEffect(()=>{const el=scroller.current;if(!el)return;const observer=typeof ResizeObserver!=="undefined"?new ResizeObserver(measurePan):null;observer?.observe(el);measurePan();return()=>observer?.disconnect();},[width,measurePan]);
-  const moveDiagram=delta=>{scroller.current?.scrollBy({left:delta*224,behavior:"instant"});measurePan();};
-  return <section className="fe15-dependency-graph" aria-label="Workflow dependency graph">
+  const measurePan=React.useCallback(()=>{const el=scroller.current;if(!el)return;const next={x:el.scrollLeft,y:el.scrollTop,width:el.clientWidth,height:el.clientHeight,
+    left:el.scrollLeft>1,right:el.scrollLeft<el.scrollWidth-el.clientWidth-1,up:el.scrollTop>1,down:el.scrollTop<el.scrollHeight-el.clientHeight-1};
+    setViewport(prev=>Object.keys(next).every(k=>prev[k]===next[k])?prev:next);},[]);
+  React.useLayoutEffect(()=>{const el=scroller.current;if(!el)return;if(nextScroll.current){el.scrollLeft=nextScroll.current.left;el.scrollTop=nextScroll.current.top;nextScroll.current=null;}measurePan();},[zoom,width,height,measurePan]);
+  React.useEffect(()=>{const el=scroller.current;if(!el)return;const observer=typeof ResizeObserver!=="undefined"?new ResizeObserver(measurePan):null;observer?.observe(el);measurePan();return()=>observer?.disconnect();},[measurePan]);
+  const moveDiagram=(dx,dy)=>{scroller.current?.scrollBy({left:dx*224,top:dy*182,behavior:"instant"});measurePan();};
+  const applyZoom=next=>{const el=scroller.current;const z=graphZoom(next);if(!el||z===zoom)return;nextScroll.current={left:Math.max(0,(el.scrollLeft+el.clientWidth/2)*z/zoom-el.clientWidth/2),top:Math.max(0,(el.scrollTop+el.clientHeight/2)*z/zoom-el.clientHeight/2)};setZoom(z);};
+  const fit=()=>{const el=scroller.current;if(!el)return;const z=graphZoom(Math.floor(Math.min(1,(el.clientWidth-12)/width,(el.clientHeight-12)/height)*100)/100);if(z===zoom){el.scrollTo({left:0,top:0,behavior:"instant"});measurePan();return;}nextScroll.current={left:0,top:0};setZoom(z);};
+  const beginPan=e=>{if(e.button!==0||e.pointerType==="touch"||e.target.closest?.(".fe15-graph-node"))return;const el=scroller.current;pointer.current={id:e.pointerId,x:e.clientX,y:e.clientY,left:el.scrollLeft,top:el.scrollTop};el.setPointerCapture?.(e.pointerId);setGrabbing(true);};
+  const panMove=e=>{const start=pointer.current,el=scroller.current;if(!start||start.id!==e.pointerId||!el)return;el.scrollLeft=start.left+start.x-e.clientX;el.scrollTop=start.top+start.y-e.clientY;};
+  const endPan=e=>{if(pointer.current?.id!==e.pointerId)return;pointer.current=null;setGrabbing(false);};
+  const diagramKeys=e=>{if(e.target!==e.currentTarget)return;const direction={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[e.key];if(direction){e.preventDefault();moveDiagram(...direction);}else if(e.key==="+"||e.key==="="){e.preventDefault();applyZoom(zoom+.15);}else if(e.key==="-"){e.preventDefault();applyZoom(zoom-.15);}else if(e.key==="Home"){e.preventDefault();fit();}};
+  const overflow=viewport.left||viewport.right||viewport.up||viewport.down;
+  const vw=Math.min(width,viewport.width/zoom),vh=Math.min(height,viewport.height/zoom);
+  return <section className="fe15-dependency-graph fe15-graph-navigation" aria-label="Workflow dependency graph">
     {invalid&&<p role="alert">Some dependency references are missing or cyclic. Showing recorded order; graph is incomplete.</p>}
-    {(pan.left||pan.right)&&<div className="fe15-graph-pan" aria-label="Diagram navigation"><small>Scroll or use the arrows to see every step.</small><button type="button" aria-label="Scroll diagram left" disabled={!pan.left} onClick={()=>moveDiagram(-1)}>←</button><button type="button" aria-label="Scroll diagram right" disabled={!pan.right} onClick={()=>moveDiagram(1)}>→</button></div>}
-    <div ref={scroller} onScroll={measurePan} className="fe15-graph-scroll" role="region" tabIndex={0} aria-label="Scrollable dependency diagram">
-      <div className="fe15-graph-canvas" style={{width,height}}>
-        <svg className="fe15-graph-edges" width={width} height={height} viewBox={`0 0 ${width} ${height}`} aria-hidden="true"><defs><marker id={uid} markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0 0L7 3.5L0 7Z" fill="context-stroke"/></marker></defs>{edges.map(e=>{const from=positions.get(e.from),to=positions.get(e.to),mid=from.y+nodeHeight+(to.y-from.y-nodeHeight)/2;const path=to.level-from.level>1?`M${from.x+104} ${from.y+nodeHeight} V${from.y+nodeHeight+10} H4 V${to.y-12} H${to.x+104} V${to.y-2}`:`M${from.x+104} ${from.y+nodeHeight} V${mid} H${to.x+104} V${to.y-2}`;const dest=visualState(e.to);return <path key={e.from+":"+e.to} data-from={e.from} data-to={e.to} data-from-state={visualState(e.from)} data-node-state={dest} d={path} fill="none" stroke="var(--fe15-node-color, currentColor)" strokeWidth="2" strokeDasharray={["pending","blocked","skipped","cancelled","unknown","serial_pending"].includes(dest)?"5 4":undefined} markerEnd={`url(#${uid})`}/>;})}</svg>
-        {rows.map((n,i)=>{const position=positions.get(n.id),state=states?.get(n.id);return <div key={n.id} className="fe15-graph-node" data-node-id={n.id} data-level={position.level} data-node-state={visualState(n.id)} data-recorded-state={state?.state||"unknown"} data-selected={selected===n.id} style={{left:position.x,top:position.y,height:nodeHeight}} draggable={Boolean(onReorder)} onDragStart={e=>{if(!onReorder)return;setDragged(n.id);e.dataTransfer.setData("text/plain",n.id);e.dataTransfer.effectAllowed="move";}} onDragEnd={()=>setDragged(null)} onDragOver={e=>{if(onReorder&&dragged){e.preventDefault();e.dataTransfer.dropEffect="move";}}} onDrop={e=>{if(!onReorder||!dragged)return;e.preventDefault();onReorder(dragged,n.id);setDragged(null);}}>
-          {onSelect?<button type="button" aria-pressed={selected===n.id} aria-label={state?`${n.title||n.objective||n.id} · ${state.label}`:`Phase ${i+1} · ${n.id} · ${n.title||n.objective||"New phase"} · Edit phase`} onClick={()=>onSelect(n.id)}><small title={n.id}>Step {i+1}</small><strong title={n.title||n.objective||"New phase"}>{n.title||n.objective||"New phase"}</strong>{state&&<span className="fe15-node-status">{state.label}</span>}</button>:<div><small title={n.id}>Step {i+1}</small><strong title={n.title||n.objective||"New phase"}>{n.title||n.objective||"New phase"}</strong>{state&&<span className="fe15-node-status">{state.label}</span>}</div>}
-          <small title={(n.depends_on||[]).join(", ")}>{(n.depends_on||[]).length?"After "+n.depends_on.map(id=>phaseName(rows,id)).join(", "):"No declared dependencies"}{n.run_if?" · Conditional":""}</small>
-        </div>;})}
-      </div>
+    {nodes.length>rows.length&&<p role="status">Showing the first {rows.length} nodes. Additional nodes were not drawn.</p>}
+    {!rows.length?<p>No workflow steps to draw.</p>:<>
+    <div className="fe15-graph-toolbar" aria-label="Diagram controls">
+      <div className="fe15-graph-pan" aria-label="Diagram navigation"><button type="button" aria-label="Scroll diagram left" disabled={!viewport.left} onClick={()=>moveDiagram(-1,0)}>←</button><button type="button" aria-label="Scroll diagram right" disabled={!viewport.right} onClick={()=>moveDiagram(1,0)}>→</button><button type="button" aria-label="Scroll diagram up" disabled={!viewport.up} onClick={()=>moveDiagram(0,-1)}>↑</button><button type="button" aria-label="Scroll diagram down" disabled={!viewport.down} onClick={()=>moveDiagram(0,1)}>↓</button></div>
+      <div className="fe15-graph-pan" aria-label="Diagram zoom"><button type="button" aria-label="Zoom out" disabled={zoom<=.05} onClick={()=>applyZoom(zoom-.15)}>−</button><output aria-label="Diagram zoom level">{Math.round(zoom*100)}%</output><button type="button" aria-label="Zoom in" disabled={zoom>=1.6} onClick={()=>applyZoom(zoom+.15)}>+</button><button type="button" onClick={fit}>Fit graph</button><button type="button" aria-pressed={orientation==="horizontal"} onClick={()=>{nextScroll.current={left:0,top:0};setOrientation(v=>v==="vertical"?"horizontal":"vertical");}}>Horizontal</button></div>
     </div>
+    <div ref={scroller} onScroll={measurePan} onKeyDown={diagramKeys} onPointerDown={beginPan} onPointerMove={panMove} onPointerUp={endPan} onPointerCancel={endPan} onLostPointerCapture={endPan}
+      className="fe15-graph-scroll" data-grabbing={grabbing} role="region" tabIndex={0} aria-label="Scrollable dependency diagram">
+      <div className="fe15-graph-scale" style={{width:width*zoom,height:height*zoom}}>
+      <div className="fe15-graph-canvas" style={{width,height,transform:"scale("+zoom+")"}}>
+        <svg className="fe15-graph-edges" width={width} height={height} viewBox={`0 0 ${width} ${height}`} aria-hidden="true"><defs><marker id={uid} markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0 0L7 3.5L0 7Z" fill="context-stroke"/></marker></defs>{edges.map(e=>{const from=positions.get(e.from),to=positions.get(e.to),vertical=orientation==="vertical",mid=vertical?from.y+nodeHeight+(to.y-from.y-nodeHeight)/2:from.x+nodeWidth+(to.x-from.x-nodeWidth)/2;
+          const path=vertical?(to.level-from.level>1?`M${from.x+104} ${from.y+nodeHeight} V${from.y+nodeHeight+10} H4 V${to.y-12} H${to.x+104} V${to.y-2}`:`M${from.x+104} ${from.y+nodeHeight} V${mid} H${to.x+104} V${to.y-2}`):(to.level-from.level>1?`M${from.x+nodeWidth} ${from.y+72} H${from.x+nodeWidth+10} V4 H${to.x-12} V${to.y+72} H${to.x-2}`:`M${from.x+nodeWidth} ${from.y+72} H${mid} V${to.y+72} H${to.x-2}`);
+          const dest=visualState(e.to),dash=["pending","blocked","skipped","cancelled","unknown","serial_pending"].includes(dest)?"5 4":e.kind==="order"?"2 4":e.kind==="condition"?"8 3 2 3":undefined;
+          return <path key={e.from+":"+e.to} data-from={e.from} data-to={e.to} data-edge-kind={e.kind} data-from-state={visualState(e.from)} data-node-state={dest} d={path} fill="none" stroke="var(--fe15-node-color, currentColor)" strokeWidth="2" strokeDasharray={dash} markerEnd={`url(#${uid})`}/>;})}</svg>
+        {rows.map((n,i)=>{const position=positions.get(n.id),state=states?.get(n.id),deps=Array.isArray(n.depends_on)?n.depends_on:[];return <div key={n.id} className="fe15-graph-node" data-node-id={n.id} data-level={position.level} data-node-state={visualState(n.id)} data-recorded-state={state?.state||"unknown"} data-selected={selected===n.id} data-match={!matchingIds||matchingIds.has(n.id)} style={{left:position.x,top:position.y,height:nodeHeight}} draggable={Boolean(onReorder)} onDragStart={e=>{if(!onReorder)return;setDragged(n.id);e.dataTransfer.setData("text/plain",n.id);e.dataTransfer.effectAllowed="move";}} onDragEnd={()=>setDragged(null)} onDragOver={e=>{if(onReorder&&dragged){e.preventDefault();e.dataTransfer.dropEffect="move";}}} onDrop={e=>{if(!onReorder||!dragged)return;e.preventDefault();onReorder(dragged,n.id);setDragged(null);}}>
+          {onSelect?<button type="button" aria-pressed={selected===n.id} aria-label={state?`${n.title||n.objective||n.id} · ${state.label}`:`Phase ${i+1} · ${n.id} · ${n.title||n.objective||"New phase"} · Edit phase`} onClick={()=>onSelect(n.id)}><small title={n.id}>Step {i+1}</small><strong title={n.title||n.objective||"New phase"}>{n.title||n.objective||"New phase"}</strong>{state&&<span className="fe15-node-status">{state.label}</span>}</button>:<div><small title={n.id}>Step {i+1}</small><strong title={n.title||n.objective||"New phase"}>{n.title||n.objective||"New phase"}</strong>{state&&<span className="fe15-node-status">{state.label}</span>}</div>}
+          <small title={deps.map(id=>phaseName(rows,id)).join(", ")}>{deps.length?deps.length+" prerequisite"+(deps.length===1?"":"s"):"No prerequisites"}{n.run_if?" · Conditional":""}</small>
+        </div>;})}
+      </div></div>
+    </div>
+    <div className="fe15-graph-footer"><small>Drag background to pan, or use the diagram controls. Keyboard: arrows, +/−, Home to fit.</small>{overflow&&<svg className="fe15-graph-map" role="img" aria-label="Diagram overview and visible area" viewBox={`0 0 ${width} ${height}`}><rect width={width} height={height} fill="transparent"/>{rows.map(n=>{const p=positions.get(n.id);return <rect key={n.id} data-node-state={visualState(n.id)} x={p.x} y={p.y} width={nodeWidth} height={nodeHeight} rx="9" fill="var(--fe15-node-color,currentColor)"/>;})}<rect x={Math.min(width-vw,viewport.x/zoom)} y={Math.min(height-vh,viewport.y/zoom)} width={vw} height={vh} fill="none" stroke="currentColor" strokeWidth="3" vectorEffect="non-scaling-stroke"/></svg>}</div>
     {states&&mode==="dag_v1"&&<ul className="fe15-graph-legend" aria-label="Workflow graph color legend">{[["completed","Completed"],["running","Running"],["waiting","Waiting / approval"],["failed","Failed / blocked"],["pending","Not started / skipped"]].map(([state,label])=><li key={state} data-node-state={state}><span className="fe15-state-dot" aria-hidden="true"/>{label}</li>)}</ul>}
-    <small>{mode==="dag_v1"?"Arrows show declared prerequisites. Colors reflect the destination node status, not a completed data transfer. Dashed arrows identify blocked, skipped or not-started destinations. Same-level nodes may be independently scheduled.":"Serial execution order (top to bottom). Arrows are additional declared dependencies, not parallel execution."}</small>
+    <small>{mode==="dag_v1"?"Arrows show planned prerequisites: solid value references, dotted order-only, dash-dot conditions. Destination color reflects recorded node status; dashed pending or blocked edges override reference pattern. No edge alone proves data was transferred. Same-level nodes may be independently scheduled.":"Serial execution order. Arrows are declared prerequisites, not proof of parallel execution or actual data transfer."}</small>
+    </>}
   </section>;
 }
 // A graph is a local draft, never a change to a digest-bound server proposal.

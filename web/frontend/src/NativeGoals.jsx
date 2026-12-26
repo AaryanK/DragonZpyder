@@ -1,4 +1,4 @@
-import {WorkflowDependencyGraph,WorkflowGraphDraft} from "./WorkflowReview.jsx";
+import {WorkflowDependencyGraph,WorkflowGraphDraft,workflowDependencyKind} from "./WorkflowReview.jsx";
 import React,{useCallback,useEffect,useRef,useState} from "react";
 import {UiIcon} from "./UiIcon.jsx";
 import {NativeTriggers} from "./NativeTriggers.jsx";
@@ -95,10 +95,34 @@ function WorkflowListProgress({workflow:x}){
   return <><progress aria-label="Settled workflow nodes" value={settled} max={x.total_phases}/><small>{settled} of {x.total_phases} steps settled · {counts.completed||0} successful{terminalNodeStates.slice(1).filter(key=>counts[key]>0).map(key=>" · "+counts[key]+" "+key).join("")}</small></>;
 }
 
+const nodeDiagnosticHelp={
+  dag_branch_failed:"A branch failed. Inspect the failed node and its attempts.",
+  dag_dependency_failed:"A prerequisite failed. Inspect that prerequisite before attempting another run.",
+  dag_dependency_skipped:"A prerequisite was skipped; this branch did not execute.",
+  dag_condition_false:"The recorded condition was false; skipping this node is expected.",
+  dag_condition_invalid:"Review the frozen condition and referenced prerequisite result.",
+  dag_retry_exhausted:"The attempt limit was reached. Review prior attempts and effects before deciding on a new run.",
+  dag_lease_expired:"The scheduler lease expired. A lease is not proof the action finished; reconcile before repeating.",
+  dag_node_timeout:"The execution exceeded its deadline. Inspect the attempt timing and reconcile uncertain effects.",
+  dag_authority_unavailable:"The required authority was unavailable. Review the relevant permission before creating a new run.",
+  dag_receipt_integrity_failure:"The persisted receipt did not pass its integrity check; do not infer successful execution.",
+  dag_receipt_gap:"The required receipt is missing. Verify the execution outcome before retrying.",
+  dag_effect_outcome_unconfirmed:"An external effect is unconfirmed. Reconcile it with the provider before repeating any write.",
+  dag_pure_receipt_unconfirmed:"The node receipt was not confirmed; inspect its attempt and scheduler evidence.",
+  dag_chain_failed:"The planned tool chain failed. Inspect the recorded attempt and tool-step receipt.",
+  chain_step_failed:"A tool step failed. Review the attempt and recorded successful step IDs to locate the incomplete work.",
+  dag_node_failed:"A node failed. Inspect the attempt and prerequisite record before trying again.",
+};
+const reviewedNodeCode=value=>typeof value==="string"&&/^(?:dag_|chain_|workflow_)[a-z0-9_]{1,72}$/.test(value)?value:null;
+const relationLabel=kind=>kind==="value"?"Declared value reference":kind==="condition"?"Declared condition reference":"Order only";
+function compactRecordedValue(report){
+  if(!report||!Object.hasOwn(report,"chain_output"))return null;
+  try{const json=JSON.stringify(report.chain_output);return typeof json==="string"&&json.length<=240?json:null;}catch{return null;}
+}
 function WorkflowExecutionInspector({detail}){
   const nodes=Array.isArray(detail.phase_plan)?detail.phase_plan:[];
   const dag=detail.execution_mode==="dag_v1",legacy=detail.execution_mode==null||detail.execution_mode==="serial";
-  const [selected,setSelected]=useState(null);
+  const [selected,setSelected]=useState(null),[nodeQuery,setNodeQuery]=useState(""),[nodeFilter,setNodeFilter]=useState("All");
   const receipts=Array.isArray(detail.phase_receipts)?detail.phase_receipts:[];
   const states=new Map(nodes.map((node,i)=>{
     const receipt=receipts.find(r=>r.phase_id===node.id);
@@ -111,60 +135,68 @@ function WorkflowExecutionInspector({detail}){
     const waiting=dag&&state==="pending"&&validTime(observed?.due_at)&&Date.parse(observed.due_at)>Date.now();
     return [node.id,{state,displayState:waiting?"waiting":state,label:waiting?"Waiting for scheduled time":nodeLabels[state],receipt,observed}];
   }));
-  const chosen=nodes.find(n=>n.id===selected)||nodes.find(n=>states.get(n.id).state==="running")||nodes.find(n=>states.get(n.id).receipt)||nodes[0];
+  const chosen=nodes.find(n=>n.id===selected)||nodes.find(n=>states.get(n.id).state==="failed")||nodes.find(n=>states.get(n.id).state==="blocked")||nodes.find(n=>states.get(n.id).state==="running")||nodes.find(n=>states.get(n.id).receipt)||nodes[0];
   const current=chosen&&states.get(chosen.id);
   const counts=Object.create(null);
   states.forEach(s=>{counts[s.state]=(counts[s.state]||0)+1;});
   const settled=dag?["completed","failed","blocked","skipped","cancelled"].reduce((n,k)=>n+(counts[k]||0),0):Array.from(states.values()).filter(s=>s.receipt).length;
   const report=current?.receipt?.report;
+  const query=nodeQuery.trim().toLowerCase(),matches=nodes.filter(node=>{const state=states.get(node.id);const group=nodeFilter==="All"||nodeFilter==="Issues"&&["failed","blocked"].includes(state.state)||nodeFilter==="Running"&&["running","serial_current"].includes(state.state)||nodeFilter==="Waiting"&&["waiting","approval_required","ready","pending","serial_pending"].includes(state.displayState)||nodeFilter==="Successful"&&["completed","verified"].includes(state.state)||nodeFilter==="Skipped"&&["skipped","cancelled"].includes(state.state)||nodeFilter==="Not recorded"&&["unknown","recorded"].includes(state.state);return group&&[node.title,node.objective,node.id,state.label,reviewedNodeCode(state.observed?.error_code)].some(v=>typeof v==="string"&&v.toLowerCase().includes(query));});
+  const matchingIds=nodeFilter==="All"&&!query?null:new Set(matches.map(node=>node.id));
+  const diagnostic=reviewedNodeCode(current?.observed?.error_code),compactValue=compactRecordedValue(report);
   // The parent lease's timestamps are not proof of actual execution. Only
   // bounded server attempt receipts include the measured chain interval.
   const attempts=dag&&Array.isArray(detail.node_attempts)?detail.node_attempts.slice(0,12).filter(a=>a&&typeof a.attempt_ref==="string"&&/^att_[a-f0-9]{32}$/.test(a.attempt_ref)&&Number.isInteger(a.attempt_number)&&a.attempt_number>=1&&a.attempt_number<=2):[];
   const chosenAttempts=attempts.filter(a=>a.phase_id===chosen?.id);
   const recordedIntervals=attempts.filter(a=>micros(a.execution_started_at)!==null&&micros(a.execution_finished_at)!==null&&micros(a.execution_finished_at)>=micros(a.execution_started_at));
   const overlap=recordedIntervals.some((a,i)=>recordedIntervals.slice(i+1).some(b=>a.phase_id!==b.phase_id&&Math.max(micros(a.execution_started_at),micros(b.execution_started_at))<Math.min(micros(a.execution_finished_at),micros(b.execution_finished_at))));
-  if(!nodes.length)return <p>No phase plan was returned.</p>;
+  if(!nodes.length)return <section className="fe15-execution-inspector" aria-label="Workflow execution analysis"><h4>No recorded phase plan</h4><p>No phase plan was returned. The scheduler status may still be available; refresh phase receipts for updated evidence.</p></section>;
   return <section className="fe15-execution-inspector" aria-label="Workflow execution analysis">
-    <header><strong>{dag?"Dependency-based workflow":legacy?"Sequential workflow":"Unrecognized workflow mode"}</strong><p>{dag?"Deterministic DAG · last recorded per-node execution states":legacy?"Legacy serial cursor · per-node start and finish times are not available unless recorded":"No execution-mode evidence is available for this record"}</p></header>
+    <header className="fe15-run-heading"><div><strong>{dag?"Dependency-based workflow":legacy?"Sequential workflow":"Unrecognized workflow mode"}</strong><p>{dag?"Dependency-ready execution · last recorded node states":legacy?"Sequential cursor · receipt-based evidence":"No execution-mode evidence is available for this record"}</p></div><span className="fe15-run-disposition" data-node-state={detail.state==="failed"||detail.state==="blocked"?"failed":detail.state==="completed"?"completed":detail.state==="inflight"?"running":"pending"}>{label(detail.state)}</span></header>
     <div className="fe15-execution-progress" aria-live="polite">
       <label>Recorded progress <progress aria-label="Settled workflow nodes" value={Math.min(settled,nodes.length)} max={nodes.length}/></label>
       <strong>{Math.min(settled,nodes.length)} / {nodes.length} {dag?"settled":"receipts"}</strong>{dag&&<span>{counts.completed||0} successful{counts.skipped? " · "+counts.skipped+" skipped":""}</span>}
       <ul aria-label="Recorded node status counts">{Object.entries(counts).map(([state,count])=><li key={state} data-node-state={state}><span aria-hidden="true" className="fe15-state-dot"/>{nodeLabels[state]}: {count}</li>)}</ul>
     </div>
-    <WorkflowDependencyGraph mode={dag?"dag_v1":"serial"} nodes={nodes} states={states} selected={chosen?.id} onSelect={setSelected}/>
+    <div className="fe15-execution-workbench"><div className="fe15-run-diagram">
+    <div className="fe15-inspector-filters"><label>Find a step<input type="search" value={nodeQuery} maxLength={120} onChange={e=>setNodeQuery(e.target.value)} placeholder="Name, state or error code"/></label><label>Step status<select value={nodeFilter} onChange={e=>setNodeFilter(e.target.value)}>{[["All","All steps"],["Issues","Failed / blocked"],["Running","Running"],["Waiting","Waiting / queued"],["Successful","Successful"],["Skipped","Skipped / cancelled"],["Not recorded","Not recorded"]].map(([value,name])=><option key={value} value={value}>{name}</option>)}</select></label>{matchingIds&&<button type="button" onClick={()=>{setNodeQuery("");setNodeFilter("All");}}>Clear filters</button>}</div>
+    <WorkflowDependencyGraph mode={dag?"dag_v1":"serial"} nodes={nodes} states={states} selected={chosen?.id} onSelect={setSelected} matchingIds={matchingIds}/>
     {dag&&(counts.running||0)>1&&<p role="status">{counts.running} nodes reported running in the same recorded snapshot.</p>}
-    {dag&&<p>{overlap?"Recorded chain execution intervals overlap for distinct nodes (concurrent async execution, not CPU-core parallelism).":"No overlapping chain execution intervals recorded yet."} Lease claims alone are not proof of execution overlap.</p>}
+    {dag&&<p className="fe15-evidence-note">{overlap?"Recorded chain execution intervals overlap for distinct nodes (concurrent async execution, not CPU-core parallelism).":"No overlapping chain execution intervals recorded yet."} Lease claims alone are not proof of execution overlap.</p>}
     <div className="fe15-node-list" aria-label="Workflow node list">
-      {nodes.map(n=><button key={n.id} type="button" aria-pressed={chosen?.id===n.id} onClick={()=>setSelected(n.id)}><span className="fe15-state-dot" data-node-state={states.get(n.id)?.displayState} aria-hidden="true"/>{n.title||n.id}<small>{states.get(n.id)?.label}</small></button>)}
-    </div>
+      {matches.length?matches.map(n=><button key={n.id} type="button" aria-pressed={chosen?.id===n.id} onClick={()=>setSelected(n.id)}><span className="fe15-state-dot" data-node-state={states.get(n.id)?.displayState} aria-hidden="true"/>{n.title||n.id}<small>{states.get(n.id)?.label}</small></button>):<p role="status">No matching steps. The full dependency diagram remains visible.</p>}
+    </div></div>
     {chosen&&<article className="fe15-node-detail" aria-label="Selected node details">
-      <h4>{chosen.title||chosen.id}</h4><p data-node-state={current.displayState}><span className="fe15-state-dot" aria-hidden="true"/> {current.label}</p>
+      <header className="fe15-node-detail-heading"><h4>{chosen.title||chosen.id}</h4><p data-node-state={current.displayState}><span className="fe15-state-dot" aria-hidden="true"/> {current.label}</p></header>
+      {diagnostic&&<div className="fe15-node-diagnostic" data-node-state={current.displayState}><strong>{diagnostic}</strong><p>{nodeDiagnosticHelp[diagnostic]||"This is a recorded diagnostic. Review the node attempt and verified receipt; do not assume an unconfirmed effect can be retried safely."}</p></div>}
+      {!diagnostic&&current.state==="blocked"&&<p className="fe15-node-diagnostic" data-node-state="blocked">Blocked; no exact diagnostic was returned. Inspect the prerequisites and attempt records.</p>}
+      <div className="fe15-node-result-grid"><section><h5>Expected</h5><p>{typeof chosen.expected_answer==="string"&&chosen.expected_answer?chosen.expected_answer:"No explicit expected answer recorded."}</p></section><section><h5>Actual recorded result</h5><p>{typeof report?.answer==="string"&&report.answer?report.answer:report?"No answer returned":"No result returned for this node."}</p>{compactValue!==null&&<code>{compactValue}</code>}{report?.external_effect_verified===false&&<p>External effect not verified.</p>}</section></div>
       <dl>
-        <dt>Node ID</dt><dd>{chosen.id}</dd><dt>Prerequisites</dt><dd>{Array.isArray(chosen.depends_on)&&chosen.depends_on.length?chosen.depends_on.join(", "):"None declared"}</dd>
+        <dt>Node ID</dt><dd>{chosen.id}</dd><dt>Prerequisites</dt><dd>{Array.isArray(chosen.depends_on)&&chosen.depends_on.length?<ul className="fe15-node-prerequisites">{chosen.depends_on.map(id=><li key={id}><button type="button" onClick={()=>setSelected(id)} disabled={!states.has(id)}>{nodes.find(node=>node.id===id)?.title||id}</button><small>{relationLabel(workflowDependencyKind(chosen,id))} · {states.get(id)?.label||"Not recorded"}</small></li>)}</ul>:"None declared"}</dd>
         <dt>Lease claimed</dt><dd>{stamp(current.observed?.started_at)}</dd><dt>Node settled</dt><dd>{stamp(current.observed?.finished_at)}</dd>
         <dt>Lease elapsed (recorded)</dt><dd>{elapsed(current.observed?.started_at,current.observed?.finished_at)}</dd>
         <dt>Due</dt><dd>{stamp(current.observed?.due_at)}</dd><dt>Attempts</dt><dd>{Number.isInteger(current.observed?.attempts)?current.observed.attempts:"Not recorded"}</dd>
-        <dt>Diagnostic</dt><dd>{current.observed?.error_code||"No node diagnostic returned"}</dd>
+        <dt>Diagnostic</dt><dd>{diagnostic?"See recorded issue above":current.observed?.error_code?"Unclassified diagnostic":"No node diagnostic returned"}</dd>
         <dt>Phase receipt</dt><dd>{current.receipt?stamp(current.receipt.created_at):"Not returned"}</dd>
         <dt>Acceptance</dt><dd>{report?.acceptance_verified===true?"Verified":report?"Not verified":"Not recorded"}</dd>
       </dl>
-      {dag&&<><h5>Recorded attempts and execution timing</h5>{chosenAttempts.length?chosenAttempts.map(a=><details key={a.attempt_ref} open><summary>Attempt {a.attempt_number} · {label(a.state)}</summary><dl><dt>Attempt reference</dt><dd>{a.attempt_ref}</dd><dt>Lease claimed</dt><dd>{stamp(a.claimed_at)}</dd><dt>Execution started</dt><dd>{exactStamp(a.execution_started_at)}</dd><dt>Execution finished</dt><dd>{exactStamp(a.execution_finished_at)}</dd><dt>Execution elapsed</dt><dd>{executionElapsed(a.execution_started_at,a.execution_finished_at)}</dd><dt>Attempt settled</dt><dd>{stamp(a.settled_at)}</dd><dt>Attempt diagnostic</dt><dd>{a.error_code||"No diagnostic returned"}</dd></dl></details>):<p>No attempt receipt returned for this node.</p>}</>}
+      {dag&&<><h5>Recorded attempts and execution timing</h5>{chosenAttempts.length?chosenAttempts.map(a=><details key={a.attempt_ref} open><summary>Attempt {a.attempt_number} · {label(a.state)}</summary><dl><dt>Attempt reference</dt><dd>{a.attempt_ref}</dd><dt>Lease claimed</dt><dd>{stamp(a.claimed_at)}</dd><dt>Execution started</dt><dd>{exactStamp(a.execution_started_at)}</dd><dt>Execution finished</dt><dd>{exactStamp(a.execution_finished_at)}</dd><dt>Execution elapsed</dt><dd>{executionElapsed(a.execution_started_at,a.execution_finished_at)}</dd><dt>Attempt settled</dt><dd>{stamp(a.settled_at)}</dd><dt>Attempt diagnostic</dt><dd>{reviewedNodeCode(a.error_code)|| (a.error_code?"Unclassified diagnostic":"No diagnostic returned")}</dd></dl></details>):<p>No attempt receipt returned for this node.</p>}</>}
       <h5>Planned inputs and checks</h5><p>{chosen.objective||chosen.title||"No instructions returned"}</p>
       {chosen.run_if&&<p>Conditional on {chosen.run_if.phase_id} · path {JSON.stringify(chosen.run_if.path)} · equals {String(chosen.run_if.equals)}</p>}
       {chosen.wait_after_dependencies_seconds>0&&<p>Delay {chosen.wait_after_dependencies_seconds} seconds after prerequisites.</p>}
       {Array.isArray(chosen.required_artifact_names)&&chosen.required_artifact_names.length>0&&<p>Required files: {chosen.required_artifact_names.join(", ")}</p>}
-      {typeof chosen.expected_answer==="string"&&<p>Expected answer: {chosen.expected_answer}</p>}
+      
       {Array.isArray(chosen.required_tool_steps)&&chosen.required_tool_steps.length>0&&<p>Required tool steps: {chosen.required_tool_steps.join(", ")}</p>}
       {chosen.tool_chain&&<details><summary>Frozen planned tool chain (not executed inputs)</summary><pre>{JSON.stringify(chosen.tool_chain,null,2)}</pre></details>}
       <h5>Recorded output and tool receipt</h5>
-      {report?<><p>{report.answer||"No answer returned"}</p>{Object.hasOwn(report,"chain_output")&&<details><summary>Deterministic output</summary><pre>{JSON.stringify(report.chain_output,null,2)}</pre></details>}
+      {report?<>{Object.hasOwn(report,"chain_output")&&<details><summary>Deterministic output</summary><pre>{JSON.stringify(report.chain_output,null,2)}</pre></details>}
         <dl><dt>Tools</dt><dd>{Array.isArray(report.tool_names)&&report.tool_names.length?report.tool_names.join(", "):"Not returned"}</dd>
         <dt>Successful step IDs</dt><dd>{Array.isArray(report.successful_step_ids)&&report.successful_step_ids.length?report.successful_step_ids.join(", "):"Not returned"}</dd>
         <dt>Failed tool count</dt><dd>{Number.isInteger(report.failed_tool_count)?report.failed_tool_count:"Not returned"}</dd>
         <dt>Pending approvals</dt><dd>{Number.isInteger(report.pending_approval_count)?report.pending_approval_count:"No approval receipt returned for this node"}</dd></dl>
         {(Array.isArray(report.artifacts)?report.artifacts:[]).filter(a=>validId(a.id)&&typeof a.filename==="string").map(a=><a key={a.id} href={"/dz/v2/personal/files/"+encodeURIComponent(a.id)} download={a.filename}>{a.filename}</a>)}
       </>:<p>No output, tool or approval receipt returned for this node.</p>}
-    </article>}
+    </article>}</div>
   </section>;
 }
 function NativeWorkflowActivity({dashboard=false,filter="All",query="",requestedWorkflow=null,session,onClone,onDagPreviewChange}={}){
@@ -236,9 +268,9 @@ function NativeWorkflowActivity({dashboard=false,filter="All",query="",requested
       dag_ledger_probe_failed:"The dependency ledger readiness check failed."
     })[dagReason]||"The dependency-based preview is unavailable."}</p></details>}
     {!loading&&!error&&!items.length&&<p className="dz-center-fineprint">No native workflows yet. Ask DragonZpyder to schedule work in chat.</p>}
-    {dashboard&&!loading&&!error&&<div className="v4-stat-grid"><article><small>Scheduled / active</small><strong>{items.filter(x=>x.state==="active").length}</strong><span>Recorded workflows</span></article><article><small>Running</small><strong>{items.filter(x=>x.state==="inflight").length}</strong><span>Last recorded state</span></article><article><small>Completed</small><strong>{items.filter(x=>x.state==="completed").length}</strong><span>Returned workflows</span></article></div>}
+    {dashboard&&!loading&&!error&&<ul className="fe15-workflow-overview" aria-label="Recorded workflow overview">{[["active","Scheduled"],["inflight","Running"],["completed","Completed"],["issues","Needs attention"]].map(([kind,name])=><li key={kind} data-node-state={kind==="issues"?"failed":kind==="inflight"?"running":kind==="completed"?"completed":"pending"}><span className="fe15-state-dot" aria-hidden="true"/><span>{name}</span><strong>{items.filter(x=>kind==="issues"?["blocked","failed","uncertain"].includes(x.state):x.state===kind).length}</strong></li>)}</ul>}
     {dashboard&&items.length>0&&!shown.length&&<p>No matching workflows.</p>}
-    {shown.length>0&&<div className={"dz-center-list"+(dashboard?" v4-product-grid":"")}>{shown.map(x=><article className={"dz-center-row dz-workflow-row"+(dashboard?" v4-task-card":"")} data-state={x.state} key={x.goal_id}><span className="dz-center-provider"><UiIcon name="tasks"/></span><div className="dz-center-row-body"><strong title={activityTitle(x,"workflow")}>{taskLabel(x,"workflow")}</strong>{taskLabel(x,"workflow")!==activityTitle(x,"workflow")&&<details className="fe15-task-objective"><summary>Full request</summary><p>{activityTitle(x,"workflow")}</p></details>}{dashboard?<><span className="v4-task-status">{stateName(x)}</span><small>Updated {stamp(x.updated_at)}</small></>:<small>{stateName(x)} · Updated {stamp(x.updated_at)}</small>}{x.scheduled_wake_at&&<small>Scheduled target: {stamp(x.scheduled_wake_at)}</small>}<WorkflowListProgress workflow={x}/>{x.blocked_reason&&<p>{label(x.blocked_reason)}</p>}</div><div className="dz-center-row-actions"><button type="button" aria-expanded={selected===x.goal_id} onClick={()=>void inspect(x.goal_id)}>Workflow details</button>{["active","inflight"].includes(x.state)&&!x.cancel_requested&&<button type="button" disabled={busy||!listFresh} onClick={()=>void resumeWorkflow(x.goal_id)}>Request resume</button>}{["active","inflight","preparing"].includes(x.state)&&!x.cancel_requested&&<button type="button" disabled={busy||!listFresh} onClick={()=>setStopTarget(x.goal_id)}>Stop workflow</button>}</div></article>)}</div>}
+    {shown.length>0&&<div className={"dz-center-list"+(dashboard?" v4-product-grid":"")}>{shown.map(x=><article className={"dz-center-row dz-workflow-row"+(dashboard?" v4-task-card":"")} data-state={x.state} key={x.goal_id}><span className="dz-center-provider"><UiIcon name="tasks"/></span><div className="dz-center-row-body"><strong title={activityTitle(x,"workflow")}>{taskLabel(x,"workflow")}</strong>{taskLabel(x,"workflow")!==activityTitle(x,"workflow")&&<details className="fe15-task-objective"><summary>Full request</summary><p>{activityTitle(x,"workflow")}</p></details>}{dashboard?<><span className="v4-task-status">{stateName(x)}</span><small>Updated {stamp(x.updated_at)}</small></>:<small>{stateName(x)} · Updated {stamp(x.updated_at)}</small>}{x.scheduled_wake_at&&<small>Scheduled target: {stamp(x.scheduled_wake_at)}</small>}<WorkflowListProgress workflow={x}/>{x.blocked_reason&&<p>{nodeDiagnosticHelp[reviewedNodeCode(x.blocked_reason)]||"Review the recorded workflow details for the reported blocked state."}</p>}</div><div className="dz-center-row-actions"><button type="button" aria-expanded={selected===x.goal_id} onClick={()=>void inspect(x.goal_id)}>Workflow details</button>{["active","inflight"].includes(x.state)&&!x.cancel_requested&&<button type="button" disabled={busy||!listFresh} onClick={()=>void resumeWorkflow(x.goal_id)}>Request resume</button>}{["active","inflight","preparing"].includes(x.state)&&!x.cancel_requested&&<button type="button" disabled={busy||!listFresh} onClick={()=>setStopTarget(x.goal_id)}>Stop workflow</button>}</div></article>)}</div>}
     {stopTarget&&<div ref={stopPanel} className="dz-center-info"><strong>Stop this workflow?</strong><p>Completed actions and files are not undone.</p><button type="button" disabled={busy} onClick={()=>setStopTarget(null)}>Keep workflow</button><button type="button" disabled={busy||!listFresh} onClick={()=>void stop()}>Confirm stop</button></div>}
     {selected&&<div ref={detailPanel} className="dz-center-detail" aria-label="Workflow execution details">
       <div className="dz-center-section-header"><h3>Workflow run</h3><div className="dz-center-row-actions"><button type="button" onClick={()=>void inspect(selected)}>Refresh phase receipts</button><button type="button" onClick={closeDetail}>Close workflow details</button></div></div>
