@@ -270,6 +270,59 @@ def test_dag_native_routes_parallel_recovery_and_cancel(monkeypatch):
                     await wake(budget)
                     assert (await wake(budget))["state"]=="completed"
                     assert (await status(budget))["phase_receipts"][-1]["report"]["chain_output"]==expected
+                # Metered model path uses a synthetic gateway adapter in this
+                # disposable fixture; the scheduler consumes persisted data and
+                # no inference is allowed after gate revocation.
+                from agent_platform import runtime
+                from langchain_core.messages import AIMessage
+                monkeypatch.setenv("DRAGONZPYDER_NATIVE_MIXED_DAG_ENABLED","1")
+                monkeypatch.setenv("DRAGONZPYDER_NATIVE_DAG_INFERENCE_ENABLED","1")
+                monkeypatch.setenv("DRAGONZPYDER_AGENT_USE_GATEWAY","1")
+                monkeypatch.setenv("DRAGONZPYDER_AGENT_PARALLEL_GATEWAY_ENABLED","1")
+                inference_calls=[]
+                class FakeInference:
+                    async def ainvoke(self,messages,config=None):
+                        import json
+                        value=json.loads(messages[1].content)["data"]
+                        inference_calls.append(value)
+                        return AIMessage(content=str(value*2),response_metadata={"finish_reason":"stop"})
+                monkeypatch.setattr(runtime,"model_client",lambda **kwargs: FakeInference())
+                inf=phase("infer",deps=["input"],tool="workflow_inference",args={"instruction":"Double the value"},
+                    bindings={"data":{"source":"phase:input","path":["output"]}})
+                inf_goal,_=await submit([phase("input",args={"value":37}),inf])
+                await wake(inf_goal)
+                await wake(inf_goal)
+                assert (await wake(inf_goal))["state"]=="completed"
+                assert (await status(inf_goal))["phase_receipts"][-1]["report"]["chain_output"]=="74"
+                assert inference_calls==[37]
+                monkeypatch.delenv("DRAGONZPYDER_NATIVE_DAG_INFERENCE_ENABLED")
+                # Publish an actual encrypted artifact, then inspect exactly that
+                # declared parent's persisted output in a different leased node.
+                monkeypatch.setenv("DRAGONZPYDER_NATIVE_MIXED_DAG_ENABLED","1")
+                monkeypatch.setenv("DRAGONZPYDER_NATIVE_DAG_ARTIFACTS_ENABLED","1")
+                publish=phase("publish",tool="create_text_artifact",args={"name":"report.txt","content":"durable fixture"})
+                publish["required_artifact_names"]=["report.txt"]
+                publish["tool_chain"]["result"]["path"]=["result"]
+                inspect=phase("inspect",deps=["publish"],tool="inspect_attachment",args={"offset":0},
+                    bindings={"file_id":{"source":"phase:publish","path":["output","id"]}})
+                inspect["required_input_artifact_names"]=["report.txt"]
+                inspect["tool_chain"]["result"]["path"]=["result","text"]
+                files,_=await submit([publish,inspect])
+                await wake(files)
+                await wake(files)
+                assert (await wake(files))["state"]=="completed"
+                manifest=(await status(files))["phase_receipts"]
+                assert manifest[0]["report"]["artifacts"][0]["filename"]=="report.txt"
+                assert manifest[1]["report"]["chain_output"]=="durable fixture"
+                async with db_factory() as db:
+                    from agent_platform import artifacts
+                    fid=UUID(manifest[0]["report"]["artifacts"][0]["id"])
+                    assert (await artifacts.get(db,owner=owner,file_id=fid))[1]==b"durable fixture"
+                    from fastapi import HTTPException
+                    with pytest.raises(HTTPException) as denied:
+                        await artifacts.get(db,owner=second_owner,file_id=fid)
+                    assert denied.value.status_code==404
+                monkeypatch.delenv("DRAGONZPYDER_NATIVE_DAG_ARTIFACTS_ENABLED")
                 # A real reviewed native read uses the same authenticated route and ledger,
                 # not a mock of the DAG executor. Non-pure expired attempts cannot replay.
                 monkeypatch.setenv("DRAGONZPYDER_NATIVE_MIXED_DAG_ENABLED","1")
@@ -650,4 +703,47 @@ def test_mixed_computer_join_and_exact_action_fixture(monkeypatch):
             await d.execute_mixed_chain(p,row,altered,uuid4(),uuid4(),
                 {"analyse":{"output":outputs[-1]}},authorize,app)
         assert len(calls)==1
+    asyncio.run(run())
+
+def test_bounded_metered_inference_only_gateway_no_model_tools(monkeypatch):
+    from langchain_core.messages import AIMessage
+    from agent_platform import runtime
+    monkeypatch.setenv("DRAGONZPYDER_NATIVE_DAG_ENABLED","1")
+    monkeypatch.setenv("DRAGONZPYDER_NATIVE_MIXED_DAG_ENABLED","1")
+    monkeypatch.setenv("DRAGONZPYDER_NATIVE_DAG_INFERENCE_ENABLED","1")
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_USE_GATEWAY","1")
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_PARALLEL_GATEWAY_ENABLED","1")
+    goal=uuid4()
+    calls=[]
+    class Model:
+        async def ainvoke(self,messages,config=None):
+            import json
+            payload=json.loads(messages[1].content)
+            assert payload["instruction"]=="Compute a short answer"
+            calls.append(payload["data"])
+            return AIMessage(content="Observed "+str(payload["data"]),response_metadata={"finish_reason":"stop"})
+    def model_client(*,parent_job_id):
+        assert parent_job_id==str(goal)
+        return Model()
+    monkeypatch.setattr(runtime,"model_client",model_client)
+    a=phase("input",args={"value":37})
+    b=phase("infer",deps=["input"],tool="workflow_inference",args={"instruction":"Compute a short answer"},
+        bindings={"data":{"source":"phase:input","path":["output"]}})
+    plan=w.WorkflowPlan(objective="Summarize a result",execution_mode="dag_v1",phases=[a,b],
+        conversation_id=uuid4(),request_id=uuid4())
+    assert w.validate_plan(plan)["capability_contracts"]["workflow_inference"]
+    with pytest.raises(w.WorkflowPlanRejected,match="dag_inference_requires_dag_mode"):
+        w.validate_plan(plan.model_copy(update={"execution_mode":"serial"}))
+    async def authorize(): pass
+    async def run():
+        result=await d.execute_mixed_chain(plan,{"owner_id":"owner-one"},plan.phases[1],uuid4(),goal,
+            {"input":{"output":37}},authorize,SimpleNamespace())
+        assert result["output"]=="Observed 37" and calls==[37]
+        monkeypatch.setenv("DRAGONZPYDER_AGENT_PARALLEL_GATEWAY_ENABLED","0")
+        with pytest.raises(w.WorkflowPlanRejected,match="dag_inference_unavailable"):
+            w.validate_plan(plan)
+        with pytest.raises(d.ChainOutcomeUnconfirmed):
+            await d.execute_mixed_chain(plan,{"owner_id":"owner-one"},plan.phases[1],uuid4(),goal,
+                {"input":{"output":37}},authorize,SimpleNamespace())
+        assert calls==[37]
     asyncio.run(run())

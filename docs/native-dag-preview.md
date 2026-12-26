@@ -246,3 +246,45 @@ and event DAGs, and dynamic unreviewed read tools. The API returns fixed
 validation reasons for those unsupported capabilities; reconnecting alone cannot
 make them eligible. The flag remains disabled until independent PostgreSQL,
 Computer, provider-action and browser end-to-end acceptance has passed.
+
+
+## Dependent draft: one-shot metered inference and immutable artifact handoff
+
+This is a separately qualifiable increment layered on the mixed DAG draft.
+Both `DRAGONZPYDER_NATIVE_DAG_INFERENCE_ENABLED` and
+`DRAGONZPYDER_NATIVE_DAG_ARTIFACTS_ENABLED` default off. They also require the
+reviewed mixed DAG flag. No deployment or feature flag change is requested.
+
+- `workflow_inference` is a new explicit **inference** effect. One such step per
+  node, literal instruction (maximum 2,000 chars), bounded structured data
+  binding, one no-tool model response, no automatic retries. It uses the existing
+  model client with the immutable workflow goal as parent job and requires the
+  authenticated atomic budget gateway. Stress/paid evaluation mode is denied.
+  A text output with a complete stop reason is required, and it may be followed
+  by typed JSON parse or separately approved deterministic tools. This is not a
+  general autonomous agent executor, and it cannot authorize or invoke tools.
+  The attempt lease is committed before inference and the existing gateway
+  reserves/records the metered dispatch against the parent. No inference replay
+  following lease expiry, interruption or unknown result.
+- Origin and dependency file metadata must name an exact required input. The
+  artifact storage layer re-authorizes owned IDs, reads back stored bytes and
+  checks the exact digest and filename. A declared successful inspect/import
+  receipt must match each named input. Artifact publication uses the unique
+  attempt run ID and exact literal output filename, independently reads back
+  each output, rejects extra/missing/ambiguous files, and includes the verified
+  manifests in the immutable node receipt. Only explicitly declared parents
+  receive subsequent file scope; separate Computer namespaces remain isolated.
+  Unsupported or missing input blocks execution; no blind replay of uncertain
+  publication or remote transfer. The existing artifact action adapter may
+  transport selected verified bytes only under exact reviewed action authority.
+- A mixed graph can now perform a bounded structured model response and create
+  a reviewed file, then hand the verified file to a dependent node. These are
+  provider-free synthetic inference and disposable PostgreSQL qualification
+  fixtures, not a production inference/runner/provider acceptance claim.
+
+Still separate gates: tool-using agent phases with independent checkpointer
+and scoped tool registry, media, shared mutable workspace merge, recurring/event
+graphs, remote business-effect readback/reconciliation, cost/fairness soak,
+and live natural-language/browser/Computer/connector acceptance. Never infer
+that a tool is available or safe for durable execution from its foreground
+schema alone.

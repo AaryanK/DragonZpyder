@@ -124,7 +124,7 @@ class WorkflowContract:
     requires_computer: bool = False
 
     def __post_init__(self):
-        if self.effect not in {"pure", "read", "publish", "computer", "write", "unknown"}:
+        if self.effect not in {"pure", "read", "publish", "computer", "write", "inference", "unknown"}:
             raise CapabilityHubError("Invalid workflow effect")
         if not isinstance(self.output_contract, str) or not self.output_contract:
             raise CapabilityHubError("Missing workflow output contract")

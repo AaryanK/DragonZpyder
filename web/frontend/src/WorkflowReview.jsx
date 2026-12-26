@@ -133,7 +133,7 @@ export function WorkflowGraphDraft({record,origin,onClose,onPrepared,prepared,re
   function validAdvanced(n){
     try{
       const chain=chainFor(n);
-      if(mode==="dag_v1"){parsedCondition(n);return Boolean(chain&&(n.expected_answer.trim()||n.required_tool_steps.length)&&!n.required_artifact_names.some(x=>x.trim())&&!n.wait_after_previous_minutes&&!n.wait_after_previous_seconds);}
+      if(mode==="dag_v1"){parsedCondition(n);return Boolean(chain&&(n.expected_answer.trim()||n.required_tool_steps.length)&&(mixedReview||!n.required_artifact_names.some(x=>x.trim()))&&!n.wait_after_previous_minutes&&!n.wait_after_previous_seconds);}
       return !n.conditionSource.trim()&&!n.wait_after_dependencies_seconds;
     }catch{return false;}
   }

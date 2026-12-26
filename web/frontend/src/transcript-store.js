@@ -54,7 +54,7 @@ export function validWorkflowReview(record,requestId,conversationId){
   if(!plan.phases.every((p,i)=>{const timing=workflowPhaseTiming(p);return timing!==null&&(i>0||timing.value===0);}))return false;
   if(plan.execution_mode!=null&&!["serial","dag_v1"].includes(plan.execution_mode))return false;
   if(plan.execution_mode==="dag_v1"){
-    if(record.kind!=="finite"||plan.allow_media||plan.attachment_ids.length||plan.allow_appearance)return false;
+    if(record.kind!=="finite"||plan.allow_media||plan.allow_appearance)return false;
     // Mixed plans are independently validated by the server before it creates
     // trusted response metadata. A client merely checks shape and frozen pins;
     // it does not grant any capability or authorize a scheduler invocation.
@@ -63,7 +63,7 @@ export function validWorkflowReview(record,requestId,conversationId){
     if(allSteps.some(s=>!s||typeof s.tool!=="string"||!/^[A-Za-z_][A-Za-z0-9_-]{0,79}$/.test(s.tool)))return false;
     const names=new Set(allSteps.map(s=>s.tool));
     const mixed=[...names].some(n=>!pure.has(n));
-    if(!mixed&&(plan.allow_computer||plan.mcp_connection_ids.length))return false;
+    if(!mixed&&(plan.allow_computer||plan.mcp_connection_ids.length||plan.attachment_ids.length))return false;
     if(mixed){
       const pins=plan.capability_contracts;
       if(!pins||typeof pins!=="object"||Array.isArray(pins)||Object.keys(pins).length!==names.size||[...names].some(n=>!Object.hasOwn(pins,n)||!/^([a-f0-9]{64})$/.test(pins[n])))return false;
@@ -71,13 +71,14 @@ export function validWorkflowReview(record,requestId,conversationId){
       const aliases=new Set(allSteps.filter(s=>mcp.has(s.tool)).map(s=>s.arguments?.provider_id));
       if([...aliases].some(a=>typeof a!=="string"||!/^c[a-f0-9]{30}$/.test(a))||aliases.size!==plan.mcp_connection_ids.length||!plan.mcp_connection_ids.every(a=>aliases.has(a))||new Set(plan.mcp_connection_ids).size!==aliases.size)return false;
       if(plan.allow_computer!==[...names].some(n=>n.startsWith("computer_")))return false;
+      if(plan.attachment_ids.length>5||new Set(plan.attachment_ids).size!==plan.attachment_ids.length||!plan.attachment_ids.every(workflowId))return false;
     }
     const seen=new Set();
     for(const p of plan.phases){
       const deps=p.depends_on??[],wait=p.wait_after_dependencies_seconds??0,condition=p.run_if;
       if(typeof p.id!=="string"||!/^[a-z][a-z0-9_]{0,39}$/.test(p.id)||seen.has(p.id)||!Array.isArray(deps)||deps.length>5||new Set(deps).size!==deps.length||deps.some(id=>!seen.has(id))||!boundedInt(wait,0,604800)||wait&&!deps.length||workflowPhaseTiming(p).value!==0)return false;
       if(condition!=null&&(!condition||typeof condition!=="object"||!deps.includes(condition.phase_id)||!Array.isArray(condition.path)||condition.path.length>12||condition.path.some(k=>!(typeof k==="string"&&k.length||Number.isInteger(k)&&k>=0))||typeof condition.equals!=="boolean"))return false;
-      if(!p.tool_chain||!Array.isArray(p.tool_chain.steps)||!p.tool_chain.steps.length||!p.tool_chain.result||Array.isArray(p.required_artifact_names)&&p.required_artifact_names.length)return false;
+      if(!p.tool_chain||!Array.isArray(p.tool_chain.steps)||!p.tool_chain.steps.length||!p.tool_chain.result||!mixed&&Array.isArray(p.required_artifact_names)&&p.required_artifact_names.length)return false;
       seen.add(p.id);
     }
   }
