@@ -238,7 +238,7 @@ def test_trace_manual_migration_owner_projection_and_retention(monkeypatch):
                 assert rows[0]["tool_name"] is None and rows[0]["operation_id"] is None
                 assert "secret" not in str(rows[0])
                 # Title observation is supplementary, request-fenced and never stores arbitrary title text.
-                await scoped.execute("UPDATE dz_first_party_chat_requests SET status='completed' WHERE owner_id=$1 AND request_id=$2",owner,rid)
+                await scoped.execute("UPDATE dz_first_party_chat_requests SET status='completed',response='{}'::jsonb WHERE owner_id=$1 AND request_id=$2",owner,rid)
                 monkeypatch.setenv("DRAGONZPYDER_TITLE_TRACE_CANDIDATE_ENABLED","1")
             metadata={"title_outcome":"fallback","title_reason":"generic_or_length",
                 "title_candidate_state":"captured","title_candidate":"Gmail",
