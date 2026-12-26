@@ -306,3 +306,50 @@ unknown alias or unscheduled tool produce explicit admission denial. Exact
 action plans still require confirmation before scheduling; automatic read
 opt-in never becomes durable write consent. Every actual wake and broker call
 continues to enforce current selected-account authority.
+
+
+## Dependent draft: versioned native platform and bounded media capability families
+
+This draft depends on the exact reviewed mixed and inference/artifact drafts.
+Two separate API flags default off: `DRAGONZPYDER_NATIVE_DAG_PLATFORM_ENABLED`
+and `DRAGONZPYDER_NATIVE_DAG_MEDIA_ENABLED`. The media gate also requires the
+artifact handoff gate and existing authenticated reviewed media gateway.
+No runtime flag, service, budget or schema has been changed.
+
+- `workflow_platform_read` and `workflow_platform_write` have explicit reviewed
+  version-1 capability descriptors (ID, effect, strict argument schema and
+  SHA-256 descriptor). Supported native capabilities: owned Projects list and
+  exact-name creation, owner-scoped Tasks inventory and ready Library file
+  metadata. No arbitrary route, model-chosen owner, dynamic target or blanket
+  account control. The immutable plan pins the descriptor and all literal
+  arguments. One native write per node, stable per-goal/phase project identity;
+  exact confirmation and live owner/lease authority required. The shared native
+  service performs locked mutation and readback, not another database or API.
+  Expired/uncertain native writes never replay automatically.
+- Reviewed `inspect_image`, `transcribe_audio`, `generate_speech`, and
+  `generate_image` bind the existing media adapter with the current owner,
+  exact named selected input, distinct node-attempt artifact namespace and
+  exact expected output filename. A generated image format differing from
+  the reviewed output is rejected before file publication. Inbound observation
+  receipts carry the verified source artifact ID and SHA-256. Generated speech
+  is a bounded MP3 artifact, not a live speech/voice session.
+- All paid media operations remain under the existing metered provider gateway
+  and provider-specific cap (not represented as inference parent-budget spend).
+  A maximum of four media calls **per whole workflow**, including uncertain or
+  reserved attempts, is enforced at plan validation and atomically under the
+  existing owner media lock across all DAG node attempt IDs, alongside the
+  existing daily owner limits. Recheck current node ownership, lease and
+  authority after reservation and before dispatch. If a provider actually
+  returns an unknown outcome, retain its reservation and never automatically
+  replay. Media remains conservatively ordered like other metered write effects
+  until separate parallel cost/side-effect qualification.
+- Provider-free fixtures use the real shared Project service with disposable
+  PostgreSQL and real MediaRun with synthetic gateway and fixture bytes, not a
+  real paid generation, transcription, image quality or voice-quality test.
+
+Still unavailable in durable DAG: interactive realtime voice sessions, arbitrary
+live UI/surface operations, general model-driven agent phases with tool authority
+and independent checkpoint/recovery, unreviewed native/provider capabilities,
+recurring/event DAGs, shared mutable workspace conflict resolution, full remote
+business-effect reconciliation, live soak and operator approval. A foreground
+tool schema does not establish durable replay, billing or authorization policy.

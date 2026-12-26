@@ -1,5 +1,18 @@
 # Codebase change records
 
+## 2026-12-26 — Versioned native platform and bounded media DAG adapters
+
+- `api/agent_platform/platform_capabilities.py`: Add versioned reviewed native capability descriptors and exact literal read/write adapters; reuse owner-scoped Projects, Tasks, Files services and stable private project identity.
+- `api/agent_platform/native_dag.py`: Add separate default-off native/media flags, versioned descriptor validation, exact media artifact scope and workflow-wide maximum four paid media calls; preserve no replay and current lease authority.
+- `api/agent_platform/native_workflows.py`: Restrict new native adapter to finite DAG mode; verify exact media input source receipt and expose accurate proposal guidance.
+- `api/agent_platform/workflow_chains.py`: Surface inert native descriptor catalog and typed read/write contracts only to reviewed workflow discovery.
+- `api/agent_platform/workflow_providers.py`: Bind trusted durable goal and exact output names only for DAG media; preserve serial binding defaults.
+- `api/agent_platform/media_tools.py`: Enforce aggregate workflow media limit across node attempts under existing owner lock, recheck current lease/authority before gateway dispatch, reject unexpected output names before publication, retain exact input identity.
+- `api/tests/test_native_dag_postgres.py`: Exercise explicit native write proposal and actual shared service receipts/cancel, synthetic metered media handoff and aggregate quota/lease denial without provider calls.
+- `web/frontend/src/transcript-store.js`: Accept only correctly pinned finite mixed media scope matching actual tool names.
+- `web/frontend/src/WorkflowReview.jsx`: Show exact native project action and metered media operation labels in the review card.
+- `web/frontend/scripts/test-workflow-fixtures.mjs`: Verify correctly scoped server-pinned speech artifact review and mismatched media scope denial.
+
 ## 2026-12-26 — Propose exact unambiguous scheduled accounts without manual picker
 
 - `api/agent_platform/native_dag.py`: Restrict candidate account inventory to authenticated current active records and exact reviewed scheduled tool names; automatic discovery is only a proposal ceiling.

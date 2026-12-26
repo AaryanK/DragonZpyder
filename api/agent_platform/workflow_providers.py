@@ -14,6 +14,8 @@ class BindingContext:
     run_id: Any
     attachment_ids: tuple
     telemetry: Any = None
+    durable_goal_id: Any = None
+    durable_expected_names: tuple = ()
 
 
 def surface_contracts(plan):
@@ -119,7 +121,8 @@ def media_contracts(plan):
 async def bind_media(plan,context,names):
     from .media_tools import MediaRun,media_tools
     run=MediaRun(owner=context.owner,run_id=context.run_id,allowed_ids=list(context.attachment_ids),
-                 db_factory=context.db_factory,authorize=context.authorize,http=context.app_state.http)
+                 db_factory=context.db_factory,authorize=context.authorize,http=context.app_state.http,
+                 durable_goal_id=context.durable_goal_id,durable_expected_names=context.durable_expected_names)
     return media_tools(run)
 
 

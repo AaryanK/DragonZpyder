@@ -148,6 +148,15 @@ def mixed_enabled():
     return enabled() and os.getenv("DRAGONZPYDER_NATIVE_MIXED_DAG_ENABLED") == "1"
 
 
+def platform_enabled():
+    return mixed_enabled() and os.getenv("DRAGONZPYDER_NATIVE_DAG_PLATFORM_ENABLED")=="1"
+
+
+def media_enabled():
+    from .media_tools import enabled as available
+    return artifact_enabled() and os.getenv("DRAGONZPYDER_NATIVE_DAG_MEDIA_ENABLED")=="1" and available()
+
+
 def inference_enabled():
     # Parent budget gateway is mandatory, even with the feature enabled.
     return (mixed_enabled() and os.getenv("DRAGONZPYDER_NATIVE_DAG_INFERENCE_ENABLED")=="1"
@@ -307,8 +316,10 @@ def validate_mixed(plan, contracts, deny):
     """Reviewed typed chains only. Scope is authority, never model text."""
     if not mixed_enabled():
         deny("dag_preview_pure_only")
-    if plan.allow_media or plan.allow_appearance or plan.workspace_snapshot:
+    if plan.allow_appearance or plan.workspace_snapshot:
         deny("dag_mixed_surface_scope_unavailable")
+    if plan.allow_media and not media_enabled():
+        deny("dag_media_unavailable")
     if (plan.attachment_ids or plan.origin_artifacts) and not artifact_enabled():
         deny("dag_artifact_handoff_unavailable")
     # This first mixed increment passes structured data, not shared files.
@@ -323,6 +334,8 @@ def validate_mixed(plan, contracts, deny):
             deny("dag_agent_phase_not_qualified")
         if sum(step.tool=="workflow_inference" for step in phase.tool_chain.steps)>1:
             deny("dag_inference_single_call_required")
+        if sum(step.tool=="workflow_platform_write" for step in phase.tool_chain.steps)>1:
+            deny("dag_platform_single_write_required")
         parents=set(phase.depends_on)
         if not parents <= transitive.keys():
             deny("invalid_phase_dependencies")
@@ -333,7 +346,22 @@ def validate_mixed(plan, contracts, deny):
             c=contracts.get(step.tool)
             if c is None:
                 deny("dag_capability_not_registered")
-            artifact_tool=c.effect=="publish" or step.tool in {"invoke_workflow_mcp_artifact_action","inspect_attachment","computer_import_attachment","computer_inspect_attachment","computer_read_pdf_page"}
+            if step.tool in {"workflow_platform_read","workflow_platform_write"}:
+                if not platform_enabled():
+                    deny("dag_platform_unavailable")
+                from .platform_capabilities import validate_dag_platform_step
+                validate_dag_platform_step(step)
+            media_tool=step.tool in {"inspect_image","transcribe_audio","generate_speech","generate_image"}
+            media_input=step.tool in {"inspect_image","transcribe_audio"}
+            media_output=step.tool in {"generate_speech","generate_image"}
+            if media_tool:
+                if not media_enabled():
+                    deny("dag_media_unavailable")
+                from .media_policy import configured_operations
+                modality={"inspect_image":"vision","transcribe_audio":"transcribe","generate_speech":"speech","generate_image":"image"}[step.tool]
+                if modality not in configured_operations():
+                    deny("dag_media_modality_unavailable")
+            artifact_tool=c.effect=="publish" or media_input or media_output or step.tool in {"invoke_workflow_mcp_artifact_action","inspect_attachment","computer_import_attachment","computer_inspect_attachment","computer_read_pdf_page"}
             if c.effect=="unknown" or step.tool in {"computer_probe_media","computer_mux_media","computer_compose_storyboard"}:
                 deny("dag_capability_not_qualified")
             if (artifact_tool or phase.required_input_artifact_names or phase.required_artifact_names) and not artifact_enabled():
@@ -343,8 +371,14 @@ def validate_mixed(plan, contracts, deny):
                 if not isinstance(name,str) or name not in phase.required_artifact_names:
                     deny("dag_artifact_exact_output_required")
                 publish_names.append(name)
-            if artifact_tool and c.effect!="publish" and not phase.required_input_artifact_names:
+            if artifact_tool and c.effect!="publish" and not media_output and not phase.required_input_artifact_names:
                 deny("dag_artifact_input_receipt_required")
+            if media_output:
+                options={"generated-speech.mp3"} if step.tool=="generate_speech" else {"generated-image.png","generated-image.jpg","generated-image.webp"}
+                declared=options.intersection(phase.required_artifact_names)
+                if len(declared)!=1:
+                    deny("dag_media_exact_output_required")
+                publish_names.append(next(iter(declared)))
             if c.effect=="inference" and not inference_enabled():
                 deny("dag_inference_unavailable")
             if c.requires_computer:
@@ -353,13 +387,16 @@ def validate_mixed(plan, contracts, deny):
                 writes.add(phase.id)
         if len(publish_names)!=len(set(publish_names)) or set(publish_names)!=set(phase.required_artifact_names):
             deny("dag_artifact_exact_output_required")
-        if phase.required_input_artifact_names and not any(s.tool in {"inspect_attachment","computer_import_attachment","computer_inspect_attachment"} for s in phase.tool_chain.steps):
+        if phase.required_input_artifact_names and not any(s.tool in {"inspect_attachment","computer_import_attachment","computer_inspect_attachment","inspect_image","transcribe_audio"} for s in phase.tool_chain.steps):
             deny("dag_artifact_input_receipt_required")
         # No ambiguous concurrent writes, even between independent providers.
         if phase.id in writes and ancestors!=set(transitive)-{phase.id}:
             deny("dag_write_requires_ordering")
         if not writes-{phase.id} <= ancestors:
             deny("dag_write_requires_ordering")
+    if sum(s.tool in {"inspect_image","transcribe_audio","generate_image","generate_speech"}
+           for p in plan.phases for s in p.tool_chain.steps)>4:
+        deny("dag_media_workflow_call_limit")
     if compute != plan.allow_computer:
         deny("dag_computer_scope_mismatch")
     if compute and os.getenv("DRAGONZPYDER_NATIVE_DURABLE_COMPUTER_ENABLED")!="1":
@@ -385,9 +422,13 @@ async def execute_mixed_chain(plan,row,phase,token,goal,dependencies,authorize,a
             raise PermissionError("DAG artifact handoff unavailable")
         selected,required=await artifact_scope(plan,phase,dependencies,owner,authorize)
     tools=await REGISTRY.bind(plan,BindingContext(owner,authorize,native._conversation_db,
-        app_state,token,selected,telemetry),names)
+        app_state,token,selected,telemetry,goal if plan.allow_media else None,tuple(phase.required_artifact_names)),names)
     if "workflow_inference" in names:
         tools.extend(dag_inference_tools(goal=goal,authorize=authorize,telemetry=telemetry))
+    if names & {"workflow_platform_read","workflow_platform_write"}:
+        from .platform_capabilities import dag_platform_tools
+        tools.extend(t for t in dag_platform_tools(phase=phase,goal=goal,owner=owner,
+            app_state=app_state,db_factory=native._conversation_db,authorize=authorize) if t.name in names)
     if artifact_enabled() and (phase.required_input_artifact_names or phase.required_artifact_names):
         from . import artifacts
         if not artifacts.enabled():
@@ -779,6 +820,10 @@ async def _run_node(goal, claim, app_state=None):
             raise PermissionError("DAG inference disabled")
         if (phase.required_input_artifact_names or phase.required_artifact_names) and not artifact_enabled():
             raise PermissionError("DAG artifact handoff disabled")
+        if phase.tool_chain and any(s.tool in {"workflow_platform_read","workflow_platform_write"} for s in phase.tool_chain.steps) and not platform_enabled():
+            raise PermissionError("DAG native platform disabled")
+        if phase.tool_chain and any(s.tool in {"inspect_image","transcribe_audio","generate_image","generate_speech"} for s in phase.tool_chain.steps) and not media_enabled():
+            raise PermissionError("DAG media disabled")
         await verify_authority(row,owner,goal)
         return row
 
