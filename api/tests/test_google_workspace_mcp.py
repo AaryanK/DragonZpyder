@@ -160,3 +160,68 @@ def test_compound_workspace_request_canonical_unique_read_routes():
     assert catalog.workspace_read_routes("Send an email and update my calendar tomorrow")==[]
     two=ManagedMcpRunCatalog([*entries,entry("calendar",3)],owner="fixture",manager=None,scheduled=False)
     assert [(r["service"],r["tool_name"]) for r in two.workspace_read_routes(question)]==[("googlegmail","search_threads")]
+
+
+def test_finite_google_reads_require_exact_gate_and_scope_and_never_recurring(monkeypatch):
+    monkeypatch.setenv(google.ENABLE_ENV, "1")
+    monkeypatch.setenv(google.CLIENT_ID_ENV, "test.apps.googleusercontent.com")
+    monkeypatch.setenv(google.SECRET_ENV, "test-secret")
+    monkeypatch.setenv("DRAGONZPYDER_MCP_OAUTH_PROVIDERS_JSON", "[]")
+    providers=connections.reviewed_providers()
+    gmail=providers["googlegmail"]
+    calendar=providers["googlecalendar"]
+    s=google.SCOPE_PREFIX
+    monkeypatch.delenv(google.FINITE_DAG_READ_ENV,raising=False)
+    assert google.scheduled_read_names(gmail,[s+"gmail.readonly"],finite_dag=True)==set()
+    monkeypatch.setenv(google.FINITE_DAG_READ_ENV,"1")
+    assert google.scheduled_read_names(gmail,[s+"gmail.readonly"],finite_dag=True)=={"get_message","get_thread","search_threads"}
+    assert google.scheduled_read_names(gmail,[s+"gmail.compose"],finite_dag=True)==set()
+    assert google.scheduled_read_names(calendar,[s+"calendar.events.readonly"],finite_dag=True)=={"get_event","list_events"}
+    assert google.scheduled_read_names(calendar,[s+"calendar.calendarlist.readonly"],finite_dag=True)=={"list_calendars"}
+    for p in (gmail,calendar,providers["googledrive"],providers["googledocs"]):
+        assert google.scheduled_read_names(p,p.requested_scopes)==set()
+        assert not p.scheduled_tools
+    assert google.scheduled_read_names(providers["googledrive"],providers["googledrive"].requested_scopes,finite_dag=True)==set()
+
+
+def test_google_proposal_inventory_is_owner_selection_not_durable_grant(monkeypatch):
+    from agent_platform.native_dag import proposal_mcp_inventory
+    from agent_platform.mcp_managed_catalog import automatic_chat_accounts
+    monkeypatch.setenv(google.ENABLE_ENV,"1")
+    monkeypatch.setenv(google.CLIENT_ID_ENV,"test.apps.googleusercontent.com")
+    monkeypatch.setenv(google.SECRET_ENV,"test-secret")
+    monkeypatch.setenv(google.FINITE_DAG_READ_ENV,"1")
+    monkeypatch.setenv("DRAGONZPYDER_MCP_OAUTH_PROVIDERS_JSON","[]")
+    providers=connections.reviewed_providers()
+    rows=[{"connection_id":"gmail","provider_id":"googlegmail","status":"active",
+           "automatic_chat":True,"scopes":[google.SCOPE_PREFIX+"gmail.readonly"]},
+          {"connection_id":"calendar","provider_id":"googlecalendar","status":"active",
+           "automatic_chat":True,"scopes":[google.SCOPE_PREFIX+"calendar.events.readonly"]}]
+    auto=automatic_chat_accounts(rows,[],providers)
+    inventory=proposal_mcp_inventory(rows,[],auto,providers)
+    assert set(inventory)=={"gmail","calendar"}
+    assert inventory["gmail"]=={"search_threads","get_thread","get_message"}
+    assert inventory.google_aliases=={"gmail","calendar"}
+    assert set(proposal_mcp_inventory(rows,["calendar"],auto,providers))=={"calendar"}
+    ambiguous=rows+[dict(rows[0],connection_id="second")]
+    assert automatic_chat_accounts(ambiguous,[],providers)==("calendar",)
+    assert set(proposal_mcp_inventory([dict(rows[0],status="revoked"),rows[1]],[],auto,providers))=={"calendar"}
+
+
+def test_owner_relative_email_intent_uses_unique_contacts_not_gmail():
+    from urllib.parse import urlsplit
+    from agent_platform.tool_relevance import contact_email_query
+    from agent_platform.mcp_broker import CatalogGrant,McpGrant
+    from agent_platform.mcp_managed_catalog import ManagedMcpRunCatalog
+    def entry(service,i):
+        alias="c"+str(i)*30;url=google.endpoint(service);names=frozenset(google.READ_TOOLS[service])
+        return CatalogGrant(McpGrant(alias,url,frozenset({urlsplit(url).hostname}),{},names,"sdk_auto"),names,service,"google"+service)
+    question="What's my dad's email address?"
+    assert contact_email_query(question)=={"query":"dad","maxResults":5}
+    assert contact_email_query("What is my dads email?")=={"query":"dad","maxResults":5}
+    for text in ["What's your dad's email address?", "Send my dad an email", "Do not show my dad's email", "What is my dad's phone?"]:
+        assert contact_email_query(text) is None
+    catalog=ManagedMcpRunCatalog([entry("gmail",1),entry("people",2)],owner="fixture",manager=None,scheduled=False)
+    assert [(r["service"],r["tool_name"]) for r in catalog.search(question) if r.get("resolve_schema")]==[("googlepeople","search_contacts")]
+    multi=ManagedMcpRunCatalog([entry("people",2),entry("people",3)],owner="fixture",manager=None,scheduled=False)
+    assert multi.workspace_read_routes(question)==[]

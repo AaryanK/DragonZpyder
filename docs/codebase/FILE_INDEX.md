@@ -1,4 +1,14 @@
 # Tracked file inventory
+## Optional frontend session diagnostics
+
+- [`api/agent_platform/frontend_diagnostics.py`](../../api/agent_platform/frontend_diagnostics.py) — Authenticate Personal owner and CSRF through existing resolver; default-off, server-issued sessions, typed metadata, bounded transactional admission and revocation, exact owner-linkage, existing worker retention.
+- [`api/agent_platform/migrations/20261226_frontend_diagnostics.sql`](../../api/agent_platform/migrations/20261226_frontend_diagnostics.sql) — Manual additive conversation DB tables with strict enum/size constraints, scoped foreign key and bounded retention indexes; not applied.
+- [`api/tests/test_frontend_diagnostics.py`](../../api/tests/test_frontend_diagnostics.py) — Synthetic API redaction/authorization, disposable PostgreSQL owner isolation, deduplication, request linkage, consent and retention; local two tests passed, PG CI pending.
+- [`web/frontend/src/frontend-diagnostics.js`](../../web/frontend/src/frontend-diagnostics.js) — Client-side fixed-enum boot, render, navigation, HTTP result, error, pagehide events; server consent/session, bounded batches, no user content or URL capture.
+- [`web/frontend/src/DiagnosticConsent.jsx`](../../web/frontend/src/DiagnosticConsent.jsx) — Native profile settings consent control; default unavailable, explicit toggle, revoke removes stored observations, readback required; no new tracking before consent.
+- [`web/frontend/tests/frontend-diagnostics.spec.js`](../../web/frontend/tests/frontend-diagnostics.spec.js) — Mock browser opt-in/decline, reload, navigation, allowlisted failure, pagehide, responsive Admin timeline and exact request link.
+- [`docs/frontend-session-diagnostics.md`](../../docs/frontend-session-diagnostics.md) — Privacy, operational limits, verification and rollback contract.
+
 
 ## Native platform capabilities
 
@@ -6,6 +16,7 @@
 
 - [`api/agent_platform/personal_inventory.py`](../../api/agent_platform/personal_inventory.py) — Read-only task source metadata, per-source availability and conservative native inventory intent.
 
+- [`api/agent_platform/capability_overview.py`](../../api/agent_platform/capability_overview.py) — Owner-scoped current capability configuration and consent overview, no provider probe or grant.
 - [`api/agent_platform/platform_capabilities.py`](../../api/agent_platform/platform_capabilities.py) — Run-local typed native platform discovery/invocation, exact current authority and verified receipts.
 - [`api/tests/test_project_deletion.py`](../../api/tests/test_project_deletion.py) — Owner-scoped deletion preview and authoritative transactional preservation tests.
 - [`api/agent_platform/personal_projects.py`](../../api/agent_platform/personal_projects.py) — Shared owner-scoped Projects store, request identity and explicit naming intent.

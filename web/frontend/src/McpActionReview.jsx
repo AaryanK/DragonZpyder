@@ -28,6 +28,11 @@ function validAction(a){
 // are authoritative. No automatic replay of ambiguous external effects.
 const inFlight=new Set();
 const reviewedRead=a=>a?.provider_read===true;
+const completedCopy=a=>reviewedRead(a)?"Provider read result received.":
+  a?.provider_id==="googlegmail"&&a?.tool_name==="send_message"&&a?.receipt?.sent_readback?.status==="sent_metadata_verified"?
+    "Gmail Sent metadata verified for the exact returned message. Body, attachment bytes and recipient delivery are not independently verified.":
+    "Provider response received. External effect not independently verified.";
+
 const receiptState=a=>reviewedRead(a)&&["rejected","uncertain","unconfirmed"].includes(a.state)?"Read failed":a.state;
 function sameContext(ctx,s){
   return Boolean(ctx?.session&&s.firstParty&&s.session===ctx.session&&s.session.nativeChatEnabled!==false&&(!ctx.inline||uuid(ctx.conversationId)&&s.conversationId===ctx.conversationId&&s.selectionVersion===ctx.selectionVersion&&!s.archiveSelected));
@@ -154,7 +159,7 @@ export function McpActionReview({inline=false,origin,targetActionId=null,inbox=f
         {action.state==="pending"&&<p>Review every argument before approving. Approval applies to this exact operation only.</p>}
         <pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{escapeControls(JSON.stringify(action.arguments,null,2))}</pre>
         <small>Required scopes: {action.required_scopes.map(escapeControls).join(", ")}</small>
-        {action.state==="completed"&&<p>{reviewedRead(action)?"Provider read result received.":"Provider response received. External effect not independently verified."}</p>}
+        {action.state==="completed"&&<p>{completedCopy(action)}</p>}
         {reviewedRead(action)&&["rejected","uncertain","unconfirmed"].includes(action.state)&&<p>No read result was confirmed. This was a read, not a mutation. Do not repeat an approval response.</p>}{!reviewedRead(action)&&["uncertain","unconfirmed"].includes(action.state)&&<p>Outcome uncertain. Inspect the provider before requesting another action.</p>}
         {action.state==="pending"&&action.question&&<ElicitationForm key={action.approval_digest} action={action} busy={busy||loading} onApprove={answers=>void decide(action,"approve",answers)} onCancel={()=>void decide(action,"cancel")}/>}
         {action.state==="pending"&&!action.question&&<div className="dz-center-row-actions">
@@ -163,6 +168,6 @@ export function McpActionReview({inline=false,origin,targetActionId=null,inbox=f
         </div>}
       </div>
     </section>)}
-    {view?.enabled&&grouped&&recent.length>0&&<details className="dz-action-history"><summary>Recent action history ({recent.length})</summary>{recent.map(action=><details key={action.action_id}><summary>{escapeControls(action.provider_id)} · {escapeControls(action.tool_name)} <small>{receiptState(action)} · expires {new Date(action.expires_at).toLocaleString()}</small></summary><small>{escapeControls(action.account_label)}</small>{action.state==="completed"&&<p>{reviewedRead(action)?"Provider read result received.":"Provider response received. External effect not independently verified."}</p>}{reviewedRead(action)&&["rejected","uncertain","unconfirmed"].includes(action.state)&&<p>No read result was confirmed. This was a read, not a mutation. Do not repeat an approval response.</p>}{!reviewedRead(action)&&["uncertain","unconfirmed"].includes(action.state)&&<p>Outcome uncertain. Inspect the provider before requesting another action.</p>}<pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{escapeControls(JSON.stringify(action.arguments,null,2))}</pre></details>)}</details>}
+    {view?.enabled&&grouped&&recent.length>0&&<details className="dz-action-history"><summary>Recent action history ({recent.length})</summary>{recent.map(action=><details key={action.action_id}><summary>{escapeControls(action.provider_id)} · {escapeControls(action.tool_name)} <small>{receiptState(action)} · expires {new Date(action.expires_at).toLocaleString()}</small></summary><small>{escapeControls(action.account_label)}</small>{action.state==="completed"&&<p>{completedCopy(action)}</p>}{reviewedRead(action)&&["rejected","uncertain","unconfirmed"].includes(action.state)&&<p>No read result was confirmed. This was a read, not a mutation. Do not repeat an approval response.</p>}{!reviewedRead(action)&&["uncertain","unconfirmed"].includes(action.state)&&<p>Outcome uncertain. Inspect the provider before requesting another action.</p>}<pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{escapeControls(JSON.stringify(action.arguments,null,2))}</pre></details>)}</details>}
   </section>;
 }

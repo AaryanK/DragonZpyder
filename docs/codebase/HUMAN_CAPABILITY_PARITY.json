@@ -417,6 +417,14 @@
   },
   {
     "source": "api/agent_platform/first_party_chat.py",
+    "handler": "conversation_locator",
+    "method": "GET",
+    "path": "/v2/personal/conversations/{conversation_id}/locator",
+    "state": "partial",
+    "evidence": "Owner-bound current conversation metadata lookup by exact native history source ID; cross-owner and archive access denied; no arbitrary model-supplied endpoint."
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
     "handler": "messages",
     "method": "GET",
     "path": "/v2/personal/conversations/{conversation_id}/messages",
@@ -694,6 +702,38 @@
     "path": "/v2/personal/voice/{session_id}/end",
     "state": "human_or_protocol",
     "evidence": "Surface/session/transport, notification consent or client-reported receipt; not independent model authority"
+  },
+  {
+    "source": "api/agent_platform/frontend_diagnostics.py",
+    "handler": "consent_status",
+    "method": "GET",
+    "path": "/v2/personal/frontend-diagnostics/consent",
+    "state": "human_or_protocol",
+    "evidence": "Owner account consent status; foreground model access is intentionally unavailable."
+  },
+  {
+    "source": "api/agent_platform/frontend_diagnostics.py",
+    "handler": "record_events",
+    "method": "POST",
+    "path": "/v2/personal/frontend-diagnostics/events",
+    "state": "human_or_protocol",
+    "evidence": "Browser runtime protocol submits bounded allowlisted events after owner-session consent; no agent invocation."
+  },
+  {
+    "source": "api/agent_platform/frontend_diagnostics.py",
+    "handler": "start_session",
+    "method": "POST",
+    "path": "/v2/personal/frontend-diagnostics/session",
+    "state": "human_or_protocol",
+    "evidence": "Browser runtime protocol starts one authorized opaque diagnostic session after consent."
+  },
+  {
+    "source": "api/agent_platform/frontend_diagnostics.py",
+    "handler": "update_consent",
+    "method": "PUT",
+    "path": "/v2/personal/frontend-diagnostics/consent",
+    "state": "human_or_protocol",
+    "evidence": "Explicit human account opt-in or revocation with CSRF; no model authority to change diagnostic consent."
   },
   {
     "source": "api/agent_platform/hatchet_cron.py",

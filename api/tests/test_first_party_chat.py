@@ -902,3 +902,192 @@ def test_plain_native_routes_are_scoped_and_direct_checkpoint_has_zero_model_cal
         with pytest.raises(PermissionError):
             await native._direct_checkpointed_platform_turn(graph,tool,"personal.surface.open","Open settings","Open settings",config,db,"owner-a",uuid4(),None,authorize=auth)
     asyncio.run(run())
+
+
+def test_extended_native_navigation_and_spoken_project_deletion_review(monkeypatch):
+    from agent_platform import platform_capabilities as p, personal_projects
+    from uuid import uuid4
+    from contextlib import asynccontextmanager
+    import asyncio
+    for prompt,target in [("You can you take me to the files","library"),("take me to the tasks, where I can see the github fork tasks","tasks"),
+                          ("Can you open my projects","projects"),("Go to my connected apps","connections"),("Take me to Activity","activity"),("open appearance settings","customize")]:
+        assert p.surface_target(prompt)==target
+    for prompt in ["Show me my files","Open GitHub projects","Open tasks and delete everything","Do not open my files","Open https://evil.invalid","Open notes.txt"]:
+        assert p.surface_target(prompt) is None
+    assert p.project_deletion_subject("delete project test three")=="test three"
+    assert p.project_deletion_subject("Please remove my project called Testing 34.")=="Testing 34"
+    assert p.normalized_project_label("TEST_3")==p.normalized_project_label("test three")
+    assert p.normalized_project_label("testing_34")==p.normalized_project_label("Testing thirty four")
+    assert p.project_deletion_subject("delete all projects") is None
+    assert p.project_deletion_subject("delete project test three and my files") is None
+    async def run():
+        owned_id,other_id=uuid4(),uuid4();receipts=[];calls=[];allowed=True
+        @asynccontextmanager
+        async def factory():yield object()
+        async def auth(changing):
+            assert changing is False
+            if not allowed:raise PermissionError("revoked")
+        async def list_projects(db,owner,**kwargs):
+            assert owner=="owner-a";return [{"id":str(owned_id),"name":"TEST_3"}]
+        async def preview(db,owner,pid):
+            assert owner=="owner-a" and pid==owned_id;calls.append(pid)
+            return {"id":str(pid),"name":"TEST_3","preview_digest":"a"*64,"can_delete":True,"preserved_conversation_count":2,"detached_membership_count":2,"removed_layout":False,"removed_plan":True,"dependent_projects":[]}
+        monkeypatch.setattr(personal_projects,"list_owned_projects",list_projects)
+        monkeypatch.setattr(personal_projects,"preview_owned_project_deletion",preview)
+        async def forbidden(*args,**kwargs):raise AssertionError("Delete must not dispatch")
+        monkeypatch.setattr(personal_projects,"delete_owned_project",forbidden)
+        binding=p.personal_project_deletion_bindings(owner="owner-a",subject="test three",db_factory=factory,authorize=auth,receipts=receipts,request_id=uuid4(),web_surface=True)
+        tool=p.platform_tool(binding,authorize=auth,default_read="personal.projects.deletion_preview")
+        result=await tool.ainvoke({"operation":"invoke","capability":"personal.projects.deletion_preview","arguments":{}})
+        assert result["status"]=="review_available" and result["preview"]["preserved_conversation_count"]==2
+        assert len(receipts)==1 and receipts[0]["project"]["id"]==str(owned_id)
+        error=await tool.ainvoke({"operation":"invoke","capability":"personal.projects.deletion_preview","arguments":{"project_id":str(other_id)}})
+        assert "Invalid native" in str(error) and calls==[owned_id]
+        allowed=False
+        denied=await tool.ainvoke({"operation":"invoke","capability":"personal.projects.deletion_preview","arguments":{}})
+        assert "authorization unavailable" in str(denied) and calls==[owned_id]
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("question",[
+    "what all can you do?","What can you help me with?","what can DragonZpyder do for me right now?",
+    "what are all your capabilities?", "show me what you can do", "What features do I have?",
+])
+def test_capability_overview_natural_questions_are_read_only(question):
+    from agent_platform.capability_overview import self_description_intent
+    from agent_platform.platform_capabilities import direct_read_capability
+    assert self_description_intent(question)
+    assert direct_read_capability(question,overview=True)=="personal.capabilities.overview"
+
+
+@pytest.mark.parametrize("question",[
+    "What can you do with my bank account?", "What can you do, then send an email?",
+    "Don't tell me what you can do", "what are your capabilities? list passwords", "what can you do for another user?",
+    "hi", "please read notes.txt",
+])
+def test_capability_overview_does_not_capture_mixed_objectives(question):
+    from agent_platform.capability_overview import self_description_intent
+    assert not self_description_intent(question)
+
+
+def test_overview_requires_owner_consent_and_reports_config_not_live_execution(monkeypatch):
+    from agent_platform import capability_overview as overview,mcp_connections,memory
+    monkeypatch.setenv("DRAGONZPYDER_MCP_USER_CONNECTIONS_ENABLED","1")
+    monkeypatch.setenv("DRAGONZPYDER_PERSONAL_MEMORY_RECALL_ENABLED","1")
+    monkeypatch.setattr(mcp_connections,"require_gate",lambda:None)
+    reviewed={key:SimpleNamespace(requested_scopes=("read",)) for key in ("google-gmail","github","google-calendar","google-drive","private-provider")}
+    monkeypatch.setattr(mcp_connections,"reviewed_providers",lambda:reviewed)
+    owner="PRIVATE-OWNER-FIXTURE-78D6"; observed=[]; authorized=[]
+    async def auth(changing):
+        authorized.append(changing)
+        assert changing is False
+    @asynccontextmanager
+    async def db_factory():yield object()
+    async def settings(db,*,owner):
+        assert owner=="PRIVATE-OWNER-FIXTURE-78D6"
+        return {"recall_enabled":True,"history_enabled":False}
+    monkeypatch.setattr(memory,"memory_settings",settings)
+    def row(provider,alias,auto,scopes=("read",),status="active"):
+        return {"provider_id":provider,"connection_id":alias,"automatic_chat":auto,"status":status,
+                "scopes":list(scopes),"label":"PRIVATE DISPLAY LABEL","encrypted_tokens":"PRIVATE TOKEN","raw_secret":"PRIVATE"}
+    class Manager:
+        async def list_connections(self,who):
+            observed.append(who)
+            assert who==owner
+            return [row("google-gmail","private-alias-1",True),row("github","private-alias-2",True),
+                    row("github","private-alias-3",True),row("google-calendar","private-alias-4",False),
+                    row("google-drive","private-alias-5",True,scopes=("wrong",)),row("private-provider","private-alias-6",True)]
+    state=SimpleNamespace(personal_projects_ready=True,personal_appearance_ready=False,
+        personal_memory_ready=True,personal_shared_applications_ready=True,mcp_connections=Manager())
+    async def status():
+        return {"native_chat_enabled":True,"automatic_tools_enabled":True,"web_search_enabled":True,
+                "artifacts_enabled":True,"computer_enabled":False,"durable_workflows_enabled":False,
+                "openrouter_voice_enabled":True,"native_cron_enabled":False,"native_events_enabled":False}
+    async def run():
+        result=await overview.read_overview(owner=owner,authorize=auth,db_factory=db_factory,app_state=state,
+            status_reader=status,web_surface=True,history_reader_ready=True)
+        result={"status":"available",**result}
+        by={row["name"]:row["state"] for row in result["entries"]}
+        assert by["Personal Projects"]=="configured" and by["Appearance"]=="not_configured"
+        assert by["Saved memory"]=="configured" and by["Previous conversations"]=="consent_required"
+        assert by["Cloud Computer"]=="not_configured" and by["Interactive chat views"]=="configured"
+        assert by["Workflows and automation"]=="not_configured" and by["Voice conversation"]=="configured"
+        apps={app["name"]:app["state"] for app in result["connected_apps"]["apps"]}
+        assert apps=={"Gmail":"ready_to_request","GitHub":"choose_account","Google Calendar":"enable_access","Google Drive":"permissions_required"}
+        assert result["connected_apps"]["other_active_accounts"]==1
+        text=overview.render_overview(result)
+        assert "configuration" in text.lower() and "not a successful provider read" in text
+        assert "PRIVATE" not in text+str(result) and "private-alias" not in text+str(result)
+        assert "private-provider" not in text+str(result) and "PRIVATE-OWNER-FIXTURE-78D6" not in text+str(result)
+        explicit=await overview.read_overview(owner=owner,authorize=auth,db_factory=db_factory,app_state=state,
+            status_reader=status,web_surface=False,history_reader_ready=False,selected_only=True)
+        assert {e["name"]:e["state"] for e in explicit["entries"]}["Interactive chat views"]=="not_configured"
+        assert {e["name"]:e["state"] for e in explicit["connected_apps"]["apps"]}["Gmail"]=="choose_account"
+    asyncio.run(run())
+    assert observed==[owner,owner] and authorized and not any(authorized)
+
+
+def test_overview_denies_revoked_authority_before_app_metadata_return(monkeypatch):
+    from agent_platform import capability_overview as overview,mcp_connections
+    monkeypatch.setenv("DRAGONZPYDER_MCP_USER_CONNECTIONS_ENABLED","1")
+    monkeypatch.setattr(mcp_connections,"require_gate",lambda:None)
+    monkeypatch.setattr(mcp_connections,"reviewed_providers",lambda:{})
+    authorized=[]
+    async def auth(changing):
+        authorized.append(changing)
+        if len(authorized)>1:raise PermissionError("revoked")
+    class Manager:
+        async def list_connections(self,owner):return []
+    async def status():return {"native_chat_enabled":True}
+    with pytest.raises(PermissionError):
+        asyncio.run(overview.read_overview(owner="a",authorize=auth,db_factory=None,
+            app_state=SimpleNamespace(mcp_connections=Manager()),status_reader=status,web_surface=False,history_reader_ready=False))
+
+
+def test_reviewed_file_and_connection_lifecycle_intents(monkeypatch):
+    import asyncio
+    from uuid import uuid4
+    from contextlib import asynccontextmanager
+    from agent_platform import platform_capabilities as p, artifacts, mcp_connections
+    assert p.file_cleanup_intent("can you clear the unwanted files please?")
+    assert not p.file_cleanup_intent("Do not clear my files")
+    assert not p.file_cleanup_intent("delete files in Google Drive")
+    assert p.connection_lifecycle_intent("Please disconnect my Google Contacts")==("disconnect","googlepeople")
+    assert p.connection_lifecycle_intent("connect a new Google contact")==("connect","googlepeople")
+    assert p.connection_lifecycle_intent("Do not disconnect my Google Contacts") is None
+    async def run():
+        rid=uuid4(); fid=uuid4(); receipts=[]; allowed=True
+        @asynccontextmanager
+        async def factory(): yield object()
+        async def auth(changing):
+            assert changing is False
+            if not allowed: raise PermissionError("revoked")
+        async def inventory(db,*,owner,offset,limit):
+            assert owner=="owner-a" and limit==20
+            return {"files":[{"id":str(fid),"filename":"old.txt","size":20,"sha256":"a"*64,"direction":"upload","private":"not emitted"}],"next_offset":None}
+        async def usage(db,*,owner):
+            assert owner=="owner-a"
+            return {"files":1,"bytes":20,"file_limit":100,"byte_limit":1024}
+        async def forbidden(*a,**kw): raise AssertionError("Unexpected mutation")
+        monkeypatch.setattr(artifacts,"list_owned_file_metadata",inventory)
+        monkeypatch.setattr(artifacts,"storage_usage",usage)
+        monkeypatch.setattr(artifacts,"delete",forbidden)
+        monkeypatch.setattr(mcp_connections,"reviewed_providers",lambda:{"googlepeople":object()})
+        class Manager:
+            async def list_connections(self,owner):
+                assert owner=="owner-a"
+                return [{"connection_id":"c"+"a"*30,"provider_id":"googlepeople","label":"Home","scopes":["contacts.read"],"status":"active","secret":"not emitted"},{"connection_id":"c"+"b"*30,"provider_id":"googledrive","label":"Drive","scopes":[],"status":"active"}]
+            disconnect=forbidden
+        bindings=p.personal_file_cleanup_bindings(owner="owner-a",db_factory=factory,authorize=auth,receipts=receipts,request_id=rid,web_surface=True)
+        bindings+=p.personal_connection_review_bindings(owner="owner-a",intent=("disconnect","googlepeople"),manager=Manager(),authorize=auth,receipts=receipts,request_id=rid,web_surface=True)
+        tool=p.platform_tool(bindings,authorize=auth)
+        for cap in ("personal.files.cleanup_review","personal.connections.review"):
+            result=await tool.ainvoke({"operation":"invoke","capability":cap,"arguments":{}})
+            assert result["status"]=="review_available"
+        assert len(receipts)==2 and receipts[0]["files"][0]["id"]==str(fid)
+        assert "private" not in str(receipts) and "secret" not in str(receipts)
+        assert len(receipts[1]["accounts"])==1 and len(receipts[1]["accounts"][0]["review_digest"])==64
+        allowed=False
+        await tool.ainvoke({"operation":"invoke","capability":"personal.files.cleanup_review","arguments":{}})
+        assert len(receipts)==2
+    asyncio.run(run())

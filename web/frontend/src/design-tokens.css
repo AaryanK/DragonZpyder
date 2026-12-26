@@ -1038,3 +1038,7 @@ html[data-workspace-theme] #app-shell.dz-luminous-v4 .empty-state{justify-conten
 #app-shell.dz-luminous-v4 .v4-task-card progress[data-node-state],
 html[data-workspace-theme] .dz-center-row-body progress[data-node-state],
 .fe15-execution-progress progress[data-node-state]{accent-color:var(--fe15-node-color,#8190a0)}
+/* Exact owner-bound native chat link; compact touchscreen control stays visible. */
+#app-shell.dz-luminous-v4 .dz-copy-chat-link{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:44px;min-width:44px;padding:6px 8px;border:1px solid var(--v4-line);border-radius:10px;background:var(--v4-fill);color:var(--v4-ink);font:inherit;font-size:12px;cursor:pointer;white-space:nowrap}
+.dz-copy-chat-status{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+@media(max-width:820px){#app-shell.dz-luminous-v4 .dz-copy-chat-link span:not(.dz-copy-chat-status){display:none}}

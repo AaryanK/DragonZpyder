@@ -62,9 +62,21 @@ async def download(file_id: UUID,request: Request):
 async def delete(file_id: UUID,request: Request):
     owner=await _owner(request,changing=True)
     artifacts.cipher()
+    expected=getattr(request,"query_params",{}).get("expected_sha256")
+    if expected is not None:
+        import re
+        if request.query_params.get("confirm")!="true" or not re.fullmatch(r"[a-f0-9]{64}",expected):
+            raise HTTPException(422,"Confirm exact file revision after review")
     async with _conversation_db() as db:
-        await artifacts.delete(db,owner=owner,file_id=file_id)
-    return {"deleted":str(file_id)}
+        if expected is None:
+            await artifacts.delete(db,owner=owner,file_id=file_id)
+            return {"deleted":str(file_id)}
+        if await _owner(request,changing=True)!=owner:raise HTTPException(403,"File authority revoked")
+        await artifacts.delete(db,owner=owner,file_id=file_id,expected_sha256=expected)
+        state=await db.fetchval("SELECT storage_state FROM dz_agent_artifacts WHERE owner_id=$1 AND id=$2",owner,file_id)
+        if state not in (None,"deleted"):raise HTTPException(503,"File deletion unconfirmed")
+        usage=await artifacts.storage_usage(db,owner=owner)
+        return {"deleted":str(file_id),"integrity_verified":True,"usage":usage}
 
 
 class ArtifactRevision(BaseModel):

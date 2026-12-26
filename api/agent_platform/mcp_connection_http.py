@@ -850,7 +850,13 @@ async def disconnect(alias: str, request: Request):
     owner, _ = await _session(request, changing=True)
     if not re.fullmatch(r"c[a-f0-9]{30}", alias):
         raise HTTPException(404, "Unknown connection")
-    disconnected = await _manager(request).disconnect(owner, alias)
+    expected=getattr(request,"query_params",{}).get("expected_digest")
+    if expected is not None and (request.query_params.get("confirm")!="true" or not re.fullmatch(r"[a-f0-9]{64}",expected)):
+        raise HTTPException(422,"Confirm exact reviewed connection")
+    try:
+        disconnected=await _manager(request).disconnect(owner,alias,expected_digest=expected) if expected is not None else await _manager(request).disconnect(owner,alias)
+    except ConnectionDenied:
+        raise HTTPException(409,"Connection changed; refresh and review again") from None
     if not disconnected:
         raise HTTPException(404, "Unknown connection")
     return {"disconnected": True}

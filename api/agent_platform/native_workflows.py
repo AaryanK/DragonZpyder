@@ -901,6 +901,8 @@ async def create_workflow(plan:WorkflowPlan,request:Request):
     if plan.allow_appearance and not getattr(request.app.state,"personal_appearance_ready",False):
         raise HTTPException(503,"Appearance capability unavailable")
     try:
+        from .native_dag import preflight_mcp_plan
+        await preflight_mcp_plan(plan,getattr(request.app.state,"mcp_connections",None),owner)
         return await schedule(owner=owner,session_hash=session_reference(request),plan=plan,http=request.app.state.http)
     except WorkflowPlanRejected as exc:
         raise HTTPException(422,"Workflow plan rejected: "+exc.code) from None

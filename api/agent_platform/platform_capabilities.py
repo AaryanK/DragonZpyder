@@ -217,7 +217,9 @@ _SURFACE_COMMAND = re.compile(
 _SURFACE_TARGETS = {
     "settings": "settings", "account settings": "settings",
     "personal memory": "memory", "memory": "memory",
-    "connected apps": "connections", "approvals": "approvals",
+    "connected apps": "connections", "apps": "connections", "approvals": "approvals",
+    "files":"library","library":"library","file library":"library","tasks":"tasks","scheduled tasks":"tasks",
+    "projects":"projects","project folders":"projects","activity":"activity","computer":"computer","customize":"customize","appearance settings":"customize",
 }
 _APPEARANCE_REQUEST = re.compile(
     r"\b(?:change|customi[sz]e|personalize|adjust|set|update|edit|modify|improve|redesign|style|preview|show|make|switch|read|check)\b"
@@ -229,10 +231,18 @@ _EXTERNAL_APPEARANCE = re.compile(r"\b(?:website|source code|external|project|re
 _NEGATED_OR_MIXED = re.compile(r"\b(?:do not|don't|never|without|if|suppose|example|hypothetical|then|also)\b",re.I)
 
 
+_NAV_EXTRA=re.compile(r"^(?:(?:please|can you|could you|would you|you can you)\s+)*(?:take me to|go to|navigate to|open)\s+(?:my\s+|the\s+)?(?:dragonzpyder(?:'s)?\s+)?(files|library|file library|tasks|scheduled tasks|projects|project folders|apps|connected apps|activity|computer|customize|appearance settings|memory|settings|account settings|approvals)\s*(?:,\s*where i can see (?:my |the )?[\w -]{1,80} tasks?)?\s*[.!?]?$",re.I)
+_SURFACE_LABELS={"settings":"Settings","memory":"Memory","connections":"Connected apps","approvals":"Approvals","library":"Files","tasks":"Tasks","projects":"Projects","activity":"Activity","computer":"Computer","customize":"Customize"}
+
+def surface_label(target):
+    return _SURFACE_LABELS.get(target,"Personal workspace")
+
 def surface_target(message):
-    """Select a fixed native target for an exact foreground navigation request."""
-    match=_SURFACE_COMMAND.fullmatch(message.strip()) if isinstance(message,str) else None
-    return _SURFACE_TARGETS.get(match.group(1).casefold()) if match else None
+    """Exact fixed foreground navigation; no arbitrary URL or downstream action."""
+    if not isinstance(message,str) or len(message)>220:return None
+    match=_SURFACE_COMMAND.fullmatch(message.strip()) or _NAV_EXTRA.fullmatch(message.strip())
+    if not match:return None
+    return _SURFACE_TARGETS.get(match.group(1).casefold())
 
 
 def appearance_intent(message):
@@ -260,8 +270,12 @@ def appearance_preset(message):
     if re.search(r"\b(?:beautiful|modern|calm|clean|minimal|elegant)\b",message,re.I):return "calm"
     return None
 
-def direct_read_capability(message,*,target=None,appearance=False,inventory=None,file_intent=None,web=False):
+def direct_read_capability(message,*,target=None,appearance=False,inventory=None,file_intent=None,project_deletion=None,cleanup=False,connection=None,web=False,overview=False):
+    if overview:return "personal.capabilities.overview"
     if target and web:return "personal.surface.open"
+    if project_deletion and web:return "personal.projects.deletion_preview"
+    if cleanup and web:return "personal.files.cleanup_review"
+    if connection and web:return "personal.connections.review"
     if appearance and web:
         if re.match(r"^(?:please\s+)?(?:show|read|check)\b",message.strip(),re.I) and not re.search(r"\b(?:preview|edit|change|adjust|modify)\b",message,re.I):
             return "personal.appearance.get"
@@ -564,3 +578,90 @@ def dag_platform_tools(*,phase=None,goal=None,owner=None,app_state=None,db_facto
         return await invoke("write",capability,descriptor_sha256,arguments)
 
     return [workflow_platform_read,workflow_platform_write]
+
+
+def project_deletion_subject(message):
+    if not isinstance(message,str) or len(message)>180:return None
+    match=re.fullmatch(r"(?:(?:please|can you|could you|would you)\s+)*(?:delete|remove)\s+(?:my |the )?(?:project folder|project)\s+(?:(?:named|called)\s+)?(.+?)\s*[.!?]?",message.strip(),re.I)
+    if not match:return None
+    subject=match[1].strip().strip('"').strip("'")
+    if not 1<=len(subject)<=80 or re.search(r"\b(?:all|every|and|then|also|except|instead|if|with|without)\b",subject,re.I):return None
+    return subject
+
+def normalized_project_label(label):
+    import unicodedata
+    tokens=re.findall(r"[^\W_]+",unicodedata.normalize("NFKC",label).casefold())
+    units={name:str(i) for i,name in enumerate(("zero","one","two","three","four","five","six","seven","eight","nine","ten"))}
+    tens={"twenty":20,"thirty":30,"forty":40,"fifty":50,"sixty":60,"seventy":70,"eighty":80,"ninety":90}
+    result=[];i=0
+    while i<len(tokens):
+        token=tokens[i]
+        if token in tens and i+1<len(tokens) and tokens[i+1] in units and 0<int(units[tokens[i+1]])<10:
+            result.append(str(tens[token]+int(units[tokens[i+1]])));i+=2;continue
+        result.append(units.get(token,str(tens[token]) if token in tens else token));i+=1
+    return " ".join(result)
+
+def personal_project_deletion_bindings(*,owner,subject,db_factory,authorize,receipts,request_id,web_surface):
+    from .personal_projects import list_owned_projects,preview_owned_project_deletion
+    if not web_surface:return []
+    async def review(_):
+        await authorize(False)
+        async with db_factory() as db:
+            items=await list_owned_projects(db,owner,include_conversations=False)
+            exact=[p for p in items if p["name"].casefold()==subject.casefold()]
+            matches=exact if exact else [p for p in items if normalized_project_label(p["name"])==normalized_project_label(subject)]
+            if len(matches)!=1:
+                return {"status":"ambiguous" if matches else "not_found","message":"Select the exact Personal project folder before deletion review."}
+            item=matches[0]
+            preview=await preview_owned_project_deletion(db,owner,UUID(item["id"]))
+        await authorize(False)
+        receipt={"capability":"personal.projects.deletion_preview","request_id":str(request_id),"status":"review_available",
+                 "effect_certainty":"not_applicable","project":{"id":preview["id"],"name":preview["name"]}}
+        if receipt not in receipts:receipts.append(receipt)
+        return {"status":"review_available","preview":preview,"message":"No deletion performed. The user must review current impact and confirm in the native review."}
+    return [PlatformBinding("personal.projects.deletion_preview","Review the exact current user's requested private project deletion. No deletion, confirmation or other mutation is authorized by this binding.","read",EmptyArguments,review)]
+
+def file_cleanup_intent(message):
+    return bool(isinstance(message,str) and re.fullmatch(r"(?:(?:please|can you|could you|would you)\s+)*(?:clear|clean up|remove|delete)\s+(?:(?:my|the|all|unwanted|unneeded|old|duplicate|unused|some|personal)\s+)*files(?:\s+please)?[.!?]?",message.strip(),re.I))
+
+def personal_file_cleanup_bindings(*,owner,db_factory,authorize,receipts,request_id,web_surface):
+    from . import artifacts
+    if not web_surface:return []
+    async def review(_):
+        await authorize(False)
+        async with db_factory() as db:
+            inventory=await artifacts.list_owned_file_metadata(db,owner=owner,offset=0,limit=20)
+            usage=await artifacts.storage_usage(db,owner=owner)
+        await authorize(False)
+        # No guessed unnecessary files or content inspection. The user must
+        # select exact immutable ids from the current owner list.
+        files=[{k:f[k] for k in ("id","filename","size","sha256","direction")} for f in inventory["files"]]
+        receipt={"capability":"personal.files.cleanup_review","request_id":str(request_id),"status":"review_available",
+                 "effect_certainty":"not_applicable","files":files,"usage":usage,"more_available":inventory["next_offset"] is not None}
+        if receipt not in receipts:receipts.append(receipt)
+        return {"status":"review_available","candidate_count":len(files),"message":"Review these current files. Nothing is selected or deleted automatically."}
+    return [PlatformBinding("personal.files.cleanup_review","Review current owner Library file metadata and quota, with the user selecting exact files. No deletion, blanket cleanup or content access.","read",EmptyArguments,review)]
+
+_CONNECTION_LABELS={"google contacts":"googlepeople","google contact":"googlepeople","gmail":"googlegmail","google gmail":"googlegmail",
+    "google calendar":"googlecalendar","google drive":"googledrive","google docs":"googledocs","google sheets":"googlesheets","google slides":"googleslides","google tasks":"googletasks","google chat":"googlechat"}
+def connection_lifecycle_intent(message):
+    if not isinstance(message,str) or len(message)>180:return None
+    m=re.fullmatch(r"(?:(?:please|can you|could you|would you)\s+)*(disconnect|unlink|revoke|connect|add)\s+(?:(?:my|a|an|new|another|the)\s+)*(google contacts?|google gmail|gmail|google calendar|google drive|google docs|google sheets|google slides|google tasks|google chat)(?:\s+(?:account|connection|access))?\s*(?:please)?[.!?]?",message.strip(),re.I)
+    if not m:return None
+    return ("disconnect" if m[1].casefold() in {"disconnect","unlink","revoke"} else "connect",_CONNECTION_LABELS[m[2].casefold()])
+
+def personal_connection_review_bindings(*,owner,intent,manager,authorize,receipts,request_id,web_surface):
+    if not web_surface or manager is None:return []
+    from .mcp_connections import reviewed_providers, OAuthConnectionManager
+    action,provider=intent
+    async def review(_):
+        await authorize(False)
+        if provider not in reviewed_providers():return {"status":"failed","error_code":"tool_unavailable","message":"The requested app is not currently offered."}
+        rows=await manager.list_connections(owner)
+        await authorize(False)
+        accounts=[{**{k:r[k] for k in ("connection_id","provider_id","label","scopes","status")}, "review_digest":OAuthConnectionManager.connection_review_digest(r["connection_id"],r["provider_id"],r["label"],r["scopes"],r["status"])} for r in rows if r["provider_id"]==provider and r["status"]=="active"]
+        receipt={"capability":"personal.connections.review","request_id":str(request_id),"status":"review_available","effect_certainty":"not_applicable",
+                 "action":action,"provider":provider,"accounts":accounts}
+        if receipt not in receipts:receipts.append(receipt)
+        return {"status":"review_available","account_count":len(accounts),"message":"No connection changed; the user must review and authorize the exact action."}
+    return [PlatformBinding("personal.connections.review","Review this current owner's exact requested connected app and access scopes. No OAuth action, account change or disconnect is dispatched.","read",EmptyArguments,review)]

@@ -154,7 +154,7 @@ def _approval_arguments(payload):
     return preview_arguments(payload["arguments"],payload["artifact_binding"])
 
 
-async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=None,automatic_chat=False,routine_request=None,dynamic=False,app_view=None,provider_read=False,origin_request_id=None,operation_key=None,workspace_plan_digest=None,workspace_read_context=None,workspace_preview_run_id=None,artifact_ids=None,artifact_context=None,artifact_bindings=None,recovery_scope=None,expected_schema_sha256=None,source_selection_key=None):
+async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=None,automatic_chat=False,routine_request=None,dynamic=False,app_view=None,provider_read=False,origin_request_id=None,operation_key=None,workspace_plan_digest=None,workspace_read_context=None,workspace_preview_run_id=None,artifact_ids=None,artifact_context=None,artifact_bindings=None,recovery_scope=None,expected_schema_sha256=None,source_selection_key=None,described_schema_sha256=None):
     require_action_gate()
     if type(arguments) is not dict or len(canonical(arguments))>16000:
         raise ConnectionDenied("Action arguments exceed bound")
@@ -183,6 +183,8 @@ async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=Non
         raise ConnectionDenied("Action schema exceeds bound")
     if expected_schema_sha256 is not None and (not grant.isolated or schema_digest(schema)!=expected_schema_sha256):
         raise ConnectionDenied("Action transport or schema changed; inspect the current native form")
+    if described_schema_sha256 is not None and schema_digest(schema)!=described_schema_sha256:
+        raise ConnectionDenied("Action schema changed after description; inspect the exact current action",code="mcp_schema_rejected")
     binding=None
     if artifact_ids is not None and artifact_bindings is not None:
         raise ConnectionDenied("Choose one artifact binding form")
@@ -491,15 +493,20 @@ async def cancel(manager,owner,aid):
 
 
 async def _verify_sent_attachment_metadata(manager,*,owner,payload,sent,arguments,authorize):
-    """One authorized read of the exact returned message; never resend."""
+    """One authorized read of the exact returned Gmail message; never resend.
+    Includes ordinary sends and artifact-bound sends, matching Sent metadata
+    only. This does not prove body/attachment bytes or recipient delivery.
+    """
     from .google_workspace_mcp import endpoint,ISSUER
     from .workspace_results import result_object,gmail_sent_metadata
     from .mcp_network_boundary import child_failure
     policy=payload["policy"]
     if (policy.get("provider")!="googlegmail" or policy.get("endpoint")!=endpoint("gmail")
-            or policy.get("issuer")!=ISSUER or policy.get("tool")!="send_message"
-            or not payload.get("artifact_binding")):
+            or policy.get("issuer")!=ISSUER or policy.get("tool")!="send_message"):
         return None
+    # Only exact positively addressed send_message calls can earn sent metadata.
+    if not isinstance(arguments.get("to"),list) or not arguments["to"] or not all(isinstance(v,str) and v for v in arguments["to"]):
+        return {"status":"unconfirmed","reason":"recipient_identity_missing","attachment_bytes_verified":False,"recipient_delivery_verified":False}
     data=result_object(sent)
     message_id=data.get("id") if isinstance(data,dict) else None
     evidence={"status":"unconfirmed","attachment_bytes_verified":False,"recipient_delivery_verified":False}
@@ -722,7 +729,7 @@ async def approve(manager,*,owner,aid,approval_digest,authorize,answers=None,rou
         raise ConnectionDenied("Action completion unconfirmed")
     # Persist the send receipt first. Verification is read-only; a failed
     # readback cannot erase a confirmed provider response or authorize replay.
-    if state=="completed" and send_result is not None and payload.get("artifact_binding"):
+    if state=="completed" and send_result is not None and payload["policy"].get("provider")=="googlegmail" and payload["policy"].get("tool")=="send_message":
         try:
             evidence=await _verify_sent_attachment_metadata(manager,owner=owner,payload=payload,
                 sent=send_result,arguments=dispatch_arguments,authorize=authorize)

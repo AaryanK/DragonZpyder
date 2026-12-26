@@ -1709,6 +1709,7 @@ async def status():
     staging = ({"staging_release": {"environment": "staging", "commit_sha": sha if len(sha)==40 and all(c in "0123456789abcdef" for c in sha) else None}}
                if os.getenv("RAILWAY_ENVIRONMENT_NAME")=="staging" else {})
     return {**staging, "native_chat_enabled": enabled,
+            "frontend_diagnostics_enabled": enabled and os.getenv("DRAGONZPYDER_FRONTEND_DIAGNOSTICS_ENABLED") == "1",
             "adaptive_model_selection_enabled": enabled and adaptive_model_enabled(),
             "web_search_enabled": enabled and os.getenv("DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED") == "1",
             "modular_voice_enabled": False,  # Retired transport; compatibility field.
@@ -2021,6 +2022,18 @@ async def conversations(request: Request):
         {"id": str(row["id"]), "title": row["title"],
          "updated_at": row["updated_at"].isoformat()} for row in rows
     ]}
+
+
+@router.get("/conversations/{conversation_id}/locator")
+async def conversation_locator(conversation_id:UUID,request:Request):
+    """Exact owner-bound lookup for a history link beyond the recent 100."""
+    owner=await _owner(request,changing=False)
+    async with _conversation_db() as db:
+        row=await db.fetchrow("""SELECT id,title,updated_at FROM dz_first_party_conversations
+            WHERE owner_id=$1 AND id=$2""",owner,conversation_id)
+    if row is None:raise HTTPException(404,"Conversation not found")
+    if await _owner(request,changing=False)!=owner:raise HTTPException(403,"Conversation authority revoked")
+    return {"id":str(row["id"]),"title":row["title"],"updated_at":row["updated_at"].isoformat()}
 
 
 @router.patch("/conversations/{conversation_id}")
@@ -3030,6 +3043,8 @@ async def reconcile_interrupted_requests(runtime, *, db_factory=_conversation_db
     except Exception:logging.getLogger("uvicorn.error").warning("Voice context retention cleanup deferred")
     from .execution_journal import prune_request_traces
     await prune_request_traces(db_factory)
+    from .frontend_diagnostics import prune_frontend_diagnostics
+    await prune_frontend_diagnostics(db_factory)
     if (runtime is None or runtime._checkpointer is None or
             os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED")!="1"):
         return 0
@@ -4137,10 +4152,13 @@ async def _run_checkpointed_turn(agent, prompt, config, db, user, request_id, em
 
 def _direct_platform_answer(capability,result,original_message):
     """Deterministic rendering of a verified native read. No invented values."""
-    from .platform_capabilities import appearance_preset
+    from .platform_capabilities import appearance_preset,surface_label
     if not isinstance(result,dict):return "The native action could not be verified."
+    if capability=="personal.capabilities.overview":
+        from .capability_overview import render_overview
+        return render_overview(result)
     if capability=="personal.surface.open" and (result.get("receipt") or {}).get("status")=="navigation_requested":
-        label={"settings":"Settings","memory":"Memory","connections":"Connected apps","approvals":"Approvals"}.get(result.get("target"),"that Personal surface")
+        label=surface_label(result.get("target"))
         return "Your Personal navigation is ready: "+label+"."
     if capability=="personal.appearance.preview" and (result.get("receipt") or {}).get("status")=="preview_available":
         preset=appearance_preset(original_message)
@@ -4158,6 +4176,15 @@ def _direct_platform_answer(capability,result,original_message):
                     if n>=base:return f"{n/base:.2f} {unit}"
                 return f"{n} B"
             return f"Your Personal storage: {size(result['bytes'])} used of {size(result['byte_limit'])}; {size(result['bytes_remaining'])} remaining. {result['files']} of {result['file_limit']} file slots used."
+    if capability=="personal.files.cleanup_review" and result.get("status")=="review_available":
+        return "Review your current Personal Library files and storage. I cannot tell which are unwanted without your selection. Choose the exact files, then confirm deletion. Nothing has been deleted."
+    if capability=="personal.connections.review" and result.get("status")=="review_available":
+        return "Review the current authorized accounts and their permissions below. Choose the exact account to disconnect, or explicitly review permissions to add a new Google authorization. Nothing has been changed."
+    if capability=="personal.projects.deletion_preview":
+        if result.get("status")=="review_available":
+            p=result.get("preview",{})
+            return f"Review deletion of this Personal project: {p.get('preserved_conversation_count',0)} conversations will be kept, and {p.get('detached_membership_count',0)} folder assignments detached. The review will check dependencies and show the current impact. Scheduled tasks and triggers are not cancelled by folder deletion. Nothing was deleted."
+        return "No unique Personal project matched this name. Choose the exact folder in Projects before deletion. Nothing was deleted."
     if capability=="personal.files.open" and result.get("status")=="read_verified":
         return "Verified your file. Use its native Preview or Edit control; edits save a separate copy and keep the original."
     if capability=="personal.files.open":
@@ -4205,7 +4232,7 @@ async def _direct_checkpointed_platform_turn(agent,platform,capability,prompt,or
     current=await read_current_turn(agent,config,turn_id=turn_id,prompt=prompt,require_answer=True)
     report=summarize_agent_result(current)
     report["history_turn_id"]=turn_id
-    if not isinstance(value,dict) or value.get("status") not in {"available","read_verified"}:
+    if not isinstance(value,dict) or value.get("status") not in {"available","read_verified","review_available"}:
         report["status"]="incomplete";report["termination_reason"]="execution_requirements_unmet"
     if emit is not None:emit({"type":"delta","text":answer})
     return report
@@ -4482,19 +4509,24 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     from .personal_inventory import inventory_intent,InventoryIntent
     native_inventory_intent=(inventory_intent(payload.message)
         if automatic and payload.interaction_modality=="text" else InventoryIntent())
-    from .platform_capabilities import surface_target,appearance_intent,recall_only_intent,file_content_intent,inline_presentation_intent,direct_read_capability,appearance_preset
+    from .platform_capabilities import surface_target,appearance_intent,recall_only_intent,file_content_intent,inline_presentation_intent,direct_read_capability,appearance_preset,project_deletion_subject,surface_label,file_cleanup_intent,connection_lifecycle_intent
     native_surface_target=surface_target(payload.message) if automatic and payload.interaction_modality=="text" else None
     appearance_requested=appearance_intent(payload.message) if automatic and payload.interaction_modality=="text" else False
     web_native_surface=(request.headers.get("x-dz-client-surface")=="web" and payload.interaction_modality=="text")
     file_content_requested=file_content_intent(payload.message) if automatic and payload.interaction_modality=="text" else None
+    deletion_subject=project_deletion_subject(payload.message) if automatic and payload.interaction_modality=="text" else None
+    cleanup_requested=file_cleanup_intent(payload.message) if automatic and payload.interaction_modality=="text" else False
+    connection_requested=connection_lifecycle_intent(payload.message) if automatic and payload.interaction_modality=="text" else None
     inline_requested=inline_presentation_intent(payload.message) if automatic and web_native_surface else False
-    platform_relevant=bool(file_content_requested) or platform_intent.relevant or native_inventory_intent.relevant or bool(native_surface_target) or appearance_requested
-    platform_native_only=inline_requested or bool(file_content_requested) or platform_intent.native_only or native_inventory_intent.native_only or bool(native_surface_target) or appearance_requested
+    from .capability_overview import self_description_intent
+    overview_requested=bool(automatic and payload.interaction_modality=="text" and self_description_intent(payload.message))
+    platform_relevant=overview_requested or cleanup_requested or bool(connection_requested) or bool(deletion_subject) or bool(file_content_requested) or platform_intent.relevant or native_inventory_intent.relevant or bool(native_surface_target) or appearance_requested
+    platform_native_only=overview_requested or cleanup_requested or bool(connection_requested) or bool(deletion_subject) or inline_requested or bool(file_content_requested) or platform_intent.native_only or native_inventory_intent.native_only or bool(native_surface_target) or appearance_requested
     native_direct_only=(automatic and payload.interaction_modality=="text"
         and not payload.attachment_ids and not payload.mcp_connection_ids and not payload.allow_durable
         and (platform_native_only or recall_only_intent(payload.message)))
     direct_capability=(direct_read_capability(payload.message,target=native_surface_target,appearance=appearance_requested,
-        inventory=native_inventory_intent,file_intent=file_content_requested,web=web_native_surface)
+        inventory=native_inventory_intent,file_intent=file_content_requested,project_deletion=deletion_subject,cleanup=cleanup_requested,connection=connection_requested,web=web_native_surface,overview=overview_requested)
         if native_direct_only and not payload.allow_computer and not payload.allow_media and not continuation_parent else None)
     platform_receipts=[]
     direct_platform_tool=None
@@ -4736,7 +4768,8 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         if direct_capability and title_foreground:
             direct_titles={"personal.surface.open":"Personal settings" if native_surface_target=="settings" else "Personal "+str(native_surface_target),
                 "personal.appearance.preview":"Customize chat appearance","personal.appearance.get":"Chat appearance",
-                "personal.files.usage":"Personal storage usage","personal.files.open":"Open Personal file"}
+                "personal.files.usage":"Personal storage usage","personal.files.open":"Open Personal file","personal.projects.deletion_preview":"Review project deletion","personal.files.cleanup_review":"Review file cleanup","personal.connections.review":"Review connected account",
+                    "personal.capabilities.overview":"Personal capability overview"}
             title_seed=conversation_titles.TitleSeed(direct_titles[direct_capability])
         title_candidate=False
         if payload.conversation_id is None:
@@ -4834,14 +4867,15 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                     await native.verify_authority(user,session_hash)
                     from .mcp_connections import reviewed_providers
                     from .mcp_managed_catalog import automatic_chat_accounts
-                    from .native_dag import proposal_mcp_inventory
+                    from .native_dag import proposal_mcp_inventory,ProposalMcpInventory
                     rows=await manager.list_connections(user)
                     policies=reviewed_providers()
                     available=automatic_chat_accounts(rows,chosen,policies,
                         selected_only=payload.mcp_connection_mode=="selected_only")
                     # Never widen the original request's discovery ceiling.
                     current=proposal_mcp_inventory(rows,chosen,[a for a in available if a in automatic],policies)
-                    return {a:names & workflow_draft_mcp[a] for a,names in current.items() if a in workflow_draft_mcp}
+                    return ProposalMcpInventory({a:names & workflow_draft_mcp[a] for a,names in current.items() if a in workflow_draft_mcp},
+                        google_aliases=current.google_aliases | getattr(workflow_draft_mcp,"google_aliases",frozenset()))
 
                 async def prepare_workflow_draft(kind,plan,cron=None):
                     if kind=="finite" and recurring_consent:
@@ -4923,6 +4957,8 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                             response=native.as_json(row["response"])
                             record=response.get("workflow_draft") or native.as_json(row["workflow_recovery_draft"])
                             plan=_validate_workflow_draft(record,confirmation_id,conversation_id)
+                            from .native_dag import preflight_mcp_plan
+                            await preflight_mcp_plan(plan,manager,user)
                             await authorize_workflow_activation(record["kind"],confirmation_id,"confirm")
                             workflow_choice["kind"]=record["kind"]
                             if record["kind"]=="cron":
@@ -5134,11 +5170,22 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                         product_tools.extend(workspace_layout_tools(owner=user,conversation_id=conversation_id,db_factory=_conversation_db,authorize=authorize_product_context))
             if platform_relevant:
                 from .platform_capabilities import (personal_project_bindings,personal_inventory_bindings,platform_tool,
-                    personal_surface_bindings,personal_appearance_bindings,personal_file_content_bindings)
+                    personal_surface_bindings,personal_appearance_bindings,personal_file_content_bindings,personal_project_deletion_bindings,personal_file_cleanup_bindings,personal_connection_review_bindings,PlatformBinding,EmptyArguments)
                 async def authorize_platform(changing):
                     if await _owner(request,changing=changing)!=user:
                         raise PermissionError("Native platform authority revoked")
                 bindings=[]
+                if overview_requested:
+                    from .capability_overview import read_overview
+                    async def overview(_):
+                        return await read_overview(owner=user,authorize=authorize_platform,db_factory=_conversation_db,
+                            app_state=request.app.state,status_reader=status,web_surface=web_native_surface,
+                            history_reader_ready=runtime._checkpointer is not None,
+                            selected=tuple(payload.mcp_connection_ids),selected_only=payload.mcp_connection_mode=="selected_only")
+                    bindings.append(PlatformBinding("personal.capabilities.overview",
+                        "Read this account's current native feature configuration, connected-app metadata and consent. No actions, provider calls, credentials or admin access.",
+                        "read",EmptyArguments,overview))
+                    message += "\n\nFor this capabilities overview, use the verified current personal capability inventory. Do not infer that configured actions already succeeded or expose tool schemas or credentials."
                 if native_surface_target:
                     bindings.extend(personal_surface_bindings(target=native_surface_target,web_surface=web_native_surface,
                         authorize=authorize_platform,receipts=platform_receipts,request_id=payload.request_id))
@@ -5154,6 +5201,18 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                     else:
                         native_admission["appearance"]=("unavailable","not_ready")
                         message += "\n\nPersonal appearance is unavailable. Do not suggest editing website files."
+                if cleanup_requested and artifacts.enabled():
+                    bindings.extend(personal_file_cleanup_bindings(owner=user,db_factory=_conversation_db,authorize=authorize_platform,
+                        receipts=platform_receipts,request_id=payload.request_id,web_surface=web_native_surface))
+                if connection_requested:
+                    bindings.extend(personal_connection_review_bindings(owner=user,intent=connection_requested,manager=getattr(request.app.state,"mcp_connections",None),
+                        authorize=authorize_platform,receipts=platform_receipts,request_id=payload.request_id,web_surface=web_native_surface))
+                if deletion_subject and getattr(request.app.state,"personal_projects_ready",False):
+                    async def authorize_project_review(changing):
+                        await authorize_platform(changing)
+                        _projects_ready(request)
+                    bindings.extend(personal_project_deletion_bindings(owner=user,subject=deletion_subject,db_factory=_conversation_db,
+                        authorize=authorize_project_review,receipts=platform_receipts,request_id=payload.request_id,web_surface=web_native_surface))
                 if platform_intent.relevant:
                     if getattr(request.app.state,"personal_projects_ready",False):
                         async def authorize_projects(changing):
@@ -5239,15 +5298,15 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                         user,authorize_discovery,_conversation_db,request.app.state,payload.request_id,
                         tuple(payload.attachment_ids),run_telemetry),REGISTRY.declarations(scope),discovery=True)
                     from .native_dag import mixed_enabled
-                    if mixed_enabled() and automatic and not chosen:
+                    if mixed_enabled() and (chosen or automatic):
                         current=await current_workflow_draft_mcp()
-                        selected=[alias for alias in automatic if current.get(alias)]
+                        selected=[alias for alias in (chosen or automatic) if current.get(alias)]
                         if selected:
                             from .mcp_managed_catalog import MCP_READ_WORKFLOW_CONTRACTS
                             # These bound objects are used only by workflow discovery to
                             # describe schemas, not inserted into the foreground harness.
                             scheduled=await managed_catalog_tools(manager=manager,owner=user,
-                                selected_account_ids=selected,scheduled=True,authorize=authorize_discovery)
+                                selected_account_ids=selected,scheduled=True,authorize=authorize_discovery,finite_dag=True)
                             candidates.extend(t for t in scheduled if t.name in MCP_READ_WORKFLOW_CONTRACTS)
                     if artifacts.enabled():
                         candidates.extend(artifacts.native_tools(_conversation_db,owner=user,
@@ -5392,8 +5451,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             emit({"type":"reset"})
     if native_surface_target and native_direct_only:
         navigation=next((r for r in platform_receipts if r.get("capability")=="personal.surface.open"),None)
-        report["answer"]=("Your Personal navigation is ready: "+{"settings":"Settings","memory":"Memory",
-            "connections":"Connected apps","approvals":"Approvals"}[native_surface_target]+"."
+        report["answer"]=("Your Personal navigation is ready: "+surface_label(native_surface_target)+"."
             if navigation else "I could not prepare that native navigation. You can still use the signed-in navigation menu.")
         # Browser navigation is not independently verified by server dispatch.
         report["objective_verified"]=False
@@ -5408,6 +5466,14 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         report["answer"]=(("Review the suggested appearance in the native editor. " if preset else "Choose your appearance in the native editor below. ")+"Nothing is saved until you confirm the change.\n\n```dz-ui\n"+json.dumps({"version":7,"type":"appearance_editor","title":"Appearance preview",**({"preset":preset} if preset else {})})+"\n```")
         report["objective_verified"]=False
         if emit is not None: emit({"type":"reset"})
+    if (cleanup_requested or connection_requested) and native_direct_only and not any(r.get("capability") in {"personal.files.cleanup_review","personal.connections.review"} for r in platform_receipts):
+        report["answer"]="The native review could not be prepared. Nothing was changed. Check the Personal Library or Connected Apps."
+        report["status"]="incomplete";report["termination_reason"]="execution_requirements_unmet";report["objective_verified"]=False
+        if emit is not None:emit({"type":"reset"})
+    if deletion_subject and native_direct_only and not any(r.get("capability")=="personal.projects.deletion_preview" for r in platform_receipts):
+        if model_route!="native_direct":report["answer"]="No unique authorized project deletion review was prepared. Open Projects and select the exact folder. Nothing was deleted."
+        report["status"]="incomplete";report["termination_reason"]="execution_requirements_unmet";report["objective_verified"]=False
+        if emit is not None:emit({"type":"reset"})
     if file_content_requested and native_direct_only:
         file_receipt=next((r for r in platform_receipts if r.get("capability")=="personal.files.open"),None)
         if not file_receipt:

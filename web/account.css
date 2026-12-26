@@ -193,3 +193,7 @@ html[data-workspace-theme] body:has(#profile-panel[hidden]) .submit:not(.dz-disc
 html[data-workspace-theme] .dz-account-shortcuts{scrollbar-width:thin;gap:10px;padding:10px 0;position:sticky;top:0;z-index:2;background:var(--surface)}
 html[data-workspace-theme] .dz-account-shortcuts a{padding-inline:12px;border:1px solid var(--line);border-radius:10px}
 html[data-workspace-theme] .dz-account-group{border-radius:18px;scroll-margin-top:82px}
+
+/* Browser diagnostics consent is a labelled, keyboard-accessible explicit control. */
+.dz-account-resource .diagnostic-consent-toggle{display:flex;align-items:center;gap:10px;min-height:44px;margin-top:10px;color:inherit;cursor:pointer}
+.dz-account-resource .diagnostic-consent-toggle input[type="checkbox"]{flex:none;width:18px;height:18px;margin:0;padding:0;accent-color:var(--copper)}

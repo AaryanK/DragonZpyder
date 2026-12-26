@@ -140,6 +140,8 @@ def workspace_read_intent(query):
         return ()
     q=terms(query)
     lower=query.casefold()
+    if contact_email_query(query) is not None:
+        return (("googlepeople","search_contacts"),)
     wanted=[]
     if q & {"gmail","email","mail","inbox"} and q & {"latest","recent","inbox","read","show","list","find","search"}:
         wanted.append(("googlegmail","search_threads"))
@@ -180,3 +182,19 @@ def primary_calendar_day(query,client_timezone,*,now=None):
     local=(now.astimezone(zone) if now is not None else datetime.now(zone)).date()
     day=local+timedelta(days=match[1]=="tomorrow")
     return {"startTime":day.isoformat()+"T00:00:00","endTime":(day+timedelta(days=1)).isoformat()+"T00:00:00","timeZone":client_timezone}
+
+
+def contact_email_query(query):
+    """Exact owner-relative email lookup; no inference of a person's identity.
+
+    Google Contacts searches saved names, not a genealogy. Use the user's
+    literal label as a query, present candidates, and require confirmation
+    before using any returned address in another operation.
+    """
+    if not isinstance(query,str) or len(query)>300 or has_mutation_intent(query):
+        return None
+    text=query.casefold().replace("’","'").strip()
+    if re.search(r"\b(?:not|never|don't|dont|your|their|his|her)\b",text):return None
+    match=re.fullmatch(r"(?:please )?(?:can you |could you )?(?:tell me )?(?:what(?:'s| is)|find|show(?: me)?|look up|check) my (dad|father|mom|mum|mother|brother|sister|grandma|grandmother|grandpa|grandfather|wife|husband)(?:'s|s)? (?:e-?mail)(?: address)?[?.! ]*",text)
+    if not match:return None
+    return {"query":match[1],"maxResults":5}

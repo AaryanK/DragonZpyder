@@ -1,5 +1,21 @@
 # Codebase change records
 
+## 2026-12-26 — Recheck active action account in mixed DAG regression
+
+- `api/agent_platform/native_dag.py`: Before node action binding, reject missing, revoked or unreviewed owner aliases, then reject pinned Google private effects.
+- `api/tests/test_native_dag_postgres.py`: Supply the actual synthetic owner inventory contract for the exact non-Google action fixture; explicitly verify Google and revoked alias denials before action dispatch.
+
+## 2026-12-26 — Reviewed Google finite DAG reads
+
+- `api/agent_platform/google_workspace_mcp.py`: Define exact pinned service/name/scope policy, separate default-off finite DAG gate; keep recurring/background capability manifests unchanged.
+- `api/agent_platform/mcp_connections.py`: Check finite Google read policy under owner/alias lock before credential refresh and again against refreshed scopes; deny foreign, revoked or reduced grants.
+- `api/agent_platform/mcp_managed_catalog.py`: Admit exact finite reviewed reads only from authenticated current owner scope; keep reusable durable grants and foreground discovery independent; isolate schema cache modes.
+- `api/agent_platform/native_dag.py`: Scope proposals to exact reviewed reads; reject Google writes until a dedicated private effect contract exists, recheck before dispatch and node execution.
+- `api/agent_platform/native_workflows.py`: Apply finite MCP preflight to authenticated direct creation before scheduling.
+- `api/agent_platform/first_party_chat.py`: Bind exact finite read catalog for explicit or unique opted-in accounts and recheck frozen confirmation before scheduling.
+- `api/tests/test_google_workspace_mcp.py`: Verify pinned profiles, default-off finite scope, no recurring promotion, exact unique proposal selection/revocation.
+- `api/tests/test_mcp_connections.py`: Verify actual owner-scoped grant denies unsupported, foreign, revoked and narrowed refresh scopes without provider calls.
+
 ## 2026-12-26 — Versioned native platform and bounded media DAG adapters
 
 - `api/agent_platform/platform_capabilities.py`: Add versioned reviewed native capability descriptors and exact literal read/write adapters; reuse owner-scoped Projects, Tasks, Files services and stable private project identity.
@@ -6503,4 +6519,100 @@ Production acceptance after PR #387 showed repeated schema failures, including p
 - `web/frontend/src/GenerativeUI.jsx`: Validate only reviewed preset enum and render authenticated preview.
 - `web/frontend/tests/native-routing.spec.js`: Readable local preview and explicit CAS, HTML native Library preview and linked copy.
 
+## 2026-12-26 — Broader native navigation, exact project review and source locator
+- `api/agent_platform/platform_capabilities.py`: Fixed native Files/Tasks/Projects/Apps navigation target aliases; exact owner-bound spoken project deletion review only, normalized unique name and current preview.
+- `api/agent_platform/first_party_chat.py`: Use existing direct native checkpoint for exact project review; owner-authenticated locator for old chat beyond recent 100.
+- `api/agent_platform/foreground_recovery.py`: Preserve native-only project review recovery ceiling.
+- `api/tests/test_first_party_chat.py`: Natural target and exact spoken project review without any deletion dispatch or foreign ID access.
+- `web/frontend/src/workspace-controller.js`: Validated fixed native routes, exact current-request deletion review receipt, and owner locator for explicit link beyond recent list.
+- `web/frontend/src/PersonalTemplate.jsx`: Reuse native ProjectDeletionReview inline with current session and latest task fence.
+- `web/frontend/src/ProjectDeletionReview.jsx`: Inline origin fence and explicit scheduled task/trigger warning; existing digest confirmation retained.
+- `web/frontend/tests/native-routing.spec.js`: Verify exact old owner chat outside list, foreign rejection, actual inline review and exact explicit DELETE confirmation.
+
+
 - `api/agent_platform/surfaces/web.py`: Explicitly preserve no model-supplied preferences or actions; allow only the fixed reviewed local preset selector before user Save.
+
+- `web/frontend/src/workspace-controller.js`: Show unavailable history links once as a persistent notice rather than duplicating the same status in a toast.
+
+### Reviewed native file cleanup and connected-account lifecycle
+- `api/agent_platform/platform_capabilities.py`: Exact owner-scoped review routes and fail-closed foreground receipts; never select guessed unwanted files.
+- `api/agent_platform/first_party_chat.py`: Expose trusted direct read-only lifecycle reviews on natural foreground action requests.
+- `api/agent_platform/foreground_recovery.py`: Preserve native-only lifecycle routing and current receipt requirements during recovery.
+- `api/agent_platform/artifacts.py`: Existing authorized deletion with an optional reviewed SHA-256 guard.
+- `api/agent_platform/artifact_http.py`: Read-back quota receipt only after confirmed exact owner deletion.
+- `api/agent_platform/mcp_connections.py`: Scoped account review digest verified under the existing lock before local revocation.
+- `api/agent_platform/mcp_connection_http.py`: Existing owner-authenticated disconnect route accepts explicit current review digest.
+- `web/frontend/src/workspace-controller.js`: Validate bounded live-request file and connection review receipts.
+- `web/frontend/src/PersonalTemplate.jsx`: Separately select and confirm deletion or account revocation in the current authenticated view.
+- `web/frontend/src/NativeMcpCenter.jsx`: Additional Google authorization reviews exact scopes and confirms only a new alias.
+- `api/tests/test_first_party_chat.py`: Verify native intents, ownership and read-only review receipt isolation.
+- `web/frontend/tests/native-routing.spec.js`: Exercise explicit selection and exact committed browser mutation receipts.
+- `docs/codebase/HUMAN_CAPABILITY_PARITY.json`: record the exact owner-bound conversation locator as partial native history navigation, no additional authority.
+
+## 2026-12-26 — Owner-scoped conversational capability inventory
+- `api/agent_platform/capability_overview.py`: Read current native configuration, current owner memory/history consent and reviewed owner-connected metadata only; fixed rendered feature inventory, no remote provider discovery or task execution.
+- `api/agent_platform/first_party_chat.py`: Route standalone natural capability questions to the existing scoped server-selected direct checkpointed read, avoiding model inference and unrelated Computer/remote app discovery in ordinary ledger-backed text chats.
+- `api/agent_platform/platform_capabilities.py`: Bind the exact server-selected empty-argument capability overview read without widening other native operation authority.
+- `api/tests/test_first_party_chat.py`: Test natural question selection, mixed objective exclusion, fixed owner metadata projection, consent and revocation revalidation.
+- `api/tests/test_first_party_request_ledger_postgres.py`: Qualify real graph checkpoint/ledger replay with independent owner consent, app metadata and zero inference for standalone capability overview.
+
+- `api/agent_platform/README.md`: Document capability overview direct path and privacy boundaries.
+- `api/agent_platform/foreground_recovery.py`: Apply the same metadata-only standalone overview scope before recovery admission and replay, avoiding redundant unrelated connector discovery or durable grants.
+## 2026-12-26 — Review new human-only route inventory
+
+- `docs/codebase/HUMAN_CAPABILITY_PARITY.json`: Review and classify additional native HTTP endpoints as human or runtime protocol only; no implicit model authority or permission change.
+
+
+
+## 2026-12-26 — Bounded browser session diagnostics preview
+
+- `.github/workflows/dragonzpyder-api.yml`: Include privacy/CSRF and disposable PostgreSQL session-admission, owner cross-link, replay, retention and consent tests in existing API and budget CI.
+- `api/agent_platform/frontend_diagnostics.py`: Authenticate Personal owner and CSRF through existing resolver; default-off, server-issued sessions, typed metadata, bounded transactional admission and revocation, exact owner-linkage, existing worker retention.
+- `api/agent_platform/migrations/20261226_frontend_diagnostics.sql`: Manual additive conversation DB tables with strict enum/size constraints, scoped foreign key and bounded retention indexes; not applied.
+- `api/tests/test_frontend_diagnostics.py`: Synthetic API redaction/authorization, disposable PostgreSQL owner isolation, deduplication, request linkage, consent and retention; local two tests passed, PG CI pending.
+- `api/admin_evidence.py`: Add bounded audited browser session and request-linked observation projections; pseudonymize owner reference via existing HMAC and distinguish capture-disabled or missing data.
+- `api/agent_platform/first_party_chat.py`: Advertise non-authorizing diagnostics feature flag and prune retained expired browser diagnostics with existing maintenance worker; never block chat on failure.
+- `api/main.py`: Register dedicated authenticated diagnostics router and permit exact UUID browser-session Admin evidence via existing service-authenticated read endpoint.
+- `web/main.py`: Forward only reviewed browser-session Admin views and validated UUID after existing administrator identity/role check and actor audit.
+- `web/frontend/src/frontend-diagnostics.js`: Client-side fixed-enum boot, render, navigation, HTTP result, error, pagehide events; server consent/session, bounded batches, no user content or URL capture.
+- `web/frontend/src/DiagnosticConsent.jsx`: Native profile settings consent control; default unavailable, explicit toggle, revoke removes stored observations, readback required; no new tracking before consent.
+- `web/frontend/src/AccountTemplate.jsx`: Expose diagnostic consent within authenticated Data and privacy settings with owner lifecycle; no anonymous session capture.
+- `web/frontend/src/PersonalTemplate.jsx`: Emit fixed shell/theme/surface React render and transition metadata; no DOM, user labels or screen recording.
+- `web/frontend/src/admin.jsx`: Browser session listing, exact timeline, first observed issue and correlated request drilldown in existing Admin evidence view, not proof of root cause or closure.
+- `web/frontend/src/main.jsx`: Initialize fixed pre-consent boot prelude for authenticated app/account path and report hydration categories, never raw errors.
+- `web/frontend/src/runtime.jsx`: Classify only reviewed first-party request families, HTTP status/timing/failure; no full paths or payloads, no retry or behavior change.
+- `web/frontend/src/workspace-controller.js`: Start diagnostics only for verified native identity and enabled feature, stop on owner change; explicit stream receipt and response/error categorization independent of execution authority.
+- `web/frontend/playwright.config.mjs`: Include synthetic frontend diagnostic regressions in existing browser test matrix.
+- `web/frontend/tests/frontend-diagnostics.spec.js`: Mock browser opt-in/decline, reload, navigation, allowlisted failure, pagehide, responsive Admin timeline and exact request link.
+- `web/privacy.html`: Disclose only the gated optional diagnostic categories, authorized troubleshooting access, default-off consent and retention/removal choice.
+
+## 2026-12-26 — Browser diagnostics consent compatibility
+- `web/frontend/src/AccountTemplate.jsx`: Preserve the existing data/privacy resource layout and show a compact truthful status when optional diagnostics is unavailable; enabled-account revocation remains visible even with platform collection off.
+- `web/frontend/src/DiagnosticConsent.jsx`: Keep explicit consent, bounded disclosure and authoritative readback; reject malformed preferences and preserve status after revocation.
+- `web/frontend/tests/frontend-diagnostics.spec.js`: Exercise explicit Settings opt-in/out at both widths, disabled-platform revocation and transport failure without opening a diagnostic session.
+- `web/frontend/tests/native-routing.spec.js`: Preserve all sixteen fixed visual reference checks, explicitly verify unavailable diagnostics in the platform-disabled Settings fixture.
+- `web/account.css`: Explicit opt-in control keeps a 44px labelled target and readable inline label on both desktop and mobile; no visual changes when unavailable.
+
+## 2026-12-26 — Narrow Settings diagnostics status
+- `web/frontend/src/DiagnosticConsent.jsx`: Short visible unavailable status with explicit full diagnostic label/title avoids wrapping the mobile privacy footer; no change to available consent or disabled-but-opted-in revocation.
+- `web/frontend/tests/frontend-diagnostics.spec.js`: Assert visible compact status and full unavailable title rather than reducing consent or revoke coverage.
+- `web/frontend/tests/native-routing.spec.js`: Preserve all existing fixed screenshot gates; verify compact visible and fully labelled status in disabled platform Settings.
+## 2026-12-26 — Copy the current native conversation locator
+- `web/frontend/src/PersonalTemplate.jsx`: Current authenticated owner-scoped native chat header copies canonical URL; no public share permission, no archive or unverified conversation.
+- `web/frontend/src/design-tokens.css`: Compact persistent header affordance and accessible clipboard status, preserve narrow viewport sizing.
+- `web/frontend/tests/native-routing.spec.js`: Mock clipboard and exact owner chat selection; copied route contains only native conversation ID and no token.
+## 2026-12-26 — Direct contact-email lookup and compact exact foreground action steps
+
+- `api/agent_platform/tool_relevance.py`: Literal owner-relative contact email intent only; do not infer identity or treat ambiguous relationships as authority.
+- `api/agent_platform/mcp_managed_catalog.py`: Unique authorized People search hint, same-turn contact-candidate confirmation fence on MCP action preparation/Workspace creation, exact described schema digest, explicit provider receipt state.
+- `api/agent_platform/mcp_primitive.py`: Bind exact schema hash from the trusted same-request action description, and guide direct Contacts lookup with observed candidate confirmation.
+- `api/agent_platform/harness.py`: Bounded compact foreground described-action step with one same-budget repair rather than token expansion; no tool forcing or new permission; guide contact candidate confirmation.
+- `api/agent_platform/mcp_actions.py`: Reject described action schema drift before preparation while preserving independently isolated native form contract. For exact Gmail send response, one authorized same-account Sent metadata readback, no resend or delivery/body proof.
+- `api/agent_platform/run_telemetry.py`: Allow fixed safe contact-confirmation denial category, no contact data.
+- `api/tests/test_google_workspace_mcp.py`: Owner-relative canonical Contacts route, ambiguous account and non-lookup denials.
+- `api/tests/test_mcp_primitive.py`: Exact fixture contact schema/read, digest-bound action preparation and mismatch denial.
+- `api/tests/test_mcp_actions.py`: Confirmation and schema-drift fail before action preparation.
+- `api/tests/test_mcp_artifact_binding.py`: Ordinary Gmail send exact readback with no additional send.
+- `api/tests/test_core_harness_reliability.py`: Compact guidance before inference, fixed upper repair budget and unrelated/complex step exclusion.
+- `web/frontend/src/McpActionReview.jsx`: Show verified Sent metadata distinctly from unverified provider response and recipient delivery.
+- `web/frontend/tests/native-routing.spec.js`: Verify exact action receipt copy in Approvals fixture.

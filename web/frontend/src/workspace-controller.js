@@ -1,3 +1,4 @@
+import {diagnosticEvent,diagnosticHttp,startFrontendDiagnostics,stopFrontendDiagnostics} from "./frontend-diagnostics.js";
 import {ApiError,getCookie,errorDetail,requestJson,workspaceState as state,patchWorkspace,setWorkspaceDraft,clearWorkspaceConsent,readMcpPreference,saveMcpPreference,clearMcpSelection,subscribeWorkspace} from "./runtime.jsx";
 import {clearRememberedWidgets} from "./WidgetState.jsx";
 import {readPersonalDraft,savePersonalDraft,clearPersonalDrafts} from "./draft-storage.js";
@@ -135,6 +136,7 @@ function setSession(session){
     // A changed authenticated identity invalidates all selection-owned async
     // work, transcripts and unsent attachments before the new owner is exposed.
     if(previous){
+      stopFrontendDiagnostics();
       discardAllRuns();historyLoadingVersion=null;
       patchWorkspace({selectionVersion:state.selectionVersion+1,conversationId:null,archiveSelected:false,conversations:[],historyState:"loading",draft:"",agentFiles:[],approvals:[]});
       clearCapabilityConsent();showEmptyState();
@@ -203,6 +205,8 @@ async function bootstrapAuth() {
     window.dispatchEvent(new CustomEvent("dragonzpyder:runtime-mode", { detail: { firstParty: state.firstParty } }));
     await ensurePersonalSession();
     if(lifetime.signal.aborted)return;
+    if(state.firstParty&&state.nativeCapabilities.frontend_diagnostics_enabled===true&&state.session?.accountId)void startFrontendDiagnostics(state.session.accountId);
+    else stopFrontendDiagnostics();
 
     hideAuth();
     if (state.firstParty && state.session.nativeChatEnabled === false) {
@@ -393,15 +397,31 @@ async function loadConversations({ restoreLatest = false, passive = false } = {}
     // Initial authentication populates the sidebar but otherwise leaves a
     // blank message pane. Restore the newest authorized Personal conversation.
     // Ordinary post-send refreshes must not change the current selection.
-    if (restoreLatest && state.selectionVersion===viewVersion && !state.conversationId && !hasComposerIntent() && (!passive||autoSelectionAllowed())) {
-      if(state.firstParty&&pendingHistoryLink){
-        const {conversationId,messageId}=pendingHistoryLink;pendingHistoryLink=null;
-        if(state.conversations.some(c=>!c.archived&&validRequestId(c.id)&&c.id.toLowerCase()===conversationId))
-          await openConversation(conversationId,{passive,messageId});
-        else showToast("This conversation is not available in your current chat list. Search your chats again.",5000);
-      }else if(state.conversations.length){
-        await openConversation(state.conversations[0].id,{archived:Boolean(state.conversations[0].archived),passive});
+    if(restoreLatest&&state.firstParty&&pendingHistoryLink&&state.selectionVersion===viewVersion&&!state.conversationId&&!state.sending){
+      // An explicit deep link takes precedence over restoring the youngest
+      // chat or a saved draft. switchDraftScope preserves the previous draft.
+      const {conversationId,messageId}=pendingHistoryLink;pendingHistoryLink=null;
+      let candidate=state.conversations.find(c=>validRequestId(c.id)&&c.id.toLowerCase()===conversationId);
+      if(!candidate){
+        try{
+          const location=await api("/dz/v2/personal/conversations/"+encodeURIComponent(conversationId)+"/locator",{csrf:false});
+          if(state.session!==session||loadVersion!==historyLoadVersion||state.selectionVersion!==viewVersion||state.conversationId||state.sending||lifetime.signal.aborted)return;
+          if(location?.id!==conversationId||typeof location.title!=="string"||typeof location.updated_at!=="string")throw Error("Invalid conversation locator");
+          candidate={id:location.id,title:location.title,updated_at:location.updated_at};
+          patchWorkspace({conversations:[candidate,...state.conversations]});
+        }catch(error){
+          if(state.session!==session||loadVersion!==historyLoadVersion||state.selectionVersion!==viewVersion||lifetime.signal.aborted)return;
+          if(error?.status===401)return showAuth();
+          const message=error?.status===404?"This conversation is not available to your current account. Search your chats again.":"Conversation link could not be verified. Retry the link or search your chats.";
+          showMessages();setTranscriptNotice(message);return;
+        }
       }
+      if(candidate&&state.session===session&&state.selectionVersion===viewVersion&&!state.conversationId&&!state.sending){
+        await openConversation(conversationId,{passive,archived:Boolean(candidate.archived),messageId:candidate.archived?null:messageId});
+        if(candidate.archived&&messageId)showToast("Opened read-only archive; exact message highlighting unavailable.",5000);
+      }
+    }else if(restoreLatest&&state.selectionVersion===viewVersion&&!state.conversationId&&!hasComposerIntent()&&(!passive||autoSelectionAllowed())&&state.conversations.length){
+      await openConversation(state.conversations[0].id,{archived:Boolean(state.conversations[0].archived),passive});
     }
   } catch (error) {
     if (state.session !== session || loadVersion!==historyLoadVersion || lifetime.signal.aborted) return;
@@ -495,7 +515,7 @@ function nativeNavigationPath(result,requestId){
   const r=items[0];
   if(r.request_id!==requestId||r.status!=="navigation_requested"||r.effect_certainty!=="not_applicable"||
     Object.keys(r).length!==5)return null;
-  const targets={settings:"/account",memory:"/app?panel=memory",connections:"/app?panel=connections",approvals:"/app?panel=approvals"};
+  const targets={settings:"/account",memory:"/app?panel=memory",connections:"/app?panel=connections",approvals:"/app?panel=approvals",library:"/app?panel=library",tasks:"/app?panel=tasks",projects:"/app?panel=projects",activity:"/app?panel=activity",computer:"/app?panel=computer",customize:"/app?panel=customize"};
   return typeof r.target==="string"&&Object.hasOwn(targets,r.target)?targets[r.target]:null;
 }
 // File references are evidence from an authenticated foreground read, not generated output.
@@ -509,6 +529,26 @@ function nativeFileReference(result,requestId){
      !["upload","generated"].includes(file.direction)||!Number.isSafeInteger(file.size)||file.size<1||
      file.size>1048576||!(/^[a-f0-9]{64}$/).test(file.sha256)||file.integrity_verified!==true)return [];
   return [file];
+}
+function nativeProjectDeletionReference(result,requestId){
+  if(result?.dispatch!=="dragonzpyder_first_party"||result.request_id!==requestId||result.status!=="completed"||result.error_code||!Array.isArray(result.platform_receipts))return null;
+  const rows=result.platform_receipts.filter(r=>r?.capability==="personal.projects.deletion_preview"&&r.request_id===requestId&&r.status==="review_available"&&r.effect_certainty==="not_applicable");
+  if(rows.length!==1)return null;
+  const p=rows[0].project;
+  return p&&validRequestId(p.id)&&typeof p.name==="string"&&p.name.length>=1&&p.name.length<=80?{id:p.id,name:p.name}:null;
+}
+function nativeLifecycleReference(result,requestId,capability){
+  if(result?.dispatch!=="dragonzpyder_first_party"||result.request_id!==requestId||result.status!=="completed"||result.error_code||!Array.isArray(result.platform_receipts))return null;
+  const rows=result.platform_receipts.filter(r=>r?.capability===capability&&r.request_id===requestId&&r.status==="review_available"&&r.effect_certainty==="not_applicable");
+  if(rows.length!==1)return null;
+  const r=rows[0], digest=x=>typeof x==="string"&&/^[a-f0-9]{64}$/.test(x);
+  if(capability==="personal.files.cleanup_review"){
+    if(!Array.isArray(r.files)||r.files.length>20||!r.files.every(f=>validRequestId(f?.id)&&typeof f.filename==="string"&&f.filename.length<=180&&Number.isSafeInteger(f.size)&&f.size>=0&&digest(f.sha256)&&["upload","generated"].includes(f.direction))||new Set(r.files.map(f=>f.id)).size!==r.files.length)return null;
+    if(!r.usage||!["files","bytes","file_limit","byte_limit"].every(k=>Number.isSafeInteger(r.usage[k])&&r.usage[k]>=0)||typeof r.more_available!=="boolean")return null;
+    return {files:r.files,usage:r.usage,more:r.more_available};
+  }
+  if(!["connect","disconnect"].includes(r.action)||!["googlepeople","googlegmail","googledrive","googledocs","googlesheets","googleslides","googlecalendar","googletasks","googlechat"].includes(r.provider)||!Array.isArray(r.accounts)||r.accounts.length>100||!r.accounts.every(a=>typeof a?.connection_id==="string"&&/^c[a-f0-9]{30}$/.test(a.connection_id)&&a.provider_id===r.provider&&a.status==="active"&&typeof a.label==="string"&&a.label.length<=180&&digest(a.review_digest)&&Array.isArray(a.scopes)&&a.scopes.length<=40&&a.scopes.every(x=>typeof x==="string"&&x.length<=256)))return null;
+  return {action:r.action,provider:r.provider,accounts:r.accounts};
 }
 function runtimeMessage(result) {
   if (!result || typeof result !== "object") return "No valid result was returned; outcome unconfirmed.";
@@ -720,6 +760,7 @@ async function recoverNativeRequest(requestId,onEvent,session=state.session){
 }
 
 async function streamNativeRequest(body,requestId,onEvent,session){
+  const observedStart=performance.now();let observedHttp=false;
   try{
     if(state.session!==session)throw Error("Session changed before execution.");
     const csrf=sessionCsrf();
@@ -729,6 +770,7 @@ async function streamNativeRequest(body,requestId,onEvent,session){
       headers:{"Content-Type":"application/json","Accept":"text/event-stream","X-DZ-CSRF":csrf,"X-DZ-Client-Surface":"web","X-DZ-Client-Timezone":Intl.DateTimeFormat().resolvedOptions().timeZone||""},
       body:JSON.stringify(body)
     });
+    diagnosticHttp("/dz/v2/personal/chat/stream",observedStart,{status:response.status,outcome:response.ok?"returned":"failed",category:response.ok?undefined:"http_error",requestId});observedHttp=true;
     if(!response.ok){
       const payload=await response.json();
       if([400,401,403,404,422,429].includes(response.status))throw errorDetail(payload,response.status);
@@ -757,6 +799,7 @@ async function streamNativeRequest(body,requestId,onEvent,session){
       }
     }finally{try{await reader.cancel();}catch{}}
   }catch(error){
+    if(!observedHttp&&state.session===session)diagnosticHttp("/dz/v2/personal/chat/stream",observedStart,{outcome:"failed",category:"network_error",requestId});
     if(error instanceof ApiError&&[400,401,403,404,422,429].includes(error.status))throw error;
     if(error instanceof ApiError&&error.code==="execution_outcome_uncertain")throw error;
   }
@@ -900,7 +943,7 @@ async function sendMessage(message, { companion = false, fromComposer = false, w
       if(Object.hasOwn(labels,applied))meta+=(meta?" · ":"")+"Execution strategy: "+labels[applied]+(result.model_route==="reviewed_personal"?" (reviewed alternative)":" (default model retained)");
     }
     if(blocker)meta+=(meta?" · ":"")+"Blocked: "+blocker;
-    pending.update({content:text,pending:false,error:Boolean(blocker),widgetRequestId:result.dispatch==="dragonzpyder_first_party"&&state.nativeCapabilities.request_ledger_enabled===true&&!blocker?requestId:undefined,meta,receipts:trusted?result.execution_receipts:null,mcpConnectionRequest:result.dispatch==="dragonzpyder_first_party"?result.mcp_connection_request:undefined,workflowDraft:result.dispatch==="dragonzpyder_first_party"&&result.request_id===requestId?result.workflow_draft:undefined,sourceHashes:result.dispatch==="dragonzpyder_first_party"?result.research_evidence?.answer_source_hashes:undefined,mcpAppResults:result.dispatch==="dragonzpyder_first_party"&&result.request_id===requestId&&!blocker?validMcpAppResults(result.mcp_app_results):[],workspaceCards:result.dispatch==="dragonzpyder_first_party"&&result.request_id===requestId&&!blocker?result.workspace_cards:[],artifacts:[...(trusted&&Array.isArray(result.artifacts)?result.artifacts:[]),...nativeFileReference(result,requestId)],continuationAvailable:result.dispatch==="dragonzpyder_first_party"&&result.request_id===requestId&&result.status==="incomplete"&&result.continuation_available===true,recoveryRequiresReconciliation:result.recovery_requires_reconciliation===true,approval:result.approval_id?openApprovals:null});
+    pending.update({content:text,pending:false,error:Boolean(blocker),widgetRequestId:result.dispatch==="dragonzpyder_first_party"&&state.nativeCapabilities.request_ledger_enabled===true&&!blocker?requestId:undefined,meta,receipts:trusted?result.execution_receipts:null,mcpConnectionRequest:result.dispatch==="dragonzpyder_first_party"?result.mcp_connection_request:undefined,workflowDraft:result.dispatch==="dragonzpyder_first_party"&&result.request_id===requestId?result.workflow_draft:undefined,sourceHashes:result.dispatch==="dragonzpyder_first_party"?result.research_evidence?.answer_source_hashes:undefined,mcpAppResults:result.dispatch==="dragonzpyder_first_party"&&result.request_id===requestId&&!blocker?validMcpAppResults(result.mcp_app_results):[],workspaceCards:result.dispatch==="dragonzpyder_first_party"&&result.request_id===requestId&&!blocker?result.workspace_cards:[],artifacts:[...(trusted&&Array.isArray(result.artifacts)?result.artifacts:[]),...nativeFileReference(result,requestId)],projectDeletionReview:nativeProjectDeletionReference(result,requestId),fileCleanupReview:nativeLifecycleReference(result,requestId,"personal.files.cleanup_review"),connectionLifecycleReview:nativeLifecycleReference(result,requestId,"personal.connections.review"),continuationAvailable:result.dispatch==="dragonzpyder_first_party"&&result.request_id===requestId&&result.status==="incomplete"&&result.continuation_available===true,recoveryRequiresReconciliation:result.recovery_requires_reconciliation===true,approval:result.approval_id?openApprovals:null});
     // Best-effort receipt after applying a persisted native response to client state.
     // Never delay completion, retry execution, or acknowledge a different session.
     if(result.dispatch==="dragonzpyder_first_party"&&result.request_id===requestId&&state.session===requestSession){
@@ -913,6 +956,7 @@ async function sendMessage(message, { companion = false, fromComposer = false, w
       }
       clientActivity("response_applied");
       const appliedMs=Math.round(performance.now()-deliveryStart);
+      diagnosticEvent("response_applied",{surface:"chat",outcome:"returned",request_id:requestId,duration_ms:appliedMs});
       const metrics=appliedMs<=3600000?{first_delta_ms:firstDeltaMs,applied_ms:appliedMs,visible_at_apply:document.visibilityState==="visible"&&ownsView()}:{};
       void api("/dz/v2/personal/requests/"+encodeURIComponent(requestId)+"/delivery-receipt",{method:"POST",body:metrics}).catch(()=>{});
     }
@@ -942,6 +986,7 @@ async function sendMessage(message, { companion = false, fromComposer = false, w
     if(state.session!==requestSession)return;
     progress.finish(null,error);
     clientActivity("request_unconfirmed");
+    diagnosticEvent("request_unconfirmed",{surface:"chat",outcome:"unknown",request_id:requestId});
     pending.update({pending:false,error:true});
     // The draft is recoverable on an ordinary failure, but never restore an
     // uncertain-delivery request where pressing Send could duplicate an action.
@@ -1259,6 +1304,6 @@ void bootstrapAuth();
 
 listen(window,"dragonzpyder:mesh-disabled",()=>{ if(state.conversationId)openConversation(state.conversationId, { archived: state.archiveSelected });else showEmptyState(); });
 
-activeController=()=>{unsubscribeIntent();discardAllRuns();lifetime.abort();resizeObserver?.disconnect();clearInterval(workflowWatchTimer);clearTimeout(showToast.timer);activeController=null;};
+activeController=()=>{stopFrontendDiagnostics();unsubscribeIntent();discardAllRuns();lifetime.abort();resizeObserver?.disconnect();clearInterval(workflowWatchTimer);clearTimeout(showToast.timer);activeController=null;};
 return activeController;
 }
