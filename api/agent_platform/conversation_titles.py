@@ -297,7 +297,7 @@ def _review_generated_title(value: object,seed: TitleSeed) -> tuple[str|None,str
         if word[0].isupper() and base not in _ALLOWED_BRANDS and base not in _PUBLIC_NAMES:
             # Title case is not evidence of a name. Normalize grounded words
             # from any sanitized objective; unknown capitalized names still fail.
-            reviewed=base in _TITLE_FUNCTION_WORDS or base in _TITLE_CONCEPT_WORDS or base in _TITLE_FRAMING or bool(_normalized_words(base)&source_words)
+            reviewed=(base in _TITLE_FUNCTION_WORDS or base in _FIRST_WORDS or base in _TITLE_CONCEPT_WORDS or base in _TITLE_FRAMING or base.removesuffix("s") in _TITLE_FRAMING or bool(_normalized_words(base)&source_words))
             if not reviewed:return None,"unexpected_name"
             if i:word=word.lower()
         result.append(word)
