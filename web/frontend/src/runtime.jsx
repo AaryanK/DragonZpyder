@@ -1,3 +1,4 @@
+import {diagnosticHttp} from "./frontend-diagnostics.js";
 import React, { createContext, useContext } from "react";
 import {savePersonalDraft} from "./draft-storage.js";
 
@@ -51,10 +52,13 @@ export async function requestJson(path,{method="GET",body,csrf=true,csrfToken=nu
     headers[firstParty&&path.startsWith("/dz/")?"X-DZ-CSRF":"X-CSRF-Token"]=token||"";
   }
   let response;
+  const observedStart=typeof performance!=="undefined"?performance.now():0;
+  const observedRequestId=path==="/dz/v2/personal/chat"?body?.request_id:path.match(/^\/dz\/v2\/personal\/requests\/([0-9a-f-]{36})(?:\/delivery-receipt)?$/i)?.[1];
   try{response=await fetch(path,{method:upper,headers,body:body===undefined?undefined:JSON.stringify(body),credentials:"same-origin",redirect:"error",cache:"no-store",signal});}
-  catch(error){if(error.name==="AbortError")throw error;throw new ApiError("Could not reach DragonZpyder: "+error.message,{code:"NETWORK_ERROR",retryable:true});}
-  const raw=await response.text();let payload={};
-  if(raw){try{payload=JSON.parse(raw);}catch{payload={detail:raw};}}
+  catch(error){if(firstParty)diagnosticHttp(path,observedStart,{outcome:error.name==="AbortError"?"cancelled":"failed",category:error.name==="AbortError"?"abort":"network_error",requestId:observedRequestId});if(error.name==="AbortError")throw error;throw new ApiError("Could not reach DragonZpyder: "+error.message,{code:"NETWORK_ERROR",retryable:true});}
+  let raw;try{raw=await response.text();}catch(error){if(firstParty)diagnosticHttp(path,observedStart,{status:response.status,outcome:"failed",category:"network_error",requestId:observedRequestId});throw error;}let payload={},parseFailed=false;
+  if(raw){try{payload=JSON.parse(raw);}catch{payload={detail:raw};parseFailed=true;}}
+  if(firstParty)diagnosticHttp(path,observedStart,{status:response.status,outcome:response.ok&&!parseFailed?"returned":"failed",category:!response.ok?"http_error":parseFailed?"parse_error":undefined,requestId:observedRequestId});
   if(!response.ok)throw errorDetail(payload,response.status);
   return payload;
 }

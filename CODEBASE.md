@@ -79,3 +79,9 @@ See [the product-neutral runtime proposal](docs/product-neutral-runtime-design.m
 ### Reviewed memory and project management
 
 Personal Projects now exposes an owner-scoped deletion impact preview. The DELETE endpoint requires a fresh preview digest and explicit confirm; retained chats and blocked dependencies are verified, with no unsafe legacy fallback.
+
+
+
+### Frontend session diagnostics preview
+
+See [browser session diagnostics](docs/frontend-session-diagnostics.md) for optional consent, bounded browser observations and audited admin/request drilldown. Not an execution receipt, session replay or deployed claim.

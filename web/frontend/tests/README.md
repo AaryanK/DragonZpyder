@@ -68,3 +68,7 @@ First-paint regression: `app-boot.spec.js` tests the compiled /app prerender bef
 ### Reviewed memory and project management
 
 native-routing.spec.js includes synthetic mobile memory consent/profile failure and keyboard project deletion tests for dependency block, stale review, confirmation and retained chat. No production user data or actual live mutations are used.
+
+
+
+[frontend-diagnostics.spec.js](frontend-diagnostics.spec.js) exercises synthetic opted-in navigation, refresh and safe browser issues, declined consent and responsive Admin timeline.

@@ -6422,3 +6422,43 @@ Production acceptance after PR #387 showed repeated schema failures, including p
 - `web/frontend/tests/native-routing.spec.js`: Readable local preview and explicit CAS, HTML native Library preview and linked copy.
 
 - `api/agent_platform/surfaces/web.py`: Explicitly preserve no model-supplied preferences or actions; allow only the fixed reviewed local preset selector before user Save.
+
+## 2026-12-26 — Review new human-only route inventory
+
+- `docs/codebase/HUMAN_CAPABILITY_PARITY.json`: Review and classify additional native HTTP endpoints as human or runtime protocol only; no implicit model authority or permission change.
+
+
+
+## 2026-12-26 — Bounded browser session diagnostics preview
+
+- `.github/workflows/dragonzpyder-api.yml`: Include privacy/CSRF and disposable PostgreSQL session-admission, owner cross-link, replay, retention and consent tests in existing API and budget CI.
+- `api/agent_platform/frontend_diagnostics.py`: Authenticate Personal owner and CSRF through existing resolver; default-off, server-issued sessions, typed metadata, bounded transactional admission and revocation, exact owner-linkage, existing worker retention.
+- `api/agent_platform/migrations/20261226_frontend_diagnostics.sql`: Manual additive conversation DB tables with strict enum/size constraints, scoped foreign key and bounded retention indexes; not applied.
+- `api/tests/test_frontend_diagnostics.py`: Synthetic API redaction/authorization, disposable PostgreSQL owner isolation, deduplication, request linkage, consent and retention; local two tests passed, PG CI pending.
+- `api/admin_evidence.py`: Add bounded audited browser session and request-linked observation projections; pseudonymize owner reference via existing HMAC and distinguish capture-disabled or missing data.
+- `api/agent_platform/first_party_chat.py`: Advertise non-authorizing diagnostics feature flag and prune retained expired browser diagnostics with existing maintenance worker; never block chat on failure.
+- `api/main.py`: Register dedicated authenticated diagnostics router and permit exact UUID browser-session Admin evidence via existing service-authenticated read endpoint.
+- `web/main.py`: Forward only reviewed browser-session Admin views and validated UUID after existing administrator identity/role check and actor audit.
+- `web/frontend/src/frontend-diagnostics.js`: Client-side fixed-enum boot, render, navigation, HTTP result, error, pagehide events; server consent/session, bounded batches, no user content or URL capture.
+- `web/frontend/src/DiagnosticConsent.jsx`: Native profile settings consent control; default unavailable, explicit toggle, revoke removes stored observations, readback required; no new tracking before consent.
+- `web/frontend/src/AccountTemplate.jsx`: Expose diagnostic consent within authenticated Data and privacy settings with owner lifecycle; no anonymous session capture.
+- `web/frontend/src/PersonalTemplate.jsx`: Emit fixed shell/theme/surface React render and transition metadata; no DOM, user labels or screen recording.
+- `web/frontend/src/admin.jsx`: Browser session listing, exact timeline, first observed issue and correlated request drilldown in existing Admin evidence view, not proof of root cause or closure.
+- `web/frontend/src/main.jsx`: Initialize fixed pre-consent boot prelude for authenticated app/account path and report hydration categories, never raw errors.
+- `web/frontend/src/runtime.jsx`: Classify only reviewed first-party request families, HTTP status/timing/failure; no full paths or payloads, no retry or behavior change.
+- `web/frontend/src/workspace-controller.js`: Start diagnostics only for verified native identity and enabled feature, stop on owner change; explicit stream receipt and response/error categorization independent of execution authority.
+- `web/frontend/playwright.config.mjs`: Include synthetic frontend diagnostic regressions in existing browser test matrix.
+- `web/frontend/tests/frontend-diagnostics.spec.js`: Mock browser opt-in/decline, reload, navigation, allowlisted failure, pagehide, responsive Admin timeline and exact request link.
+- `web/privacy.html`: Disclose only the gated optional diagnostic categories, authorized troubleshooting access, default-off consent and retention/removal choice.
+
+## 2026-12-26 — Browser diagnostics consent compatibility
+- `web/frontend/src/AccountTemplate.jsx`: Preserve the existing data/privacy resource layout and show a compact truthful status when optional diagnostics is unavailable; enabled-account revocation remains visible even with platform collection off.
+- `web/frontend/src/DiagnosticConsent.jsx`: Keep explicit consent, bounded disclosure and authoritative readback; reject malformed preferences and preserve status after revocation.
+- `web/frontend/tests/frontend-diagnostics.spec.js`: Exercise explicit Settings opt-in/out at both widths, disabled-platform revocation and transport failure without opening a diagnostic session.
+- `web/frontend/tests/native-routing.spec.js`: Preserve all sixteen fixed visual reference checks, explicitly verify unavailable diagnostics in the platform-disabled Settings fixture.
+- `web/account.css`: Explicit opt-in control keeps a 44px labelled target and readable inline label on both desktop and mobile; no visual changes when unavailable.
+
+## 2026-12-26 — Narrow Settings diagnostics status
+- `web/frontend/src/DiagnosticConsent.jsx`: Short visible unavailable status with explicit full diagnostic label/title avoids wrapping the mobile privacy footer; no change to available consent or disabled-but-opted-in revocation.
+- `web/frontend/tests/frontend-diagnostics.spec.js`: Assert visible compact status and full unavailable title rather than reducing consent or revoke coverage.
+- `web/frontend/tests/native-routing.spec.js`: Preserve all existing fixed screenshot gates; verify compact visible and fully labelled status in disabled platform Settings.

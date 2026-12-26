@@ -215,3 +215,7 @@ McpAppHost.jsx implements the official ext-apps 2.1.0 AppBridge over double opaq
 ### Reviewed memory and project management
 
 Personal Memory separates saved records and verified consent, while ProjectDeletionReview.jsx renders a current impact preview and exact confirmed receipt. Unknown outcomes require inventory refresh; do not replay them. Both management surfaces use responsive V4 layout tokens.
+
+
+
+[frontend-diagnostics.js](frontend-diagnostics.js) and [DiagnosticConsent.jsx](DiagnosticConsent.jsx) implement optional, server-consented browser diagnostics, independent of the request lifecycle; admin.jsx provides bounded session/request evidence.

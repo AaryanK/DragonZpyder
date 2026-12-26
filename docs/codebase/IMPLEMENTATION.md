@@ -921,3 +921,9 @@ Retire legacy Admin panels only after exact bookmark, search, role authorization
 ### Reviewed memory and project management
 
 Personal Projects deletion is a reviewed two-step API: GET /v2/personal/projects/{project_id}/deletion-preview then DELETE with expected_digest and confirm:true. The locked snapshot binds membership, layout/plan revisions, and incoming dependencies. Unknown cascades or changed impact stop the action. Saved memory records and recall permissions remain separate and are read back after confirmed changes.
+
+
+
+### Browser diagnostics preview
+
+The main app reports fixed boot/render/navigation, reviewed HTTP outcome and response observations to the authenticated server-issued browser diagnostic session after per-account consent. Existing request delivery receipt remains authoritative for client acknowledgment; no tool, model or workflow side effects derive from diagnostics. Admin browser evidence reads the optional conversation-store tables and checks exact owner-scoped request linkage. See [rollout and limits](../frontend-session-diagnostics.md).
