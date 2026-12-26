@@ -695,6 +695,21 @@ def test_published_conversation_artifact_scope_real_postgres(monkeypatch):
             fid=UUID(final["id"])
             listed=await artifacts.published_conversation_artifacts(db,owner=owner,run_id=current,conversation_id=conversation)
             assert {item["id"] for item in listed}=={str(fid),streamed["id"]}
+            # The Gmail adapter resolves the same published conversation grant;
+            # no file bytes are retained in the pending review.
+            from contextlib import asynccontextmanager
+            from agent_platform.mcp_artifact_binding import prepare_binding,GMAIL_ENDPOINT
+            from agent_platform.google_workspace_mcp import ISSUER
+            @asynccontextmanager
+            async def attachment_db():yield db
+            policy={"provider":"googlegmail","endpoint":GMAIL_ENDPOINT,"issuer":ISSUER,"mode":"sdk_auto","tool":"send_message"}
+            args={"to":["fixture@example.test"],"subject":"Fixture","body":"Fixture"}
+            binding=await prepare_binding(policy,args,[str(fid)],db_factory=attachment_db,**scope)
+            assert binding["files"][0]["id"]==str(fid) and "content" not in binding["files"][0]
+            for bad_id,bad_scope in ((hidden["id"],{}),(str(fid),{"conversation_id":other_conversation}),
+                                     (str(fid),{"owner":owner+"-other"})):
+                with pytest.raises(PermissionError):
+                    await prepare_binding(policy,args,[bad_id],db_factory=attachment_db,**{**scope,**bad_scope})
             assert (await artifacts.get_for_run(db,file_id=fid,**scope))[1]==b"fixture video bytes"
             assert (await artifacts.get_for_run(db,file_id=UUID(streamed["id"]),**scope))[1]==b"verified streamed bytes"
             for bad_scope in ({"conversation_id":other_conversation},{"owner":owner+"-other"},{"conversation_id":None}):

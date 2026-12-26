@@ -48,6 +48,13 @@ def unified_mcp_tool(delegated_tools):
             and set(contact_query["arguments"])=={"query","maxResults"}):
         contact_query=None
 
+    attachment_route=(getattr(bound.get("search_tools"),"metadata",None) or {}).get("dz_mcp_attachment_send_route")
+    if not (isinstance(attachment_route,dict) and attachment_route.get("service")=="googlegmail"
+            and attachment_route.get("tool_name")=="send_message"
+            and (attachment_route.get("provider_id") is None or re.fullmatch(r"c[a-f0-9]{30}",str(attachment_route["provider_id"])))
+            and type(attachment_route.get("recipient_confirmed")) is bool and type(attachment_route.get("file_ready")) is bool):
+        attachment_route=None
+
     # Exact descriptions observed in this run. Bind a later preparation to the
     # same described schema without another model call or new authority.
     action_schemas={}
@@ -221,4 +228,21 @@ def unified_mcp_tool(delegated_tools):
     if calendar_day:
         mcp.description+="\nFor this explicit local-day agenda, use list_events on the primary calendar with these exact local range arguments, no calendar inventory or semantic search: "+json.dumps(calendar_day["arguments"],separators=(",",":"))
     mcp.handle_tool_error = True
+    if attachment_route:
+        # Unlike search_tools (reviewed reads), this is an exact authorized
+        # action route hint. A live description must still prove the schema.
+        contact=attachment_route.get("contact")
+        if not attachment_route["recipient_confirmed"]:
+            mcp.description+="\nThe user requested an email attachment but has not confirmed the exact recipient address in this turn."
+            if (isinstance(contact,dict) and contact.get("service")=="googlepeople" and contact.get("tool_name")=="search_contacts"
+                    and re.fullmatch(r"c[a-f0-9]{30}",str(contact.get("provider_id","")))
+                    and isinstance(contact.get("arguments"),dict) and set(contact["arguments"])=={"query","maxResults"}):
+                mcp.description+=" Use invoke_tool for this exact authorized Contacts candidate lookup: "+json.dumps({"provider_id":contact["provider_id"],"tool_name":"search_contacts","arguments":contact["arguments"]},separators=(",",":"))+"."
+            mcp.description+=" Present the result and ask the user to confirm the intended email address in a new turn. Do not send or prepare an action on an inferred identity."
+        if not attachment_route["file_ready"]:
+            mcp.description+="\nNo unambiguous ready selected or published conversation file was confirmed for this attachment. Ask the user to select the exact file. Do not send a plain-email substitute."
+        if attachment_route["provider_id"] is None:
+            mcp.description+="\nNo unique authorized Gmail account for this action was admitted. Ask the user to select or connect it; do not guess."
+        elif attachment_route["recipient_confirmed"] and attachment_route["file_ready"]:
+            mcp.description+="\nFor this confirmed-recipient attachment request, directly describe_mcp_action with provider_id="+attachment_route["provider_id"]+", tool_name=send_message; do not repeat read catalog searches. Require the described Gmail attachment adapter and exact live schema. Then prepare_mcp_action with artifact_ids for the exact selected/committed file(s), omit inline attachment bytes and arguments.attachments. This prepares an inert exact recipient/body/file approval. Do not report sent until its approval and receipt exist."
     return [mcp]
