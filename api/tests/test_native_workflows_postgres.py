@@ -638,6 +638,42 @@ def test_workspace_saved_state_real_postgres_concurrency_and_workflow_readback()
                     await chat._write_workspace_values(db,owner,cid,rid,path,digest,
                         chat.WorkspaceValuesPatch(expected_revision=3,values=["0","1"],value_kind="toggle"))
                 assert exc.value.status_code==409
+                # The budget workbench is four exact conversation-bound scalar
+                # datasets, saved in the existing all-or-nothing CAS transaction.
+                labels=["Salary","Rent","Groceries"]+[""]*13
+                kinds=["income","expense","expense"]+["hidden"]*13
+                planned=["1500","700","250"]+["0"]*13
+                scenario=["1500","700","300"]+["0"]*13
+                budget=[]
+                for i,(name,kind,values) in enumerate((("labels","text",labels),("types","text",kinds),
+                                                        ("plan","numeric",planned),("scenario","numeric",scenario))):
+                    schema_json=json.dumps({"version":7,"type":"workspace_sheet","title":"Monthly budget "+name,
+                        **({"value_kind":"text"} if kind=="text" else {}),
+                        "items":[{"label":"Budget row "+str(j+1).zfill(2),"value":v if kind=="text" else int(v)}
+                                 for j,v in enumerate(values)]},separators=(",",":"))
+                    budget.append({"request_id":rid,"path":"1."+str(i),
+                        "digest":hashlib.sha256(schema_json.encode()).hexdigest(),"expected_revision":0,
+                        "values":values,"value_kind":kind,"schema_json":schema_json})
+                saved_budget=await chat._write_workspace_batch(db,owner,cid,chat.WorkspaceBatchPatch(datasets=budget))
+                assert len(saved_budget["datasets"])==4
+                assert all(item["revision"]==1 for item in saved_budget["datasets"])
+                for item in budget:item["expected_revision"]=1
+                budget[2]["values"]=["1500","700","300"]+["0"]*13
+                # A stale unchanged scenario is a fence on the entire composite save.
+                budget[3]["expected_revision"]=0
+                with pytest.raises(HTTPException) as conflict:
+                    await chat._write_workspace_batch(db,owner,cid,chat.WorkspaceBatchPatch(datasets=budget))
+                assert conflict.value.status_code==409
+                budget_key=await chat._workspace_value_key(db,owner,cid,rid,"1.2",budget[2]["digest"])
+                assert await chat._read_workspace_values(db,budget_key)=={"revision":1,"values":planned}
+                budget[3]["expected_revision"]=1
+                saved_budget=await chat._write_workspace_batch(db,owner,cid,chat.WorkspaceBatchPatch(datasets=budget))
+                assert [item["revision"] for item in saved_budget["datasets"]]==[1,1,2,1]
+                assert await chat._read_workspace_values(db,budget_key)=={"revision":2,"values":budget[2]["values"]}
+                for outsider,conversation in (("other-owner",cid),(owner,other)):
+                    with pytest.raises(HTTPException) as denied:
+                        await chat._workspace_value_key(db,outsider,conversation,rid,"1.2",budget[2]["digest"])
+                    assert denied.value.status_code==404
         finally:
             await root.execute('DROP SCHEMA IF EXISTS "'+schema+'" CASCADE')
             await root.close()

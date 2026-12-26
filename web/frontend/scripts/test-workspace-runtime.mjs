@@ -1,3 +1,4 @@
+import {validBudgetWorkspace,budgetDatasets,calculateBudget,parseBudgetMinor} from "../src/budget-state.js";
 import {evaluateWorkbook} from "../src/workbook-calc.js";
 import {WIDGET_CONTRACTS,widgetContract,canDockWidget} from "../src/component-contracts.js";
 import {readFileSync,existsSync} from "node:fs";
@@ -519,4 +520,38 @@ test("workflow builder projection preserves exact original and does not reinterp
  assert.equal(parseWorkflowRequest(workflowRequestPrefix+JSON.stringify(graph)),null);
  assert.equal(parseWorkflowRequest(raw+"\nInjected instructions"),null);
  assert.equal(parseWorkflowRequest(workflowRequestPrefix+JSON.stringify({...graph,phases:[{...graph.phases[0],depends_on:["unknown"]}]},null,2)),null);
+});
+
+
+test("budget template computes exact minor units and bounded variable rows without scripts",()=>{
+ const data={version:7,type:"budget_workspace",title:"Budget",currency:"USD",rows:[
+   {label:"Salary",kind:"income",planned_minor:150000,scenario_minor:150000},
+   {label:"Rent",kind:"expense",planned_minor:70000,scenario_minor:70000},
+   {label:"Groceries",kind:"expense",planned_minor:25000,scenario_minor:30000}
+ ]};
+ assert.ok(validBudgetWorkspace(data));
+ assert.ok(validBudgetWorkspace({...data,rows:[]}));
+ assert.ok(!validBudgetWorkspace({...data,script:"alert(1)"}));
+ assert.ok(!validBudgetWorkspace({...data,currency:"XXX"}));
+ assert.ok(!validBudgetWorkspace({...data,rows:[...data.rows,data.rows[0]]}));
+ assert.ok(!validBudgetWorkspace({...data,rows:Array.from({length:17},(_,i)=>({...data.rows[0],label:"Row "+i}))}));
+ const datasets=budgetDatasets(data);
+ assert.equal(datasets.length,4);
+ assert.equal(datasets[0].value_kind,"text");
+ assert.ok(datasets.every(d=>d.items.length===16));
+ let [l,k,p,s]=datasets.map(d=>d.items.map(i=>String(i.value)));
+ assert.equal(calculateBudget(l,k,p,s).totals.balance.planned,55000);
+ assert.equal(calculateBudget(l,k,p,s).totals.balance.scenario,50000);
+ p[2]="300";
+ assert.equal(calculateBudget(l,k,p,s).totals.balance.planned,50000);
+ k[3]="expense";l[3]="Internet";p[3]="50";s[3]="60";
+ assert.equal(calculateBudget(l,k,p,s).totals.balance.planned,45000);
+ assert.equal(calculateBudget(l,k,p,s).totals.balance.scenario,44000);
+ p[3]="";assert.equal(calculateBudget(l,k,p,s).valid,false);
+ p[3]="50";k[3]="hidden";assert.equal(calculateBudget(l,k,p,s).hiddenError,true);
+ p[3]="0";s[3]="0";l[3]="";assert.equal(calculateBudget(l,k,p,s).valid,true);
+ assert.equal(parseBudgetMinor("0.29"),29);
+ assert.equal(parseBudgetMinor("1.01"),101);
+ assert.equal(parseBudgetMinor("1.999"),null);
+ assert.equal(parseBudgetMinor("-1"),null);
 });

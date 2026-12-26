@@ -414,6 +414,79 @@ async def native_tool_submit(alias:str,payload:NativeToolSubmit,request:Request)
         raise HTTPException(503,"Tool outcome unavailable; inspect approvals or provider state before another submission") from None
 
 
+class WorkspaceCardAction(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    conversation_id:UUID
+    request_id:UUID
+    source_ref:str=Field(pattern=r"^[a-f0-9]{64}$")
+    action:Literal["read_message","edit_event_title"]
+    title:str|None=Field(default=None,max_length=200)
+
+
+@router.post("/workspace-card-action")
+async def workspace_card_action(payload:WorkspaceCardAction,request:Request):
+    """Restricted owner/session-bound result selection. Never execute writes."""
+    _app_gate()
+    owner,_=await _session(request,changing=True)
+    manager=_manager(request)
+    from .first_party_chat import _conversation_db
+    from .workspace_card_actions import lookup,operation
+    from .google_workspace_mcp import endpoint
+    from .mcp_broker import input_schema,schema_digest,validate_arguments,invoke_granted_mcp_tool
+    from .mcp_managed_catalog import _redact
+    from .workspace_results import cards
+    from dataclasses import asdict
+    try:
+        async with _conversation_db() as db:
+            binding=await lookup(db,owner,payload.conversation_id,payload.request_id,payload.source_ref)
+        tool_name,args,action_type=operation(binding,payload.action,payload.title)
+        alias=binding["account"]
+        policy=await _native_tool_policy(manager,owner,alias,include_live=action_type=="action",strict_live=action_type=="action")
+        permission=policy.get(tool_name)
+        if (action_type=="read" and permission!="read") or (action_type=="action" and permission not in {"review","dynamic_review"}):
+            raise ConnectionDenied("Exact source operation unavailable")
+        grant,tool=await _native_tool_resolve(manager,owner,alias,tool_name,permission)
+        if grant.url!=endpoint(binding["service"]):
+            raise ConnectionDenied("Source account changed provider")
+        schema=input_schema(tool)
+        props=schema.get("properties") if isinstance(schema,dict) else None
+        # No guessing alternate argument names or relying on permissive unknown
+        # properties: the exact supported operation must exist in live schema.
+        if not isinstance(props,dict) or not all(k in props for k in args):
+            raise ValueError("Unsupported live source schema")
+        validate_arguments(tool,args)
+        sha=schema_digest(schema)
+        secret=grant.headers.get("Authorization","")[7:]
+        if secret and secret in json.dumps(args):
+            raise ConnectionDenied("Unsafe source argument")
+        if action_type=="action":
+            from .mcp_actions import prepare,digest
+            key=digest({"request":str(payload.request_id),"source":payload.source_ref,"action":payload.action,"args":args})
+            approval=await prepare(manager,owner=owner,alias=alias,capability=tool_name,arguments=args,
+                conversation_id=payload.conversation_id,origin_request_id=payload.request_id,
+                expected_schema_sha256=sha,source_selection_key=key,**({"dynamic":True} if permission=="dynamic_review" else {}))
+            return JSONResponse({"kind":"review","approval":approval},headers={"Cache-Control":"no-store"})
+        outcome=await invoke_granted_mcp_tool(tools=[tool],provider_id=alias,capability_id=tool_name,
+            approved_ids=grant.capability_ids,unattended_read_ids=grant.capability_ids,arguments=args,
+            expected_schema_sha256=sha,timeout_seconds=30)
+        safe=_redact(outcome.result,secret)
+        rows=cards("gmail",tool_name,args,safe)
+        # Require the provider's observed message to match the selected ID.
+        from .workspace_results import result_object
+        actual=result_object(safe)
+        if not isinstance(actual,dict) or actual.get("id")!=binding["item"] or len(rows)!=1:
+            raise ValueError("Selected message not confirmed")
+        return JSONResponse({"kind":"read","receipt":asdict(outcome.receipt),"card":rows[0]},headers={"Cache-Control":"no-store"})
+    except HTTPException:
+        raise
+    except (ConnectionDenied,PermissionError):
+        raise HTTPException(403,"Exact source operation not authorized") from None
+    except ValueError:
+        raise HTTPException(409,"Source or provider schema unavailable; refresh the original result") from None
+    except Exception:
+        raise HTTPException(503,"Operation outcome unavailable; inspect existing approvals before repeating") from None
+
+
 @router.get("/providers")
 async def providers(request: Request):
     _enabled()

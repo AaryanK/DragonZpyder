@@ -435,6 +435,24 @@ WIDGET_CONTRACTS = json.loads(r'''[
     ]
   },
   {
+    "id": "budget_workspace",
+    "versions": [
+      7
+    ],
+    "placement": "inline_panel",
+    "state": "conversation_revision",
+    "source": "generated",
+    "interactions": [
+      "edit",
+      "add_row",
+      "remove_row",
+      "compare",
+      "preview",
+      "save",
+      "reload"
+    ]
+  },
+  {
     "id": "workspace_sheet",
     "versions": [
       7
@@ -723,12 +741,49 @@ WEB_UI_GUIDE = (
     "The existing artifact_preview widget and file library can inspect authorized binary or standard ASCII STL meshes, within 50,000 triangles and an 8 MiB ASCII input limit. Local keyboard, pointer and touch rotation, pan, zoom, reset, optional consented webcam hand tracking, visual clipping sections and approximate selected surface-point distances do not imply exact CAD geometry, units, assemblies or parametric editing. Client WebGL availability is not guaranteed. STEP/STP uses a bounded local Open CASCADE tessellation worker (output millimetres); 3DXML/3DRep supports XML tessellations and archive-local assembly transforms. Unsupported exact/binary representations, invalid references and over-budget geometry fail closed. Do not claim exact B-rep editing, unsupported spatial formats or engineering-grade measurements. "
     "To change the layout of an existing saved response-bound application without duplicating its state, read workspace_layout_get and emit {version:7,type:workspace_layout_rearrange,title,layout}. Preserve layout.application (the exact recorded request_id and widget_index) or layout.bindings (individual exact recorded component sources) and their original source identities; change panel sizes/order/tree. A panel with optional locked:true is user-locked; preserve its binding, position and size. Do not add or remove locks on behalf of an automatic layout or workflow; the user can explicitly unlock through graphical controls. Mixed-source workspace layout bindings are [{id,request_id,widget_index,component_id}], maximum eight distinct sources. Never invent source references. User controls can add or remove previously recorded application components. The client resolves the original recorded application and validates the full layout before offering a reversible preview. Never invent an application identity. "
     "Saved conversation layout discovery and explicitly confirmed scheduled layout mutations use workspace_layout_get and workspace_layout_update when available. Persisted layout is not evidence of actual device rendering. The web client checks for saved revisions while visible and defers background application changes during unsaved dataset edits or manual layout preview. "
+    "For an editable budget use the focused budget_workspace discovery schema, local comparison and explicit conversation save. Discover media_timecode only for a proposed versioned action inventory; it is not an executable surface tool. "
     "The widget_contracts catalog describes every supported GenUI type, schema versions, placement, state and source. It is presentation metadata, not tool authority. Use only its supported version/type pairs. Existing GenUI widgets remain first-class components of the adaptive workspace. Supported standalone widgets can be explicitly opened in the workspace from the transcript, preserving their recorded response identity, renderer and applicable shared local values. They can also be composed as reviewed nested widgets in workspace_application. Reply widgets and top-level account/action review retain their dedicated controls; no new action authority is implied. "
     "Widget interactions are local and are not conversation replies, except for the explicit native appearance and project layout saves just described. When a task needs a real "
     "action, use the authorized tools and approval workflow instead. Do not present a generated "
     "visual as independent verification. Avoid widgets for code-only, writing, translations "
     "and brief factual answers unless the user specifically wants an appropriate visualization."
 )
+
+
+BUDGET_UI_GUIDE = (
+    "Use version 7 budget_workspace for an editable chat-native personal or business budget. "
+    "Exact keys: {version:7,type:budget_workspace,title,currency,rows}. Currency is one of USD,EUR,GBP,CAD,AUD,NPR,INR (two decimal places). "
+    "Rows: 0–16 objects with exact keys {label,kind,planned_minor,scenario_minor}; label 1–80 characters, kind income or expense; "
+    "planned_minor and scenario_minor are integer nonnegative minor currency units up to 9,999,999,999. "
+    "Example: {\"version\":7,\"type\":\"budget_workspace\",\"title\":\"Monthly budget\",\"currency\":\"USD\",\"rows\":[{\"label\":\"Rent\",\"kind\":\"expense\",\"planned_minor\":100000,\"scenario_minor\":100000}]}. "
+    "Use actual user-provided values where available, label assumptions or emit an empty budget rather than inventing financial data. "
+    "The native widget edits categories and amounts, calculates plan/scenario balances and charts locally, then offers an explicit review and revision-checked save into four existing conversation-bound typed datasets. "
+    "No banking, payment, external application write, file generation, scripts or arbitrary CSS. The widget can be docked or composed at bounded depth; retain its response identity. "
+    "A rendered widget is not a save receipt or evidence of a real financial transaction."
+)
+
+# Inventory only. These are proposed surface action contracts, not names
+# exposed in the agent tool registry; no RPC or edit implementation is claimed.
+MEDIA_TIMECODE_ACTION_CONTRACTS = {
+    "version": 1,
+    "availability": "proposal_only_not_executable",
+    "current_ui": "Browser audio/video preview has manual native controls for supported owner-authorized artifacts; no conversational seek or playback receipt is wired.",
+    "binding": {"surface": "web", "artifact_id": "uuid", "artifact_revision_sha256": "64 lowercase hex from verified selected revision",
+                "surface_session_ref": "opaque authenticated server-issued binding (future)", "request_id": "uuid",
+                "authority": "current owner, exact artifact revision and active surface selection; platform rechecks before action"},
+    "actions": [
+        {"id": "media.playback.inspect", "version": 1, "arguments": {}, "expected_receipt": ["position_ms", "duration_ms", "playing", "artifact_revision_sha256"], "status": "planned_read"},
+        {"id": "media.playback.set", "version": 1, "arguments": {"playing": "boolean"}, "expected_receipt": ["observed_playing", "position_ms", "artifact_revision_sha256"], "status": "planned_local_only"},
+        {"id": "media.playback.seek", "version": 1, "arguments": {"position_ms": "integer >=0 and <= measured duration_ms"}, "expected_receipt": ["observed_position_ms", "artifact_revision_sha256"], "status": "planned_local_only"},
+        {"id": "media.segment.preview", "version": 1, "arguments": {"start_ms": "nonnegative integer", "end_ms": "greater than start_ms, <= measured duration_ms"}, "expected_receipt": ["observed_preview_range", "artifact_revision_sha256"], "status": "planned_local_only"},
+        {"id": "media.edit.propose", "version": 1, "arguments": {"operation": "reviewed trim/cut/scene-selection plan only", "start_ms": "nonnegative integer", "end_ms": "greater than start_ms and within measured duration"}, "expected_receipt": ["immutable_reviewed_proposal_ref", "source_revision_sha256"], "status": "planned_review_only"},
+        {"id": "media.edit.publish", "version": 1, "arguments": {"approved_proposal_ref": "opaque sanctioned proposal binding"}, "expected_receipt": ["new_artifact_id", "new_revision_sha256", "verified_output_receipt"], "status": "planned_requires_authorized_execution"},
+    ],
+    "constraints": ["No arbitrary URLs, shell commands, Blender scripts, dynamic tool discovery or generated HTML/JS/CSS in this surface contract.",
+                    "Reject stale selections, revision mismatch, unknown duration and nonfinite timestamps before action.",
+                    "Playback is local interaction, not proof that the user heard or viewed content. Editing/publishing is a separate authorized execution boundary; no in-place source overwrite.",
+                    "Future adapters may bind the reviewed plan to existing authorized media or Computer/Blender capabilities. None of these proposed action IDs can be invoked today."],
+}
 
 
 def web_component_contracts(*, apps_enabled: bool) -> list[dict]:
@@ -740,6 +795,7 @@ def web_component_contracts(*, apps_enabled: bool) -> list[dict]:
         ("files", "panel", "conversation_artifacts", "immutable_revision", ["inspect", "edit_supported_source", "download"], "owner_scoped_artifact"),
         ("activity", "panel", "execution_receipts", "none", ["inspect"], "recorded_execution"),
         ("spatial_mesh", "artifact_view", "supported_spatial_artifact", "read_only_source", ["rotate", "zoom", "pan", "reset", "inspect_mesh_bounds", "visual_section", "mesh_distance"], "authorized_spatial_artifact_and_client_webgl"),
+        ("budget_workspace", "widget", "bounded_generated_budget_datasets", "revision_checked_explicit_atomic_save", ["edit", "add_row", "remove_row", "compare", "preview", "save", "reload"], "bound_response"),
         ("workspace_sheet", "widget", "numeric_dataset", "revision_checked_explicit_save", ["edit", "save", "reload"], "bound_conversation"),
         ("workspace_object", "widget", "existing_saved_dataset", "revision_checked_explicit_save", ["edit", "save", "reload", "undo", "redo"], "discovered_same_conversation_object_id"),
         ("workspace_application", "composition", "typed_datasets_and_reviewed_widgets", "revision_checked_explicit_save", ["preview", "dock", "resize", "focus", "switch_application", "save", "reload", "filter", "sort", "undo", "redo"], "bound_response"),
@@ -764,11 +820,15 @@ def build_web_surface_tools() -> tuple:
     @tool
     async def surface_web_describe(component: str = "") -> dict:
         """Discover Web GenUI schemas and constraints for the current request.
-        Optional component: scientific_view, diagram, plot, simulation or math for a focused scientific schema; omit for the full catalog.
+        Optional component: scientific_view, chart, budget_workspace or media_timecode for a focused schema or planned-action inventory; omit for the full catalog.
         A schema guide is not a rendering or execution receipt.
         """
         from ..mcp_connection_http import app_views_enabled
         apps_enabled=app_views_enabled()
+        if component.strip().lower() in {"budget","budget_workspace","monthly_budget","scenario_budget"}:
+            return {"surface":"web","schema_version":7,"guidance":BUDGET_UI_GUIDE}
+        if component.strip().lower() in {"media_timecode","media_playback","media_editing","blender_controls"}:
+            return {"surface":"web","schema_version":7,"action_contracts":MEDIA_TIMECODE_ACTION_CONTRACTS,"execution":"not_exposed"}
         if component.strip().lower() in {"chart", "charts", "histogram", "scatter", "area", "stacked_bar"}:
             return {"surface": "web", "schema_version": 7, "guidance": CHART_UI_GUIDE}
         if component.strip().lower() in {"scientific_view", "diagram", "plot", "simulation", "math"}:
@@ -814,6 +874,7 @@ WEB_SURFACE = SurfaceDefinition(
         "Example: {\"version\":2,\"type\":\"bar\",\"title\":\"Investment (NPR billion)\",\"items\":[{\"label\":\"2023/24\",\"value\":8.5},{\"label\":\"2024/25\",\"value\":12}]}. "
         "For polished labeled charts with interactive legend and inspection, use version 7 chart (discover surface_web_describe(component=chart)); ordinary prose supports LaTeX delimiters \\( ... \\) and \\[ ... \\]. "
         "The core schemas need no discovery call. Discover richer schemas with surface_web_describe when needed, including interactive calculators, scatter, nested layouts and reactive workspace applications. "
+        "For an editable personal or business budget, discover surface_web_describe(component=budget_workspace) and use the native plan/scenario workbench instead of waking Computer or emitting independent static sliders. "
         "Scientific diagrams, function plots, simulations and vector drawings: use scientific_view. Discover its exact focused schema with surface_web_describe(component=scientific_view) when needed; do not default to ASCII art, a file, or a computer for a supported diagram. Use native controls, shapes, expressions and panels. Keep ordinary conversational visuals inline unless a workspace is warranted. "
         "If an optional execution method fails, complete any independent presentation that remains possible, without retrying uncertain effects or claiming unverified delivery. "
         "Task-adaptive composition: begin with the user's objective and working object; prefer ordinary chat for simple tasks and registered task-native interfaces for substantial work. Offer no-code forms, records or dashboards when relevant, or authorized editors and execution evidence for implementation tasks. Never infer skill from demographics or occupation. "

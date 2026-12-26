@@ -179,3 +179,24 @@ def test_task_adaptive_composition_guidance_reuses_existing_contracts():
     assert "Do not save inferred preferences" in web.guidance
     assert "Preserve canonical source bindings" in web.guidance
     assert [tool.name for tool in web.tools] == ["surface_web_describe"]
+
+
+def test_budget_workspace_focused_schema_and_media_inventory_do_not_grant_actions(monkeypatch):
+    from agent_platform import mcp_connection_http
+    from agent_platform.surfaces.web import build_web_surface_tools,WIDGET_CONTRACTS
+    monkeypatch.setattr(mcp_connection_http,"app_views_enabled",lambda:False)
+    tools=build_web_surface_tools()
+    assert [tool.name for tool in tools]==["surface_web_describe"]
+    budget=asyncio.run(tools[0].ainvoke({"component":"budget_workspace"}))
+    assert budget["schema_version"]==7 and "planned_minor" in budget["guidance"]
+    widget=next(entry for entry in WIDGET_CONTRACTS if entry["id"]=="budget_workspace")
+    assert widget["state"]=="conversation_revision" and widget["placement"]=="inline_panel"
+    discovery=asyncio.run(tools[0].ainvoke({}))
+    assert any(c["id"]=="budget_workspace" for c in discovery["component_contracts"])
+    media=asyncio.run(tools[0].ainvoke({"component":"media_timecode"}))
+    assert media["execution"]=="not_exposed"
+    inventory=media["action_contracts"]
+    assert inventory["version"]==1 and inventory["availability"]=="proposal_only_not_executable"
+    assert all(action["status"].startswith("planned_") for action in inventory["actions"])
+    assert inventory["binding"]["artifact_id"]=="uuid"
+    assert len(set(action["id"] for action in inventory["actions"]))==len(inventory["actions"])

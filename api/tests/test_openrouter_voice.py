@@ -142,8 +142,8 @@ def test_postgres_voice_turn_and_speech_replay_fences(monkeypatch):
                 def line(delta,finish=None):
                     return "data: "+json.dumps({"id":"gen-fixture","model":"test","choices":[{"index":0,"delta":delta,"finish_reason":finish}]})
                 yield line({"content":"Confirmed answer."},"stop")
-                # Successful compatible terminal noop vs a malformed extra delta.
-                yield line({"content":"UNCONFIRMED EXTRA TEXT"} if payload.request_id==uuid5(sid,str(bad_event)) else {})
+                # Exact repeated terminal marker vs payload masquerading as one.
+                yield line({"content":"UNCONFIRMED EXTRA TEXT"} if payload.request_id==uuid5(sid,str(bad_event)) else {},"stop")
                 yield "data: "+json.dumps({"choices":[],"usage":{"prompt_tokens":5,"completion_tokens":2}})
                 yield "data: [DONE]"
         try:

@@ -119,8 +119,11 @@ dispatch evidence does not establish absence of user intent or execution.
 
 The gateway admits a complete single-choice response only after its finish and
 SSE terminator. A bounded explicit zero-index empty/null-delta tail and usage
-receipt are compatible; duplicate finish markers, nonzero/malformed choices
-and post-finish content, tools or reasoning are rejected. Rejections carry
+receipt are compatible, including a repeated identical finish marker with a
+reviewed empty/null delta within the existing tail bound. A conflicting finish
+reason, nonzero/malformed choice or any post-finish content, tools or reasoning
+is rejected. Only after [DONE] does a normalized terminal count appear in a
+correlated fixed log observation; it is not proof of objective completion. Rejections carry
 fixed protocol reason codes into correlated gateway usage and agent diagnostics.
 Known numeric usage observed before rejection is not silently discarded, but
 unknown cost or missing receipt is not zero. A body interruption after the provider accepted HTTP 200 is also a typed stream rejection, not transport-connect retry. A rejected paid stream is neither

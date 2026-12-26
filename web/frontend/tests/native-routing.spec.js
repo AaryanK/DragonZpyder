@@ -443,7 +443,7 @@ test("DAG graph renders fork join, recorded concurrent states, diagnostics and l
   let version=0,reads=0;
   const phases=[
     {id:"root",title:"Extract and reconcile sales, regional costs, and the complete weekly operational report with all supporting records",depends_on:[],objective:"Extract values"},
-    {id:"left",title:"Calculate sales",depends_on:["root"]},
+    {id:"left",title:"Calculate sales",depends_on:["root"],expected_answer:"42",tool_chain:{steps:[{id:"calculate",tool:"workflow_value",bindings:{value:{source:"phase:root",path:["output","sales"]}}}],result:{source:"calculate",path:["result"]}}},
     {id:"right",title:"Calculate costs",depends_on:["root"],run_if:{phase_id:"root",path:["eligible"],equals:true}},
     {id:"join",title:"Combine figures",depends_on:["left","right"]},
     {id:"independent",title:"Optional audit",depends_on:["root"],run_if:{phase_id:"root",path:["eligible"],equals:false}}
@@ -476,9 +476,16 @@ test("DAG graph renders fork join, recorded concurrent states, diagnostics and l
   await expect(graph.locator("[data-node-id=left]")).toHaveAttribute("data-level","1");
   await expect(graph.locator("[data-node-id=right]")).toHaveAttribute("data-level","1");
   await expect(graph.locator("[data-from=right][data-to=join]")).toBeAttached();
+  await expect(graph.locator("[data-from=root][data-to=left]")).toHaveAttribute("data-edge-kind","value");
+  await expect(graph.locator("[data-from=root][data-to=right]")).toHaveAttribute("data-edge-kind","condition");
+  await expect(graph.locator("[data-from=right][data-to=join]")).toHaveAttribute("data-edge-kind","order");
   await expect(analysis.getByText("2 nodes reported running in the same recorded snapshot.")).toBeVisible();
   await expect(analysis.getByText(/No overlapping chain execution intervals recorded yet/)).toBeVisible();
   await expect(analysis.getByRole("progressbar")).toHaveAttribute("value","1");
+  const progressColor=locator=>locator.evaluate(el=>getComputedStyle(el).accentColor);
+  const graphProgress=analysis.getByRole("progressbar"),listProgress=activity.locator(".dz-workflow-row").getByRole("progressbar");
+  await expect(graphProgress).toHaveAttribute("data-node-state","running");
+  expect(await progressColor(graphProgress)).toBe("rgb(39, 120, 220)");
   const color=async(id)=>graph.locator("[data-node-id="+id+"]").evaluate(el=>getComputedStyle(el).getPropertyValue("--fe15-node-color").trim());
   expect(await color("root")).toBe("#23864d");
   expect(await color("left")).toBe("#2778dc");
@@ -507,13 +514,25 @@ test("DAG graph renders fork join, recorded concurrent states, diagnostics and l
   await expect(graph.locator("[data-from=right][data-to=join]")).toHaveAttribute("data-node-state","blocked");
   await expect(selected.getByRole("heading",{name:"Calculate costs",exact:true})).toBeVisible();
   await expect(selected.getByText("chain_step_failed")).toBeVisible();
+  await expect(selected.getByText(/A tool step failed/)).toBeVisible();
+  await analysis.getByLabel("Step status").selectOption("Issues");
+  await expect(analysis.locator(".fe15-node-list").getByRole("button")).toHaveCount(2);
+  await expect(graph.locator("[data-node-id=left]")).toHaveAttribute("data-match","false");
+  await analysis.getByRole("searchbox",{name:"Find a step"}).fill("does-not-match");
+  await expect(analysis.getByText(/No matching steps/)).toBeVisible();
+  await expect(graph.locator(".fe15-graph-node")).toHaveCount(5);
+  await analysis.getByRole("button",{name:"Clear filters"}).click();
   await expect(selected.getByText("4.0 s")).toBeVisible();
   await expect(selected.getByText("2.0 s")).toBeVisible();
   await expect(selected.getByText("att_"+"2".repeat(32))).toBeVisible();
   await expect(analysis.getByText(/Recorded chain execution intervals overlap for distinct nodes/)).toBeVisible();
   await expect(analysis.getByRole("progressbar")).toHaveAttribute("value","5");
+  await expect(graphProgress).toHaveAttribute("data-node-state","failed");
+  expect(await progressColor(graphProgress)).toBe("rgb(215, 75, 68)");
   await analysis.getByRole("button",{name:/Calculate sales Completed/}).click();
   await expect(selected.getByText("Sales result 42")).toBeVisible();
+  await expect(selected.getByRole("heading",{name:"Actual recorded result"})).toBeVisible();
+  await expect(selected.getByText("Declared value reference · Completed",{exact:true})).toBeVisible();
   await expect(selected.getByText("0.150 ms")).toBeVisible();
   await expect(selected.getByText("2026-12-25T00:00:01.000050Z")).toBeVisible();
   await expect(selected.getByText("eval",{exact:true})).toBeVisible();
@@ -531,12 +550,29 @@ test("DAG graph renders fork join, recorded concurrent states, diagnostics and l
   await expect(graph.getByRole("button",{name:"Scroll diagram left"})).toBeEnabled();
   await graph.screenshot({path:testInfo.outputPath("dag-status-mobile.png"),animations:"disabled"});
   expect(await graph.locator(".fe15-graph-scroll").evaluate(el=>el.scrollWidth>el.clientWidth)).toBeTruthy();
+  await expect(graph.getByRole("img",{name:"Diagram overview and visible area"})).toBeVisible();
+  await graph.getByRole("button",{name:"Zoom in"}).click();
+  await expect(graph.getByLabel("Diagram zoom level")).toHaveText("115%");
+  await graph.getByRole("button",{name:"Horizontal",exact:true}).click();
+  await expect(graph.getByRole("button",{name:"Horizontal",exact:true})).toHaveAttribute("aria-pressed","true");
+  await graph.getByRole("button",{name:"Fit graph"}).click();
+  await expect.poll(async()=>parseInt(await graph.getByLabel("Diagram zoom level").innerText(),10)).toBeLessThan(100);
+  await expect(graph.locator(".fe15-graph-node")).toHaveCount(5);
+  await expect(selected.getByRole("heading",{name:"Calculate sales",exact:true})).toBeVisible();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(391);
+  await graph.screenshot({path:testInfo.outputPath("dag-fit-horizontal-mobile.png"),animations:"disabled"});
   version=2;
   await activity.getByRole("button",{name:"Refresh workflows"}).click();
   await expect(activity.getByText("5 of 5 steps settled · 4 successful · 1 skipped",{exact:true})).toBeVisible();
   await expect(graph.locator("[data-node-id=join]")).toHaveAttribute("data-node-state","completed",{timeout:10000});
   await expect(analysis.getByRole("progressbar")).toHaveAttribute("value","5");
   await expect(analysis.getByText("4 successful · 1 skipped",{exact:true})).toBeVisible();
+  await expect(graphProgress).toHaveAttribute("data-node-state","completed");
+  await expect(listProgress).toHaveAttribute("data-node-state","completed");
+  expect(await progressColor(graphProgress)).toBe("rgb(35, 134, 77)");
+  expect(await progressColor(listProgress)).toBe("rgb(35, 134, 77)");
+  await expect(activity.getByText(/Objective not independently verified/)).toBeVisible();
+  expect(await color("independent")).toBe("#8190a0");
   await activity.getByRole("button",{name:"Create revised workflow"}).click();
   const builder=page.getByRole("region",{name:"Workflow graph editor"});
   await expect(builder.getByLabel("Execution mode")).toHaveValue("dag_v1");
@@ -5139,6 +5175,58 @@ test.describe("recorded Gmail and Calendar presentation",()=>{
   await expect(results.getByRole("link")).toHaveCount(0);
   expect(calls).toHaveLength(1);
  });
+ test("recorded item controls prepare only exact source action and show uncertain receipt",async({page})=>{
+  const emailRef="a".repeat(64),eventRef="b".repeat(64),aid="12345678-1234-4123-8123-123456789abc",digest="c".repeat(64);
+  const mailbox={kind:"email",title:"Selected mail",preview:"Snippet",source_ref:emailRef},event={kind:"event",title:"Original title",when:"2026-12-28",end:"2026-12-29",source_ref:eventRef};
+  const submitted=[];let writes=0,action=null;
+  await page.route("**/dz/internal/mcp/workspace-card-action",r=>{
+   const body=r.request().postDataJSON();submitted.push(body);
+   expect(Object.keys(body).sort()).toEqual((body.action==="read_message"?["action","conversation_id","request_id","source_ref"]:["action","conversation_id","request_id","source_ref","title"]).sort());
+   if(body.action==="read_message"){
+    expect(body.source_ref).toBe(emailRef);
+    return r.fulfill({json:{kind:"read",card:{...mailbox,preview:"Exact returned text"},receipt:{result_sha256:"d".repeat(64)}}});
+   }
+   expect(body.source_ref).toBe(eventRef);expect(body.title).toBe("Updated title");
+   action={action_id:aid,approval_digest:digest,provider_id:"googlecalendar",tool_name:"update_event",connection_id:"c"+"a".repeat(30),account_label:"Selected calendar",state:"pending",expires_at:"2099-12-30T00:00:00Z",arguments:{calendarId:"fixture-calendar",eventId:"event-a",summary:body.title},required_scopes:["calendar.events"]};
+   return r.fulfill({json:{kind:"review",approval:action}});
+  });
+  await page.route("**/dz/internal/mcp/actions",r=>r.fulfill({json:{enabled:true,actions:action?[action]:[]}}));
+  await page.route("**/dz/internal/mcp/actions/"+aid+"/approve",r=>{
+   writes++;expect(r.request().postDataJSON()).toEqual({approval_digest:digest});action={...action,state:"uncertain"};return r.fulfill({json:action});
+  });
+  const calls=await setupWorkspace(page,[mailbox,event,{kind:"event",title:"Unbound event",when:"2026-12-28"}]);
+  const panel=page.getByRole("region",{name:"Google Workspace results"});
+  await panel.getByRole("button",{name:/Selected mail/}).click();
+  await panel.getByRole("button",{name:"Read selected message"}).click();
+  await expect(panel.getByText("Exact returned text")).toBeVisible();
+  expect(submitted).toHaveLength(1);expect(submitted[0].request_id).toBe(calls[0].request_id);expect(writes).toBe(0);
+  await expect(panel.getByRole("button",{name:"Edit event title"})).toHaveCount(1);
+  await panel.getByRole("button",{name:"Edit event title"}).click();
+  await panel.getByRole("textbox",{name:"New event title"}).fill("Updated title");
+  await panel.getByRole("button",{name:"Prepare title change"}).click();
+  await expect(panel.getByText("Title change prepared, not applied. Review the exact action.")).toBeVisible();
+  await expect(panel.getByText(/"eventId": "event-a"/)).toBeVisible();
+  expect(writes).toBe(0);expect(submitted).toHaveLength(2);
+  await panel.getByRole("button",{name:"Approve once"}).click();
+  await expect(panel.getByText("Outcome uncertain. Inspect the provider before requesting another action.")).toBeVisible();
+  await expect(panel.getByRole("button",{name:"Approve once"})).toHaveCount(0);
+  await expect(panel.getByRole("button",{name:"Prepare title change"})).toBeDisabled();
+  expect(writes).toBe(1);
+ });
+ test("confirmed Gmail records and unconfirmed Calendar data remain distinct",async({page})=>{
+  await setupWorkspace(page,[
+    {kind:"email",title:"Fixture mail",detail:"Fixture sender",url:"https://mail.google.com/mail/u/0/#inbox/fixture"},
+    {kind:"notice",service:"calendar",state:"events_unconfirmed"},
+    {kind:"notice",service:"gmail",state:"events_unconfirmed"}
+  ]);
+  const result=page.getByRole("region",{name:"Google Workspace results"});
+  await expect(result.getByRole("region",{name:"Gmail results"}).getByText("Fixture mail")).toBeVisible();
+  const calendar=result.getByRole("region",{name:"Calendar results"});
+  await expect(calendar.getByText("Calendar did not return an event list. Your schedule is unconfirmed; this does not mean you are free.")).toBeVisible();
+  await expect(calendar.getByText("The provider returned no records in this result page.")).toHaveCount(0);
+  await expect(result.locator('[data-result-state="events_unconfirmed"]')).toHaveCount(1);
+  await expect(calendar.getByRole("link")).toHaveCount(0);
+ });
  test("blocked final response never attaches fabricated provider results",async({page})=>{
   await setupWorkspace(page,[{kind:"email",title:"Should not be displayed",url:"https://mail.google.com/"}],{response:{error_code:"mcp_policy_denied",status:"incomplete",message:"Read not authorized."}});
   await expect(page.getByText(/Read not authorized/)).toBeVisible();
@@ -5255,3 +5343,98 @@ for(const mode of ["verified","wrong-request"]){
   expect(copies[0].parent_artifact_id).toBe(id);
  });
 }
+
+test("native budget workbench edits categories and scenarios, previews atomic save, and restores only its conversation",async({page},testInfo)=>{
+ const cid="00000000-0000-4000-8000-000000000951",other="00000000-0000-4000-8000-000000000952",rid="00000000-0000-4000-8000-000000000953";
+ const data={version:7,type:"budget_workspace",title:"Monthly budget workspace",currency:"USD",rows:[
+   {label:"Salary",kind:"income",planned_minor:150000,scenario_minor:150000},
+   {label:"Rent",kind:"expense",planned_minor:70000,scenario_minor:70000},
+   {label:"Groceries",kind:"expense",planned_minor:25000,scenario_minor:30000}
+ ]};
+ const fence=value=>"\x60\x60\x60dz-ui\n"+JSON.stringify(value)+"\n\x60\x60\x60";
+ const saved=new Map(),writes=[];let modelCalls=0,foreignReads=0;
+ await page.context().addCookies([{name:"__Host-dz_csrf",value:"test",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
+ await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+ await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{request_ledger_enabled:true,artifacts_enabled:true}}));
+ await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+ await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{id:"budget-owner",display_name:"Budget fixture"}}));
+ await page.route("**/dz/v2/personal/appearance",r=>r.fulfill({json:{revision:0,preferences:{workspacePreset:"auto"}}}));
+ await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id:cid,title:"Budget conversation"},{id:other,title:"Other conversation"}]}}));
+ await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+ await page.route("**/dz/v2/personal/projects",r=>r.fulfill({json:{projects:[],conversation_layouts_enabled:true}}));
+ await page.route("**/dz/v2/personal/conversations/*/layout",r=>r.fulfill({json:{revision:0,layout:null,previous_layout:null}}));
+ await page.route("**/dz/v2/personal/conversations/"+cid+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",widget_request_id:rid,content:fence(data)+"\n\n"+fence({...data,title:"Invalid budget",script:"alert(1)"})}]}}));
+ await page.route("**/dz/v2/personal/conversations/"+other+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",content:"Other conversation only."}]}}));
+ await page.route("**/dz/v2/personal/conversations/*/widgets/**",r=>{
+   const url=new URL(r.request().url()),parts=url.pathname.split("/");
+   if(!url.pathname.includes(cid)){foreignReads++;return r.fulfill({status:404,json:{detail:"Not found"}});}
+   expect(r.request().method()).toBe("GET");
+   return r.fulfill({json:saved.get(parts.at(-2))||{revision:0,values:null}});
+ });
+ await page.route("**/dz/v2/personal/conversations/"+cid+"/workspace-values/batch",r=>{
+   const body=r.request().postDataJSON(),datasets=body.datasets;
+   expect(datasets).toHaveLength(4);expect(datasets.map(d=>d.path)).toEqual(["0.0","0.1","0.2","0.3"]);
+   for(const d of datasets){expect(d.request_id).toBe(rid);expect(d.values).toHaveLength(16);expect(d.expected_revision).toBe((saved.get(d.path)||{revision:0}).revision);expect(createHash("sha256").update(d.schema_json).digest("hex")).toBe(d.digest);}
+   expect(datasets.map(d=>d.value_kind)).toEqual(["text","text","numeric","numeric"]);
+   writes.push(datasets);
+   const receipts=datasets.map(d=>{const prior=saved.get(d.path)||{revision:0,values:null};const next={revision:JSON.stringify(prior.values)===JSON.stringify(d.values)?prior.revision:prior.revision+1,values:d.values};saved.set(d.path,next);return {request_id:d.request_id,path:d.path,digest:d.digest,...next};});
+   return r.fulfill({json:{datasets:receipts}});
+ });
+ await page.route("**/dz/v2/personal/chat",r=>{modelCalls++;return r.fulfill({status:500,json:{detail:"No model should be called"}});});
+ await page.route("**/dz/v2/personal/goals",r=>r.fulfill({json:{goals:[]}}));
+ await page.route("**/dz/v2/personal/workflows",r=>r.fulfill({json:{workflows:[]}}));
+ await page.goto("/app");
+ const widget=page.getByRole("region",{name:data.title,exact:true});
+ await expect(widget.getByLabel("Planned balance")).toHaveText("$550.00");
+ await expect(widget.getByLabel("Scenario balance")).toHaveText("$500.00");
+ await expect(page.getByRole("region",{name:"Invalid budget",exact:true})).toHaveCount(0);
+ await widget.getByLabel("Plan amount 3").fill("300");
+ await expect(widget.getByLabel("Planned balance")).toHaveText("$500.00");
+ await widget.getByRole("button",{name:"+ Add expense"}).click();
+ await widget.getByRole("textbox",{name:"Category 4",exact:true}).fill("Internet");
+ await widget.getByLabel("Plan amount 4").fill("50");
+ await widget.getByLabel("Scenario amount 4").fill("60");
+ await expect(widget.getByLabel("Planned balance")).toHaveText("$450.00");
+ await expect(widget.getByLabel("Scenario balance")).toHaveText("$440.00");
+ await expect(widget.getByLabel("Internet scenario expense")).toHaveAttribute("value","6000");
+ await widget.getByRole("button",{name:"+ Add income"}).click();
+ await widget.getByRole("button",{name:"Remove category 5"}).click();
+ await expect(widget.getByRole("textbox",{name:"Category 5",exact:true})).toHaveCount(0);
+ await widget.getByLabel("Plan amount 4").fill("");
+ await expect(widget.getByLabel("Planned balance")).toHaveText("Unavailable");
+ await expect(widget.getByRole("button",{name:"Review budget save"})).toBeDisabled();
+ await widget.getByLabel("Plan amount 4").fill("50");
+ await widget.getByRole("button",{name:"Review budget save"}).click();
+ await expect(widget.getByText(/Save exactly these 4 rows/)).toBeVisible();
+ expect(writes).toHaveLength(0);
+ await widget.getByRole("button",{name:"Confirm budget save"}).click();
+ await expect(widget.getByText(/Saved to this conversation · confirmed revisions/)).toBeVisible();
+ expect(writes).toHaveLength(1);
+ expect(writes[0][0].values.slice(0,5)).toEqual(["Salary","Rent","Groceries","Internet",""]);
+ expect(writes[0][2].values.slice(0,4)).toEqual(["1500","700","300","50"]);
+ await widget.getByLabel("Plan amount 4").fill("60");
+ await widget.getByRole("button",{name:"Review budget save"}).click();
+ await widget.getByRole("button",{name:"Confirm budget save"}).click();
+ await expect(widget.getByText(/confirmed revisions 1 \/ 1 \/ 2 \/ 1/)).toBeVisible();
+ expect(writes).toHaveLength(2);expect(writes[1]).toHaveLength(4);
+ await page.setViewportSize({width:390,height:844});
+ await expect(widget.getByLabel("Planned balance")).toHaveText("$440.00");
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
+ await widget.screenshot({path:testInfo.outputPath("budget-workspace-mobile.png"),animations:"disabled"});
+ await page.setViewportSize({width:1365,height:850});
+ await page.locator("#sidebar").getByRole("button",{name:"Other conversation",exact:true}).click();
+ await expect(page.getByText("Other conversation only.",{exact:true})).toBeVisible();
+ await expect(widget).toHaveCount(0);
+ await page.locator("#sidebar").getByRole("button",{name:"Budget conversation",exact:true}).click();
+ await expect(widget.getByLabel("Plan amount 4")).toHaveValue("60");
+ await page.reload();
+ await expect(widget.getByLabel("Plan amount 4")).toHaveValue("60");
+ await expect(widget.getByLabel("Scenario balance")).toHaveText("$440.00");
+ await widget.getByRole("button",{name:"Open in workspace",exact:true}).click();
+ const work=page.locator(".dz-application-pane[aria-label=\"Monthly budget workspace\"]");
+ const inline=page.locator(".v4-generated-ui[aria-label=\"Monthly budget workspace\"]").filter({has:page.getByRole("button",{name:"Open in workspace",exact:true})});
+ await expect(work.getByLabel("Plan amount 4",{exact:true})).toHaveValue("60");
+ await work.getByLabel("Plan amount 4",{exact:true}).fill("65");
+ await expect(inline.getByLabel("Plan amount 4",{exact:true})).toHaveValue("65");
+ expect(foreignReads).toBe(0);expect(modelCalls).toBe(0);expect(writes).toHaveLength(2);
+});

@@ -277,3 +277,159 @@ def test_workspace_http_400_jsonrpc_failure_is_classified_without_provider_text(
             assert child_failure(exc.value)==category
             assert "sensitive provider detail" not in str(exc.value)
     asyncio.run(run())
+
+
+def test_workspace_card_action_source_and_owner_boundary(monkeypatch):
+    import asyncio,json
+    from uuid import uuid4
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from contextlib import asynccontextmanager
+    from fastapi import HTTPException
+    from agent_platform import workspace_card_actions as source, mcp_connection_http as http, first_party_chat as chat
+    from agent_platform import mcp_actions, mcp_broker
+    from agent_platform.google_workspace_mcp import endpoint
+    from agent_platform.workspace_results import cards
+    owner="owner-fixture"; cid,rid=uuid4(),uuid4(); alias="c"+"a"*30; alias2="c"+"b"*30
+    event={"id":"event-a","summary":"Original","start":{"date":"2026-12-28"},"end":{"date":"2026-12-29"}}
+    result={"structuredContent":{"events":[event]}}
+    row=cards("calendar","list_events",{"calendarId":"calendar-a"},result,account=alias)[0]
+    assert row["source_binding"]=={"service":"calendar","account":alias,"item":"event-a","calendar":"calendar-a"}
+    assert "source_ref" not in cards("calendar","search_events",{},result,account=alias)[0]
+    assert row["source_ref"]!=cards("calendar","list_events",{"calendarId":"calendar-a"},result,account=alias2)[0]["source_ref"]
+    mail={"structuredContent":{"id":"mail-a","subject":"Mail fixture","plaintextBody":"Exact message"}}
+    message=cards("gmail","get_message",{},mail,account=alias2)[0]
+    response={"dispatch":"dragonzpyder_first_party","status":"completed","workspace_cards":[row,message]}
+    async def fetch(sql,o,c,r):
+        assert "r.owner_id=$1" in sql and "r.conversation_id=$2" in sql and "r.request_id=$3" in sql and "interval '1 day'" in sql
+        return response if (o,c,r)==(owner,cid,rid) else None
+    db=SimpleNamespace(fetchval=fetch)
+    @asynccontextmanager
+    async def open_db():
+        yield db
+    monkeypatch.setattr(chat,"_conversation_db",open_db)
+    monkeypatch.setattr(http,"_app_gate",lambda:None)
+    session=AsyncMock(return_value=(owner,"session"));monkeypatch.setattr(http,"_session",session)
+    monkeypatch.setattr(http,"_manager",lambda request:"manager")
+    async def policy(manager,o,a,**kwargs):
+        assert o==owner
+        return {"update_event":"dynamic_review"} if a==alias else {"get_message":"read"}
+    monkeypatch.setattr(http,"_native_tool_policy",policy)
+    async def resolve(manager,o,a,name,permission):
+        assert o==owner and (a,name,permission) in {(alias,"update_event","dynamic_review"),(alias2,"get_message","read")}
+        keys=["calendarId","eventId","summary"] if a==alias else ["messageId","messageFormat"]
+        schema={"type":"object","properties":{k:{"type":"string"} for k in keys},"required":keys,"additionalProperties":False}
+        grant=SimpleNamespace(url=endpoint("calendar" if a==alias else "gmail"),headers={"Authorization":"Bearer secret-token"},capability_ids={name},isolated=True)
+        return grant,SimpleNamespace(args_schema=schema)
+    monkeypatch.setattr(http,"_native_tool_resolve",resolve)
+    prepare=AsyncMock(return_value={"action_id":str(uuid4()),"state":"pending"})
+    monkeypatch.setattr(mcp_actions,"prepare",prepare)
+    invoke=AsyncMock(return_value=mcp_broker.ToolOutcome(mcp_broker.ToolReceipt(alias2,"get_message","alias","a"*64,"b"*64),mail))
+    monkeypatch.setattr(mcp_broker,"invoke_granted_mcp_tool",invoke)
+    def payload(**changes):
+        return http.WorkspaceCardAction(conversation_id=cid,request_id=rid,source_ref=row["source_ref"],action="edit_event_title",title="New title",**changes)
+    async def exercise():
+        req=SimpleNamespace()
+        p=payload()
+        out=await http.workspace_card_action(p,req)
+        assert json.loads(out.body)["kind"]=="review" and invoke.await_count==0
+        kw=prepare.await_args.kwargs
+        assert kw["alias"]==alias and kw["arguments"]=={"calendarId":"calendar-a","eventId":"event-a","summary":"New title"}
+        assert kw["dynamic"] is True and kw["owner"]==owner and kw["origin_request_id"]==rid
+        key=kw["source_selection_key"]
+        await http.workspace_card_action(p,req)
+        assert prepare.await_args.kwargs["source_selection_key"]==key
+        assert session.await_args.kwargs=={"changing":True}
+        with pytest.raises(HTTPException) as e:
+            await http.workspace_card_action(p.model_copy(update={"conversation_id":uuid4()}),req)
+        assert e.value.status_code==404
+        session.return_value=("other-owner","session")
+        with pytest.raises(HTTPException) as e:
+            await http.workspace_card_action(p,req)
+        assert e.value.status_code==404
+        session.return_value=(owner,"session")
+        response["workspace_cards"].append(row)
+        with pytest.raises(HTTPException) as e:
+            await http.workspace_card_action(p,req)
+        assert e.value.status_code==404
+        response["workspace_cards"].pop()
+        with pytest.raises(HTTPException) as e:
+            await http.workspace_card_action(p.model_copy(update={"source_ref":"0"*64}),req)
+        assert e.value.status_code==404
+        assert prepare.await_count==2
+        read=p.model_copy(update={"source_ref":message["source_ref"],"action":"read_message","title":None})
+        out=await http.workspace_card_action(read,req)
+        assert json.loads(out.body)["card"]["preview"]=="Exact message"
+        assert invoke.await_args.kwargs["provider_id"]==alias2 and invoke.await_args.kwargs["arguments"]=={"messageId":"mail-a","messageFormat":"PLAIN_TEXT"}
+        invoke.return_value=mcp_broker.ToolOutcome(invoke.return_value.receipt,{"structuredContent":{"id":"other"}})
+        with pytest.raises(HTTPException) as e:
+            await http.workspace_card_action(read,req)
+        assert e.value.status_code==409
+        monkeypatch.setattr(http,"_native_tool_policy",AsyncMock(side_effect=http.ConnectionDenied("revoked")))
+        with pytest.raises(HTTPException) as e:
+            await http.workspace_card_action(p,req)
+        assert e.value.status_code==403 and prepare.await_count==2
+    asyncio.run(exercise())
+
+
+def test_calendar_metadata_is_not_event_result_or_empty_receipt():
+    import httpx,json
+    from agent_platform import google_workspace_mcp as google
+    from agent_platform.mcp_network_boundary import child_failure
+    from agent_platform.workspace_results import failure,workspace_read_notice,validate_calendar_result,cards
+    grant=SimpleNamespace(url=google.endpoint("calendar"),capability_ids=frozenset({"list_events"}))
+    seen=[]
+    variants=[
+        {"summary":"Calendar fixture","timeZone":"America/Chicago","accessRole":"owner"},
+        {"calendars":[{"id":"account-fixture"}]},
+        {"events":[{"id":"account-fixture","summary":"Not an event"}]},
+        {"events":[]},
+        {"events":[{"id":"fixture","summary":"Appointment","start":{"date":"2026-12-27"},"end":{"date":"2026-12-28"}}]}
+    ]
+    def handler(request):
+        body=json.loads(request.content);seen.append(body["params"]["name"])
+        assert body["params"]["name"]=="list_events"
+        assert request.headers["Mcp-Name"]=="list_events"
+        return httpx.Response(200,json={"jsonrpc":"2.0","id":body["id"],"result":{"content":[],"structuredContent":variants[len(seen)-1]}})
+    async def exercise():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler),headers={"Authorization":"Bearer fixture"}) as http:
+            client=host.GoogleStatelessClient(http,grant,False)
+            for v in variants[:3]:
+                with pytest.raises(host.McpHostUnavailable) as error:
+                    await client.call_tool("list_events",{})
+                assert child_failure(error.value)=="calendar_events_not_returned"
+                diagnostic=failure(error.value,read=True)
+                assert diagnostic["retryable"] is False and diagnostic["status"]=="failed"
+                assert workspace_read_notice("calendar","list_events",diagnostic["error_code"])["state"]=="events_unconfirmed"
+                assert not any(r.get("state")=="empty" for r in cards("calendar","list_events",{},{"structuredContent":v}))
+            result=await client.call_tool("list_events",{})
+            assert cards("calendar","list_events",{},result)==[{"kind":"notice","service":"calendar","state":"empty"}]
+            result=await client.call_tool("list_events",{})
+            assert cards("calendar","list_events",{},result)[0]["title"]=="Appointment"
+    asyncio.run(exercise())
+    assert seen==["list_events"]*5
+
+
+def test_managed_calendar_receipt_cannot_credit_metadata_and_never_retries(monkeypatch):
+    from agent_platform import mcp_managed_catalog as managed,mcp_broker as broker
+    from agent_platform.google_workspace_mcp import endpoint
+    from agent_platform.mcp_network_boundary import ProviderOperationFailure
+    from urllib.parse import urlsplit
+    alias="c"+"a"*30;url=endpoint("calendar")
+    schema={"type":"object","properties":{},"additionalProperties":False}
+    grant=broker.McpGrant(alias,url,frozenset({urlsplit(url).hostname}),{},frozenset({"list_events"}))
+    entry=broker.CatalogGrant(grant,grant.capability_ids,"Calendar","googlecalendar")
+    receipt=broker.ToolReceipt(alias,"list_events","fixture","a"*64,"b"*64)
+    projected=[]
+    catalog=managed.ManagedMcpRunCatalog([entry],owner="fixture",manager=None,scheduled=False,
+        authorize=AsyncMock(),workspace_cards=projected)
+    catalog._resolve=AsyncMock(return_value=(grant,SimpleNamespace(args_schema=schema)))
+    invoke=AsyncMock(return_value=broker.ToolOutcome(receipt,{"structuredContent":{"summary":"Calendar metadata only","timeZone":"America/Chicago"}}))
+    monkeypatch.setattr(managed,"invoke_granted_mcp_tool",invoke)
+    async def exercise():
+        with pytest.raises(ProviderOperationFailure) as error:
+            await catalog.invoke(alias,"list_events",{},broker.schema_digest(schema))
+        assert error.value.category=="calendar_events_not_returned"
+        assert invoke.await_count==1 and catalog._resolve.await_count==1
+        assert projected==[{"kind":"notice","service":"calendar","state":"events_unconfirmed"}]
+    asyncio.run(exercise())

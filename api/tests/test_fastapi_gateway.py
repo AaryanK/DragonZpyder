@@ -585,9 +585,11 @@ def test_voice_gateway_accepts_compatible_tail_and_records_malformed_no_replay(m
     import json
     import httpx
     import main
+    import logging
     from uuid import uuid4
     from agent_platform.inference_telemetry import origin_headers
 
+    caplog.set_level(logging.INFO)
     key="v"*44
     model="test/voice-tail"
     monkeypatch.setenv("DRAGONZPYDER_APP_KEYS_JSON",json.dumps({"agent-runtime":key}))
@@ -609,7 +611,7 @@ def test_voice_gateway_accepts_compatible_tail_and_records_malformed_no_replay(m
                 frame({"index":0,"delta":{"content":"Valid answer."},"finish_reason":"stop"}),
                 {"choices":[],"usage":{"prompt_tokens":6,"completion_tokens":3,"total_tokens":9}}]
         delta={} if len(paid_attempts)==1 else {"content":"PRIVATE MALFORMED TAIL"}
-        frames.append(frame({"index":0,"delta":delta,"finish_reason":None}))
+        frames.append(frame({"index":0,"delta":delta,"finish_reason":"stop"}))
         body="".join("data: "+json.dumps(frame)+"\n\n" for frame in frames)+"data: [DONE]\n\n"
         return httpx.Response(200,content=body,headers={"content-type":"text/event-stream"})
     origin=origin_headers("fixture-owner",uuid4())
@@ -626,6 +628,8 @@ def test_voice_gateway_accepts_compatible_tail_and_records_malformed_no_replay(m
             assert good.json()["choices"][0]["message"]["content"]=="Valid answer."
             assert good.headers["x-dragonzpyder-audit"]=="persisted"
             assert charges[-1]["response"]["usage"]["total_tokens"]==9
+            assert "agent_stream_duplicate_finish_normalized" in caplog.text and "duplicate_finishes=1" in caplog.text
+            assert origin["X-DZ-Origin-Request"] in caplog.text
             bad=client.post(path,json=body,headers=headers)
             assert bad.status_code==502,bad.text
             assert bad.json()["error"]["code"]=="agent_stream_post_finish_data"

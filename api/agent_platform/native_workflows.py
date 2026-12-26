@@ -151,7 +151,7 @@ def required_artifacts_observed(messages,required):
     for message in messages:
         if getattr(message,"type",None)=="ai":
             for call in getattr(message,"tool_calls",[]) or []:
-                if call.get("name") in {"inspect_attachment","computer_import_attachment","computer_inspect_attachment"}:
+                if call.get("name") in {"inspect_attachment","computer_import_attachment","computer_inspect_attachment","inspect_image","transcribe_audio"}:
                     pending[call.get("id")]=(call["name"],call.get("args",{}).get("file_id"))
         elif getattr(message,"type",None)=="tool":
             call=pending.pop(getattr(message,"tool_call_id",None),None)
@@ -177,6 +177,10 @@ def required_artifacts_observed(messages,required):
                     if (item.get("status")=="extracted" and item.get("attachment_id")==fid
                             and item.get("source_sha256")==expected and isinstance(extraction,dict)
                             and isinstance(extraction.get("text"),str) and extraction["text"].strip()):
+                        read.add(fid)
+                elif call[0] in {"inspect_image","transcribe_audio"}:
+                    source=item.get("source_artifact",{})
+                    if source.get("id")==fid and source.get("sha256")==expected and isinstance(item.get("receipt"),dict):
                         read.add(fid)
                 elif item.get("attachment_id")==fid and item.get("sha256")==expected:
                     read.add(fid)
@@ -450,6 +454,8 @@ def validate_plan(plan:WorkflowPlan):
     if plan.execution_mode=="dag_v1":
         from .native_dag import validate_dag
         validate_dag(plan,contracts)
+    elif any(p.tool_chain and any(s.tool in {"workflow_platform_read","workflow_platform_write"} for s in p.tool_chain.steps) for p in plan.phases):
+        raise WorkflowPlanRejected("dag_platform_requires_dag_mode")
     elif any(p.tool_chain and any(s.tool=="workflow_inference" for s in p.tool_chain.steps) for p in plan.phases):
         raise WorkflowPlanRejected("dag_inference_requires_dag_mode")
     elif any(p.run_if is not None or p.wait_after_dependencies_seconds for p in plan.phases):
@@ -1158,7 +1164,9 @@ def native_workflow_tools(*,owner,session_hash,conversation_id,request_id,
         the separate server gate; use discovered exact MCP account/schema identities and isolated Computer
         scope. The separately gated workflow_inference step performs one bounded metered response,
         not a tool-using agent phase. Reviewed artifact publication and declared file handoff require
-        the separate artifact flag; media and arbitrary shared workspaces are not qualified. Nodes need explicit
+        the separate artifact flag. Versioned native platform reads/writes and bounded media may
+        be proposed only when separately enabled; use exact descriptor hashes from workflow discovery.
+        Live voice, arbitrary shared workspaces and tool-using agent phases are not qualified. Nodes need explicit
         earlier depends_on IDs, may use wait_after_dependencies_seconds, and optional run_if referencing
         a direct parent's selected boolean output (path=[] for a scalar boolean). Every join requires
         all parents completed; skipped parents skip descendants, and failed parents block descendants.
