@@ -268,10 +268,12 @@ function setArchiveMode(active) {
   syncComposerAction();
 }
 
-let historyLoadVersion=0;
+let historyLoadVersion=0,titleRefreshEpoch=0;
 async function renameCurrentConversation(id,title){
   const session=state.session;
   if(!state.firstParty||!session||state.archiveSelected||state.conversationId!==id)throw Error("Conversation changed.");
+  // Invalidate any in-flight title poll before the manual rename begins.
+  titleRefreshEpoch++;
   const receipt=await api("/dz/v2/personal/conversations/"+encodeURIComponent(id),{method:"PATCH",body:{title}});
   if(receipt?.id!==id||typeof receipt.title!=="string")throw Error("Rename outcome not confirmed.");
   if(state.session===session){
@@ -279,6 +281,29 @@ async function renameCurrentConversation(id,title){
     await loadConversations();
   }
   return receipt;
+}
+
+// Optional title generation happens after the primary response is persisted.
+// Refresh only the owner-scoped live list, never the archive or active transcript.
+async function refreshGeneratedTitle(session,id,initialTitle){
+  const epoch=titleRefreshEpoch;
+  for(const delay of [1500,3000,7000]){
+    await new Promise(resolve=>setTimeout(resolve,delay));
+    if(state.session!==session||!state.firstParty||titleRefreshEpoch!==epoch)return;
+    const current=state.conversations.find(item=>item.id===id&&!item.archived);
+    if(!current||current.title!==initialTitle)return;
+    try{
+      const rows=await api("/dz/v2/personal/conversations",{csrf:false});
+      if(state.session!==session||titleRefreshEpoch!==epoch||state.conversations.find(item=>item.id===id&&!item.archived)?.title!==initialTitle)return;
+      const updated=rows.conversations?.find(item=>item.id===id);
+      if(typeof updated?.title==="string"&&updated.title!==initialTitle){
+        patchWorkspace({conversations:state.conversations.map(item=>item.id===id&&!item.archived?{...item,title:updated.title}:item)});
+        for(const run of runs.values())if(run.session===session&&run.conversationId===id)run.title=updated.title;
+        syncRunIndicator();
+        return;
+      }
+    }catch(error){return;}
+  }
 }
 
 async function loadConversations({ restoreLatest = false } = {}) {
@@ -292,6 +317,11 @@ async function loadConversations({ restoreLatest = false } = {}) {
     patchWorkspace({conversations:state.firstParty?(Array.isArray(rows.conversations)?rows.conversations:[]):(Array.isArray(rows)?rows:[])});
     if (state.firstParty) {
       const live = state.conversations;
+      for(const run of runs.values()){
+        const canonical=live.find(item=>item.id===run.conversationId);
+        if(run.session===session&&typeof canonical?.title==="string")run.title=canonical.title;
+      }
+      syncRunIndicator();
       try {
         const archived = [];
         let offset = 0;
@@ -723,7 +753,9 @@ async function sendMessage(message, { companion = false, fromComposer = false, w
   if(state.firstParty&&state.nativeCapabilities.request_ledger_enabled===true)trackExecution(requestId);
   const progress=createExecutionProgress(clean);
   pending.update({progress});
-  const title=state.conversations.find(item=>item.id===requestConversation)?.title||clean.slice(0,80);
+  // A canonical title is supplied by the server. Never copy input text (which
+  // can contain credentials or personal information) into navigation previews.
+  const title=state.conversations.find(item=>item.id===requestConversation)?.title||"New chat";
   const run=allowNavigation?{id:requestId,session:requestSession,conversationId:requestConversation,scope:requestScope,title,viewVersion:state.selectionVersion,transcript:retainTranscript(),finished:false}:null;
   if(run)runs.set(run.id,run);else legacyRequestId=requestId;
   syncRunIndicator();
@@ -775,6 +807,11 @@ async function sendMessage(message, { companion = false, fromComposer = false, w
       void api("/dz/v2/personal/requests/"+encodeURIComponent(requestId)+"/delivery-receipt",{method:"POST",body:metrics}).catch(()=>{});
     }
     await Promise.all([loadConversations({ restoreLatest: !run }), refreshApprovals()]);
+    if(result.dispatch==="dragonzpyder_first_party"&&result.conversation_title_refresh===true&&result.conversation_id&&state.session===requestSession){
+      const id=String(result.conversation_id);
+      const title=state.conversations.find(item=>item.id===id&&!item.archived)?.title;
+      if(typeof title==="string")void refreshGeneratedTitle(requestSession,id,title);
+    }
     // MCP tools may request Kernel approval inside the model run. The agent's
     // visible prose is not a trustworthy approval ID; use only backend rows.
     if (state.approvals.some(row => row.approval_source === "kernel"

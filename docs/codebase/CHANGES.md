@@ -1,5 +1,18 @@
 # Codebase change records
 
+## 2026-12-25 — First-objective conversation summaries
+
+- `api/agent_platform/conversation_titles.py`: Commit a bounded, topic-oriented local fallback instead of prompt prefixes. Use an optional one-call, 96-token, 12-second, globally bounded asynchronous summary on the existing metered route with only sanitized first-objective input and strict title validation. Private/credential-shaped requests, greetings, schema or route unavailability do not launch an inference. Owner/session rechecks and request-bound compare-and-set protect manual renames and existing conversations.
+- `api/agent_platform/first_party_chat.py`: Canonical creation, interrupted recovery and first meaningful foreground turn share title policy. Schedule optional agent summary only after the original ledger response is committed; never wait for it, discover new tools, or replay title generation on later turns.
+- `api/agent_platform/user_context.py`: Manual owner rename atomically revokes a pending asynchronous title candidate, including matching placeholder or fallback titles.
+- `api/agent_platform/migrations/20261122_first_party_chat.sql`: New installs initialize explicit pending and summary-request state; existing conversation rows default to immutable.
+- `api/main.py`: Optional bounded additive title schema readiness; schema failure preserves deterministic safe titles and does not block chat.
+- `web/frontend/src/workspace-controller.js`: No raw input in ephemeral navigation titles; read bounded owner-scoped live titles after an async summary without changing transcript, selected conversation or archived history.
+- `api/tests/test_first_party_chat.py`: Verify canonical persisted title through the actual authenticated foreground entrypoint before graph inference.
+- `api/tests/test_conversation_titles.py`: Synthetic Gmail and workflow summaries, private input exclusion, greeting deferral, bounded local work, followup immutability, async result fence and manual rename race.
+
+No production migration, provider call or deployment was performed. The local topic fallback cannot express every question with model-level nuance; asynchronous summary is best-effort and intentionally skipped for sensitive or unsupported inputs. Manual user titles and existing historical names are never rewritten.
+
 ## 2026-12-26 — Keep Google cancellation regression executable in offline CI
 
 - `api/tests/test_mcp_connections.py`: Run the same pending OAuth cancellation, owner/session/provider/native fencing and replay denial assertions inside `asyncio.run`, avoiding a dependency on pytest-asyncio that the MCP offline-contract workflow does not install. No production behavior or test assertions changed.

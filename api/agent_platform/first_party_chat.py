@@ -35,6 +35,7 @@ from .surfaces import SURFACES
 from .gateway_protocol import MAX_AGENT_RESPONSE_TEXT
 from .product_appearance import AppearanceInput, get_appearance, update_appearance, appearance_tools, LayoutFeedback, record_layout_feedback
 from .user_context import UserContext, user_context_tools, ConversationTitleInput, rename_conversation
+from . import conversation_titles
 from .project_planning import ProjectPlanUpdate, read_project_plan, update_project_plan, read_project_attention
 
 router = APIRouter(prefix="/v2/personal", tags=["first-party-personal"])
@@ -2902,8 +2903,8 @@ async def recover_interrupted_request(db, *, owner, request_id, row, runtime):
             # never-dispatched fence can be materialized after process loss.
             if not pre_dispatch or admission.get("parent_request_id") is not None or not isinstance(admission.get("payload"),dict) or admission["payload"].get("conversation_id") is not None:
                 return None
-            await db.execute("""INSERT INTO dz_first_party_conversations(id,owner_id,title)
-                VALUES($1,$2,$3) ON CONFLICT(id) DO NOTHING""",cid,owner,admission["message"].strip()[:80])
+            await conversation_titles.create(db,owner=owner,conversation_id=cid,
+                seed=conversation_titles.seed_title(admission["message"]),recover=True)
             await _require_conversation(db,user=owner,conversation_id=cid)
         checkpoint_fields=checkpoint_recovery_objective(current,request_id) if current is not None else {}
         if durable_fields and checkpoint_fields and durable_fields!=checkpoint_fields:
@@ -3761,6 +3762,10 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
                        WHERE owner_id=$1 AND request_id=$2 AND status='accepted'""",
                     user, request_id, json.dumps(result))
         journal_outcome = "scope_returned"
+        # The primary response is durably saved before any optional title
+        # inference. Never await it or run it on a replay/continuation.
+        if capture.get("title_job") and conversation_titles.schedule(**capture["title_job"]):
+            result["conversation_title_refresh"]=True
         return {k:v for k,v in result.items() if k not in {"connection_resume","incomplete_resume","objective_admission","recovery_source_records"}}
     except BaseException as exc:
         journal_outcome = "scope_cancelled" if isinstance(exc,asyncio.CancelledError) else "scope_raised"
@@ -4491,12 +4496,13 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             )
             if reserved is None:
                 raise HTTPException(429, "Daily Agent request allowance reached")
+        title_foreground=(authority is None and recovery_authority is None and continuation_parent is None
+                          and payload.interaction_modality=="text")
+        title_seed=conversation_titles.seed_title(payload.message) if title_foreground or payload.conversation_id is None else None
+        title_candidate=False
         if payload.conversation_id is None:
-            await db.execute(
-                """INSERT INTO dz_first_party_conversations
-                   (id, owner_id, title) VALUES ($1, $2, $3)""",
-                conversation_id, user, payload.message.strip()[:80],
-            )
+            title_candidate=await conversation_titles.create(db,owner=user,conversation_id=conversation_id,
+                seed=title_seed,request_id=payload.request_id if title_foreground else None)
         # A conversation can be resumed from multiple devices. Serialize the
         # checkpoint update across API replicas, not merely within a process.
         lock_key = "dragonzpyder-first-party:" + user + ":" + str(conversation_id)
@@ -4508,6 +4514,9 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         modality_token=modality_context.set(payload.interaction_modality)
         keep_warm = False
         try:
+            if payload.conversation_id is not None and title_foreground:
+                title_candidate=await conversation_titles.claim_first_objective(db,owner=user,
+                    conversation_id=conversation_id,seed=title_seed,request_id=payload.request_id)
             # Recheck after acquiring the conversation lock: two simultaneous
             # continuation clicks may both have passed the reservation preflight.
             # A previously advanced request cannot be replayed by a second click.
@@ -5333,6 +5342,13 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     acceptance=objective_acceptance_progress(objective_acceptance_contract(objective_message),delivery,methods,
         execution_status=report["status"],termination_reason=report.get("termination_reason"),deferred=deferred_request) if isinstance(objective_message,str) and 1<=len(objective_message.strip())<=12000 else None
     research["answer_source_hashes"] = run_telemetry.answer_source_evidence(report["answer"][:MAX_AGENT_RESPONSE_TEXT])
+    if title_candidate and capture is not None:
+        async def authorize_title():
+            if await _owner(request,changing=True)!=user:
+                raise PermissionError("Conversation title authority revoked")
+        capture["title_job"]={"model":selected_model,"seed":title_seed,"db_factory":_conversation_db,
+                              "authorize":authorize_title,"owner":user,"conversation_id":conversation_id,
+                              "request_id":payload.request_id}
     usage_evidence = None
     try:
         from usage_ledger import ledger

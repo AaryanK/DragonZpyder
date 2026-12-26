@@ -37,9 +37,13 @@ async def rename_conversation(db, *, owner, conversation_id, title):
     title = title.strip()
     if not 1 <= len(title) <= 80 or any(ord(c)<32 or 127<=ord(c)<=159 for c in title):
         raise HTTPException(422,"Title must contain 1–80 printable characters")
+    # Manual rename wins atomically even when an asynchronous generation
+    # started earlier. Legacy databases preserve their existing write path.
+    from .conversation_titles import schema_available
+    generation_fence = ",auto_title_pending=false,auto_title_request_id=NULL" if await schema_available(db) else ""
     row = await db.fetchrow(
-        """UPDATE dz_first_party_conversations SET title=$3
-           WHERE id=$1 AND owner_id=$2
+        """UPDATE dz_first_party_conversations SET title=$3""" + generation_fence +
+        """ WHERE id=$1 AND owner_id=$2
            RETURNING id,title""",conversation_id,owner,title)
     if row is None:
         raise HTTPException(404,"Conversation not found")

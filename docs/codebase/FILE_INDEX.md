@@ -179,6 +179,7 @@ Shared harness, runtime, capabilities, MCP, bridges, scheduling, budgets, memory
 | [`business_canary.py`](../../api/agent_platform/business_canary.py) | Navigation hint: business canary; source behavior not independently reviewed. | Indexed |
 | [`business_canary_cli.py`](../../api/agent_platform/business_canary_cli.py) | Navigation hint: business canary cli; source behavior not independently reviewed. | Indexed |
 | [`capability_hub.py`](../../api/agent_platform/capability_hub.py) | Run-scoped provider binding and model-led schema exposure; shared gateway ceiling. | Reviewed |
+| [`conversation_titles.py`](../../api/agent_platform/conversation_titles.py) | Bounded local fallback and metered opportunistic first-objective conversation title summary, manual rename fence. | CI pending |
 | [`computer.py`](../../api/agent_platform/computer.py) | Signed transport for existing Operly sandbox runner; bounded private namespace readiness probe before dispatch; not itself a bound agent tool. | Reviewed |
 | [`delegation_trace.py`](../../api/agent_platform/delegation_trace.py) | Privacy-minimal LangChain callback measuring task invocation and overlap without prompts or outputs. | Reviewed |
 | [`eval_runner.py`](../../api/agent_platform/eval_runner.py) | Navigation hint: eval runner; source behavior not independently reviewed. | Indexed |
@@ -374,6 +375,7 @@ Backend contracts, regressions, PostgreSQL integration, and explicitly gated liv
 | [`test_admin_evidence.py`](../../api/tests/test_admin_evidence.py) | Read-only evidence projection, unavailable-state, serialization and tool bounds regression contracts. | Tests added; CI pending |
 | [`test_agent_evaluation.py`](../../api/tests/test_agent_evaluation.py) | Test target: agent evaluation; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_core_harness_reliability_postgres.py`](../../api/tests/test_core_harness_reliability_postgres.py) | Real PostgreSQL saver restart, active receipt paging, isolation and dependency-wave continuation. | CI pending |
+| [`test_conversation_titles.py`](../../api/tests/test_conversation_titles.py) | Synthetic title semantics, privacy, timing and manual-rename race qualification. | CI pending |
 | [`test_core_harness_reliability.py`](../../api/tests/test_core_harness_reliability.py) | Synthetic oversized inference, actual SDK mock transport, context and retry regression tests. | CI pending |
 | [`test_agent_gateway_protocol.py`](../../api/tests/test_agent_gateway_protocol.py) | Test target: agent gateway protocol; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`test_voice_presentation.py`](../../api/tests/test_voice_presentation.py) | Offline speech projection, modality fingerprint, phrase buffer and context preservation regression contracts. | Implemented; verification pending |
