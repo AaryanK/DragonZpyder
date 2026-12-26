@@ -1,5 +1,14 @@
 # Codebase change records
 
+## 2026-12-26 — Simplify the Admin operational home without losing evidence
+
+- `web/frontend/src/admin.jsx`: Maintain one route catalog, pin operator actions, progressively disclose secondary routes, search every catalog entry and expand active sections. Start Home with request/owner triage; load platform trends and connected source checks on explicit disclosure. Default owner/request queues to observed attention while keeping all snapshots, exact IDs, existing evidence and filters. Uncertain is not proven failure.
+- `web/frontend/src/admin.css`: Compact the operational rail, quick actions, owner cards and responsive disclosure; preserve keyboard focus and mobile navigation without hiding destination routes.
+- `web/frontend/tests/admin-usability.spec.js`: Exercise complete catalog discovery, keyboard section controls, lazy evidence reads, desktop/mobile layouts, retained state categories and exact request drilldown in Chromium against bounded synthetic snapshots.
+- `docs/codebase/IMPLEMENTATION.md`: Record operational presentation and legacy retirement gates.
+
+No new data collection, API contract, provider call, authorization change or rollout. Exact failure details remain in the existing request evidence destination.
+
 ## 2026-12-26 — Qualify admin integration with native platform and history capabilities
 
 - `.github/workflows/dragonzpyder-api.yml`: Combine both API test lists without dropping conversation-title, workflow, structured-trace and existing contract checks; include owner-only native admin authorization/revocation tests in normal CI.
