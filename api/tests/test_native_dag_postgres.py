@@ -270,6 +270,59 @@ def test_dag_native_routes_parallel_recovery_and_cancel(monkeypatch):
                     await wake(budget)
                     assert (await wake(budget))["state"]=="completed"
                     assert (await status(budget))["phase_receipts"][-1]["report"]["chain_output"]==expected
+                # Metered model path uses a synthetic gateway adapter in this
+                # disposable fixture; the scheduler consumes persisted data and
+                # no inference is allowed after gate revocation.
+                from agent_platform import runtime
+                from langchain_core.messages import AIMessage
+                monkeypatch.setenv("DRAGONZPYDER_NATIVE_MIXED_DAG_ENABLED","1")
+                monkeypatch.setenv("DRAGONZPYDER_NATIVE_DAG_INFERENCE_ENABLED","1")
+                monkeypatch.setenv("DRAGONZPYDER_AGENT_USE_GATEWAY","1")
+                monkeypatch.setenv("DRAGONZPYDER_AGENT_PARALLEL_GATEWAY_ENABLED","1")
+                inference_calls=[]
+                class FakeInference:
+                    async def ainvoke(self,messages,config=None):
+                        import json
+                        value=json.loads(messages[1].content)["data"]
+                        inference_calls.append(value)
+                        return AIMessage(content=str(value*2),response_metadata={"finish_reason":"stop"})
+                monkeypatch.setattr(runtime,"model_client",lambda **kwargs: FakeInference())
+                inf=phase("infer",deps=["input"],tool="workflow_inference",args={"instruction":"Double the value"},
+                    bindings={"data":{"source":"phase:input","path":["output"]}})
+                inf_goal,_=await submit([phase("input",args={"value":37}),inf])
+                await wake(inf_goal)
+                await wake(inf_goal)
+                assert (await wake(inf_goal))["state"]=="completed"
+                assert (await status(inf_goal))["phase_receipts"][-1]["report"]["chain_output"]=="74"
+                assert inference_calls==[37]
+                monkeypatch.delenv("DRAGONZPYDER_NATIVE_DAG_INFERENCE_ENABLED")
+                # Publish an actual encrypted artifact, then inspect exactly that
+                # declared parent's persisted output in a different leased node.
+                monkeypatch.setenv("DRAGONZPYDER_NATIVE_MIXED_DAG_ENABLED","1")
+                monkeypatch.setenv("DRAGONZPYDER_NATIVE_DAG_ARTIFACTS_ENABLED","1")
+                publish=phase("publish",tool="create_text_artifact",args={"name":"report.txt","content":"durable fixture"})
+                publish["required_artifact_names"]=["report.txt"]
+                publish["tool_chain"]["result"]["path"]=["result"]
+                inspect=phase("inspect",deps=["publish"],tool="inspect_attachment",args={"offset":0},
+                    bindings={"file_id":{"source":"phase:publish","path":["output","id"]}})
+                inspect["required_input_artifact_names"]=["report.txt"]
+                inspect["tool_chain"]["result"]["path"]=["result","text"]
+                files,_=await submit([publish,inspect])
+                await wake(files)
+                await wake(files)
+                assert (await wake(files))["state"]=="completed"
+                manifest=(await status(files))["phase_receipts"]
+                assert manifest[0]["report"]["artifacts"][0]["filename"]=="report.txt"
+                assert manifest[1]["report"]["chain_output"]=="durable fixture"
+                async with db_factory() as db:
+                    from agent_platform import artifacts
+                    fid=UUID(manifest[0]["report"]["artifacts"][0]["id"])
+                    assert (await artifacts.get(db,owner=owner,file_id=fid))[1]==b"durable fixture"
+                    from fastapi import HTTPException
+                    with pytest.raises(HTTPException) as denied:
+                        await artifacts.get(db,owner=second_owner,file_id=fid)
+                    assert denied.value.status_code==404
+                monkeypatch.delenv("DRAGONZPYDER_NATIVE_DAG_ARTIFACTS_ENABLED")
                 # A real reviewed native read uses the same authenticated route and ledger,
                 # not a mock of the DAG executor. Non-pure expired attempts cannot replay.
                 monkeypatch.setenv("DRAGONZPYDER_NATIVE_MIXED_DAG_ENABLED","1")
@@ -481,6 +534,23 @@ def test_mixed_dag_real_broker_fork_join_and_owner_isolation(manager,monkeypatch
     async def run():
         _,left=await connect(manager_obj,provider="archive")
         _,right=await connect(manager_obj,provider="library")
+        # Unreviewed foreground-only schema is not a duplicate workflow
+        # binding; discover a separately scheduled, still authorization-bound
+        # schema without invoking either provider.
+        from langchain_core.tools import tool
+        from agent_platform.mcp_managed_catalog import managed_catalog_tools,MCP_READ_WORKFLOW_CONTRACTS
+        from agent_platform.workflow_chains import merge_discovery_candidates,discovery_tool
+        @tool
+        def describe_tool(provider_id:str,tool_name:str)->dict:
+            """Foreground-only schema."""
+            raise AssertionError("Schema discovery must not invoke foreground tool")
+        scheduled=await managed_catalog_tools(manager=manager_obj,owner="owner-one",
+            selected_account_ids=[left,right],scheduled=True)
+        merged=merge_discovery_candidates(d.workflow_mcp_schema_candidates([describe_tool]),
+            [t for t in scheduled if t.name in MCP_READ_WORKFLOW_CONTRACTS])
+        catalog=await discovery_tool(merged).ainvoke({"query":""})
+        assert {"describe_tool","invoke_tool"}<={item["name"] for item in catalog["tools"]}
+        assert not started
         sha=schema_digest(Remote("unused","unused").args_schema)
         def read(id,alias):
             node=phase(id,tool="invoke_tool",args={"provider_id":alias,"tool_name":"lookup",
@@ -516,6 +586,10 @@ def test_mixed_dag_real_broker_fork_join_and_owner_isolation(manager,monkeypatch
             await d.execute_mixed_chain(plan,row,plan.phases[0],uuid4(),uuid4(),{},authorize,app)
         with pytest.raises(w.WorkflowPlanRejected,match="dag_mcp_exact_account_selection_required"):
             w.validate_plan(plan.model_copy(update={"mcp_connection_ids":[left]}))
+        allowed=True
+        assert await manager_obj.disconnect("owner-one",left)
+        with pytest.raises(PermissionError):
+            await d.execute_mixed_chain(plan,row,plan.phases[0],uuid4(),uuid4(),{},authorize,app)
     asyncio.run(run())
 
 def test_numeric_join_and_json_handoff():
@@ -651,3 +725,126 @@ def test_mixed_computer_join_and_exact_action_fixture(monkeypatch):
                 {"analyse":{"output":outputs[-1]}},authorize,app)
         assert len(calls)==1
     asyncio.run(run())
+
+def test_bounded_metered_inference_only_gateway_no_model_tools(monkeypatch):
+    from langchain_core.messages import AIMessage
+    from agent_platform import runtime
+    monkeypatch.setenv("DRAGONZPYDER_NATIVE_DAG_ENABLED","1")
+    monkeypatch.setenv("DRAGONZPYDER_NATIVE_MIXED_DAG_ENABLED","1")
+    monkeypatch.setenv("DRAGONZPYDER_NATIVE_DAG_INFERENCE_ENABLED","1")
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_USE_GATEWAY","1")
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_PARALLEL_GATEWAY_ENABLED","1")
+    goal=uuid4()
+    calls=[]
+    class Model:
+        async def ainvoke(self,messages,config=None):
+            import json
+            payload=json.loads(messages[1].content)
+            assert payload["instruction"]=="Compute a short answer"
+            calls.append(payload["data"])
+            return AIMessage(content="Observed "+str(payload["data"]),response_metadata={"finish_reason":"stop"})
+    def model_client(*,parent_job_id):
+        assert parent_job_id==str(goal)
+        return Model()
+    monkeypatch.setattr(runtime,"model_client",model_client)
+    a=phase("input",args={"value":37})
+    b=phase("infer",deps=["input"],tool="workflow_inference",args={"instruction":"Compute a short answer"},
+        bindings={"data":{"source":"phase:input","path":["output"]}})
+    plan=w.WorkflowPlan(objective="Summarize a result",execution_mode="dag_v1",phases=[a,b],
+        conversation_id=uuid4(),request_id=uuid4())
+    assert w.validate_plan(plan)["capability_contracts"]["workflow_inference"]
+    with pytest.raises(w.WorkflowPlanRejected,match="dag_inference_requires_dag_mode"):
+        w.validate_plan(plan.model_copy(update={"execution_mode":"serial"}))
+    async def authorize(): pass
+    async def run():
+        result=await d.execute_mixed_chain(plan,{"owner_id":"owner-one"},plan.phases[1],uuid4(),goal,
+            {"input":{"output":37}},authorize,SimpleNamespace())
+        assert result["output"]=="Observed 37" and calls==[37]
+        monkeypatch.setenv("DRAGONZPYDER_AGENT_PARALLEL_GATEWAY_ENABLED","0")
+        with pytest.raises(w.WorkflowPlanRejected,match="dag_inference_unavailable"):
+            w.validate_plan(plan)
+        with pytest.raises(d.ChainOutcomeUnconfirmed):
+            await d.execute_mixed_chain(plan,{"owner_id":"owner-one"},plan.phases[1],uuid4(),goal,
+                {"input":{"output":37}},authorize,SimpleNamespace())
+        assert calls==[37]
+    asyncio.run(run())
+
+def test_auto_mcp_accounts_are_exact_proposal_candidates_never_durable_authority(monkeypatch):
+    from agent_platform.mcp_managed_catalog import automatic_chat_accounts
+    from langchain_core.tools import ToolException
+    from unittest.mock import AsyncMock
+    monkeypatch.setenv("DRAGONZPYDER_NATIVE_DAG_ENABLED","1")
+    monkeypatch.setenv("DRAGONZPYDER_NATIVE_MIXED_DAG_ENABLED","1")
+    one,two,other=("c"+x*30 for x in ("1","2","3"))
+    providers={"gmail":SimpleNamespace(scheduled_tools={"list"},requested_scopes={"mail.read"}),
+               "calendar":SimpleNamespace(scheduled_tools={"events"},requested_scopes={"calendar.read"})}
+    rows=[{"connection_id":one,"provider_id":"gmail","status":"active","automatic_chat":True,"scopes":["mail.read"]},
+          {"connection_id":two,"provider_id":"calendar","status":"active","automatic_chat":True,"scopes":["calendar.read"]}]
+    def inventory(records,selected=(),selected_only=False):
+        auto=automatic_chat_accounts(records,selected,providers,selected_only=selected_only)
+        return d.proposal_mcp_inventory(records,selected,auto,providers)
+    inv=inventory(rows)
+    assert set(inv)=={one,two}
+    phases=[phase("mail",tool="invoke_tool",args={"provider_id":one,"tool_name":"list","schema_sha256":"a"*64,"arguments":{}}),
+            phase("calendar",tool="invoke_tool",args={"provider_id":two,"tool_name":"events","schema_sha256":"b"*64,"arguments":{}})]
+    phases=[w.DispatchPhase.model_validate(p) for p in phases]
+    assert d.reviewed_proposal_accounts(phases,[],inv)==sorted([one,two])
+    assert d.reviewed_proposal_accounts(phases[:1],[],inv)==[one]
+    ambiguous=rows+[dict(rows[0],connection_id=other)]
+    assert set(inventory(ambiguous))=={two}
+    for current in (inventory(ambiguous),inventory([dict(rows[0],status="revoked"),rows[1]]),inventory(rows,selected_only=True),inventory(rows,[two])):
+        with pytest.raises(w.WorkflowPlanRejected,match="dag_mcp_exact_account_selection_required"):
+            d.reviewed_proposal_accounts(phases,[],current)
+    with pytest.raises(w.WorkflowPlanRejected,match="dag_mcp_exact_account_selection_required"):
+        d.reviewed_proposal_accounts(phases,[one],inv)
+    not_scheduled=phases[0].model_copy(deep=True)
+    not_scheduled.tool_chain.steps[0].arguments["tool_name"]="delete"
+    with pytest.raises(w.WorkflowPlanRejected,match="dag_mcp_tool_not_scheduled"):
+        d.reviewed_proposal_accounts([not_scheduled],[],inv)
+    # Exercise the real native proposal tool handler, not a direct plan insert.
+    # Its only outcome is an inert review card; no schedule, write or budget call.
+    monkeypatch.setattr(w,"require_gate",lambda:"0.50")
+    monkeypatch.setattr(w,"verify_authority",AsyncMock())
+    dispatched=AsyncMock(side_effect=AssertionError("No workflow dispatch before confirmation"))
+    monkeypatch.setattr(w,"schedule",dispatched)
+    @asynccontextmanager
+    async def db():yield None
+    monkeypatch.setattr(w,"_conversation_db",db)
+    monkeypatch.setattr(d,"preview_readiness",AsyncMock(return_value={"enabled":True,"reason":None}))
+    drafts=[]
+    current=inv
+    async def accounts():return current
+    async def prepare(kind,plan):
+        drafts.append(plan)
+        return {"status":"waiting_for_approval"}
+    def tool():
+        return next(t for t in w.native_workflow_tools(owner="owner-one",session_hash="fixture",
+            conversation_id=uuid4(),request_id=uuid4(),attachment_ids=[],mcp_connection_ids=[],
+            allow_computer=False,http=None,prepare_draft=prepare,draft_mcp_accounts=accounts)
+            if t.name=="schedule_workflow")
+    async def exercise():
+        nonlocal current
+        out=await tool().coroutine(objective="Read my Gmail and Calendar in parallel",phases=phases,runtime=None,
+            execution_mode="dag_v1")
+        assert out["status"]=="waiting_for_approval" and len(drafts)==1
+        assert drafts[0].mcp_connection_ids==[one,two] and dispatched.await_count==0
+        current=inventory(ambiguous)
+        with pytest.raises(ToolException,match="dag_mcp_exact_account_selection_required"):
+            await tool().coroutine(objective="Read my Gmail and Calendar",phases=phases,runtime=None,
+                execution_mode="dag_v1")
+        assert len(drafts)==1 and dispatched.await_count==0
+        # A unique opted-in Docs account may be selected in an exact action
+        # draft, but an automatic read opt-in is not permission to run it.
+        docs_alias="c"+"4"*30
+        current={**inv,docs_alias:frozenset()}
+        action=phase("document",deps=["mail","calendar"],tool="invoke_workflow_mcp_action",
+            args={"provider_id":docs_alias,"tool_name":"create_document","schema_sha256":"1"*64,
+                  "policy_sha256":"2"*64,"description_sha256":"3"*64,"account_sha256":"4"*64,
+                  "dynamic":False,"arguments":{"title":"Private QA fixture"}})
+        action["tool_chain"]["result"]["path"]=["result"]
+        out=await tool().coroutine(objective="Read my Gmail and Calendar, then make a private document",
+            phases=[*phases,w.DispatchPhase.model_validate(action)],runtime=None,execution_mode="dag_v1")
+        assert out["status"]=="waiting_for_approval"
+        assert drafts[-1].mcp_connection_ids==[one,two,docs_alias]
+        assert dispatched.await_count==0
+    asyncio.run(exercise())

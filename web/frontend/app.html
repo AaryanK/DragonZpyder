@@ -1,8 +1,40 @@
 <!doctype html>
 <html lang="en" data-workspace-theme="light">
 <head>
-  <script>(function(){try{var t=localStorage.getItem("dragonzpyder:workspace-theme");if(t!=="light"&&t!=="dark"){var p=JSON.parse(localStorage.getItem("dragonzpyder:ui-preferences:v1")||"null");t=p&&p.version===1?p.theme:null;}document.documentElement.dataset.workspaceTheme=t==="dark"?"dark":"light";}catch(e){document.documentElement.dataset.workspaceTheme="light";}})();</script>
-  <style>html[data-workspace-theme="light"]{color-scheme:light;background:#fbfaf8}html[data-workspace-theme="dark"]{color-scheme:dark;background:#171717}</style>
+  <!-- This is presentation only. Never cache account data or infer login here. -->
+  <script>(function(){var root=document.documentElement,t=null;root.dataset.dzAppBoot="pending";try{t=sessionStorage.getItem("dragonzpyder:boot-theme");if(t!=="light"&&t!=="dark"){t=localStorage.getItem("dragonzpyder:workspace-theme");if(t!=="light"&&t!=="dark"){var p=JSON.parse(localStorage.getItem("dragonzpyder:ui-preferences:v1")||"null");t=p&&p.version===1?p.theme:null;}}}catch(e){}if(t!=="light"&&t!=="dark")t=window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";root.dataset.workspaceTheme=t;root.dataset.dzBootTheme=t;})();</script>
+  <style>
+    html[data-workspace-theme="light"]{color-scheme:light;background:#fbfaf8}html[data-workspace-theme="dark"]{color-scheme:dark;background:#171717}
+    /* Keep anonymous prerender accessible with JS disabled; when JS is
+       active, show a real, content-free boot state instead of the V3 shell. */
+    #dz-app-boot{display:none}
+    html[data-dz-app-boot] #root{visibility:hidden;pointer-events:none}
+    html[data-dz-app-boot]{overflow:hidden}
+    html[data-dz-app-boot] #dz-app-boot{
+      --boot-bg:#e9eae8;--boot-surface:#f8f8f7;--boot-line:#d7d9d5;--boot-ink:#373d39;
+      display:grid;position:fixed;inset:0;z-index:9999;box-sizing:border-box;
+      grid-template-columns:76px minmax(215px,265px) minmax(0,1fr);
+      grid-template-rows:48px minmax(0,1fr);gap:8px;padding:8px;
+      background:var(--boot-bg);color:var(--boot-ink);font:14px/1.45 system-ui,sans-serif;
+    }
+    html[data-dz-boot-theme="dark"] #dz-app-boot{--boot-bg:#17191d;--boot-surface:#24272d;--boot-line:#41444b;--boot-ink:#d8dbde}
+    #dz-app-boot .dz-boot-head,#dz-app-boot .dz-boot-rail,#dz-app-boot .dz-boot-sidebar,#dz-app-boot .dz-boot-main{background:var(--boot-surface);border:1px solid var(--boot-line);border-radius:14px;min-width:0}
+    #dz-app-boot .dz-boot-head{grid-column:1/-1;display:flex;align-items:center;gap:9px;padding-inline:18px;font-weight:650}
+    #dz-app-boot .dz-boot-head img{width:25px;height:25px;object-fit:contain}
+    #dz-app-boot .dz-boot-rail,#dz-app-boot .dz-boot-sidebar{display:grid;align-content:start;gap:18px;padding:20px 12px}
+    #dz-app-boot .dz-boot-rail i,#dz-app-boot .dz-boot-sidebar i{display:block;border-radius:6px;background:var(--boot-line);height:12px}
+    #dz-app-boot .dz-boot-rail i{height:26px;width:26px;justify-self:center}
+    #dz-app-boot .dz-boot-sidebar i:nth-child(2n){width:78%}
+    #dz-app-boot .dz-boot-main{display:grid;place-items:center;text-align:center;padding:24px;overflow:auto}
+    #dz-app-boot .dz-boot-status{margin:0;font-size:16px;font-weight:600}
+    #dz-app-boot .dz-boot-recovery{margin-top:16px}
+    #dz-app-boot .dz-boot-recovery a,#dz-app-boot .dz-boot-recovery button{font:inherit;color:inherit;text-decoration:underline;background:none;border:0;margin:0 6px;padding:8px;cursor:pointer}
+    #dz-app-boot .dz-boot-recovery[hidden]{display:none}
+    @media(max-width:820px){html[data-dz-app-boot] #dz-app-boot{grid-template-columns:minmax(0,1fr);grid-template-rows:48px minmax(0,1fr) 60px}
+      #dz-app-boot .dz-boot-sidebar{display:none}#dz-app-boot .dz-boot-main{grid-row:2}
+      #dz-app-boot .dz-boot-rail{grid-row:3;display:flex;align-items:center;justify-content:space-around;padding:8px}
+    }
+  </style>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <title>DragonZpyder — Personal AI</title>
@@ -20,7 +52,17 @@
   <link rel="stylesheet" href="/ui-v1.css">
 </head>
 <body>
+<div id="dz-app-boot">
+  <header class="dz-boot-head"><img src="/brand-icon.png" alt="">DragonZpyder</header>
+  <div class="dz-boot-rail" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+  <div class="dz-boot-sidebar" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+  <main class="dz-boot-main">
+    <div><p class="dz-boot-status" id="dz-app-boot-status" role="status">Opening your workspace…</p>
+      <p class="dz-boot-recovery" id="dz-app-boot-recovery" hidden><a href="">Reload</a><a href="/account">Settings</a><button type="button" id="dz-app-boot-continue">Show available workspace</button></p></div>
+  </main>
+</div>
 <div id="root"></div>
+<script>(function(){var doc=document.documentElement,root=document.getElementById("root");if(!doc.hasAttribute("data-dz-app-boot"))return;root.inert=true;var timer=window.setTimeout(function(){if(!doc.hasAttribute("data-dz-app-boot"))return;document.getElementById("dz-app-boot-status").textContent="Still opening your workspace.";document.getElementById("dz-app-boot-recovery").hidden=false;},6000);window.dragonzpyderFinishAppBoot=function(){clearTimeout(timer);root.inert=false;delete doc.dataset.dzAppBoot;delete doc.dataset.dzBootTheme;};document.getElementById("dz-app-boot-continue").addEventListener("click",window.dragonzpyderFinishAppBoot);})();</script>
 <script type="module" src="/src/main.jsx"></script>
 </body>
 </html>

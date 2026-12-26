@@ -296,3 +296,8 @@ qualify user OAuth or authorize a production rollout.
 - [hatchet_library_events.py](hatchet_library_events.py): durable outbox, typed named Hatchet task submission, owner subscriptions, confirmation, filtered and idempotent dispatch, revocation and lineage. HTTP observations do not replace transactional domain publications.
 
 Confirmed contextual HTTP subscriptions receive bounded classified metadata under the existing event grant; existing subscriptions stay status-only. The durable executor accepts second-level starts and phase delays, commits due timestamps before dispatch, and binds event data as untrusted origin context. A confirmed triggering-file grant may use only the existing isolated inspection reader by default, subject to durable compute admission; no arbitrary computer permission is inferred.
+
+
+### Reviewed memory and project management
+
+Projects deletion uses owner-scoped advisory locking in personal_projects.py. The impact preview digest is a stale-review fence, not authorization; DELETE rechecks identity and CSRF and confirms that retained conversations still exist. Unexpected cascading foreign keys and incoming project dependencies block deletion.

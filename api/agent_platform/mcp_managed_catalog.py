@@ -382,6 +382,19 @@ class ManagedMcpRunCatalog(McpRunCatalog):
                 transient=category in TRANSIENT
                 if attempt or self.scheduled or not transient or monotonic()+5>=self._deadline:
                     _log.info("MCP invoke outcome=failed duration_ms=%d", (monotonic()-started)*1000)
+                    # The granted endpoint is already known. A provider-specific
+                    # read notice may be shown; never synthesize one from a
+                    # failed pre-admission lookup or an action.
+                    if self._workspace_cards is not None:
+                        try:
+                            from .google_workspace_mcp import endpoint,SERVICES
+                            from .workspace_results import workspace_read_notice
+                            service=next((n for n in SERVICES if grant.url==endpoint(n)),None)
+                            notice=workspace_read_notice(service,tool_name,category)
+                            if notice and notice not in self._workspace_cards and len(self._workspace_cards)<24:
+                                self._workspace_cards.append(notice)
+                        except (TypeError,ValueError,AttributeError):
+                            pass  # Presentation cannot replace the original failure.
                     raise
                 _log.info("MCP reviewed read retry=1 category=%s", child_failure(exc))
                 grant,tool=await self._resolve(provider_id,tool_name)

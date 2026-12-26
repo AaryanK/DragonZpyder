@@ -136,7 +136,7 @@ def _decrypt(enc, row, owner, file_id, ciphertext):
     return data
 
 
-async def put(db, *, owner, name, mime, data, direction="upload", run_id=None, artifact_id=None, publish_library_event=False, internal_preview=False, review_parent=None, revision_parent=None):
+async def put(db, *, owner, name, mime, data, direction="upload", run_id=None, artifact_id=None, publish_library_event=False, internal_preview=False, review_parent=None, revision_parent=None, library_revision_parent=None):
     enc=cipher()
     name=filename(name)
     mime=media_type(mime)
@@ -155,6 +155,9 @@ async def put(db, *, owner, name, mime, data, direction="upload", run_id=None, a
     if revision_parent is not None and (not isinstance(revision_parent,UUID) or revision_parent==artifact_id
             or internal_preview or direction!="generated" or not isinstance(artifact_id,UUID)):
         raise ValueError("Invalid qualified revision provenance")
+    if library_revision_parent is not None and (not isinstance(library_revision_parent,UUID)
+            or internal_preview or direction!="upload" or review_parent or revision_parent):
+        raise ValueError("Invalid Library revision provenance")
     if internal_preview and (direction!="generated" or publish_library_event or
             (review_parent is None and mime!="application/pdf") or not isinstance(artifact_id,UUID)):
         raise ValueError("Invalid internal preview provenance")
@@ -177,6 +180,13 @@ async def put(db, *, owner, name, mime, data, direction="upload", run_id=None, a
     created=False
     async with db.transaction():
         await db.execute("SELECT pg_advisory_xact_lock(hashtextextended($1,0))","dz-artifacts:"+owner)
+        if library_revision_parent is not None:
+            if not await db.fetchval("""SELECT EXISTS(SELECT 1 FROM dz_agent_artifacts
+                WHERE owner_id=$1 AND id=$2 AND storage_state='ready')""",owner,library_revision_parent):
+                raise HTTPException(404,"Artifact not found")
+            if await db.fetchval("""SELECT EXISTS(SELECT 1 FROM dz_agent_artifacts
+                WHERE owner_id=$1 AND filename=$2 AND storage_state IN ('ready','pending','deleting'))""",owner,name):
+                raise HTTPException(409,"A file with that copy name already exists. Choose a new name.")
         parent_id=review_parent or revision_parent
         if parent_id is not None:
             parent=await db.fetchval("""SELECT EXISTS(SELECT 1 FROM dz_agent_artifacts WHERE owner_id=$1 AND id=$2
@@ -207,6 +217,10 @@ async def put(db, *, owner, name, mime, data, direction="upload", run_id=None, a
                 owner,file_id,name,mime,len(data),digest,nonce,None if key else encrypted,
                 direction,run_id,key,"pending" if key else "ready")
             created=True
+            if library_revision_parent is not None:
+                row=await db.fetchrow("""UPDATE dz_agent_artifacts SET parent_artifact_id=$3
+                    WHERE owner_id=$1 AND id=$2 RETURNING *""",owner,file_id,library_revision_parent)
+                if row is None:raise ValueError("Library revision provenance failed")
             if internal_preview:
                 row=await db.fetchrow("""UPDATE dz_agent_artifacts SET delivery_role='intermediate'
                     WHERE owner_id=$1 AND id=$2 AND run_id=$3 RETURNING *""",owner,file_id,run_id)

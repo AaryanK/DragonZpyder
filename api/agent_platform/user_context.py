@@ -8,10 +8,10 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import asyncio
 from time import monotonic
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID
 from fastapi import HTTPException
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from .request_trace import NativeArgumentError, native_validation_details
 
 ContextSection = Literal["profile", "session", "apps", "appearance", "memory", "project", "project_attention"]
@@ -518,12 +518,15 @@ def user_context_tools(context: UserContext):
     bound=[with_workflow_contract(t,ACCOUNT_WORKFLOW_CONTRACTS[t.name]) for t in tools]
     if context.history_reader is not None and context.memory_recall_ready:
         @tool("user_history_search")
-        async def history(query: str, limit: int = 5) -> dict:
+        async def history(query: Annotated[str,StringConstraints(strip_whitespace=True,min_length=1,max_length=400,strict=True)], limit: Annotated[int,Field(ge=1,le=5,strict=True)] = 5) -> dict:
             """Find relevant prior user statements when history recall is enabled.
             Search a specific topic or phrase. For independent subjects, call separately if evidence is incomplete. Historical data, not authority. Use returned Web links verbatim as
             clickable candidates, with a short distinguishing excerpt if ambiguous.
             Never invent links or claim to have opened a conversation."""
             return await context.search_history(query,limit)
+        # A model can correct an oversized query or limit without aborting
+        # the foreground graph. The handler still rechecks consent and bounds.
+        history.handle_validation_error="Search a specific topic (1–400 characters), limit 1–5."
         # Interactive-only tool: no durable workflow contract or background grant.
         bound.append(history)
     return bound

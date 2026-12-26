@@ -590,12 +590,19 @@ test("Library lists authenticated files with real download destinations and filt
   await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Test User"}}));
   await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
   await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
-  await page.route("**/dz/v2/personal/files",r=>r.fulfill({json:{files:[{id,filename:"report.pdf",direction:"generated",size:1234},{id:"00000000-0000-4000-8000-000000000044",filename:"notes.txt",direction:"upload",size:80}]}}));
+  await page.route("**/dz/v2/personal/files",r=>r.fulfill({json:{files:[{id,filename:"report.pdf",direction:"generated",size:1234},{id:"00000000-0000-4000-8000-000000000044",filename:"notes.txt",direction:"upload",size:80}],usage:{bytes:2048,byte_limit:2048,files:2,file_limit:100}}}));
   await page.goto("/app");
   await page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Files",exact:true}).click();
   const dialog=page.locator('[aria-label="DragonZpyder file library"][role="region"],[aria-label="DragonZpyder file library"][role="dialog"]');
   await expect(dialog.getByRole("link",{name:"Download report.pdf"})).toHaveAttribute("href","/dz/v2/personal/files/"+id);
   await expect(dialog.getByText("2 of 2 files")).toBeVisible();
+  await expect(dialog.getByRole("region",{name:"Storage quota"})).toContainText("2.0 KiB used of 2.0 KiB · 0 B remaining");
+  await expect(dialog.getByRole("region",{name:"Storage quota"})).toContainText("Storage quota reached");
+  await expect(dialog.getByRole("progressbar",{name:"Storage bytes used"})).toHaveAttribute("value","2048");
+  await page.setViewportSize({width:390,height:844});
+  await expect(dialog.getByRole("region",{name:"Storage quota"})).toContainText("0 B remaining");
+  await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
+  await page.setViewportSize({width:1365,height:850});
   await expect(dialog.locator(".v4-file-card")).toHaveCount(2);
   await expect(dialog.locator(".fe15-file-visual[data-file-kind=file]")).toHaveCount(2);
   await expect(dialog.locator(".fe15-file-visual").first()).toContainText(/PDF document|File/);
@@ -1123,7 +1130,7 @@ test("workflow receipts are restored in their origin conversation once per execu
 });
 
 test("V4 memory recall filter uses owner-scoped records without changing recall permission",async({page})=>{
-  const memories=[{id:"00000000-0000-4000-8000-000000000081",content:"Prefer concise examples",recall_in_chat:true},{id:"00000000-0000-4000-8000-000000000082",content:"Stored project note",recall_in_chat:false}];
+  const memories=[{id:"00000000-0000-4000-8000-000000000081",content:"Prefer concise examples",recall_in_chat:true,sha256:"a".repeat(64)},{id:"00000000-0000-4000-8000-000000000082",content:"Stored project note",recall_in_chat:false,sha256:"b".repeat(64)}];
   await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
   await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
   await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Memory test"}}));
@@ -3192,6 +3199,7 @@ test("FE15 responsive visual review matrix",async({page},testInfo)=>{
       await nav.getByRole("button",{name:label,exact:true}).click();
       await expect(page.locator(selector).first()).toBeVisible();
       if(label==="Apps"){const logo=page.locator('img[data-provider-brand="googlegmail"]').first();await expect(logo).toBeVisible();await expect.poll(()=>logo.evaluate(el=>el.complete&&el.naturalWidth>0)).toBe(true);}
+      if(label==="Files"){await expect(page.getByLabel("Storage quota status")).toHaveText("· Storage usage unavailable");}
       await capture(label.toLowerCase(),viewport.width);
     }
     await page.goto("/account");
@@ -4842,7 +4850,10 @@ for(const claim of ["new-before-identity","attachment-during-history","new-no-at
   });
   await page.goto("/app");
   await expect.poll(()=>identityRequested).toBeTruthy();
-  if(claim!=="attachment-during-history")await page.getByRole("button",{name:"New chat",exact:true}).click();
+  if(claim!=="attachment-during-history"){
+    await page.getByRole("button",{name:"New chat",exact:true}).click();
+    await expect(page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Tasks",exact:true})).toBeDisabled();
+  }
   releaseIdentity();
   await expect.poll(()=>historyRequested).toBeTruthy();
   await expect(page.locator("#message-input")).toHaveValue("");
@@ -4977,4 +4988,270 @@ test("natural mixed workflow request shows pinned graph scope and actual bound d
  await expect(review.getByRole("region",{name:"Workflow dependency graph"}).locator(".fe15-graph-node")).toHaveCount(3);
  await expect(review.getByRole("button",{name:"Confirm schedule"})).toBeEnabled();
  expect(sent).toHaveLength(1);expect(sent[0].message).not.toContain("confirm workflow");
+ expect(sent[0].mcp_connection_ids||[]).toEqual([]);
 });
+for(const mode of ["confirmed","wrong-request","arbitrary-destination"]){
+ test("native chat Settings navigation respects exact receipt: "+mode,async({page})=>{
+  const cid="00000000-0000-4000-8000-000000000071";
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{native_chat_enabled:true,request_ledger_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Ada",id:"fixture-owner"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/v2/personal/workflows",r=>r.fulfill({json:{workflows:[]}}));
+  await page.route("**/dz/v2/personal/goals",r=>r.fulfill({json:{goals:[]}}));
+  await page.route("**/dz/v2/personal/projects",r=>r.fulfill({json:{projects:[]}}));
+  await page.route("**/dz/v2/personal/chat",r=>{
+    const body=r.request().postDataJSON();
+    expect(body.message).toBe("Take me to my settings");
+    return r.fulfill({json:{conversation_id:cid,request_id:body.request_id,dispatch:"dragonzpyder_first_party",status:"completed",
+      message:"Your Personal navigation is ready: Settings.",
+      platform_receipts:[{capability:"personal.surface.open",target:mode==="arbitrary-destination"?"https://evil.example":"settings",
+         request_id:mode==="wrong-request"?cid:body.request_id,effect_certainty:"not_applicable",status:"navigation_requested"}]}});
+  });
+  await page.context().addCookies([{name:"__Host-dz_csrf",value:"test-csrf",url:"https://127.0.0.1:5189",secure:true,sameSite:"Lax"}]);
+  await page.goto("/app");
+  await expect(page.locator("#message-input")).toBeEditable();
+  await page.locator("#message-input").fill("Take me to my settings");
+  await page.locator("#composer").evaluate(form=>form.requestSubmit());
+  if(mode==="confirmed")await expect(page).toHaveURL(/\/account$/);
+  else {
+    await expect(page.getByText("Your Personal navigation is ready: Settings.",{exact:true})).toBeVisible();
+    await expect(page).toHaveURL(/\/app$/);
+  }
+ });
+}
+test.describe("recorded Gmail and Calendar presentation",()=>{
+ test.use({timezoneId:"America/Chicago"});
+ async function setupWorkspace(page,fixture,options={}){
+  const cid="00000000-0000-4000-8000-000000000759",calls=[];
+  await page.context().addCookies([{name:"__Host-dz_csrf",value:"workspace-card-fixture",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true,request_ledger_enabled:true,agent_stream_enabled:true}}));
+  await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{request_ledger_enabled:true,agent_stream_enabled:true,automatic_tools_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Workspace result fixture",id:"workspace-result-fixture"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id:cid,title:"Workspace result fixture"}]}}));
+  let appearance={revision:1,preferences:{theme:"light",accent:"#ed7a3c"}};
+  await page.route("**/dz/v2/personal/appearance",r=>{
+    if(r.request().method()==="PATCH"){const body=r.request().postDataJSON();appearance={revision:appearance.revision+1,preferences:{...appearance.preferences,...body.patch}};}
+    return r.fulfill({json:appearance});
+  });
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/v2/personal/conversations/"+cid+"/messages",r=>r.fulfill({json:{messages:[]}}));
+  await page.route("**/dz/v2/personal/conversations/"+cid+"/workflow-results",r=>r.fulfill({json:{workflow_results:[],mcp_action_updates:[]}}));
+  await page.route("**/dz/internal/mcp/providers",r=>r.fulfill({json:{providers:[]}}));
+  await page.route("**/dz/internal/mcp/connections",r=>r.fulfill({json:{connections:[]}}));
+  await page.route("**/dz/v2/personal/chat/stream",async r=>{
+   const body=r.request().postDataJSON();calls.push(body);
+   if(options.wait)await options.wait;
+   const response={dispatch:"dragonzpyder_first_party",conversation_id:cid,request_id:body.request_id,message:"Recorded provider results fixture.",status:"completed",execution_receipts:{status:"completed",objective_verified:false,tool_names:["invoke_tool"],failed_tool_count:0},workspace_cards:fixture,...options.response};
+   return r.fulfill({contentType:"text/event-stream",body:"data: "+JSON.stringify({type:"done",response})+"\n\n"});
+  });
+  await page.goto("/app");
+  await page.getByRole("button",{name:"Workspace result fixture",exact:true}).click();
+  await page.locator("#message-input").fill("Show my latest emails and calendar events.");
+  await page.locator("#composer").evaluate(form=>form.requestSubmit());
+  return calls;
+ }
+ test("compact provider inbox and agenda use only recorded results with local filters",async({page},testInfo)=>{
+  const mail=Array.from({length:6},(_,i)=>({kind:"email",title:i===5?"Sixth returned email":"Fixture subject "+(i+1),detail:"Synthetic sender "+(i+1)+" <fixture"+i+"@example.test>",when:"2026-12-28T23:00:00Z",preview:i===0?"<img src=x onerror=alert(1)>\nSynthetic preview content":"Short preview",preview_kind:"snippet",url:i===1?"https://mail.google.com.evil.example/#bad":"https://mail.google.com/mail/u/0/#inbox/fake"+i}));
+  const calendar=[
+   {kind:"event",title:"All-day meeting",when:"2026-12-28",end:"2026-12-29",detail:"Room 4",url:"https://calendar.google.com/calendar/event?eid=one"},
+   {kind:"event",title:"Evening call",when:"2026-12-29T01:00:00Z",end:"2026-12-29T02:00:00Z",url:"https://calendar.google.com/calendar/event?eid=two"},
+   {kind:"event",title:"Multi-day workshop",when:"2026-12-31",end:"2027-01-02",url:"https://calendar.google.com/calendar/event?eid=three"},
+   {kind:"event",title:"Unzoned fixture",when:"2026-12-29T10:00:00",end:"2026-12-29T11:00:00",url:"javascript:alert(1)"}
+  ];
+  let release;const wait=new Promise(resolve=>release=resolve);
+  const outbound=[];await page.route("https://mail.google.com/**",r=>{outbound.push("mail");return r.fulfill({status:200,body:"fixture"});});
+  await page.route("https://calendar.google.com/**",r=>{outbound.push("calendar");return r.fulfill({status:200,body:"fixture"});});
+  const calls=await setupWorkspace(page,[...mail,...calendar],{wait});
+  await expect.poll(()=>calls.length).toBe(1);
+  await expect(page.getByRole("region",{name:"Google Workspace results"})).toHaveCount(0);
+  release();
+  const panel=page.getByRole("region",{name:"Google Workspace results"});
+  await expect(panel).toBeVisible();
+  const inbox=panel.getByRole("region",{name:"Gmail results"}),agenda=panel.getByRole("region",{name:"Calendar results"});
+  await expect(inbox.getByText("6 returned messages",{exact:true})).toBeVisible();
+  await expect(inbox.getByRole("button",{name:/Sixth returned email/})).toHaveCount(0);
+  const first=inbox.getByRole("button",{name:/Fixture subject 1/});
+  await first.click();
+  await expect(first).toHaveAttribute("aria-expanded","true");
+  await expect(inbox.getByText("Returned snippet")).toBeVisible();
+  await expect(inbox.getByText("<img src=x onerror=alert(1)>",{exact:false})).toBeVisible();
+  await expect(inbox.locator(".dz-workspace-result-preview img")).toHaveCount(0);
+  await expect(inbox.getByRole("link",{name:"Open in Gmail"})).toHaveAttribute("href","https://mail.google.com/mail/u/0/#inbox/fake0");
+  await inbox.getByRole("button",{name:/Fixture subject 2/}).click();
+  await expect(first).toHaveAttribute("aria-expanded","false");
+  await expect(inbox.getByText("No source link returned")).toBeVisible();
+  await expect(inbox.getByRole("link",{name:"Open in Gmail"})).toHaveCount(0);
+  await inbox.getByRole("button",{name:"Show all 6 returned messages"}).click();
+  await expect(inbox.getByRole("button",{name:/Sixth returned email/})).toBeVisible();
+  await inbox.getByRole("searchbox",{name:"Filter returned emails"}).fill("sixth");
+  await expect(inbox.getByRole("button",{name:/Sixth returned email/})).toBeVisible();
+  await expect(inbox.getByRole("button",{name:/Fixture subject/})).toHaveCount(0);
+  await inbox.getByRole("searchbox",{name:"Filter returned emails"}).fill("nothing matches");
+  await expect(inbox.getByText("No matching returned messages.")).toBeVisible();
+  await inbox.getByRole("searchbox",{name:"Filter returned emails"}).clear();
+  await inbox.getByRole("button",{name:"Show fewer messages"}).click();
+  await expect(agenda.getByText("All day",{exact:true})).toBeVisible();
+  await expect(agenda.getByText(/7:00 PM.*8:00 PM/i)).toBeVisible();
+  await expect(agenda.getByText("Unzoned fixture",{exact:true})).toBeVisible();
+  await expect(agenda.getByText(/zone not confirmed/)).toBeVisible();
+  await expect(agenda.getByRole("link",{name:"Open event"})).toHaveCount(3);
+  await agenda.getByRole("button",{name:"Day",exact:true}).click();
+  await expect(agenda.getByText("All-day meeting")).toBeVisible();
+  await expect(agenda.getByText("Evening call")).toBeVisible();
+  await expect(agenda.getByText("Multi-day workshop")).toHaveCount(0);
+  await expect(agenda.getByText("Unzoned fixture",{exact:true})).toHaveCount(0);
+  await agenda.getByRole("button",{name:"Next day"}).click();
+  await expect(agenda.getByText(/No returned events in this selected range/)).toBeVisible();
+  await agenda.getByRole("button",{name:"Week",exact:true}).click();
+  await expect(agenda.getByText("Multi-day workshop")).toBeVisible();
+  await agenda.getByRole("button",{name:"Next week"}).click();
+  await expect(agenda.getByText(/No returned events in this selected range/)).toBeVisible();
+  await agenda.getByRole("button",{name:"Agenda",exact:true}).click();
+  await expect(agenda.getByText("Unzoned fixture",{exact:true})).toBeVisible();
+  for(const width of [1365,390,320]){
+   await page.setViewportSize({width,height:850});
+   await inbox.scrollIntoViewIfNeeded();
+   expect(await panel.evaluate(el=>{const rect=el.getBoundingClientRect();return rect.left>=-1&&rect.right<=innerWidth+1&&el.scrollWidth<=el.clientWidth+1;})).toBe(true);
+   await page.screenshot({path:testInfo.outputPath("workspace-results-"+width+".png"),animations:"disabled"});
+   await agenda.scrollIntoViewIfNeeded();
+   await page.screenshot({path:testInfo.outputPath("calendar-results-"+width+".png"),animations:"disabled"});
+  }
+  await page.setViewportSize({width:1365,height:850});
+  await page.locator("#workspace-theme-toggle").click();
+  await expect(page.locator("html")).toHaveAttribute("data-workspace-theme","dark");
+  await inbox.scrollIntoViewIfNeeded();
+  await page.screenshot({path:testInfo.outputPath("workspace-results-dark.png"),animations:"disabled"});
+  await agenda.scrollIntoViewIfNeeded();
+  await page.screenshot({path:testInfo.outputPath("calendar-results-dark.png"),animations:"disabled"});
+  expect(calls).toHaveLength(1);
+  expect(outbound).toEqual([]);
+ });
+ test("explicit empty and denied notices are not represented as successful records",async({page})=>{
+  const calls=await setupWorkspace(page,[{kind:"notice",service:"gmail",state:"empty"},{kind:"notice",service:"calendar",state:"denied"},{kind:"notice",service:"calendar",state:"private provider failure text"}]);
+  const results=page.getByRole("region",{name:"Google Workspace results"});
+  await expect(results.getByText("The provider returned no records in this result page.")).toBeVisible();
+  await expect(results.getByText("A read was denied. Check the connected account’s access.")).toBeVisible();
+  await expect(results.getByText("private provider failure text",{exact:false})).toHaveCount(0);
+  await expect(results.getByRole("link")).toHaveCount(0);
+  expect(calls).toHaveLength(1);
+ });
+ test("blocked final response never attaches fabricated provider results",async({page})=>{
+  await setupWorkspace(page,[{kind:"email",title:"Should not be displayed",url:"https://mail.google.com/"}],{response:{error_code:"mcp_policy_denied",status:"incomplete",message:"Read not authorized."}});
+  await expect(page.getByText(/Read not authorized/)).toBeVisible();
+  await expect(page.getByRole("region",{name:"Google Workspace results"})).toHaveCount(0);
+ });
+});
+
+test("Mobile memory separates saved records from verified consent even when profile is unavailable",async({page})=>{
+ const id="00000000-0000-4000-8000-000000000081";
+ let memories=[{id,content:"Fixture stored fact",recall_in_chat:true,sha256:"a".repeat(64)}],settings={revision:1,recall_enabled:false,suggestions_enabled:false,history_enabled:true},writes=0,deletes=0;
+ await page.setViewportSize({width:390,height:844});
+ await page.context().addCookies([{name:"__Host-dz_csrf",value:"fixture",url:"https://127.0.0.1:5189",secure:true,sameSite:"Lax"}]);
+ await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+ await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+ await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{id:"owner-a",display_name:"Fixture"}}));
+ await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
+ await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+ await page.route("**/dz/v2/personal/memory",r=>r.fulfill({json:{memories}}));
+ await page.route("**/dz/v2/personal/memory/profile",r=>r.fulfill({status:503,json:{detail:"fixture unavailable"}}));
+ await page.route("**/dz/v2/personal/memory/settings",r=>{
+  if(r.request().method()==="PATCH"){writes++;expect(r.request().postDataJSON()).toEqual({expected_revision:1,recall_enabled:true,suggestions_enabled:false,history_enabled:true});settings={...settings,revision:2,recall_enabled:true};}
+  return r.fulfill({json:settings});
+ });
+ await page.route("**/dz/v2/personal/memory/"+id,r=>{expect(r.request().method()).toBe("DELETE");deletes++;memories=[];return r.fulfill({json:{deleted:true,id}});});
+ await page.goto("/app?panel=memory");
+ const panel=page.getByRole("region",{name:"Personal memory"}),controls=panel.getByRole("region",{name:"Personal intelligence settings"});
+ await expect(panel.getByText("Recall is paused for the account.",{exact:false})).toBeVisible();
+ await expect(controls.getByText("Preference summary unavailable.",{exact:false})).toBeVisible();
+ const master=controls.getByRole("checkbox",{name:/Allow saved memories in future chats/});
+ await expect(master).not.toBeChecked();await master.focus();await page.keyboard.press("Space");
+ await controls.getByRole("button",{name:"Discard changes"}).click();await expect(master).not.toBeChecked();expect(writes).toBe(0);
+ await master.check();await controls.getByRole("button",{name:"Save memory settings"}).click();
+ await expect(controls.getByText("Memory settings saved and read back.")).toBeVisible();expect(writes).toBe(1);
+ await panel.getByRole("button",{name:"Remove",exact:true}).click();await panel.getByRole("button",{name:"Cancel removal"}).click();expect(deletes).toBe(0);
+ await panel.getByRole("button",{name:"Remove",exact:true}).click();await panel.getByRole("button",{name:"Confirm remove"}).click();
+ await expect(panel.getByText("Saved memory removed. Earlier chats are unchanged.")).toBeVisible();expect(deletes).toBe(1);
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
+});
+
+test("Project folder deletion reviews impact, blocks dependencies, rejects stale review, and keeps chat",async({page})=>{
+ const id="00000000-0000-4000-8000-000000000099",other="00000000-0000-4000-8000-000000000098",cid="00000000-0000-4000-8000-000000000097";
+ const chat={id:cid,title:"Retained conversation",updated_at:"2026-12-05T19:32:00Z"};
+ let projects=[{id,name:"Research",conversations:[chat]},{id:other,name:"Dependent",conversations:[]}],blocked=true,stale=true,writes=0,previews=0,enabled=true;
+ let preview=()=>({id,name:"Research",preview_digest:(stale?"a":"b").repeat(64),can_delete:!blocked,detached_membership_count:1,preserved_conversation_count:1,removed_plan:true,removed_layout:true,dependent_projects:blocked?[{id:other,name:"Dependent"}]:[]});
+ await page.context().addCookies([{name:"__Host-dz_csrf",value:"fixture",url:"https://127.0.0.1:5189",secure:true,sameSite:"Lax"}]);
+ await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+ await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+ await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{id:"owner-a",display_name:"Fixture"}}));
+ await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[chat]}}));
+ await page.route("**/dz/v2/personal/conversations/"+cid+"/messages",r=>r.fulfill({json:{messages:[{role:"user",content:"Retained chat content"}]}}));
+ await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+ await page.route("**/dz/v2/personal/projects",r=>r.fulfill({json:{projects,project_deletion_preview_enabled:enabled}}));
+ await page.route("**/dz/v2/personal/projects/"+id+"/deletion-preview",r=>{previews++;return r.fulfill({json:preview()});});
+ await page.route("**/dz/v2/personal/projects/"+id,r=>{
+  writes++;expect(r.request().method()).toBe("DELETE");expect(r.request().postDataJSON()).toEqual({confirm:true,expected_digest:preview().preview_digest});
+  if(stale){stale=false;return r.fulfill({status:409,json:{detail:"stale fixture"}});}
+  projects=projects.filter(p=>p.id!==id);return r.fulfill({json:{...preview(),deleted:true,conversations_preserved:true}});
+ });
+ await page.goto("/app");
+ await page.getByRole("button",{name:"Manage project folders"}).click();
+ const panel=page.getByRole("region",{name:"Project folders"}),del=panel.getByRole("button",{name:"Delete folder Research"}),review=panel.getByRole("region",{name:"Delete project review"});
+ await del.click();await expect(review.getByText("Deletion is blocked")).toBeVisible();await expect(review.getByRole("button",{name:"Confirm delete folder"})).toBeDisabled();expect(writes).toBe(0);
+ await page.keyboard.press("Escape");await expect(review).toHaveCount(0);await expect(del).toBeFocused();
+ blocked=false;await del.click();await expect(review.getByText("Conversations kept")).toBeVisible();await review.getByRole("button",{name:"Confirm delete folder"}).click();
+ await expect(review.getByText("Project changed or another folder depends on it.",{exact:false})).toBeVisible();expect(writes).toBe(1);
+ await review.getByRole("button",{name:"Review again"}).click();await review.getByRole("button",{name:"Confirm delete folder"}).click();
+ await expect(panel.getByText("Folder deleted. 1 conversations kept.")).toBeVisible();await expect(del).toHaveCount(0);expect(writes).toBe(2);expect(previews).toBe(3);
+ await panel.getByRole("button",{name:"Back to chat"}).click();await expect(page.getByText("Retained chat content",{exact:true})).toBeVisible();
+});
+
+for(const mode of ["verified","wrong-request"]){
+ test("native named file offers real revision editor: "+mode,async({page})=>{
+  const cid="00000000-0000-4000-8000-000000000071",id="00000000-0000-4000-8000-000000000081",copy="00000000-0000-4000-8000-000000000082";
+  const {createHash}=await import("node:crypto");
+  const digest=text=>createHash("sha256").update(text).digest("hex");
+  const original={id,filename:"notes.txt",direction:"upload",size:5,content_type:"text/plain",sha256:digest("hello"),integrity_verified:true,editable_source:false};
+  let copies=[],writes=0;
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{native_chat_enabled:true,request_ledger_enabled:true,artifacts_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Ada",id:"fixture-owner"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/v2/personal/workflows",r=>r.fulfill({json:{workflows:[]}}));
+  await page.route("**/dz/v2/personal/goals",r=>r.fulfill({json:{goals:[]}}));
+  await page.route("**/dz/v2/personal/projects",r=>r.fulfill({json:{projects:[]}}));
+  await page.route("**/dz/v2/personal/files",r=>r.fulfill({json:{files:[original,...copies],next_offset:null}}));
+  await page.route("**/dz/v2/personal/files/"+id,r=>r.fulfill({body:"hello",contentType:"text/plain"}));
+  await page.route("**/dz/v2/personal/files/"+id+"/revisions",r=>{
+    writes++;const b=r.request().postDataJSON();
+    expect(b.expected_parent_sha256).toBe(original.sha256);
+    expect(b.text).toBe("world");
+    const revision={...original,id:copy,filename:b.filename,sha256:digest("world"),parent_artifact_id:id};
+    copies.push(revision);return r.fulfill({json:revision});
+  });
+  await page.route("**/dz/v2/personal/chat",r=>{
+    const b=r.request().postDataJSON();expect(b.message).toBe("edit notes.txt");
+    return r.fulfill({json:{conversation_id:cid,request_id:b.request_id,dispatch:"dragonzpyder_first_party",status:"completed",
+      message:"Verified your file.",platform_receipts:[{capability:"personal.files.open",request_id:mode==="wrong-request"?cid:b.request_id,
+          status:"read_verified",effect_certainty:"not_applicable",file:original,editor_available:true}]}});
+  });
+  await page.context().addCookies([{name:"__Host-dz_csrf",value:"test-csrf",url:"https://127.0.0.1:5189",secure:true,sameSite:"Lax"}]);
+  await page.goto("/app");await expect(page.locator("#message-input")).toBeEditable();
+  await page.locator("#message-input").fill("edit notes.txt");await page.locator("#composer").evaluate(f=>f.requestSubmit());
+  await expect(page.getByText("Verified your file.",{exact:true})).toBeVisible();
+  if(mode==="wrong-request"){await expect(page.getByRole("button",{name:"Open editor for notes.txt"})).toHaveCount(0);expect(writes).toBe(0);return;}
+  await page.getByRole("button",{name:"Open editor for notes.txt"}).click();
+  await page.getByRole("button",{name:"Edit a copy",exact:true}).click();
+  await page.getByRole("textbox",{name:"Edit text copy"}).fill("world");
+  expect(writes).toBe(0);
+  await page.getByRole("button",{name:"Save edited copy",exact:true}).click();
+  await expect(page.getByText(/Saved a separate copy:/)).toBeVisible();
+  expect(writes).toBe(1);
+  expect(copies[0].parent_artifact_id).toBe(id);
+ });
+}

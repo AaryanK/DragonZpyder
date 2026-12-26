@@ -212,7 +212,12 @@ async function bootstrapAuth() {
       return;
     }
     setRuntimeStatus("online", "Chat ready");
-    await Promise.all([loadConversations({ restoreLatest: true, passive: true }), refreshApprovals()]);
+    // Release the presentation gate when the initial authorized conversation
+    // selection has settled; an independent approvals feed must not delay paint.
+    const history=loadConversations({ restoreLatest: true, passive: true }).finally(()=>{
+      if(!lifetime.signal.aborted)patchWorkspace({bootstrapComplete:true});
+    });
+    await Promise.all([history, refreshApprovals()]);
     if(lifetime.signal.aborted||!state.session)return;
     if(state.firstParty&&state.nativeCapabilities.request_ledger_enabled===true)void restoreTrackedExecution();
     if(state.firstParty&&(state.nativeCapabilities.goal_management_enabled===true||state.nativeCapabilities.durable_workflows_enabled===true||state.nativeCapabilities.request_ledger_enabled===true))startWorkflowWatch();
@@ -226,6 +231,8 @@ async function bootstrapAuth() {
     }
     setRuntimeStatus("error", "Chat unavailable");
     showAuth(error.message || "DragonZpyder runtime is unavailable.");
+  } finally {
+    if(!lifetime.signal.aborted)patchWorkspace({bootstrapComplete:true});
   }
 }
 
@@ -477,6 +484,32 @@ async function openConversation(id, { archived = false, passive = false, message
   }finally{if(historyLoadingVersion===version)historyLoadingVersion=null;}
 }
 
+// Only a bounded native response receipt, never model prose or a supplied URL,
+// may request navigation. The caller additionally fences the live session,
+// active conversation and visible document before applying it.
+function nativeNavigationPath(result,requestId){
+  if(result?.dispatch!=="dragonzpyder_first_party"||result.request_id!==requestId||
+    result.status!=="completed"||result.error_code||!Array.isArray(result.platform_receipts))return null;
+  const items=result.platform_receipts.filter(r=>r?.capability==="personal.surface.open");
+  if(items.length!==1)return null;
+  const r=items[0];
+  if(r.request_id!==requestId||r.status!=="navigation_requested"||r.effect_certainty!=="not_applicable"||
+    Object.keys(r).length!==5)return null;
+  const targets={settings:"/account",memory:"/app?panel=memory",connections:"/app?panel=connections",approvals:"/app?panel=approvals"};
+  return typeof r.target==="string"&&Object.hasOwn(targets,r.target)?targets[r.target]:null;
+}
+// File references are evidence from an authenticated foreground read, not generated output.
+function nativeFileReference(result,requestId){
+  if(result?.dispatch!=="dragonzpyder_first_party"||result.request_id!==requestId||result.error_code||
+     !Array.isArray(result.platform_receipts))return [];
+  const rows=result.platform_receipts.filter(r=>r?.capability==="personal.files.open"&&r.request_id===requestId&&r.status==="read_verified"&&r.effect_certainty==="not_applicable");
+  if(rows.length!==1)return [];
+  const file=rows[0].file;
+  if(!file||!validRequestId(file.id)||typeof file.filename!=="string"||file.filename.length>180||
+     !["upload","generated"].includes(file.direction)||!Number.isSafeInteger(file.size)||file.size<1||
+     file.size>1048576||!(/^[a-f0-9]{64}$/).test(file.sha256)||file.integrity_verified!==true)return [];
+  return [file];
+}
 function runtimeMessage(result) {
   if (!result || typeof result !== "object") return "No valid result was returned; outcome unconfirmed.";
   return String(result.message || result.result?.message || result.output || "No final answer was returned; outcome unconfirmed.");
@@ -867,7 +900,7 @@ async function sendMessage(message, { companion = false, fromComposer = false, w
       if(Object.hasOwn(labels,applied))meta+=(meta?" · ":"")+"Execution strategy: "+labels[applied]+(result.model_route==="reviewed_personal"?" (reviewed alternative)":" (default model retained)");
     }
     if(blocker)meta+=(meta?" · ":"")+"Blocked: "+blocker;
-    pending.update({content:text,pending:false,error:Boolean(blocker),widgetRequestId:result.dispatch==="dragonzpyder_first_party"&&state.nativeCapabilities.request_ledger_enabled===true&&!blocker?requestId:undefined,meta,receipts:trusted?result.execution_receipts:null,mcpConnectionRequest:result.dispatch==="dragonzpyder_first_party"?result.mcp_connection_request:undefined,workflowDraft:result.dispatch==="dragonzpyder_first_party"&&result.request_id===requestId?result.workflow_draft:undefined,sourceHashes:result.dispatch==="dragonzpyder_first_party"?result.research_evidence?.answer_source_hashes:undefined,mcpAppResults:result.dispatch==="dragonzpyder_first_party"&&result.request_id===requestId&&!blocker?validMcpAppResults(result.mcp_app_results):[],workspaceCards:result.dispatch==="dragonzpyder_first_party"&&result.request_id===requestId&&!blocker?result.workspace_cards:[],artifacts:trusted&&Array.isArray(result.artifacts)?result.artifacts:[],continuationAvailable:result.dispatch==="dragonzpyder_first_party"&&result.request_id===requestId&&result.status==="incomplete"&&result.continuation_available===true,recoveryRequiresReconciliation:result.recovery_requires_reconciliation===true,approval:result.approval_id?openApprovals:null});
+    pending.update({content:text,pending:false,error:Boolean(blocker),widgetRequestId:result.dispatch==="dragonzpyder_first_party"&&state.nativeCapabilities.request_ledger_enabled===true&&!blocker?requestId:undefined,meta,receipts:trusted?result.execution_receipts:null,mcpConnectionRequest:result.dispatch==="dragonzpyder_first_party"?result.mcp_connection_request:undefined,workflowDraft:result.dispatch==="dragonzpyder_first_party"&&result.request_id===requestId?result.workflow_draft:undefined,sourceHashes:result.dispatch==="dragonzpyder_first_party"?result.research_evidence?.answer_source_hashes:undefined,mcpAppResults:result.dispatch==="dragonzpyder_first_party"&&result.request_id===requestId&&!blocker?validMcpAppResults(result.mcp_app_results):[],workspaceCards:result.dispatch==="dragonzpyder_first_party"&&result.request_id===requestId&&!blocker?result.workspace_cards:[],artifacts:[...(trusted&&Array.isArray(result.artifacts)?result.artifacts:[]),...nativeFileReference(result,requestId)],continuationAvailable:result.dispatch==="dragonzpyder_first_party"&&result.request_id===requestId&&result.status==="incomplete"&&result.continuation_available===true,recoveryRequiresReconciliation:result.recovery_requires_reconciliation===true,approval:result.approval_id?openApprovals:null});
     // Best-effort receipt after applying a persisted native response to client state.
     // Never delay completion, retry execution, or acknowledge a different session.
     if(result.dispatch==="dragonzpyder_first_party"&&result.request_id===requestId&&state.session===requestSession){
@@ -888,6 +921,15 @@ async function sendMessage(message, { companion = false, fromComposer = false, w
       const id=String(result.conversation_id);
       const title=state.conversations.find(item=>item.id===id&&!item.archived)?.title;
       if(typeof title==="string")void refreshGeneratedTitle(requestSession,id,title);
+    }
+    // Do not navigate for a stale/background response, restored transcript,
+    // another owner's session, unsent edits, or an unconfirmed effect.
+    const navigation=nativeNavigationPath(result,requestId);
+    if(navigation&&ownsView()&&state.firstParty&&!state.archiveSelected
+      &&location.pathname==="/app"&&document.visibilityState==="visible"
+      &&chatMain?.closest(".workspace")?.getAttribute("aria-hidden")!=="true"
+      &&!state.draft.trim()&&!state.agentFiles.length){
+      location.assign(navigation);
     }
     // MCP tools may request Kernel approval inside the model run. The agent's
     // visible prose is not a trustworthy approval ID; use only backend rows.

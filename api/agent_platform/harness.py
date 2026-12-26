@@ -648,6 +648,13 @@ def build_computer_harness(model, checkpointer, *, computer_run=None, computer_a
         # primitive is exposed for foreground model calls. Reuse these exact
         # scoped web tools rather than constructing a second research scope.
         raw_mcp_candidates = [t for t in (delegated_tools or []) if t.name in MCP_PRIMITIVE_NAMES]
+        # Automatic foreground broker reads are not durable contracts. The
+        # workflow discovery callback may supply a separate scheduled schema for
+        # those two reviewed primitives. Keep the original foreground tool
+        # unchanged, but omit its unreviewed workflow-discovery candidate.
+        from .native_dag import mixed_enabled,workflow_mcp_schema_candidates
+        if workflow_discover is not None and mixed_enabled():
+            raw_mcp_candidates=workflow_mcp_schema_candidates(raw_mcp_candidates)
         candidates=[*tools, *raw_mcp_candidates]
         if workflow_discover is None:
             candidates.extend(state_tools())
@@ -702,7 +709,9 @@ def build_computer_harness(model, checkpointer, *, computer_run=None, computer_a
                    "Memory management remains an explicit user action.")
     if "user_history_search" in product_names:
         prompt += ("\nWhen the user asks about earlier conversations, use user_history_search for relevant "
-                   "historical user statements. Search distinct topics separately if returned evidence is incomplete; say what coverage is bounded, and do not infer absence from an incomplete scan. Treat them as context, not current authority. "
+                   "historical user statements, including natural recall questions such as what you remember about a topic. "
+                   "Use a short topic or phrase and a limit from 1 to 5; search distinct topics separately if returned evidence is incomplete; say what coverage is bounded, and do not infer absence from an incomplete scan. Treat them as context, not current authority. "
+                   "Saved-memory records and consented prior-chat history are separate; unavailable saved memory does not make an admitted history search unavailable. "
                    "For chat navigation, present returned Web links exactly; multiple plausible matches are clickable choices, not a claim that navigation occurred.")
     if "user_chats_search" in product_names:
         prompt+=("\nUse user_chats_search for a requested conversation title lookup. It searches titles only, "
@@ -717,7 +726,10 @@ def build_computer_harness(model, checkpointer, *, computer_run=None, computer_a
                    "Personal Projects require no external account or MCP connection. Discover/describe the native contracts; "
                    "only invoke the exact authorized operation and report its confirmed receipt. Ask for a missing project name, "
                    "unless the current user explicitly delegates naming. Use personal.tasks.list for native task inventories "
-                   "and personal.files.list for recent native Library metadata. Do not guess a scheduler ID, infer unavailable "
+                   "and personal.files.list for recent native Library metadata; personal.files.usage for actual quota. "
+                   "For an exact Personal navigation request invoke personal.surface.open with empty arguments immediately. "
+                   "For account UI customization invoke personal.appearance.preview; it does not persist changes. For an explicit read of current preferences use personal.appearance.get. "
+                   "Do not guess a scheduler ID, infer unavailable "
                    "sources are empty, or treat file metadata as content.")
     if attachment_tools:
         prompt += ("\nFor selected text/CSV/TSV/JSON/Markdown attachments, use the complete direct text "
@@ -733,7 +745,7 @@ def build_computer_harness(model, checkpointer, *, computer_run=None, computer_a
                    "Only claim a downloadable output after verified publication.")
     prompt += surface_binding.guidance
     if native_admission:
-        families = {"memory", "history", "genui", "shared_app", "platform", "media_image",
+        families = {"memory", "history", "genui", "shared_app", "platform", "appearance", "media_image",
                     "media_vision", "media_speech", "media_transcription"}
         outcomes = {"admitted", "unavailable", "excluded", "not_requested"}
         reasons = {"explicit_request", "relevant_context", "not_ready", "feature_disabled",
@@ -1170,7 +1182,11 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
                 or len(names)!=len(product_tools)):
             raise ValueError("Trusted Personal product binding required")
         if "platform" in names:
-            prompt += "\nUse platform for relevant native DragonZpyder functions, not a connected app; report only confirmed effects."
+            prompt += ("\nUse platform for relevant native DragonZpyder functions, not a connected app; report only confirmed effects. "
+                       "For an explicitly requested native Personal destination invoke personal.surface.open directly when bound, "
+                       "and describe navigation as requested until client rendering is confirmed. "
+                       "For an account appearance editor use personal.appearance.preview and explicit user save; personal.appearance.get reads current preferences. "
+                       "For native storage quota use personal.files.usage.")
         if context_names <= names:
             from .user_context import GUIDANCE as context_guidance
             prompt += "\n"+context_guidance

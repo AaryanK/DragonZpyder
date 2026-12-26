@@ -61,3 +61,10 @@ Recurring/event task browser fixture covers authenticated owner-record rendering
 Canonical native voice browser fixture tests session start/end and AudioWorklet setup without WebRTC plus fail-closed readiness. Synthetic API/audio fixtures, not real speech acceptance.
 
 Native approval inbox fixture checks user-initiated inline load, exact trusted receipt filtering and canonical account-wide inbox without automatic mutation. No live external action in tests.
+
+First-paint regression: `app-boot.spec.js` tests the compiled /app prerender before JS, authenticated V4/theme hydration under delayed synthetic reads, responsive layouts, Activity refresh/new-tab and invalid panel locators, failure recovery, explicit V3 and no-JS fallback. This is browser-fixture testing, not live production verification.
+
+
+### Reviewed memory and project management
+
+native-routing.spec.js includes synthetic mobile memory consent/profile failure and keyboard project deletion tests for dependency block, stale review, confirmation and retained chat. No production user data or actual live mutations are used.

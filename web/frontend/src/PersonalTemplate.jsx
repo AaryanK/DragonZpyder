@@ -19,7 +19,8 @@ import {WorkflowReview,WorkflowRequestCard} from "./WorkflowReview.jsx";
 import {WorkspaceResultCards} from "./WorkspaceResultCards.jsx";
 import {validArtifact,subscribeTranscript,getTranscriptSnapshot,getInitialTranscriptSnapshot,summarizeExecutionSteps,executionStepPresentation,executionStepStatus,validWorkflowReview,parseWorkflowRequest} from "./transcript-store.js";
 import {requestJson} from "./runtime.jsx";
-import {PersonalMemoryControls,EditMemory,MemoryPreferenceSuggestion,possiblePreference} from "./PersonalMemoryControls.jsx";
+import {PersonalMemoryControls,EditMemory,MemoryPreferenceSuggestion,possiblePreference,validMemoryItem} from "./PersonalMemoryControls.jsx";
+import {ProjectDeletionReview} from "./ProjectDeletionReview.jsx";
 import {ProjectPlanning} from "./ProjectPlanning.jsx";
 import {useWorkspaceDesk,WorkspaceDesk,NamedWorkspaceLibrary,SharedApplications,ExtensionLibrary} from "./WorkspaceDesk.jsx";
 import {DEFAULT_DESK,verifyRecordedLinks} from "./workspace-layout.js";
@@ -136,51 +137,117 @@ function CameraAttachment() {
 // The first-party API rechecks session/CSRF and owner on every operation.
 function PersonalMemoryPanel({compact=false,embedded=false,onClose}={}) {
   const {session,firstParty}=useWorkspaceState();
-  const [refreshKey,setRefreshKey]=React.useState(0);
+  const [refreshKey,setRefreshKey]=React.useState(0),[settings,setSettings]=React.useState(null);
   const [open,setOpen]=React.useState(false),[items,setItems]=React.useState([]),[draft,setDraft]=React.useState("");
-  const [recall,setRecall]=React.useState(false),[busy,setBusy]=React.useState(false),[error,setError]=React.useState("");
-  const [memoryQuery,setMemoryQuery]=React.useState(""),[memoryFilter,setMemoryFilter]=React.useState("all"),[loaded,setLoaded]=React.useState(false);
+  const [recall,setRecall]=React.useState(false),[busy,setBusy]=React.useState(false),[error,setError]=React.useState(""),[notice,setNotice]=React.useState("");
+  const [memoryQuery,setMemoryQuery]=React.useState(""),[memoryFilter,setMemoryFilter]=React.useState("all"),[loaded,setLoaded]=React.useState(false),[removing,setRemoving]=React.useState(null);
   const visibleItems=embedded?items.filter(item=>(memoryFilter==="all"||(memoryFilter==="recall"?item.recall_in_chat===true:item.recall_in_chat!==true))&&String(item.content||"").toLowerCase().includes(memoryQuery.trim().toLowerCase())):items;
-  const dialogRef=React.useRef(null), pendingId=React.useRef(null);
+  const dialogRef=React.useRef(null),pendingId=React.useRef(null),active=React.useRef(null),flight=React.useRef(false);
   useModalFocus(dialogRef,open&&!embedded);
-  const request=(path,method="GET",body)=>requestJson("/dz/v2/personal/memory"+path,{method,body});
-  const load=async()=>{setBusy(true);setError("");try{const value=await request("");if(!Array.isArray(value.memories))throw Error("Memory list unavailable.");setItems(value.memories);setLoaded(true);setRefreshKey(k=>k+1);}catch(e){setError(e.message);}finally{setBusy(false);}};
-  const save=async()=>{if(!draft.trim()||busy)return;setBusy(true);setError("");try{
-    pendingId.current ||= crypto.randomUUID();
-    const item=await request("","POST",{id:pendingId.current,content:draft,consent:true,recall_in_chat:recall});
-    setItems(old=>[item,...old.filter(x=>x.id!==item.id)]);setRefreshKey(k=>k+1);setDraft("");setRecall(false);pendingId.current=null;
-  }catch(e){setError(e.message);}finally{setBusy(false);}};
-  const remove=async(id)=>{setBusy(true);setError("");try{await request("/"+encodeURIComponent(id),"DELETE");setItems(old=>old.filter(x=>x.id!==id));setRefreshKey(k=>k+1);}catch(e){setError(e.message);}finally{setBusy(false);}};
-  const close=()=>{setOpen(false);setItems([]);setDraft("");setRecall(false);setError("");pendingId.current=null;};
+  const request=(path,method="GET",body,signal)=>requestJson("/dz/v2/personal/memory"+path,{method,body,signal});
+  const current=c=>active.current===c&&!c.signal.aborted&&workspaceState.firstParty&&workspaceState.session===session;
+  const read=async c=>{
+    const value=await request("","GET",undefined,c.signal);
+    if(!Array.isArray(value.memories)||!value.memories.every(validMemoryItem))throw Error("Memory list unavailable.");
+    return value.memories;
+  };
+  const sync=rows=>{setItems(rows);setLoaded(true);setRefreshKey(k=>k+1);};
+  const load=async(c=active.current)=>{
+    if(!c||!current(c)||flight.current)return;
+    flight.current=true;setBusy(true);setError("");setNotice("");
+    try{const rows=await read(c);if(current(c))sync(rows);}
+    catch{if(current(c)){setError("Memory list unavailable. Refresh to try again.");setLoaded(false);setItems([]);}}
+    finally{if(current(c)){flight.current=false;setBusy(false);}}
+  };
+  React.useEffect(()=>{
+    const c=new AbortController();active.current=c;flight.current=false;
+    setItems([]);setLoaded(false);setSettings(null);setRemoving(null);setDraft("");setRecall(false);pendingId.current=null;setNotice("");setError("");setBusy(false);
+    if((embedded||open)&&firstParty&&session)void load(c);
+    return()=>{c.abort();if(active.current===c){active.current=null;flight.current=false;}};
+  },[embedded,open,firstParty,session]);
+  const save=async()=>{
+    const c=active.current;if(!c||!current(c)||!draft.trim()||flight.current)return;
+    flight.current=true;setBusy(true);setError("");setNotice("");
+    try{
+      pendingId.current ||= crypto.randomUUID();const id=pendingId.current,content=draft,allow=recall;
+      const item=await request("","POST",{id,content,consent:true,recall_in_chat:allow},c.signal);
+      if(!validMemoryItem(item)||item.id!==id||item.content!==content||item.recall_in_chat!==allow)throw Error("Unconfirmed memory");
+      const rows=await read(c);if(!rows.some(x=>x.id===id&&x.sha256===item.sha256))throw Error("Unconfirmed memory readback");
+      if(current(c)){sync(rows);setDraft("");setRecall(false);pendingId.current=null;setNotice("Memory saved.");}
+    }catch{if(current(c)){setError("Memory save unconfirmed. Refresh saved records before changing the draft or trying again.");setLoaded(false);setItems([]);}}
+    finally{if(current(c)){flight.current=false;setBusy(false);}}
+  };
+  const remove=async(item)=>{
+    const c=active.current;if(!c||!current(c)||flight.current||removing!==item.id)return;
+    flight.current=true;setBusy(true);setError("");setNotice("");
+    try{
+      const rows=await read(c);if(!rows.some(x=>x.id===item.id&&x.sha256===item.sha256))throw Error("Memory changed");
+      if(!current(c))return;
+      const receipt=await request("/"+encodeURIComponent(item.id),"DELETE",undefined,c.signal);
+      if(receipt?.deleted!==true||receipt.id!==item.id)throw Error("Removal unconfirmed");
+      const remaining=await read(c);if(remaining.some(x=>x.id===item.id))throw Error("Removal not read back");
+      if(current(c)){sync(remaining);setNotice("Saved memory removed. Earlier chats are unchanged.");}
+    }catch{if(current(c)){setError("Removal outcome unconfirmed or record changed. Refresh memories before another attempt.");setLoaded(false);setItems([]);}}
+    finally{if(current(c)){flight.current=false;setRemoving(null);setBusy(false);}}
+  };
+  const close=()=>{setOpen(false);active.current?.abort();setItems([]);setDraft("");setRecall(false);setError("");pendingId.current=null;};
   React.useEffect(()=>{if(!open||embedded)return;const key=e=>{if(e.key==="Escape"&&!busy)close();};window.addEventListener("keydown",key);return()=>window.removeEventListener("keydown",key);},[open,busy]);
-  React.useEffect(()=>{if(embedded||new URLSearchParams(location.search).get("panel")==="memory"){setOpen(true);load();}},[embedded]);
-  const trigger=<button id="personal-memory-open" aria-label="Personal memory" type="button" className="nav-link dz-center-nav-link" onClick={()=>{setOpen(true);load();}}><span className="nav-glyph"><UiIcon name="idea"/></span><span>{compact?"Memory":"Personal memory"}</span></button>;
+  React.useEffect(()=>{if(!embedded&&new URLSearchParams(location.search).get("panel")==="memory")setOpen(true);},[embedded]);
+  const trigger=<button id="personal-memory-open" aria-label="Personal memory" type="button" className="nav-link dz-center-nav-link" onClick={()=>setOpen(true)}><span className="nav-glyph"><UiIcon name="idea"/></span><span>{compact?"Memory":"Personal memory"}</span></button>;
   const content=<section ref={dialogRef} className={embedded?"v4-product-body v4-memory-page":"camera-capture-panel dz-memory-panel"} role={embedded?"region":"dialog"} aria-modal={embedded?undefined:true} aria-label="Personal memory">
-      <div className="camera-capture-header"><h2>Personal memory</h2><button type="button" aria-label={embedded?"Back to chat":"Close memory"} disabled={busy} onClick={embedded?onClose:close}>{embedded?"Back to chat":"×"}</button></div>
-      {embedded&&<><div className="v4-memory-hero"><span className="v4-memory-symbol"><UiIcon name="idea" size={34}/></span><div><h3>Make it personal.</h3><p>Choose what DragonZpyder can remember and recall in future conversations.</p></div></div>{loaded&&<div className="v4-stat-grid"><article><small>Saved memories</small><strong>{items.length}</strong></article><article><small>Chat recall allowed</small><strong>{items.filter(item=>item.recall_in_chat===true).length}</strong></article><article><small>Stored only</small><strong>{items.filter(item=>item.recall_in_chat!==true).length}</strong></article></div>}<h3 className="v4-section-title">Add a memory</h3></>}
-      {firstParty&&session&&<PersonalMemoryControls key={String(session)} session={session} refreshKey={refreshKey}/>}
-      <p>Save only information you choose. Memories allowed in chat may be sent to the model. Removing a memory does not remove older chat history.</p>
-      <textarea rows={4} aria-label="New memory" maxLength={2000} value={draft} disabled={busy} onChange={e=>{setDraft(e.target.value);pendingId.current=null;}} placeholder="A fact or preference to remember" />
-      <label className="dz-memory-recall"><input type="checkbox" checked={recall} disabled={busy} onChange={e=>{setRecall(e.target.checked);pendingId.current=null;}}/> Allow recall in future personal chats</label>
-      <button className="camera-capture-action" type="button" disabled={busy||!draft.trim()} onClick={save}>Save memory</button>
-      {error&&<p role="alert" className="camera-capture-error">{error}</p>}
-      {embedded&&<><div className="v4-section-heading"><h3 className="v4-section-title">What DragonZpyder remembers</h3><button type="button" disabled={busy} onClick={load}>Refresh memories</button></div><div className="v4-filter-row"><div role="group" aria-label="Memory recall filter">{[["all","All"],["recall","Recall allowed"],["stored","Stored only"]].map(([value,title])=><button key={value} type="button" aria-pressed={memoryFilter===value} onClick={()=>setMemoryFilter(value)}>{title}</button>)}</div><input type="search" aria-label="Search memories" placeholder="Search memories" value={memoryQuery} onChange={e=>setMemoryQuery(e.target.value)}/></div></>}
-      <div className={embedded?"v4-memory-list":"v4-legacy-memory-list"}>{visibleItems.map(item=><div key={item.id} className={embedded?"v4-product-card v4-memory-item":"v4-legacy-memory-item"}>{embedded&&<span className="v4-memory-item-icon"><UiIcon name="idea" size={19}/></span>}<div className="v4-memory-copy"><p style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{item.content}</p><small>{item.recall_in_chat?"Chat recall allowed":"Stored only"}</small></div>{firstParty&&session&&<EditMemory key={item.sha256||item.id} item={item} session={session} onSaved={next=>{setItems(old=>old.map(x=>x.id===next.id?next:x));setRefreshKey(k=>k+1);}}/>}<button type="button" disabled={busy} onClick={()=>remove(item.id)}>Remove</button></div>)}</div>
-      {busy&&embedded&&<p role="status">Reading or saving memories…</p>}
-      {!items.length&&!busy&&!error&&loaded&&<p>No saved memories.</p>}{embedded&&items.length>0&&!visibleItems.length&&<p>No matching memories.</p>}
+      <div className="camera-capture-header"><div><h2>Personal memory</h2>{embedded&&<p className="dz-memory-page-subtitle">Choose what DragonZpyder may remember, and manage the facts you saved.</p>}</div><button type="button" aria-label={embedded?"Back to chat":"Close memory"} disabled={busy} onClick={embedded?onClose:close}>{embedded?"Back to chat":"×"}</button></div>
+      <div className={embedded?"dz-memory-sections":""}>
+        {firstParty&&session&&<PersonalMemoryControls session={session} refreshKey={refreshKey} onSettings={setSettings}/>}
+        <section className={embedded?"v4-product-card dz-memory-records":""} aria-label="Saved memory records">
+         <div className="v4-section-heading"><div><h3>What DragonZpyder remembers</h3>{loaded&&<small>{items.length} saved {items.length===1?"record":"records"} · {items.filter(item=>item.recall_in_chat===true).length} permit recall</small>}</div><button type="button" disabled={busy} onClick={()=>void load()}>Refresh memories</button></div>
+         <p className="dz-memory-page-subtitle">Saved records are separate from past chats. Removing a record does not delete chat history.</p>
+         {settings?.recall_enabled===false&&<p role="status" className="dz-memory-paused">Recall is paused for the account. You can still review, edit and add stored records.</p>}
+         <fieldset className="dz-memory-add" disabled={busy||!loaded}><legend>Add a memory</legend>
+          <textarea rows={2} aria-label="New memory" maxLength={2000} value={draft} onChange={e=>{setDraft(e.target.value);pendingId.current=null;}} placeholder="A fact or preference to remember" />
+          <label className="dz-memory-recall"><input type="checkbox" checked={recall} onChange={e=>{setRecall(e.target.checked);pendingId.current=null;}}/> Allow recall in future personal chats</label>
+          <button className="camera-capture-action" type="button" disabled={busy||!draft.trim()} onClick={()=>void save()}>Save memory</button>
+         </fieldset>
+         {error&&<p role="alert" className="camera-capture-error">{error}</p>}{notice&&<p role="status">{notice}</p>}
+         {embedded&&items.length>0&&<div className="v4-filter-row dz-memory-filters"><div role="group" aria-label="Memory recall filter">{[["all","All"],["recall","Recall allowed"],["stored","Stored only"]].map(([value,title])=><button key={value} type="button" aria-pressed={memoryFilter===value} onClick={()=>setMemoryFilter(value)}>{title}</button>)}</div><input type="search" aria-label="Search memories" placeholder="Search memories" value={memoryQuery} onChange={e=>setMemoryQuery(e.target.value)}/></div>}
+         <div className={embedded?"v4-memory-list":"v4-legacy-memory-list"}>{visibleItems.map(item=><article key={item.id} className={embedded?"v4-memory-item dz-memory-record":"v4-legacy-memory-item"}>
+          <div className="v4-memory-copy"><p style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{item.content}</p><small className="dz-memory-permission-tag">{item.recall_in_chat?settings?.recall_enabled===false?"Recall permitted by record · account paused":settings?.recall_enabled===true?"Chat recall allowed":"Recall permitted by record · account setting unknown":"Stored only"}</small></div>
+          <div className="dz-memory-item-actions">{firstParty&&session&&<EditMemory key={item.sha256||item.id} item={item} session={session} onSaved={next=>{setItems(old=>old.map(x=>x.id===next.id?next:x));setRefreshKey(k=>k+1);}}/>}<button type="button" disabled={busy||removing!==null} onClick={()=>setRemoving(item.id)}>Remove</button></div>
+          {removing===item.id&&<section className="dz-memory-remove-review" aria-label="Remove saved memory confirmation"><p>Remove this saved record? Earlier chat messages are not deleted.</p><div className="dz-project-actions"><button type="button" disabled={busy} onClick={()=>setRemoving(null)}>Cancel removal</button><button type="button" className="dz-danger-button" disabled={busy} onClick={()=>void remove(item)}>Confirm remove</button></div></section>}
+         </article>)}</div>
+         {busy&&<p role="status">Reading or saving memories…</p>}
+         {!items.length&&!busy&&!error&&loaded&&<p>No saved memories.</p>}{embedded&&items.length>0&&!visibleItems.length&&<p>No matching memories.</p>}
+        </section>
+      </div>
     </section>;
   return embedded?content:<>{trigger}{open&&createPortal(<div className="camera-capture-backdrop">{content}</div>,document.body)}</>;
 }
 
 // Layout and copy are the existing DragonZpyder design, now authored as JSX.
 // Do not reintroduce the former static HTML templates.
+// Only non-sensitive native page names are durable URLs. These are locators,
+// never permission: restore them only after the current session is confirmed.
+const nativePanels=new Set(["tasks","library","connections","memory","projects","activity","computer","customize","approvals"]);
+function readRoutePanel(){
+  if(typeof window==="undefined")return "chat";
+  const panels=new URLSearchParams(window.location.search).getAll("panel");
+  return panels.length===1&&nativePanels.has(panels[0])?panels[0]:"chat";
+}
+function writeRoutePanel(panel){
+  try{
+    const url=new URL(window.location.href);
+    if(nativePanels.has(panel))url.searchParams.set("panel",panel);
+    else url.searchParams.delete("panel");
+    if(url.href!==window.location.href)window.history.replaceState(window.history.state,"",url);
+  }catch{} // Presentation-only navigation never blocks a supported action.
+}
+
 export function PersonalTemplate() {
   const state=useWorkspaceState();
   const [avatarFailed,setAvatarFailed]=React.useState(false);
   const [theme,setTheme]=React.useState("light");
-  // V4 changes presentation only. Keep identical SSR and hydration markup;
-  // the explicit V3 rollback URL is evaluated after mounting.
-  const [v4,setV4]=React.useState(false);
+  // The primary shell is V4 in both SSR and the first React render. The
+  // explicit V3 rollback URL alone changes it, behind the boot scaffold.
+  const [v4,setV4]=React.useState(true);
   const [contextOpen,setContextOpen]=React.useState(false);
   const compactHead=useCompactViewport(820),[headMoreOpen,setHeadMoreOpen]=React.useState(false);
   const headMoreRef=React.useRef(null),headMoreToggle=React.useRef(null);
@@ -212,21 +279,27 @@ export function PersonalTemplate() {
     };
   },[]);
   React.useEffect(()=>{if(v4&&surface!=="chat")secondaryRef.current?.focus();},[v4,surface]);
-  const showChat=()=>{setSurface("chat");setContextOpen(false);patchWorkspace({sidebarOpen:false});requestAnimationFrame(()=> (document.querySelector(".dz-workflow-request-draft")||document.getElementById("message-input"))?.focus());};
-  React.useEffect(()=>{setSurface("chat");setContextOpen(false);},[state.profile?.id,state.firstParty,state.session]);
+  const selectSurface=page=>{
+    if(v4&&state.firstParty&&state.session)writeRoutePanel(page);
+    setSurface(page);
+  };
+  const showChat=()=>{selectSurface("chat");setContextOpen(false);patchWorkspace({sidebarOpen:false});requestAnimationFrame(()=> (document.querySelector(".dz-workflow-request-draft")||document.getElementById("message-input"))?.focus());};
+  React.useLayoutEffect(()=>{
+    setSurface(v4&&state.firstParty&&state.session?readRoutePanel():"chat");
+    setContextOpen(false);setProviderFocus("");
+  },[v4,state.profile?.id,state.firstParty,state.session]);
   const appearance=useProductAppearance(v4&&state.firstParty?state.session:null);
   const profileAccount={receipt:appearance.receipt,pending:appearance.pending,error:appearance.error,loading:!!state.session&&!appearance.receipt&&!appearance.error,discovery:appearance.receipt?.preferences?.adaptiveTaskDiscovery===true,setTaskProfile:appearance.setTaskProfile};
   const desk=useWorkspaceDesk(state,v4,appearance.receipt?.preferences?.workspacePreset||"auto",appearance.receipt?.preferences?.adaptiveSuggestions??true,appearance.receipt?.feedback||{},appearance.feedback,appearance.receipt?.preferences?.taskWorkspaceProfiles||{},profileAccount);
   const previewDesk=value=>{if(surface==="chat"&&desk.propose(value))setContextOpen(false);};
-  React.useEffect(()=>{if(v4&&state.firstParty&&state.session){const panel=new URLSearchParams(location.search).get("panel");if(["memory","connections","approvals"].includes(panel))setSurface(panel);}},[v4,state.firstParty,Boolean(state.session),state.profile?.id]);
   React.useEffect(()=>{if(!v4)return;const escape=e=>{if(e.key!=="Escape"||e.defaultPrevented||Array.from(document.querySelectorAll("[aria-modal=true]")).some(el=>el.getClientRects().length>0))return;if(contextOpen){setContextOpen(false);requestAnimationFrame(()=>document.querySelector(".v4-panel-toggle")?.focus());}else if(surface!=="chat")showChat();};window.addEventListener("keydown",escape);return()=>window.removeEventListener("keydown",escape);},[v4,surface,contextOpen]);
   React.useEffect(()=>{if(appearance.receipt)setTheme(appearance.effectiveTheme);},[appearance.receipt,appearance.effectiveTheme]);
   React.useEffect(()=>{setV4(new URLSearchParams(window.location.search).get("ui")!=="v3");},[]);
-  const openCenter=(page,provider="")=>{setProviderFocus(page==="connections"?provider:"");patchWorkspace({sidebarOpen:false});if(v4&&state.firstParty&&state.session){setContextOpen(false);setSurface(page);return;}window.dispatchEvent(new CustomEvent("dragonzpyder:center-open",{detail:{page}}));};
+  const openCenter=(page,provider="")=>{setProviderFocus(page==="connections"?provider:"");patchWorkspace({sidebarOpen:false});if(v4&&state.firstParty&&state.session){setContextOpen(false);selectSurface(page);return;}window.dispatchEvent(new CustomEvent("dragonzpyder:center-open",{detail:{page}}));};
   const navigateV4=page=>{
     if(page==="chat"){showChat();return;}
     if(["tasks","library","connections","activity"].includes(page)){openCenter(page);return;}
-    setSurface(page);setContextOpen(false);
+    selectSurface(page);setContextOpen(false);
     patchWorkspace(page==="approvals"?{sidebarOpen:false,approvalOpen:false}:{sidebarOpen:false});
     if(page==="approvals")void state.refreshApprovals?.();
   };
@@ -237,6 +310,38 @@ export function PersonalTemplate() {
   const firstRun=!state.routingResolved||(state.firstParty&&!state.conversations.length&&!state.conversationId);
   const chatTitle=state.conversations.find(c=>c.id===state.conversationId)?.title||t("New chat");
   React.useEffect(()=>setTheme(readUiPreferences().theme),[]);
+  // History and optional identity/appearance lookups must not hold fresh
+  // draft interaction or independent product surfaces hostage. A bounded
+  // anonymous shell release keeps the saved theme hint and no private data
+  // while identity is pending. Explicit secondary deep links stay gated.
+  const [bootCanInteract,setBootCanInteract]=React.useState(false);
+  React.useEffect(()=>{
+    if(!state.routingResolved)return;
+    const timer=setTimeout(()=>setBootCanInteract(true),900);
+    return()=>clearTimeout(timer);
+  },[state.routingResolved]);
+  React.useLayoutEffect(()=>{
+    if(typeof document==="undefined"||!document.documentElement.hasAttribute("data-dz-app-boot"))return;
+    if(v4!==(new URLSearchParams(window.location.search).get("ui")!=="v3"))return;
+    const panel=readRoutePanel(),nativeReady=v4&&state.firstParty&&state.session;
+    if(nativeReady){
+      if((!appearance.receipt&&!appearance.error)||surface!==panel)return;
+      if(appearance.receipt&&theme!==appearance.effectiveTheme)return;
+      if(!state.bootstrapComplete&&!bootCanInteract)return;
+    }else if(!state.bootstrapComplete){
+      // Before identity is known, only release the native chat shell. All
+      // authorization/restore fences in the controller remain authoritative.
+      if(!v4||!state.routingResolved||!state.firstParty||state.session||panel!=="chat"||!bootCanInteract)return;
+      const hint=document.documentElement.dataset.dzBootTheme;
+      if(hint==="dark"||hint==="light"){
+        document.documentElement.dataset.workspaceTheme=hint;
+        if(theme!==hint){setTheme(hint);return;}
+      }
+    }
+    window.dragonzpyderFinishAppBoot?.();
+    if(state.authError)document.getElementById("retry-session")?.focus();
+    else if(surface!=="chat")secondaryRef.current?.focus();
+  },[state.bootstrapComplete,state.routingResolved,state.firstParty,state.session,state.authError,v4,surface,appearance.receipt,appearance.error,appearance.effectiveTheme,theme,bootCanInteract]);
   function toggleTheme(){const next=theme==="light"?"dark":"light";if(appearance.receipt){void appearance.update({theme:next});return;}if(v4&&state.firstParty&&state.session){patchWorkspace({toast:"Account appearance is unavailable. Try again in Settings."});return;}saveUiPreferences({...readUiPreferences(),theme:next});setTheme(next);}
   React.useEffect(()=>setAvatarFailed(false),[state.profile]);
   React.useEffect(()=>{if(!state.profileMenuOpen)return;const close=e=>{if(e.type==="keydown"){if(e.key==="Escape"){patchWorkspace({profileMenuOpen:false});document.getElementById("profile-button")?.focus();}}else if(!document.getElementById("profile-menu")?.contains(e.target)&&!document.getElementById("profile-button")?.contains(e.target))patchWorkspace({profileMenuOpen:false});};document.addEventListener("keydown",close);document.addEventListener("click",close);return()=>{document.removeEventListener("keydown",close);document.removeEventListener("click",close);};},[state.profileMenuOpen]);
@@ -266,7 +371,7 @@ export function PersonalTemplate() {
   return (
     <>
 
-  <LuminousShell locale={locale} firstRun={firstRun} enabled={v4} surface={surface} onNavigate={navigateV4} approvalCount={approvalCount} onSearch={()=>window.dispatchEvent(new Event("dragonzpyder:command-open"))}>
+  <LuminousShell locale={locale} pendingNative={state.firstParty&&!state.session&&!state.bootstrapComplete} firstRun={firstRun} enabled={v4} surface={surface} onNavigate={navigateV4} approvalCount={approvalCount} onSearch={()=>window.dispatchEvent(new Event("dragonzpyder:command-open"))}>
     <aside lang={v4?locale:undefined} className={"sidebar"+(state.sidebarOpen?" open":"")} id="sidebar">
       <div className={v4?"sidebar-head v4-sidebar-heading":"sidebar-head"}>
         {v4?<><h2 className="v4-chats-title">{t("Chats")}</h2><button className="new-chat v4-new-chat" id="new-chat" type="button" onClick={()=>state.newChat?.()}><UiIcon name="edit" size={16}/> {t("New chat")}</button></>:<a className="brand" href="/" aria-label="DragonZpyder home"><img src="/brand-icon.png" alt=""/><span>DragonZpyder</span></a>}
@@ -310,7 +415,7 @@ export function PersonalTemplate() {
       </header>
       <main className="chat-main" id="chat-main">
         <section className="empty-state" id="empty-state" hidden={state.welcomeVisible===false} style={state.welcomeVisible===false?{display:"none"}:undefined}>
-          {v4?<LuminousWelcome locale={appearance.receipt?.preferences?.locale||"en"} disabled={unavailable||busy} capabilities={state.firstParty?state.nativeCapabilities:{}} onPrompt={prompt=>state.prompt?.(prompt)}/>:<>
+          {v4?(state.firstParty&&state.historyState==="loading"&&state.selectionVersion===0?<div className="v4-welcome-content"><p role="status">Opening conversations…</p></div>:<LuminousWelcome locale={appearance.receipt?.preferences?.locale||"en"} disabled={unavailable||busy} capabilities={state.firstParty?state.nativeCapabilities:{}} onPrompt={prompt=>state.prompt?.(prompt)}/>):<>
           <div className="welcome-emblem"><img src="/brand-icon.png" alt="" className="hero-logo"/></div>
           <div className="eyebrow">YOUR SPACE TO THINK AND MAKE</div>
           <h1>What shall we work on?</h1>
@@ -726,23 +831,37 @@ function V4ProjectAttention({session,onOpen,refreshKey}){
  {receipt?.truncated&&<p>More projects may require review.</p>}</section>;
 }
 function V4Projects({state,onClose}){
- const [plansEnabled,setPlansEnabled]=React.useState(false),[attentionRefresh,setAttentionRefresh]=React.useState(0);
- const [data,setData]=React.useState(null),[error,setError]=React.useState(""),[busy,setBusy]=React.useState(false),[name,setName]=React.useState(""),[selected,setSelected]=React.useState(null),[rename,setRename]=React.useState(""),[conversation,setConversation]=React.useState("");
- const controller=React.useRef(null);
- const route="/dz/v2/personal/projects";
- const refresh=async(signal)=>{const r=await requestJson(route,{signal});if(!Array.isArray(r.projects))throw Error("Invalid project response");if(!signal?.aborted){setData(r.projects);setPlansEnabled(r.project_plans_enabled===true);}};
- React.useEffect(()=>{const c=new AbortController();controller.current=c;refresh(c.signal).catch(e=>{if(!c.signal.aborted)setError(e.message);});return()=>c.abort();},[]);
- const mutate=async(path,method,body)=>{const c=controller.current;if(!c||c.signal.aborted||busy)return false;setBusy(true);setError("");try{await requestJson(route+path,{method,body,signal:c.signal});await refresh(c.signal);return !c.signal.aborted;}catch(e){if(!c.signal.aborted)setError(e.message);return false;}finally{if(!c.signal.aborted)setBusy(false);}};
- const active=data?.find(x=>x.id===selected);
+ const [plansEnabled,setPlansEnabled]=React.useState(false),[deletionEnabled,setDeletionEnabled]=React.useState(false),[attentionRefresh,setAttentionRefresh]=React.useState(0);
+ const [data,setData]=React.useState(null),[error,setError]=React.useState(""),[notice,setNotice]=React.useState(""),[busy,setBusy]=React.useState(false),[name,setName]=React.useState(""),[selected,setSelected]=React.useState(null),[rename,setRename]=React.useState(""),[conversation,setConversation]=React.useState(""),[query,setQuery]=React.useState(""),[deleting,setDeleting]=React.useState(null);
+ const controller=React.useRef(null),flight=React.useRef(false),deleteOrigin=React.useRef(null);
+ const route="/dz/v2/personal/projects",session=state.session;
+ const current=c=>controller.current===c&&!c.signal.aborted&&workspaceState.session===session;
+ const refresh=async(c)=>{const r=await requestJson(route,{signal:c.signal});if(!Array.isArray(r.projects))throw Error("Invalid project response");if(current(c)){setData(r.projects);setPlansEnabled(r.project_plans_enabled===true);setDeletionEnabled(r.project_deletion_preview_enabled===true);}};
+ React.useEffect(()=>{const c=new AbortController();controller.current=c;flight.current=false;setData(null);setError("");setNotice("");setSelected(null);setDeleting(null);setDeletionEnabled(false);setBusy(false);refresh(c).catch(()=>{if(current(c))setError("Project inventory unavailable.");});return()=>{c.abort();if(controller.current===c)controller.current=null;};},[session]);
+ const mutate=async(path,method,body)=>{const c=controller.current;if(!c||!current(c)||busy||flight.current)return false;flight.current=true;setBusy(true);setError("");try{await requestJson(route+path,{method,body,signal:c.signal});await refresh(c);if(current(c)){patchWorkspace({projectInventoryRevision:(workspaceState.projectInventoryRevision||0)+1});return true;}return false;}catch(e){if(current(c))setError(e.message);return false;}finally{flight.current=false;if(current(c))setBusy(false);}};
+ const active=data?.find(x=>x.id===selected),deletionProject=data?.find(x=>x.id===deleting);
  const native=state.conversations.filter(x=>!x.archived);
- return <section className="v4-product-body" aria-label="Project folders"><header className="v4-page-heading"><div><h2>Projects</h2><p>Organize your conversations into personal project folders. Folders do not change memory or tool permissions.</p></div><button type="button" onClick={onClose}>Back to chat</button></header>
- <form className="v4-filter-row" onSubmit={async e=>{e.preventDefault();if(await mutate("","POST",{id:crypto.randomUUID(),name:name.trim()}))setName("");}}><input aria-label="Project name" maxLength={80} required value={name} onChange={e=>setName(e.target.value)} placeholder="New project name"/><button disabled={busy||!data||!name.trim()} type="submit">Create project</button></form>
- {error&&<p role="alert">{error}</p>}{!data&&!error&&<p role="status">Loading projects…</p>}{data?.length===0&&<p>No projects yet.</p>}
- {plansEnabled&&<V4ProjectAttention session={state.session} refreshKey={attentionRefresh+":"+JSON.stringify(data?.map(p=>[p.id,p.name]))} onOpen={id=>{const p=data?.find(x=>x.id===id);if(p){setSelected(id);setRename(p.name);setConversation("");}}}/>}
- <div className="v4-product-grid">{data?.map(x=><article className="v4-product-card" key={x.id}><UiIcon name="folder"/><h3>{x.name}</h3><p>{x.conversations.length} chats</p><button type="button" aria-pressed={selected===x.id} onClick={()=>{setSelected(x.id);setRename(x.name);setConversation("");}}>Open project</button></article>)}</div>
- {active&&<article className="v4-product-card"><h3>{active.name}</h3><form className="v4-filter-row" onSubmit={async e=>{e.preventDefault();await mutate("/"+active.id,"PATCH",{name:rename.trim()});}}><input aria-label="Rename project" maxLength={80} required value={rename} onChange={e=>setRename(e.target.value)}/><button type="submit" disabled={busy||!rename.trim()||rename.trim()===active.name}>Rename</button></form>
+ const visible=data?.filter(x=>x.name.toLowerCase().includes(query.trim().toLowerCase()));
+ const openProject=p=>{setSelected(p.id);setRename(p.name);setConversation("");};
+ const openDelete=(p,button)=>{if(!deletionEnabled||busy)return;deleteOrigin.current=button;setDeleting(p.id);setNotice("");};
+ const stopDelete=()=>{setDeleting(null);requestAnimationFrame(()=>deleteOrigin.current?.focus());};
+ const deleted=receipt=>{
+  if(workspaceState.session!==session||receipt.id!==deleting)return;
+  setData(old=>old?.filter(x=>x.id!==receipt.id));if(selected===receipt.id)setSelected(null);setDeleting(null);
+  patchWorkspace({projectInventoryRevision:(workspaceState.projectInventoryRevision||0)+1});
+  setNotice("Folder deleted. "+receipt.preserved_conversation_count+" conversations kept.");
+  setAttentionRefresh(n=>n+1);
+  const c=controller.current;if(c&&current(c))void refresh(c).catch(()=>{if(current(c))setError("Deletion was confirmed; refresh the project inventory to see its latest state.");});
+ };
+ return <section className="v4-product-body dz-project-page" aria-label="Project folders"><header className="v4-page-heading"><div><h2>Projects</h2><p>Organize your conversations into personal project folders. Folders do not change memory or tool permissions.</p></div><button type="button" onClick={onClose}>Back to chat</button></header>
+ <section className="v4-product-card dz-project-toolbar"><form className="v4-filter-row" onSubmit={async e=>{e.preventDefault();if(await mutate("","POST",{id:crypto.randomUUID(),name:name.trim()}))setName("");}}><input aria-label="Project name" maxLength={80} required value={name} onChange={e=>setName(e.target.value)} placeholder="New project name"/><button disabled={busy||!data||!name.trim()} type="submit">Create project</button></form><div className="v4-filter-row"><input type="search" aria-label="Search projects" placeholder="Search projects" value={query} onChange={e=>setQuery(e.target.value)}/><button type="button" disabled={busy} onClick={()=>{const c=controller.current;if(c&&current(c))void refresh(c).then(()=>setError("")).catch(()=>setError("Project inventory unavailable."));}}>Refresh projects</button></div></section>
+ {error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}{!data&&!error&&<p role="status">Loading projects…</p>}{data?.length===0&&<p>No projects yet.</p>}{data?.length>0&&visible?.length===0&&<p>No matching projects.</p>}
+ {deletionProject&&<ProjectDeletionReview key={deletionProject.id} project={deletionProject} session={session} onCancel={stopDelete} onDeleted={deleted}/>}
+ <div className="v4-product-grid dz-project-list">{visible?.map(x=><article className="v4-product-card dz-project-card" key={x.id}><div className="dz-project-card-head"><UiIcon name="folder"/><div><h3>{x.name}</h3><small>{x.conversations.length} chats in this folder</small></div></div><div className="dz-project-actions"><button type="button" aria-pressed={selected===x.id} onClick={()=>openProject(x)}>Open project</button><button type="button" className="dz-danger-button" aria-label={"Delete folder "+x.name} title={deletionEnabled?"Review deletion impact":"Safe deletion preview unavailable"} disabled={busy||!deletionEnabled||deleting!==null} onClick={e=>openDelete(x,e.currentTarget)}>Delete folder</button></div></article>)}</div>
+ {data?.length>0&&!deletionEnabled&&<p className="dz-memory-page-subtitle">Folder deletion is unavailable until the server supports a verified impact preview.</p>}
+ {active&&<article className="v4-product-card dz-project-detail"><div className="v4-section-heading"><h3>{active.name}</h3><button type="button" onClick={()=>setSelected(null)}>Close project details</button></div><form className="v4-filter-row" onSubmit={async e=>{e.preventDefault();await mutate("/"+active.id,"PATCH",{name:rename.trim()});}}><input aria-label="Rename project" maxLength={80} required value={rename} onChange={e=>setRename(e.target.value)}/><button type="submit" disabled={busy||!rename.trim()||rename.trim()===active.name}>Rename</button></form>
  {plansEnabled&&<ProjectPlanning key={active.id} project={active} projects={data} session={state.session} onSaved={()=>setAttentionRefresh(n=>n+1)}/>}
  <form className="v4-filter-row" onSubmit={async e=>{e.preventDefault();if(await mutate("/"+active.id+"/conversations/"+conversation,"PUT"))setConversation("");}}><select aria-label="Add conversation" value={conversation} onChange={e=>setConversation(e.target.value)}><option value="">Select a conversation</option>{native.filter(x=>!active.conversations.some(y=>y.id===x.id)).map(x=><option key={x.id} value={x.id}>{x.title||"Conversation"}</option>)}</select><button type="submit" disabled={busy||!conversation}>Move to project</button></form>
  {active.conversations.map(x=><div className="v4-filter-row" key={x.id}><button type="button" onClick={()=>{onClose();void state.openConversation?.(x.id,{archived:false});}}>{x.title||"Conversation"}</button><button disabled={busy} type="button" onClick={()=>void mutate("/"+active.id+"/conversations/"+x.id,"DELETE")}>Remove from folder</button></div>)}
- <button type="button" disabled={busy} onClick={async()=>{if(window.confirm("Delete this folder? Its conversations will be kept.")&&await mutate("/"+active.id,"DELETE"))setSelected(null);}}>Delete folder</button></article>}{state.nativeCapabilities.shared_applications_enabled===true&&<SharedApplications key={state.session.accountId||state.profile?.id} session={state.session}/>} {state.nativeCapabilities.extensions_enabled===true&&<ExtensionLibrary key={"extensions:"+(state.session.accountId||state.profile?.id)} session={state.session}/>}</section>;
+ </article>}{plansEnabled&&<V4ProjectAttention session={state.session} refreshKey={attentionRefresh+":"+JSON.stringify(data?.map(p=>[p.id,p.name]))} onOpen={id=>{const p=data?.find(x=>x.id===id);if(p)openProject(p);}}/>}{state.nativeCapabilities.shared_applications_enabled===true&&<SharedApplications key={state.session.accountId||state.profile?.id} session={state.session}/>} {state.nativeCapabilities.extensions_enabled===true&&<ExtensionLibrary key={"extensions:"+(state.session.accountId||state.profile?.id)} session={state.session}/>}</section>;
 }

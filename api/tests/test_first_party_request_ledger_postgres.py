@@ -745,7 +745,7 @@ def test_native_tasks_and_files_chat_uses_owner_metadata_not_external_apps(monke
     monkeypatch.setattr(hatchet_library_events,"_ready",False)
     monkeypatch.setattr(conversation_titles,"_READY",False)
     owner,other="inventory-"+uuid4().hex,"foreign-"+uuid4().hex
-    task_request,file_request=uuid4(),uuid4()
+    task_request,file_request,quota_request,read_request=uuid4(),uuid4(),uuid4(),uuid4()
     mcp_discovery_calls=[]
     class Manager:
         async def list_connections(self,*args):
@@ -762,6 +762,8 @@ def test_native_tasks_and_files_chat_uses_owner_metadata_not_external_apps(monke
     models=[
         Model(responses=[invoke("personal.tasks.list",{}),AIMessage(content="Recorded native task inventory is ready.")]),
         Model(responses=[invoke("personal.files.list",{"limit":1}),AIMessage(content="Recent native Library metadata is ready.")]),
+        Model(responses=[invoke("personal.files.usage",{}),AIMessage(content="Native storage capacity is ready.")]),
+        Model(responses=[invoke("personal.files.open",{}),AIMessage(content="The selected file was read.")]),
     ]
     monkeypatch.setattr(runtime,"model_client",lambda **kwargs:models.pop(0))
     async def browser_owner(request,*,changing):
@@ -771,6 +773,7 @@ def test_native_tasks_and_files_chat_uses_owner_metadata_not_external_apps(monke
     async def forbidden(*args,**kwargs):
         content_reads.append(True)
         raise AssertionError("Inventory cannot read file contents, stage a workflow or reserve budget")
+    real_get=artifacts.get
     monkeypatch.setattr(artifacts,"get",forbidden)
     monkeypatch.setattr(native_workflows,"schedule",forbidden)
     monkeypatch.setattr(native_workflows,"create_budget",forbidden)
@@ -783,6 +786,7 @@ def test_native_tasks_and_files_chat_uses_owner_metadata_not_external_apps(monke
                         "20261121_personal_goal_receipts.sql","20261125_shared_artifacts.sql",
                         "20261126_native_workflows.sql"):
                 await db.execute((migrations/sql).read_text())
+            await db.execute("ALTER TABLE dz_agent_artifacts ADD COLUMN IF NOT EXISTS editor_source bytea")
             await hatchet_cron.prepare()
             await hatchet_library_events.prepare()
             assert hatchet_cron.ready() and hatchet_library_events.ready()
@@ -814,7 +818,10 @@ def test_native_tasks_and_files_chat_uses_owner_metadata_not_external_apps(monke
                         mcp_connections=Manager(),http=None)))
                 responses=[]
                 for message,rid in (("Show me my scheduled tasks.",task_request),
-                                    ("Show me my recent files in DragonZpyder.",file_request)):
+                                    ("Show me my recent files in DragonZpyder.",file_request),
+                                    ("How much storage do I have left?",quota_request),
+                                    ("Read my file named Recent.txt",read_request)):
+                    if rid==read_request:monkeypatch.setattr(artifacts,"get",real_get)
                     result=await native._chat_owned(native.ChatInput(message=message,request_id=rid),
                         request,owner)
                     responses.append(result)
@@ -835,7 +842,8 @@ def test_native_tasks_and_files_chat_uses_owner_metadata_not_external_apps(monke
                         if getattr(m,"type",None)=="tool" and getattr(m,"name",None)=="platform"]
                     assert len(receipts)==1
                     raw=json.dumps(receipts[0])
-                    assert "PRIVATE_FILE_BYTES" not in raw and "NEVER_EXPOSE_PHASE_BODY" not in raw
+                    if rid!=read_request:assert "PRIVATE_FILE_BYTES" not in raw
+                    assert "NEVER_EXPOSE_PHASE_BODY" not in raw
                     assert "Foreign task" not in raw and "Foreign.txt" not in raw
                     if rid==task_request:
                         recorded=receipts[0]
@@ -844,6 +852,15 @@ def test_native_tasks_and_files_chat_uses_owner_metadata_not_external_apps(monke
                         for source in recorded["sources"].values():
                             assert source["status"]=="available" and len(source["items"])==1
                             assert source["items"][0]["state"]=="active" and len(source["items"][0]["title"])<=160
+                    elif rid==read_request:
+                        assert receipts[0]["text"]=="PRIVATE_FILE_BYTES_NEW"
+                        assert "PRIVATE_FILE_BYTES_OTHER" not in raw
+                        assert result["platform_receipts"][0]["file"]["id"]==recent["id"]
+                        assert "PRIVATE_FILE_BYTES_NEW" not in json.dumps(result["platform_receipts"])
+                    elif rid==quota_request:
+                        recorded=receipts[0]
+                        assert recorded["files"]==2 and recorded["bytes"]==len(b"PRIVATE_FILE_BYTES_OLD")+len(b"PRIVATE_FILE_BYTES_NEW")
+                        assert recorded["bytes_remaining"]==recorded["byte_limit"]-recorded["bytes"]
                     else:
                         recorded=receipts[0]
                         assert recorded["metadata_only"] and recorded["next_offset"]==1
@@ -873,5 +890,107 @@ def test_native_tasks_and_files_chat_uses_owner_metadata_not_external_apps(monke
                                  ("dz_first_party_conversations","owner_id")):
                 if await db.fetchval("SELECT to_regclass($1) IS NOT NULL",table):
                     await db.execute(f"DELETE FROM {table} WHERE {column}=ANY($1::text[])",[owner,other])
+            await db.close()
+    asyncio.run(run())
+
+
+
+def test_native_navigation_appearance_foreground_graph_ledger(monkeypatch):
+    """Exercise natural requests through the real owner-bound chat and checkpoints."""
+    import json
+    from types import SimpleNamespace
+    from urllib.parse import urlsplit
+    from uuid import UUID
+    from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
+    from langchain_core.messages import AIMessage
+    from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+    from agent_platform import runtime,conversation_titles,product_appearance
+    from agent_platform.execution_contract import personal_thread
+
+    if urlsplit(DSN).path!="/budget_test":
+        raise RuntimeError("Requires disposable budget_test")
+    for flag in ("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED","DRAGONZPYDER_FIRST_PARTY_COMPUTER_HARNESS",
+                 "DRAGONZPYDER_FOREGROUND_RECOVERY_ENABLED","DRAGONZPYDER_MCP_USER_CONNECTIONS_ENABLED"):
+        monkeypatch.setenv(flag,"1")
+    for flag in ("DRAGONZPYDER_AGENT_ARTIFACTS_ENABLED","DRAGONZPYDER_FIRST_PARTY_COMPUTER_ENABLED",
+                 "DRAGONZPYDER_AGENT_MEDIA_ENABLED","DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED",
+                 "DRAGONZPYDER_NATIVE_DURABLE_WORKFLOWS_ENABLED","DRAGONZPYDER_AGENT_USE_GATEWAY"):
+        monkeypatch.setenv(flag,"0")
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME","production")
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_DATABASE_URL",DSN)
+    monkeypatch.setenv("DRAGONZPYDER_IDENTITY_GRANT_HASH_KEY",uuid4().hex+uuid4().hex)
+    monkeypatch.setattr(conversation_titles,"_READY",False)
+    owner,other=("native-ui-"+uuid4().hex,"foreign-ui-"+uuid4().hex)
+
+    class Model(FakeMessagesListChatModel):
+        def bind_tools(self,tools,**kwargs):
+            names={t.name if hasattr(t,"name") else t.get("function",{}).get("name") for t in tools}
+            assert "platform" in names and "mcp" not in names and "computer_shell" not in names
+            return self
+    def invoke(capability):
+        return AIMessage(content="",tool_calls=[{"name":"platform","id":"call_"+uuid4().hex,"type":"tool_call",
+            "args":{"operation":"invoke","capability":capability,"arguments":{}}}])
+    models=[Model(responses=[invoke("personal.surface.open"),AIMessage(content="Navigating.")]),
+            Model(responses=[invoke("personal.appearance.preview"),AIMessage(content="Here is the editor.")])]
+    monkeypatch.setattr(runtime,"model_client",lambda **kwargs:models.pop(0))
+    async def auth(request,*,changing):return request.fixture_owner
+    monkeypatch.setattr(native,"_owner",auth)
+
+    class Manager:
+        async def list_connections(self,*args):
+            raise AssertionError("Native surface must not discover unrelated external accounts")
+
+    async def run():
+        db=await asyncpg.connect(DSN)
+        migrations=Path(__file__).resolve().parents[1]/"agent_platform/migrations"
+        cids=[]
+        try:
+            for sql in ("20261122_first_party_chat.sql","20261125_first_party_request_ledger.sql"):
+                await db.execute((migrations/sql).read_text())
+            await product_appearance.prepare_appearance(db)
+            for who,theme in ((owner,"dark"),(other,"light")):
+                await product_appearance.update_appearance(db,owner=who,payload=product_appearance.AppearanceInput(
+                    expected_revision=0,patch=product_appearance.AppearancePatch(theme=theme,accent="#123abc" if who==other else "#008000")))
+            async with AsyncPostgresSaver.from_conn_string(DSN) as saver:
+                await saver.setup()
+                request=SimpleNamespace(headers={"x-dz-client-surface":"web"},cookies={"__Host-dz_identity":uuid4().hex},
+                    fixture_owner=owner,app=SimpleNamespace(state=SimpleNamespace(agent_runtime=SimpleNamespace(_checkpointer=saver),
+                        personal_appearance_ready=True,mcp_connections=Manager(),http=None)))
+                for prompt,kind in (("Take me to my settings","personal.surface.open"),
+                                    ("Change my UI and fonts","personal.appearance.preview")):
+                    rid=uuid4();payload=native.ChatInput(message=prompt,request_id=rid)
+                    result=await native._chat_owned(payload,request,owner)
+                    cid=UUID(result["conversation_id"]);cids.append(cid)
+                    assert result["status"]=="completed" and result["objective_verified"] is False
+                    receipt=result["platform_receipts"][0]
+                    assert receipt["capability"]==kind and receipt["request_id"]==str(rid)
+                    assert receipt["effect_certainty"]=="not_applicable"
+                    if kind=="personal.surface.open":
+                        assert receipt["target"]=="settings" and receipt["status"]=="navigation_requested"
+                    else:
+                        assert '"appearance_editor"' in result["message"]
+                        assert receipt["status"]=="preview_available"
+                    assert not result["capability_selection"]["computer_bound"]
+                    assert any(e.get("family")=="platform" and e.get("outcome")=="admitted"
+                               for e in result["execution_telemetry"]["native_capability_admission"])
+                    stored=await db.fetchval("SELECT response FROM dz_first_party_chat_requests WHERE owner_id=$1 AND request_id=$2",owner,rid)
+                    assert json.loads(stored)["platform_receipts"]==[receipt]
+                    assert (await native._chat_owned(payload,request,owner))["platform_receipts"]==[receipt]
+                    from agent_platform.harness import build_computer_harness
+                    class CheckpointModel(FakeMessagesListChatModel):
+                        def bind_tools(self,tools,**kwargs):return self
+                    graph=build_computer_harness(CheckpointModel(responses=[AIMessage(content="checkpoint")]),saver)
+                    snapshot=await graph.aget_state({"configurable":{"thread_id":personal_thread(owner,str(cid))}})
+                    calls=[json.loads(m.content) for m in snapshot.values["messages"] if getattr(m,"type",None)=="tool" and getattr(m,"name",None)=="platform"]
+                    assert len(calls)==1 and "#123abc" not in json.dumps(calls)
+                    if kind=="personal.appearance.preview":assert calls[0]["preferences"]["accent"]=="#008000"
+                assert not models
+                for cid in cids:await saver.adelete_thread(personal_thread(owner,str(cid)))
+            assert (await product_appearance.get_appearance(db,owner=owner))["revision"]==1
+        finally:
+            await db.execute("DELETE FROM dz_personal_appearance WHERE owner_id=ANY($1::text[])",[owner,other])
+            await db.execute("DELETE FROM dz_execution_journal WHERE owner_id=$1",owner)
+            await db.execute("DELETE FROM dz_first_party_chat_requests WHERE owner_id=$1",owner)
+            await db.execute("DELETE FROM dz_first_party_conversations WHERE owner_id=$1",owner)
             await db.close()
     asyncio.run(run())

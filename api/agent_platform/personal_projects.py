@@ -136,3 +136,116 @@ def project_intent(message):
         delegated=bool(_DELEGATE.search(text))
     return ProjectIntent(relevant,creating,exact,delegated,
         bool((creating or reading) and not _OTHER_WORK.search(text)))
+
+
+async def _deletion_snapshot(db,owner,project_id):
+    """Inspect only reviewed folder-owned records under the existing owner lock.
+
+    Never infer absent planning metadata from permission errors. Block unknown
+    cascade/set-null dependencies and incoming project plan dependencies.
+    """
+    import hashlib
+    import json
+    project=await db.fetchrow("""SELECT id,name,xmin::text AS row_revision
+        FROM dz_personal_projects WHERE owner_id=$1 AND id=$2""",owner,project_id)
+    if project is None:
+        raise HTTPException(404,"Project not found")
+    if await db.fetchval("""SELECT EXISTS(SELECT 1 FROM pg_constraint
+        WHERE contype='f' AND confrelid=to_regclass('dz_personal_projects')
+        AND confdeltype IN ('c','n','d') AND NOT (conrelid=ANY(ARRAY[
+          coalesce(to_regclass('dz_personal_project_chats')::oid,0::oid),
+          coalesce(to_regclass('dz_personal_project_layouts')::oid,0::oid),
+          coalesce(to_regclass('dz_personal_project_plans')::oid,0::oid)])))"""):
+        raise HTTPException(503,"Unreviewed project deletion dependencies; deletion unavailable")
+    members=await db.fetch("""SELECT m.conversation_id,c.id IS NOT NULL AS chat_exists
+        FROM dz_personal_project_chats m LEFT JOIN dz_first_party_conversations c
+        ON c.owner_id=m.owner_id AND c.id=m.conversation_id
+        WHERE m.owner_id=$1 AND m.project_id=$2 ORDER BY m.conversation_id LIMIT 1001""",owner,project_id)
+    if len(members)>1000:
+        raise HTTPException(409,"Project membership exceeds safe preview bound")
+    layout=await db.fetchrow("""SELECT revision,xmin::text AS row_revision
+        FROM dz_personal_project_layouts WHERE owner_id=$1 AND project_id=$2""",owner,project_id)
+    plan_present=bool(await db.fetchval("SELECT to_regclass('dz_personal_project_plans') IS NOT NULL"))
+    plan=None
+    incoming=[]
+    if plan_present:
+        plan=await db.fetchrow("""SELECT revision,xmin::text AS row_revision
+            FROM dz_personal_project_plans WHERE owner_id=$1 AND project_id=$2""",owner,project_id)
+        incoming=await db.fetch("""SELECT p.id,p.name,b.revision
+            FROM dz_personal_project_plans b JOIN dz_personal_projects p
+            ON p.owner_id=b.owner_id AND p.id=b.project_id
+            WHERE b.owner_id=$1 AND b.project_id<>$2 AND (b.plan->'dependencies') ? $3::text
+            ORDER BY p.id LIMIT 101""",owner,project_id,str(project_id))
+        if len(incoming)>100:
+            raise HTTPException(409,"Project dependency inventory exceeds safe preview bound")
+    associated=[m["conversation_id"] for m in members]
+    chats=[m["conversation_id"] for m in members if m["chat_exists"]]
+    # The digest is an optimistic snapshot check, not an authority token.
+    # Canonicalize exact owner/project/link identities and revisions, rather
+    # than comparing counts that can hide equal-sized concurrent changes.
+    exact={
+        "owner":owner,"project":str(project_id),"name":project["name"],"row_revision":project["row_revision"],
+        "members":[[str(m["conversation_id"]),m["chat_exists"]] for m in members],
+        "layout":dict(layout) if layout else None,
+        "plan":dict(plan) if plan else None,"planning_table_available":plan_present,
+        "incoming":[[str(row["id"]),row["name"],row["revision"]] for row in incoming],
+    }
+    digest=hashlib.sha256(json.dumps(exact,sort_keys=True,separators=(",",":")).encode("utf-8")).hexdigest()
+    result={"id":str(project_id),"name":project["name"],"preview_digest":digest,
+        "can_delete":not incoming,"detached_membership_count":len(associated),
+        "preserved_conversation_count":len(chats),
+        "removed_layout":layout is not None,"removed_plan":plan is not None,
+        "dependent_projects":[{"id":str(row["id"]),"name":row["name"]} for row in incoming]}
+    return result,chats,plan_present
+
+
+async def preview_owned_project_deletion(db,owner,project_id):
+    async with db.transaction():
+        await project_lock(db,owner)
+        preview,_,_=await _deletion_snapshot(db,owner,project_id)
+        return preview
+
+
+async def delete_owned_project(db,owner,project_id,expected_digest,*,authorize=None):
+    """Require an exact reviewed snapshot. Delete only the folder, not its chats.
+
+    A changed membership, plan, layout, name, or incoming dependency rejects
+    the confirmation. A successful committed result is a verified readback,
+    not permission to delete any other object or automatically replay writes.
+    """
+    import hmac
+    async with db.transaction():
+        await project_lock(db,owner)
+        if authorize is not None:
+            await authorize()
+        preview,chats,plan_present=await _deletion_snapshot(db,owner,project_id)
+        if not hmac.compare_digest(expected_digest,preview["preview_digest"]):
+            raise HTTPException(409,"Project changed; review deletion impact again")
+        if not preview["can_delete"]:
+            raise HTTPException(409,"Remove incoming project dependencies before deleting this folder")
+        # Explicitly remove each disclosed child record. Retain all conversation
+        # rows and their artifacts, request history, personal memories and jobs.
+        deleted_links=await db.fetchval("""WITH removed AS (
+            DELETE FROM dz_personal_project_chats WHERE owner_id=$1 AND project_id=$2 RETURNING conversation_id
+            ) SELECT count(*) FROM removed""",owner,project_id)
+        if deleted_links!=preview["detached_membership_count"]:
+            raise HTTPException(409,"Project membership changed; review again")
+        deleted_layout=await db.fetchval("""DELETE FROM dz_personal_project_layouts
+            WHERE owner_id=$1 AND project_id=$2 RETURNING project_id""",owner,project_id)
+        if (deleted_layout is not None)!=preview["removed_layout"]:
+            raise HTTPException(409,"Project layout changed; review again")
+        if plan_present:
+            deleted_plan=await db.fetchval("""DELETE FROM dz_personal_project_plans
+                WHERE owner_id=$1 AND project_id=$2 RETURNING project_id""",owner,project_id)
+            if (deleted_plan is not None)!=preview["removed_plan"]:
+                raise HTTPException(409,"Project plan changed; review again")
+        deleted=await db.fetchval("""DELETE FROM dz_personal_projects WHERE owner_id=$1 AND id=$2 RETURNING id""",owner,project_id)
+        if deleted!=project_id or await db.fetchval("""SELECT EXISTS(SELECT 1 FROM dz_personal_projects
+            WHERE owner_id=$1 AND id=$2)""",owner,project_id):
+            raise HTTPException(409,"Folder removal readback unconfirmed")
+        retained=await db.fetchval("""SELECT count(*) FROM dz_first_party_conversations
+            WHERE owner_id=$1 AND id=ANY($2::uuid[])""",owner,chats)
+        if retained!=len(chats):
+            raise HTTPException(409,"Conversation preservation unconfirmed")
+    # Return only after the transaction commits.
+    return {**preview,"deleted":True,"conversations_preserved":True}

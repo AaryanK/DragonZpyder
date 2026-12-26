@@ -1,5 +1,26 @@
 # Codebase change records
 
+## 2026-12-26 — Propose exact unambiguous scheduled accounts without manual picker
+
+- `api/agent_platform/native_dag.py`: Restrict candidate account inventory to authenticated current active records and exact reviewed scheduled tool names; automatic discovery is only a proposal ceiling.
+- `api/agent_platform/native_workflows.py`: Revalidate proposal candidates and freeze only explicitly referenced account aliases; deny ambiguous or unavailable reads before scheduling.
+- `api/agent_platform/first_party_chat.py`: Reuse authorized unique opted-in account discovery for schema-only scheduled proposals with fresh owner/account revalidation and no durable grant.
+- `api/agent_platform/harness.py`: Remove only unreviewed foreground broker read schemas from the workflow discovery candidate projection when the mixed gate is active; actual foreground bindings remain unchanged.
+- `api/tests/test_native_dag_postgres.py`: Verify proposal-only Gmail/Calendar account selection, manual restriction, ambiguity/revocation, exact action draft with zero scheduling, and actual broker disconnected account denial.
+- `web/frontend/tests/native-routing.spec.js`: Assert ordinary natural prompt requires no manual MCP picker before showing the server-owned exact mixed-plan review.
+
+## 2026-12-26 — Gated DAG one-shot inference and exact artifact handoff
+
+- `api/agent_platform/capability_hub.py`: Add explicit metered inference effect classification; no continuation or blind replay of that effect.
+- `api/agent_platform/native_dag.py`: Bind one bounded no-tool model response under the immutable parent gateway budget; independently verify declared artifact input and output identities and storage readback.
+- `api/agent_platform/native_workflows.py`: Restrict inference to finite DAG mode and preserve explicit selected attachments only for gated handoff.
+- `api/agent_platform/workflow_chains.py`: Define the reviewed typed workflow inference schema with literal instruction and data-only binding; discovery never grants the tool.
+- `api/tests/test_native_dag_postgres.py`: Test gateway parent-budget binding without real inference, actual encrypted artifact readback and cross-owner denial in disposable PostgreSQL.
+- `web/frontend/src/WorkflowReview.jsx`: Allow editing reviewed mixed graphs with explicitly declared artifact outputs.
+- `web/frontend/src/transcript-store.js`: Accept exact finite mixed review metadata with bounded selected attachment IDs and server-pinned tool contracts.
+
+Depends on the reviewed mixed DAG draft; separate default-off inference and artifact gates, no live calls or rollout.
+
 ## 2026-12-26 — Reviewed mixed-tool DAG increment
 
 - `api/agent_platform/native_dag.py`: Add default-off reviewed mixed-node binding, attempt-scoped Computer isolation, current authority and fail-closed non-pure outcome handling.
@@ -52,6 +73,94 @@ No production flag, schema, service or budget change; mixed execution remains a 
 - `web/frontend/src/admin.jsx`: Show title outcome, candidate disposition, fallback, reason and duration alongside structured request trace.
 - `web/frontend/tests/admin-usability.spec.js`: Exercise title candidate/fallback/reason, redaction and separate attempt counts within the request evidence page.
 - `docs/first-party-structured-trace.md`: Document optional capture flag, privacy bounds, correlation and retention.
+## 2026-12-26 — Reduce cold Computer startup without weakening readiness gates
+
+- `apps/sandbox_runner/namespace_backend.mjs`: Combine the independent fresh-guest cross-user filesystem and actual Chromium localhost/screenshot tests in one empty namespace invocation, saving one launch while preserving the original owner snapshot and all network, descendant cleanup, handoff, rollback, concurrent-guest and persistent-disk checks. Require confirmed cleanup and successful helper receipts at each positive gate; log fixed stage names, outcomes and monotonic durations only.
+- `apps/sandbox_runner/server.mjs`: Start serving only after coordination and full Computer namespace qualification; restrict MCP execution separately to its verified instance preflight. Do not delay already-qualified Computer serving for unrelated MCP startup. Keep signed authentication and replay fences before admission; a pending MCP gate never authorizes provider invocation.
+- `apps/sandbox_runner/mcp_runner.mjs`: Bound authenticated startup wait to four seconds and eight waiters, reject timeout, cancellation and invalid readiness receipts before any user provider dispatch.
+- `apps/sandbox_runner/namespace_backend.test.mjs`: Offline exact qualification sequence fixtures require both fresh filesystem separation and real browser check evidence, all six cleanup receipts, rollback and workspace handoff. Negative cases cannot proceed to subsequent probes.
+- `apps/sandbox_runner/mcp_runner.test.mjs`: Prove delayed verified startup, bounded admission, aborted requests, timeout and invalid receipt handling.
+- `api/agent_platform/first_party_chat.py`: Share one concise Computer progress reporter across direct child operations without changing any per-operation health, authority or dispatch gates.
+- `api/agent_platform/computer_run.py`: Add request-local readiness message coalescing; no authority changes or synthetic success.
+- `api/tests/test_computer_readiness.py`: Verify independent reporters emit short status messages once per request while preserving existing readiness fence regressions.
+
+Scope: All runtime isolation probes still execute on every boot; no cache, forged build attestation, relaxed namespace policy, budget, image security or environment changes. Guest launches in the base qualification decrease from seven to six; the independent MCP preflight is off the Computer critical path. Offline tests are not Railway cold-start timings; the exact image CI and authorized production qualification remain required.
+## 2026-12-26 — Preserve interaction during delayed identity and history at boot
+
+- `web/frontend/src/PersonalTemplate.jsx`: Release the canonical V4 shell after a bounded pending-identity wait, applying only the generic pre-paint theme hint (no account data restoration). After authenticated appearance settles, an independent slow conversation history may not block local drafting or owner-bound product navigation. Keep secondary route restoration gated on the confirmed session, and show neutral opening-conversations status until initial selection settles or the user explicitly starts a chat. Preserve original delayed-hydration attachment/recovery/owner checks.
+
+- `web/frontend/src/LuminousShell.jsx`: Disable owner-bound destinations while native identity is pending; local fresh-chat selection remains usable.
+- `web/frontend/tests/native-routing.spec.js`: Retain all delayed hydration assertions and additionally verify Tasks is disabled until native identity resolves.
+
+Fixes four browser regressions in the official Linux and Windows jobs by restoring the original interaction contract and extending the existing isolation assertion. No authentication, consent, provider or deployment changes.
+
+## 2026-12-26 — Canonical V4 cold boot and safe native surface restoration
+
+- `web/frontend/app.html`: Introduce a responsive, content-free first-paint scaffold with a readable status and slow-start recovery choices. Keep SSR content accessible with JavaScript disabled, and hide/inert the interactive root only while the bootstrap is pending. Use a validated theme-only tab hint or device/system preference for the scaffold; no account data, role, credentials, or permission cache.
+- `web/frontend/src/PersonalTemplate.jsx`: Render V4 in both the anonymous server and first React render; explicit `?ui=v3` alone selects V3. Release scaffold after runtime, initial authorized chat selection, route surface and appearance settle; preserve session error focus. Persist only allowlisted native panel names in the URL and restore under current native session; preserve independent conversation locators.
+- `web/frontend/src/ProductAppearance.jsx`: Remember only resolved light/dark paint mode in the current browser tab after accepting a server appearance receipt; clear on appearance/session teardown. The revisioned owner-scoped snapshot remains authoritative, no account snapshot stored or appearance mutation added.
+- `web/frontend/src/ui-preferences.js`: Bounded tab-local light/dark paint hint; existing explicit local preference saves keep it synchronized. No new network request or permission.
+- `web/frontend/src/runtime.jsx`: Initialize presentation-only bootstrap completion state to false in anonymous server and browser snapshots.
+- `web/frontend/src/workspace-controller.js`: Mark first authorized conversation hydration complete independently of the approvals feed; release also on auth/error completion. No changes to existing retrieval, recovery, authorization, consent or scheduling logic.
+- `web/frontend/src/pages.jsx`: Report adapter startup failure as a terminal boot outcome, allowing the existing session error and retry UI to appear.
+- `web/frontend/scripts/check-build.mjs`: Assert canonical V4 static markup, no V3 welcome/sidebar path in normal prerender, and the readable loading status; existing controller-ID and asset checks retained.
+- `web/frontend/playwright.config.mjs`: Include first-render regressions in the standard Linux and Windows browser suite.
+- `web/frontend/tests/app-boot.spec.js`: Browser fixtures separately hold the compiled entry and account appearance, sample visible frames, verify V4 throughout, theme and desktop/mobile viewport, Activity refresh/new-tab URL allowlist, auth and appearance failures, rollback and no-JS fallback. Synthetic same-origin routes only, no data or permission mutations.
+
+Scope: presentation and read-only route restoration; no new service call, production flag, schema migration, deployment, or metered inference. Broader retirement of the compatibility drawer/command events, legacy transport and shared CSS/DOM contracts needs independent parity evidence before removal. Local Vite production/prerender/desktop build and 63 Web static/unit checks passed; final browser fixtures and repository CI remain candidate qualification. Production live verification is pending.
+## 2026-12-26 — Native conversation navigation, appearance, recall and storage
+
+- `api/agent_platform/platform_capabilities.py`: Bind exact owner-authenticated foreground navigation targets and existing appearance editor preview/get plus native file quota through the existing `platform` primitive. These read/presentation receipts authorize no account mutation, arbitrary URL, role, grant or background effect.
+- `api/agent_platform/first_party_chat.py`: Admit natural recall from saved facts and opted-in prior history separately; bind native account appearance and Web presentation for direct requests; suppress unrelated automatic Computer/MCP for exact native-only objectives, retain user-selected attachment/account/durable scope. Exact navigation and appearance preview response projections require real platform receipts and do not claim render confirmation.
+- `api/agent_platform/foreground_recovery.py`: Record initial native-only scope consistently, suppress unrelated automatic authority and do not infer new capabilities on recovery.
+- `api/agent_platform/harness.py`: Tell the reduced harness to use the exact reviewed platform methods for native surface actions, quota and appearance, to use bounded history tool inputs, and to keep unavailable capabilities distinct from missing evidence.
+- `api/agent_platform/user_context.py`: Bound history search query/limit in the model-facing schema and return corrective validation messages before the handler. Preserve all owner, consent, bounded retrieval, source link and history checkpoint fences.
+- `api/agent_platform/personal_inventory.py`: Recognize ordinary native storage/capacity questions without treating an external Drive or write objective as native read authority.
+- `web/frontend/src/workspace-controller.js`: Accept exactly one fixed navigation receipt from the current request, current authenticated owner/session, still-viewing active conversation and visible chat; fixed same-origin destinations only, no stale or replayed response navigation. Recorded dispatch is not proof of actual rendering.
+- `web/frontend/src/NativeFileLibrary.jsx`: Display authoritative account quota and remaining bytes/file slots; distinguish unavailable from zero, retain owner/session fence, classify 429 copy rejection as a capacity error rather than an uncertain write.
+- `api/tests/test_first_party_chat.py`: Exercise natural prompt admission, actual native bindings, exact owner scope/revocation, denial of unbound targets and malformed history arguments.
+- `api/tests/test_first_party_request_ledger_postgres.py`: Exercise native Settings navigation and appearance editor receipts through actual owner-specific foreground ledger/checkpoints with synthetic model; verify idempotent receipt readback, no stored appearance mutation, no cross-owner preference exposure, real native quota from the owner library ledger.
+- `web/frontend/tests/native-routing.spec.js`: Authenticated browser fixture for exact current-request Settings navigation, stale/invalid/foreign destination denial, and real storage quota UI.
+
+Gate: provider-free local regression plus official API/PostgreSQL and Web CI; production rollout and actual user prompt/provider qualification remain outstanding. No production flags, account state, provider calls, deployment or role changes. The UI shape and server grants do not prove every website action works conversationally. See [capability coverage and remaining gates](../native-conversation-coverage.md).
+## 2026-12-26 — Simplify the Admin operational home without losing evidence
+
+- `web/frontend/src/admin.jsx`: Maintain one route catalog, pin operator actions, progressively disclose secondary routes, search every catalog entry and expand active sections. Start Home with request/owner triage; load platform trends and connected source checks on explicit disclosure. Default owner/request queues to observed attention while keeping all snapshots, exact IDs, existing evidence and filters. Uncertain is not proven failure.
+- `web/frontend/src/admin.css`: Compact the operational rail, quick actions, owner cards and responsive disclosure; preserve keyboard focus and mobile navigation without hiding destination routes.
+- `web/frontend/tests/admin-usability.spec.js`: Exercise complete catalog discovery, keyboard section controls, lazy evidence reads, desktop/mobile layouts, retained state categories and exact request drilldown in Chromium against bounded synthetic snapshots.
+- `docs/codebase/IMPLEMENTATION.md`: Record operational presentation and legacy retirement gates.
+
+No new data collection, API contract, provider call, authorization change or rollout. Exact failure details remain in the existing request evidence destination.
+## 2026-12-26 — Compact recorded Gmail and Calendar results in native chat
+
+- `api/agent_platform/workspace_results.py`: Keep bounded provider-observed projections and existing exact HTTPS-host allowlists. Distinguish recorded email snippets and body excerpts. Add strictly typed empty-page and known reviewed-read denial/unavailable notices; suppress IDs-only Gmail content and absent/malformed result shapes. No query, credential, error message or account identifier in notices.
+- `api/agent_platform/mcp_managed_catalog.py`: Capture a fixed read notice only after a reviewed endpoint/grant produced a known terminal provider failure, without altering the authorization, retry, dispatch or error outcome. No generation of notices from pre-admission failures or mutations.
+- `api/tests/test_mcp_interactive.py`: Verify explicit empty arrays, denied/unavailable read classifications, IDs-only and unknown-result exclusion, action exclusion and snippet/body differentiation.
+- `web/frontend/src/WorkspaceResultCards.jsx`: Reuse the authenticated request-bound Workspace cards in chat, native tool views and the research desk. Compact email list with local filter, single expanded returned excerpt and reviewed source links; Calendar Agenda/Day/Week with local date navigation, explicit browser timezone, date-only all-day handling and unzoned values kept unconfirmed. Counts and date filters refer only to returned records, never inbox totals, free/busy or live calendar coverage. No new provider queries, direct writes or implicit mark-as-read.
+- `web/frontend/src/workspace-center.css`: Responsive, accessible result panel with shared theme variables, locally bundled service icons, long-text safety and compact touch-accessible navigation.
+- `web/frontend/tests/native-routing.spec.js`: Browser fixtures through actual authenticated chat submission with request-bound provider data, no network writes from local previews or filters, no output for a blocked response, explicit empty/denied state, offset and all-day date boundaries, safe link and text rendering, mobile/desktop and theme checks.
+
+This increment is presentation and trusted read-state reporting, not an embedded Gmail/Calendar replacement. Reopening a source uses its existing provider link; replies, sends, event creation or mutation continue to use independently authorized exact approval surfaces, since cards do not carry an actionable grant or schema identity. Unobserved provider failures and complete result pagination remain unverified. No live provider calls, external effects or deployment.
+## 2026-12-26 — Review new human-only route inventory
+
+- `docs/codebase/HUMAN_CAPABILITY_PARITY.json`: Review and classify additional native HTTP endpoints as human or runtime protocol only; no implicit model authority or permission change.
+
+## 2026-12-26 — Clear memory controls and reviewed project deletion
+
+- `.github/workflows/dragonzpyder-api.yml`: Include project deletion confirmation and isolated PostgreSQL contract tests in existing CI jobs.
+- `api/agent_platform/first_party_chat.py`: Expose owner-scoped deletion impact and require a current digest-bound explicit confirmation for folder deletion.
+- `api/agent_platform/personal_projects.py`: Snapshot exact owner membership and revision impact under project lock, block incoming dependencies and unknown cascades, verify retained conversations and committed deletion.
+- `api/tests/test_fastapi_gateway.py`: Include the new project deletion preview API in the mounted route inventory.
+- `api/tests/test_project_deletion.py`: Synthetic API auth and confirmation tests plus disposable PostgreSQL stale-review, isolation, unknown cascade and chat-preservation regression.
+- `web/frontend/scripts/live-acceptance.mjs`: Use the reviewed deletion contract for explicit fixture cleanup; no live operation performed here.
+- `web/frontend/src/PersonalMemoryControls.jsx`: Separate confirmed account permissions from optional preference summaries; explicitly save and read back consent, expose master recall pause.
+- `web/frontend/src/PersonalTemplate.jsx`: Simplify saved memory records with search, review and explicit removal, and give project folders visible management and reviewed deletion.
+- `web/frontend/src/ProjectDeletionReview.jsx`: Keyboard accessible impact preview with safe confirmation, stale review recovery and uncertain-write fencing.
+- `web/frontend/src/design-tokens.css`: Responsive V4 memory and project management controls and readable impact review styles.
+- `web/frontend/tests/native-routing.spec.js`: Browser fixture coverage for mobile recall permissions and safe project deletion with stale and blocked states.
+
+Folder deletion now requires a fresh owner-scoped review; no chat or file deletion, no implicit removal of dependencies, and no automatic replay after unknown effects. Memory preserves existing consent and source navigation. No migration or live action.
+
 
 ## 2026-12-26 — Qualify admin integration with native platform and history capabilities
 
@@ -6277,3 +6386,21 @@ Production acceptance after PR #387 showed repeated schema failures, including p
 - `web/frontend/tests/voice-orb.spec.js`: Exercise microphone failure recovery and presentation controls. Evaluation remains gated.
 - `web/main.py`: Relay bounded authenticated recognition WebSockets. Evaluation remains gated.
 - `web/requirements.txt`: Pin reviewed streaming transport dependencies and MessagePack support as applicable. Evaluation remains gated.
+
+## 2026-12-26 — Native bounded Library reads and revision copies
+
+- `api/agent_platform/platform_capabilities.py`: Bind an exact foreground filename to the existing native platform primitive; owner query, MIME/size and UTF-8/Office inspection, no model-selected ID, bounded user-visible read receipt.
+- `api/agent_platform/first_party_chat.py`: Admit explicit native file requests without Computer/MCP and distinguish verified read from actual edit/save.
+- `api/agent_platform/artifacts.py`: Link immutable revision parent inside owner transaction and reject copy filename collisions before dispatch.
+- `api/agent_platform/artifact_http.py`: Check expected parent digest and use atomic owner revision linkage.
+- `api/tests/test_shared_artifacts.py`: Exercise exact filename grant, content read and untrusted argument rejection.
+- `api/tests/test_shared_artifacts_postgres.py`: Exercise real owner isolation, original preservation, collision handling and ambiguity.
+- `web/frontend/src/workspace-controller.js`: Consume exact current-request native file metadata for existing editor card, not generated output.
+- `web/frontend/src/NativeFileLibrary.jsx`: Send expected source digest and classify definitive quota/collision rejection.
+- `web/frontend/tests/native-routing.spec.js`: Exercise exact receipt, stale rejection, explicit editor save and original-preserving linked copy.
+- `api/tests/test_first_party_request_ledger_postgres.py`: Exercise named file request through actual foreground graph and ledger while preserving metadata-only inventory tests.
+
+
+## 2026-12-26 — Library quota compatibility and visual review
+- `web/frontend/src/NativeFileLibrary.jsx`: Render authoritative quota estimates only when server reports valid counters; compact truthful unavailable/reading status preserves files layout on older servers. Maintain existing card size presentation and show precise binary units in quota.
+- `web/frontend/tests/native-routing.spec.js`: Preserve the sixteen screenshot gate; explicitly assert unknown quota in legacy fixture and actual full quota/value/mobile overflow in supported fixture.

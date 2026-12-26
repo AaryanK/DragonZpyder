@@ -25,6 +25,7 @@ CONTRACTS = {
     "workflow_json": ("Bounded JSON text serialization", "pure", ("value",)),
     "workflow_arithmetic": ("Numeric calculation", "pure", ("left","right")),
     "workflow_json_parse": ("Validated JSON value from bounded text", "pure", ("text",)),
+    "workflow_inference": ("Metered single model response; no model tools", "inference", ("data",)),
     "workflow_compare": ("value (boolean)", "pure", ("left", "right")),
     "workflow_sum": ("value (numeric sum)", "pure", ("values",)),
     "workflow_assert": ("value=true; rejects false", "pure", ("condition",)),
@@ -61,6 +62,7 @@ PURE_RESULT_PROPERTIES = {
     "workflow_json": {"value": {"type": "string"}},
     "workflow_arithmetic": {"value": {"type": "number"}},
     "workflow_json_parse": {"value": {}},
+    "workflow_inference": {"value": {"type":"string"}},
     "workflow_compare": {"value": {"type": "boolean"}},
     "workflow_sum": {"value": {"type": "number"}},
     "workflow_assert": {"value": {"type": "boolean", "const": True}},
@@ -539,7 +541,8 @@ def merge_discovery_candidates(foreground, durable):
 
 def discovery_tool(tools, *, agent_tools=()):
     from langchain_core.tools import tool
-    registry=workflow_bindings(tools)
+    from .native_dag import inference_enabled,dag_inference_tools
+    registry=workflow_bindings([*tools,*(dag_inference_tools() if inference_enabled() else [])])
     @tool
     def discover_workflow_tools(query:str="")->dict:
         """Discover reviewed deterministic workflow tools, actual input schemas, output contracts and error policies. Does not grant permission."""
@@ -566,7 +569,7 @@ def discovery_tool(tools, *, agent_tools=()):
         from .native_dag import mixed_enabled
         return {"tools":matches,"agent_phase_candidates":agent_candidates,
                 "mixed_dag_enabled":mixed_enabled(),
-                "mixed_dag_limits":"Reviewed typed tool chains only; no agent inference, shared artifacts, UI-only capabilities or media. Exact MCP identity and selected account required. No automatic replay of non-pure nodes.",
+                "mixed_dag_limits":"Reviewed typed tool chains only. Bounded workflow_inference and reviewed artifact handoff require separate server flags. No tool-using agent phases, UI-only capabilities or media. Exact MCP identity and selected account required. No automatic replay of non-pure nodes.",
                 "reference_contract":REFERENCE_HELP+' A direct parent output uses source="phase:<id>", path=["output"]. For a budget join use workflow_arithmetic operator subtract and bind left and right to respective parent outputs; never copy their expected literal values.',"agent_phase":"Omit tool_chain to invoke the canonical scoped agent; live durable authority is still required.",
                 "wait":"Hatchet schedules the initial wake; in-chain durable waits are not implemented.",
                 "monitor_condition":"Optional boolean step reference in a single-phase tool_chain. Only read/pure steps before it; false ends the occurrence without invoking subsequent actions. Optional monitor_key is a stable string/integer observation ID from the read prefix; cron claims it once across occurrences."}

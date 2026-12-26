@@ -162,6 +162,25 @@ def test_workspace_calendar_validation_and_result_cards():
     assert cards("gmail","get_message",{},email)[0]["preview"]=="Fixture"
 
 
+
+def test_workspace_empty_and_denied_states_are_bounded_read_observations():
+    from agent_platform.workspace_results import cards,workspace_read_notice
+    empty_gmail={"structuredContent":{"threads":[],"nextPageToken":"opaque-provider-cursor"}}
+    empty_calendar={"structuredContent":{"events":[]}}
+    assert cards("gmail","search_threads",{},empty_gmail)==[{"kind":"notice","service":"gmail","state":"empty"}]
+    assert cards("gmail","search_threads",{"view":"THREAD_VIEW_IDS_ONLY"},empty_gmail)==[]
+    assert cards("gmail","search_threads",{},{"structuredContent":{"unrelated":[]}})==[]
+    assert cards("calendar","list_events",{},empty_calendar)==[{"kind":"notice","service":"calendar","state":"empty"}]
+    assert cards("calendar","list_events",{},{"structuredContent":{"timeZone":"America/Chicago"}})==[]
+    assert workspace_read_notice("gmail","get_message","http_auth_denied")=={"kind":"notice","service":"gmail","state":"denied"}
+    assert workspace_read_notice("calendar","list_events","provider_timeout")=={"kind":"notice","service":"calendar","state":"unavailable"}
+    for service,name,category in [("gmail","send_message","http_auth_denied"),("calendar","create_event","provider_timeout"),("github","search_threads","http_auth_denied"),("gmail","search_threads","arbitrary provider error")]:
+        assert workspace_read_notice(service,name,category) is None
+    result={"structuredContent":{"id":"fake","snippet":"Text snippet","viewUrl":"https://mail.google.com/mail/u/0/#inbox/fake"}}
+    assert cards("gmail","get_message",{},result)[0]["preview_kind"]=="snippet"
+    result["structuredContent"]["plaintextBody"]="Actual returned body"
+    assert cards("gmail","get_message",{},result)[0]["preview_kind"]=="body_excerpt"
+
 def test_typed_provider_failures_do_not_authorize_write_retries():
     from agent_platform.workspace_results import failure
     from agent_platform.mcp_network_boundary import ProviderOperationFailure

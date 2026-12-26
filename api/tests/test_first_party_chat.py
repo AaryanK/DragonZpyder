@@ -314,6 +314,12 @@ def test_connection_resume_history_has_no_fabricated_user_message():
     ("Hi there", (), set()),
     ("How much memory does a Python list use?", (), set()),
     ("What token do you remember for Opal Heron?", (), {"memory"}),
+    ("What do you remember about DragonZpyder?", (), {"memory","history"}),
+    ("What do you know about quantum mechanics?", (), set()),
+    ("Check your memory", (), {"memory","history"}),
+    ("What do you remember about my saved memory?", (), {"memory"}),
+    ("Change my UI and fonts", (), {"appearance","surface"}),
+    ("Change my website UI and fonts", (), set()),
     ("What exact code did I save in personal memory?", (), {"memory"}),
     ("What did we discuss in earlier conversations?", (), {"history"}),
     ("Take me to the chat where I discussed Zpydy", (), {"history","history_navigation"}),
@@ -422,6 +428,20 @@ def test_authenticated_reduced_chat_admission_is_request_scoped(monkeypatch):
     denied = check("Do you remember anything about my saved memory?")
     assert denied["memory_tools"] == []
     assert calls[-1] == ("settings", owner) and ("memory", "excluded", "consent_denied") in admissions
+    settings.update(recall_enabled=True,history_enabled=True)
+    admissions.clear()
+    natural=check("What do you remember about DragonZpyder?")
+    assert {t.name for t in natural["product_tools"]}=={"user_history_search"}
+    assert {t.name for t in natural["memory_tools"]}=={"memory_search"}
+    assert ("history","admitted","explicit_request") in admissions
+    request.app.state.personal_appearance_ready=True
+    appearance=check("Change my UI and fonts")
+    assert [t.name for t in appearance["product_tools"]]==["platform"]
+    assert appearance["client_surface"]=="web" and appearance["computer_run"] is None
+    assert ("appearance","admitted","explicit_request") in admissions
+    nav=check("Take me to my settings")
+    assert [t.name for t in nav["product_tools"]]==["platform"]
+    assert nav["computer_run"] is None
     application = check("Read my shared application.")
     assert {tool.name for tool in application["product_tools"]} == {
         "shared_applications_list", "shared_application_get"}
@@ -706,3 +726,114 @@ def test_selected_text_and_vision_budget_fail_independently(monkeypatch):
     import json
     safe=json.dumps(diagnostics)
     assert "attachment_context_exposure" in safe and "PRIVATE-FIXTURE" not in safe
+
+
+
+def test_native_surface_appearance_and_quota_bindings_preserve_scope(monkeypatch):
+    from agent_platform import platform_capabilities as p, product_appearance, artifacts
+    from agent_platform.personal_inventory import inventory_intent
+    from langchain_core.tools import ToolException
+    from pydantic import ValidationError
+
+    assert p.surface_target("Take me to my settings")=="settings"
+    assert p.surface_target("Please open my connected apps.")=="connections"
+    for denied in ("Open their settings","Take me to admin settings","Open https://evil.example",
+                   "Open my settings and delete everything","Do not open my settings","What if I open my settings"):
+        assert p.surface_target(denied) is None
+    assert p.appearance_intent("Change my UI and fonts")
+    assert not p.appearance_intent("Change my UI in this website source code")
+    assert not p.appearance_intent("Do not change my appearance")
+    assert p.recall_only_intent("What do you remember about DragonZpyder?")
+    assert not p.recall_only_intent("What do you remember? Send an email.")
+    quota_intent=inventory_intent("How much storage do I have left?")
+    assert quota_intent.files and quota_intent.native_only
+    assert not inventory_intent("How much Google Drive storage do I have left?").relevant
+    assert not inventory_intent("How much storage does a Python list use?").relevant
+    calls=[]
+    @asynccontextmanager
+    async def factory():yield object()
+    async def get_appearance(db,*,owner):
+        calls.append(("appearance",owner))
+        return {"revision":3,"preferences":{"theme":"dark"}}
+    async def storage_usage(db,*,owner):
+        calls.append(("usage",owner))
+        return {"bytes":120,"byte_limit":120,"files":1,"file_limit":100}
+    monkeypatch.setattr(product_appearance,"get_appearance",get_appearance)
+    monkeypatch.setattr(artifacts,"storage_usage",storage_usage)
+
+    async def run():
+        allowed=True
+        async def auth(changing):
+            assert not changing
+            if not allowed:raise PermissionError("revoked")
+        rid=uuid4();receipts=[]
+        bindings=p.personal_surface_bindings(target="settings",web_surface=True,authorize=auth,receipts=receipts,request_id=rid)
+        bindings+=p.personal_appearance_bindings(owner="owner-a",db_factory=factory,authorize=auth,receipts=receipts,request_id=rid,web_surface=True)
+        bindings+=p.personal_inventory_bindings(owner="owner-a",db_factory=factory,authorize=auth,intent=quota_intent,files_ready=True)
+        tool=p.platform_tool(bindings,authorize=auth)
+        discovery=await tool.coroutine(operation="discover")
+        assert {"personal.surface.open","personal.appearance.get","personal.appearance.preview","personal.files.usage"}<={v["capability"] for v in discovery["capabilities"]}
+        result=await tool.coroutine(operation="invoke",capability="personal.surface.open",arguments={})
+        assert result["receipt"]=={"capability":"personal.surface.open","target":"settings","request_id":str(rid),"effect_certainty":"not_applicable","status":"navigation_requested"}
+        await tool.coroutine(operation="invoke",capability="personal.surface.open",arguments={})
+        assert receipts==[result["receipt"]]
+        for capability,args in (("personal.surface.open",{"target":"admin"}),
+            ("personal.surface.open",{"owner":"owner-b"}),
+            ("personal.appearance.preview",{"owner":"owner-b"}),
+            ("personal.files.usage",{"owner":"owner-b"}),
+            ("personal.appearance.update",{"theme":"light"})):
+            with pytest.raises(ToolException):
+                await tool.coroutine(operation="invoke",capability=capability,arguments=args)
+        preview=await tool.coroutine(operation="invoke",capability="personal.appearance.preview",arguments={})
+        assert preview["receipt"]["status"]=="preview_available" and preview["revision"]==3
+        quota=await tool.coroutine(operation="invoke",capability="personal.files.usage",arguments={})
+        assert quota["quota_reached"] and quota["bytes_remaining"]==0 and quota["files_remaining"]==99
+        assert calls==[("appearance","owner-a"),("usage","owner-a")]
+        assert not p.personal_surface_bindings(target="settings",web_surface=False,authorize=auth,receipts=receipts,request_id=rid)
+        allowed=False
+        with pytest.raises(ToolException):
+            await tool.coroutine(operation="invoke",capability="personal.surface.open",arguments={})
+        assert len(receipts)==2
+        # Exercise the exact reduced one-agent harness, not just direct
+        # callable invocation. The scripted provider cannot add tool names.
+        import json
+        from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
+        from langchain_core.messages import AIMessage,HumanMessage
+        from langgraph.checkpoint.memory import InMemorySaver
+        from agent_platform.harness import build_computer_harness
+        allowed=True
+        receipts.clear()
+        class Model(FakeMessagesListChatModel):
+            def bind_tools(self,tools,**kwargs):
+                names={t.name if hasattr(t,"name") else "" for t in tools}
+                assert "platform" in names and "computer_shell" not in names and "mcp" not in names
+                return self
+        model=Model(responses=[AIMessage(content="",tool_calls=[{"name":"platform","id":"call_fixture_navigation",
+            "type":"tool_call","args":{"operation":"invoke","capability":"personal.surface.open","arguments":{}}}]),
+            AIMessage(content="Navigation requested")])
+        graph=build_computer_harness(model,InMemorySaver(),product_tools=[tool],
+            native_admission={"platform":("admitted","explicit_request")})
+        state=await graph.ainvoke({"messages":[HumanMessage(content="Take me to my settings")]},
+            {"configurable":{"thread_id":"native-surface-fixture"}})
+        returned=[json.loads(m.content) for m in state["messages"] if getattr(m,"type",None)=="tool" and getattr(m,"name",None)=="platform"]
+        assert len(returned)==1 and returned[0]["receipt"]==receipts[0]
+    asyncio.run(run())
+
+
+def test_history_tool_invalid_limit_and_blank_query_are_correctable(monkeypatch):
+    from agent_platform.user_context import UserContext,user_context_tools
+    called=[]
+    async def search(self,query,limit):
+        called.append((query,limit))
+        return {"status":"available","matches":[]}
+    monkeypatch.setattr(UserContext,"search_history",search)
+    ctx=UserContext(owner="owner-a",authorize=AsyncMock(),identity_db=None,conversation_db=None,
+                    memory_recall_ready=True,history_reader=AsyncMock())
+    tool=next(t for t in user_context_tools(ctx) if t.name=="user_history_search")
+    async def run():
+        for args in ({"query":"DragonZpyder","limit":10},{"query":"  ","limit":3},{"query":"x"*401,"limit":5}):
+            message=await tool.ainvoke(args)
+            assert "limit 1–5" in message and not called
+        result=await tool.ainvoke({"query":" DragonZpyder ","limit":3})
+        assert result["status"]=="available" and called==[("DragonZpyder",3)]
+    asyncio.run(run())

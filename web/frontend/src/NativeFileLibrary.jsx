@@ -222,10 +222,10 @@ function OfficePackageEditor({file,disabled,onSaved,onDirty}){
    lock.current=true;setBusy(true);setStatus("");
    const dot=file.filename.lastIndexOf("."),name=file.filename.slice(0,dot).slice(0,90)+"-edited-"+Date.now()+file.filename.slice(dot);
    try{
-     const info=await requestJson("/dz/v2/personal/files/"+file.id+"/revisions",{method:"POST",body:{filename:name,package_edits:edits}});
+     const info=await requestJson("/dz/v2/personal/files/"+file.id+"/revisions",{method:"POST",body:{filename:name,expected_parent_sha256:file.sha256,package_edits:edits}});
      if(!safeFileId(info.id)||info.parent_artifact_id!==file.id||info.filename!==name||info.integrity_verified!==true||typeof info.sha256!=="string"||!/^[a-f0-9]{64}$/.test(info.sha256))throw Error("Copy receipt not confirmed.");
      if(current()){setEdits({});setSource(null);setStatus("Saved a separate copy: "+name);onSaved?.();}
-   }catch(e){if(current()){if(![400,401,403,404,413,422].includes(e.status))setUncertain(true);setStatus([400,401,403,404,413,422].includes(e.status)?e.message||"Edit rejected.":"Copy outcome unconfirmed. Check your library before retrying.");}}
+   }catch(e){if(current()){if(![400,401,403,404,409,413,422,429].includes(e.status))setUncertain(true);setStatus([400,401,403,404,409,413,422,429].includes(e.status)?e.message||"Edit rejected.":"Copy outcome unconfirmed. Check your library before retrying.");}}
    finally{lock.current=false;if(current())setBusy(false);}
  }
  const change=(field,value)=>setEdits(old=>{const next={...old};if(value===field.value)delete next[field.id];else next[field.id]=value;return next;});
@@ -492,7 +492,8 @@ function LibrarySession({onClose,dashboard=false,session,workspaceScope=null,wor
   const [cadAuthorOpen,setCadAuthorOpen]=useState(false);
   const [files,setFiles]=useState([]),[query,setQuery]=useState(""),[filter,setFilter]=useState("all"),[loading,setLoading]=useState(true),[error,setError]=useState("");
   const request=useRef(null);
-  const [truncated,setTruncated]=useState(false);
+  const [truncated,setTruncated]=useState(false),[storageUsage,setStorageUsage]=useState(null);
+  const validUsage=u=>u&&["bytes","byte_limit","files","file_limit"].every(k=>Number.isSafeInteger(u[k])&&u[k]>=0)&&u.byte_limit>0&&u.file_limit>0;
   const [preview,setPreview]=useState(null),[previewError,setPreviewError]=useState(""),[expanded,setExpanded]=useState(null);
   const previewRequest=useRef(null),previewUrl=useRef(null),previewPanel=useRef(null);
   const previewId=preview?.file?.id;
@@ -533,12 +534,13 @@ function LibrarySession({onClose,dashboard=false,session,workspaceScope=null,wor
     }
     const parentId=preview.file.id;saveLock.current=true;setSaving(true);setSaveNotice("");
     try{
-      const info=await requestJson("/dz/v2/personal/files/"+encodeURIComponent(parentId)+"/revisions",{method:"POST",body:{filename:name,...(preview.document?{specification}:{text:draft})}});
+      const info=await requestJson("/dz/v2/personal/files/"+encodeURIComponent(parentId)+"/revisions",{method:"POST",body:{filename:name,expected_parent_sha256:preview.file.sha256,...(preview.document?{specification}:{text:draft})}});
       const digest=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");
       if(!safeFileId(info.id)||info.parent_artifact_id!==parentId||info.filename!==name||info.integrity_verified!==true||(!preview.document&&(info.sha256!==digest||info.size!==bytes.length)))throw Error("Copy integrity receipt not confirmed.");
       if(current()){setEditing(false);setSaveNotice("Saved a separate copy: "+info.filename);await refresh();}
     }catch(e){if(current()){
-      if([400,401,403,404,413,422].includes(e.status))setSaveNotice(e.message||"Copy request rejected.");
+      if(e.status===429){setSaveNotice("Copy rejected: storage quota reached. Free space in your library before saving.");void refresh();}
+      else if([400,401,403,404,409,413,422,429].includes(e.status))setSaveNotice(e.message||"Copy request rejected.");
       else{setUncertain({filename:name,parentId});setSaveNotice("Copy outcome unconfirmed. Check the library before another edit.");}
     }}finally{saveLock.current=false;if(current())setSaving(false);}
   };
@@ -546,11 +548,12 @@ function LibrarySession({onClose,dashboard=false,session,workspaceScope=null,wor
     if(!current())return;
     request.current?.abort();const c=new AbortController();request.current=c;setLoading(true);setError("");
     try{
-      const collected=new Map();let offset=0;
+      const collected=new Map();let offset=0,usage=null;
       setTruncated(false);
       for(;;){
       const data=await requestJson("/dz/v2/personal/files"+(offset?"?offset="+offset:""),{signal:c.signal});
       if(!Array.isArray(data.files))throw Error("The file list could not be read.");
+      if(validUsage(data.usage))usage=data.usage;
       for(const f of data.files.filter(f=>typeof f.id==="string"&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(f.id)&&typeof f.filename==="string"&&["generated","upload"].includes(f.direction)))collected.set(f.id,f);
       if(data.next_offset==null)break;
       if(!Number.isInteger(data.next_offset)||data.next_offset<=offset)throw Error("Invalid file pagination.");
@@ -566,9 +569,9 @@ function LibrarySession({onClose,dashboard=false,session,workspaceScope=null,wor
           for(let i=0;i<result.length;i++){const n=included.size;for(const f of result)if(included.has(f.parent_artifact_id))included.add(f.id);if(n===included.size)break;}
           result=result.filter(f=>included.has(f.id));
         }
-        setFiles(result);
+        setFiles(result);setStorageUsage(usage);
       }
-    }catch(e){if(!c.signal.aborted&&current())setError(e.message);}
+    }catch(e){if(!c.signal.aborted&&current()){setStorageUsage(null);setError(e.message);}}
     finally{if(!c.signal.aborted&&current())setLoading(false);}
   },[session,workspaceScope,workspaceFileIds]);
   useEffect(()=>{void refresh();return()=>request.current?.abort();},[refresh]);
@@ -580,11 +583,13 @@ function LibrarySession({onClose,dashboard=false,session,workspaceScope=null,wor
   const date=f=>Date.parse(f.created_at||f.uploaded_at||"")||0;
   const shown=files.filter(f=>(filter==="all"||f.direction===filter)&&(!dashboard||category==="all"||kind(f)===category)&&f.filename.toLowerCase().includes(query.trim().toLowerCase())).sort((a,b)=>sort==="newest"?date(b)-date(a):sort==="size"?(Number.isSafeInteger(b.size)?b.size:-1)-(Number.isSafeInteger(a.size)?a.size:-1)||a.filename.localeCompare(b.filename):sort==="reverse"?b.filename.localeCompare(a.filename):a.filename.localeCompare(b.filename));
   const pageSize=25,lastPage=Math.max(0,Math.ceil(shown.length/pageSize)-1),currentPage=Math.min(pageIndex,lastPage);
+  const quotaSize=n=>!Number.isSafeInteger(n)||n<0?"Size unavailable":n<1024?n+" B":n<1048576?(n/1024).toFixed(1)+" KiB":n<1073741824?(n/1048576).toFixed(1)+" MiB":(n/1073741824).toFixed(2)+" GiB";
   const size=n=>!Number.isSafeInteger(n)||n<0?"Size unavailable":n<1024?n+" B":n<1048576?(n/1024).toFixed(1)+" KB":(n/1048576).toFixed(1)+" MB";
   return <div className={"dz-center-stack"+(dashboard?" v4-files-page":"")}><div className="dz-center-intro"><h2>{workspaceScope?"Workspace file editor":dashboard?"Files":"Library"}</h2><p>{workspaceScope?"Recorded conversation files and their saved revisions.":"Files you've uploaded and work DragonZpyder has produced."}</p></div>
+    {!workspaceScope&&storageUsage&&<section className="dz-center-info" aria-label="Storage quota"><strong>Personal storage</strong><p>{quotaSize(storageUsage.bytes)} used of {quotaSize(storageUsage.byte_limit)} · {quotaSize(Math.max(0,storageUsage.byte_limit-storageUsage.bytes))} remaining</p><progress aria-label="Storage bytes used" value={Math.min(storageUsage.bytes,storageUsage.byte_limit)} max={storageUsage.byte_limit}/><p>{storageUsage.files} of {storageUsage.file_limit} file slots used</p>{(storageUsage.bytes>=storageUsage.byte_limit||storageUsage.files>=storageUsage.file_limit)&&<p role="alert">Storage quota reached. Free space before uploading or saving another file.</p>}{loading&&<small>Refreshing last returned usage…</small>}</section>}
     {dashboard&&<div className="v4-filter-row"><div role="group" aria-label="File category">{categories.map(([value,title])=><button type="button" key={value} aria-pressed={category===value} onClick={()=>setCategory(value)}>{title}</button>)}</div><div role="group" aria-label="File layout">{["grid","list"].map(value=><button type="button" key={value} aria-pressed={layout===value} onClick={()=>setLayout(value)}>{value==="grid"?"Grid":"List"}</button>)}</div></div>}
     <div className="dz-center-search"><UiIcon name="search"/><input type="search" aria-label="Search files" placeholder="Search files" value={query} onChange={e=>setQuery(e.target.value)}/></div>
-    <div className="dz-library-toolbar"><div className="dz-library-filters" role="group" aria-label="File type">{[["all","All files"],["generated","Generated"],["upload","Uploaded"]].map(([value,title])=><button type="button" key={value} aria-pressed={filter===value} onClick={()=>setFilter(value)}>{title}</button>)}</div><label className="dz-library-sort">Sort <select aria-label="Sort files" value={sort} onChange={e=>setSort(e.target.value)}><option value="newest">Newest first</option><option value="name">Name A–Z</option><option value="reverse">Name Z–A</option><option value="size">Largest first</option></select></label><button type="button" className="dz-center-small-button" disabled={loading} onClick={()=>void refresh()}>Refresh files</button></div><p role="status">{!loading&&!error?`${shown.length} of ${files.length} files${truncated?" (listing limit reached)":""}`:""}</p>
+    <div className="dz-library-toolbar"><div className="dz-library-filters" role="group" aria-label="File type">{[["all","All files"],["generated","Generated"],["upload","Uploaded"]].map(([value,title])=><button type="button" key={value} aria-pressed={filter===value} onClick={()=>setFilter(value)}>{title}</button>)}</div><label className="dz-library-sort">Sort <select aria-label="Sort files" value={sort} onChange={e=>setSort(e.target.value)}><option value="newest">Newest first</option><option value="name">Name A–Z</option><option value="reverse">Name Z–A</option><option value="size">Largest first</option></select></label><button type="button" className="dz-center-small-button" disabled={loading} onClick={()=>void refresh()}>Refresh files</button></div><p role="status">{!loading&&!error?`${shown.length} of ${files.length} files${truncated?" (listing limit reached)":""}`:""}{!workspaceScope&&!storageUsage&&<small aria-label="Storage quota status">{!loading&&!error?" · ":""}{loading?"Reading storage…":"Storage usage unavailable"}</small>}</p>
     {loading&&<p role="status">Loading files…</p>}{error&&<p className="dz-center-error" role="alert">{error}{files.length?" Last returned records shown.":""}</p>}
     {uncertain&&<section className="dz-center-info" aria-label="Unconfirmed revision"><strong>Copy outcome unconfirmed</strong><p>{uncertain.filename}</p><p>{files.some(f=>f.filename===uncertain.filename&&f.parent_artifact_id===uncertain.parentId)?"Matching linked file returned. Inspect it; the original integrity receipt was not confirmed.":"No matching file in the returned listing. This does not establish failure."}</p><button type="button" disabled={loading} onClick={()=>void refresh()}>Check library records</button><button type="button" disabled={loading} onClick={()=>{setUncertain(null);closePreview();}}>Close this edit without retrying</button></section>}
     {!loading&&!error&&!shown.length&&<div className="dz-center-empty"><strong>{files.length?"No matching files":"Your library is empty"}</strong><p>{files.length?"Try another search or filter.":"Generated files and uploads will appear here."}</p></div>}

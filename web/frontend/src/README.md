@@ -130,7 +130,7 @@ V3 foundation: `PersonalTemplate.jsx` and `workspace-controller.js` expose compa
 Test account storage shows owner file count and byte quota, paginated ready files, downloads and explicit selected generated-file deletion. No automatic cleanup; deleting a file removes binary readback while historical receipts remain. Persistent fixtures supply explicit schema fields and distinguish known failed scheduling from uncertain pending work. Admin Product & harness shows live image-key admission without generating images.
 
 ## V4 Luminous migration (first increment)
-`PersonalTemplate.jsx` retains existing state, DOM IDs, authenticated requests, voice, artifacts and consent; adds desktop rail, mobile dock and a truthful computer availability panel. `UiIcon.jsx` supplies navigation glyphs; `design-tokens.css` owns scoped glass and dark form rules. V4 selected after hydration; `?ui=v3` restores legacy shell. No new API or native Android functionality in this increment. Build, browser and device tests pending.
+`PersonalTemplate.jsx` retains existing state, DOM IDs, authenticated requests, voice, artifacts and consent; adds desktop rail, mobile dock and a truthful computer availability panel. `UiIcon.jsx` supplies navigation glyphs; `design-tokens.css` owns scoped glass and dark form rules. V4 is the matching server/client default; a content-free boot scaffold covers selection/theme restoration, and `?ui=v3` alone selects the explicit rollback. See the V4 shell presentation boundary in the implementation guide for remaining compatibility dependencies. No new API or native Android functionality in this increment. Build, browser and device tests pending.
 
 ## Account appearance increment
 `ProductAppearance.jsx` consumes the first-party GET/PATCH contract and polls on visible screens; `AppearanceSettings.jsx` saves account preferences through the same endpoint as the harness. The V4 shell reads the persisted result and never writes arbitrary CSS. V3 device-local fallback remains. Mobile left navigation falls back to the bottom dock. Live and browser verification pending.
@@ -210,3 +210,8 @@ Provider presentation uses `UiIcon.jsx`'s local mark and display-name helper in 
 Adaptive desk registry: trusted optional Files and Activity reuse recorded artifact cards and execution evidence. Automatic layouts are fresh final-response previews, reversible, disabled per chat on automatic cancel, never persisted without the existing save. Keyboard and drag order share the typed draft. No external renderer yet.
 
 McpAppHost.jsx implements the official ext-apps 2.1.0 AppBridge over double opaque sandbox frames and a source-checked bounded relay. The browser never connects directly to the provider or receives OAuth credentials; only the authenticated host routes reviewed read calls. Up to two independent views per account picker; no writes or network permissions. Apps panel and catalogue reuse the same component. Disabled until backend host gate enabled and qualified.
+
+
+### Reviewed memory and project management
+
+Personal Memory separates saved records and verified consent, while ProjectDeletionReview.jsx renders a current impact preview and exact confirmed receipt. Unknown outcomes require inventory refresh; do not replay them. Both management surfaces use responsive V4 layout tokens.
