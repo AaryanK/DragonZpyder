@@ -117,6 +117,7 @@ _GRAPH_EXCEPTION_KIND = {
     "GraphRecursionError":"graph_recursion_error", "GraphInterrupt":"graph_interrupt",
     "InvalidUpdateError":"invalid_graph_update", "InvalidStateError":"invalid_graph_state",
     "ToolException":"tool_exception", "PermissionError":"permission_error",
+    "CapabilityHubError":"capability_hub_error",
     "HTTPException":"http_exception", "UndefinedTableError":"database_schema_error",
     "UndefinedColumnError":"database_schema_error", "InterfaceError":"database_interface_error",
 }

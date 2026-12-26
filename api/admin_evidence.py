@@ -574,7 +574,7 @@ SELECT request_id,
             'assertion_error','type_error','value_error','index_error','import_error','not_implemented_error',
             'recursion_error','validation_error','serialization_error','encoding_error','cancelled_error',
             'timeout_error','graph_recursion_error','graph_interrupt','invalid_graph_update','invalid_graph_state',
-            'tool_exception','permission_error','http_exception','database_schema_error','database_interface_error','other')
+            'tool_exception','permission_error','capability_hub_error','http_exception','database_schema_error','database_interface_error','other')
             THEN failure_evidence->>'failure_kind' END AS failure_kind,
        CASE WHEN status='completed' THEN 'recovered_incomplete' ELSE 'uncertain' END AS diagnostic_disposition,
        updated_at AS ledger_updated_at
