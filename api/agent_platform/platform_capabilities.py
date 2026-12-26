@@ -260,7 +260,8 @@ def appearance_preset(message):
     if re.search(r"\b(?:beautiful|modern|calm|clean|minimal|elegant)\b",message,re.I):return "calm"
     return None
 
-def direct_read_capability(message,*,target=None,appearance=False,inventory=None,file_intent=None,web=False):
+def direct_read_capability(message,*,target=None,appearance=False,inventory=None,file_intent=None,web=False,overview=False):
+    if overview:return "personal.capabilities.overview"
     if target and web:return "personal.surface.open"
     if appearance and web:
         if re.match(r"^(?:please\s+)?(?:show|read|check)\b",message.strip(),re.I) and not re.search(r"\b(?:preview|edit|change|adjust|modify)\b",message,re.I):

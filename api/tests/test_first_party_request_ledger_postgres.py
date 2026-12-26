@@ -996,3 +996,94 @@ def test_native_navigation_appearance_foreground_graph_ledger(monkeypatch):
             await db.execute("DELETE FROM dz_first_party_conversations WHERE owner_id=$1",owner)
             await db.close()
     asyncio.run(run())
+
+
+def test_natural_capability_overview_real_checkpoint_and_owner_consent(monkeypatch):
+    import json
+    from types import SimpleNamespace
+    from urllib.parse import urlsplit
+    from uuid import UUID
+    from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
+    from langchain_core.messages import AIMessage
+    from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+    from agent_platform import runtime,conversation_titles,memory,mcp_connections
+    from agent_platform.execution_contract import personal_thread
+    if urlsplit(DSN).path!="/budget_test":raise RuntimeError("Requires disposable budget_test")
+    for flag in ("DRAGONZPYDER_FIRST_PARTY_CHAT_ENABLED","DRAGONZPYDER_IDENTITY_HTTP_ENABLED","DRAGONZPYDER_AGENTS_ENABLED",
+                 "DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED","DRAGONZPYDER_FIRST_PARTY_COMPUTER_HARNESS",
+                 "DRAGONZPYDER_FOREGROUND_RECOVERY_ENABLED","DRAGONZPYDER_MCP_USER_CONNECTIONS_ENABLED","DRAGONZPYDER_PERSONAL_MEMORY_RECALL_ENABLED"):
+        monkeypatch.setenv(flag,"1")
+    for flag in ("DRAGONZPYDER_AGENT_ARTIFACTS_ENABLED","DRAGONZPYDER_FIRST_PARTY_COMPUTER_ENABLED",
+                 "DRAGONZPYDER_AGENT_MEDIA_ENABLED","DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED",
+                 "DRAGONZPYDER_NATIVE_DURABLE_WORKFLOWS_ENABLED","DRAGONZPYDER_AGENT_USE_GATEWAY"):
+        monkeypatch.setenv(flag,"0")
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME","production")
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_DATABASE_URL",DSN)
+    monkeypatch.setenv("DRAGONZPYDER_IDENTITY_GRANT_HASH_KEY",uuid4().hex+uuid4().hex)
+    monkeypatch.setattr(conversation_titles,"_READY",False)
+    monkeypatch.setattr(mcp_connections,"require_gate",lambda:None)
+    monkeypatch.setattr(mcp_connections,"reviewed_providers",lambda:{p:SimpleNamespace(requested_scopes=()) for p in ("google-gmail","github")})
+    owner,other="capabilities-"+uuid4().hex,"foreign-capabilities-"+uuid4().hex
+    reads=[];cids=[]
+    class Manager:
+        async def list_connections(self,who):
+            reads.append(who)
+            assert who in (owner,other)
+            return [{"provider_id":"google-gmail" if who==owner else "github","connection_id":"PRIVATE-ALIAS-"+who,
+                     "label":"PRIVATE-LABEL-"+who,"status":"active","scopes":[],"automatic_chat":True,
+                     "encrypted_tokens":"PRIVATE-SECRET-"+who}]
+    class Model(FakeMessagesListChatModel):
+        def bind_tools(self,tools,**kwargs):
+            names={t.name if hasattr(t,"name") else t.get("function",{}).get("name") for t in tools}
+            assert "platform" in names and "computer_shell" not in names and "search_apps" not in names
+            return self
+    models=[Model(responses=[AIMessage(content="UNEXPECTED PROVIDER INFERENCE")]) for _ in range(2)]
+    monkeypatch.setattr(runtime,"model_client",lambda **kwargs:models.pop(0))
+    async def auth(request,*,changing):return request.fixture_owner
+    monkeypatch.setattr(native,"_owner",auth)
+    async def run():
+        db=await asyncpg.connect(DSN)
+        migrations=Path(__file__).resolve().parents[1]/"agent_platform/migrations"
+        try:
+            for sql in ("20261122_first_party_chat.sql","20261125_first_party_request_ledger.sql"):
+                await db.execute((migrations/sql).read_text())
+            await memory.prepare_native_memory(db)
+            for who,recall in ((owner,True),(other,False)):
+                await memory.update_memory_settings(db,owner=who,expected_revision=0,recall_enabled=recall,
+                    suggestions_enabled=False,history_enabled=recall)
+            async with AsyncPostgresSaver.from_conn_string(DSN) as saver:
+                await saver.setup()
+                for who in (owner,other):
+                    request=SimpleNamespace(headers={"x-dz-client-surface":"web"},
+                        cookies={"__Host-dz_identity":uuid4().hex},fixture_owner=who,
+                        app=SimpleNamespace(state=SimpleNamespace(agent_runtime=SimpleNamespace(_checkpointer=saver),
+                            personal_memory_ready=True,personal_projects_ready=True,personal_appearance_ready=True,
+                            mcp_connections=Manager(),http=None)))
+                    payload=native.ChatInput(message="what all can you do?",request_id=uuid4())
+                    result=await native._chat_owned(payload,request,who)
+                    cid=UUID(result["conversation_id"]);cids.append((who,cid))
+                    assert result["status"]=="completed" and result["model_route"]=="native_direct"
+                    assert result["execution_telemetry"]["model_returned"]==0 and result["execution_telemetry"]["tool_returned"]==1
+                    assert not result["capability_selection"]["computer_bound"]
+                    assert "Personal Projects" in result["message"] and "Connected apps" in result["message"]
+                    assert "Gmail" in result["message"] if who==owner else "GitHub" in result["message"]
+                    assert "GitHub" not in result["message"] if who==owner else "Gmail" not in result["message"]
+                    assert "PRIVATE-" not in result["message"] and "UNEXPECTED PROVIDER INFERENCE" not in result["message"]
+                    assert ("Previous conversations** (Available to request)" in result["message"]) is (who==owner)
+                    from agent_platform.harness import build_computer_harness
+                    class CheckpointModel(FakeMessagesListChatModel):
+                        def bind_tools(self,tools,**kwargs):return self
+                    graph=build_computer_harness(CheckpointModel(responses=[AIMessage(content="checkpoint only")]),saver)
+                    snapshot=await graph.aget_state({"configurable":{"thread_id":personal_thread(who,str(cid))}})
+                    receipts=[json.loads(m.content) for m in snapshot.values["messages"] if getattr(m,"type",None)=="tool" and getattr(m,"name",None)=="platform"]
+                    assert len(receipts)==1 and receipts[0]["capability"]=="personal.capabilities.overview"
+                    assert "PRIVATE-" not in json.dumps(receipts)
+                    assert (await native._chat_owned(payload,request,who))["message"]==result["message"]
+                assert reads==[owner,other] and not models
+                for who,cid in cids:await saver.adelete_thread(personal_thread(who,str(cid)))
+            assert await db.fetchval("SELECT count(*) FROM dz_personal_memory_settings WHERE owner_id=ANY($1::text[])",[owner,other])==2
+        finally:
+            for table in ("dz_personal_memory_settings","dz_execution_journal","dz_first_party_chat_requests","dz_first_party_conversations"):
+                await db.execute(f"DELETE FROM {table} WHERE owner_id=ANY($1::text[])",[owner,other])
+            await db.close()
+    asyncio.run(run())
