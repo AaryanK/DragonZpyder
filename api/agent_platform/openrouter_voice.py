@@ -28,6 +28,7 @@ from fastapi.responses import JSONResponse,StreamingResponse
 from pydantic import BaseModel,ConfigDict,Field
 from .first_party_chat import _owner,_conversation_db,_require_conversation,_chat_owned,ChatInput
 from .native_workflows import session_reference,verify_authority
+from . import native_admin
 
 router=APIRouter(tags=["openrouter-voice"])
 STT="openai/whisper-large-v3-turbo"
@@ -479,17 +480,33 @@ async def speech(session_id:UUID,event_id:UUID,index:int,request:Request):
         if row is None:raise HTTPException(404,"Completed voice answer unavailable")
         result=row["response"]
         if isinstance(result,str):result=json.loads(result)
-        parts=segments(result["message"])
+        privileged=result.get("admin_read_only") is True and result.get("admin_report_archived") is True
+        async def admin_live_authority():
+            await authority(owner,session_id)
+        async def admin_guard():
+            try:await native_admin.authorize(request,owner,admin_live_authority)
+            except (PermissionError,HTTPException):
+                raise HTTPException(403,"Administrator speech unavailable") from None
+        if privileged:
+            try:
+                answer=await native_admin.archived_answer(request,owner=owner,saved=result,live_authority=admin_live_authority)
+            except (PermissionError,HTTPException):
+                raise HTTPException(403,"Administrator speech unavailable") from None
+            if not answer:raise HTTPException(404,"Administrator speech report unavailable")
+        else:answer=result["message"]
+        parts=segments(answer)
         if index>=len(parts):raise HTTPException(404,"Speech segment unavailable")
         inserted=await db.fetchval("""INSERT INTO dz_openrouter_voice_speech(owner_id,session_id,event_id,segment)
             VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING segment""",owner,session_id,event_id,index)
         if inserted is None:raise HTTPException(409,"Speech segment already attempted")
     await authority(owner,session_id)
+    if privileged:await admin_guard()
     from . import fish_voice_policy as fish_policy
     route=await fish_policy.route(_conversation_db,owner,session_id)
     if route in ("fish","buffered"):
         await fish_policy.reserve(_conversation_db,owner,session_id,uuid5(event_id,"http-speech:"+str(index)),"speech",
             fish_policy.speech_reservation(len(parts[index])))
+    if privileged:await admin_guard()
     response=await gateway(request,"/audio/speech",{"model":TTS,"input":parts[index],"voice":VOICE,"response_format":"mp3"},voice_origin=(owner,uuid5(session_id,str(event_id))),**({"voice_provider":"openrouter"} if route=="buffered" else {}))
     if isinstance(response,StreamingResponse):
         # Recheck authority on the stream, including after revocation or expiry.
@@ -505,6 +522,7 @@ async def speech(session_id:UUID,event_id:UUID,index:int,request:Request):
                     terminal=b'"type":"pcm"' not in frame
                     if terminal or loop.time()>=next_check:
                         await authority(owner,session_id)
+                        if privileged:await admin_guard()
                         next_check=loop.time()+1.0
                     yield frame
             finally:
@@ -515,6 +533,7 @@ async def speech(session_id:UUID,event_id:UUID,index:int,request:Request):
     if not response.headers.get("content-type","").startswith("audio/") or not 16<=len(response.body)<=5*1024*1024:
         raise HTTPException(502,"Invalid speech output")
     await authority(owner,session_id)
+    if privileged:await admin_guard()
     return response
 
 @router.post("/v2/personal/voice/sessions/{session_id}/playback/{event_id}/{index}")

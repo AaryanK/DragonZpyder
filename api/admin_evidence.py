@@ -176,7 +176,7 @@ TOOL_FAMILY = """
 CASE WHEN e.event->>'name' IN ('ls','read_file','write_file','edit_file','glob','grep',
     'write_todos','task','eval','web_search','web_fetch','check_quadratic_gradient_step',
     'check_trilinear_interpolation','search_tools','describe_tool','invoke_tool',
-    'operly_search','operly_execute') THEN e.event->>'name'
+    'operly_search','operly_execute','workflow','workflow_state_count') THEN e.event->>'name'
 WHEN e.event->>'name' IN ('create_text_artifact','create_document_artifact',
     'create_spreadsheet_artifact','inspect_attachment') THEN 'artifact_capability'
 WHEN e.event->>'name' ~ '^computer_' THEN 'computer_capability'
@@ -342,6 +342,9 @@ CALLBACK_ERROR_EXPRESSION = (
     "CASE WHEN e.event->>'error_code' IN (" + CALLBACK_ERROR_CODES + ") "
     "THEN e.event->>'error_code' END"
 )
+# Only reviewed fixed producer tool names, never dynamic/user-defined labels.
+from agent_platform.request_trace import _FIXED_TOOLS as _CALLBACK_FIXED_TOOLS
+_CALLBACK_TOOL_SQL=",".join("'"+name+"'" for name in sorted(_CALLBACK_FIXED_TOOLS))
 CALLBACK_EVENTS = RECEIPTS + """
 SELECT r.source,r.goal_id,r.phase,r.recorded_at,
        CASE WHEN e.event->>'sequence' ~ '^[0-9]{1,9}$'
@@ -354,8 +357,9 @@ SELECT r.source,r.goal_id,r.phase,r.recorded_at,
            'check_trilinear_interpolation','search_tools','describe_tool','invoke_tool',
            'operly_search','operly_execute','artifact_capability','computer_capability',
            'mcp_capability','operly_capability','persistent_capability','select_capabilities','memory_search',
-           'discover_workflow_tools','discover_mcp_actions','describe_mcp_action','prepare_mcp_action','discover_events','other')
+           'discover_workflow_tools','discover_mcp_actions','describe_mcp_action','prepare_mcp_action','discover_events','workflow','workflow_state_count','other')
             THEN e.event->>'family' ELSE 'other' END AS family,
+       CASE WHEN e.event->>'tool_name' IN (""" + _CALLBACK_TOOL_SQL + """) THEN e.event->>'tool_name' END AS tool_name,
        e.event->>'outcome' AS outcome,
        """ + CALLBACK_ERROR_EXPRESSION + """ AS error_code,
        CASE WHEN e.event->>'started_offset_ms' ~ '^[0-9]{1,10}([.][0-9]{1,3})?$'
@@ -813,7 +817,7 @@ WITH calls AS (
     CALLBACK_EVENTS, FAILED_CALLBACK_EVENTS, FAILED_WORKFLOW_CALLBACK_EVENTS
 )) + """
 )
-SELECT source,goal_id,phase,recorded_at,sequence,operation_id,family,outcome,error_code,
+SELECT source,goal_id,phase,recorded_at,sequence,operation_id,family,tool_name,outcome,error_code,
        started_offset_ms,duration_ms
 FROM calls WHERE kind='tool' AND outcome IN ('failed','unknown','approval_required','unfinished')
 ORDER BY recorded_at,source,goal_id,phase,sequence LIMIT 513
@@ -1468,6 +1472,56 @@ WHERE j.request_id=$1
 AND (SELECT count(*) FROM dz_first_party_chat_requests WHERE request_id=$1)=1
 ORDER BY j.recorded_at,j.attempt_id,j.ordinal LIMIT 1025
 """
+# Structured trace is optional, manual-schema and retention bounded. The
+# projection revalidates every identifier/enum and emits fixed scalar metadata
+# only; it never returns arbitrary stored JSON or provider callback IDs.
+from agent_platform.request_trace import (
+    _STAGES as _TRACE_STAGES, _OUTCOMES as _TRACE_OUTCOMES, _CERTAINTY as _TRACE_CERTAINTY,
+    _FIXED_TOOLS as _TRACE_TOOLS, _NUMERIC_FIELDS as _TRACE_NUMBERS,
+    _BOOLEAN_FIELDS as _TRACE_BOOLEANS, _FIXED_FIELDS as _TRACE_ENUMS,
+)
+from agent_platform.run_telemetry import _GRAPH_EXCEPTION_KIND as _TRACE_EXCEPTION_KINDS, _DIAGNOSTIC_CODES as _TRACE_CODES
+
+
+def _trace_literals(values):
+    # All callers pass producer-owned constants, never query or provider text.
+    return ",".join("'" + value.replace("'","''") + "'" for value in sorted(values))
+
+
+_TRACE_METADATA = ",".join(
+    [f"'{key}',CASE WHEN jsonb_typeof(e.metadata->'{key}')='number' AND e.metadata->>'{key}' ~ '^[0-9]{{1,10}}$' THEN e.metadata->'{key}' END"
+     for key in sorted(_TRACE_NUMBERS)]
+    + [f"'{key}',CASE WHEN jsonb_typeof(e.metadata->'{key}')='boolean' THEN e.metadata->'{key}' END"
+       for key in sorted(_TRACE_BOOLEANS)]
+    + [f"'{key}',CASE WHEN e.metadata->>'{key}' IN ({_trace_literals(values)}) THEN e.metadata->'{key}' END"
+       for key,values in sorted(_TRACE_ENUMS.items())]
+    + ["'schema_shape_sha256',CASE WHEN e.metadata->>'schema_shape_sha256' ~ '^[0-9a-f]{64}$' THEN e.metadata->'schema_shape_sha256' END"]
+)
+REQUEST_TRACE_EVENTS = f"""
+SELECT e.event_id,e.attempt_id,e.goal_id,e.phase,e.ordinal,e.stage,e.outcome,
+       CASE WHEN e.operation_id ~ '^[0-9a-f]{{32}}$' THEN e.operation_id END AS operation_id,
+       CASE WHEN e.parent_operation_id ~ '^[0-9a-f]{{32}}$' THEN e.parent_operation_id END AS parent_operation_id,
+       CASE WHEN e.trace_id ~ '^[0-9a-f]{{32}}$' AND e.trace_id<>'{32*"0"}' THEN e.trace_id END AS trace_id,
+       CASE WHEN e.span_id ~ '^[0-9a-f]{{16}}$' AND e.span_id<>'{16*"0"}' THEN e.span_id END AS span_id,
+       CASE WHEN e.tool_name IN ({_trace_literals(_TRACE_TOOLS)}) THEN e.tool_name END AS tool_name,
+       CASE WHEN e.capability_ref ~ '^[0-9a-f]{{32}}$' THEN e.capability_ref END AS capability_ref,
+       CASE WHEN e.callback_ref ~ '^[0-9a-f]{{32}}$' THEN e.callback_ref END AS callback_ref,
+       CASE WHEN e.parent_callback_ref ~ '^[0-9a-f]{{32}}$' THEN e.parent_callback_ref END AS parent_callback_ref,
+       CASE WHEN e.offset_ms>=0 AND e.offset_ms<=1000000000 THEN e.offset_ms END AS offset_ms,
+       CASE WHEN e.duration_ms>=0 AND e.duration_ms<=1000000000 THEN e.duration_ms END AS duration_ms,
+       CASE WHEN e.reason_code IN ({_trace_literals(_TRACE_CODES)}) THEN e.reason_code END AS reason_code,
+       CASE WHEN e.exception_kind IN ({_trace_literals(_TRACE_EXCEPTION_KINDS.values())}) THEN e.exception_kind END AS exception_kind,
+       CASE WHEN e.effect_certainty IN ({_trace_literals(_TRACE_CERTAINTY)}) THEN e.effect_certainty ELSE 'unknown' END AS effect_certainty,
+       jsonb_strip_nulls(jsonb_build_object({_TRACE_METADATA}))::text AS metadata_json,
+       e.observed_at,e.recorded_at
+FROM dz_request_trace_events e
+JOIN dz_first_party_chat_requests r ON r.owner_id=e.owner_id AND r.request_id=e.request_id
+WHERE e.request_id=$1 AND e.recorded_at>=now()-interval '7 days'
+  AND (SELECT count(*) FROM dz_first_party_chat_requests WHERE request_id=$1)=1
+  AND e.stage IN ({_trace_literals(_TRACE_STAGES)}) AND e.outcome IN ({_trace_literals(_TRACE_OUTCOMES)})
+ORDER BY e.recorded_at,e.attempt_id,e.ordinal LIMIT 1025
+"""
+
 JOURNAL_ATTENTION = """
 WITH attempts AS (
     SELECT attempt_id,request_id,goal_id,phase,min(recorded_at) AS first_record,
@@ -1716,6 +1770,164 @@ def request_tool_activity_projection(sources):
     return {"state":"available","rows":[summary],"truncated":False,"partial_sources":partial}
 
 
+# Owner rollups use the privileged admin scope. Raw owner identifiers remain
+# in process. The alias rotates with the administrative service key.
+_OWNER_LIST_LIMIT=100
+_OWNER_SAMPLE_LIMIT=500
+_OWNER_REQUEST_LIMIT=100
+OWNER_OPERATION_TOTALS = """
+WITH scoped AS MATERIALIZED (
+ SELECT owner_id,count(*) AS total_requests,max(created_at) AS latest_request_at,
+ count(*) FILTER (WHERE status='uncertain') AS uncertain_requests,
+ count(*) FILTER (WHERE response->>'status'='failed') AS failed_tasks,
+ count(*) FILTER (WHERE response->>'status'='incomplete') AS incomplete_tasks,
+ count(*) FILTER (WHERE """ + _PENDING_APPROVAL + """) AS approval_requests
+ FROM dz_first_party_chat_requests WHERE created_at>=now()-interval '30 days'
+ GROUP BY owner_id
+)
+SELECT *,count(*) OVER () AS total_active_owners FROM scoped
+ORDER BY total_requests DESC,latest_request_at DESC,owner_id LIMIT 101
+"""
+# Fixed scalar telemetry projections from bounded foreground request receipts.
+OWNER_OPERATION_SAMPLE = """
+WITH sampled AS MATERIALIZED (
+ SELECT owner_id, """ + REQUEST_FIELDS + """,
+ CASE WHEN jsonb_typeof(response->'execution_telemetry')='object'
+      THEN response->'execution_telemetry'
+      WHEN jsonb_typeof(failure_evidence->'execution_telemetry')='object'
+      THEN failure_evidence->'execution_telemetry' END AS telemetry
+ FROM dz_first_party_chat_requests
+ WHERE created_at>=now()-interval '30 days' AND owner_id=ANY($1::text[])
+ ORDER BY created_at DESC,request_id,owner_id LIMIT $2
+), issue_rows AS (
+ SELECT s.owner_id,s.request_id,e.item->>'operation_id' AS operation_id
+ FROM sampled s CROSS JOIN LATERAL jsonb_array_elements(
+   CASE WHEN jsonb_typeof(s.telemetry->'call_observations')='array'
+        THEN s.telemetry->'call_observations' ELSE '[]'::jsonb END) WITH ORDINALITY AS e(item,n)
+ WHERE e.n<=256 AND e.item->>'kind'='tool' AND e.item->>'outcome' IN ('failed','denied')
+ UNION ALL
+ SELECT s.owner_id,s.request_id,e.item->>'operation_id'
+ FROM sampled s CROSS JOIN LATERAL jsonb_array_elements(
+   CASE WHEN jsonb_typeof(s.telemetry->'boundary_events')='array'
+        THEN s.telemetry->'boundary_events' ELSE '[]'::jsonb END) WITH ORDINALITY AS e(item,n)
+ WHERE e.n<=128 AND e.item->>'stage' IN
+   ('tool_dispatch','mcp_describe','mcp_invoke','mcp_discovery','computer_admission','computer_readiness',
+    'computer_allocate','computer_execute','computer_cleanup','computer_warm_claim')
+   AND e.item->>'outcome' IN ('failed','denied')
+), operation_issues AS (
+ SELECT owner_id,request_id,operation_id FROM issue_rows
+ WHERE operation_id ~ '^[0-9a-f]{32}$' GROUP BY owner_id,request_id,operation_id
+), retry_rows AS (
+ SELECT s.owner_id,s.request_id,e.item->>'operation_id' AS operation_id,
+  CASE WHEN e.item->>'attempt' ~ '^[2-4]$' THEN (e.item->>'attempt')::int END AS attempt,
+  e.item->>'outcome' AS outcome,e.n
+ FROM sampled s CROSS JOIN LATERAL jsonb_array_elements(
+   CASE WHEN jsonb_typeof(s.telemetry->'retry_history')='array'
+        THEN s.telemetry->'retry_history' ELSE '[]'::jsonb END) WITH ORDINALITY AS e(item,n)
+ WHERE e.n<=128 AND e.item->>'kind'='retry'
+ AND e.item->>'operation_id' ~ '^[0-9a-f]{32}$' AND e.item->>'attempt' ~ '^[2-4]$'
+ AND e.item->>'outcome' IN ('attempted','returned','failed','unconfirmed','cancelled','exhausted')
+), latest_retry AS (
+ SELECT DISTINCT ON (owner_id,request_id,operation_id) owner_id,request_id,operation_id,outcome
+ FROM retry_rows ORDER BY owner_id,request_id,operation_id,attempt DESC,n DESC
+), failure_counts AS (
+ SELECT i.owner_id,i.request_id,count(*) AS observed_issue_operations,
+ count(*) FILTER (WHERE r.operation_id IS NULL) AS issue_operations_without_retry_receipt,
+ count(*) FILTER (WHERE r.operation_id IS NOT NULL) AS issue_operations_with_retry_receipt
+ FROM operation_issues i LEFT JOIN latest_retry r USING(owner_id,request_id,operation_id)
+ GROUP BY i.owner_id,i.request_id
+), unlinked_counts AS (
+ SELECT owner_id,request_id,count(*) FILTER (WHERE operation_id IS NULL OR operation_id !~ '^[0-9a-f]{32}$')
+ AS unlinked_issue_rows FROM issue_rows GROUP BY owner_id,request_id
+), retry_counts AS (
+ SELECT owner_id,request_id,count(*) AS observed_retry_chains,
+ count(*) FILTER (WHERE outcome='returned') AS retry_chains_returned,
+ count(*) FILTER (WHERE outcome<>'returned') AS retry_chains_without_return
+ FROM latest_retry GROUP BY owner_id,request_id
+)
+SELECT s.owner_id,s.request_id,s.created_at,s.updated_at,s.status,s.task_state,s.objective_completed,s.response_delivered,
+ s.ledger_elapsed_ms,s.telemetry IS NOT NULL AS has_telemetry,
+ CASE WHEN jsonb_typeof(s.telemetry->'call_observations')='array' OR jsonb_typeof(s.telemetry->'boundary_events')='array'
+      THEN true ELSE false END AS has_issue_observations,
+ CASE WHEN s.telemetry->>'callback_observation_complete'='true'
+    AND NOT coalesce(s.telemetry->>'call_observations_omitted' ~ '^[1-9][0-9]*$',false)
+    AND NOT coalesce(s.telemetry->>'boundary_events_omitted' ~ '^[1-9][0-9]*$',false)
+    THEN true ELSE false END AS observation_complete,
+ CASE WHEN jsonb_typeof(s.telemetry->'call_observations')='array' OR jsonb_typeof(s.telemetry->'boundary_events')='array'
+      THEN coalesce(f.observed_issue_operations,0) END AS observed_issue_operations,
+ CASE WHEN jsonb_typeof(s.telemetry->'call_observations')='array' OR jsonb_typeof(s.telemetry->'boundary_events')='array'
+      THEN coalesce(f.issue_operations_without_retry_receipt,0) END AS issue_operations_without_retry_receipt,
+ CASE WHEN jsonb_typeof(s.telemetry->'call_observations')='array' OR jsonb_typeof(s.telemetry->'boundary_events')='array'
+      THEN coalesce(f.issue_operations_with_retry_receipt,0) END AS issue_operations_with_retry_receipt,
+ CASE WHEN jsonb_typeof(s.telemetry->'call_observations')='array' OR jsonb_typeof(s.telemetry->'boundary_events')='array'
+      THEN coalesce(u.unlinked_issue_rows,0) END AS unlinked_issue_rows,
+ CASE WHEN jsonb_typeof(s.telemetry->'retry_history')='array' THEN coalesce(r.observed_retry_chains,0) END AS observed_retry_chains,
+ CASE WHEN jsonb_typeof(s.telemetry->'retry_history')='array' THEN coalesce(r.retry_chains_returned,0) END AS retry_chains_returned,
+ CASE WHEN jsonb_typeof(s.telemetry->'retry_history')='array' THEN coalesce(r.retry_chains_without_return,0) END AS retry_chains_without_return
+ FROM sampled s LEFT JOIN failure_counts f USING(owner_id,request_id)
+ LEFT JOIN unlinked_counts u USING(owner_id,request_id) LEFT JOIN retry_counts r USING(owner_id,request_id)
+ ORDER BY s.created_at DESC,s.request_id,s.owner_id
+"""
+
+def owner_operational_reference(owner,key):
+    from hashlib import sha256
+    import hmac
+    return hmac.new(key.encode(),("dz-admin-owner-v1\0"+owner).encode(),sha256).hexdigest()[:24]
+
+def owner_operation_reference_filters(params):
+    reference=params.get("owner_reference","")
+    if not isinstance(reference,str) or not re.fullmatch(r"[0-9a-f]{24}",reference):
+        raise ValueError("Invalid owner reference")
+    return reference
+
+_OWNER_METRICS=("observed_issue_operations","issue_operations_without_retry_receipt",
+    "issue_operations_with_retry_receipt","unlinked_issue_rows","observed_retry_chains",
+    "retry_chains_returned","retry_chains_without_return")
+
+def owner_operation_rollup(totals,sample,key):
+    groups={}
+    for row in sample.get("rows",[]):
+        groups.setdefault(row["owner_id"],[]).append(row)
+    result=[]
+    for total in totals.get("rows",[]):
+        rows=groups.get(total["owner_id"],[])
+        out={k:v for k,v in total.items() if k not in {"owner_id","total_active_owners"}}
+        out.update(owner_reference=owner_operational_reference(total["owner_id"],key),
+                   sampled_requests=len(rows) if sample["state"]=="available" else None,
+                   telemetry_requests=sum(r["has_telemetry"] is True for r in rows) if rows else None,
+                   issue_observation_requests=sum(r["has_issue_observations"] is True for r in rows) if rows else None,
+                   complete_observation_requests=sum(r["observation_complete"] is True for r in rows) if rows else None,
+                   requests_with_observed_issues=sum(bool((r["observed_issue_operations"] or 0)+(r["unlinked_issue_rows"] or 0)) for r in rows if r["has_issue_observations"]) if any(r["has_issue_observations"] for r in rows) else None,
+                   retry_history_requests=sum(r["observed_retry_chains"] is not None for r in rows) if rows else None)
+        for field in _OWNER_METRICS:
+            known=[r[field] for r in rows if r[field] is not None]
+            out[field]=sum(known) if known else None
+        result.append(out)
+    return {"state":totals["state"],"rows":result,"truncated":totals.get("truncated",False),
+            "sample_state":sample["state"],"sample_truncated":sample.get("truncated",False),
+            "total_active_owners":totals["rows"][0]["total_active_owners"] if totals["rows"] else 0 if totals["state"]=="available" else None}
+
+async def owner_operations(connect,view,reference=None):
+    import os
+    key=os.getenv("DRAGONZPYDER_ADMIN_TOKEN","")
+    unavailable={"state":"unavailable","rows":[],"truncated":False}
+    if len(key)<40:
+        return unavailable
+    totals=await _read(connect,OWNER_OPERATION_TOTALS,limit=_OWNER_LIST_LIMIT)
+    if totals["state"]!="available":
+        return unavailable
+    owners=[r["owner_id"] for r in totals["rows"]]
+    if view=="owner_ops":
+        sample=await _read(connect,OWNER_OPERATION_SAMPLE,owners,_OWNER_SAMPLE_LIMIT+1,limit=_OWNER_SAMPLE_LIMIT) if owners else {"state":"available","rows":[],"truncated":False}
+        return owner_operation_rollup(totals,sample,key)
+    matches=[o for o in owners if owner_operational_reference(o,key)==reference]
+    if len(matches)!=1:
+        return unavailable
+    sample=await _read(connect,OWNER_OPERATION_SAMPLE,matches,_OWNER_REQUEST_LIMIT+1,limit=_OWNER_REQUEST_LIMIT)
+    rows=[{k:v for k,v in row.items() if k!="owner_id"} for row in sample["rows"]]
+    return {**sample,"rows":rows,"total_requests":next(r["total_requests"] for r in totals["rows"] if r["owner_id"]==matches[0])}
+
+
 async def _origin_key(connect, request_id):
     # Resolve a unique owner internally; never return owner IDs or origin keys.
     from agent_platform.inference_telemetry import origin_key
@@ -1813,6 +2025,8 @@ async def evidence(ledger, view, request_id=None, *, filters=None, request=None)
                 _read(_conversation_db, JOURNAL_EVENTS,request_id,limit=1024),
                 _read(_conversation_db, COMPUTER_REQUEST_DIAGNOSTICS,request_id))
             result["sources"].update(zip(names, reports))
+            result["sources"]["structured_request_trace"]=await _read(
+                _conversation_db,REQUEST_TRACE_EVENTS,request_id,limit=1024)
             diagnostic_names = ("tool_failure_details","context_attribution","retry_history",
                                 "deployed_revisions","termination_details","diagnostic_coverage","callback_tool_failures","configured_scoped_limits","observed_invocation_limits","native_capability_admission")
             diagnostic_reports = await asyncio.gather(*(
@@ -1890,6 +2104,12 @@ async def evidence(ledger, view, request_id=None, *, filters=None, request=None)
                           "Old inflight timestamps and retry due dates are attention signals, not proof of a stalled worker. "
                           "Claimed cron runs do not establish completion. Outbox sent markers do not establish downstream "
                           "receipt. Hatchet internal queues and worker heartbeats are not queried.")
+    elif view in {"owner_ops","owner_requests"}:
+        result["sources"]["owner_operations" if view=="owner_ops" else "owner_requests"]=await owner_operations(_conversation_db,view,filters)
+        result["note"]=("Rolling 30-day first-party chat ledger; top 100 active request owners by request count. "
+            "Issue/retry metrics describe up to 500 recent foreground requests across returned owners or 100 for the selected owner; standalone and workflow-phase receipts excluded. "
+            "Exact operation IDs deduplicate observations; unlinked rows remain separate. Missing retry history is unknown, not proof no retry occurred; returned retry is not objective recovery. "
+            "References can expire when the owner leaves the bounded list or administrative key rotates.")
     elif view == "analytics":
         from admin_metrics import TOKEN_TOTALS,TOKEN_DAILY,attributed_tokens
         names=("retained_token_totals","daily_token_usage","engagement","daily_activity","attributed_daily_tokens")

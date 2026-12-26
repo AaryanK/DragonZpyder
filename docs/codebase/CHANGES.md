@@ -1,5 +1,20 @@
 # Codebase change records
 
+## 2026-12-26 — Integrate founder operations, native admin authority and structured request trace
+
+- `api/agent_platform/first_party_chat.py`: Resolve the integration overlap by recording the bounded request-admission metadata before choosing the existing owner-only native-admin, recovery or ordinary chat branch. No authority or role default changed.
+- `api/agent_platform/request_trace.py`: Preserve reviewed discovery-entered, candidates-bound, candidates-merged and discovery-returned events introduced in #465. The optional structured trace remains opt-in/manual-schema.
+- `api/admin_evidence.py`: Project reviewed fixed tool names on legacy callback evidence using the structured trace producer allowlist; unknown dynamic names remain hidden.
+- `api/agent_platform/surfaces/admin.py`: Allow the existing authorized read-only diagnostic selector to narrow an exact request to structured trace evidence.
+- `web/frontend/src/admin.jsx`: Add scoped structured request trace inspector (actual attempt IDs, ordinal order, exact parent operation/callback references, expandable safe fields, stage/tool/outcome filters). Unknown source remains explicit; no inferred cross-attempt links. Keep legacy request checkpoint evidence. Include structured identifiers in existing Railway log context without fetching logs.
+- `web/frontend/src/admin.css`: Responsive trace timeline and safe readable event fields.
+- `api/tests/test_request_trace.py`: Assert all discovery markers survive the combined allowlist with the actual workflow operation identity.
+- `api/tests/test_admin_evidence.py`: Verify fixed actual callback name versus private dynamic tool on disposable PostgreSQL.
+- `web/frontend/tests/admin-usability.spec.js`: Qualify scoped exact parent references, keyboard reveal, narrow viewport and legacy checkpoints.
+- `web/tests/test_admin_protection.py`: Preserve both owner-reference fence and native-authority revocation tests during integration.
+
+Integration combines exact #467, #469 and #470 over #465/#466; keeps all their individual change records. No production migration, role change, feature enablement, Railway access, merge to develop or deployment.
+
 ## 2026-12-26 — Conversational workflow builder handoff
 
 - `web/frontend/src/WorkflowReview.jsx`: Project the exact generated workflow-review request into a human-readable, editable card showing objective, timing, dependencies, conditions and acceptance requirements. Preserve the original request verbatim behind explicit advanced disclosure; the agent still reviews an unchanged structured graph before any confirmation. Bind editor to originating identity and selection version. Present human step labels and guided optional branch controls; keep exact condition and deterministic tool graph in advanced disclosures.
@@ -22,6 +37,51 @@
 - `api/agent_platform/run_telemetry.py`: Recognize the fixed capability-hub error class rather than collapsing it to unknown.
 - `api/admin_evidence.py`: Allowlist the capability-hub exception category in request-specific retained diagnostics.
 - `api/tests/test_workflow_capability_bindings.py`: Real separate Web bindings deduplicate to the durable candidate for discovery only; actual execution still rejects duplicate names. Reject incompatible schema/contract, duplicates within either input and unreviewed overlaps. Verify a universal discovery conflict is a safe tool failure with no scheduler call.
+## 2026-12-26 — Founder operations and owner-to-request diagnostics
+
+- `api/admin_evidence.py`: Add rolling 30-day request-owner totals and bounded foreground receipt aggregates; exact per-request operation IDs deduplicate issue observations, unlinked rows are separate, retry chains use the latest recorded attempt outcome and missing receipts stay unknown. Owner identity remains internal and displayed references are keyed opaque aliases of the bounded top 100 owners. No private content. Review fixed workflow names rather than categorizing them as other. Workflow-phase and standalone receipts are excluded; returned retry does not prove task recovery.
+- `api/main.py`: Add daily UTC native-registration counts separately from current account/session inventory. Extend existing service-admin read-only evidence with validated owner selectors only.
+- `web/main.py`: Preserve native-admin fence and exact owner-reference forwarding; drop arbitrary identifiers and query fields.
+- `web/frontend/src/admin.jsx`: Prioritize onboarding, recorded active-owner activity, geography and tagged HTTP sample attribution, owner reliability and owner→request→checkpoint navigation. Clearly distinguish sampled traffic from people. Surface latest failed journal callback, duration, exact error and checkpoint in request diagnosis; don't infer a join between journal attempt and operation IDs. Link to existing Railway anchors, not retrieved logs.
+- `web/frontend/src/admin.css`: Responsive, readable operations cards and bounded owner drill-down including narrow-screen select controls.
+- `api/tests/test_admin_evidence.py`: Synthetic alias, authorization scope, missing evidence and disposable PostgreSQL exact-operation/retry regression.
+- `api/tests/test_usage_audit.py`: Check daily signup series uses only UTC grouped native registration counts.
+- `web/tests/test_admin_protection.py`: Native admin and strict forwarding regression.
+- `web/frontend/tests/admin-usability.spec.js`: Browser fixtures for owner drill-down, onboarding versus traffic, narrow-screen overflow, journal diagnosis and exact ID separation.
+
+Scope: no new telemetry producer, raw Railway log retrieval, customer identity lookup, workflow-phase owner totals or production deployment. User-specific geography/source attribution is not collected by these stores. Production DB timing, authenticated release acceptance and broader CI qualification remain gates.
+
+## 2026-12-26 — Owner-only administrator telemetry through native chat and voice
+
+- `api/agent_platform/native_admin.py`: Opt in exactly one verified immutable owner subject via `DRAGONZPYDER_NATIVE_ADMIN_OWNER_ID` (unset by default). Reuse live native admin role and current session through a fixed role verifier; no authority from surface, prompt, bridge bearer, app tenant or model-selected tools. Safe receipt and fresh role-scoped archive reread.
+- `web/main.py`: Private bearer-protected metadata-only verifier reuses existing administrator allowlist and native identity. Return only the pseudonymous actor, not account data or credentials.
+- `api/agent_platform/admin_assistant.py`: Reuse isolated read-only admin graph, archive and owner request metering. Recheck authority during execution and before delivery; no personal history or checkpoint.
+- `api/agent_platform/surfaces/admin.py`: Recheck role before every read and after results. Restrict native operations to activity/resources/traffic/deployment metadata; saved investigations omitted from native tool binding.
+- `api/agent_platform/first_party_chat.py`: Explicit platform telemetry intent, normal ledger/lock/cancellation fence, no personal model/MCP/Computer/workflow/memory/attachment binding. No admin completion event. Personal history/replay retains a generic receipt; current authorized response presents isolated summary.
+- `api/agent_platform/fish_voice_session.py`: Privileged voice intent goes to canonical read instead of speculative discussion; no privileged data in shared voice context; verify role before audio.
+- `api/agent_platform/openrouter_voice.py`: Archived admin speech resolves exact actor-scoped investigation after live role rechecks, excludes bridge authority, revalidates before synthesis and playback.
+- `api/tests/test_native_admin.py`: Intent, opt-in, wrong-owner/bridge denial, live revoke before and after reads, normal chat+voice response, exact archive speech retrieval, revoke/bridge denial before TTS, and safe persisted replay.
+- `web/tests/test_admin_protection.py`: Actual private role endpoint checks bearer, native session and allowlist; actor-only output.
+
+Rollout: independently verify the exact authenticated owner's immutable subject and review setting the API-only `DRAGONZPYDER_NATIVE_ADMIN_OWNER_ID`. No production role or environment change. No moderator grants or tenant global delegation. Existing canonical identity resolves an authenticated subject, not a moderator role; the existing Web allowlist is an owner/operator gate, not a granular RBAC grant table. Future product owner telemetry should bind an immutable product/tenant/subject principal and namespaced capability IDs (platform administration and tenant-local administration are distinct), explicit owner-issued scoped read grants, expiry/revocation, audited approvals and invocation receipts. Filter the source query server-side by tenant and permitted capability, revalidate on every API/MCP call and workflow occurrence; no wildcard inheritance or raw customer data. External MCP/API clients never inherit global administrator authority. Existing role-gated Admin archive retains full reports; personal history/replay intentionally shows only a generic receipt.
+
+
+## 2026-12-26 — Structured privacy-minimal request trace preview
+
+- `api/agent_platform/request_trace.py`: Bounded immutable semantic observations, actual OpenTelemetry context, opaque causal references, fixed categories and redacted numeric metadata/schema shape fingerprint.
+- `api/agent_platform/migrations/20261226_request_trace.sql`: Explicit manual opt-in append-only owner-bound event ledger and retention index.
+- `api/agent_platform/execution_journal.py`: Batch idempotent event writes alongside the existing journal; optional privilege readiness, seven-day bounded cleanup, no new execution authority.
+- `api/agent_platform/run_telemetry.py`: Exact reviewed callback identity separate from family, returned-call correlation, native capability/context/selection/retry/boundary semantic observations.
+- `api/agent_platform/harness.py`: Preserve actual operation references through dispatch and retry settlement, safe fixed diagnostics only; no additional tool or retry behavior.
+- `api/agent_platform/gateway_client.py`: Redacted actual wire shape/size and preflight success/rejection, no raw prompt or provider tool schema in telemetry.
+- `api/agent_platform/workflow_primitive.py`: Existing fixed workflow route markers also enter the bounded structured trace; discovery implementation unchanged.
+- `api/agent_platform/first_party_chat.py`: Trace admitted scope, transformed representation, objective and request persistence independently; reuse existing maintenance for optional trace-only retention.
+- `api/admin_evidence.py`: Operator-authorized unique request projection validates and bounds every event and scalar metadata field; no raw stored JSON.
+- `api/tests/test_first_party_request_ledger.py`: Exact admitted ledger scope with final outcome and idempotent replay readback, no private representation in trace.
+- `api/tests/test_request_trace.py`: Scripted real graph discovery and workflow-handler failure correlation, no implicit retry, redaction/cap/lost acknowledgment, typed model repair attempt/settlement, and optional real PostgreSQL migration/isolation/retention.
+- `.github/workflows/dragonzpyder-api.yml`: Include trace fixtures in API unit and disposable PostgreSQL integration gates.
+
+No live migration, flag, exporter or provider call. Preview coverage and limitations documented in docs/first-party-structured-trace.md.
 
 ## 2026-12-26 — Qualify exact foreground DAG proposal with PostgreSQL
 

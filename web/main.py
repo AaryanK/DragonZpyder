@@ -1179,6 +1179,23 @@ async def admin_operations_service(request: Request):
     return await admin_operations(request,service_actor=actor)
 
 
+async def native_admin_authority_service(request: Request):
+    """Private role verifier using the same existing admin allowlist."""
+    import hmac
+    from hashlib import sha256
+    secret=os.getenv("DRAGONZPYDER_ADMIN_TOKEN","")
+    headers={"cache-control":"no-store","x-frame-options":"DENY"}
+    if (request.method!="GET" or len(secret)<40 or
+            not hmac.compare_digest(request.headers.get("authorization",""),"Bearer "+secret)
+            or not request.cookies.get("__Host-dz_identity")):
+        return JSONResponse({"detail":"Administrator authority denied"},status_code=403,headers=headers)
+    status=await admin_auth_status(request)
+    subject=getattr(request.state,"admin_subject",None)
+    if status!="allowed" or not isinstance(subject,str) or not 1<=len(subject)<=160:
+        return JSONResponse({"detail":"Administrator authority denied"},status_code=403,headers=headers)
+    return JSONResponse({"actor":sha256(subject.encode()).hexdigest()[:24]},headers=headers)
+
+
 async def admin_route(request: Request):
     if request.method != "GET" and not (request.method == "POST" and request.url.path in {"/admin/api/config","/admin/api/assistant"}):
         return JSONResponse({"detail": "Not found"}, status_code=404)
@@ -1231,7 +1248,7 @@ async def admin_route(request: Request):
             return JSONResponse({"detail": "Native administrator session required"}, status_code=403,
                                 headers={"cache-control": "no-store"})
         view = params.get("view", "coverage")
-        if view not in {"catalog", "recent", "request", "conversation", "coverage", "tools", "workflows", "product", "incidents", "hatchet", "resources", "costs", "capabilities", "live", "delivery", "alerts", "invoices", "analytics", "errors", "error_group", "mcp"}:
+        if view not in {"catalog", "recent", "request", "conversation", "coverage", "tools", "workflows", "product", "incidents", "hatchet", "resources", "costs", "capabilities", "live", "delivery", "alerts", "invoices", "analytics", "errors", "error_group", "mcp", "owner_ops", "owner_requests"}:
             return JSONResponse({"detail": "Invalid evidence view"}, status_code=400)
         forwarded = {"view": view}
         if view == "request":
@@ -1261,6 +1278,11 @@ async def admin_route(request: Request):
                 if not value or len(value)>80 or not re.fullmatch(r"[a-z][a-z0-9_]*",value):
                     return JSONResponse({"detail":"Invalid callback failure group"},status_code=400)
                 forwarded[key]=value
+        if view == "owner_requests":
+            ref=params.get("owner_reference","")
+            if not re.fullmatch(r"[0-9a-f]{24}",ref):
+                return JSONResponse({"detail":"Invalid owner reference"},status_code=400,headers={"cache-control":"no-store"})
+            forwarded["owner_reference"]=ref
         actor = sha256(request.state.admin_subject.encode()).hexdigest()[:24]
         logging.getLogger("dragonzpyder.admin").info("Operational evidence read view=%s actor=%s", view, actor)
         try:
@@ -1356,6 +1378,8 @@ async def dispatch(path: str, request: Request):
                             headers={"cache-control": "no-store", "x-frame-options": "DENY"})
     if route == "/internal/admin/operations":
         return await admin_operations_service(request)
+    if route == "/internal/admin/native-authority":
+        return await native_admin_authority_service(request)
     if route in {"/admin", "/admin/api/usage", "/admin/api/operations", "/admin/api/config", "/admin/api/observations", "/admin/api/evidence", "/admin/api/assistant", "/admin/api/investigations"}:
         return await admin_route(request)
     # First-party identity, native chat and browser-only MCP routes terminate

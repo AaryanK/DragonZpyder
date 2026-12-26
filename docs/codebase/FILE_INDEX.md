@@ -1,5 +1,12 @@
 # Tracked file inventory
 
+## Structured request trace preview
+
+- [`api/agent_platform/request_trace.py`](../../api/agent_platform/request_trace.py) — Bounded redacted semantic events, actual trace/span context and opaque operation/callback references.
+- [`api/agent_platform/migrations/20261226_request_trace.sql`](../../api/agent_platform/migrations/20261226_request_trace.sql) — Manual append-only event ledger, scoped lookup and retention index.
+- [`api/tests/test_request_trace.py`](../../api/tests/test_request_trace.py) — Provider-free graph, privacy, retry identity and disposable PostgreSQL trace qualification.
+- [`docs/first-party-structured-trace.md`](../../docs/first-party-structured-trace.md) — Trace contract, opt-in rollout, retention and future product-neutral coverage.
+
 ## Native DAG preview
 
 - [`api/agent_platform/native_dag.py`](../../api/agent_platform/native_dag.py) — Dependency-ready pure-tool node claims, receipts, retry and cancellation fences.
@@ -928,6 +935,7 @@ These entries reconcile paths added after the documented baseline; Indexed descr
 | [`api/agent_platform/migrations/20261126_computer_admission.sql`](../../api/agent_platform/migrations/20261126_computer_admission.sql) | Persist durable VM exposure and cleanup states. | Reviewed source; pending integrated validation |
 | [`api/agent_platform/migrations/20261126_native_workflows.sql`](../../api/agent_platform/migrations/20261126_native_workflows.sql) | Store immutable finite workflow plan, authority reference, due timestamp, phase cursor and receipts. | Reviewed source; pending integrated validation |
 | [`api/agent_platform/workflow_chains.py`](../../api/agent_platform/workflow_chains.py) | Reviewed deterministic tool contracts, discovery, result bindings and bounded execution. | Reviewed source; pending integrated validation |
+| [`api/agent_platform/native_admin.py`](../../api/agent_platform/native_admin.py) | Exact opt-in owner-bound native administrator read admission and isolated audit receipt. | CI pending |
 | [`api/agent_platform/native_workflows.py`](../../api/agent_platform/native_workflows.py) | Hatchet finite phase dispatch through the common checkpointed harness with owner authority, shared model budget and no blind replay. Preserve provider failure reason without replay. Align production supersteps. Periodic authenticated sandbox maintenance. Capacity wait markers, second-level due times, authorized event context and isolated triggering-file inspection. | Reviewed source; pending integrated validation |
 | [`api/agent_platform/workflow_conversation.py`](../../api/agent_platform/workflow_conversation.py) | Project owner-scoped committed workflow receipts into the originating chat and reconcile direct scheduling evidence without replay. | Reviewed source; CI pending |
 | [`api/agent_platform/hatchet_cron.py`](../../api/agent_platform/hatchet_cron.py) | Hatchet-native cron registration and owner-scoped occurrence grants; reuse existing native executor. | Reviewed source; pending integrated validation |
@@ -938,6 +946,7 @@ These entries reconcile paths added after the documented baseline; Indexed descr
 | [`api/agent_platform/tool_outcomes.py`](../../api/agent_platform/tool_outcomes.py) | Classify observed native and external tool messages, distinguish unknown effects from successful results. Recognize failed web envelopes. | Reviewed source; pending integrated validation |
 | [`api/agent_platform/tool_relevance.py`](../../api/agent_platform/tool_relevance.py) | Rank authorized metadata conservatively and abstain on ambiguous matching. | Reviewed source; pending integrated validation |
 | [`api/tests/test_authoring_skills.py`](../../api/tests/test_authoring_skills.py) | Reviewed authoring skill and native artifact requirement regressions retained from retired routing tests. | Reviewed source; CI pending |
+| [`api/tests/test_native_admin.py`](../../api/tests/test_native_admin.py) | Native administrator intent, role revalidation, isolation and chat/voice receipt tests. | CI pending |
 | [`api/tests/test_native_harness_extensions.py`](../../api/tests/test_native_harness_extensions.py) | Exercise voice event idempotency, model escalation, media schema and generic workflow plan checks. Covers fallback, reservation cleanup, capacity waits and authority revocation. Tests global reconciliation routing. Approved builder route tests. Visual review scope tests. Benchmark approval and evidence tests. Missing cost benchmark test. Tests pre-reservation dispatch order. | Reviewed source; pending integrated validation |
 | [`api/tests/test_native_workflows_postgres.py`](../../api/tests/test_native_workflows_postgres.py) | Test workflow phase recovery and media artifact readback using real PostgreSQL and scripted providers. Tests exclusive retry leases, early/delayed wakes and context grants. | Reviewed source; pending integrated validation |
 | [`api/tests/test_hatchet_cron.py`](../../api/tests/test_hatchet_cron.py) | Offline Hatchet SDK mocks, explicit cron grants, occurrence fencing and cancellation tests. | Reviewed source; pending integrated validation |
