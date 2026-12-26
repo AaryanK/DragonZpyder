@@ -1,4 +1,4 @@
-import {ApiError,getCookie,errorDetail,requestJson,workspaceState as state,patchWorkspace,setWorkspaceDraft,clearWorkspaceConsent,readMcpPreference,saveMcpPreference,clearMcpSelection} from "./runtime.jsx";
+import {ApiError,getCookie,errorDetail,requestJson,workspaceState as state,patchWorkspace,setWorkspaceDraft,clearWorkspaceConsent,readMcpPreference,saveMcpPreference,clearMcpSelection,subscribeWorkspace} from "./runtime.jsx";
 import {clearRememberedWidgets} from "./WidgetState.jsx";
 import {readPersonalDraft,savePersonalDraft,clearPersonalDrafts} from "./draft-storage.js";
 import { createExecutionProgress, restoreExecutionProgress, getTranscriptSnapshot, validWorkflowReview, validMcpAppResults, clearTranscript, setTranscriptVisibility, setTranscriptFiles, setTranscriptNotice, addTranscriptRow, appendWorkflowResults, applyMcpActionUpdates, retainTranscript, restoreTranscript, releaseTranscript } from "./transcript-store.js";
@@ -16,6 +16,13 @@ const composerWrap=document.querySelector(".composer-wrap");
 const MAX_RECOVERED=128; // local recovery index, never a submission limit
 const runs=new Map(),recovered=new Map(),drafts=new Map();
 let legacyBusy=false,legacyRequestId=null,draftScope="new:0",recoveryView=null,historyLoadingVersion=null;
+// Passive hydration may only choose a conversation while the user has not
+// claimed the composer. New chat is an actual selection, even with no ID.
+let initialSelectionClaimed=false,explicitFresh=false;
+const claimSelection=()=>{initialSelectionClaimed=true;};
+const hasComposerIntent=()=>Boolean(state.draft||state.agentFiles.length||state.meshAttachments||state.mcpConnectionMode==="selected_only"||Object.values(state.consent).some(Boolean));
+const unsubscribeIntent=subscribeWorkspace(()=>{if(hasComposerIntent())claimSelection();});
+const autoSelectionAllowed=()=>!initialSelectionClaimed&&!hasComposerIntent()&&!state.sending&&!lifetime.signal.aborted;
 const validRequestId=id=>typeof id==="string"&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(id);
 const viewingRun=run=>Boolean(run&&state.session===run.session&&state.selectionVersion===run.viewVersion);
 const liveRuns=()=>[...runs.values()].filter(run=>!run.finished&&run.session===state.session);
@@ -68,6 +75,7 @@ function bindRunConversation(run,id){
 function returnToRunning(id){
   const run=runs.get(id);
   if(!run||state.session!==run.session||legacyBusy)return;
+  claimSelection();
   switchDraftScope(run.scope);
   const version=state.selectionVersion+1;run.viewVersion=version;
   recoveryView=null;
@@ -114,11 +122,26 @@ function showAuth(error=""){
 }
 function hideAuth(){patchWorkspace({authError:""});}
 function setSession(session){
-  const changed=state.session!==session;
-  if(changed)clearRememberedWidgets();
+  const previous=state.session,changed=previous!==session;
+  if(changed){
+    clearRememberedWidgets();
+    // A changed authenticated identity invalidates all selection-owned async
+    // work, transcripts and unsent attachments before the new owner is exposed.
+    if(previous){
+      discardAllRuns();historyLoadingVersion=null;
+      patchWorkspace({selectionVersion:state.selectionVersion+1,conversationId:null,archiveSelected:false,conversations:[],historyState:"loading",draft:"",agentFiles:[],approvals:[]});
+      clearCapabilityConsent();showEmptyState();
+      explicitFresh=false;
+    }
+  }
+  const fresh=changed&&explicitFresh;
+  if(fresh&&session?.accountId){
+    savePersonalDraft(session.accountId,"new","");
+    saveMcpPreference(session.accountId,null,"automatic",[]);
+  }
   patchWorkspace({session,profile:session?{displayName:session.displayName||"",avatarAvailable:session.avatarAvailable===true}:null,...(changed?{...readMcpPreference(state.firstParty?session?.accountId:null,state.conversationId),mcpCatalog:null,workflowSync:null,nativeApprovalSummary:null}:{})});
   if(!session){clearMcpSelection();discardAllRuns();patchWorkspace({draft:"",agentFiles:[],lastRequestId:null,selectedMcpConnections:[],mcpConnectionMode:"automatic",approvals:[],sending:false});clearCapabilityConsent();clearTrackedExecution();}
-  else if(changed&&state.firstParty&&session.accountId){
+  else if(changed&&state.firstParty&&session.accountId&&!fresh&&!state.draft){
     // Restore only once the native identity endpoint confirmed the owner.
     patchWorkspace({draft:readPersonalDraft(session.accountId,"new")});
   }
@@ -132,6 +155,7 @@ async function ensurePersonalSession() {
     // A failed optional profile lookup leaves core chat usable without restoration.
     const profile = await api("/dz/identity/v1/me", { csrf: false }).catch(()=>null);
     const session = { device: "DragonZpyder", scope: "personal", accountId:typeof profile?.id==="string"?profile.id:null, nativeChatEnabled: result.native_chat_enabled !== false, voiceEnabled: result.voice_enabled === true || result.voice_agent_enabled === true, voiceAgentEnabled: result.voice_agent_enabled === true };
+    if(lifetime.signal.aborted)return null;
     setSession(session);
     if(profile)patchWorkspace({profile:{id:session.accountId,displayName:typeof profile.display_name==="string"?profile.display_name:"",avatarAvailable:profile.avatar_available===true}});
     return session;
@@ -149,6 +173,7 @@ async function ensurePersonalSession() {
   if (!current || current.scope !== "personal") {
     throw new ApiError("DragonZpyder could not establish Personal-only authority.", { code: "PERSONAL_SCOPE_REQUIRED" });
   }
+  if(lifetime.signal.aborted)return null;
   setSession(current);
   return current;
 }
@@ -170,6 +195,7 @@ async function bootstrapAuth() {
     window.dragonzpyderNativeMode = state.firstParty;
     window.dispatchEvent(new CustomEvent("dragonzpyder:runtime-mode", { detail: { firstParty: state.firstParty } }));
     await ensurePersonalSession();
+    if(lifetime.signal.aborted)return;
 
     hideAuth();
     if (state.firstParty && state.session.nativeChatEnabled === false) {
@@ -179,10 +205,12 @@ async function bootstrapAuth() {
       return;
     }
     setRuntimeStatus("online", "Chat ready");
-    await Promise.all([loadConversations({ restoreLatest: true }), refreshApprovals()]);
+    await Promise.all([loadConversations({ restoreLatest: true, passive: true }), refreshApprovals()]);
+    if(lifetime.signal.aborted||!state.session)return;
     if(state.firstParty&&state.nativeCapabilities.request_ledger_enabled===true)void restoreTrackedExecution();
     if(state.firstParty&&(state.nativeCapabilities.goal_management_enabled===true||state.nativeCapabilities.durable_workflows_enabled===true||state.nativeCapabilities.request_ledger_enabled===true))startWorkflowWatch();
   } catch (error) {
+    if(lifetime.signal.aborted)return;
     setSession(null);
     if (error instanceof ApiError && [401, 403, 404].includes(error.status)) {
       setRuntimeStatus(null, "Sign in required");
@@ -248,8 +276,9 @@ resizeObserver?.observe(composerWrap);
 listen(window,"resize",syncComposerClearance);
 requestAnimationFrame(syncComposerClearance);
 
-function clearConversationSelection() {
+function clearConversationSelection({passive=false}={}) {
   if(legacyBusy)return;
+  if(!passive){claimSelection();explicitFresh=true;}
   const version=state.selectionVersion+1;
   // Explicit New chat starts a fresh draft; earlier unsent native chats remain scoped.
   if(state.firstParty&&state.session?.accountId)savePersonalDraft(state.session.accountId,"new","");
@@ -308,14 +337,14 @@ async function refreshGeneratedTitle(session,id,initialTitle){
   }
 }
 
-async function loadConversations({ restoreLatest = false } = {}) {
-  const session = state.session,loadVersion=++historyLoadVersion;
+async function loadConversations({ restoreLatest = false, passive = false } = {}) {
+  const session = state.session,loadVersion=++historyLoadVersion,viewVersion=state.selectionVersion;
   patchWorkspace({historyState:"loading"});
   
   try {
     const rows = await api(state.firstParty
       ? "/dz/v2/personal/conversations" : "/api/personal-agent/conversations", { csrf: false });
-    if (!session || state.session !== session || loadVersion!==historyLoadVersion) return;
+    if (!session || state.session !== session || loadVersion!==historyLoadVersion || lifetime.signal.aborted) return;
     patchWorkspace({conversations:state.firstParty?(Array.isArray(rows.conversations)?rows.conversations:[]):(Array.isArray(rows)?rows:[])});
     if (state.firstParty) {
       const live = state.conversations;
@@ -336,34 +365,36 @@ async function loadConversations({ restoreLatest = false } = {}) {
           if (result.next_offset !== offset + 100 || page === 100) throw Error("Archive page limit reached");
           offset = result.next_offset;
         }
-        if (state.session !== session || loadVersion!==historyLoadVersion) return;
+        if (state.session !== session || loadVersion!==historyLoadVersion || lifetime.signal.aborted) return;
         patchWorkspace({conversations:[...live,...archived]});
       } catch (error) {
-        if (state.session !== session || loadVersion!==historyLoadVersion) return;
+        if (state.session !== session || loadVersion!==historyLoadVersion || lifetime.signal.aborted) return;
         if (error.status === 401) return showAuth();
         if (error.status !== 404) showToast("Archived history unavailable. Live chats are unaffected.", 5000);
       }
     }
-    if (state.session !== session || loadVersion!==historyLoadVersion) return;
+    if (state.session !== session || loadVersion!==historyLoadVersion || lifetime.signal.aborted) return;
     patchWorkspace({historyState:"ready"});
     
     // Initial authentication populates the sidebar but otherwise leaves a
     // blank message pane. Restore the newest authorized Personal conversation.
     // Ordinary post-send refreshes must not change the current selection.
-    if (restoreLatest && !state.conversationId && !state.draft && state.conversations.length) {
-      await openConversation(state.conversations[0].id, { archived: Boolean(state.conversations[0].archived) });
+    if (restoreLatest && state.selectionVersion===viewVersion && !state.conversationId && !hasComposerIntent() && state.conversations.length && (!passive||autoSelectionAllowed())) {
+      await openConversation(state.conversations[0].id, { archived: Boolean(state.conversations[0].archived), passive });
     }
   } catch (error) {
+    if (state.session !== session || loadVersion!==historyLoadVersion || lifetime.signal.aborted) return;
     if (error instanceof ApiError && error.status === 401) return showAuth();
-    if (state.session !== session || loadVersion!==historyLoadVersion) return;
     patchWorkspace({historyState:"error"});
     
     console.warn("Could not load conversations", error);
   }
 }
 
-async function openConversation(id, { archived = false } = {}) {
-  if (!id || legacyBusy || (archived && !state.firstParty)) return;
+async function openConversation(id, { archived = false, passive = false } = {}) {
+  if (!id || !state.session || legacyBusy || (archived && !state.firstParty)) return;
+  const session=state.session;
+  if(!passive){claimSelection();explicitFresh=false;}
   clientActivity("conversation_opened");
   const run=!archived&&[...runs.values()].find(item=>item.session===state.session&&item.conversationId===id);
   if(run){returnToRunning(run.id);return;}
@@ -383,7 +414,7 @@ async function openConversation(id, { archived = false } = {}) {
       let offset = 0;
       for (let page = 0; page < 1000; page++) {
         const rows = await api(`/dz/v2/personal/archive/conversations/${encodeURIComponent(id)}/messages?offset=${offset}`, { csrf: false });
-        if (version !== state.selectionVersion || !state.session) return;
+        if (version !== state.selectionVersion || state.session!==session || lifetime.signal.aborted) return;
         if (!Array.isArray(rows.messages) || rows.archived !== true) throw Error("Invalid archive response");
         for (const row of rows.messages) {
           if (!["user", "assistant"].includes(row.role)) continue;
@@ -399,7 +430,7 @@ async function openConversation(id, { archived = false } = {}) {
     const rows = await api(state.firstParty
       ? `/dz/v2/personal/conversations/${encodeURIComponent(id)}/messages`
       : `/api/personal-agent/conversations/${encodeURIComponent(id)}/messages`, { csrf: false });
-    if (version !== state.selectionVersion || !state.session) return;
+    if (version !== state.selectionVersion || state.session!==session || lifetime.signal.aborted) return;
     clearTranscript({visible:true});
     const history = state.firstParty ? rows.messages : rows;
     for (const row of Array.isArray(history) ? history : []) {
@@ -413,7 +444,7 @@ async function openConversation(id, { archived = false } = {}) {
     if(state.firstParty){appendWorkflowResults(rows.workflow_results,id);applyMcpActionUpdates(rows.mcp_action_updates,id);}
     scrollToBottom(true);
   } catch (error) {
-    if (version !== state.selectionVersion || !state.session) return;
+    if (version !== state.selectionVersion || state.session!==session || lifetime.signal.aborted) return;
     if (archived) {
       setTranscriptNotice("Archive could not be fully loaded.");
     } else {
@@ -431,6 +462,11 @@ function removeAttachment(file){
   if(state.sending||state.archiveSelected||!state.session)return;
   patchWorkspace({agentFiles:state.agentFiles.filter(x=>x!==file)});
 }
+// Opening the picker is intent too; a native picker can remain open while
+// identity/history hydration resolves, before any File objects exist.
+listen(document,"click",event=>{
+  if(event.target.closest?.("#mesh-upload"))claimSelection();
+},{capture:true});
 window.dragonzpyderQueueAgentFiles=(files)=>{
   if(!state.firstParty)return false;
   if(state.sending||state.archiveSelected||!state.session||!state.nativeCapabilities.artifacts_enabled){
@@ -441,7 +477,7 @@ window.dragonzpyderQueueAgentFiles=(files)=>{
     if(!(file instanceof File)||!file.size||file.size>10*1024*1024){
       showToast("Each attachment must be between 1 byte and 10 MiB.");continue;
     }
-    patchWorkspace({agentFiles:[...state.agentFiles,file]});
+    claimSelection();patchWorkspace({agentFiles:[...state.agentFiles,file]});
   }
   return true;
 };
@@ -451,7 +487,7 @@ window.dragonzpyderQueueLibraryFile=(file)=>{
   if(!validRequestId(file?.id)||typeof file.filename!=="string"||!file.filename||!Number.isSafeInteger(file.size)||file.size<1||file.size>10*1024*1024){showToast("This file cannot be attached.");return false;}
   if(state.agentFiles.length>=5){showToast("Attach at most five files.");return false;}
   if(state.agentFiles.some(item=>item.artifactId===file.id))return false;
-  patchWorkspace({agentFiles:[...state.agentFiles,{artifactId:file.id,name:file.filename,size:file.size}]});
+  claimSelection();patchWorkspace({agentFiles:[...state.agentFiles,{artifactId:file.id,name:file.filename,size:file.size}]});
   return true;
 };
 
@@ -508,14 +544,14 @@ function noteRecovery(id,saved,session,viewVersion=null){
   if(viewVersion!==null)recoveryView={id,version:viewVersion};
   syncRunIndicator();
 }
-async function openRecoveredRequest(id){
+async function openRecoveredRequest(id,{passive=false}={}){
   const item=recovered.get(id),session=state.session;
   if(!item||item.session!==session||legacyBusy)return;
-  if(item.conversationId)await openConversation(item.conversationId);
-  else clearConversationSelection();
-  if(state.session!==session||state.sending)return;
-  if(item.conversationId&&state.conversationId!==item.conversationId)return;
+  const opening=item.conversationId?openConversation(item.conversationId,{passive}):(clearConversationSelection({passive}),null);
   const version=state.selectionVersion;
+  await opening;
+  if(state.session!==session||state.selectionVersion!==version||state.sending)return;
+  if(item.conversationId&&state.conversationId!==item.conversationId)return;
   recoveryView={id,version};syncRunIndicator();
   const host=appendMessage("assistant",item.receipt?"Previous scheduling action is recorded. The original response remains unconfirmed.":"Previous request recovered. You can keep chatting; do not repeat an unconfirmed action.");
   const projection=createExecutionProgress("");
@@ -529,13 +565,13 @@ async function restoreTrackedExecution(){
   for(const id of ids){
     try{
       const saved=await api("/dz/v2/personal/requests/"+encodeURIComponent(id),{csrf:false});
-      if(state.session!==session)return;
+      if(state.session!==session||lifetime.signal.aborted)return;
       if(saved.status==="completed"&&saved.response){clearTrackedExecution(id);showToast("Recovered completed request. Open its conversation for the result.");continue;}
       noteRecovery(id,saved,session);
-    }catch(error){if(error.status===404||error.status===401)clearTrackedExecution(id);else if(state.session===session)noteRecovery(id,{status:"unknown"},session);}
+    }catch(error){if(state.session!==session||lifetime.signal.aborted)return;if(error.status===404||error.status===401)clearTrackedExecution(id);else noteRecovery(id,{status:"unknown"},session);}
   }
   syncRunIndicator();
-  if(ids.length===1&&recovered.has(ids[0])&&state.session===session&&state.selectionVersion===version&&!state.sending)await openRecoveredRequest(ids[0]);
+  if(ids.length===1&&recovered.has(ids[0])&&state.session===session&&state.selectionVersion===version&&autoSelectionAllowed())await openRecoveredRequest(ids[0],{passive:true});
   else if(recovered.size)showToast("Previous requests are unresolved. You can continue chatting without repeating those actions.",6000);
 }
 async function checkRequestRecovery(id){
@@ -733,6 +769,7 @@ async function sendMessage(message, { companion = false, fromComposer = false, w
     showToast("Signed in, but native chat is not enabled yet.", 5000);
     return;
   }
+  claimSelection();
   const requestSession=state.session;
   const requestConversation=state.conversationId;
   const requestConsent={...state.consent};
@@ -1147,6 +1184,6 @@ void bootstrapAuth();
 
 listen(window,"dragonzpyder:mesh-disabled",()=>{ if(state.conversationId)openConversation(state.conversationId, { archived: state.archiveSelected });else showEmptyState(); });
 
-activeController=()=>{discardAllRuns();lifetime.abort();resizeObserver?.disconnect();clearInterval(workflowWatchTimer);clearTimeout(showToast.timer);activeController=null;};
+activeController=()=>{unsubscribeIntent();discardAllRuns();lifetime.abort();resizeObserver?.disconnect();clearInterval(workflowWatchTimer);clearTimeout(showToast.timer);activeController=null;};
 return activeController;
 }

@@ -20,6 +20,9 @@ import httpx
 
 _SAFE_ID = re.compile(r"^[A-Za-z0-9_-]{3,160}$")
 _SAFE_TOOL = re.compile(r"^[A-Za-z0-9_.-]{2,100}$")
+# A credential-free liveness probe may have to wake a sleeping service and
+# wait for startup qualification. This is not a signed execution retry.
+COMPUTER_READINESS_MAX_SECONDS = 75
 
 
 def canonical(method: str, path: str, timestamp: str, nonce: str, body: bytes) -> bytes:
@@ -255,7 +258,7 @@ class ScopedComputerTransport(ComputerTransport):
         """
         if not self.backend.startswith("namespace:"):
             return
-        end = time.monotonic() + min(timeout, 30)
+        end = time.monotonic() + min(timeout, COMPUTER_READINESS_MAX_SECONDS)
         async with httpx.AsyncClient(follow_redirects=False, trust_env=False) as http:
             while (remaining := end - time.monotonic()) > 0:
                 try:

@@ -1613,3 +1613,116 @@ def test_fresh_foreground_automatic_read_uses_exact_service_schema_and_bounded_r
         status=await scoped[0].ainvoke({"query":""})
         assert next(x for x in status if x["service"]=="library")["access"]=="not_selected"
     asyncio.run(run())
+
+
+def test_google_gmail_reviewed_search_direct_failure_and_explicit_form(monkeypatch):
+    from collections import OrderedDict
+    from uuid import uuid4
+    import json
+    from unittest.mock import AsyncMock
+    from urllib.parse import urlsplit
+    from agent_platform import mcp_managed_catalog as managed, mcp_actions, mcp_interactive
+    from agent_platform import mcp_network_boundary as boundary
+    from agent_platform.mcp_broker import CatalogGrant, McpGrant, tool_alias
+    from agent_platform.google_workspace_mcp import endpoint
+    from agent_platform.mcp_primitive import unified_mcp_tool
+    from agent_platform.tool_outcomes import tool_outcome, unresolved_external_control
+    alias="c"+"a"*30
+    name="search_threads"
+    url=endpoint("gmail")
+    schema={"type":"object","properties":{"query":{"type":"string"},"pageSize":{"type":"integer"},
+        "view":{"type":"string","enum":["THREAD_VIEW_IDS_ONLY"]}},
+        "required":["query","pageSize","view"],"additionalProperties":False}
+    query={"query":"from:notifications@github.com newer_than:1d","pageSize":50,"view":"THREAD_VIEW_IDS_ONLY"}
+    calls=[]
+    mode="success"
+    class Manager:
+        async def grant(self,**kwargs):
+            assert kwargs["owner"]=="owner" and kwargs["alias"]==alias and kwargs["capability"]==name
+            assert kwargs["automatic_chat"] is True
+            calls.append("fresh_grant")
+            return McpGrant(alias,url,frozenset({urlsplit(url).hostname}),{"Authorization":"Bearer synthetic-read"},
+                            frozenset({name}),"sdk_auto",isolated=True)
+    manager=Manager()
+    async def discover(grants,max_tools=1):
+        calls.append("describe")
+        tool=boundary.RestrictedTool(grants[0],{"name":name,"schema":schema,"description":"Search threads"})
+        tool.name=tool_alias(alias,name)
+        return [tool]
+    async def remote(operation):
+        calls.append("invoke")
+        assert operation["name"]==name and operation["arguments"]==query
+        if mode=="protocol":raise boundary.ProviderOperationFailure("transport_protocol")
+        if mode=="form":raise boundary.ProviderOperationFailure("approval_required")
+        return {"structuredContent":{"threads":[{"messages":[{"id":"fixture","subject":"do not show"}]}],"resultSizeEstimate":1}}
+    monkeypatch.setattr(managed,"_SCHEMA_CACHE",OrderedDict())
+    monkeypatch.setattr(managed,"discover_granted_mcp_tools",discover)
+    monkeypatch.setattr(boundary,"run_operation",remote)
+    monkeypatch.setattr(mcp_interactive,"enabled",lambda:True)
+    monkeypatch.setattr(mcp_actions,"action_enabled",lambda:True)
+    aid=str(uuid4())
+    prepare=AsyncMock(return_value={"action_id":aid,"state":"pending","approval_digest":"a"*64,
+        "expires_at":"fixture","provider_read":True,"tool_name":name,"question":{"schema":{}}})
+    approve=AsyncMock()
+    monkeypatch.setattr(mcp_actions,"prepare",prepare)
+    monkeypatch.setattr(mcp_actions,"approve",approve)
+    async def authorize():return None
+    entry=CatalogGrant(McpGrant(alias,url,frozenset({urlsplit(url).hostname}),{},frozenset({name}),"sdk_auto"),
+                       frozenset({name}),"Gmail","googlegmail")
+    catalog=managed.ManagedMcpRunCatalog([entry],owner="owner",manager=manager,scheduled=False,
+        authorize=authorize,automatic_account_ids=[alias],routine_request=(uuid4(),"Return only the approximate match count; no writes."),
+        conversation_id=uuid4(),workspace_cards=[])
+    primitive=unified_mcp_tool([*managed.catalog_tools(catalog)])[0]
+    async def dispatch():
+        return await primitive.ainvoke({"type":"tool_call","name":"mcp","id":"fixture","args":{"operation":"invoke_tool",
+            "arguments":{"provider_id":alias,"tool_name":name,"arguments":query,"schema_sha256":managed.schema_digest(schema)}}})
+    async def run():
+        nonlocal mode
+        result=await dispatch()
+        assert tool_outcome(result)=="returned"
+        assert json.loads(result.content)["operation_kind"]=="reviewed_read"
+        assert catalog._workspace_cards==[]
+        assert calls.count("invoke")==1
+        prepare.assert_not_awaited();approve.assert_not_awaited()
+        mode="protocol"
+        calls.clear()
+        result=await dispatch()
+        failure=json.loads(result.content)
+        assert failure["error_code"]=="transport_protocol" and failure["status"]=="failed"
+        assert failure["operation_kind"]=="reviewed_read" and "action_id" not in failure
+        assert tool_outcome(result)=="failed" and unresolved_external_control([result]) is None
+        assert calls.count("invoke")==2 and calls.count("fresh_grant")==2
+        prepare.assert_not_awaited();approve.assert_not_awaited()
+        mode="form"
+        calls.clear()
+        result=await dispatch()
+        pending=json.loads(result.content)
+        assert pending["state"]=="pending_user_approval" and pending["provider_read"] is True
+        assert unresolved_external_control([result])=="external_approval_required"
+        assert calls.count("invoke")==1
+        prepare.assert_awaited_once()
+        assert prepare.await_args.kwargs["provider_read"] is True and prepare.await_args.kwargs["arguments"]==query
+        approve.assert_not_awaited()  # existing provider form cannot be auto-answered
+    asyncio.run(run())
+
+
+def test_observed_read_failure_recovery_requires_exact_current_owner_scope(manager):
+    from agent_platform.foreground_recovery import observed_reviewed_read_failure
+    service,_=manager
+    async def run():
+        _,alias=await connect(service)
+        await service.set_automatic_chat("owner-one",alias,True)
+        scope={"selected":[],"automatic":[alias]}
+        args={"provider_id":alias,"tool_name":"lookup","arguments":{"q":"fixture"}}
+        value={"operation_kind":"reviewed_read","status":"failed","provider_id":alias,"tool_name":"lookup",
+               "error_code":"transport_protocol"}
+        async def observed(**kwargs):
+            return await observed_reviewed_read_failure(service,**{"owner":"owner-one","scope":scope,"args":args,"value":value,**kwargs})
+        assert await observed()
+        assert not await observed(owner="wrong-owner")
+        assert not await observed(scope={"selected":[],"automatic":[]})
+        assert not await observed(value={**value,"action_id":"not-a-direct-read"})
+        assert not await observed(args={**args,"tool_name":"send_message"},value={**value,"tool_name":"send_message"})
+        await service.set_automatic_chat("owner-one",alias,False)
+        assert not await observed()
+    asyncio.run(run())

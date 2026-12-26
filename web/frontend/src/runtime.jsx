@@ -80,7 +80,7 @@ const initialWorkspace=Object.freeze({
 });
 export let workspaceState=initialWorkspace;
 const workspaceListeners=new Set();
-const subscribeWorkspace=fn=>{workspaceListeners.add(fn);return()=>workspaceListeners.delete(fn);};
+export const subscribeWorkspace=fn=>{workspaceListeners.add(fn);return()=>workspaceListeners.delete(fn);};
 export function patchWorkspace(patch){
   workspaceState=Object.freeze({...workspaceState,...patch});
   workspaceListeners.forEach(fn=>fn());

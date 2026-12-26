@@ -19,13 +19,15 @@ from uuid import UUID, uuid4
 
 log = logging.getLogger(__name__)
 
-from .computer import AllocationCleanupConfirmed, AllocationCleanupUnconfirmed, ComputerScope, ScopedComputerTransport, SCOPED_TOOLS
+from .computer import AllocationCleanupConfirmed, AllocationCleanupUnconfirmed, ComputerScope, ScopedComputerTransport, SCOPED_TOOLS, COMPUTER_READINESS_MAX_SECONDS
 
 
 # Wait only for explicitly rejected reservations, never for a provider
 # operation whose outcome is unknown. Leave time for bootstrap and execution.
 _ADMISSION_WAIT_SECONDS = 30
 _ADMISSION_EXECUTION_HEADROOM_SECONDS = 30
+# Retain an explicit minimum for authorization, allocation and command dispatch.
+_READINESS_EXECUTION_HEADROOM_SECONDS = 15
 _ADMISSION_RETRY_INITIAL_SECONDS = 0.5
 _ADMISSION_RETRY_MAX_SECONDS = 3.0
 _CONCURRENCY_DENIALS = frozenset({"owner_concurrency_exhausted", "global_concurrency_exhausted"})
@@ -203,6 +205,8 @@ class ComputerRun:
         self.failure_code: str | None = None
         self.bootstrap_exit_code: int | None = None
         self.telemetry = None
+        self.readiness_progress = None
+        self.readiness_timed_out = False
         self._report_grant_consumption=True
 
     @property
@@ -229,6 +233,14 @@ class ComputerRun:
         if self._allocation_attempted:
             raise RuntimeError("Cannot change warm policy after dispatch")
         self._warm_pool = None
+
+    def _notify_readiness(self,state):
+        if self.readiness_progress is not None:
+            try:
+                self.readiness_progress(state)
+            except Exception:
+                # Streaming observers are optional and cannot change authority.
+                pass
 
     async def _observe(self, stage, operation, *, classify=None, receipt_code=None, failure_log=None):
         start=monotonic()
@@ -382,7 +394,9 @@ class ComputerRun:
         child=ComputerRun(self._transport,ComputerRunGrant(scope,max_calls=1,
             deadline_seconds=max(60,min(600,int(self._time_left())))),
             admission=admission,authorize=self._authorize,direct_process=True)
+        child._deadline=min(child._deadline,self._deadline)
         child.telemetry=self.telemetry
+        child.readiness_progress=self.readiness_progress
         # The parent already consumed this logical operation's grant.
         child._report_grant_consumption=False
         try:
@@ -392,6 +406,7 @@ class ComputerRun:
             return output
         except BaseException:
             self.failure_code=child.failure_code or 'computer_operation_unconfirmed'
+            self.readiness_timed_out=child.readiness_timed_out
             self._blocked=True
             raise
         finally:
@@ -433,8 +448,22 @@ class ComputerRun:
                     # the dispatch fence; expired/revoked grants never dispatch.
                     readiness = getattr(self._transport, "wait_until_ready", None)
                     if callable(readiness) and getattr(self._transport, "backend", "").startswith("namespace:"):
-                        await self._observe("computer_readiness", readiness(
-                            timeout=min(30, self._time_left())))
+                        # Never extend the existing grant or spend reservation.
+                        # The only longer wait is an unsigned, read-only health
+                        # probe, before fresh authorization/dispatch fencing.
+                        wait=min(COMPUTER_READINESS_MAX_SECONDS,
+                                 self._time_left()-_READINESS_EXECUTION_HEADROOM_SECONDS)
+                        self._notify_readiness("checking")
+                        async def probe():
+                            if wait<=0:
+                                raise TimeoutError("Insufficient remaining Computer readiness time")
+                            await asyncio.wait_for(readiness(timeout=wait),timeout=wait)
+                        try:
+                            await self._observe("computer_readiness", probe())
+                        except TimeoutError:
+                            self.readiness_timed_out=True
+                            raise
+                        self._notify_readiness("ready")
                     # Waiting for capacity must not carry stale authorization
                     # into a paid provider allocation.
                     if self._authorize is not None:

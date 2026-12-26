@@ -1,5 +1,62 @@
 # Codebase change records
 
+## 2026-12-26 — Separate ordinary reviewed reads from external mutation approvals
+
+- `api/agent_platform/mcp_managed_catalog.py`: Ordinary Google Workspace reviewed reads use the existing exact-grant direct read broker rather than automatically entering mutation approvals. Only a typed provider form requirement (or internal bound Workspace verification/PDF-preview receipt) uses the existing encrypted read-form continuation. Preserve explicit user approval for the provider question; no automatic answers. Transport protocol failure permits at most one bounded reviewed read retry, never a mutation or form-answer replay. Read failures are returned as typed failed reads, not unknown external actions.
+- `api/agent_platform/mcp_actions.py`: A read-form failure records a rejected read with typed reason, not mutation uncertainty. Never replay claimed form answers. Project historical uncertain read rows as failed reads without rewriting ledger history, and expose a server-verified read marker in approval/conversation status and read-context labels. Genuine mutation uncertainty remains unchanged.
+- `api/agent_platform/mcp_broker.py`: Return reviewed-read failure identity and diagnostic metadata on the read route only; preserve exact grant/schema and separate action handling.
+- `api/agent_platform/workspace_results.py`: Include typed transport protocol failures in the reviewed-read transient category only. IDs-only Gmail searches do not generate content cards.
+- `api/agent_platform/foreground_recovery.py`: Distinguish observed failed direct reads using recorded account scope, current owner consent and exact reviewed manifest. Integrity-checked failed read forms do not trigger mutation reconciliation. Failed forms remain non-replayable; real external writes retain their exact outcome fence.
+- `web/frontend/src/McpActionReview.jsx`: Show provider-marked read failures as failed reads instead of uncertain mutations; retain warning and approval rules for genuine writes and non-replayable form responses.
+- `api/tests/test_mcp_connections.py`: Exact synthetic Gmail search through the real reviewed broker and single MCP primitive: IDS-only, success without approval row, two bounded protocol errors with no mutation blocker, real approval-required fallback, scope/consent-gated recovery. No live data.
+- `api/tests/test_mcp_actions.py`: Verify failed read form projection and historical read record distinction while preserving unknown mutation status and no replay.
+
+Qualification: the expanded offline MCP contract, primitive and dynamic onboarding suite passes (245 tests, seven existing skips). The signed-in production request at 1078e781 surfaced a provider transport_protocol error after the previously unconditional read-form route; its exact upstream transport cause is not established. Source now separates read failures from mutation uncertainty, not a claim that the provider connection is fixed. No production account, data, permission, configuration or deployment changes.
+
+## 2026-12-26 — Semantic title qualification and categorical diagnostics
+
+- `api/agent_platform/conversation_titles.py`: Accept reviewed shared concept families in addition to literal lexical anchors. Earth's seasons, warm summers and cold winters map to the same subject, even when the user's question omits the word seasons. Preserve a specific local fallback for natural science and media/image/spreadsheet tasks, safe sentence case and limited public celestial possessives; normalize one balanced display wrapper without admitting arbitrary markdown or private names. Keep the approved 96-token, 12-second, post-response metered call and owner/request/fallback compare-and-set unchanged. Correlate fixed admission, inference, validation and CAS update outcomes to the original request ID without logging prompt, model output or title.
+- `api/tests/test_conversation_titles.py`: Reproduce the exact synthetic live seasons question and plausible accurate paraphrases, verify unsafe private names/credentials and unrelated subjects remain rejected, qualify meaningful image and mixed-media fallback and verify private-safe outcome diagnostics plus manual rename fence.
+
+Live evidence at deployed 1078e781: the first question completed and a second correlated model call returned successfully, but the title stayed General question. The previous literal-token gate rejects legitimate conceptual summaries of that exact question. Exact returned title/update reason was not available in retained diagnostics. This patch fixes the demonstrated rejection class and adds the missing causal evidence; live requalification remains required.
+
+## 2026-12-26 — Fresh conversation integrity during hydration
+
+- `web/frontend/src/workspace-controller.js`: Make explicit New chat and draft/attachment activity authoritative over passive history and recovery restoration. Fence stale transcript reads by session and selection, preserve immutable attachment request scope, and invalidate selection-owned state on identity changes.
+- `web/frontend/src/runtime.jsx`: Expose workspace subscription for the controller to recognize composer intent synchronously.
+- `web/frontend/src/WorkspaceControls.jsx`: Use human-readable provider names when the account label is a raw provider identifier; reject stale asynchronous screen capture completion after selection or session changes.
+- `web/frontend/src/PersonalTemplate.jsx`: Fence asynchronous camera capture to the originating selection and session.
+- `web/frontend/tests/native-routing.spec.js`: Delay identity, history, request recovery and actual file upload, asserting new-chat requests omit the old conversation ID and carry exactly the selected attachment.
+
+## 2026-12-26 — Selected native text and visual input without Computer allocation
+
+- `api/agent_platform/computer.py`: Bound unsigned namespace health startup probes at 75 seconds (no signed retry); retain pinned runtime identity and short individual GET deadlines.
+- `api/agent_platform/computer_run.py`: Limit pre-dispatch readiness to remaining existing grant minus 15 seconds, fresh authorization after startup, cancellation and no replay, fixed phase progression and distinction of readiness timeout.
+- `api/tests/test_computer_readiness.py`: Simulated 37-second cold readiness, hard 75-second cap, short-grant headroom, cancellation and unchanged allocation fencing.
+- `api/agent_platform/artifacts.py`: Reviewed selected text MIME/extension allowlist, exact owner/file/hash/size readback, strict UTF-8/control rejection, independent valid text sources preserved when another selected source is malformed, complete 8 KiB direct context and bounded independent 256 KiB/4-call text reader. No arbitrary document parser, ambient file lookup or execution.
+- `api/agent_platform/first_party_chat.py`: Scope text materialization to authenticated ledger-backed reduced text turns; recheck owner before and after read, bind selected-only fallback, retain direct input request-local and do not mint new recovery permissions.
+- `api/agent_platform/gateway_client.py`: Attach complete selected text ephemerally at active supervisor inference wire boundary; validate combined image/text envelope and preserve viable modality with explicit fallback when over budget. No raw attachment bytes in graph message, telemetry or logs.
+- `api/agent_platform/harness.py`: Admit only the scoped selected text reader independently of Computer liveness and prefer native input for ordinary reading; do not expose unrelated file or authoring tools.
+- `api/agent_platform/run_telemetry.py`: Fixed attachment-context exposure outcome/count, no source bytes or identifiers.
+- `api/admin_evidence.py`: Project the safe attachment-context exposure stage into existing correlated boundary evidence.
+- `web/frontend/src/admin.jsx`: Include attachment-context exposure in the request context checkpoint inspector.
+- `api/tests/test_first_party_chat.py`: Offline mixed PNG/CSV and text-only wire context, ephemeral reset, MIME/ID/byte/hash/authority/UTF-8/control/offset/call bounds, independent multimodal budget fallback.
+- `api/tests/test_harness_tool_acceptance.py`: Actual reduced graph dispatch of scoped CSV reader while Computer is unavailable, no VM execution.
+
+Production evidence at base 1078e781: a selected 28-byte CSV plus PNG triggered unnecessary Computer import and hit the 30-second readiness deadline before the sleeping runner qualified. Exact API failure 01:43:12.675 UTC; runner listened at 01:43:19.144 UTC. No production Computer budget, policy, sleep or resource changes. No PDF/table quality gate change. Native input injection is ephemeral; explicit text reader tool results retain the existing conversation tool-result semantics.
+
+## 2026-12-26 — Native DAG rollout gates, coherent receipt readback and execution intervals
+
+- `api/agent_platform/native_dag.py`: Scope startup preparation to the explicit API DAG flag and existing authorized conversation DB. Check reviewed native ledger prerequisites and catalog shape, DML rights, budget/worker/Hatchet configuration; only missing reviewed schema triggers bounded advisory-locked additive migrations. A failed probe or preparation leaves DAG unavailable without legacy disruption. Expose fixed readiness reasons and bounded attempt records. Persist measured server chain execution interval only while the attempt has a live lease and authorized settlement; expired/cancelled/historical no-evidence attempts retain unknown times. Derive one-way diagnostic attempt reference, never expose the internal lease token in owner status or new trace attributes.
+- `api/agent_platform/native_workflows.py`: Perform owner-authorized DAG preflight before goal/budget/wake creation or new chat proposal; expose sole readiness boolean and fixed reason in list/detail. Read parent, node, receipt and bounded attempt data in one repeatable-read transaction, preserving consistent status during concurrent settlement. Existing serial plan hashes and default remain unchanged.
+- `api/main.py`: Invoke the bounded optional DAG schema preparer after existing native storage preparation; flag-off performs no DB I/O, known permission or storage failure remains non-fatal to startup.
+- `api/agent_platform/migrations/20261226_native_dag_execution_intervals.sql`: Add two nullable server-measured chain interval columns to reviewed node attempt ledger; no data rewrite, role/grant, new database, or destructive rollback.
+- `api/tests/test_native_dag_postgres.py`: Isolated local/disposable PostgreSQL schema; fresh opt-in, upgrade, idempotency, disabled flags, permission denial, missing ledger preflight, coherent status while another connection commits, bounded hashed attempt references and actual intervals; real fork-join barrier, independent failure, retry expiry/replay, cancellation, global/owner caps, typed numeric smoke and wait semantics. Existing fixture mocks Hatchet dispatch and user authority, not PostgreSQL or the pure tool execution.
+- `web/frontend/src/NativeGoals.jsx`: Explain fixed disabled-preview reasons; distinguish lease timestamps from actual attempt execution intervals, diagnostic references and measured microsecond overlap across nodes. Unknown execution remains unknown. Overlap is concurrent async chain execution, not multicore CPU parallelism.
+- `web/frontend/tests/native-routing.spec.js`: Synthetic exact owner response verifies attempt references, microsecond intervals, no overlap before evidence and overlap after receipt refresh, preserving keyboard/mobile, current selection and old serial behavior.
+
+Qualification: local disposable real PostgreSQL/API fixtures, frontend production build/static contracts and Chromium focused integration tests. No production flags, migrations, account data, paid inference or live Hatchet changes. See `docs/native-dag-preview.md` for explicit rollout/rollback and non-metered numerical fork/join acceptance plan.
+
 ## 2026-12-26 — Reviewed connected-app Settings visual reference
 
 - `.github/workflows/web.yml`: Pin run 51876638666 at 653d644a after all 158 functional browser tests passed and all sixteen screenshots were reviewed. Apps/Settings and composer changes reflect automatic context, connection management and clearer scope controls; preserve all original pixel thresholds and comparison count.

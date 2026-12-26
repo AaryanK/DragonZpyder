@@ -259,6 +259,7 @@ export function ScreenCapture() {
     return () => window.removeEventListener("keydown", onEscape);
   }, [open, stop]);
   const capture = async () => {
+    const origin=workspaceState;
     const element = video.current, upload = document.getElementById("mesh-upload");
     if (!element?.videoWidth || !upload) { setError("Screen preview is still starting."); return; }
     const canvas = document.createElement("canvas");
@@ -268,6 +269,7 @@ export function ScreenCapture() {
     canvas.getContext("2d")?.drawImage(element, 0, 0, canvas.width, canvas.height);
     const blob = await new Promise(resolve => canvas.toBlob(resolve, "image/jpeg", 0.8));
     if (!blob) { setError("Unable to capture this screen."); return; }
+    if(workspaceState.session!==origin.session||workspaceState.selectionVersion!==origin.selectionVersion){setError("Chat changed. Capture again in the intended chat.");return;}
     const transfer = new DataTransfer();
     transfer.items.add(new File([blob], "screen-capture.jpg", { type: "image/jpeg" }));
     upload.files = transfer.files;
@@ -335,7 +337,7 @@ export function ChatAppScope({disabled=false}) {
       {["unavailable","stale"].includes(catalog?.status)&&<p role="status">Could not verify the app list. Existing restrictions are kept. <button type="button" onClick={()=>setRetry(n=>n+1)}>Retry</button></p>}
       {restrict&&<><p>{selected.length?selected.length+" selected":"No connected apps will be used for this chat."}</p>{selected.length>0&&<button type="button" onClick={()=>setMcpSelection([])}>Clear chosen apps</button>}{ready&&selected.some(id=>!accounts.some(a=>a.connection_id===id))&&<p role="status">A chosen account is no longer active. Remove it by clearing your choices; this restriction will not broaden automatically.</p>}
         <input type="search" aria-label="Find connected app" placeholder="Find connected app" value={query} onChange={e=>setQuery(e.target.value)}/>
-        <div className="dz-chat-app-choices">{accounts.filter(a=>(a.label+" "+providerName(a.provider_id)).toLowerCase().includes(query.toLowerCase())).map(a=><label key={a.connection_id}><input type="checkbox" checked={selected.includes(a.connection_id)} disabled={disabled||!ready||(!selected.includes(a.connection_id)&&selected.length>=10)} onChange={e=>choose(a.connection_id,e.target.checked)}/><span><strong>{a.label||providerName(a.provider_id)}</strong><small>{a.automatic_chat?"Read permission enabled":"Automatic read permission off"}</small></span></label>)}</div>
+        <div className="dz-chat-app-choices">{accounts.filter(a=>(a.label+" "+providerName(a.provider_id)).toLowerCase().includes(query.toLowerCase())).map(a=><label key={a.connection_id}><input type="checkbox" checked={selected.includes(a.connection_id)} disabled={disabled||!ready||(!selected.includes(a.connection_id)&&selected.length>=10)} onChange={e=>choose(a.connection_id,e.target.checked)}/><span><strong>{a.label&&a.label!==a.provider_id?a.label:providerName(a.provider_id)}</strong><small>{a.automatic_chat?"Read permission enabled":"Automatic read permission off"}</small></span></label>)}</div>
       </>}
       {!restrict&&ready&&<p role="status">{accounts.filter(a=>a.automatic_chat).length} connected account(s) with automatic reads enabled. The server checks relevance and current permission before using them.</p>}
       <a href="/account?section=connected-apps#dz-connections">Manage connected apps in Settings ↗</a>

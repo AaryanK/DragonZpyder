@@ -27,6 +27,8 @@ function validAction(a){
 // Browser lock is supplementary; server claim/digest/owner/live grant checks
 // are authoritative. No automatic replay of ambiguous external effects.
 const inFlight=new Set();
+const reviewedRead=a=>a?.provider_read===true;
+const receiptState=a=>reviewedRead(a)&&["rejected","uncertain","unconfirmed"].includes(a.state)?"Read failed":a.state;
 function sameContext(ctx,s){
   return Boolean(ctx?.session&&s.firstParty&&s.session===ctx.session&&s.session.nativeChatEnabled!==false&&(!ctx.inline||uuid(ctx.conversationId)&&s.conversationId===ctx.conversationId&&s.selectionVersion===ctx.selectionVersion&&!s.archiveSelected));
 }
@@ -129,7 +131,7 @@ export function McpActionReview({inline=false,origin,targetActionId=null,inbox=f
       }
     }catch{
       if(g===generation.current&&sameContext(start,workspaceState)){
-        setError("Action outcome unconfirmed. Refresh before making another request; inspect the provider if needed.");
+        setError(reviewedRead(action)?"Read result unavailable. Refresh to check the recorded result; do not repeat an approval response.":"Action outcome unconfirmed. Refresh before making another request; inspect the provider if needed.");
         setSnapshot(old=>old?{...old,actions:old.actions.map(a=>a.action_id===action.action_id?{...a,state:"unconfirmed"}:a)}:old);
       }
     }finally{inFlight.delete(action.action_id);if(g===generation.current)setBusy(false);}
@@ -148,12 +150,12 @@ export function McpActionReview({inline=false,origin,targetActionId=null,inbox=f
     {view?.enabled&&(grouped?pending:visibleActions).map(action=><section className="dz-center-row" key={action.action_id}>
       <div className="dz-center-row-body">
         <strong>{escapeControls(action.provider_id)} · {escapeControls(action.tool_name)}</strong>
-        <small>{escapeControls(action.account_label)} · {escapeControls(action.connection_id)} · {action.state} · expires {new Date(action.expires_at).toLocaleString()}</small>
+        <small>{escapeControls(action.account_label)} · {escapeControls(action.connection_id)} · {receiptState(action)} · expires {new Date(action.expires_at).toLocaleString()}</small>
         {action.state==="pending"&&<p>Review every argument before approving. Approval applies to this exact operation only.</p>}
         <pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{escapeControls(JSON.stringify(action.arguments,null,2))}</pre>
         <small>Required scopes: {action.required_scopes.map(escapeControls).join(", ")}</small>
-        {action.state==="completed"&&<p>Provider response received. External effect not independently verified.</p>}
-        {["uncertain","unconfirmed"].includes(action.state)&&<p>Outcome uncertain. Inspect the provider before requesting another action.</p>}
+        {action.state==="completed"&&<p>{reviewedRead(action)?"Provider read result received.":"Provider response received. External effect not independently verified."}</p>}
+        {reviewedRead(action)&&["rejected","uncertain","unconfirmed"].includes(action.state)&&<p>No read result was confirmed. This was a read, not a mutation. Do not repeat an approval response.</p>}{!reviewedRead(action)&&["uncertain","unconfirmed"].includes(action.state)&&<p>Outcome uncertain. Inspect the provider before requesting another action.</p>}
         {action.state==="pending"&&action.question&&<ElicitationForm key={action.approval_digest} action={action} busy={busy||loading} onApprove={answers=>void decide(action,"approve",answers)} onCancel={()=>void decide(action,"cancel")}/>}
         {action.state==="pending"&&!action.question&&<div className="dz-center-row-actions">
           <button type="button" disabled={busy||loading||Date.parse(action.expires_at)<=Date.now()} onClick={()=>void decide(action,"approve")}>{continueTask?"Approve and continue task":"Approve once"}</button>
@@ -161,6 +163,6 @@ export function McpActionReview({inline=false,origin,targetActionId=null,inbox=f
         </div>}
       </div>
     </section>)}
-    {view?.enabled&&grouped&&recent.length>0&&<details className="dz-action-history"><summary>Recent action history ({recent.length})</summary>{recent.map(action=><details key={action.action_id}><summary>{escapeControls(action.provider_id)} · {escapeControls(action.tool_name)} <small>{action.state} · expires {new Date(action.expires_at).toLocaleString()}</small></summary><small>{escapeControls(action.account_label)}</small>{action.state==="completed"&&<p>Provider response received. External effect not independently verified.</p>}{["uncertain","unconfirmed"].includes(action.state)&&<p>Outcome uncertain. Inspect the provider before requesting another action.</p>}<pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{escapeControls(JSON.stringify(action.arguments,null,2))}</pre></details>)}</details>}
+    {view?.enabled&&grouped&&recent.length>0&&<details className="dz-action-history"><summary>Recent action history ({recent.length})</summary>{recent.map(action=><details key={action.action_id}><summary>{escapeControls(action.provider_id)} · {escapeControls(action.tool_name)} <small>{receiptState(action)} · expires {new Date(action.expires_at).toLocaleString()}</small></summary><small>{escapeControls(action.account_label)}</small>{action.state==="completed"&&<p>{reviewedRead(action)?"Provider read result received.":"Provider response received. External effect not independently verified."}</p>}{reviewedRead(action)&&["rejected","uncertain","unconfirmed"].includes(action.state)&&<p>No read result was confirmed. This was a read, not a mutation. Do not repeat an approval response.</p>}{!reviewedRead(action)&&["uncertain","unconfirmed"].includes(action.state)&&<p>Outcome uncertain. Inspect the provider before requesting another action.</p>}<pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{escapeControls(JSON.stringify(action.arguments,null,2))}</pre></details>)}</details>}
   </section>;
 }

@@ -440,6 +440,9 @@ test("DAG graph renders fork join, recorded concurrent states, diagnostics and l
     node("left",version?"completed":"running",{started_at:time,finished_at:version?later:null}),
     node("right",version?"failed":"running",{started_at:time,finished_at:version?later:null,error_code:version?"chain_step_failed":null}),
     node("join",version?"blocked":"pending"),node("independent",version?"skipped":"pending")
+  ],node_attempts:[
+    {phase_id:"left",attempt_ref:"att_"+"1".repeat(32),attempt_number:1,state:version?"completed":"running",claimed_at:time,settled_at:version?later:null,execution_started_at:version?"2026-12-25T00:00:00.999900Z":null,execution_finished_at:version?"2026-12-25T00:00:01.000050Z":null},
+    {phase_id:"right",attempt_ref:"att_"+"2".repeat(32),attempt_number:1,state:version?"failed":"running",claimed_at:time,settled_at:version?later:null,execution_started_at:version?"2026-12-25T00:00:01Z":null,execution_finished_at:version?"2026-12-25T00:00:03Z":null}
   ],objective_verified:false}});});
   await page.goto("/app");
   await page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Tasks",exact:true}).click();
@@ -452,6 +455,7 @@ test("DAG graph renders fork join, recorded concurrent states, diagnostics and l
   await expect(graph.locator("[data-node-id=right]")).toHaveAttribute("data-level","1");
   await expect(graph.locator("[data-from=right][data-to=join]")).toBeAttached();
   await expect(analysis.getByText("2 nodes reported running in the same recorded snapshot.")).toBeVisible();
+  await expect(analysis.getByText(/No overlapping chain execution intervals recorded yet/)).toBeVisible();
   await expect(analysis.getByRole("progressbar")).toHaveAttribute("value","1");
   const selected=analysis.getByRole("article",{name:"Selected node details"});
   await graph.getByRole("button",{name:"Calculate costs · Running"}).focus();
@@ -467,9 +471,14 @@ test("DAG graph renders fork join, recorded concurrent states, diagnostics and l
   await expect(selected.getByRole("heading",{name:"Calculate costs",exact:true})).toBeVisible();
   await expect(selected.getByText("chain_step_failed")).toBeVisible();
   await expect(selected.getByText("4.0 s")).toBeVisible();
+  await expect(selected.getByText("2.0 s")).toBeVisible();
+  await expect(selected.getByText("att_"+"2".repeat(32))).toBeVisible();
+  await expect(analysis.getByText(/Recorded chain execution intervals overlap for distinct nodes/)).toBeVisible();
   await expect(analysis.getByRole("progressbar")).toHaveAttribute("value","5");
   await analysis.getByRole("button",{name:/Calculate sales Completed/}).click();
   await expect(selected.getByText("Sales result 42")).toBeVisible();
+  await expect(selected.getByText("0.150 ms")).toBeVisible();
+  await expect(selected.getByText("2026-12-25T00:00:01.000050Z")).toBeVisible();
   await expect(selected.getByText("eval",{exact:true})).toBeVisible();
   await page.setViewportSize({width:390,height:844});
   await expect(graph.getByRole("region",{name:"Scrollable dependency diagram"})).toBeVisible();
@@ -4674,4 +4683,65 @@ test("Google batch preserves reviewed scopes across reload, detached popup, canc
   await progress.getByRole("button",{name:"Done"}).click();
   await expect(progress).toHaveCount(0);
   expect(accounts).toHaveLength(3);
+});
+
+
+for(const claim of ["new-before-identity","attachment-during-history","new-no-attachment"])test("delayed hydration preserves fresh chat and exact attachment: "+claim,async({page})=>{
+  const old="00000000-0000-4000-8000-000000000231",fresh="00000000-0000-4000-8000-000000000232",fileId="00000000-0000-4000-8000-000000000233",recovery="00000000-0000-4000-8000-000000000234";
+  const owner="synthetic-hydration-owner",payload=Buffer.from("exact fresh attachment bytes");
+  let releaseIdentity,releaseHistory,releaseUpload;
+  const identityGate=new Promise(r=>releaseIdentity=r),historyGate=new Promise(r=>releaseHistory=r),uploadGate=new Promise(r=>releaseUpload=r);
+  let identityRequested=false,historyRequested=false,uploadRequested=false,oldReads=0;
+  const chats=[];
+  await page.context().addCookies([{name:"__Host-dz_csrf",value:"synthetic-hydration-csrf",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
+  await page.addInitScript(({owner,recovery,claim})=>{
+    sessionStorage.setItem("dz-v3-active-request",recovery);
+    if(claim!=="attachment-during-history")sessionStorage.setItem("dz.personal.drafts.v1",JSON.stringify({owner,entries:[["new","Stale saved draft"]]}));
+  },{owner,recovery,claim});
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{artifacts_enabled:true,request_ledger_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",async r=>{identityRequested=true;await identityGate;return r.fulfill({json:{id:owner,display_name:"Hydration fixture"}});});
+  await page.route("**/dz/v2/personal/conversations",async r=>{historyRequested=true;await historyGate;return r.fulfill({json:{conversations:[{id:old,title:"Previous conversation"}]}});});
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/v2/personal/conversations/"+old+"/messages",r=>{oldReads++;return r.fulfill({json:{messages:[{role:"assistant",content:"Previous private transcript"}]}});});
+  await page.route("**/dz/v2/personal/requests/"+recovery,r=>r.fulfill({json:{request_id:recovery,status:"accepted",conversation_id:old}}));
+  await page.route("**/dz/v2/personal/files?filename=*",async r=>{
+    expect(r.request().method()).toBe("POST");
+    expect(r.request().postDataBuffer()).toEqual(payload);
+    expect(new URL(r.request().url()).searchParams.get("filename")).toBe("fresh.txt");
+    uploadRequested=true;await uploadGate;return r.fulfill({json:{id:fileId}});
+  });
+  await page.route("**/dz/v2/personal/chat",r=>{
+    chats.push(r.request().postDataJSON());
+    return r.fulfill({json:{dispatch:"dragonzpyder_first_party",conversation_id:fresh,message:"Fresh attachment handled",status:"completed"}});
+  });
+  await page.goto("/app");
+  await expect.poll(()=>identityRequested).toBeTruthy();
+  if(claim!=="attachment-during-history")await page.getByRole("button",{name:"New chat",exact:true}).click();
+  releaseIdentity();
+  await expect.poll(()=>historyRequested).toBeTruthy();
+  await expect(page.locator("#message-input")).toHaveValue("");
+  if(claim!=="new-no-attachment"){
+    await page.locator("#mesh-upload").setInputFiles({name:"fresh.txt",mimeType:"text/plain",buffer:payload});
+    await expect(page.getByText("fresh.txt",{exact:true})).toBeVisible();
+  }
+  // Let history and tracked request recovery finish before submitting. Neither
+  // may overwrite this draft or auto-select the previously active chat.
+  releaseHistory();
+  await expect(page.getByRole("button",{name:"Previous conversation",exact:true})).toBeVisible();
+  await expect(page.getByText(/Unresolved request/).first()).toBeVisible();
+  expect(oldReads).toBe(0);
+  await expect(page.getByText("Previous private transcript")).toHaveCount(0);
+  if(claim!=="new-no-attachment")await expect(page.getByText("fresh.txt",{exact:true})).toBeVisible();
+  await page.locator("#message-input").fill("Inspect only this attachment");
+  await page.getByRole("button",{name:"Send message",exact:true}).click();
+  if(claim!=="new-no-attachment"){await expect.poll(()=>uploadRequested).toBeTruthy();releaseUpload();}
+  await expect(page.getByText("Fresh attachment handled",{exact:true})).toBeVisible();
+  expect(chats).toHaveLength(1);
+  expect(chats[0]).not.toHaveProperty("conversation_id");
+  if(claim==="new-no-attachment")expect(chats[0]).not.toHaveProperty("attachment_ids");
+  else expect(chats[0].attachment_ids).toEqual([fileId]);
+  expect(chats[0].message).toBe("Inspect only this attachment");
+  expect(oldReads).toBe(0);
 });

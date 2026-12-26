@@ -302,6 +302,8 @@ async def lifespan(app: FastAPI):
             await native_api_events.start(app.routes, os.getenv("DRAGONZPYDER_AGENT_DATABASE_URL", ""))
             from agent_platform.computer_admission import prepare_sandbox_capacity_schema
             await prepare_sandbox_capacity_schema()
+            from agent_platform.native_dag import prepare_dag_schema
+            await prepare_dag_schema()
             voice_cleanup = asyncio.create_task(cleanup_expired_voice(client))
             modular_cleanup = asyncio.create_task(cleanup_expired_modular())
             try:

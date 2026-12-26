@@ -2,9 +2,14 @@
 
 ## What runs today in this change
 
-Opt in to `execution_mode: "dag_v1"` on a finite native workflow. Apply the additive
-`api/agent_platform/migrations/20261225_native_dag.sql` migration to the existing
-conversation database before enabling `DRAGONZPYDER_NATIVE_DAG_ENABLED=1`.
+Opt in to `execution_mode: "dag_v1"` on a finite native workflow. The operator
+must separately authorize `DRAGONZPYDER_NATIVE_DAG_ENABLED=1` on the API. On that
+flag only, startup checks existing native workflow storage and applies reviewed
+additive `20261225_native_dag.sql` and `20261226_native_dag_execution_intervals.sql`
+in the existing conversation database, in one bounded advisory-locked transaction.
+Already complete schema is reused. Permission failure or malformed schema leaves
+DAG unavailable; existing serial work is unaffected. With the flag off no DB
+migration/probe is attempted and no additional startup I/O occurs.
 No change to the legacy default `serial` mode, historical frozen plan digests,
 existing Hatchet task names, grant APIs or external workflow records. Rolling
 back the feature flag denies new DAG admission and blocks active DAG work at
@@ -34,9 +39,19 @@ The existing Hatchet timed-wake and maintenance path resumes a lost wake,
 without an extra scheduler or in-memory timer across requests.
 
 The list/detail endpoint reports `durable_dag_preview_enabled` based on flags,
-Hatchet configuration and database privileges (not a live health guarantee).
+Hatchet configuration, bounded budget, worker authorization and database
+schema/privileges (not a live health guarantee). A fixed
+`durable_dag_preview_reason` explains any preflight denial; direct admission and
+proposal construction also fail before creating a new goal, budget or wake.
 Detail adds `execution_mode` and `node_states[]` with phase ID, state, attempts,
-due/start/end timestamps and bounded error code. Receipts expose answer,
+due/lease claim/settlement timestamps and bounded error code. It reads parent,
+node and receipt rows in one read-only repeatable-read snapshot. Bounded
+`node_attempts[]` includes one-way attempt references (not lease tokens),
+attempt number/status, claim/settlement and actual chain start/finish times
+recorded server-side on an authorized attempt settlement. Historical or canceled
+unsettled execution remains unknown; no timestamps are inferred. Telemetry
+uses the same safe attempt reference. Overlapping actual recorded intervals
+can demonstrate concurrent async execution, not multicore CPU parallelism. Receipts expose answer,
 chain output, successful tool/step names and acceptance evidence. Legacy
 `completed_phases` counts successful nodes, not skipped or failed nodes.
 `objective_verified` is always false: graph execution is not task quality proof.
@@ -65,6 +80,86 @@ order. Legacy `wait_after_previous_*;` retains the serial semantics, and is
 rejected in the DAG mode. Initial relative/absolute start controls are unchanged.
 Recurring/event DAG admission and external caller DAG routing are intentionally
 not available in this preview.
+
+## Opt-in rollout / non-metered deterministic acceptance
+
+1. Verify the exact API, Web and Worker release, backup of the conversation
+   database, existing durable workflow flags, worker URL/token pairing,
+   Hatchet task registration, worker slots, and gateway admission. Confirm
+   native serial smoke remains functional. Do not infer secret values from
+   Railway's redacted variable names. No new provider key or service is required.
+2. Under explicit operator authorization, deploy this code with the DAG flag
+   still off first. If authorized runtime role cannot create reviewed ledger
+   tables, use the already authorized migration role in the existing conversation
+   DB. Run only the two reviewed SQL files in this order inside a bounded
+   transaction; no grants or new database credentials:
+
+   ```sql
+   BEGIN;
+   SET LOCAL lock_timeout = '3s';
+   SET LOCAL statement_timeout = '8s';
+   SELECT pg_advisory_xact_lock(hashtextextended('dz-native-dag-schema-v1',0));
+   -- psql operator session in the verified conversation database:
+   \i api/agent_platform/migrations/20261225_native_dag.sql
+   \i api/agent_platform/migrations/20261226_native_dag_execution_intervals.sql
+   COMMIT;
+   ```
+
+   Do not run these commands against Hatchet's own database, identity DB,
+   provider credential DB, or an unverified target. An incomplete transaction
+   rolls back. Runtime role needs reviewed existing DML rights; if privileges
+   are missing use the existing migration/role approval process, not a blanket
+   grant. Read-only catalog verification (tables/columns/constraints/index and
+   SELECT/INSERT/UPDATE on both ledger relations) is performed by the API.
+3. After approval enable **only API** `DRAGONZPYDER_NATIVE_DAG_ENABLED=1` and
+   verify the exact new deploy, safe log `Native DAG readiness: schema ready`,
+   and owned GET `/v2/personal/workflows`:
+   `durable_dag_preview_enabled=true`, `durable_dag_preview_reason=null`.
+   Worker uses the existing native task, so no worker DAG flag is required.
+   If any reason appears, do not launch a run. The normal default remains
+   serial; choose the Dependency-based deterministic preview mode explicitly.
+4. With an isolated synthetic authorized account, use Tasks → Build workflow,
+   choose Dependency-based deterministic preview, a one-time start after one
+   second, and stage/inspect the exact graph before confirming. Use no files,
+   connectors, Computer, media, inference executor or third-party effects. The
+   user can ask the normal chat to prepare this exact graph; the chat proposal
+   turn itself is metered, so perform that only with separately approved budget.
+   For a genuinely inference-free execution, an authorized operator may submit
+   the exact plan directly through the existing authenticated Personal API using
+   an owned conversation/request ID and its normal CSRF/identity checks. Do not
+   forge a browser session or expose an API key.
+
+   | Node | Depends on | Exact pure step | Expected result |
+   |---|---|---|---|
+   | root | none | workflow_compare left=2 right=2 | true |
+   | sales | root | workflow_sum values=[12,30] | 42 |
+   | costs | root | workflow_sum values=[8,9] | 17 |
+   | join | sales, costs | workflow_compare operator=gt, left bound to phase:sales/output, right to phase:costs/output | true |
+   | skip | root | workflow_value value=true, run_if root/path=[]/equals=false | skipped, no receipt |
+
+   Each phase has `required_artifact_names=[]`, `expected_answer=null`,
+   `required_tool_steps=["calculate"]` and one literal pure chain with step ID
+   `calculate`; its result reference is source=`calculate`,
+   path=`["result","value"]`. Confirm the proposal includes `execution_mode=dag_v1`.
+   Check four completed receipts with exact typed outputs true, 42, 17, true;
+   skipped node has no attempt or receipt; settled 5/5, acceptance/objective
+   independently not verified. Check unique attempt references, count=1 per
+   completed node, exact execution intervals distinct from lease clocks, and
+   join start not before both parents finish. Overlap means
+   max(sales.execution_started_at, costs.execution_started_at) <
+   min(sales.execution_finished_at, costs.execution_finished_at). There may be
+   no measured overlap for fast pure tools; report that honestly, not as a
+   failure of a graph whose dependencies and receipts are correct. The local
+   barrier fixture proves real overlapping async execution independently; a
+   production overlap claim requires production interval evidence. Compare
+   safe attempt references in run detail and telemetry to correlate diagnostics.
+   No repeat submissions if dispatch/registration is uncertain.
+5. On a failed or denied probe, stop new DAG submissions, disable only
+   the API DAG flag, verify reason `dag_preview_disabled`, preserve all ledger
+   rows and historical receipts. Existing active DAGs must stop at their
+   authorization/validation fence; do not reinterpret them as serial. Verify
+   serial remains available and no extra wakes/attempts commit after cancellation.
+   No destructive schema rollback.
 
 ## Next phases (not implemented)
 
@@ -96,5 +191,5 @@ not available in this preview.
   and recurring/event dispatch, owner and admin telemetry and workflow UI.
 - Qualification: independent PostgreSQL/process-failure and live Hatchet
   scheduling, model/Computer/MCP fixture-backed node effects, concurrent
-  tenant isolation, artifact delivery and cost accounting before production
+  tenant isolation, artifact delivery and cost accounting before expanded production
   enabling. This PR does not claim those features or live deployment.

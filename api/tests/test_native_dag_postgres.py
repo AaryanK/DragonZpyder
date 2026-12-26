@@ -55,6 +55,7 @@ def test_dag_validation():
 def test_dag_native_routes_parallel_recovery_and_cancel(monkeypatch):
     dsn=os.environ["DRAGONZPYDER_BUDGET_TEST_DSN"]
     owner="dag-"+uuid4().hex
+    schema="dag_fixture_"+uuid4().hex
     current_owner=owner
     second_owner="dag-"+uuid4().hex
     third_owner="dag-"+uuid4().hex
@@ -100,6 +101,7 @@ def test_dag_native_routes_parallel_recovery_and_cancel(monkeypatch):
     async def db_factory():
         db=await asyncpg.connect(dsn)
         try:
+            await db.execute("SET search_path TO "+schema)
             yield db
         finally:
             await db.close()
@@ -139,12 +141,15 @@ def test_dag_native_routes_parallel_recovery_and_cancel(monkeypatch):
     async def run():
         nonlocal current_owner, hold, retry_test, allowed
         root=Path(__file__).resolve().parents[1]/"agent_platform/migrations"
+        admin=await asyncpg.connect(dsn)
+        try:
+            await admin.execute("CREATE SCHEMA "+schema)
+        finally:
+            await admin.close()
         async with db_factory() as db:
             await db.execute((root/"20261125_shared_artifacts.sql").read_text())
             await db.execute((root/"20261126_native_workflows.sql").read_text())
-            # Additive migration is idempotent, and existing serial plan is not changed.
-            await db.execute((root/"20261225_native_dag.sql").read_text())
-            await db.execute((root/"20261225_native_dag.sql").read_text())
+            assert (await d.preview_readiness(db))["reason"]=="dag_ledger_missing"
         try:
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),base_url="http://test") as http:
                 async def submit(phases):
@@ -167,6 +172,42 @@ def test_dag_native_routes_parallel_recovery_and_cancel(monkeypatch):
                     r=await http.get("/v2/personal/workflows/"+goal)
                     assert r.status_code==200,r.text
                     return r.json()
+                # Production flag remains disabled in default configuration;
+                # an explicit opt-in with missing ledger cannot create budget or wake.
+                payload={"objective":"Preflight only","phases":[phase("root")],"execution_mode":"dag_v1",
+                    "conversation_id":str(uuid4()),"request_id":str(uuid4()),"start_after_seconds":1}
+                missing=await http.post("/v2/personal/workflows",json=payload)
+                assert missing.status_code==503 and "dag_ledger_missing" in missing.text
+                assert not budgeted and not dispatched
+                monkeypatch.setenv("DRAGONZPYDER_NATIVE_DAG_ENABLED","0")
+                disabled=await d.prepare_dag_schema()
+                assert disabled=={"enabled":False,"reason":"dag_preview_disabled"}
+                async with db_factory() as db:
+                    assert await db.fetchval("SELECT to_regclass('dz_native_workflow_nodes')") is None
+                monkeypatch.setenv("DRAGONZPYDER_NATIVE_DAG_ENABLED","1")
+                # Fresh production opt-in creates only the reviewed DAG tables.
+                assert await d.prepare_dag_schema()=={"enabled":True,"reason":None}
+                # In this disposable empty schema, restore prior ledger shape
+                # to separately exercise additive upgrade and idempotency.
+                async with db_factory() as db:
+                    await db.execute("ALTER TABLE dz_native_workflow_node_attempts DROP COLUMN execution_started_at, DROP COLUMN execution_finished_at")
+                    assert (await d.preview_readiness(db))["reason"]=="dag_attempt_intervals_missing"
+                assert await d.prepare_dag_schema()=={"enabled":True,"reason":None}
+                assert await d.prepare_dag_schema()=={"enabled":True,"reason":None}
+                @asynccontextmanager
+                async def denied_db():
+                    raise PermissionError("disposable denied schema")
+                    yield
+                monkeypatch.setattr(w,"_conversation_db",denied_db)
+                try:
+                    assert await d.prepare_dag_schema()=={"enabled":False,"reason":"dag_schema_prepare_failed"}
+                finally:
+                    monkeypatch.setattr(w,"_conversation_db",db_factory)
+                assert (await http.get("/v2/personal/workflows")).json()["durable_dag_preview_enabled"] is True
+                # A reported readiness reason is fixed, not raw DB/credential data.
+                monkeypatch.setenv("DRAGONZPYDER_NATIVE_DURABLE_WORKER_TOKEN","")
+                assert (await http.get("/v2/personal/workflows")).json()["durable_dag_preview_reason"]=="dag_worker_auth_unavailable"
+                monkeypatch.setenv("DRAGONZPYDER_NATIVE_DURABLE_WORKER_TOKEN",token)
                 phases=[phase("root",tool="workflow_compare",args={"left":1,"right":1}),
                         phase("left",deps=["root"],args={"value":"left"}),
                         phase("right",deps=["root"],args={"value":"right"}),
@@ -203,11 +244,44 @@ def test_dag_native_routes_parallel_recovery_and_cancel(monkeypatch):
                 assert {n["phase_id"] for n in done["node_states"] if n["state"]=="skipped"}=={"skip","skip_child"}
                 assert done["phase_receipts"][-1]["report"]["chain_output"] is True
                 assert all(n["attempts"]==1 for n in done["node_states"] if n["state"]=="completed")
+                attempts_out={a["phase_id"]:a for a in done["node_attempts"]}
+                assert len(attempts_out)==4 and len({a["attempt_ref"] for a in attempts_out.values()})==4
+                assert all("attempt_id" not in a and "lease_until" not in a for a in done["node_attempts"])
+                intervals=[attempts_out[p] for p in ("left","right")]
+                assert max(datetime.fromisoformat(a["execution_started_at"]) for a in intervals)<min(datetime.fromisoformat(a["execution_finished_at"]) for a in intervals)
+                assert datetime.fromisoformat(attempts_out["join"]["execution_started_at"])>=max(datetime.fromisoformat(a["execution_finished_at"]) for a in intervals)
+                for a in intervals:
+                    assert datetime.fromisoformat(a["claimed_at"])<=datetime.fromisoformat(a["execution_started_at"])<=datetime.fromisoformat(a["execution_finished_at"])<=datetime.fromisoformat(a["settled_at"])
                 assert (await wake(goal))["state"]=="completed"
+                # Rollback prevents new DAG work, but preserves existing receipts.
+                monkeypatch.setenv("DRAGONZPYDER_NATIVE_DAG_ENABLED","0")
+                historical=await status(goal)
+                assert historical["durable_dag_preview_reason"]=="dag_preview_disabled" and len(historical["node_attempts"])==4
+                rejected=await http.post("/v2/personal/workflows",json={**payload,"request_id":str(uuid4())})
+                assert rejected.status_code==503 and "dag_preview_disabled" in rejected.text
+                monkeypatch.setenv("DRAGONZPYDER_NATIVE_DAG_ENABLED","1")
                 current_owner="other-user"
                 assert (await http.get("/v2/personal/workflows/"+goal)).status_code==404
                 assert (await http.post("/v2/personal/workflows/"+goal+"/cancel")).json()["state"]=="not_cancellable"
                 current_owner=owner
+
+                # Small, independently known numerical smoke plan mirrored in the
+                # rollout instructions. No provider or metered inference calls.
+                numeric,_=await submit([
+                    phase("root",tool="workflow_compare",args={"left":2,"right":2}),
+                    phase("sales",deps=["root"],tool="workflow_sum",args={"values":[12,30]}),
+                    phase("costs",deps=["root"],tool="workflow_sum",args={"values":[8,9]}),
+                    phase("join",deps=["sales","costs"],tool="workflow_compare",args={"operator":"gt"},
+                        bindings={"left":{"source":"phase:sales","path":["output"]},
+                                  "right":{"source":"phase:costs","path":["output"]}}),
+                    phase("skip",deps=["root"],run_if={"phase_id":"root","path":[],"equals":False})])
+                for _ in range(3):
+                    await wake(numeric)
+                assert (await wake(numeric))["state"]=="completed"
+                numeric_state=await status(numeric)
+                assert {r["phase_id"]:r["report"]["chain_output"] for r in numeric_state["phase_receipts"]}=={"root":True,"sales":42,"costs":17,"join":True}
+                assert next(n for n in numeric_state["node_states"] if n["phase_id"]=="skip")["state"]=="skipped"
+                assert len(numeric_state["node_attempts"])==4 and numeric_state["objective_verified"] is False
 
                 failure,_=await submit([phase("broken",tool="workflow_assert",args={"condition":False}),
                                          phase("independent",args={"value":"survives"}),
@@ -234,6 +308,29 @@ def test_dag_native_routes_parallel_recovery_and_cancel(monkeypatch):
                 assert (await wake(expired))["state"]=="completed"
                 state=await status(expired)
                 assert len(state["phase_receipts"])==1 and state["node_states"][0]["attempts"]==2
+                assert [a["state"] for a in state["node_attempts"]]==["expired","completed"]
+                assert state["node_attempts"][0]["execution_started_at"] is None
+                assert state["node_attempts"][1]["execution_started_at"] is not None
+
+                # Force a successful commit *between* receipt read and node read.
+                # Repeatable-read status must preserve the earlier coherent snapshot.
+                snapshot,_=await submit([phase("snapshot",args={"value":"coherent"})])
+                _,snapshot_claims=await d.claim_wave(UUID(snapshot))
+                original_nodes=d.public_nodes
+                async def commit_between(db,target):
+                    await d._run_node(UUID(snapshot),snapshot_claims[0])
+                    return await original_nodes(db,target)
+                monkeypatch.setattr(d,"public_nodes",commit_between)
+                try:
+                    mid=await status(snapshot)
+                finally:
+                    monkeypatch.setattr(d,"public_nodes",original_nodes)
+                assert mid["completed_phases"]==0 and not mid["phase_receipts"]
+                assert mid["node_states"][0]["state"]=="running" and mid["node_attempts"][0]["state"]=="running"
+                settled=await status(snapshot)
+                assert settled["completed_phases"]==1 and len(settled["phase_receipts"])==1
+                assert settled["node_states"][0]["state"]=="completed" and settled["node_attempts"][0]["state"]=="completed"
+                assert (await wake(snapshot))["state"]=="completed"
 
                 retry_test=True
                 retry,_=await submit([phase("retry",args={"value":"retry"})])
@@ -311,8 +408,9 @@ def test_dag_native_routes_parallel_recovery_and_cancel(monkeypatch):
                 assert not (await status(revoked))["phase_receipts"]
                 allowed=True
         finally:
-            async with db_factory() as db:
-                for table in ("dz_native_workflow_node_attempts","dz_native_workflow_nodes","dz_native_workflow_phases"):
-                    await db.execute(f"DELETE FROM {table} WHERE goal_id IN (SELECT goal_id FROM dz_native_workflows WHERE owner_id=ANY($1::text[]))",list(owners))
-                await db.execute("DELETE FROM dz_native_workflows WHERE owner_id=ANY($1::text[])",list(owners))
+            admin=await asyncpg.connect(dsn)
+            try:
+                await admin.execute("DROP SCHEMA "+schema+" CASCADE")
+            finally:
+                await admin.close()
     asyncio.run(run())

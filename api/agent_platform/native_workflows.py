@@ -731,6 +731,11 @@ async def schedule(*,owner,session_hash,plan,http,origin_budget=None,trigger_fir
     from . import artifacts
     async with _conversation_db() as db:
         await _require_conversation(db,user=owner,conversation_id=plan.conversation_id)
+        if plan.execution_mode=="dag_v1":
+            from .native_dag import preview_readiness
+            readiness=await preview_readiness(db)
+            if not readiness["enabled"]:
+                raise WorkflowAdmissionRejected(503,readiness["reason"],"Dependency-based workflow unavailable: "+readiness["reason"])
         manifest=await capture_artifact_inputs(db,owner,plan.attachment_ids)
         plan=plan.model_copy(update={"origin_artifacts":manifest})
         frozen=validate_plan(plan)
@@ -890,20 +895,23 @@ async def create_workflow(plan:WorkflowPlan,request:Request):
 
 async def workflow_status(owner,goal_id):
     async with _conversation_db() as db:
-        row=await db.fetchrow("""SELECT w.*,
-            to_jsonb(w)->>'scheduled_wake_at' AS scheduled_wake_at
-            FROM dz_native_workflows w WHERE w.owner_id=$1 AND w.goal_id=$2""",owner,goal_id)
-        if row is None:
-            raise HTTPException(404,"Workflow not found")
-        phases=await db.fetch("""SELECT sequence,phase_id,report,report_sha256,created_at
-            FROM dz_native_workflow_phases WHERE goal_id=$1 ORDER BY sequence""",goal_id)
-        mode=as_json(row["plan"]).get("execution_mode","serial")
-        from .native_dag import preview_available
-        dag_available=await preview_available(db)
-        node_states=[]
-        if mode=="dag_v1":
-            from .native_dag import public_nodes
-            node_states=await public_nodes(db,goal_id)
+        async with db.transaction(isolation="repeatable_read",readonly=True):
+            row=await db.fetchrow("""SELECT w.*,
+                to_jsonb(w)->>'scheduled_wake_at' AS scheduled_wake_at
+                FROM dz_native_workflows w WHERE w.owner_id=$1 AND w.goal_id=$2""",owner,goal_id)
+            if row is None:
+                raise HTTPException(404,"Workflow not found")
+            phases=await db.fetch("""SELECT sequence,phase_id,report,report_sha256,created_at
+                FROM dz_native_workflow_phases WHERE goal_id=$1 ORDER BY sequence""",goal_id)
+            mode=as_json(row["plan"]).get("execution_mode","serial")
+            from .native_dag import preview_readiness
+            dag_readiness=await preview_readiness(db)
+            node_states=[]
+            node_attempts=[]
+            if mode=="dag_v1":
+                from .native_dag import public_nodes,public_attempts
+                node_states=await public_nodes(db,goal_id)
+                node_attempts=await public_attempts(db,goal_id)
     results=[]
     for item in phases:
         report=as_json(item["report"])
@@ -922,7 +930,7 @@ async def workflow_status(owner,goal_id):
     if mode=="dag_v1":
         pending_due=[n["due_at"] for n in node_states if n["state"]=="pending" and n["due_at"] is not None]
         next_due=min(pending_due) if pending_due else None
-    return {"execution_mode":mode,"durable_dag_preview_enabled":dag_available,**({"node_states":node_states} if mode=="dag_v1" else {}),
+    return {"execution_mode":mode,"durable_dag_preview_enabled":dag_readiness["enabled"],"durable_dag_preview_reason":dag_readiness["reason"],**({"node_states":node_states,"node_attempts":node_attempts} if mode=="dag_v1" else {}),
             "connector_grant":grant_status(row),"connector_grant_available":bool(grant_enabled() and row["state"]=="active" and row["next_sequence"]==0 and not row["cancel_requested"] and row.get("connector_grant") is None and as_json(row["plan"]).get("mcp_connection_ids")),
             "goal_id":str(goal_id),"state":row["state"],"completed_phases":row["next_sequence"],
             "total_phases":len(plan_phases),"blocked_reason":row["blocked_reason"],
@@ -960,9 +968,9 @@ async def list_workflows(request:Request):
             to_jsonb(w)->>'scheduled_wake_at' AS scheduled_wake_at
             FROM dz_native_workflows w WHERE w.owner_id=$1
             ORDER BY updated_at DESC LIMIT 100""",owner)
-        from .native_dag import preview_available
-        dag_available=await preview_available(db)
-    return {"durable_dag_preview_enabled":dag_available,"workflows":[{"goal_id":str(r["goal_id"]),
+        from .native_dag import preview_readiness
+        dag_readiness=await preview_readiness(db)
+    return {"durable_dag_preview_enabled":dag_readiness["enabled"],"durable_dag_preview_reason":dag_readiness["reason"],"workflows":[{"goal_id":str(r["goal_id"]),
         "conversation_id":str(r["conversation_id"]),
         "execution_mode":as_json(r["plan"]).get("execution_mode","serial"),
         "objective":as_json(r["plan"])["objective"][:4000],
@@ -1163,6 +1171,12 @@ def native_workflow_tools(*,owner,session_hash,conversation_id,request_id,
                         allow_appearance=bool(appearance_ready and uses_appearance(phases)),
                         allow_media=bool(media_allowed and uses_media(phases)))
                     require_acceptance(draft)
+                    if execution_mode=="dag_v1":
+                        from .native_dag import preview_readiness
+                        async with _conversation_db() as db:
+                            readiness=await preview_readiness(db)
+                        if not readiness["enabled"]:
+                            raise WorkflowAdmissionRejected(503,readiness["reason"],"Dependency-based workflow unavailable: "+readiness["reason"])
                     validate_plan(draft)
                     # No workspace snapshot or artifact publication is performed
                     # for an unapproved proposal. Confirmed drafts may use only
