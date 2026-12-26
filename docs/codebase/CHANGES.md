@@ -6249,3 +6249,7 @@ Production acceptance after PR #387 showed repeated schema failures, including p
 - `web/frontend/src/WorkspaceResultCards.jsx`: Explicit selected message read and proposed event title edit using exact review, never direct provider writes.
 - `web/frontend/src/workspace-center.css`: Scoped responsive source control styles.
 - `web/frontend/tests/native-routing.spec.js`: Chat fixture test proving selection, approval only on explicit click, exact source arguments and uncertain receipt.
+
+## 2026-12-26 — Card action parity audit
+
+- `docs/codebase/HUMAN_CAPABILITY_PARITY.json`: Classify the browser-authenticated exact source selection endpoint as partial parity; retain explicit user review and deny general model authority.
