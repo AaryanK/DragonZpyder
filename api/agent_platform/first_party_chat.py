@@ -4741,7 +4741,8 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         if direct_capability and title_foreground:
             direct_titles={"personal.surface.open":"Personal settings" if native_surface_target=="settings" else "Personal "+str(native_surface_target),
                 "personal.appearance.preview":"Customize chat appearance","personal.appearance.get":"Chat appearance",
-                "personal.files.usage":"Personal storage usage","personal.files.open":"Open Personal file"}
+                "personal.files.usage":"Personal storage usage","personal.files.open":"Open Personal file",
+                    "personal.capabilities.overview":"Personal capability overview"}
             title_seed=conversation_titles.TitleSeed(direct_titles[direct_capability])
         title_candidate=False
         if payload.conversation_id is None:

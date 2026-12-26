@@ -932,14 +932,14 @@ def test_overview_requires_owner_consent_and_reports_config_not_live_execution(m
     monkeypatch.setattr(mcp_connections,"require_gate",lambda:None)
     reviewed={key:SimpleNamespace(requested_scopes=("read",)) for key in ("google-gmail","github","google-calendar","google-drive","private-provider")}
     monkeypatch.setattr(mcp_connections,"reviewed_providers",lambda:reviewed)
-    owner="owner-a"; observed=[]; authorized=[]
+    owner="PRIVATE-OWNER-FIXTURE-78D6"; observed=[]; authorized=[]
     async def auth(changing):
         authorized.append(changing)
         assert changing is False
     @asynccontextmanager
     async def db_factory():yield object()
     async def settings(db,*,owner):
-        assert owner=="owner-a"
+        assert owner=="PRIVATE-OWNER-FIXTURE-78D6"
         return {"recall_enabled":True,"history_enabled":False}
     monkeypatch.setattr(memory,"memory_settings",settings)
     def row(provider,alias,auto,scopes=("read",),status="active"):
@@ -973,7 +973,7 @@ def test_overview_requires_owner_consent_and_reports_config_not_live_execution(m
         text=overview.render_overview(result)
         assert "configuration" in text.lower() and "not a successful provider read" in text
         assert "PRIVATE" not in text+str(result) and "private-alias" not in text+str(result)
-        assert "private-provider" not in text+str(result) and "owner-a" not in text+str(result)
+        assert "private-provider" not in text+str(result) and "PRIVATE-OWNER-FIXTURE-78D6" not in text+str(result)
         explicit=await overview.read_overview(owner=owner,authorize=auth,db_factory=db_factory,app_state=state,
             status_reader=status,web_surface=False,history_reader_ready=False,selected_only=True)
         assert {e["name"]:e["state"] for e in explicit["entries"]}["Interactive chat views"]=="not_configured"
