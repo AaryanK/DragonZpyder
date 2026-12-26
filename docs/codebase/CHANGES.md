@@ -1,5 +1,16 @@
 # Codebase change records
 
+## 2026-12-25 — Resumable multi-service Google consent progression
+
+- `web/frontend/src/NativeMcpCenter.jsx`: Preserve the reviewed per-service scope sets and progress in an owner-keyed, credential-free browser queue, reconcile verified owner connection receipts independently of cross-origin popup handles, explicitly open one consent per step, and retain completed/pending/stopped entries across reload/callback tabs. Display progress, next service, check, cancel, retry and skip. Retry only after a confirmed pending attempt cancellation or a definite pre-issuance refusal. Existing active connections never get disconnected by a batch.
+- `web/frontend/src/workspace-center.css`: Present an accessible compact service-progress list with distinct completion and pending state.
+- `api/agent_platform/mcp_connections.py`: Add atomic cancellation for one existing pending Google web OAuth attempt, bound to current owner, session, provider and hashed state. Native attempts cannot be cancelled via this path; already-claimed state yields unconfirmed cancellation, not permission to retry.
+- `api/agent_platform/mcp_connection_http.py`: Return a one-way cancellation-only reference for Google browser start and add a CSRF-protected, authenticated cancellation endpoint. No new credential or raw state enters browser storage.
+- `api/tests/test_mcp_connections.py`: Verify cross-owner, cross-session, cross-provider, native exclusion, single-use cancellation and callback replay denial with a synthetic pending row.
+- `web/frontend/tests/native-routing.spec.js`: Exercise three reviewed services, closed/detached popup, verified completion before next explicit step, preserved exact scoped write selection across reload, denial/cancellation/retry, and no speculative second OAuth start.
+
+Qualification is synthetic; live Google consent and the exact cause of the reported one-service production result remain unverified. The old popup reuse and popup.closed-dependent polling are concrete failure paths, not proof of the live cause. No live grant, provider or deployment changes.
+
 ## 2026-12-25 — Clear, least-privilege Google Workspace consent on Web
 
 - `web/frontend/src/NativeMcpCenter.jsx`: Replace the cramped per-service OAuth setup with selectable service cards, plain-language permission intent, exact allowlisted read/write scope descriptions, explicit write-scope selection, a separate consent review and equality checking of the actual Google authorization URL. Switching back to read-only or deselecting a service removes draft write permissions. Inline new Google connections use the same selection before any OAuth start; current grants remain intact, and existing readiness/reconnect controls retain explicit user consent. The connection endpoint still validates provider scope subsets and rejects expanded grants. Connected account display distinguishes granted scopes from local foreground permissions.

@@ -4273,8 +4273,9 @@ test("Google permissions are explicit, narrow, and responsive in both themes",as
   await review.getByRole("button",{name:"Continue to Google"}).click();
   await expect.poll(()=>requests.length).toBe(1);
   expect(requests[0]).toEqual({path:"/dz/internal/mcp/connections/googlegmail/start",payload:{label:"",automatic_chat:true,automatic_actions:false,requested_scopes:[prefix+"gmail.readonly"]}});
-  await expect(setup.getByRole("button",{name:"Continue to Google"})).toBeEnabled();
-  await review.getByRole("button",{name:"Edit permissions"}).click();
+  const progress=page.getByRole("region",{name:"Google connection progress"});
+  await expect(progress.getByRole("button",{name:"Retry Gmail"})).toBeEnabled();
+  await progress.getByRole("button",{name:"Edit remaining permissions"}).click();
   await gmail.getByRole("radio",{name:/Read and make/}).check();
   await gmail.getByRole("checkbox",{name:/gmail\.compose/}).check();
   await setup.getByRole("button",{name:"Review selected permissions"}).click();
@@ -4332,4 +4333,90 @@ test("inline Google connection reviews exact scopes before starting and rejects 
   expect(starts).toEqual([{label:"",automatic_chat:true,automatic_actions:false,requested_scopes:[prefix+"gmail.readonly"]}]);
   expect(await page.evaluate(()=>window.googleFixtureNavigations)).toEqual([]);
   expect(requests).toHaveLength(1);
+});
+
+test("Google batch preserves reviewed scopes across reload, detached popup, cancellation and retry",async({page})=>{
+  const prefix="https://www.googleapis.com/auth/";
+  const owner="google-batch-owner";
+  await page.context().addCookies([{name:"__Host-dz_csrf",value:"test",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
+  await page.addInitScript(()=>{
+    window.googleBatchNavigations=[];
+    window.open=()=>({closed:false,opener:null,location:{replace(url){window.googleBatchNavigations.push(url);}},close(){this.closed=true;}});
+    // A real cross-origin popup may look closed to its initiator. Simulate
+    // that immediately; service completion must depend only on owner receipts.
+    const oldOpen=window.open;window.open=()=>{const win=oldOpen();const replace=win.location.replace;win.location.replace=url=>{replace(url);win.closed=true;};return win;};
+  });
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{id:owner,display_name:"Google batch fixture"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  const providers=[
+    {provider_id:"googlegmail",requested_scopes:[prefix+"gmail.readonly",prefix+"gmail.compose"]},
+    {provider_id:"googledrive",requested_scopes:[prefix+"drive.readonly",prefix+"drive.file"]},
+    {provider_id:"googletasks",requested_scopes:[prefix+"tasks.readonly",prefix+"tasks"]}];
+  await page.route("**/dz/internal/mcp/providers",r=>r.fulfill({json:{providers}}));
+  const starts=[],cancels=[],accounts=[];
+  await page.route("**/dz/internal/mcp/connections",r=>r.fulfill({json:{connections:accounts}}));
+  await page.route("**/dz/internal/mcp/connections/*/start",r=>{
+    const provider=new URL(r.request().url()).pathname.split("/").at(-2);
+    const payload=r.request().postDataJSON(),attempt_id=starts.length.toString(16).padStart(64,"a");
+    starts.push({provider,payload,attempt_id});
+    return r.fulfill({json:{attempt_id,authorization_url:"https://accounts.google.com/o/oauth2/v2/auth?scope="+encodeURIComponent(payload.requested_scopes.join(" "))}});
+  });
+  await page.route("**/dz/internal/mcp/connections/*/cancel-attempt",r=>{
+    cancels.push(r.request().postDataJSON());
+    return r.fulfill({json:{cancelled:true}});
+  });
+  const finish=i=>{
+    const {provider,payload}=starts[i];
+    accounts.push({provider_id:provider,connection_id:"c"+String(i+1).repeat(30),status:"active",automatic_chat:true,automatic_actions:payload.automatic_actions,scopes:payload.requested_scopes});
+  };
+  const openApps=async()=>{
+    await showAdvancedRail(page);
+    await page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Apps",exact:true}).click();
+  };
+  await page.goto("/app");await openApps();
+  const setup=page.getByRole("region",{name:"Google Workspace setup"});
+  for(const label of ["Gmail","Google Drive","Google Tasks"])await setup.getByRole("checkbox",{name:label,exact:true}).check();
+  const drive=setup.locator('[data-workspace-provider="googledrive"]');
+  await drive.getByRole("radio",{name:/Read and make/}).check();
+  await drive.getByRole("checkbox",{name:/drive\.file/}).check();
+  await setup.getByRole("button",{name:"Review selected permissions"}).click();
+  expect(starts).toHaveLength(0);
+  await setup.getByRole("button",{name:"Continue to Google"}).click();
+  const progress=page.getByRole("region",{name:"Google connection progress"});
+  await expect(progress.getByText("Waiting for Gmail.",{exact:false})).toBeVisible();
+  await expect.poll(()=>starts.length).toBe(1);
+  await expect(progress.getByRole("button",{name:"Continue to Google Drive"})).toHaveCount(0);
+  finish(0);
+  await expect(progress.getByText("1 of 3 services connected")).toBeVisible();
+  expect(starts).toHaveLength(1);
+  // Preserve exact remaining scopes and receipt state after browser reload.
+  await page.reload();await openApps();
+  await expect(progress.getByText("1 of 3 services connected")).toBeVisible();
+  await progress.getByRole("button",{name:"Continue to Google Drive"}).click();
+  await expect.poll(()=>starts.length).toBe(2);
+  expect(starts[1].payload).toEqual({label:"",automatic_chat:true,automatic_actions:true,requested_scopes:[prefix+"drive.readonly",prefix+"drive.file"]});
+  await expect(progress.getByRole("button",{name:"Cancel pending authorization"})).toBeEnabled();
+  // Denied/closed provider window: no automatic retry or duplicate launch.
+  await progress.getByRole("button",{name:"Check connection"}).click();
+  expect(starts).toHaveLength(2);
+  await progress.getByRole("button",{name:"Cancel pending authorization"}).click();
+  await expect(progress.getByRole("button",{name:"Retry Google Drive"})).toBeEnabled();
+  expect(cancels).toEqual([{attempt_id:starts[1].attempt_id}]);
+  await progress.getByRole("button",{name:"Retry Google Drive"}).click();
+  await expect.poll(()=>starts.length).toBe(3);
+  expect(starts[2].payload).toEqual(starts[1].payload);
+  finish(2);
+  await expect(progress.getByText("2 of 3 services connected")).toBeVisible();
+  await progress.getByRole("button",{name:"Continue to Google Tasks"}).click();
+  await expect.poll(()=>starts.length).toBe(4);
+  expect(starts[3].payload).toEqual({label:"",automatic_chat:true,automatic_actions:false,requested_scopes:[prefix+"tasks.readonly"]});
+  finish(3);
+  await expect(progress.getByText("3 of 3 services connected")).toBeVisible();
+  expect(starts.map(x=>x.provider)).toEqual(["googlegmail","googledrive","googledrive","googletasks"]);
+  await progress.getByRole("button",{name:"Done"}).click();
+  await expect(progress).toHaveCount(0);
+  expect(accounts).toHaveLength(3);
 });

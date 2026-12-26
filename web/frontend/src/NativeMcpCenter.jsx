@@ -18,7 +18,7 @@ async function nativeRequest(path,options={}){
   try{return await requestJson(path,{...options,firstParty:true});}
   catch(e){
     if(e.name==="AbortError")throw e;
-    throw Error(e.status===404?"Connected apps are not available for this request. Core chat is still available.":e.status===401?"Your session expired. Sign in again to manage connected apps.":e.status===503?"Connected apps are temporarily unavailable. Try refreshing.":e.message||"Connection request failed.");
+    throw Object.assign(Error(e.status===404?"Connected apps are not available for this request. Core chat is still available.":e.status===401?"Your session expired. Sign in again to manage connected apps.":e.status===503?"Connected apps are temporarily unavailable. Try refreshing.":e.message||"Connection request failed."),{status:e.status});
   }
 }
 const aliasValid=v=>typeof v==="string"&&/^c[a-f0-9]{30}$/.test(v);
@@ -67,7 +67,7 @@ const googleAppDescription=Object.freeze({
   googlepeople:"Find contacts and profiles.",googletasks:"View and organize your to-do lists.",googlechat:"Find conversations and messages."
 });
 const scopeName=scope=>scope.startsWith(googleScopePrefix)?scope.slice(googleScopePrefix.length):scope;
-const scopeInfo=scope=>scope.startsWith(googleScopePrefix)&&Object.hasOwn(googleScopeInfo,scopeName(scope))?googleScopeInfo[scopeName(scope)]:null;
+const scopeInfo=scope=>typeof scope==="string"&&scope.startsWith(googleScopePrefix)&&Object.hasOwn(googleScopeInfo,scopeName(scope))?googleScopeInfo[scopeName(scope)]:null;
 const googleProvider=id=>Object.hasOwn(googleAppDescription,id);
 const knownGoogleScopes=p=>(p.requested_scopes||[]).filter(scope=>scopeInfo(scope)!==null);
 const readGoogleScopes=p=>knownGoogleScopes(p).filter(scope=>!scopeInfo(scope)[0]);
@@ -81,6 +81,26 @@ const googleAuthorizationMatches=(url,scopes)=>{
   return requested.length===scopes.length&&new Set(requested).size===requested.length&&requested.every(scope=>scopes.includes(scope));
 };
 
+// A review is an owner-bound draft, not a credential. Store only reviewed
+// service/scope identifiers, outcome labels and a one-way cancellation reference.
+const googleQueueStorageKey=owner=>typeof owner==="string"&&owner.length>0&&owner.length<=160?"dz.google-consent.v1:"+owner:null;
+const googleAttemptRef=value=>typeof value==="string"&&/^[a-f0-9]{64}$/.test(value);
+function readGoogleQueue(key){
+  if(!key)return [];
+  try{
+    const queue=JSON.parse(localStorage.getItem(key)||"[]");
+    if(!Array.isArray(queue)||queue.length>9||new Set(queue.map(x=>x?.id)).size!==queue.length)return [];
+    if(queue.some(x=>!googleProvider(x?.id)||!Array.isArray(x.scopes)||!x.scopes.length||x.scopes.length>40||x.scopes.some(scope=>typeof scope!=="string"||!scopeInfo(scope))||x.actions!==hasGoogleWrite(x.scopes)||!["pending","waiting","failed","connected","skipped","conflict"].includes(x.status)||x.attemptId!=null&&!googleAttemptRef(x.attemptId)))return [];
+    return queue.map(({id,scopes,actions,status,attemptId})=>({id,scopes,actions,status,attemptId:attemptId||null}));
+  }catch{return [];}
+}
+const queueReceipt=(entry,accounts)=>{
+  const matches=accounts.filter(a=>a.provider_id===entry.id&&a.status==="active");
+  if(!matches.length)return null;
+  const account=matches[0];
+  if(matches.length!==1||!account.automatic_chat||account.automatic_actions!==entry.actions||!Array.isArray(account.scopes)||!account.scopes.length||!account.scopes.every(x=>entry.scopes.includes(x)))return "conflict";
+  return "connected";
+};
 function GooglePermissionChoice({provider,selected,mode,scopes,disabled,onSelect,onMode,onScope}){
   const id=provider.provider_id,name=providerName(id);
   const available=knownGoogleScopes(provider),writeScopes=writeGoogleScopes(provider),readScopes=readGoogleScopes(provider);
@@ -325,6 +345,14 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false,
   const [busy,setBusy]=useState(false),[localError,setError]=useState(""),[success,setSuccess]=useState("");
   const [googleModes,setGoogleModes]=useState({}),[googleSelected,setGoogleSelected]=useState({}),[googleScopes,setGoogleScopes]=useState({});
   const [reviewGoogle,setReviewGoogle]=useState(false);
+  const queueKey=googleQueueStorageKey(session?.accountId);
+  const [batch,setBatch]=useState(()=>readGoogleQueue(queueKey));
+  const batchRef=useRef(batch);
+  const saveBatch=next=>{
+    batchRef.current=next;setBatch(next);
+    if(queueKey)try{if(next.length)localStorage.setItem(queueKey,JSON.stringify(next));else localStorage.removeItem(queueKey);}catch{}
+  };
+  const updateBatch=(id,patch)=>saveBatch(batchRef.current.map(entry=>entry.id===id?{...entry,...patch}:entry));
   const reviewGoogleRef=useRef(null);
   useEffect(()=>{if(reviewGoogle)reviewGoogleRef.current?.focus();},[reviewGoogle]);
   const googleMode=p=>googleModes[p.provider_id]||"read";
@@ -360,7 +388,13 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false,
   const error=localError||catalog?.error||"";
   const appMatch=(...values)=>values.some(value=>typeof value==="string"&&value.toLowerCase().includes(appQuery.trim().toLowerCase()));
   useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;};},[]);
-  useEffect(()=>{mutation.current=null;setError("");setSuccess("");setGoogleSelected({});setGoogleModes({});setGoogleScopes({});setReviewGoogle(false);},[session]);
+  useEffect(()=>{mutation.current=null;setError("");setSuccess("");setGoogleSelected({});setGoogleModes({});setGoogleScopes({});setReviewGoogle(false);batchRef.current=readGoogleQueue(queueKey);setBatch(batchRef.current);},[session,queueKey]);
+  useEffect(()=>{
+    if(!queueKey)return;
+    const sync=e=>{if(e.key===queueKey){batchRef.current=readGoogleQueue(queueKey);setBatch(batchRef.current);}};
+    window.addEventListener("storage",sync);
+    return ()=>window.removeEventListener("storage",sync);
+  },[queueKey]);
 
   const refresh=useCallback(async()=>{
     if(!session||workspaceState.session!==session||!workspaceState.firstParty)return;
@@ -411,6 +445,7 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false,
   const stageWorkspaceReconnect=provider=>{
     // Reauthorization is explicit and scoped to this service; never carry a
     // previous batch selection into a reconnect.
+    if(batchRef.current.some(entry=>entry.status==="pending"||entry.status==="waiting"||entry.status==="failed")){setError("Finish or cancel the current Google permission review first.");return;}
     setReviewGoogle(false);setGoogleSelected({[provider]:true});
     setGoogleModes(old=>({...old,[provider]:"read"}));
     setGoogleScopes(old=>{const next={...old};delete next[provider];return next;});
@@ -426,45 +461,119 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false,
   };
   const googleQueue=workspaceProviders.filter(p=>googleSelected[p.provider_id]).map(p=>({id:p.provider_id,scopes:selectedScopes(p),actions:hasGoogleWrite(selectedScopes(p))}));
   const canReviewGoogle=googleQueue.length>0&&googleQueue.every(entry=>entry.scopes.length>0);
-  const connectWorkspace=async()=>{
-    if(busy||mutation.current||!live()||!ready||!reviewGoogle)return;
-    const queue=googleQueue;
-    if(!queue.length||queue.some(p=>!p.scopes.length))return;
-    const popup=window.open("about:blank","_blank","popup,width=540,height=700");
+  const reconcileBatch=async()=>{
+    if(!live()||!mounted.current||!batchRef.current.length)return;
+    try {
+      const result=await nativeRequest("/dz/internal/mcp/connections");
+      if(!live()||!mounted.current)return;
+      const records=cleanCatalog({providers:[]},result).connections;
+      const prior=batchRef.current;
+      const next=prior.map(entry=>{
+        if(!["waiting","failed","pending"].includes(entry.status))return entry;
+        const status=queueReceipt(entry,records);
+        if(status)return {...entry,status,attemptId:null};
+        return entry;
+      });
+      if(next.some((entry,i)=>entry!==prior[i])){
+        saveBatch(next);
+        const current=catalogFor(session);
+        patchWorkspace({mcpCatalog:{...current,connections:records}});
+        setGoogleSelected(old=>Object.fromEntries(Object.entries(old).filter(([id])=>!next.some(e=>e.id===id&&e.status==="connected"))));
+      }
+    }catch{/* An unavailable inventory is not proof that an attempt failed. */}
+  };
+  const waiting=batch.some(entry=>entry.status==="waiting");
+  useEffect(()=>{
+    if(!batch.length||!session)return;
+    const check=()=>void reconcileBatch();
+    check();
+    const timer=waiting?setInterval(check,2000):null;
+    window.addEventListener("focus",check);
+    return ()=>{if(timer)clearInterval(timer);window.removeEventListener("focus",check);};
+  },[session,batch.length,waiting]);
+  const activeBatchEntry=batch.find(entry=>entry.status==="waiting")||batch.find(entry=>entry.status==="pending"||entry.status==="failed"||entry.status==="conflict");
+  const startBatchEntry=async(entry,initialQueue=null,openedPopup=null,locked=false)=>{
+    if(busy||mutation.current||!live()||!ready||!entry||!["pending","failed"].includes(entry.status)){try{openedPopup?.close();}catch{}return;}
+    const popup=openedPopup||window.open("about:blank","_blank","popup,width=540,height=700");
     if(!popup){setError("Allow the authorization popup to continue.");return;}
     try{popup.opener=null;}catch{}
-    mutation.current=session;setBusy(true);setError("");setSuccess("");
-    let done=0;
-    try{
-      for(const entry of queue){
-        if(!live()||!mounted.current||popup.closed)throw Error("Workspace authorization interrupted.");
-        const current=await nativeRequest("/dz/internal/mcp/connections");
-        if(current.connections.some(a=>a.provider_id===entry.id&&a.status==="active"))throw Error("An account is already connected. Refresh before continuing.");
-        const start=await nativeRequest("/dz/internal/mcp/connections/"+encodeURIComponent(entry.id)+"/start",{method:"POST",body:{label:"",automatic_chat:true,automatic_actions:entry.actions,requested_scopes:entry.scopes}});
-        const url=new URL(start.authorization_url);
-        if(!googleAuthorizationMatches(url,entry.scopes))throw Error("Invalid Google authorization URL.");
-        if(!live()||popup.closed)throw Error("Workspace authorization interrupted.");
-        popup.location.replace(url.href);
-        setSuccess("Authorize "+providerName(entry.id)+" in the Google window ("+(done+1)+" of "+queue.length+").");
-        let confirmed=false;
-        for(let i=0;i<120&&live()&&mounted.current&&!popup.closed;i++){
-          await new Promise(resolve=>setTimeout(resolve,2500));
-          if(!live()||popup.closed)break;
-          const result=await nativeRequest("/dz/internal/mcp/connections");
-          const matches=result.connections.filter(a=>a.provider_id===entry.id&&a.status==="active");
-          if(matches.length>1)throw Error("Multiple accounts returned; select the intended account.");
-          if(matches.length===1&&matches[0].automatic_chat===true&&matches[0].automatic_actions===entry.actions&&Array.isArray(matches[0].scopes)&&matches[0].scopes.length&&matches[0].scopes.every(x=>entry.scopes.includes(x))){confirmed=true;break;}
-        }
-        if(!confirmed)throw Error("Authorization not confirmed for "+providerName(entry.id)+". Completed connections are retained.");
-        done++;setGoogleSelected(old=>({...old,[entry.id]:false}));
-      }
-      setReviewGoogle(false);setSuccess(done+" Workspace services connected. Review their granted permissions below.");
-    }catch(e){if(live()&&mounted.current)setError(e.message||"Workspace authorization stopped.");}
-    finally{
-      try{popup.close();}catch{}
-      if(mutation.current===session)mutation.current=null;
-      if(live()&&mounted.current){setBusy(false);await refresh();}
+    // Callback and initiating tabs may both display the same queue. Serialize
+    // the start action across tabs when the browser supports Web Locks.
+    if(queueKey&&!locked&&navigator.locks?.request){
+      try{
+        await navigator.locks.request(queueKey,{ifAvailable:true},async lock=>{
+          if(!lock){try{popup.close();}catch{}setError("Another tab is starting this authorization. Check connection progress.");return;}
+          await startBatchEntry(entry,initialQueue,popup,true);
+        });
+      }catch{try{popup.close();}catch{}setError("Could not coordinate browser tabs. Refresh connection progress.");}
+      return;
     }
+    mutation.current=session;setBusy(true);setError("");setSuccess("");
+    let started=false;
+    try{
+      // The first click creates the reviewed batch; subsequent clicks use
+      // the same exact scope sets. A detached/closed popup is never an outcome.
+      if(queueKey){
+        const saved=readGoogleQueue(queueKey);
+        if(saved.length&&saved.some(e=>e.status==="waiting")){saveBatch(saved);throw Error("An authorization is already waiting. Check the existing attempt.");}
+      }
+      if(initialQueue){saveBatch(initialQueue);setReviewGoogle(false);}
+      const current=await nativeRequest("/dz/internal/mcp/connections");
+      if(!live()||!mounted.current)return;
+      const receipt=queueReceipt(entry,cleanCatalog({providers:[]},current).connections);
+      if(receipt){updateBatch(entry.id,{status:receipt,attemptId:null});return;}
+      const provider=providers.find(p=>p.provider_id===entry.id);
+      if(!provider||!entry.scopes.every(scope=>knownGoogleScopes(provider).includes(scope)))throw Error("Reviewed permissions changed. Edit your remaining selection.");
+      updateBatch(entry.id,{status:"waiting",attemptId:null});started=true;
+      const response=await nativeRequest("/dz/internal/mcp/connections/"+encodeURIComponent(entry.id)+"/start",{method:"POST",body:{label:"",automatic_chat:true,automatic_actions:entry.actions,requested_scopes:entry.scopes}});
+      if(!live()||!mounted.current)return;
+      const attemptId=googleAttemptRef(response.attempt_id)?response.attempt_id:null;
+      updateBatch(entry.id,{attemptId});
+      const url=new URL(response.authorization_url);
+      if(!googleAuthorizationMatches(url,entry.scopes))throw Error("Invalid Google authorization URL. Cancel this attempt before retrying.");
+      if(!attemptId)throw Error("Authorization reference missing. Check connection status before any retry.");
+      popup.location.replace(url.href);
+      setSuccess("Finish "+providerName(entry.id)+" in the Google window, then return here. The next service will wait for your choice.");
+    }catch(e){
+      if(live()&&mounted.current){
+        // An issued attempt must be cancelled or confirmed; a failed
+        // preflight/no-issuance HTTP refusal can safely be retried.
+        const stored=batchRef.current.find(x=>x.id===entry.id);
+        if((!started&&stored?.status==="pending")||(started&&!stored?.attemptId&&[400,403,422].includes(e.status)))updateBatch(entry.id,{status:"failed",attemptId:null});
+        setError(e.message||"Workspace authorization stopped.");
+      }
+      try{popup.close();}catch{}
+    }finally{
+      if(!started)try{popup.close();}catch{}
+      if(mutation.current===session)mutation.current=null;
+      if(live()&&mounted.current)setBusy(false);
+    }
+  };
+  const connectWorkspace=()=>{
+    if(!reviewGoogle||!canReviewGoogle)return;
+    const initial=googleQueue.map(entry=>({...entry,status:"pending",attemptId:null}));
+    void startBatchEntry(initial[0],initial);
+  };
+  const cancelBatchEntry=async(entry)=>{
+    if(busy||mutation.current||!live()||entry?.status!=="waiting"||!googleAttemptRef(entry.attemptId))return;
+    mutation.current=session;setBusy(true);setError("");
+    try{
+      await reconcileBatch();
+      if(batchRef.current.find(x=>x.id===entry.id)?.status!=="waiting")return;
+      const receipt=await nativeRequest("/dz/internal/mcp/connections/"+encodeURIComponent(entry.id)+"/cancel-attempt",{method:"POST",body:{attempt_id:entry.attemptId}});
+      if(!live()||!mounted.current)return;
+      if(receipt.cancelled===true){updateBatch(entry.id,{status:"failed",attemptId:null});setSuccess("Authorization cancelled. You can retry or skip this service.");}
+      else {await reconcileBatch();if(batchRef.current.find(x=>x.id===entry.id)?.status==="waiting")setError("Google may still be completing this authorization. Check its status before retrying.");}
+    }catch(e){if(live()&&mounted.current)setError(e.message||"Cancellation was not confirmed.");}
+    finally{if(mutation.current===session)mutation.current=null;if(live()&&mounted.current)setBusy(false);}
+  };
+  const editRemaining=()=>{
+    if(waiting||busy)return;
+    const remaining=batch.filter(x=>["pending","failed","conflict"].includes(x.status));
+    setGoogleSelected(Object.fromEntries(remaining.map(x=>[x.id,true])));
+    setGoogleModes(Object.fromEntries(remaining.map(x=>[x.id,x.actions?"write":"read"])));
+    setGoogleScopes(Object.fromEntries(remaining.map(x=>[x.id,x.scopes])));
+    saveBatch([]);setReviewGoogle(false);
   };
   const setAutomatic=async(account,enabled,actions)=>{
     if(busy||mutation.current||!live()||!ready||account.status!=="active")return;
@@ -555,7 +664,15 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false,
             {account.status==="active"?<button className="dz-center-small-button" type="button" disabled={busy||!ready} onClick={()=>void disconnect(account)}>Disconnect</button>:
               providers.some(p=>p.provider_id===account.provider_id)&&(!googleProvider(account.provider_id)||workspaceProviders.some(p=>p.provider_id===account.provider_id))&&<button className="dz-center-small-button" type="button" disabled={busy||!ready} onClick={()=>googleProvider(account.provider_id)?prepareWorkspaceReconnect(account.provider_id):void connect(account.provider_id)}>Reconnect (new authorization)</button>}
           </div></React.Fragment>)}</div>
-          {workspaceProviders.length>0&&<section className="dz-google-setup" aria-label="Google Workspace setup">
+          {batch.length>0&&<section className="dz-google-review dz-google-setup" aria-label="Google connection progress">
+            <h3>{batch.filter(x=>x.status==="connected").length} of {batch.length} services connected</h3>
+            <p>Complete each Google consent separately. Your chosen permissions remain saved while you finish or return later.</p>
+            <ol className="dz-google-progress">{batch.map(entry=><li key={entry.id}><span><strong>{providerName(entry.id)}</strong><small>{entry.actions?"Selected changes":"Read only"}</small><details><summary>Reviewed permissions</summary><ul>{entry.scopes.map(scope=><li key={scope}>{scopeInfo(scope)[1]} <code>{scopeName(scope)}</code></li>)}</ul></details></span><span>{({pending:"Not started",waiting:"Waiting for Google",connected:"Connected",failed:"Stopped — retry or skip",skipped:"Skipped",conflict:"Account needs review"})[entry.status]}</span></li>)}</ol>
+            {activeBatchEntry?.status==="waiting"?<><p role="status">Waiting for {providerName(activeBatchEntry.id)}. If you closed or declined Google, cancel this pending authorization before trying again.</p><div className="dz-google-actions"><button className="dz-center-small-button" type="button" disabled={busy} onClick={()=>void reconcileBatch()}>Check connection</button><button className="dz-center-small-button" type="button" disabled={busy||!activeBatchEntry.attemptId} onClick={()=>void cancelBatchEntry(activeBatchEntry)}>Cancel pending authorization</button></div></>:
+              activeBatchEntry?<div className="dz-google-actions"><button className="dz-center-small-button" type="button" disabled={busy} onClick={editRemaining}>Edit remaining permissions</button><button className="dz-center-small-button" type="button" disabled={busy} onClick={()=>updateBatch(activeBatchEntry.id,{status:"skipped",attemptId:null})}>Skip {providerName(activeBatchEntry.id)}</button><button className="dz-google-primary" type="button" disabled={busy||!ready||activeBatchEntry.status==="conflict"} onClick={()=>void startBatchEntry(activeBatchEntry)}>{activeBatchEntry.status==="failed"?"Retry ":"Continue to "}{providerName(activeBatchEntry.id)}</button></div>:
+              <button className="dz-center-small-button" type="button" onClick={()=>{saveBatch([]);setGoogleSelected({});setReviewGoogle(false);}}>Done</button>}
+          </section>}
+          {batch.length===0&&workspaceProviders.length>0&&<section className="dz-google-setup" aria-label="Google Workspace setup">
             <header><h3>Connect Google Workspace</h3><p>Choose just the apps you need. Read-only is the default; you decide which changes, if any, DragonZpyder can make when you ask.</p></header>
             <div className="dz-google-services">{workspaceProviders.filter(p=>!embedded||appMatch(p.provider_id,providerName(p.provider_id),p.description)||googleSelected[p.provider_id]).map(p=>
               <GooglePermissionChoice key={p.provider_id} provider={p} selected={googleSelected[p.provider_id]===true}
@@ -563,7 +680,7 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false,
                 onSelect={checked=>selectGoogle(p,checked)} onMode={mode=>setGoogleMode(p,mode)}
                 onScope={(scope,checked)=>setGoogleScope(p,scope,checked)}/>)}</div>
             {reviewGoogle&&canReviewGoogle?<section className="dz-google-review" aria-label="Review Google permissions" tabIndex={-1} ref={reviewGoogleRef}>
-              <h4>Review your access</h4><p>Only these services and permissions will be requested. Google will ask you to confirm each service in a separate consent screen, using the same window. You may grant fewer permissions on Google. No background work is authorized.</p>
+              <h4>Review your access</h4><p>Only these services and permissions will be requested. Google will ask you to confirm each service in a separate consent screen, one service at a time. You may grant fewer permissions on Google. No background work is authorized.</p>
               {googleQueue.map(entry=><div className="dz-google-review-item" key={entry.id}><strong>{providerName(entry.id)} · {entry.actions?"Selected changes":"Read only"}</strong><ul>{entry.scopes.map(scope=><li key={scope}>{scopeInfo(scope)[1]} <code>{scopeName(scope)}</code></li>)}</ul></div>)}
               <div className="dz-google-actions"><button className="dz-center-small-button" type="button" disabled={busy} onClick={()=>setReviewGoogle(false)}>Edit permissions</button>
                 <button className="dz-google-primary" type="button" disabled={busy||!ready} onClick={()=>void connectWorkspace()}>Continue to Google</button></div>

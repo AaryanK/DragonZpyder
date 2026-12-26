@@ -206,3 +206,11 @@ html .dz-center-rail{min-height:0;overflow-y:auto}
 .dz-google-review:focus-visible{outline:2px solid var(--center-accent);outline-offset:3px}
 #app-shell.dz-luminous-v4 .dz-google-setup .dz-google-primary{background:var(--center-ink);color:var(--center-bg);border-color:var(--center-ink)}
 #app-shell.dz-luminous-v4 .dz-google-setup .dz-google-primary:not(:disabled):hover{filter:brightness(.94)}
+.dz-google-progress{list-style:none;padding:0;margin:0;display:grid;gap:8px}
+.dz-google-progress li{display:flex;align-items:center;justify-content:space-between;gap:12px;min-width:0;padding:10px 0;border-top:1px solid var(--center-line);font-size:13px;line-height:1.4}
+.dz-google-progress li>span:first-child{display:grid;gap:4px;min-width:0}
+.dz-google-progress small{color:var(--center-muted);font-size:12px}
+.dz-google-progress li>span:last-child{text-align:end;overflow-wrap:anywhere}
+.dz-google-progress li li{display:list-item;list-style:disc;border:0;padding:4px 0;line-height:1.4}
+.dz-google-progress details summary{cursor:pointer;min-height:32px;padding:5px 0;box-sizing:border-box}
+.dz-google-progress details ul{padding-inline-start:18px;margin:0}

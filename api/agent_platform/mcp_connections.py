@@ -698,6 +698,30 @@ class OAuthConnectionManager:
             if own:
                 await http.aclose()
 
+    async def cancel_google_web_attempt(self, *, owner: str, session_secret: str,
+                                        provider_id: str, attempt_id: str) -> bool:
+        """Invalidate exactly one pending same-session Google web OAuth attempt.
+
+        The digest is a cancellation reference only, never an authorization
+        credential. A callback that already atomically claimed the attempt wins;
+        report unknown rather than authorizing a retry while it may be exchanging.
+        """
+        require_gate()
+        from .google_workspace_mcp import provider_is_google
+        provider = reviewed_providers().get(provider_id)
+        if (not owner or not 20 <= len(session_secret) <= 128 or not provider
+                or not provider_is_google(provider)
+                or not re.fullmatch(r"[a-f0-9]{64}", attempt_id)):
+            raise ConnectionDenied("Invalid pending OAuth attempt")
+        native_filter = " AND native_challenge IS NULL"
+        async with self.pool.acquire() as db:
+            row = await db.fetchrow(
+                """DELETE FROM dz_mcp_oauth_attempts WHERE state_hash=$1
+                   AND owner_id=$2 AND session_hash=$3 AND provider_id=$4
+                   AND expires_at>now()""" + native_filter + " RETURNING state_hash",
+                attempt_id, owner, _digest(session_secret), provider_id)
+        return row is not None
+
     async def finish(self, *, owner: str, session_secret: str, state: str,
                      code: str, issuer_response: str | None = None) -> dict:
         require_gate()
