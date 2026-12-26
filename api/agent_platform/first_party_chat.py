@@ -4710,14 +4710,15 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                     await native.verify_authority(user,session_hash)
                     from .mcp_connections import reviewed_providers
                     from .mcp_managed_catalog import automatic_chat_accounts
-                    from .native_dag import proposal_mcp_inventory
+                    from .native_dag import proposal_mcp_inventory,ProposalMcpInventory
                     rows=await manager.list_connections(user)
                     policies=reviewed_providers()
                     available=automatic_chat_accounts(rows,chosen,policies,
                         selected_only=payload.mcp_connection_mode=="selected_only")
                     # Never widen the original request's discovery ceiling.
                     current=proposal_mcp_inventory(rows,chosen,[a for a in available if a in automatic],policies)
-                    return {a:names & workflow_draft_mcp[a] for a,names in current.items() if a in workflow_draft_mcp}
+                    return ProposalMcpInventory({a:names & workflow_draft_mcp[a] for a,names in current.items() if a in workflow_draft_mcp},
+                        google_aliases=current.google_aliases | getattr(workflow_draft_mcp,"google_aliases",frozenset()))
 
                 async def prepare_workflow_draft(kind,plan,cron=None):
                     if kind=="finite" and recurring_consent:
@@ -4799,6 +4800,8 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                             response=native.as_json(row["response"])
                             record=response.get("workflow_draft") or native.as_json(row["workflow_recovery_draft"])
                             plan=_validate_workflow_draft(record,confirmation_id,conversation_id)
+                            from .native_dag import preflight_mcp_plan
+                            await preflight_mcp_plan(plan,manager,user)
                             await authorize_workflow_activation(record["kind"],confirmation_id,"confirm")
                             workflow_choice["kind"]=record["kind"]
                             if record["kind"]=="cron":
@@ -5088,15 +5091,15 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                         user,authorize_discovery,_conversation_db,request.app.state,payload.request_id,
                         tuple(payload.attachment_ids),run_telemetry),REGISTRY.declarations(scope),discovery=True)
                     from .native_dag import mixed_enabled
-                    if mixed_enabled() and automatic and not chosen:
+                    if mixed_enabled() and (chosen or automatic):
                         current=await current_workflow_draft_mcp()
-                        selected=[alias for alias in automatic if current.get(alias)]
+                        selected=[alias for alias in (chosen or automatic) if current.get(alias)]
                         if selected:
                             from .mcp_managed_catalog import MCP_READ_WORKFLOW_CONTRACTS
                             # These bound objects are used only by workflow discovery to
                             # describe schemas, not inserted into the foreground harness.
                             scheduled=await managed_catalog_tools(manager=manager,owner=user,
-                                selected_account_ids=selected,scheduled=True,authorize=authorize_discovery)
+                                selected_account_ids=selected,scheduled=True,authorize=authorize_discovery,finite_dag=True)
                             candidates.extend(t for t in scheduled if t.name in MCP_READ_WORKFLOW_CONTRACTS)
                     if artifacts.enabled():
                         candidates.extend(artifacts.native_tools(_conversation_db,owner=user,

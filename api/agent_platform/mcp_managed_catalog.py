@@ -22,6 +22,7 @@ from .mcp_broker import (
     discover_granted_mcp_tools, input_schema, schema_digest,
     invoke_granted_mcp_tool, tool_alias,
 )
+from .google_workspace_mcp import scheduled_read_names, provider_is_google
 from .mcp_connections import (ConnectionDenied, OAuthConnectionManager, reviewed_providers,
                               mcp_denial_code, mcp_denial_contract)
 
@@ -64,12 +65,15 @@ def _log_operation_failure(kind, outcome, code, key):
 class ManagedMcpRunCatalog(McpRunCatalog):
     def __init__(self, entries, *, owner: str, manager: OAuthConnectionManager,
                  scheduled: bool, authorize=None,durable_grant=None,conversation_id=None,
-                 automatic_account_ids=(),routine_request=None,telemetry=None,app_results=None,app_policies=None,public_entries=(),origin_request_id=None,workspace_cards=None):
+                 automatic_account_ids=(),routine_request=None,telemetry=None,app_results=None,app_policies=None,public_entries=(),origin_request_id=None,workspace_cards=None,finite_dag=False):
         super().__init__(entries)
         self.owner = owner
         self.telemetry = telemetry
         self.manager = manager
         self.scheduled = scheduled
+        self.finite_dag = finite_dag
+        if finite_dag and (not scheduled or authorize is None):
+            raise ConnectionDenied("Finite DAG requires current workflow authority")
         self.conversation_id = conversation_id
         self._authorize = authorize
         self._automatic_accounts = frozenset(automatic_account_ids)
@@ -194,6 +198,7 @@ class ManagedMcpRunCatalog(McpRunCatalog):
             if fresh != selected or fresh.headers:
                 raise ConnectionDenied("Public MCP grant changed", code="mcp_policy_denied")
             return fresh
+        finite_google=False
         if self.scheduled:
             # Recheck unattended-specific policy, not just ordinary read
             # approval. The reviewed provider may change during a wake.
@@ -201,7 +206,8 @@ class ManagedMcpRunCatalog(McpRunCatalog):
             record=next((x for x in records if x["connection_id"]==provider_id
                          and x["status"]=="active"),None)
             provider=reviewed_providers().get(record["provider_id"]) if record else None
-            if not provider or tool_name not in provider.scheduled_tools:
+            finite_google=bool(provider and self.finite_dag and provider_is_google(provider))
+            if not provider or (finite_google and self._durable_accounts) or tool_name not in scheduled_read_names(provider,record.get("scopes",()),finite_dag=self.finite_dag):
                 raise ConnectionDenied("Unattended capability no longer approved", code="mcp_policy_denied")
         if self._durable_accounts:
             from .mcp_durable_grants import verify_connector
@@ -212,6 +218,7 @@ class ManagedMcpRunCatalog(McpRunCatalog):
         grant = await self.manager.grant(
             owner=self.owner, alias=provider_id, capability=tool_name,
             authorized=True,
+            **({"finite_dag_read": True} if finite_google else {}),
             **({"automatic_chat": True} if provider_id in self._automatic_accounts else {}),
         )
         if self._durable_accounts:
@@ -227,7 +234,7 @@ class ManagedMcpRunCatalog(McpRunCatalog):
             dict(grant.headers), sort_keys=True).encode()).hexdigest()
         return (self.owner, self.scheduled, provider_id, tool_name, grant.url,
                 grant.sdk_mode, tuple(sorted(grant.allowed_hosts)),
-                tuple(sorted(grant.capability_ids)), fingerprint)
+                tuple(sorted(grant.capability_ids)), fingerprint, self.finite_dag)
 
     async def _resolve(self, provider_id: str, tool_name: str, *, cached_only=False):
         from .mcp_network_boundary import RestrictedTool
@@ -1163,7 +1170,7 @@ async def managed_catalog_tools(
     selected_account_ids: list[str], scheduled: bool = False,
     objective: str | None = None, authorize=None,durable_grant=None,conversation_id=None,telemetry=None,
     automatic_account_ids=(),routine_request=None,live_actions=None,app_results=None,public_entries=(),
-    action_only_account_ids=(),origin_request_id=None,workspace_cards=None,artifact_context=None,recovery_scope=None,
+    action_only_account_ids=(),origin_request_id=None,workspace_cards=None,artifact_context=None,recovery_scope=None,finite_dag=False,
 ) -> list:
     started=monotonic()
     outcome="unknown"
@@ -1174,7 +1181,7 @@ async def managed_catalog_tools(
             selected_account_ids=selected_account_ids,scheduled=scheduled,objective=objective,
             authorize=authorize,durable_grant=durable_grant,conversation_id=conversation_id,telemetry=telemetry,
             automatic_account_ids=automatic_account_ids,routine_request=routine_request,live_actions=live_actions,app_results=app_results,public_entries=public_entries,
-            action_only_account_ids=action_only_account_ids,origin_request_id=origin_request_id,workspace_cards=workspace_cards,artifact_context=artifact_context,recovery_scope=recovery_scope)
+            action_only_account_ids=action_only_account_ids,origin_request_id=origin_request_id,workspace_cards=workspace_cards,artifact_context=artifact_context,recovery_scope=recovery_scope,finite_dag=finite_dag)
         count=len(tools)
         outcome="returned"
         return tools
@@ -1203,7 +1210,7 @@ async def _managed_catalog_tools(
     selected_account_ids: list[str], scheduled: bool = False,
     objective: str | None = None, authorize=None,durable_grant=None,conversation_id=None,telemetry=None,
     automatic_account_ids=(),routine_request=None,live_actions=None,app_results=None,public_entries=(),
-    action_only_account_ids=(),origin_request_id=None,workspace_cards=None,artifact_context=None,recovery_scope=None,
+    action_only_account_ids=(),origin_request_id=None,workspace_cards=None,artifact_context=None,recovery_scope=None,finite_dag=False,
 ) -> list:
     """Only a trusted, authenticated caller may choose account IDs.
 
@@ -1212,6 +1219,8 @@ async def _managed_catalog_tools(
     Foreground actions use the separate live-discovery/consent and approval path;
     scheduled runs use separately authorized read capabilities.
     """
+    if finite_dag and (not scheduled or authorize is None):
+        raise ConnectionDenied("Finite DAG requires current workflow authority", code="mcp_policy_denied")
     if len(selected_account_ids) > 10 or len(set(selected_account_ids)) != len(selected_account_ids):
         raise ConnectionDenied("Ambiguous or excessive account selections", code="mcp_catalog_denied")
     automatic = frozenset(automatic_account_ids)
@@ -1264,7 +1273,9 @@ async def _managed_catalog_tools(
             primitives.extend((alias,"prompt",name) for name in sorted(provider.prompt_names))
         if app_results is not None and not scheduled and provider.sdk_mode=="sdk_auto" and provider.provider_id not in {"operly","consensus"}:
             app_policies[alias]=frozenset(uri for uri in provider.resource_uris if uri.startswith("ui://"))
-        names = provider.scheduled_tools if scheduled else provider.readonly_tools
+        names = scheduled_read_names(provider,record.get("scopes",()),finite_dag=finite_dag) if scheduled else provider.readonly_tools
+        if finite_dag and provider_is_google(provider) and durable_grant is not None:
+            raise ConnectionDenied("Google reads require finite session authority", code="mcp_policy_denied")
         if durable_grant is not None:
             from .mcp_durable_grants import verify_connector
             await verify_connector(manager,owner,scoped[alias])
@@ -1284,7 +1295,7 @@ async def _managed_catalog_tools(
     catalog = ManagedMcpRunCatalog(
         entries, owner=owner, manager=manager, scheduled=scheduled, authorize=authorize,durable_grant=durable_grant,
         conversation_id=None if scheduled else conversation_id,telemetry=telemetry,
-        automatic_account_ids=automatic,routine_request=routine_request,app_results=app_results,app_policies=app_policies,public_entries=public_entries,origin_request_id=origin_request_id,workspace_cards=workspace_cards,
+        automatic_account_ids=automatic,routine_request=routine_request,app_results=app_results,app_policies=app_policies,public_entries=public_entries,origin_request_id=origin_request_id,workspace_cards=workspace_cards,finite_dag=finite_dag,
     )
     catalog._artifact_context = artifact_context if not scheduled and authorize is not None and routine_request is not None else None
     catalog._recovery_scope=recovery_scope

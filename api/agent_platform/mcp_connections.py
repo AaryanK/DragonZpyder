@@ -1042,10 +1042,10 @@ class OAuthConnectionManager:
         return tokens
 
     async def grant(self, *, owner: str, alias: str, capability: str,
-                    authorized: bool, automatic_chat: bool = False) -> "McpGrant":
+                    authorized: bool, automatic_chat: bool = False, finite_dag_read: bool = False) -> "McpGrant":
         """Resolve live DB + OAuth authority for ONE separately approved tool read."""
         return await self._grant(owner=owner,alias=alias,capability=capability,authorized=authorized,
-                                 automatic_chat=automatic_chat)
+                                 automatic_chat=automatic_chat,finite_dag_read=finite_dag_read)
 
     async def grant_primitive(self,*,owner:str,alias:str,kind:str,identifier:str,authorized:bool,automatic_chat:bool=False):
         """Resolve a distinct reviewed resource/prompt grant; never authorizes tools."""
@@ -1156,7 +1156,7 @@ class OAuthConnectionManager:
                                  automatic_chat=automatic_chat,dynamic_action=True,foreground_action=foreground_action)
 
     async def _grant(self,*,owner,alias,capability,authorized,primitive_kind=None,action=False,automatic_chat=False,
-                     catalog=False,dynamic_action=False,foreground_action=False):
+                     catalog=False,dynamic_action=False,foreground_action=False,finite_dag_read=False):
         require_gate()
         if not authorized:
             raise ConnectionDenied("DragonZpyder capability policy denied", code="mcp_policy_denied")
@@ -1208,6 +1208,9 @@ class OAuthConnectionManager:
                 app_required=dict(provider.app_permissions).get(capability) if action else None
                 if action and ((not required and not app_required) or not required<=set(row["granted_scopes"])):
                     raise ConnectionDenied("Required action scopes unavailable", code="mcp_scope_mismatch")
+                from .google_workspace_mcp import scheduled_read_names
+                if finite_dag_read and capability not in scheduled_read_names(provider, row["granted_scopes"], finite_dag=True):
+                    raise ConnectionDenied("Finite DAG read scope unavailable", code="mcp_scope_mismatch")
                 tokens = self.cipher.open(owner, alias, row["encrypted_tokens"])
                 if automatic_chat and tokens.get("automatic_chat") is not True:
                     raise ConnectionDenied("Automatic chat access is not authorized", code="mcp_consent_denied")
@@ -1218,6 +1221,8 @@ class OAuthConnectionManager:
                     tokens = await self._refresh_locked(db, row, owner, alias, tokens, provider)
         if tokens is None:
             raise ConnectionDenied("OAuth access expired; reconnect required", code="mcp_reconnect_required")
+        if finite_dag_read and capability not in scheduled_read_names(provider,tokens.get("scope",()),finite_dag=True):
+            raise ConnectionDenied("Finite DAG read scope revoked or reduced", code="mcp_scope_mismatch")
         if automatic_chat and provider.requested_scopes and not set(tokens.get("scope",[])) & set(provider.requested_scopes):
             raise ConnectionDenied("No current reviewed provider scope for automatic access", code="mcp_scope_mismatch")
         if action and not required<=set(tokens.get("scope",[])):

@@ -13,6 +13,7 @@ REVOKE = "https://oauth2.googleapis.com/revoke"
 SECRET_ENV = "DZ_GOOGLE_WORKSPACE_CLIENT_SECRET"
 CLIENT_ID_ENV = "DZ_GOOGLE_WORKSPACE_CLIENT_ID"
 ENABLE_ENV = "DRAGONZPYDER_GOOGLE_WORKSPACE_MCP_ENABLED"
+FINITE_DAG_READ_ENV = "DRAGONZPYDER_GOOGLE_WORKSPACE_FINITE_DAG_READS_ENABLED"
 SCOPE_PREFIX = "https://www.googleapis.com/auth/"
 # Each service gets a separate connection and scope set; no blanket Google grant.
 SERVICES = {
@@ -42,6 +43,31 @@ READ_TOOLS = {
     "people": ("get_user_profile", "search_contacts", "search_directory_people"),
 }
 
+# Explicit finite DAG read policy: no automatic OAuth/recurring grant and no
+# name-based inference of safe methods. Existing provider scopes only.
+FINITE_DAG_READS = {
+    "gmail": {name: ("gmail.readonly", "gmail.modify")
+              for name in ("search_threads", "get_thread", "get_message")},
+    "calendar": {
+        "list_calendars": ("calendar.calendarlist.readonly",),
+        "list_events": ("calendar.events.readonly", "calendar.events"),
+        "get_event": ("calendar.events.readonly", "calendar.events"),
+    },
+}
+
+
+def scheduled_read_names(provider, scopes, *, finite_dag=False):
+    """Current exact scheduled-read policy, never a grant or a token refresh."""
+    if not provider_is_google(provider):
+        return frozenset(provider.scheduled_tools)
+    if not finite_dag or os.getenv(FINITE_DAG_READ_ENV) != "1":
+        return frozenset()
+    policy = FINITE_DAG_READS.get(provider.provider_id[6:], {})
+    return frozenset(name for name, allowed in policy.items()
+                     if name in provider.readonly_tools and
+                     any(SCOPE_PREFIX + scope in scopes for scope in allowed))
+
+
 def endpoint(service):
     return "https://" + SERVICES[service][0] + ".googleapis.com/mcp/v1"
 
@@ -51,7 +77,7 @@ def is_google_workspace(provider_id, issuer, resource):
             resource == endpoint(provider_id[6:]))
 
 def provider_is_google(provider):
-    return is_google_workspace(provider.provider_id, provider.issuer, provider.mcp_url)
+    return is_google_workspace(getattr(provider, "provider_id", None), getattr(provider, "issuer", None), getattr(provider, "mcp_url", None))
 
 def provider_rows():
     if os.getenv(ENABLE_ENV) != "1":

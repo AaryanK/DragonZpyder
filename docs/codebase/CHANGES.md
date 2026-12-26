@@ -1,5 +1,16 @@
 # Codebase change records
 
+## 2026-12-26 — Reviewed Google finite DAG reads
+
+- `api/agent_platform/google_workspace_mcp.py`: Define exact pinned service/name/scope policy, separate default-off finite DAG gate; keep recurring/background capability manifests unchanged.
+- `api/agent_platform/mcp_connections.py`: Check finite Google read policy under owner/alias lock before credential refresh and again against refreshed scopes; deny foreign, revoked or reduced grants.
+- `api/agent_platform/mcp_managed_catalog.py`: Admit exact finite reviewed reads only from authenticated current owner scope; keep reusable durable grants and foreground discovery independent; isolate schema cache modes.
+- `api/agent_platform/native_dag.py`: Scope proposals to exact reviewed reads; reject Google writes until a dedicated private effect contract exists, recheck before dispatch and node execution.
+- `api/agent_platform/native_workflows.py`: Apply finite MCP preflight to authenticated direct creation before scheduling.
+- `api/agent_platform/first_party_chat.py`: Bind exact finite read catalog for explicit or unique opted-in accounts and recheck frozen confirmation before scheduling.
+- `api/tests/test_google_workspace_mcp.py`: Verify pinned profiles, default-off finite scope, no recurring promotion, exact unique proposal selection/revocation.
+- `api/tests/test_mcp_connections.py`: Verify actual owner-scoped grant denies unsupported, foreign, revoked and narrowed refresh scopes without provider calls.
+
 ## 2026-12-26 — Versioned native platform and bounded media DAG adapters
 
 - `api/agent_platform/platform_capabilities.py`: Add versioned reviewed native capability descriptors and exact literal read/write adapters; reuse owner-scoped Projects, Tasks, Files services and stable private project identity.

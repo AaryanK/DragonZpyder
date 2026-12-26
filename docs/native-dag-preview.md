@@ -353,3 +353,56 @@ and independent checkpoint/recovery, unreviewed native/provider capabilities,
 recurring/event DAGs, shared mutable workspace conflict resolution, full remote
 business-effect reconciliation, live soak and operator approval. A foreground
 tool schema does not establish durable replay, billing or authorization policy.
+
+
+## Google Workspace finite DAG read qualification (separate gate)
+
+The default-off API flag `DRAGONZPYDER_GOOGLE_WORKSPACE_FINITE_DAG_READS_ENABLED=1`
+adds **only** Gmail search_threads/get_thread/get_message and Calendar
+list_events/get_event/list_calendars to the finite, exact, reviewed catalog.
+Each operation requires its corresponding existing OAuth scope (not merely
+some Google scope). It does not broaden provider scopes, ordinary foreground
+tool grants, recurring/event eligibility or independent durable connector
+grants. The original authenticated session and per-node lease must remain
+current; automatic unique account discovery is only proposal inventory, not
+authority. Frozen confirmation and worker execution each recheck current
+owner/account and policy. A refresh reducing scopes is denied before dispatch;
+the existing single-flight token refresh and no blind replay remain.
+
+Google's published Docs MCP tool set provides read_doc/update_doc, not
+create_doc. Drive create_file can convert text into a Google document but that
+is a separate provider action; this increment has no reviewed pre-dispatch
+privacy/ACL guarantee or cross-provider immutable document identity and
+readback contract. All Google DAG writes are therefore explicitly denied
+before proposal/dispatch; no generic action may substitute. Qualification
+requires reviewed blank creation (no private content), permissions readback
+proving owner-only ACL before any content dispatch, exact same-account identity
+and reviewed Docs update contract, independent content/ACL readback, denial
+and uncertain-write fence. Do not retry uncertain creation. A native private
+artifact may be offered separately, clearly not a Google Doc. See Google's
+[tool inventory](https://developers.google.com/workspace/guides/mcp-server-tools)
+and [Drive create_file](https://developers.google.com/workspace/drive/api/reference/mcp/tools_list/create_file).
+
+Production acceptance sequence (not live qualification):
+1. Verify exact tested deployment, known healthy API/Web/Worker; verify recoverable
+   backup, additive DAG/interval schema and artifact/media-ledger migrations as
+   applicable. Preserve old serial behavior and default-off new features.
+2. Verify pure fork/join changed input 1705−1019=686 versus prior 1500−950=550,
+   with dependency-bound results, independent overlap and expected conditional skip.
+3. With explicit owner-authorized flag changes and separate metered test approval,
+   propose Gmail+Calendar parallel reads of synthetic owner-controlled data, then
+   isolated Computer Python using persisted parent outputs, and optionally a
+   native private artifact with exact manifest. Review exact account aliases,
+   scopes, delayed node and costs before confirming once. No external sends.
+   Google Doc remains blocked until separately qualified as above.
+4. Separate inference/artifact/native/media tests require their own default-off
+   flags and existing metering/authorization gates, exact approved calls,
+   aggregate quota, immutable receipts and independent output readback.
+5. Verify declined approval, revoked/missing/wrong account, reduced token scope,
+   expired original authority, cancellation, duplicate wake and ambiguous
+   provider effect denial; no unwarranted provider calls or repeat writes.
+6. Capture proposal latency, every node attempt duration, overlapping intervals,
+   first causal error, provider receipts, budget and billed usage; compare before
+   after. Roll back by disabling only the new capability flag, leave ledgers intact,
+   stop new admissions, and never replay uncertain effects. No production flag,
+   schema migration, paid operation or live provider request was made here.
