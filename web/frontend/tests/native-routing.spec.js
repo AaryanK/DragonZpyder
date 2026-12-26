@@ -1030,6 +1030,7 @@ test("V4 account appearance reads remote revision and updates through same-origi
   await expect(page.locator("html")).toHaveAttribute("data-workspace-theme","dark");
   await expect(page.locator("html")).toHaveAttribute("data-v4-nav","top");
   await expect.poll(()=>page.evaluate(()=>document.documentElement.style.getPropertyValue("--v4-pref-accent"))).toBe("#eab308");
+  if(await page.getByRole("button",{name:"More chat actions"}).isVisible())await page.getByRole("button",{name:"More chat actions"}).click();
   await page.locator("#workspace-theme-toggle").click();
   await expect(page.locator("html")).toHaveAttribute("data-workspace-theme","light");
   expect(updates).toEqual([{expected_revision:1,patch:{theme:"light"}}]);
@@ -2828,7 +2829,14 @@ test("fresh native response adapts the workspace without a click and cancel resp
  await expect(page.getByRole("region",{name:"Activity",exact:true})).toBeVisible();
  await controls.getByRole("button",{name:"Cancel",exact:true}).click();
  await expect(controls).toHaveCount(0);
- await expect(page.getByRole("button",{name:"Manual",exact:true})).toBeVisible();
+ const manual=page.getByRole("button",{name:"Manual",exact:true});
+ await expect(manual).toBeVisible();
+ await expect(manual).toHaveAttribute("aria-pressed","true");
+ await expect(page.getByRole("button",{name:"More chat actions"})).toHaveAttribute("aria-expanded","false");
+ await page.setViewportSize({width:390,height:844});
+ await expect(manual).toBeVisible();
+ await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
+ await page.setViewportSize({width:1560,height:900});
  await send("Show the next task.");
  await expect(page.getByText("Task result 2",{exact:true})).toBeVisible();
  await expect(controls).toHaveCount(0);
@@ -2978,7 +2986,7 @@ test("recorded MCP app result adapts once, loads actual SDK data, stages context
  await page.reload();
  await expect(page.getByText("Completed app read",{exact:true})).toBeVisible();
  await expect(controls).toHaveCount(0);expect(opens).toBe(1);
- await page.getByRole("button",{name:"Preview research desk"}).click();
+ {const action=page.getByRole("button",{name:"More chat actions"});if(await action.isVisible())await action.click();await page.getByRole("button",{name:"Preview research desk"}).click();}
  await controls.getByText("Customize layout",{exact:true}).click();
  await controls.getByRole("combobox",{name:"Preview a workspace preset"}).selectOption("apps");
  await expect(result).toBeVisible();
@@ -3023,7 +3031,7 @@ test("separate Web sessions reconcile shared project revisions without overwriti
   await Promise.all([a.goto("/app"),b.goto("/app")]);
   for(const page of [a,b])await expect(page.getByText("Shared conversation",{exact:true})).toBeVisible();
   const ca=a.getByRole("region",{name:"Workspace layout controls"}),cb=b.getByRole("region",{name:"Workspace layout controls"});
-  for(const page of [a,b])await page.getByRole("button",{name:"Preview research desk"}).click();
+  for(const page of [a,b]){const action=page.getByRole("button",{name:"More chat actions"});if(await action.isVisible())await action.click();await page.getByRole("button",{name:"Preview research desk"}).click();}
   await expect(ca).toContainText("Project: Shared project");await expect(cb).toContainText("Project: Shared project");
   // A preview can precede membership retrieval; explicit rebase establishes
   // the loaded revision without changing its intended layout.
@@ -4491,6 +4499,7 @@ test("Russian shell is readable on a narrow viewport and offline draft is not di
 
 
 test("long chat title and fixed mobile destinations remain reachable across themes and viewport widths",async({page},testInfo)=>{
+ test.setTimeout(60_000);
  const cid="00000000-0000-4000-8000-000000000911";
  const title="Synthetic DZQA-4FBD-SPEECH: use native speech synthesis capability to read this unusually long conversation title, without covering any controls";
  const snapshot={revision:1,preferences:{locale:"en",fontScale:125,theme:"light"}};
@@ -4512,8 +4521,7 @@ test("long chat title and fixed mobile destinations remain reachable across them
    await page.setViewportSize({width,height:width<750?844:900});
    for(const theme of ["light","dark"]){
      await page.evaluate(v=>document.documentElement.dataset.workspaceTheme=v,theme);
-     if(width<=820)await expect(header.getByRole("button",{name:"More chat actions"})).toBeVisible();
-     else await expect(header.getByRole("button",{name:"More chat actions"})).toHaveCount(0);
+     await expect(header.getByRole("button",{name:"More chat actions"})).toBeVisible();
      await expect.poll(()=>header.evaluate(el=>{
        const parent=el.getBoundingClientRect(),title=el.querySelector(".workspace-breadcrumb strong").getBoundingClientRect();
        const buttons=[...el.querySelectorAll("button")].filter(b=>b.getClientRects().length&&getComputedStyle(b).visibility==="visible").map(b=>b.getBoundingClientRect());
@@ -4523,7 +4531,7 @@ test("long chat title and fixed mobile destinations remain reachable across them
          buttons.every((a,i)=>buttons.slice(i+1).every(b=>!overlap(a,b)));
      })).toBe(true);
      await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
-     if(width<=820){
+     {
        const more=header.getByRole("button",{name:"More chat actions"});
        await more.focus();await page.keyboard.press("Enter");
        await expect(more).toHaveAttribute("aria-expanded","true");
