@@ -27,6 +27,8 @@ Read [repository instructions](../../../AGENTS.md) and [codebase navigation](../
 - [20261126_agent_media_attempts.sql](20261126_agent_media_attempts.sql): Persist exact media invocation IDs and metered gateway receipts.
 - [20261126_computer_admission.sql](20261126_computer_admission.sql): Persist durable VM exposure and cleanup states.
 - [20261126_native_workflows.sql](20261126_native_workflows.sql): Store immutable finite workflow plan, authority reference, phase cursor and receipts.
+- [20261225_native_dag.sql](20261225_native_dag.sql): Opt-in native DAG node/attempt ledger in conversation DB.
+- [20261226_native_dag_execution_intervals.sql](20261226_native_dag_execution_intervals.sql): Nullable measured pure-chain execution start/finish evidence, distinct from historical claim and settlement times. Reviewed API startup applies these two additive DAG migrations when explicitly enabled; see [rollout and rollback](../../../docs/native-dag-preview.md).
 
 ## OpenRouter-only voice (preferred gated transport)
 

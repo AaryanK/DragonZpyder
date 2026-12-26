@@ -440,6 +440,9 @@ test("DAG graph renders fork join, recorded concurrent states, diagnostics and l
     node("left",version?"completed":"running",{started_at:time,finished_at:version?later:null}),
     node("right",version?"failed":"running",{started_at:time,finished_at:version?later:null,error_code:version?"chain_step_failed":null}),
     node("join",version?"blocked":"pending"),node("independent",version?"skipped":"pending")
+  ],node_attempts:[
+    {phase_id:"left",attempt_ref:"att_"+"1".repeat(32),attempt_number:1,state:version?"completed":"running",claimed_at:time,settled_at:version?later:null,execution_started_at:version?"2026-12-25T00:00:00.999900Z":null,execution_finished_at:version?"2026-12-25T00:00:01.000050Z":null},
+    {phase_id:"right",attempt_ref:"att_"+"2".repeat(32),attempt_number:1,state:version?"failed":"running",claimed_at:time,settled_at:version?later:null,execution_started_at:version?"2026-12-25T00:00:01Z":null,execution_finished_at:version?"2026-12-25T00:00:03Z":null}
   ],objective_verified:false}});});
   await page.goto("/app");
   await page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Tasks",exact:true}).click();
@@ -452,6 +455,7 @@ test("DAG graph renders fork join, recorded concurrent states, diagnostics and l
   await expect(graph.locator("[data-node-id=right]")).toHaveAttribute("data-level","1");
   await expect(graph.locator("[data-from=right][data-to=join]")).toBeAttached();
   await expect(analysis.getByText("2 nodes reported running in the same recorded snapshot.")).toBeVisible();
+  await expect(analysis.getByText(/No overlapping chain execution intervals recorded yet/)).toBeVisible();
   await expect(analysis.getByRole("progressbar")).toHaveAttribute("value","1");
   const selected=analysis.getByRole("article",{name:"Selected node details"});
   await graph.getByRole("button",{name:"Calculate costs · Running"}).focus();
@@ -467,9 +471,14 @@ test("DAG graph renders fork join, recorded concurrent states, diagnostics and l
   await expect(selected.getByRole("heading",{name:"Calculate costs",exact:true})).toBeVisible();
   await expect(selected.getByText("chain_step_failed")).toBeVisible();
   await expect(selected.getByText("4.0 s")).toBeVisible();
+  await expect(selected.getByText("2.0 s")).toBeVisible();
+  await expect(selected.getByText("att_"+"2".repeat(32))).toBeVisible();
+  await expect(analysis.getByText(/Recorded chain execution intervals overlap for distinct nodes/)).toBeVisible();
   await expect(analysis.getByRole("progressbar")).toHaveAttribute("value","5");
   await analysis.getByRole("button",{name:/Calculate sales Completed/}).click();
   await expect(selected.getByText("Sales result 42")).toBeVisible();
+  await expect(selected.getByText("0.150 ms")).toBeVisible();
+  await expect(selected.getByText("2026-12-25T00:00:01.000050Z")).toBeVisible();
   await expect(selected.getByText("eval",{exact:true})).toBeVisible();
   await page.setViewportSize({width:390,height:844});
   await expect(graph.getByRole("region",{name:"Scrollable dependency diagram"})).toBeVisible();
