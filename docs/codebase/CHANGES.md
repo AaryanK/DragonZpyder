@@ -6516,3 +6516,5 @@ Production acceptance after PR #387 showed repeated schema failures, including p
 - `api/tests/test_openrouter_voice.py`: Real PostgreSQL voice canonical reply/TTS/playback from documented terminal accounting and no TTS/replay on malformed stream; actual three closed-session UTC cap, owner isolation, typed denial and no provider check after local exhaustion.
 - `web/frontend/tests/native-routing.spec.js`: Native session lifecycle preflight and explicit preflight/race quota rejection with no repeat or microphone acquisition when preflight blocked.
 - `docs/first-party-structured-trace.md`: Document upstream terminal accounting shape, safe diagnostic metadata and unchanged quota semantics.
+
+- `docs/codebase/HUMAN_CAPABILITY_PARITY.json`: Review the exact authenticated availability route as a human/session-protocol read, not independent capability authority.
