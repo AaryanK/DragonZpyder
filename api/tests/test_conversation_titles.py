@@ -40,7 +40,14 @@ class FakeDB:
     async def execute(self,query,*args):
         if query.startswith("INSERT INTO"):
             cid,owner,title,*flags=args
-            self.rows[cid]={"owner":owner,"title":title,"pending":flags[0] if flags else False,"request":flags[1] if flags else None}
+            self.rows[cid]={"owner":owner,"title":title,"pending":flags[0] if flags else False,"request":flags[1] if flags else None,"context":flags[2] if len(flags)>2 else None}
+        elif "SET auto_title_pending=false,auto_title_context=NULL" in query:
+            cid,owner,previous=args
+            row=self.rows[cid]
+            if row["owner"]==owner and row["pending"] and row["context"]==previous:
+                row.update(pending=False,context=None)
+                return "UPDATE 1"
+            return "UPDATE 0"
         elif "SET title=$5" in query:
             cid,owner,rid,old,new=args
             row=self.rows[cid]
@@ -52,10 +59,10 @@ class FakeDB:
     async def fetchval(self,query,*args):
         if "information_schema.columns" in query:return True
         if "UPDATE dz_first_party_conversations" in query:
-            cid,owner,title,rid=args
+            cid,owner,title,rid,pending,context,previous=args
             row=self.rows[cid]
-            if row["owner"]==owner and row["pending"]:
-                row.update(title=title,request=rid,pending=False)
+            if row["owner"]==owner and row["pending"] and row["context"]==previous:
+                row.update(title=title,request=rid,pending=pending,context=context)
                 return cid
             return None
         if "SELECT EXISTS" in query:
@@ -64,11 +71,15 @@ class FakeDB:
             return (row["owner"],row["request"],row["title"])==(owner,rid,old)
         raise AssertionError(query)
     async def fetchrow(self,query,*args):
+        if query.startswith("SELECT auto_title_context"):
+            cid,owner=args
+            row=self.rows[cid]
+            return {"auto_title_context":row["context"]} if row["owner"]==owner and row["pending"] else None
         cid,owner,title=args
         row=self.rows[cid]
-        assert "auto_title_pending=false" in query and "auto_title_request_id=NULL" in query
+        assert "auto_title_pending=false" in query and "auto_title_request_id=NULL" in query and "auto_title_context=NULL" in query
         if row["owner"]!=owner:return None
-        row.update(title=title,pending=False,request=None)
+        row.update(title=title,pending=False,request=None,context=None)
         return {"id":cid,"title":title}
 
 
@@ -93,7 +104,7 @@ def test_first_genuine_question_background_agent_summary_and_manual_rename_win(m
         await titles._summarize(**kwargs)
         assert db.rows[cid]["title"]=="Unread Gmail messages"
         messages=model.ainvoke.await_args.args[0]
-        assert model.ainvoke.await_args.kwargs=={"max_tokens":96}
+        assert model.ainvoke.await_args.kwargs=={"max_tokens":titles._TITLE_OUTPUT_TOKENS}
         assert len(messages)==2 and messages[-1].content==seed.semantic_input
         assert authorize.await_count==2
         assert not await titles.claim_first_objective(db,owner=owner,conversation_id=cid,seed=titles.seed_title("Review workflow"),request_id=uuid4())
@@ -241,3 +252,69 @@ def test_workflow_builder_title_uses_only_human_objective_and_preserves_privacy(
     assert titles.seed_title(titles._WORKFLOW_REQUEST_PREFIX + json.dumps(graph)).semantic_input is None
     invalid = titles.seed_title(titles._WORKFLOW_REQUEST_PREFIX + '{"objective":"secret"')
     assert invalid.fallback == "Workflow proposal" and invalid.semantic_input is None
+
+
+@pytest.mark.parametrize("question,generated,expected",[
+    ("What do you know about DragonZpyder from our previous conversations?","DragonZpyder Memory Overview","DragonZpyder memory overview"),
+    ("What do you remember about lighthouse experiments?","Lighthouse Memory Recall","Lighthouse memory recall"),
+    ("Add a new project","New Project Setup","New project setup"),
+    ("How can I improve a sourdough starter?","Sourdough Starter Care","Sourdough starter care"),
+    ("Объясни создание проекта","Как создать проект","Как создать проект"),
+    ("Quiero crear un proyecto para estudiar astronomía","Proyecto de astronomía","Proyecto de astronomía"),
+    ("أريد إنشاء مشروع جديد للتعلم","مشروع جديد للتعلم","مشروع جديد للتعلم"),
+    ("म नयाँ परियोजना बनाउन चाहन्छु","नयाँ परियोजना","नयाँ परियोजना"),
+    ("请创建一个项目","项目创建","项目创建"),
+])
+def test_general_semantic_title_accepts_grounded_benign_title_in_many_languages(question,generated,expected):
+    seed=titles.seed_title(question)
+    assert seed.semantic_input
+    assert titles.valid_generated_title(generated,seed)==expected
+
+
+def test_privacy_and_ungrounded_names_preserved():
+    for question in ("My password is huntertwo","My name is Alice","Мой пароль секрет","我的密码是123456","Mi contraseña es private","كلمة المرور سرية"):
+        seed=titles.seed_title(question)
+        assert seed.semantic_input is None and not seed.refinable
+    seed=titles.seed_title("What do you know about DragonZpyder from our previous conversations?")
+    assert titles.valid_generated_title("Alice on DragonZpyder",seed) is None
+    assert titles.valid_generated_title("DragonZpyder with Alice",seed) is None
+    assert titles.valid_generated_title("Unknown unrelated topic",seed) is None
+    assert titles.valid_generated_title("Gateway token 1234",seed) is None
+    assert "alice" not in (titles.seed_title("Discuss Alice's project").semantic_input or "")
+
+
+def test_refinement_exactly_once_and_manual_rename_fence(monkeypatch):
+    monkeypatch.setattr(titles,"_READY",True)
+    async def check():
+        db=FakeDB(); owner="fixture-owner"; cid=uuid4(); rid=uuid4()
+        @asynccontextmanager
+        async def factory(): yield db
+        seed=titles.seed_title("Add a new project")
+        assert seed.refinable and seed.fallback=="Project creation"
+        assert await titles.create(db,owner=owner,conversation_id=cid,seed=seed,request_id=rid)
+        assert db.rows[cid]["pending"] and db.rows[cid]["context"]==seed.semantic_input
+        first=SimpleNamespace(ainvoke=AsyncMock(return_value=SimpleNamespace(content="Project setup")))
+        binding={"db_factory":factory,"authorize":AsyncMock(),"owner":owner,"conversation_id":cid}
+        await titles._summarize(model=first,seed=seed,request_id=rid,**binding)
+        assert db.rows[cid]["title"]=="Project setup" and db.rows[cid]["pending"]
+        follow=uuid4()
+        assert not await titles.claim_first_objective(db,owner="wrong",conversation_id=cid,seed=titles.seed_title("For our sales dashboard"),request_id=follow)
+        refined=await titles.claim_first_objective(db,owner=owner,conversation_id=cid,seed=titles.seed_title("For our sales dashboard"),request_id=follow)
+        assert refined.semantic_input=="add a new project; for our sales dashboard"
+        assert not db.rows[cid]["pending"] and db.rows[cid]["context"] is None
+        second=SimpleNamespace(ainvoke=AsyncMock(return_value=SimpleNamespace(content="Sales dashboard project")))
+        await titles._summarize(model=second,seed=refined,request_id=follow,**binding)
+        assert db.rows[cid]["title"]=="Sales dashboard project"
+        assert not await titles.claim_first_objective(db,owner=owner,conversation_id=cid,seed=titles.seed_title("For another dashboard"),request_id=uuid4())
+        for prompt in ("Why does the Moon orbit Earth?","My password is private"):
+            other,original_rid=uuid4(),uuid4()
+            await titles.create(db,owner=owner,conversation_id=other,seed=seed,request_id=original_rid)
+            assert not await titles.claim_first_objective(db,owner=owner,conversation_id=other,seed=titles.seed_title(prompt),request_id=uuid4())
+            assert db.rows[other]["title"]==seed.fallback and db.rows[other]["context"] is None and not db.rows[other]["pending"]
+        manual,manual_rid=uuid4(),uuid4()
+        await titles.create(db,owner=owner,conversation_id=manual,seed=seed,request_id=manual_rid)
+        await rename_conversation(db,owner=owner,conversation_id=manual,title="My manual title")
+        assert not await titles.claim_first_objective(db,owner=owner,conversation_id=manual,seed=titles.seed_title("For sales dashboard"),request_id=uuid4())
+        await titles._summarize(model=first,seed=seed,request_id=manual_rid,**{**binding,"conversation_id":manual})
+        assert db.rows[manual]["title"]=="My manual title" and db.rows[manual]["context"] is None
+    asyncio.run(check())

@@ -39,8 +39,9 @@ async def rename_conversation(db, *, owner, conversation_id, title):
         raise HTTPException(422,"Title must contain 1–80 printable characters")
     # Manual rename wins atomically even when an asynchronous generation
     # started earlier. Legacy databases preserve their existing write path.
-    from .conversation_titles import schema_available
+    from .conversation_titles import schema_available,refinement_schema_available
     generation_fence = ",auto_title_pending=false,auto_title_request_id=NULL" if await schema_available(db) else ""
+    if generation_fence and await refinement_schema_available(db):generation_fence+=",auto_title_context=NULL"
     row = await db.fetchrow(
         """UPDATE dz_first_party_conversations SET title=$3""" + generation_fence +
         """ WHERE id=$1 AND owner_id=$2
