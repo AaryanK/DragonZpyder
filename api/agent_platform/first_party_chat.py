@@ -57,6 +57,7 @@ class ChatInput(BaseModel):
     resume_incomplete_request_id: UUID | None = None
     # Aliases must belong to the authenticated user and are rechecked at use.
     mcp_connection_ids: list[str] = Field(default_factory=list, max_length=10)
+    mcp_connection_mode: Literal["automatic", "selected_only"] = "automatic"
 
 
 def _enabled() -> None:
@@ -2445,6 +2446,8 @@ def _fingerprint(payload: ChatInput) -> str:
         exclude.add("interaction_modality")  # preserve existing text request fingerprints
     if payload.execution_strategy=="default":
         exclude.add("execution_strategy")  # preserve existing request fingerprints
+    if payload.mcp_connection_mode=="automatic":
+        exclude.add("mcp_connection_mode")  # preserve legacy automatic request fingerprints
     if not payload.attachment_ids:
         exclude.add("attachment_ids")  # preserve existing ledger fingerprints
     if not payload.automatic_tools:
@@ -4428,11 +4431,13 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         if discover_apps:
             try:
                 require_gate()
-                automatic = automatic_chat_accounts(await manager.list_connections(user), chosen, reviewed_providers())
+                automatic = automatic_chat_accounts(await manager.list_connections(user), chosen, reviewed_providers(),
+                    selected_only=payload.mcp_connection_mode=="selected_only")
                 if recovery_scope is not None:
                     automatic=tuple(a for a in automatic if a in recovery_scope["automatic"])
                 tools.extend(app_directory_tools(manager=manager, owner=user,
                     selected_account_ids=chosen, authorize=authorize_apps,live_actions=live_actions,
+                    selected_only=payload.mcp_connection_mode=="selected_only" or bool(chosen),
                     **({"recovery_accounts":frozenset(recovery_scope["automatic"])} if recovery_scope is not None else {}),
                     **({"public_entries":public_entries} if public_entries else {})))
             except Exception:

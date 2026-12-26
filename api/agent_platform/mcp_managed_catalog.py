@@ -138,6 +138,46 @@ class ManagedMcpRunCatalog(McpRunCatalog):
                 _log_operation_failure(kind, outcome, error_code, key)
 
 
+    def search(self, query: str, *, limit: int = 10) -> list[dict]:
+        """Owner-scoped reviewed read candidates with explicit service identity."""
+        if self.scheduled:
+            return super().search(query, limit=limit)
+        # Retain the existing search query/limit validation.
+        super().search(query, limit=limit)
+        from .tool_relevance import managed_read_rank, terms, has_mutation_intent
+        query_words=terms(query)
+        # Service matches restrict discovery to that reviewed service, not
+        # another account with a similar tool name. Generic marketing terms
+        # never select a provider.
+        generic={"google","workspace","mcp","via","app","service","provider","connect","connected","search","find","lookup","query","list","read","get","view","show","open","inspect","retrieve","fetch","recent","latest","tool"}
+        services={alias:(entry.service_id or alias) for alias,entry in self._entries.items()}
+        exact_services={alias for alias,service in services.items()
+                        if query_words & (terms(service)-generic) or any(
+                            len(word)>=4 and word not in generic and service.endswith(word)
+                            for word in query_words)}
+        matched=exact_services or {alias for alias,entry in self._entries.items()
+                 if query_words & (terms(services[alias]+" "+entry.description)-generic)}
+        entries=self.relevance_entries()
+        if matched:entries=[entry for entry in entries if entry[0] in matched]
+        ranked=managed_read_rank(query, entries)
+        values=[]
+        for index,candidate in enumerate(ranked[:limit]):
+            if candidate.provider_id in self._public_ids:
+                values.append({"provider_id":candidate.provider_id,"tool_name":candidate.tool_name})
+                continue
+            item={"provider_id":candidate.provider_id,"service":services[candidate.provider_id],
+                  "tool_name":candidate.tool_name,"permission":"reviewed_read_only"}
+            # Resolve ONE clearly leading reviewed schema only after the
+            # model asks for relevant reads, never during ordinary greeting.
+            exact=terms(candidate.tool_name) <= query_words
+            unique_lead=len(ranked)==1 or candidate.score>ranked[1].score
+            if index==0 and unique_lead and not has_mutation_intent(query) and (candidate.substantive_overlap>0 or
+                    (candidate.provider_id in matched and (exact or bool(terms(candidate.tool_name)&query_words)
+                         or bool(query_words & {"search","find","lookup","query","list","read","get","view","show","open","inspect","retrieve","fetch","recent","latest"})))):
+                item["resolve_schema"]=True
+            values.append(item)
+        return values
+
     async def _fresh_grant(self, provider_id: str, tool_name: str):
         # Inherited _one enforces the account/tool selection supplied by the
         # signed service; the manager then enforces database ownership, active
@@ -207,8 +247,27 @@ class ManagedMcpRunCatalog(McpRunCatalog):
             _SCHEMA_CACHE.pop(key, None)
         if cached_only:
             raise ConnectionDenied("MCP schema is not cached")
-        tools = await asyncio.wait_for(
-            discover_granted_mcp_tools([grant], max_tools=1), timeout=20)
+        from .mcp_network_boundary import child_failure
+        budget=min(20.0,max(.001,self._deadline-monotonic()))
+        async with asyncio.timeout(budget):
+            for attempt in range(2):
+                try:
+                    tools=await discover_granted_mcp_tools([grant], max_tools=1)
+                    break
+                except Exception as exc:
+                    code=child_failure(exc)
+                    if attempt or self.scheduled or code not in {"transport_connect","transport_timeout","http_server_error"} or monotonic()+1>=self._deadline:
+                        raise
+                    # Metadata-only discovery cannot have effects. Reauthorize
+                    # before retry; never retry permission/schema/provider denials.
+                    reference=hashlib.sha256(("dz-mcp-ops-v1\0"+self.owner+"\0"+provider_id).encode()).hexdigest() if re.fullmatch(r"c[a-f0-9]{30}",provider_id) else None
+                    _log_operation_failure("describe","failed",code,reference)
+                    if self.telemetry is not None:
+                        self.telemetry.record_boundary("mcp_describe","failed",duration_ms=(monotonic()-authorized)*1000,
+                            connection_key=reference,error_code=code)
+                    await asyncio.sleep(.1)
+                    grant=await self._fresh_grant(provider_id,tool_name)
+                    key=self._cache_key(grant,provider_id,tool_name)
         if len(tools) != 1:
             raise ConnectionDenied("Exact selected MCP capability unavailable", code="mcp_schema_rejected")
         tool = tools[0]
@@ -264,6 +323,10 @@ class ManagedMcpRunCatalog(McpRunCatalog):
         if not isinstance(schema_sha256, str) or len(schema_sha256) != 64:
             raise ValueError("Exact schema digest required")
         grant, tool = await self._resolve(provider_id, tool_name)
+        from .mcp_broker import validate_arguments
+        if schema_digest(input_schema(tool)) != schema_sha256:
+            raise ConnectionDenied("MCP schema changed; describe again", code="mcp_schema_rejected")
+        validate_arguments(tool,arguments)
         if self._routine_request and provider_id not in self._public_ids:
             from . import mcp_interactive, mcp_actions
             from .google_workspace_mcp import endpoint, SERVICES
@@ -276,6 +339,7 @@ class ManagedMcpRunCatalog(McpRunCatalog):
                     capability=tool_name,arguments=arguments,conversation_id=self.conversation_id,
                     automatic_chat=provider_id in self._automatic_accounts,
                     routine_request=self._routine_request,provider_read=True,origin_request_id=self._origin_request_id,
+                    **({"expected_schema_sha256":schema_sha256} if grant.isolated else {}),
                     **({"workspace_read_context":workspace_read_context} if workspace_read_context is not None else {}),
                     **({"workspace_preview_run_id":workspace_preview_run_id} if workspace_preview_run_id is not None else {}),
                     **({"recovery_scope":self._recovery_scope} if self._recovery_scope is not None else {}))
@@ -1125,7 +1189,7 @@ async def _managed_catalog_tools(
     if action_only and (not scheduled or authorize is None or durable_grant is not None
                         or not action_only <= set(selected_account_ids)):
         raise ConnectionDenied("Invalid scheduled action account scope", code="mcp_policy_denied")
-    if (automatic and (scheduled or durable_grant is not None or not authorize)
+    if (automatic and (scheduled or durable_grant is not None or not authorize or selected_account_ids)
             or len(automatic) > 100 or automatic.intersection(selected_account_ids)):
         raise ConnectionDenied("Invalid automatic foreground scope", code="mcp_policy_denied")
     if public_entries and (scheduled or authorize is None or durable_grant is not None):
@@ -1137,6 +1201,10 @@ async def _managed_catalog_tools(
         for x in await manager.list_connections(owner) if x["status"] == "active"
     }
     reviewed = reviewed_providers()
+    # The caller's automatic hint is only a ceiling; intersect it with the
+    # new owner inventory, including scope/consent and unambiguous account.
+    if automatic:
+        automatic=automatic.intersection(automatic_chat_accounts(list(active.values()),selected_account_ids,reviewed))
     scoped={x["connection_id"]:x for x in durable_grant["accounts"]} if durable_grant else {}
     if durable_grant is not None and (not scheduled or durable_grant["owner_id"]!=owner or set(scoped)!=set(selected_account_ids)):
         raise ConnectionDenied("Invalid durable MCP grant binding", code="mcp_policy_denied")
@@ -1179,7 +1247,7 @@ async def _managed_catalog_tools(
             McpGrant(alias, provider.mcp_url,
                      frozenset({urlsplit(provider.mcp_url).hostname}),
                      {}, frozenset(names), provider.sdk_mode),
-            frozenset(names), provider.provider_id + " " + provider.description,
+            frozenset(names), provider.provider_id + " " + provider.description, provider.provider_id,
         ))
     if not entries and not live_aliases:
         return []
@@ -1199,8 +1267,16 @@ async def _managed_catalog_tools(
         entry = catalog._entries.get(alias)
         if entry is not None and name in entry.readonly_ids:
             return False
-        return (alias,name) in actions or alias in live_aliases
+        return (alias,name) in actions or (alias in live_aliases and live_actions is not None and (alias,name) in live_actions)
     bound = catalog_tools(catalog, action_describe=action_describe, action_candidate=action_candidate) if action_describe is not None else catalog_tools(catalog)
+    if not scheduled and objective and authorize is not None:
+        hints=catalog.search(objective[:300],limit=3) if objective.strip() else []
+        # Only clearly relevant manifest results enrich the single primitive.
+        # Do not include provider prose, credentials, or arbitrary schemas.
+        routes=[{k:item[k] for k in ("provider_id","service","tool_name")} for item in hints if item.get("resolve_schema")]
+        if routes:
+            search=next(t for t in bound if t.name=="search_tools")
+            search.metadata={**(search.metadata or {}),"dz_mcp_read_routes":routes}
     # No live action or automatic foreground account receives durable authority.
     if scheduled or (selected_account_ids and not automatic and not public_entries):
         bound = [with_workflow_contract(t, MCP_READ_WORKFLOW_CONTRACTS[t.name])
@@ -1213,13 +1289,15 @@ async def _managed_catalog_tools(
     return bound
 
 
-def automatic_chat_accounts(rows, selected_account_ids, reviewed):
+def automatic_chat_accounts(rows, selected_account_ids, reviewed, *, selected_only=False):
     """Pick only an unambiguous explicitly opted-in account per provider.
 
-    A manual selection overrides automatic routing for that provider. Never
-    infer the intended account when several active accounts exist.
+    A nonempty manual selection or explicit selected-only mode is restrictive;
+    never auto-admit other services. Never infer an account when several exist.
     """
     selected = set(selected_account_ids)
+    if selected_only or selected:
+        return ()
     by_provider = {}
     for row in rows:
         if row["status"] == "active" and row["provider_id"] in reviewed:
@@ -1227,7 +1305,9 @@ def automatic_chat_accounts(rows, selected_account_ids, reviewed):
     return tuple(sorted(group[0]["connection_id"] for group in by_provider.values()
                         if len(group) == 1
                         and group[0]["connection_id"] not in selected
-                        and group[0].get("automatic_chat") is True))
+                        and group[0].get("automatic_chat") is True
+                        and (not reviewed[group[0]["provider_id"]].requested_scopes
+                             or bool(set(group[0].get("scopes") or ()) & set(reviewed[group[0]["provider_id"]].requested_scopes)))))
 
 
 async def _advertised_metadata(manager,owner,alias,automatic):
@@ -1269,7 +1349,7 @@ async def _discover_metadata_batch(manager,owner,targets,automatic):
     return await asyncio.gather(*(one(pid,alias) for pid,alias in targets[:2]))
 
 
-def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_actions=None,public_entries=(),recovery_accounts=None):
+def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_actions=None,public_entries=(),recovery_accounts=None,selected_only=False):
     """One bounded metadata retrieval tool, even when no app is connected."""
     from langchain_core.tools import tool, ToolException
     from .tool_relevance import rank_candidates, terms
@@ -1301,7 +1381,7 @@ def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_
             rows = await manager.list_connections(owner)
             active = [r for r in rows if r["status"] == "active"]
             selected = set(selected_account_ids)
-            automatic = set(automatic_chat_accounts(rows, selected, reviewed))
+            automatic = set(automatic_chat_accounts(rows, selected, reviewed,selected_only=selected_only))
             if recovery_accounts is not None:automatic.intersection_update(recovery_accounts)
             public = current_public()
             if not query.strip():
@@ -1309,7 +1389,7 @@ def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_
                 for p in sorted(reviewed.values(),key=lambda p:p.provider_id):
                     accounts=[r for r in active if r["provider_id"]==p.provider_id]
                     eligible=[r for r in accounts if r["connection_id"] in selected|automatic]
-                    access=("available" if len(eligible)==1 else "choose_account" if len(eligible)>1 or len(accounts)>1 else "enable_chat_access" if accounts else "connection_required")
+                    access=("available" if len(eligible)==1 else "choose_account" if len(eligible)>1 or len(accounts)>1 else "not_selected" if accounts and (selected_only or selected) else "enable_chat_access" if accounts else "connection_required")
                     services.append({"service":p.provider_id,"mode":"service_inventory","access":access,
                         "active_accounts":len(accounts),"foreground_write_authorized":len(eligible)==1 and eligible[0].get("automatic_actions") is True,
                         "manage_url":"https://dragonzpyder.xyz/app?panel=connections&provider="+p.provider_id})
@@ -1390,7 +1470,7 @@ def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_
                             r["connection_id"] in automatic]
                 status = ("available" if len(eligible) == 1 else
                           "choose_account" if len(eligible) > 1 or len(accounts) > 1 else
-                          "enable_chat_access" if accounts else "connection_required")
+                          "not_selected" if accounts and (selected_only or selected) else "enable_chat_access" if accounts else "connection_required")
                 if status == "available" and ((kind == "action" and (not action_enabled() or (identifier not in dict(p.approval_tools) and p.sdk_mode!="sdk_auto"))) or
                         (kind in ("resource", "prompt") and not sdk_auto_ready())):
                     status = "runtime_unavailable"
@@ -1424,7 +1504,7 @@ def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_
                 for p in (matches or candidates)[:limit]:
                     accounts=[r for r in active if r["provider_id"]==p.provider_id]
                     eligible=[r for r in accounts if r["connection_id"] in selected|automatic]
-                    access=("available" if len(eligible)==1 else "choose_account" if len(eligible)>1 or len(accounts)>1 else "enable_chat_access" if accounts else "connection_required")
+                    access=("available" if len(eligible)==1 else "choose_account" if len(eligible)>1 or len(accounts)>1 else "not_selected" if accounts and (selected_only or selected) else "enable_chat_access" if accounts else "connection_required")
                     result.append({"service":p.provider_id,"description":p.description,"mode":"service_inventory","access":access,
                         "manage_url":"https://dragonzpyder.xyz/app?panel=connections&provider="+p.provider_id})
             return result
@@ -1458,12 +1538,12 @@ def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_
             rows=await manager.list_connections(owner)
             active=[r for r in rows if r["status"]=="active" and r["provider_id"]==pid]
             selected=set(selected_account_ids)
-            automatic=set(automatic_chat_accounts(rows,selected,reviewed))
+            automatic=set(automatic_chat_accounts(rows,selected,reviewed,selected_only=selected_only))
             if recovery_accounts is not None:automatic.intersection_update(recovery_accounts)
             eligible=[r for r in active if r["connection_id"] in selected|automatic]
             if len(eligible)!=1:
                 return {"service":pid,"status":"choose_account" if len(eligible)>1 or len(active)>1 else
-                    "enable_chat_access" if active else "connection_required","complete":False,
+                    "not_selected" if active and (selected_only or selected) else "enable_chat_access" if active else "connection_required","complete":False,
                     "manage_url":"https://dragonzpyder.xyz/app?panel=connections&provider="+pid}
             alias=eligible[0]["connection_id"]
             try:
@@ -1519,12 +1599,12 @@ def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_
             rows=await manager.list_connections(owner)
             active=[r for r in rows if r["status"]=="active" and r["provider_id"]==pid]
             selected=set(selected_account_ids)
-            automatic=set(automatic_chat_accounts(rows,selected,reviewed))
+            automatic=set(automatic_chat_accounts(rows,selected,reviewed,selected_only=selected_only))
             if recovery_accounts is not None:automatic.intersection_update(recovery_accounts)
             eligible=[r for r in active if r["connection_id"] in selected|automatic]
             if len(eligible)!=1:
                 return {"service":pid,"status":"choose_account" if len(eligible)>1 or len(active)>1 else
-                        "enable_chat_access" if active else "connection_required","resource_access":"unknown"}
+                        "not_selected" if active and (selected_only or selected) else "enable_chat_access" if active else "connection_required","resource_access":"unknown"}
             alias=eligible[0]["connection_id"]
             result = await manager.inspect_provider_access(owner=owner,alias=alias,authorized=True,
                 automatic_chat=alias in automatic,installation_id=installation_id,page=page)
@@ -1557,8 +1637,11 @@ def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_
                 return {"status":"choose_account","service":service}
             if active:
                 account=active[0]
-                if account.get("automatic_chat") is True or account["connection_id"] in selected_account_ids:
+                if account["connection_id"] in selected_account_ids or account["connection_id"] in automatic_chat_accounts(rows,selected_account_ids,reviewed_providers(),selected_only=selected_only):
                     return {"status":"available","service":service}
+                if account.get("automatic_chat") is True:
+                    return {"status":"access_unavailable","service":service,"error_code":"mcp_scope_mismatch",
+                            "message":"The connected app has no eligible reviewed scope for this request. Check its current access in Settings."}
                 return {"state":"connection_authorization_required","status":"connection_required",
                         "provider_id":service,"connection_id":account["connection_id"],"mode":"enable"}
             return {"state":"connection_authorization_required","status":"connection_required",
@@ -1570,6 +1653,7 @@ def app_directory_tools(*, manager, owner, selected_account_ids, authorize,live_
     list_app_tools.handle_tool_error = True
     request_app_connection.handle_tool_error = True
     inspect_app_access.handle_tool_error = True
-    if recovery_accounts is not None:
+    if recovery_accounts is not None or selected_only or selected_account_ids:
+        # No new chat-local connection controls can widen a restrictive scope.
         return [search_apps,list_app_tools]
     return [search_apps,list_app_tools,request_app_connection,inspect_app_access] if live_actions is not None else [search_apps]

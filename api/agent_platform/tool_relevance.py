@@ -80,3 +80,50 @@ def direct_candidates(query: str, entries: Iterable[tuple[str, str, Iterable[str
            for i, a in enumerate(relevant) for b in relevant[i + 1:]):
         return []
     return relevant[:maximum]
+
+# Small provider-neutral vocabulary for locally reviewed read route hints.
+# These are ranking synonyms only, never provider permissions or tool schemas.
+_READ_VERBS = (
+    frozenset({"search","find","lookup","query","locate","discover"}),
+    frozenset({"list","recent","latest","browse","enumerate","upcoming"}),
+    frozenset({"read","get","view","show","open","inspect","retrieve","fetch"}),
+)
+_READ_CONCEPTS = (
+    frozenset({"email","mail","gmail","inbox","thread","message"}),
+    frozenset({"document","doc","file","drive","attachment"}),
+    frozenset({"spreadsheet","sheet","worksheet","cell"}),
+    frozenset({"calendar","event","appointment","meeting","availability","freebusy"}),
+    frozenset({"task","todo","issue","ticket"}),
+    frozenset({"repository","repo","code","git","github"}),
+    frozenset({"contact","person","people","directory"}),
+    frozenset({"presentation","slides","slide","deck"}),
+)
+def managed_read_rank(query, entries):
+    """Lexically rank only already-bound reviewed reads; no remote discovery."""
+    q=terms(query)
+    temporal={"recent","latest","upcoming","next","previous","last","today","yesterday","tomorrow","day","week","month","year"}
+    verb_words=frozenset().union(*_READ_VERBS)
+    substantive_q=q-_GENERIC-temporal-verb_words
+    query_concepts={i for i,group in enumerate(_READ_CONCEPTS) if group & q}
+    result=[]
+    for alias,description,names in entries:
+        provider_terms=terms(description)
+        provider_concepts={i for i,group in enumerate(_READ_CONCEPTS) if group & provider_terms}
+        for name in names:
+            words=terms(name)
+            tool_concepts={i for i,group in enumerate(_READ_CONCEPTS) if group & words}
+            semantic=len(query_concepts & tool_concepts)
+            intent=sum(bool(group&q and group&words) for group in _READ_VERBS)
+            # A service name is not necessarily the requested object: calendar
+            # appointments should rank event reads ahead of listing calendars.
+            exact=words&substantive_q
+            if substantive_q-provider_terms:
+                exact-=provider_terms
+            score=6*len(exact)+5*semantic+3*intent+6*len(provider_concepts&query_concepts)+len(provider_terms&q)+2*len(words&q&temporal)
+            if score:
+                result.append(Candidate(alias,name,score,len(exact)+semantic))
+    return sorted(result,key=lambda c:(-c.score,c.provider_id,c.tool_name))
+
+
+def has_mutation_intent(query):
+    return bool(terms(query)&_MUTATION)

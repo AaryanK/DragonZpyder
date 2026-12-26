@@ -1,5 +1,21 @@
 # Codebase change records
 
+## 2026-12-26 — Relevant foreground connected-app routing without per-chat selection
+
+- `api/agent_platform/first_party_chat.py`: Introduce optional `mcp_connection_mode=automatic|selected_only`; default/empty automatic selection admits only active unique owner-consented foreground accounts. Explicit nonempty selection and selected-only mode restrict the account ceiling, including selected-only empty. Preserve previous automatic request fingerprints, keep live grant checks and existing voice/workflow authority separate.
+- `api/agent_platform/foreground_recovery.py`: Record the same restrictive automatic admission ceiling and restore exact original mode during owner-bound recovery. Old snapshots retain the existing automatic default; recovery never widens scope.
+- `api/agent_platform/mcp_connections.py`: Recheck current reviewed scope intersection on automatic grants after token refresh; reject missing/reduced scopes rather than treating connection status as proof of access.
+- `api/agent_platform/mcp_broker.py`: Add a trusted non-secret service identifier to the run-scoped catalog; exact opaque aliases still bind dispatch.
+- `api/agent_platform/mcp_managed_catalog.py`: Restrict explicit selections, revalidate automatic inventory and consent, present relevant reviewed read service/name pairs, and resolve only advertised/reviewed actions through the generic read redirect. Add one deadline-bounded transient metadata retry with fresh owner grant and sanitized error evidence; no mutation replay. Reject malformed args and changed schema before preparing interactive reads, retain exact digest through the isolated provider-read action path. Existing owner-keyed schema cache remains live-grant fenced.
+- `api/agent_platform/mcp_primitive.py`: Preserve a single model-visible MCP primitive with a precise local relevant-read route hint. Resolve one clearly leading reviewed schema during search (not eager remote discovery on greetings), use digest on invoke, and return exact schema with structured invalid-argument failure without dispatching a provider operation.
+- `api/agent_platform/tool_relevance.py`: Bounded provider-neutral lexical concepts and read-intent verbs rank already-authorized manifest reads, separating service labels from requested object; no authorization or provider inference.
+- `api/tests/test_mcp_connections.py`: Exercise fresh automatic two-service foreground admission, no provider I/O before explicit read, exact service/schema, transport-connect retry, cached authorization, malformed args, single read, revoked consent, cross-owner, empty scope and restrictive selection cases.
+- `api/tests/test_dynamic_mcp_onboarding.py`: Supply realistic owner-projected granted scopes in synthetic inventory fixtures; retain explicit dynamic action discovery and approval tests.
+- `api/tests/test_google_workspace_mcp.py`: Rank all nine reviewed Google service manifests for natural email, calendar and Drive reads; no schema hint on greeting or mutation.
+- `api/tests/test_first_party_chat.py`: Restore exact original selected-only connection mode across connection resume; preserve legacy automatic fingerprint while a restrictive mode has distinct identity.
+
+Qualification: 241 offline MCP, primitive and dynamic onboarding tests passed, seven existing skips. Local ChatInput/connection-resume/fingerprint check uses the actual function in a clean Python environment. This is synthetic relevance and security qualification, not live provider latency or success evidence; no production provider, config, account or grant changes.
+
 ## 2026-12-26 — Keep Google cancellation regression executable in offline CI
 
 - `api/tests/test_mcp_connections.py`: Run the same pending OAuth cancellation, owner/session/provider/native fencing and replay denial assertions inside `asyncio.run`, avoiding a dependency on pytest-asyncio that the MCP offline-contract workflow does not install. No production behavior or test assertions changed.
