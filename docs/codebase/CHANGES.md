@@ -1,5 +1,16 @@
 # Codebase change records
 
+## 2026-12-26 — Compact recorded Gmail and Calendar results in native chat
+
+- `api/agent_platform/workspace_results.py`: Keep bounded provider-observed projections and existing exact HTTPS-host allowlists. Distinguish recorded email snippets and body excerpts. Add strictly typed empty-page and known reviewed-read denial/unavailable notices; suppress IDs-only Gmail content and absent/malformed result shapes. No query, credential, error message or account identifier in notices.
+- `api/agent_platform/mcp_managed_catalog.py`: Capture a fixed read notice only after a reviewed endpoint/grant produced a known terminal provider failure, without altering the authorization, retry, dispatch or error outcome. No generation of notices from pre-admission failures or mutations.
+- `api/tests/test_mcp_interactive.py`: Verify explicit empty arrays, denied/unavailable read classifications, IDs-only and unknown-result exclusion, action exclusion and snippet/body differentiation.
+- `web/frontend/src/WorkspaceResultCards.jsx`: Reuse the authenticated request-bound Workspace cards in chat, native tool views and the research desk. Compact email list with local filter, single expanded returned excerpt and reviewed source links; Calendar Agenda/Day/Week with local date navigation, explicit browser timezone, date-only all-day handling and unzoned values kept unconfirmed. Counts and date filters refer only to returned records, never inbox totals, free/busy or live calendar coverage. No new provider queries, direct writes or implicit mark-as-read.
+- `web/frontend/src/workspace-center.css`: Responsive, accessible result panel with shared theme variables, locally bundled service icons, long-text safety and compact touch-accessible navigation.
+- `web/frontend/tests/native-routing.spec.js`: Browser fixtures through actual authenticated chat submission with request-bound provider data, no network writes from local previews or filters, no output for a blocked response, explicit empty/denied state, offset and all-day date boundaries, safe link and text rendering, mobile/desktop and theme checks.
+
+This increment is presentation and trusted read-state reporting, not an embedded Gmail/Calendar replacement. Reopening a source uses its existing provider link; replies, sends, event creation or mutation continue to use independently authorized exact approval surfaces, since cards do not carry an actionable grant or schema identity. Unobserved provider failures and complete result pagination remain unverified. No live provider calls, external effects or deployment.
+
 ## 2026-12-26 — Qualify admin integration with native platform and history capabilities
 
 - `.github/workflows/dragonzpyder-api.yml`: Combine both API test lists without dropping conversation-title, workflow, structured-trace and existing contract checks; include owner-only native admin authorization/revocation tests in normal CI.

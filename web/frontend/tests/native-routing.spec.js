@@ -4934,3 +4934,127 @@ test("owner-authorized history link opens exact chat and highlights unique match
   await expect(page.getByText("This conversation is not available in your current chat list. Search your chats again.")).toBeVisible();
   expect(calls).not.toContain("/dz/v2/personal/conversations/"+absent+"/messages");
 });
+
+test.describe("recorded Gmail and Calendar presentation",()=>{
+ test.use({timezoneId:"America/Chicago"});
+ async function setupWorkspace(page,fixture,options={}){
+  const cid="00000000-0000-4000-8000-000000000759",calls=[];
+  await page.context().addCookies([{name:"__Host-dz_csrf",value:"workspace-card-fixture",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true,request_ledger_enabled:true,agent_stream_enabled:true}}));
+  await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{request_ledger_enabled:true,agent_stream_enabled:true,automatic_tools_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Workspace result fixture",id:"workspace-result-fixture"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id:cid,title:"Workspace result fixture"}]}}));
+  let appearance={revision:1,preferences:{theme:"light",accent:"#ed7a3c"}};
+  await page.route("**/dz/v2/personal/appearance",r=>{
+    if(r.request().method()==="PATCH"){const body=r.request().postDataJSON();appearance={revision:appearance.revision+1,preferences:{...appearance.preferences,...body.patch}};}
+    return r.fulfill({json:appearance});
+  });
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/v2/personal/conversations/"+cid+"/messages",r=>r.fulfill({json:{messages:[]}}));
+  await page.route("**/dz/v2/personal/conversations/"+cid+"/workflow-results",r=>r.fulfill({json:{workflow_results:[],mcp_action_updates:[]}}));
+  await page.route("**/dz/internal/mcp/providers",r=>r.fulfill({json:{providers:[]}}));
+  await page.route("**/dz/internal/mcp/connections",r=>r.fulfill({json:{connections:[]}}));
+  await page.route("**/dz/v2/personal/chat/stream",async r=>{
+   const body=r.request().postDataJSON();calls.push(body);
+   if(options.wait)await options.wait;
+   const response={dispatch:"dragonzpyder_first_party",conversation_id:cid,request_id:body.request_id,message:"Recorded provider results fixture.",status:"completed",execution_receipts:{status:"completed",objective_verified:false,tool_names:["invoke_tool"],failed_tool_count:0},workspace_cards:fixture,...options.response};
+   return r.fulfill({contentType:"text/event-stream",body:"data: "+JSON.stringify({type:"done",response})+"\n\n"});
+  });
+  await page.goto("/app");
+  await page.getByRole("button",{name:"Workspace result fixture",exact:true}).click();
+  await page.locator("#message-input").fill("Show my latest emails and calendar events.");
+  await page.locator("#composer").evaluate(form=>form.requestSubmit());
+  return calls;
+ }
+ test("compact provider inbox and agenda use only recorded results with local filters",async({page},testInfo)=>{
+  const mail=Array.from({length:6},(_,i)=>({kind:"email",title:i===5?"Sixth returned email":"Fixture subject "+(i+1),detail:"Synthetic sender "+(i+1)+" <fixture"+i+"@example.test>",when:"2026-12-28T23:00:00Z",preview:i===0?"<img src=x onerror=alert(1)>\nSynthetic preview content":"Short preview",preview_kind:"snippet",url:i===1?"https://mail.google.com.evil.example/#bad":"https://mail.google.com/mail/u/0/#inbox/fake"+i}));
+  const calendar=[
+   {kind:"event",title:"All-day meeting",when:"2026-12-28",end:"2026-12-29",detail:"Room 4",url:"https://calendar.google.com/calendar/event?eid=one"},
+   {kind:"event",title:"Evening call",when:"2026-12-29T01:00:00Z",end:"2026-12-29T02:00:00Z",url:"https://calendar.google.com/calendar/event?eid=two"},
+   {kind:"event",title:"Multi-day workshop",when:"2026-12-31",end:"2027-01-02",url:"https://calendar.google.com/calendar/event?eid=three"},
+   {kind:"event",title:"Unzoned fixture",when:"2026-12-29T10:00:00",end:"2026-12-29T11:00:00",url:"javascript:alert(1)"}
+  ];
+  let release;const wait=new Promise(resolve=>release=resolve);
+  const outbound=[];await page.route("https://mail.google.com/**",r=>{outbound.push("mail");return r.fulfill({status:200,body:"fixture"});});
+  await page.route("https://calendar.google.com/**",r=>{outbound.push("calendar");return r.fulfill({status:200,body:"fixture"});});
+  const calls=await setupWorkspace(page,[...mail,...calendar],{wait});
+  await expect.poll(()=>calls.length).toBe(1);
+  await expect(page.getByRole("region",{name:"Google Workspace results"})).toHaveCount(0);
+  release();
+  const panel=page.getByRole("region",{name:"Google Workspace results"});
+  await expect(panel).toBeVisible();
+  const inbox=panel.getByRole("region",{name:"Gmail results"}),agenda=panel.getByRole("region",{name:"Calendar results"});
+  await expect(inbox.getByText("6 returned messages",{exact:true})).toBeVisible();
+  await expect(inbox.getByRole("button",{name:/Sixth returned email/})).toHaveCount(0);
+  const first=inbox.getByRole("button",{name:/Fixture subject 1/});
+  await first.click();
+  await expect(first).toHaveAttribute("aria-expanded","true");
+  await expect(inbox.getByText("Returned snippet")).toBeVisible();
+  await expect(inbox.getByText("<img src=x onerror=alert(1)>",{exact:false})).toBeVisible();
+  await expect(inbox.locator(".dz-workspace-result-preview img")).toHaveCount(0);
+  await expect(inbox.getByRole("link",{name:"Open in Gmail"})).toHaveAttribute("href","https://mail.google.com/mail/u/0/#inbox/fake0");
+  await inbox.getByRole("button",{name:/Fixture subject 2/}).click();
+  await expect(first).toHaveAttribute("aria-expanded","false");
+  await expect(inbox.getByText("No source link returned")).toBeVisible();
+  await expect(inbox.getByRole("link",{name:"Open in Gmail"})).toHaveCount(0);
+  await inbox.getByRole("button",{name:"Show all 6 returned messages"}).click();
+  await expect(inbox.getByRole("button",{name:/Sixth returned email/})).toBeVisible();
+  await inbox.getByRole("searchbox",{name:"Filter returned emails"}).fill("sixth");
+  await expect(inbox.getByRole("button",{name:/Sixth returned email/})).toBeVisible();
+  await expect(inbox.getByRole("button",{name:/Fixture subject/})).toHaveCount(0);
+  await inbox.getByRole("searchbox",{name:"Filter returned emails"}).fill("nothing matches");
+  await expect(inbox.getByText("No matching returned messages.")).toBeVisible();
+  await inbox.getByRole("searchbox",{name:"Filter returned emails"}).clear();
+  await inbox.getByRole("button",{name:"Show fewer messages"}).click();
+  await expect(agenda.getByText("All day",{exact:true})).toBeVisible();
+  await expect(agenda.getByText(/7:00 PM.*8:00 PM/i)).toBeVisible();
+  await expect(agenda.getByText("Unzoned fixture",{exact:true})).toBeVisible();
+  await expect(agenda.getByText(/zone not confirmed/)).toBeVisible();
+  await expect(agenda.getByRole("link",{name:"Open event"})).toHaveCount(3);
+  await agenda.getByRole("button",{name:"Day",exact:true}).click();
+  await expect(agenda.getByText("All-day meeting")).toBeVisible();
+  await expect(agenda.getByText("Evening call")).toBeVisible();
+  await expect(agenda.getByText("Multi-day workshop")).toHaveCount(0);
+  await expect(agenda.getByText("Unzoned fixture",{exact:true})).toHaveCount(0);
+  await agenda.getByRole("button",{name:"Next day"}).click();
+  await expect(agenda.getByText(/No returned events in this selected range/)).toBeVisible();
+  await agenda.getByRole("button",{name:"Week",exact:true}).click();
+  await expect(agenda.getByText("Multi-day workshop")).toBeVisible();
+  await agenda.getByRole("button",{name:"Next week"}).click();
+  await expect(agenda.getByText(/No returned events in this selected range/)).toBeVisible();
+  await agenda.getByRole("button",{name:"Agenda",exact:true}).click();
+  await expect(agenda.getByText("Unzoned fixture",{exact:true})).toBeVisible();
+  for(const width of [1365,390,320]){
+   await page.setViewportSize({width,height:850});
+   await inbox.scrollIntoViewIfNeeded();
+   expect(await panel.evaluate(el=>{const rect=el.getBoundingClientRect();return rect.left>=-1&&rect.right<=innerWidth+1&&el.scrollWidth<=el.clientWidth+1;})).toBe(true);
+   await page.screenshot({path:testInfo.outputPath("workspace-results-"+width+".png"),animations:"disabled"});
+   await agenda.scrollIntoViewIfNeeded();
+   await page.screenshot({path:testInfo.outputPath("calendar-results-"+width+".png"),animations:"disabled"});
+  }
+  await page.setViewportSize({width:1365,height:850});
+  await page.locator("#workspace-theme-toggle").click();
+  await expect(page.locator("html")).toHaveAttribute("data-workspace-theme","dark");
+  await inbox.scrollIntoViewIfNeeded();
+  await page.screenshot({path:testInfo.outputPath("workspace-results-dark.png"),animations:"disabled"});
+  await agenda.scrollIntoViewIfNeeded();
+  await page.screenshot({path:testInfo.outputPath("calendar-results-dark.png"),animations:"disabled"});
+  expect(calls).toHaveLength(1);
+  expect(outbound).toEqual([]);
+ });
+ test("explicit empty and denied notices are not represented as successful records",async({page})=>{
+  const calls=await setupWorkspace(page,[{kind:"notice",service:"gmail",state:"empty"},{kind:"notice",service:"calendar",state:"denied"},{kind:"notice",service:"calendar",state:"private provider failure text"}]);
+  const results=page.getByRole("region",{name:"Google Workspace results"});
+  await expect(results.getByText("The provider returned no records in this result page.")).toBeVisible();
+  await expect(results.getByText("A read was denied. Check the connected account’s access.")).toBeVisible();
+  await expect(results.getByText("private provider failure text",{exact:false})).toHaveCount(0);
+  await expect(results.getByRole("link")).toHaveCount(0);
+  expect(calls).toHaveLength(1);
+ });
+ test("blocked final response never attaches fabricated provider results",async({page})=>{
+  await setupWorkspace(page,[{kind:"email",title:"Should not be displayed",url:"https://mail.google.com/"}],{response:{error_code:"mcp_policy_denied",status:"incomplete",message:"Read not authorized."}});
+  await expect(page.getByText(/Read not authorized/)).toBeVisible();
+  await expect(page.getByRole("region",{name:"Google Workspace results"})).toHaveCount(0);
+ });
+});
