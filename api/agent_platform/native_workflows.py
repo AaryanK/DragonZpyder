@@ -953,6 +953,7 @@ async def workflow_status(owner,goal_id):
                 **({"run_if":p.get("run_if"),"wait_after_dependencies_seconds":p.get("wait_after_dependencies_seconds",0)} if mode=="dag_v1" else {}),
                 "tool_chain":p.get("tool_chain"),
                 "required_artifact_names":p.get("required_artifact_names",[])[:20],
+                **({"required_input_artifact_names":p["required_input_artifact_names"]} if p.get("required_input_artifact_names") else {}),
                 **({"required_tool_steps":p["required_tool_steps"]} if p.get("required_tool_steps") else {})} for p in plan_phases],
             "phase_receipts":results,"created_at":row["created_at"].isoformat(),"updated_at":row["updated_at"].isoformat(),
             "acceptance_verified":(row["state"]=="completed" and len(results)==len(as_json(row["plan"])["phases"])
