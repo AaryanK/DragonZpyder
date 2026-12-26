@@ -1,5 +1,9 @@
 # Codebase change records
 
+## 2026-12-26 — Reviewed connected-app Settings visual reference
+
+- `.github/workflows/web.yml`: Pin run 51876638666 at 653d644a after all 158 functional browser tests passed and all sixteen screenshots were reviewed. Apps/Settings and composer changes reflect automatic context, connection management and clearer scope controls; preserve all original pixel thresholds and comparison count.
+
 ## 2026-12-25 — First-objective conversation summaries
 
 - `api/agent_platform/conversation_titles.py`: Commit a bounded, topic-oriented local fallback instead of prompt prefixes. Use an optional one-call, 96-token, 12-second, globally bounded asynchronous summary on the existing metered route with only sanitized first-objective input and strict title validation. Private/credential-shaped requests, greetings, schema or route unavailability do not launch an inference. Owner/session rechecks and request-bound compare-and-set protect manual renames and existing conversations.
