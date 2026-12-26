@@ -1,5 +1,13 @@
 # Codebase change records
 
+## 2026-12-25 — Clear, least-privilege Google Workspace consent on Web
+
+- `web/frontend/src/NativeMcpCenter.jsx`: Replace the cramped per-service OAuth setup with selectable service cards, plain-language permission intent, exact allowlisted read/write scope descriptions, explicit write-scope selection, a separate consent review and equality checking of the actual Google authorization URL. Switching back to read-only or deselecting a service removes draft write permissions. Inline new Google connections use the same selection before any OAuth start; current grants remain intact, and existing readiness/reconnect controls retain explicit user consent. The connection endpoint still validates provider scope subsets and rejects expanded grants. Connected account display distinguishes granted scopes from local foreground permissions.
+- `web/frontend/src/workspace-center.css`: Scope compact service cards, readable logos, accessible controls and responsive consent review to Google setup; no shared global layout changes.
+- `web/frontend/tests/native-routing.spec.js`: Synthetic DOM and exact API payload tests for nine service cards, narrow read-only, explicit selected writes, keyboard, 320/390/1365px, light/dark, no authorization until confirmed, no expanded redirect, preserved readiness and scoped reconnect.
+
+Verification: local production frontend build and synthetic browser fixtures are the qualification boundary. No Google OAuth transaction, live-data access, provider grant mutation, Android changes, production configuration or deployment is part of this change. The Android legacy connect view still requires parity work.
+
 ## 2026-12-25 — Full integration qualification follow-up
 
 - `api/tests/test_progress_guard.py`: Assert approval waits separately from failed or unknown tool outcomes, preserve actual graph stop after exactly one tool and one model call, and independently assert callback receipt categories.

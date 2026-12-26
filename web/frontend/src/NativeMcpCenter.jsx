@@ -29,11 +29,94 @@ const cleanCatalog=(p,c)=>{
   return {providers:p.providers.map(x=>({provider_id:x.provider_id,description:typeof x.description==="string"?x.description.slice(0,320):"",requested_scopes:scopesOf(x.requested_scopes),interactive_views:x.interactive_views===true,native_tools:x.native_tools===true})),
     connections:c.connections.map(x=>({connection_id:x.connection_id,provider_id:x.provider_id,label:typeof x.label==="string"?x.label.slice(0,160):"",status:x.status==="active"||x.status==="expired"||x.status==="revoked"?x.status:"unknown",automatic_chat:x.automatic_chat===true,automatic_actions:x.automatic_chat===true&&x.automatic_actions===true,scopes:scopesOf(x.scopes),expires_at:typeof x.expires_at==="string"&&Number.isFinite(Date.parse(x.expires_at))?x.expires_at:null}))};
 };
+// Exact reviewed Google OAuth permissions. Unknown permissions are not selectable;
+// do not infer read access from a substring or request an entire provider grant.
+const googleScopePrefix="https://www.googleapis.com/auth/";
+const googleScopeInfo=Object.freeze({
+  "gmail.readonly":[false,"Read email, drafts, labels and settings"],
+  "gmail.compose":[true,"Create, edit and send drafts or email"],
+  "gmail.modify":[true,"Read and change email, labels and inbox state (including trash)"],
+  "gmail.settings.basic":[true,"Read and change basic Gmail settings"],
+  "drive.readonly":[false,"View and download your Drive files"],
+  "drive.file":[true,"Create files and access or edit files used with this app"],
+  "documents.readonly":[false,"View Google documents"],
+  "documents":[true,"View, create, edit and delete Google documents"],
+  "spreadsheets.readonly":[false,"View Google spreadsheets"],
+  "spreadsheets":[true,"View, create, edit and delete Google spreadsheets"],
+  "presentations.readonly":[false,"View Google presentations"],
+  "presentations":[true,"View, create, edit and delete Google presentations"],
+  "calendar.calendarlist.readonly":[false,"View calendars you subscribe to"],
+  "calendar.events.freebusy":[false,"View your availability"],
+  "calendar.events.readonly":[false,"View events on your calendars"],
+  "calendar.events":[true,"View and edit events on your calendars"],
+  "directory.readonly":[false,"View your organization's directory"],
+  "userinfo.profile":[false,"View basic profile information"],
+  "contacts.readonly":[false,"View your contacts"],
+  "tasks.readonly":[false,"View your tasks and task lists"],
+  "tasks":[true,"Create, edit, organize and delete your tasks"],
+  "chat.spaces.readonly":[false,"View Chat spaces"],
+  "chat.memberships.readonly":[false,"View Chat space members"],
+  "chat.messages.readonly":[false,"View Chat messages"],
+  "chat.messages.create":[true,"Create and send Chat messages"],
+  "chat.users.readstate":[true,"View and change your Chat read state"],
+  "chat.users.spacesettings":[true,"View and change your Chat space notification settings"]
+});
+const googleAppDescription=Object.freeze({
+  googlegmail:"Find messages and catch up on email.",googledrive:"Find and work with your files.",googledocs:"Read and work on documents.",
+  googlesheets:"Analyze and work with spreadsheets.",googleslides:"Read and work on presentations.",googlecalendar:"Check availability and appointments.",
+  googlepeople:"Find contacts and profiles.",googletasks:"View and organize your to-do lists.",googlechat:"Find conversations and messages."
+});
+const scopeName=scope=>scope.startsWith(googleScopePrefix)?scope.slice(googleScopePrefix.length):scope;
+const scopeInfo=scope=>scope.startsWith(googleScopePrefix)&&Object.hasOwn(googleScopeInfo,scopeName(scope))?googleScopeInfo[scopeName(scope)]:null;
+const googleProvider=id=>Object.hasOwn(googleAppDescription,id);
+const knownGoogleScopes=p=>(p.requested_scopes||[]).filter(scope=>scopeInfo(scope)!==null);
+const readGoogleScopes=p=>knownGoogleScopes(p).filter(scope=>!scopeInfo(scope)[0]);
+const writeGoogleScopes=p=>knownGoogleScopes(p).filter(scope=>scopeInfo(scope)[0]);
+const hasGoogleWrite=scopes=>scopes.some(scope=>scopeInfo(scope)?.[0]===true);
+// Compare the server's authorization URL against the exact reviewed request.
+// A mismatched or broadened redirect never opens the Google consent screen.
+const googleAuthorizationMatches=(url,scopes)=>{
+  if(url.origin!=="https://accounts.google.com"||url.username||url.password||url.searchParams.getAll("scope").length!==1)return false;
+  const requested=(url.searchParams.get("scope")||"").trim().split(/\s+/).filter(Boolean);
+  return requested.length===scopes.length&&new Set(requested).size===requested.length&&requested.every(scope=>scopes.includes(scope));
+};
+
+function GooglePermissionChoice({provider,selected,mode,scopes,disabled,onSelect,onMode,onScope}){
+  const id=provider.provider_id,name=providerName(id);
+  const available=knownGoogleScopes(provider),writeScopes=writeGoogleScopes(provider),readScopes=readGoogleScopes(provider);
+  const scopeControl=scope=><label className="dz-google-permission" key={scope}>
+    <input type="checkbox" disabled={disabled} checked={scopes.includes(scope)} onChange={e=>onScope(scope,e.target.checked)}/>
+    <span><strong>{scopeInfo(scope)[1]}</strong><code>{scopeName(scope)}</code></span>
+  </label>;
+  return <article className={"dz-google-service"+(selected?" is-selected":"")} data-workspace-provider={id}>
+    <label className="dz-google-service-label">
+      <ProviderIcon provider={id} size={32}/>
+      <span className="dz-google-service-copy"><strong>{name}</strong><small>{googleAppDescription[id]}</small></span>
+      <input type="checkbox" aria-label={name} disabled={disabled||!readScopes.length} checked={selected} onChange={e=>onSelect(e.target.checked)}/>
+    </label>
+    {!readScopes.length&&<p className="dz-google-hint">Read access is not currently available.</p>}
+    {selected&&<div className="dz-google-service-config">
+      <fieldset className="dz-google-intent"><legend>What can DragonZpyder do?</legend>
+        <label><input type="radio" name={"access-"+id} checked={mode==="read"} disabled={disabled} onChange={()=>onMode("read")}/><span><strong>Read only</strong><small>Find and review information, not change it.</small></span></label>
+        {writeScopes.length>0&&<label><input type="radio" name={"access-"+id} checked={mode==="write"} disabled={disabled} onChange={()=>onMode("write")}/><span><strong>Read and make requested changes</strong><small>Choose the specific permissions below.</small></span></label>}
+      </fieldset>
+      {mode==="write"&&<fieldset className="dz-google-scope-list"><legend>Choose additional permissions</legend>{writeScopes.map(scopeControl)}
+        {!hasGoogleWrite(scopes)&&<p className="dz-google-hint">No additional permissions selected. Access remains read only.</p>}
+      </fieldset>}
+      <details className="dz-google-scope-details"><summary>Advanced: exact read permissions ({scopes.filter(s=>scopeInfo(s)?.[0]===false).length})</summary>
+        <fieldset className="dz-google-scope-list"><legend>Read permissions</legend>{readScopes.map(scopeControl)}</fieldset>
+      </details>
+      {available.length!==(provider.requested_scopes||[]).length&&<p className="dz-google-hint">Unrecognized permissions are not requested.</p>}
+      {!scopes.length&&<p className="dz-google-hint" role="status">Select at least one permission to continue.</p>}
+    </div>}
+  </article>;
+}
+
 const catalogFor=session=>workspaceState.mcpCatalog?.session===session?workspaceState.mcpCatalog:{session,providers:[],connections:[],status:"idle",lastVerifiedAt:null,error:""};
 const statusLabel=status=>({active:"Connected",expired:"Expired",revoked:"Revoked",unknown:"Unknown status"})[status]||"Unknown status";
 function ScopeDetails({scopes,requested=false}){
   if(scopes===null)return <small>Scope details unavailable.</small>;
-  return <details><summary>{requested?"Requested scopes":"Granted scopes"}</summary>{scopes.length?<ul>{scopes.map((scope,i)=><li key={i}>{scope}</li>)}</ul>:<p>No scope strings were reported. This does not imply unrestricted or absent access.</p>}</details>;
+  return <details className="dz-app-scopes"><summary>{requested?"Requested scopes":"Granted scopes"}</summary>{scopes.length?<ul>{scopes.map((scope,i)=><li key={i}>{scopeInfo(scope)&&<span>{scopeInfo(scope)[1]}<br/></span>}<code>{scope}</code></li>)}</ul>:<p>No scope strings were reported. This does not imply unrestricted or absent access.</p>}</details>;
 }
 
 // A stored OAuth connection is not proof of usable tools. Only run this
@@ -119,14 +202,34 @@ function GitHubSetup({accountId,session,onReady}){
 export function McpConnectionInline({request,origin,parentRequestId}){
   const s=useWorkspaceState();
   const [busy,setBusy]=useState(false),[note,setNote]=useState(""),[githubAlias,setGithubAlias]=useState(null);
+  const [googleDraft,setGoogleDraft]=useState(null),[googleDraftMode,setGoogleDraftMode]=useState("read"),[googleDraftScopes,setGoogleDraftScopes]=useState([]);
   const guard=useRef(null);
   const provider=request?.provider_id,mode=request?.mode,alias=request?.connection_id;
   const resume=()=>workspaceState.resumeConnection?.(parentRequestId,request?.resume_id,origin)===true;
   const valid=providerValid(provider)&&(mode==="connect"&&!alias||mode==="enable"&&aliasValid(alias));
   const current=()=>Boolean(origin&&workspaceState.session===origin.session&&workspaceState.conversationId===origin.conversationId&&workspaceState.selectionVersion===origin.selectionVersion&&!workspaceState.archiveSelected);
-  useEffect(()=>()=>guard.current?.abort(),[origin?.session,origin?.conversationId,origin?.selectionVersion,provider,mode,alias]);
+  useEffect(()=>{
+    setGoogleDraft(null);setGoogleDraftMode("read");setGoogleDraftScopes([]);
+    return ()=>guard.current?.abort();
+  },[origin?.session,origin?.conversationId,origin?.selectionVersion,provider,mode,alias]);
+  const googleConnect=mode==="connect"&&googleProvider(provider);
+  const inlineScopes=googleDraft?(googleDraftMode==="write"?knownGoogleScopes(googleDraft):readGoogleScopes(googleDraft)).filter(scope=>googleDraftScopes.includes(scope)):[];
+  const prepareGoogle=async()=>{
+    if(!googleConnect||!valid||!current()||busy||s.sending||guard.current&&!guard.current.signal.aborted)return;
+    const controller=new AbortController();guard.current=controller;setBusy(true);setNote("");
+    try{
+      const [p,c]=await Promise.all([nativeRequest("/dz/internal/mcp/providers",{signal:controller.signal}),nativeRequest("/dz/internal/mcp/connections",{signal:controller.signal})]);
+      if(controller.signal.aborted||!current())return;
+      const safe=cleanCatalog(p,c),entry=safe.providers.find(x=>x.provider_id===provider);
+      if(!entry||!readGoogleScopes(entry).length)throw Error("Read access to this app is not currently available.");
+      if(safe.connections.some(a=>a.provider_id===provider&&a.status==="active"))throw Error("An account is already connected. Review access in Connected Apps.");
+      setGoogleDraft(entry);setGoogleDraftMode("read");setGoogleDraftScopes(readGoogleScopes(entry));
+    }catch(e){if(!controller.signal.aborted&&current())setNote(e.message||"Could not load app permissions.");}
+    finally{if(guard.current===controller){guard.current=null;if(current())setBusy(false);}}
+  };
   async function connect(){
-    if(!valid||!current()||guard.current&&!guard.current.signal.aborted||s.sending)return;
+    if(!valid||!current()||guard.current&&!guard.current.signal.aborted||s.sending||googleConnect&&!inlineScopes.length)return;
+    const actions=googleConnect?hasGoogleWrite(inlineScopes):true;
     const popup=mode==="connect"?window.open("about:blank","_blank","popup,width=540,height=700"):null;
     if(mode==="connect"&&!popup){setNote("Allow the sign-in window, then try again.");return;}
     if(popup)try{popup.opener=null;}catch{}
@@ -145,16 +248,18 @@ export function McpConnectionInline({request,origin,parentRequestId}){
         const result=await nativeRequest("/dz/internal/mcp/connections/"+encodeURIComponent(alias)+"/automatic-chat",{method:"POST",body:{enabled:true,actions:true},signal});
         if(result.automatic_chat!==true||result.automatic_actions!==true)throw Error("Account access was not confirmed.");
       }else{
+        if(googleConnect&&accounts.length)throw Error("An account is already connected. Review access in Connected Apps.");
         if(accounts.length===1&&accounts[0].automatic_chat&&accounts[0].automatic_actions){
           if(provider==="github"){setGithubAlias(accounts[0].connection_id);setNote("Verify repository access before continuing.");return;}
           if(!resume())setNote("Account already authorized. The original request cannot be resumed here.");
           return;
         }
         if(accounts.length)throw Error("An active account already exists. Use Connected Apps to select or enable it.");
-        const start=await nativeRequest("/dz/internal/mcp/connections/"+encodeURIComponent(provider)+"/start",{method:"POST",body:{label:"",automatic_chat:true,automatic_actions:true},signal});
+        if(googleConnect&&!inlineScopes.every(scope=>knownGoogleScopes(catalog.providers.find(x=>x.provider_id===provider)).includes(scope)))throw Error("App permissions changed. Review the current catalog before continuing.");
+        const start=await nativeRequest("/dz/internal/mcp/connections/"+encodeURIComponent(provider)+"/start",{method:"POST",body:{label:"",automatic_chat:true,automatic_actions:actions,...(googleConnect?{requested_scopes:inlineScopes}:{})},signal});
         if(!live())return;
         const url=new URL(start.authorization_url);
-        if(url.protocol!=="https:"||url.username||url.password)throw Error("Invalid provider authorization URL.");
+        if(url.protocol!=="https:"||url.username||url.password||googleConnect&&!googleAuthorizationMatches(url,inlineScopes))throw Error("Invalid provider authorization URL.");
         popup.location.replace(url.href);
         setNote("Complete sign-in and grant access in the provider window.");
         let connected=false;
@@ -163,7 +268,7 @@ export function McpConnectionInline({request,origin,parentRequestId}){
           if(!live())return;
           const result=await nativeRequest("/dz/internal/mcp/connections",{signal});
           accounts=cleanCatalog(p,result).connections.filter(x=>x.provider_id===provider&&x.status==="active");
-          if(accounts.length===1&&accounts[0].automatic_chat&&accounts[0].automatic_actions){connected=true;break;}
+          if(accounts.length===1&&accounts[0].automatic_chat&&accounts[0].automatic_actions===actions&&(!googleConnect||Array.isArray(accounts[0].scopes)&&accounts[0].scopes.length&&accounts[0].scopes.every(scope=>inlineScopes.includes(scope)))){connected=true;break;}
           if(accounts.length>1)throw Error("Multiple accounts connected. Select the intended one in Connected Apps.");
         }
         if(!connected)throw Error("Connection not confirmed. Check Connected Apps before trying again.");
@@ -190,9 +295,17 @@ export function McpConnectionInline({request,origin,parentRequestId}){
   }
   if(!valid||!origin)return null;
   return <section className="approval-inline" aria-label="Connect app to continue">
-    <b>{mode==="connect"?"Connect ":"Enable access to "}{provider}</b>
-    <p>Authorize this account once for requested foreground reads and writes, including live-discovered tools within provider permissions. You can revoke access in Connected Apps. Explicit provider review requirements still apply.</p>
-    <button type="button" className="approve-btn" disabled={busy||s.sending||s.recoveryLocked} onClick={()=>void connect()}>{busy?"Checking connection…":mode==="connect"?"Connect and continue":"Enable and continue"}</button>
+    <b>{mode==="connect"?"Connect ":"Enable access to "}{providerName(provider)}</b>
+    {googleConnect?<><p>Choose what DragonZpyder can access. No additional changes are enabled unless you select them. Google confirms the permissions separately.</p>
+      {googleDraft?<div className="dz-google-setup"><GooglePermissionChoice provider={googleDraft} selected={true} mode={googleDraftMode} scopes={inlineScopes}
+        disabled={busy||s.sending||s.recoveryLocked} onSelect={()=>{setGoogleDraft(null);setGoogleDraftScopes([]);setGoogleDraftMode("read");}}
+        onMode={next=>{setGoogleDraftMode(next);setGoogleDraftScopes(inlineScopes.filter(scope=>scopeInfo(scope)?.[0]===false));}}
+        onScope={(scope,checked)=>setGoogleDraftScopes(checked?[...new Set([...inlineScopes,scope])]:inlineScopes.filter(s=>s!==scope))}/>
+        <p>{hasGoogleWrite(inlineScopes)?"Selected read and change permissions":"Read-only permissions"} · {inlineScopes.length} selected</p>
+        <button type="button" className="approve-btn" disabled={busy||s.sending||s.recoveryLocked||!inlineScopes.length} onClick={()=>void connect()}>{busy?"Checking connection…":"Continue to Google"}</button></div>:
+        <button type="button" className="approve-btn" disabled={busy||s.sending||s.recoveryLocked} onClick={()=>void prepareGoogle()}>{busy?"Loading permissions…":"Review app permissions"}</button>}</>:
+      <><p>Authorize this account once for requested foreground reads and writes, including live-discovered tools within provider permissions. You can revoke access in Connected Apps. Explicit provider review requirements still apply.</p>
+      <button type="button" className="approve-btn" disabled={busy||s.sending||s.recoveryLocked} onClick={()=>void connect()}>{busy?"Checking connection…":mode==="connect"?"Connect and continue":"Enable and continue"}</button></>}
     {note&&<p role="status">{note}</p>}
     {githubAlias&&current()&&<GitHubSetup key={githubAlias} accountId={githubAlias} session={origin.session} onReady={()=>{
       if(current()&&!resume())setNote("Access confirmed. The original request cannot be resumed here; send a new task explicitly.");
@@ -211,8 +324,33 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false,
   const selection=workspace.selectedMcpConnections;
   const [busy,setBusy]=useState(false),[localError,setError]=useState(""),[success,setSuccess]=useState("");
   const [googleModes,setGoogleModes]=useState({}),[googleSelected,setGoogleSelected]=useState({}),[googleScopes,setGoogleScopes]=useState({});
-  const googleProvider=id=>/^google(gmail|drive|docs|sheets|slides|calendar|people|tasks|chat)$/.test(id);
-  const selectedScopes=p=>googleScopes[p.provider_id]||p.requested_scopes?.filter(x=>x.endsWith(".readonly")||x.endsWith("/userinfo.profile")||x.endsWith(".freebusy")||x.endsWith(".readstate"))||[];
+  const [reviewGoogle,setReviewGoogle]=useState(false);
+  const reviewGoogleRef=useRef(null);
+  useEffect(()=>{if(reviewGoogle)reviewGoogleRef.current?.focus();},[reviewGoogle]);
+  const googleMode=p=>googleModes[p.provider_id]||"read";
+  // Derive from both current catalog and chosen intent at the submission boundary.
+  const selectedScopes=p=>{
+    const allowed=googleMode(p)==="write"?knownGoogleScopes(p):readGoogleScopes(p);
+    const chosen=googleScopes[p.provider_id]??readGoogleScopes(p);
+    return allowed.filter(scope=>chosen.includes(scope));
+  };
+  const selectGoogle=(p,checked)=>{
+    setReviewGoogle(false);
+    setGoogleSelected(old=>({...old,[p.provider_id]:checked}));
+    // Deselecting discards draft write consent; a fresh choice starts read-only.
+    setGoogleModes(old=>({...old,[p.provider_id]:"read"}));
+    setGoogleScopes(old=>({...old,[p.provider_id]:readGoogleScopes(p)}));
+  };
+  const setGoogleMode=(p,mode)=>{
+    setReviewGoogle(false);
+    setGoogleModes(old=>({...old,[p.provider_id]:mode}));
+    setGoogleScopes(old=>({...old,[p.provider_id]:selectedScopes(p).filter(s=>scopeInfo(s)?.[0]===false)}));
+  };
+  const setGoogleScope=(p,scope,checked)=>{
+    if(!(googleMode(p)==="write"?knownGoogleScopes(p):readGoogleScopes(p)).includes(scope))return;
+    setReviewGoogle(false);
+    setGoogleScopes(old=>({...old,[p.provider_id]:checked?[...new Set([...selectedScopes(p),scope])]:selectedScopes(p).filter(s=>s!==scope)}));
+  };
   const workspaceProviders=providers.filter(p=>googleProvider(p.provider_id)&&!connections.some(a=>a.provider_id===p.provider_id&&a.status==="active"));
   const [appQuery,setAppQuery]=useState(()=>{const p=initialProvider||new URLSearchParams(location.search).get("provider");return providerValid(p)?p:"";});
   const read=useRef(null),mounted=useRef(false),mutation=useRef(null);
@@ -222,7 +360,7 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false,
   const error=localError||catalog?.error||"";
   const appMatch=(...values)=>values.some(value=>typeof value==="string"&&value.toLowerCase().includes(appQuery.trim().toLowerCase()));
   useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;};},[]);
-  useEffect(()=>{mutation.current=null;setError("");setSuccess("");},[session]);
+  useEffect(()=>{mutation.current=null;setError("");setSuccess("");setGoogleSelected({});setGoogleModes({});setGoogleScopes({});setReviewGoogle(false);},[session]);
 
   const refresh=useCallback(async()=>{
     if(!session||workspaceState.session!==session||!workspaceState.firstParty)return;
@@ -273,7 +411,7 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false,
   const stageWorkspaceReconnect=provider=>{
     // Reauthorization is explicit and scoped to this service; never carry a
     // previous batch selection into a reconnect.
-    setGoogleSelected({[provider]:true});
+    setReviewGoogle(false);setGoogleSelected({[provider]:true});
     setGoogleModes(old=>({...old,[provider]:"read"}));
     setGoogleScopes(old=>{const next={...old};delete next[provider];return next;});
     requestAnimationFrame(()=>{
@@ -286,9 +424,11 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false,
     if(busy||mutation.current||!live()||!ready||!workspaceProviders.some(p=>p.provider_id===provider))return;
     stageWorkspaceReconnect(provider);
   };
+  const googleQueue=workspaceProviders.filter(p=>googleSelected[p.provider_id]).map(p=>({id:p.provider_id,scopes:selectedScopes(p),actions:hasGoogleWrite(selectedScopes(p))}));
+  const canReviewGoogle=googleQueue.length>0&&googleQueue.every(entry=>entry.scopes.length>0);
   const connectWorkspace=async()=>{
-    if(busy||mutation.current||!live()||!ready)return;
-    const queue=workspaceProviders.filter(p=>googleSelected[p.provider_id]).map(p=>({id:p.provider_id,scopes:[...selectedScopes(p)],actions:googleModes[p.provider_id]==="write"}));
+    if(busy||mutation.current||!live()||!ready||!reviewGoogle)return;
+    const queue=googleQueue;
     if(!queue.length||queue.some(p=>!p.scopes.length))return;
     const popup=window.open("about:blank","_blank","popup,width=540,height=700");
     if(!popup){setError("Allow the authorization popup to continue.");return;}
@@ -302,7 +442,7 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false,
         if(current.connections.some(a=>a.provider_id===entry.id&&a.status==="active"))throw Error("An account is already connected. Refresh before continuing.");
         const start=await nativeRequest("/dz/internal/mcp/connections/"+encodeURIComponent(entry.id)+"/start",{method:"POST",body:{label:"",automatic_chat:true,automatic_actions:entry.actions,requested_scopes:entry.scopes}});
         const url=new URL(start.authorization_url);
-        if(url.protocol!=="https:"||url.hostname!=="accounts.google.com"||url.username||url.password)throw Error("Invalid Google authorization URL.");
+        if(!googleAuthorizationMatches(url,entry.scopes))throw Error("Invalid Google authorization URL.");
         if(!live()||popup.closed)throw Error("Workspace authorization interrupted.");
         popup.location.replace(url.href);
         setSuccess("Authorize "+providerName(entry.id)+" in the Google window ("+(done+1)+" of "+queue.length+").");
@@ -318,7 +458,7 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false,
         if(!confirmed)throw Error("Authorization not confirmed for "+providerName(entry.id)+". Completed connections are retained.");
         done++;setGoogleSelected(old=>({...old,[entry.id]:false}));
       }
-      setSuccess(done+" Workspace services connected. Review their granted permissions below.");
+      setReviewGoogle(false);setSuccess(done+" Workspace services connected. Review their granted permissions below.");
     }catch(e){if(live()&&mounted.current)setError(e.message||"Workspace authorization stopped.");}
     finally{
       try{popup.close();}catch{}
@@ -328,6 +468,7 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false,
   };
   const setAutomatic=async(account,enabled,actions)=>{
     if(busy||mutation.current||!live()||!ready||account.status!=="active")return;
+    if(actions===true&&googleProvider(account.provider_id)&&!hasGoogleWrite(account.scopes||[]))return;
     mutation.current=session;setBusy(true);setError("");setSuccess("");
     try{
       const receipt=await nativeRequest("/dz/internal/mcp/connections/"+encodeURIComponent(account.connection_id)+"/automatic-chat",{method:"POST",body:{enabled,...(typeof actions==="boolean"?{actions}: {})}});
@@ -375,7 +516,7 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false,
       <div className="dz-center-content">
         <header className="dz-center-top"><strong>{activePage==="library"?"Files":activePage==="tasks"?(embedded?"Tasks":"Activity"):activePage==="activity"?"Activity":embedded?"Apps":"Connections & tools"}</strong><button type="button" onClick={onClose} aria-label="Close capability center"><UiIcon name="close"/> {embedded?"Back to chat":"Close"}</button></header>
         <div className="dz-center-body">
-          {activePage==="library"?<NativeFileLibrary onClose={onClose} dashboard={embedded}/>:["tasks","activity"].includes(activePage)?<NativeGoals dashboard={embedded} activityOnly={activePage==="activity"} onNewTask={embedded?onClose:undefined}/>:<div className={"dz-center-stack"+(embedded?" v4-apps-page":"")}><div className="dz-center-intro"><h2>Connected apps</h2><p>Connect an app once to let DragonZpyder use authorized read and write tools, including live-discovered capabilities, for your foreground requests. You control read and write access independently below. Existing read-only connections require a one-time write opt-in. Non-routine actions and background work may require separate authorization.</p></div>
+          {activePage==="library"?<NativeFileLibrary onClose={onClose} dashboard={embedded}/>:["tasks","activity"].includes(activePage)?<NativeGoals dashboard={embedded} activityOnly={activePage==="activity"} onNewTask={embedded?onClose:undefined}/>:<div className={"dz-center-stack"+(embedded?" v4-apps-page":"")}><div className="dz-center-intro"><h2>Connected apps</h2><p>Connect the apps you use every day. Choose what DragonZpyder can read or change when you ask. Google and other app providers control the permissions they grant; automatic chat access cannot expand those permissions. Background work and some actions require separate approval.</p></div>
           {embedded&&<><div className="dz-center-search"><UiIcon name="search"/><input type="search" aria-label="Search apps" placeholder="Search connected accounts or providers" value={appQuery} onChange={e=>setAppQuery(e.target.value)}/></div>{(ready||stale)&&<div className="v4-stat-grid"><article><small>Connected accounts</small><strong>{connections.filter(x=>x.status==="active").length}</strong></article><article><small>Selected for chat</small><strong>{selection.length}</strong></article><article><small>Reviewed providers</small><strong>{providers.length}</strong></article></div>}</>}
           {!session&&<p role="status">A confirmed signed-in DragonZpyder session is required to load connected apps.</p>}
           {session&&!workspace.firstParty&&<p role="alert">Connected apps require a first-party DragonZpyder session.</p>}
@@ -403,7 +544,8 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false,
                 {" "} Select for this chat</label>
               <small>{account.label&&account.label!==providerName(account.provider_id)&&account.label!==account.provider_id?account.label+" · ":""}{statusLabel(account.status)}{account.status==="active"?(account.automatic_chat?" · Automatic chat reads enabled":" · Manual access only"):""}</small>
               {account.status==="active"&&<label className="fe15-permission"><input type="checkbox" aria-label={"Allow automatic chat reads for "+(account.label||account.provider_id)} checked={account.automatic_chat} disabled={busy||!ready} onChange={e=>void setAutomatic(account,e.target.checked)}/> Read relevant app data</label>}
-              {account.status==="active"&&<label className="fe15-permission"><input type="checkbox" aria-label={"Allow foreground writes for "+(account.label||account.provider_id)} checked={account.automatic_actions} disabled={busy||!ready} onChange={e=>void setAutomatic(account,e.target.checked||account.automatic_chat,e.target.checked)}/> Make requested changes</label>}
+              {account.status==="active"&&<label className="fe15-permission"><input type="checkbox" aria-label={"Allow foreground writes for "+(account.label||account.provider_id)} checked={account.automatic_actions} disabled={busy||!ready||googleProvider(account.provider_id)&&!account.automatic_actions&&!hasGoogleWrite(account.scopes||[])} onChange={e=>void setAutomatic(account,e.target.checked||account.automatic_chat,e.target.checked)}/> Make requested changes</label>}
+              {account.status==="active"&&googleProvider(account.provider_id)&&!hasGoogleWrite(account.scopes||[])&&<small>Current Google permissions do not grant reviewed change access. Enabling chat access cannot expand Google permissions.</small>}
               {ready&&account.status==="active"&&<ConnectionReadiness key={session+":"+account.connection_id+":"+account.automatic_chat} account={account} session={session} disabled={busy||!ready} onReconnect={googleProvider(account.provider_id)&&providers.some(p=>p.provider_id===account.provider_id)?()=>void disconnect(account,true):null}/>}
               <ScopeDetails scopes={account.scopes}/>
               {ready&&account.status==="active"&&providers.some(p=>p.provider_id===account.provider_id&&p.interactive_views)&&<McpAppPicker key={account.connection_id} alias={account.connection_id} session={session}/> }
@@ -413,14 +555,20 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false,
             {account.status==="active"?<button className="dz-center-small-button" type="button" disabled={busy||!ready} onClick={()=>void disconnect(account)}>Disconnect</button>:
               providers.some(p=>p.provider_id===account.provider_id)&&(!googleProvider(account.provider_id)||workspaceProviders.some(p=>p.provider_id===account.provider_id))&&<button className="dz-center-small-button" type="button" disabled={busy||!ready} onClick={()=>googleProvider(account.provider_id)?prepareWorkspaceReconnect(account.provider_id):void connect(account.provider_id)}>Reconnect (new authorization)</button>}
           </div></React.Fragment>)}</div>
-          {workspaceProviders.length>0&&<section className="dz-center-stack" aria-label="Google Workspace setup">
-            <h3>Google Workspace</h3><p>Choose the services and exact Google permissions you want. Each selected service is authorized in sequence using the same Google sign-in window; no unselected service is connected.</p>
-            {workspaceProviders.map(p=><div key={p.provider_id} data-workspace-provider={p.provider_id} className="dz-center-row"><ProviderIcon provider={p.provider_id}/><div className="dz-center-row-body">
-              <label><input type="checkbox" disabled={busy||!ready} checked={googleSelected[p.provider_id]===true} onChange={e=>setGoogleSelected(old=>({...old,[p.provider_id]:e.target.checked}))}/> <strong>{providerName(p.provider_id)}</strong></label>
-              {googleSelected[p.provider_id]&&<><label>Chat access <select disabled={busy||!ready} value={googleModes[p.provider_id]||"read"} onChange={e=>{const mode=e.target.value;setGoogleModes(old=>({...old,[p.provider_id]:mode}));setGoogleScopes(old=>({...old,[p.provider_id]:mode==="write"?p.requested_scopes:p.requested_scopes.filter(x=>x.endsWith(".readonly")||x.endsWith("/userinfo.profile")||x.endsWith(".freebusy")||x.endsWith(".readstate"))}));}}><option value="read">Read only</option>{p.provider_id!=="googlepeople"&&<option value="write">Read and requested writes</option>}</select></label>
-                <details open><summary>Google OAuth permissions</summary>{(p.requested_scopes||[]).map(scope=><label key={scope} style={{overflowWrap:"anywhere"}}><input type="checkbox" disabled={busy||!ready} checked={selectedScopes(p).includes(scope)} onChange={e=>setGoogleScopes(old=>({...old,[p.provider_id]:e.target.checked?[...selectedScopes(p),scope]:selectedScopes(p).filter(x=>x!==scope)}))}/> {scope.replace("https://www.googleapis.com/auth/","")}</label>)}</details></>}
-            </div></div>)}
-            <button type="button" disabled={busy||!ready||!workspaceProviders.some(p=>googleSelected[p.provider_id])||workspaceProviders.some(p=>googleSelected[p.provider_id]&&!selectedScopes(p).length)} onClick={()=>void connectWorkspace()}>Authorize selected Workspace services</button>
+          {workspaceProviders.length>0&&<section className="dz-google-setup" aria-label="Google Workspace setup">
+            <header><h3>Connect Google Workspace</h3><p>Choose just the apps you need. Read-only is the default; you decide which changes, if any, DragonZpyder can make when you ask.</p></header>
+            <div className="dz-google-services">{workspaceProviders.filter(p=>!embedded||appMatch(p.provider_id,providerName(p.provider_id),p.description)||googleSelected[p.provider_id]).map(p=>
+              <GooglePermissionChoice key={p.provider_id} provider={p} selected={googleSelected[p.provider_id]===true}
+                mode={googleMode(p)} scopes={selectedScopes(p)} disabled={busy||!ready}
+                onSelect={checked=>selectGoogle(p,checked)} onMode={mode=>setGoogleMode(p,mode)}
+                onScope={(scope,checked)=>setGoogleScope(p,scope,checked)}/>)}</div>
+            {reviewGoogle&&canReviewGoogle?<section className="dz-google-review" aria-label="Review Google permissions" tabIndex={-1} ref={reviewGoogleRef}>
+              <h4>Review your access</h4><p>Only these services and permissions will be requested. Google will ask you to confirm each service in a separate consent screen, using the same window. You may grant fewer permissions on Google. No background work is authorized.</p>
+              {googleQueue.map(entry=><div className="dz-google-review-item" key={entry.id}><strong>{providerName(entry.id)} · {entry.actions?"Selected changes":"Read only"}</strong><ul>{entry.scopes.map(scope=><li key={scope}>{scopeInfo(scope)[1]} <code>{scopeName(scope)}</code></li>)}</ul></div>)}
+              <div className="dz-google-actions"><button className="dz-center-small-button" type="button" disabled={busy} onClick={()=>setReviewGoogle(false)}>Edit permissions</button>
+                <button className="dz-google-primary" type="button" disabled={busy||!ready} onClick={()=>void connectWorkspace()}>Continue to Google</button></div>
+            </section>:<div className="dz-google-actions"><span role="status">{googleQueue.length===0?"No services selected":googleQueue.length+" service"+(googleQueue.length===1?"":"s")+" selected"}</span>
+              <button className="dz-google-primary" type="button" disabled={busy||!ready||!canReviewGoogle} onClick={()=>setReviewGoogle(true)}>Review selected permissions</button></div>}
           </section>}
           <div className="dz-center-section-header"><h3>Available apps</h3></div><p className="dz-center-fineprint">Connecting authorizes reviewed and live-discovered tools for your foreground requests, within the permissions you grant at the provider. You can disable either after connecting. It does not authorize background writes.</p>
           {ready&&!busy&&providers.length === 0 && <p>No reviewed OAuth providers are enabled
@@ -429,8 +577,8 @@ export function NativeMcpCenter({ onClose, page = "connections", embedded=false,
             <div className={embedded?"v4-app-symbol":"dz-center-provider-symbol"}><ProviderIcon provider={p.provider_id}/>{embedded&&<span>Available</span>}</div>
             <div className="dz-center-row-body"><strong>{providerName(p.provider_id)}</strong>
               <small>{p.description || "MCP provider"}</small><ScopeDetails scopes={p.requested_scopes} requested/>
-              {/^google(gmail|drive|docs|sheets|slides|calendar|people|tasks|chat)$/.test(p.provider_id)&&<label>DragonZpyder chat access <select value={googleModes[p.provider_id]||"read"} disabled={busy||!ready} onChange={e=>setGoogleModes(m=>({...m,[p.provider_id]:e.target.value}))}><option value="read">Read only</option>{p.provider_id!=="googlepeople"&&<option value="write">Read and requested writes</option>}</select><small>Google's separate consent screen determines OAuth scopes; this setting limits local chat access.</small></label>}</div>
-            <button className="dz-center-small-button" type="button" disabled={busy||!ready} onClick={() => void connect(p.provider_id,!/^google(gmail|drive|docs|sheets|slides|calendar|people|tasks|chat)$/.test(p.provider_id)||googleModes[p.provider_id]==="write")}>Connect</button>
+              </div>
+            <button className="dz-center-small-button" type="button" disabled={busy||!ready} onClick={() => void connect(p.provider_id)}>Connect</button>
           </div>)}</div>
           {embedded&&!busy&&!error&&appQuery.trim()&&!connections.some(x=>appMatch(x.label,x.provider_id,providerName(x.provider_id)))&&!providers.some(x=>appMatch(x.provider_id,x.description,providerName(x.provider_id)))&&<p role="status">No matching accounts or providers.</p>}
           <McpActionReview/>

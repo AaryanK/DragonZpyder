@@ -3694,8 +3694,9 @@ test("Revoked Google service exposes reconnect and selects only its own explicit
   await expect(setup.getByRole("checkbox",{name:"Google Contacts",exact:true})).toBeChecked();
   await expect(setup.getByRole("checkbox",{name:"Google Contacts",exact:true})).toBeFocused();
   await expect(setup.getByRole("checkbox",{name:"Google Drive",exact:true})).not.toBeChecked();
-  await expect(setup.getByRole("checkbox",{name:"contacts.readonly",exact:true})).toBeChecked();
-  await expect(setup.getByRole("button",{name:"Authorize selected Workspace services"})).toBeEnabled();
+  await setup.getByText("Advanced: exact read permissions (1)",{exact:true}).click();
+  await expect(setup.getByRole("checkbox",{name:/contacts\.readonly/})).toBeChecked();
+  await expect(setup.getByRole("button",{name:"Review selected permissions"})).toBeEnabled();
   await expect(apps.getByRole("checkbox",{name:"Gmail",exact:true})).toBeEnabled();
   expect(starts).toBe(0);
 });
@@ -4198,4 +4199,137 @@ test("Russian shell is readable on a narrow viewport and offline draft is not di
   await expect(input).toHaveValue("Тестовый черновик");
   await expect(page.locator("#status-text")).toHaveText("Подключение восстановлено");
   expect(calls).toEqual([]);
+});
+
+test("Google permissions are explicit, narrow, and responsive in both themes",async({page})=>{
+  await page.context().addCookies([{name:"__Host-dz_csrf",value:"test",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
+  const prefix="https://www.googleapis.com/auth/";
+  const providers=[
+    ["googlegmail",["gmail.readonly","gmail.compose","gmail.modify","gmail.settings.basic"]],
+    ["googledrive",["drive.readonly","drive.file"]],
+    ["googledocs",["drive.readonly","drive.file","documents.readonly","documents"]],
+    ["googlesheets",["drive.readonly","drive.file","spreadsheets.readonly","spreadsheets"]],
+    ["googleslides",["drive.readonly","drive.file","presentations.readonly","presentations"]],
+    ["googlecalendar",["calendar.events.readonly","calendar.events.freebusy","calendar.events"]],
+    ["googlepeople",["contacts.readonly"]],
+    ["googletasks",["tasks.readonly","tasks"]],
+    ["googlechat",["chat.messages.readonly","chat.messages.create","chat.users.readstate","chat.users.spacesettings"]]
+  ].map(([provider_id,scopes])=>({provider_id,requested_scopes:scopes.map(x=>prefix+x)}));
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Consent fixture"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/internal/mcp/providers",r=>r.fulfill({json:{providers}}));
+  await page.route("**/dz/internal/mcp/connections",r=>r.fulfill({json:{connections:[]}}));
+  const requests=[];
+  await page.route("**/dz/internal/mcp/connections/*/start",r=>{
+    requests.push({path:new URL(r.request().url()).pathname,payload:r.request().postDataJSON()});
+    return r.fulfill({status:400,json:{detail:"Synthetic authorization stopped"}});
+  });
+  await page.addInitScript(()=>{
+    // No external popup or live authorization is performed in this fixture.
+    window.open=()=>({closed:false,opener:null,location:{replace(){}},close(){this.closed=true;}});
+  });
+  await page.goto("/app");
+  await showAdvancedRail(page);
+  await page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Apps",exact:true}).click();
+  const setup=page.getByRole("region",{name:"Google Workspace setup"});
+  const gmail=setup.locator('[data-workspace-provider="googlegmail"]');
+  const chat=setup.locator('[data-workspace-provider="googlechat"]');
+  await expect(setup.locator("[data-workspace-provider]")).toHaveCount(9);
+  await expect(setup.getByRole("button",{name:"Review selected permissions"})).toBeDisabled();
+  await gmail.getByRole("checkbox",{name:"Gmail",exact:true}).focus();
+  await page.keyboard.press("Space");
+  await expect(gmail.getByRole("radio",{name:/Read only/})).toBeChecked();
+  await expect(gmail.getByRole("checkbox",{name:/gmail\.compose/})).toHaveCount(0);
+  await gmail.getByRole("radio",{name:/Read and make/}).check();
+  await expect(gmail.getByRole("checkbox",{name:/gmail\.compose/})).not.toBeChecked();
+  await gmail.getByRole("checkbox",{name:/gmail\.compose/}).check();
+  await gmail.getByRole("radio",{name:/Read only/}).check();
+  await gmail.getByRole("radio",{name:/Read and make/}).check();
+  await expect(gmail.getByRole("checkbox",{name:/gmail\.compose/})).not.toBeChecked();
+  await gmail.getByRole("radio",{name:/Read only/}).check();
+  await chat.getByRole("checkbox",{name:"Google Chat",exact:true}).check();
+  await chat.getByText("Advanced: exact read permissions (1)",{exact:true}).click();
+  await expect(chat.getByRole("checkbox",{name:/chat\.messages\.readonly/})).toBeChecked();
+  await expect(chat.getByRole("checkbox",{name:/chat\.users\.readstate/})).toHaveCount(0);
+  for(const theme of ["light","dark"]){
+    await page.evaluate(value=>document.documentElement.dataset.workspaceTheme=value,theme);
+    for(const width of [1365,390,320]){
+      await page.setViewportSize({width,height:850});
+      expect(await setup.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+      expect(await gmail.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+      const logo=await gmail.locator("[data-provider-brand]").boundingBox();
+      expect(logo.width).toBeGreaterThanOrEqual(30);
+      expect(logo.height).toBeGreaterThanOrEqual(30);
+    }
+  }
+  await chat.getByRole("checkbox",{name:"Google Chat",exact:true}).uncheck();
+  await setup.getByRole("button",{name:"Review selected permissions"}).click();
+  const review=setup.getByRole("region",{name:"Review Google permissions"});
+  await expect(review.getByText("Gmail · Read only")).toBeVisible();
+  expect(requests).toHaveLength(0);
+  await review.getByRole("button",{name:"Continue to Google"}).click();
+  await expect.poll(()=>requests.length).toBe(1);
+  expect(requests[0]).toEqual({path:"/dz/internal/mcp/connections/googlegmail/start",payload:{label:"",automatic_chat:true,automatic_actions:false,requested_scopes:[prefix+"gmail.readonly"]}});
+  await expect(setup.getByRole("button",{name:"Continue to Google"})).toBeEnabled();
+  await review.getByRole("button",{name:"Edit permissions"}).click();
+  await gmail.getByRole("radio",{name:/Read and make/}).check();
+  await gmail.getByRole("checkbox",{name:/gmail\.compose/}).check();
+  await setup.getByRole("button",{name:"Review selected permissions"}).click();
+  await expect(review.getByText("Gmail · Selected changes")).toBeVisible();
+  await expect(review.getByText("gmail.compose", {exact:true})).toBeVisible();
+  await expect(review.getByText("gmail.modify", {exact:true})).toHaveCount(0);
+  expect(requests).toHaveLength(1);
+  await review.getByRole("button",{name:"Continue to Google"}).click();
+  await expect.poll(()=>requests.length).toBe(2);
+  expect(requests[1].payload).toEqual({label:"",automatic_chat:true,automatic_actions:true,requested_scopes:[prefix+"gmail.readonly",prefix+"gmail.compose"]});
+});
+
+test("inline Google connection reviews exact scopes before starting and rejects broader redirects",async({page})=>{
+  await page.context().addCookies([{name:"__Host-dz_csrf",value:"test",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
+  const cid="00000000-0000-4000-8000-000000000297",resumeId="00000000-0000-5000-8000-000000000298";
+  const prefix="https://www.googleapis.com/auth/",requests=[],starts=[];
+  await page.addInitScript(()=>{
+    window.googleFixtureNavigations=[];
+    window.open=()=>({closed:false,opener:null,location:{replace(url){window.googleFixtureNavigations.push(url);}},close(){this.closed=true;}});
+  });
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{request_ledger_enabled:true,agent_stream_enabled:true,automatic_tools_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true,request_ledger_enabled:true,agent_stream_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Google consent fixture"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id:cid,title:"Google consent test"}]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/v2/personal/conversations/"+cid+"/messages",r=>r.fulfill({json:{messages:[]}}));
+  await page.route("**/dz/v2/personal/conversations/"+cid+"/workflow-results",r=>r.fulfill({json:{workflow_results:[],mcp_action_updates:[]}}));
+  await page.route("**/dz/internal/mcp/providers",r=>r.fulfill({json:{providers:[{provider_id:"googlegmail",requested_scopes:[prefix+"gmail.readonly",prefix+"gmail.compose",prefix+"gmail.modify"]}]}}));
+  await page.route("**/dz/internal/mcp/connections",r=>r.fulfill({json:{connections:[]}}));
+  await page.route("**/dz/internal/mcp/connections/googlegmail/start",r=>{
+    starts.push(r.request().postDataJSON());
+    return r.fulfill({json:{authorization_url:"https://accounts.google.com/o/oauth2/v2/auth?scope="+encodeURIComponent(prefix+"gmail.readonly "+prefix+"gmail.compose "+prefix+"gmail.modify")}});
+  });
+  await page.route("**/dz/v2/personal/chat/stream",r=>{
+    requests.push(r.request().postDataJSON());
+    const response={dispatch:"dragonzpyder_first_party",conversation_id:cid,message:"Connect Gmail to continue.",status:"incomplete",termination_reason:"external_connection_required",mcp_connection_request:{provider_id:"googlegmail",mode:"connect",resume_id:resumeId}};
+    return r.fulfill({contentType:"text/event-stream",body:"data: "+JSON.stringify({type:"done",response})+"\n\n"});
+  });
+  await page.goto("/app");
+  await page.getByRole("button",{name:"Google consent test",exact:true}).click();
+  await page.locator("#message-input").fill("Find recent emails.");
+  await page.locator("#composer").evaluate(form=>form.requestSubmit());
+  const card=page.getByRole("region",{name:"Connect app to continue"});
+  await expect(card.getByRole("button",{name:"Review app permissions"})).toBeVisible();
+  expect(starts).toHaveLength(0);
+  await card.getByRole("button",{name:"Review app permissions"}).click();
+  await expect(card.getByRole("radio",{name:/Read only/})).toBeChecked();
+  await card.getByRole("radio",{name:/Read and make/}).check();
+  await expect(card.getByRole("checkbox",{name:/gmail\.compose/})).not.toBeChecked();
+  await card.getByRole("radio",{name:/Read only/}).check();
+  expect(starts).toHaveLength(0);
+  await card.getByRole("button",{name:"Continue to Google"}).click();
+  await expect(card.getByText("Invalid provider authorization URL.")).toBeVisible();
+  expect(starts).toEqual([{label:"",automatic_chat:true,automatic_actions:false,requested_scopes:[prefix+"gmail.readonly"]}]);
+  expect(await page.evaluate(()=>window.googleFixtureNavigations)).toEqual([]);
+  expect(requests).toHaveLength(1);
 });
