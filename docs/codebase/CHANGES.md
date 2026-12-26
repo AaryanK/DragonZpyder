@@ -1,5 +1,22 @@
 # Codebase change records
 
+## 2026-12-26 — Structured privacy-minimal request trace preview
+
+- `api/agent_platform/request_trace.py`: Bounded immutable semantic observations, actual OpenTelemetry context, opaque causal references, fixed categories and redacted numeric metadata/schema shape fingerprint.
+- `api/agent_platform/migrations/20261226_request_trace.sql`: Explicit manual opt-in append-only owner-bound event ledger and retention index.
+- `api/agent_platform/execution_journal.py`: Batch idempotent event writes alongside the existing journal; optional privilege readiness, seven-day bounded cleanup, no new execution authority.
+- `api/agent_platform/run_telemetry.py`: Exact reviewed callback identity separate from family, returned-call correlation, native capability/context/selection/retry/boundary semantic observations.
+- `api/agent_platform/harness.py`: Preserve actual operation references through dispatch and retry settlement, safe fixed diagnostics only; no additional tool or retry behavior.
+- `api/agent_platform/gateway_client.py`: Redacted actual wire shape/size and preflight success/rejection, no raw prompt or provider tool schema in telemetry.
+- `api/agent_platform/workflow_primitive.py`: Existing fixed workflow route markers also enter the bounded structured trace; discovery implementation unchanged.
+- `api/agent_platform/first_party_chat.py`: Trace admitted scope, transformed representation, objective and request persistence independently; reuse existing maintenance for optional trace-only retention.
+- `api/admin_evidence.py`: Operator-authorized unique request projection validates and bounds every event and scalar metadata field; no raw stored JSON.
+- `api/tests/test_first_party_request_ledger.py`: Exact admitted ledger scope with final outcome and idempotent replay readback, no private representation in trace.
+- `api/tests/test_request_trace.py`: Scripted real graph discovery and workflow-handler failure correlation, no implicit retry, redaction/cap/lost acknowledgment, typed model repair attempt/settlement, and optional real PostgreSQL migration/isolation/retention.
+- `.github/workflows/dragonzpyder-api.yml`: Include trace fixtures in API unit and disposable PostgreSQL integration gates.
+
+No live migration, flag, exporter or provider call. Preview coverage and limitations documented in docs/first-party-structured-trace.md.
+
 ## 2026-12-26 — Qualify exact foreground DAG proposal with PostgreSQL
 
 - `api/tests/test_first_party_request_ledger_postgres.py`: Add an isolated no-provider regression for the five-node dependency proposal through the actual foreground request ledger, native authority SQL, DAG schema probe, reviewed exact draft persistence, actual PostgreSQL checkpointer, production-style gateway client with synthetic HTTP responses and public streaming callbacks. Verify approval-required result, exact draft integrity/readback, no native workflow registration or budget dispatch, and same-request replay without inference. The exact production-style synthetic path reaches approval with one model request (the unresolved approval guard ends the graph), so the historical production failure is not reproduced. Add an explicitly injected observer failure to exercise the safe trace and retained failure-kind projection before actual handler dispatch, and verify real execution-journal writes. No scheduling or retry authority changes, no production flag change.

@@ -1,5 +1,12 @@
 # Tracked file inventory
 
+## Structured request trace preview
+
+- [`api/agent_platform/request_trace.py`](../../api/agent_platform/request_trace.py) — Bounded redacted semantic events, actual trace/span context and opaque operation/callback references.
+- [`api/agent_platform/migrations/20261226_request_trace.sql`](../../api/agent_platform/migrations/20261226_request_trace.sql) — Manual append-only event ledger, scoped lookup and retention index.
+- [`api/tests/test_request_trace.py`](../../api/tests/test_request_trace.py) — Provider-free graph, privacy, retry identity and disposable PostgreSQL trace qualification.
+- [`docs/first-party-structured-trace.md`](../../docs/first-party-structured-trace.md) — Trace contract, opt-in rollout, retention and future product-neutral coverage.
+
 ## Native DAG preview
 
 - [`api/agent_platform/native_dag.py`](../../api/agent_platform/native_dag.py) — Dependency-ready pure-tool node claims, receipts, retry and cancellation fences.

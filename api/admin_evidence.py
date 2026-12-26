@@ -1468,6 +1468,56 @@ WHERE j.request_id=$1
 AND (SELECT count(*) FROM dz_first_party_chat_requests WHERE request_id=$1)=1
 ORDER BY j.recorded_at,j.attempt_id,j.ordinal LIMIT 1025
 """
+# Structured trace is optional, manual-schema and retention bounded. The
+# projection revalidates every identifier/enum and emits fixed scalar metadata
+# only; it never returns arbitrary stored JSON or provider callback IDs.
+from agent_platform.request_trace import (
+    _STAGES as _TRACE_STAGES, _OUTCOMES as _TRACE_OUTCOMES, _CERTAINTY as _TRACE_CERTAINTY,
+    _FIXED_TOOLS as _TRACE_TOOLS, _NUMERIC_FIELDS as _TRACE_NUMBERS,
+    _BOOLEAN_FIELDS as _TRACE_BOOLEANS, _FIXED_FIELDS as _TRACE_ENUMS,
+)
+from agent_platform.run_telemetry import _GRAPH_EXCEPTION_KIND as _TRACE_EXCEPTION_KINDS, _DIAGNOSTIC_CODES as _TRACE_CODES
+
+
+def _trace_literals(values):
+    # All callers pass producer-owned constants, never query or provider text.
+    return ",".join("'" + value.replace("'","''") + "'" for value in sorted(values))
+
+
+_TRACE_METADATA = ",".join(
+    [f"'{key}',CASE WHEN jsonb_typeof(e.metadata->'{key}')='number' AND e.metadata->>'{key}' ~ '^[0-9]{{1,10}}$' THEN e.metadata->'{key}' END"
+     for key in sorted(_TRACE_NUMBERS)]
+    + [f"'{key}',CASE WHEN jsonb_typeof(e.metadata->'{key}')='boolean' THEN e.metadata->'{key}' END"
+       for key in sorted(_TRACE_BOOLEANS)]
+    + [f"'{key}',CASE WHEN e.metadata->>'{key}' IN ({_trace_literals(values)}) THEN e.metadata->'{key}' END"
+       for key,values in sorted(_TRACE_ENUMS.items())]
+    + ["'schema_shape_sha256',CASE WHEN e.metadata->>'schema_shape_sha256' ~ '^[0-9a-f]{64}$' THEN e.metadata->'schema_shape_sha256' END"]
+)
+REQUEST_TRACE_EVENTS = f"""
+SELECT e.event_id,e.attempt_id,e.goal_id,e.phase,e.ordinal,e.stage,e.outcome,
+       CASE WHEN e.operation_id ~ '^[0-9a-f]{{32}}$' THEN e.operation_id END AS operation_id,
+       CASE WHEN e.parent_operation_id ~ '^[0-9a-f]{{32}}$' THEN e.parent_operation_id END AS parent_operation_id,
+       CASE WHEN e.trace_id ~ '^[0-9a-f]{{32}}$' AND e.trace_id<>'{32*"0"}' THEN e.trace_id END AS trace_id,
+       CASE WHEN e.span_id ~ '^[0-9a-f]{{16}}$' AND e.span_id<>'{16*"0"}' THEN e.span_id END AS span_id,
+       CASE WHEN e.tool_name IN ({_trace_literals(_TRACE_TOOLS)}) THEN e.tool_name END AS tool_name,
+       CASE WHEN e.capability_ref ~ '^[0-9a-f]{{32}}$' THEN e.capability_ref END AS capability_ref,
+       CASE WHEN e.callback_ref ~ '^[0-9a-f]{{32}}$' THEN e.callback_ref END AS callback_ref,
+       CASE WHEN e.parent_callback_ref ~ '^[0-9a-f]{{32}}$' THEN e.parent_callback_ref END AS parent_callback_ref,
+       CASE WHEN e.offset_ms>=0 AND e.offset_ms<=1000000000 THEN e.offset_ms END AS offset_ms,
+       CASE WHEN e.duration_ms>=0 AND e.duration_ms<=1000000000 THEN e.duration_ms END AS duration_ms,
+       CASE WHEN e.reason_code IN ({_trace_literals(_TRACE_CODES)}) THEN e.reason_code END AS reason_code,
+       CASE WHEN e.exception_kind IN ({_trace_literals(_TRACE_EXCEPTION_KINDS.values())}) THEN e.exception_kind END AS exception_kind,
+       CASE WHEN e.effect_certainty IN ({_trace_literals(_TRACE_CERTAINTY)}) THEN e.effect_certainty ELSE 'unknown' END AS effect_certainty,
+       jsonb_strip_nulls(jsonb_build_object({_TRACE_METADATA}))::text AS metadata_json,
+       e.observed_at,e.recorded_at
+FROM dz_request_trace_events e
+JOIN dz_first_party_chat_requests r ON r.owner_id=e.owner_id AND r.request_id=e.request_id
+WHERE e.request_id=$1 AND e.recorded_at>=now()-interval '7 days'
+  AND (SELECT count(*) FROM dz_first_party_chat_requests WHERE request_id=$1)=1
+  AND e.stage IN ({_trace_literals(_TRACE_STAGES)}) AND e.outcome IN ({_trace_literals(_TRACE_OUTCOMES)})
+ORDER BY e.recorded_at,e.attempt_id,e.ordinal LIMIT 1025
+"""
+
 JOURNAL_ATTENTION = """
 WITH attempts AS (
     SELECT attempt_id,request_id,goal_id,phase,min(recorded_at) AS first_record,
@@ -1813,6 +1863,8 @@ async def evidence(ledger, view, request_id=None, *, filters=None, request=None)
                 _read(_conversation_db, JOURNAL_EVENTS,request_id,limit=1024),
                 _read(_conversation_db, COMPUTER_REQUEST_DIAGNOSTICS,request_id))
             result["sources"].update(zip(names, reports))
+            result["sources"]["structured_request_trace"]=await _read(
+                _conversation_db,REQUEST_TRACE_EVENTS,request_id,limit=1024)
             diagnostic_names = ("tool_failure_details","context_attribution","retry_history",
                                 "deployed_revisions","termination_details","diagnostic_coverage","callback_tool_failures","configured_scoped_limits","observed_invocation_limits","native_capability_admission")
             diagnostic_reports = await asyncio.gather(*(

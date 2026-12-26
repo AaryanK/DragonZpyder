@@ -3024,6 +3024,8 @@ async def reconcile_interrupted_requests(runtime, *, db_factory=_conversation_db
     from .fish_voice_policy import prune_context
     try:await prune_context(db_factory)
     except Exception:logging.getLogger("uvicorn.error").warning("Voice context retention cleanup deferred")
+    from .execution_journal import prune_request_traces
+    await prune_request_traces(db_factory)
     if (runtime is None or runtime._checkpointer is None or
             os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED")!="1"):
         return 0
@@ -3722,21 +3724,33 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
     resume_token = _resume_root.set(resume_root)
     journal = None
     journal_outcome = "scope_ended_unconfirmed"
+    from .run_telemetry import RunTelemetry,safe_exception_code,safe_exception_kind
+    from .request_trace import trace_context
+    collector=RunTelemetry()
+    capture["collector"]=collector
+    trace_token=trace_context.set(collector.trace if collector.trace.active else None)
     try:
         from .execution_journal import begin as begin_journal
         journal = await begin_journal(_conversation_db,owner=user,request_id=request_id)
         capture["journal"] = journal
+        if journal is not None:
+            journal.collector=collector
         # Preserve the ledger fingerprint of the exact submitted request.
         # Model discovery is independent of dispatch consent.
         from observability import operation_span
         with operation_span("personal.request.execute",parent_headers={}) as span:
             span.set_attribute("dragonzpyder.origin_request_id",str(request_id))
+            collector.trace_record("request_admission","returned",metadata={
+                "modality":payload.interaction_modality,"attachment_count":len(payload.attachment_ids),
+                "message_bytes":len(payload.message.encode("utf-8","replace"))},effect_certainty="not_dispatched")
             if recovery_authority is not None:
                 result=await _execute_chat(payload,request,user,conversation_id,emit,recovery_authority=recovery_authority)
             elif authority is not None:
                 result = await _execute_chat(payload, request, user, conversation_id, emit, authority=authority, **({"voice_context":voice_context} if voice_context else {}), **({"voice_readonly":True} if voice_readonly else {}))
             else:
                 result = await (_execute_chat(payload, request, user, conversation_id, emit) if emit is not None else _execute_chat(payload, request, user, conversation_id))
+        collector.trace_record("objective_outcome","returned",metadata={
+            "status":result.get("status"),"objective_verified":result.get("objective_verified") is True})
         capture["stage"] = "persistence"
         if admission is not None:
             result["objective_admission"]={k:v for k,v in admission.items() if k!="recovery_session_hash"}
@@ -3757,6 +3771,7 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
             await progress.stop()
             result["progress_events"] = progress.events
             result["stream_metrics"] = progress.metrics()
+        persisted=False
         async with _conversation_db() as db:
             from .hatchet_library_events import ready as event_ready,publish
             if (event_ready() and authority is None and result.get("status")=="completed"
@@ -3768,12 +3783,16 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
                         user,request_id,json.dumps(result))
                     if committed:
                         await publish(db,owner=user,event_type="chat.request.completed",subject=request_id,data={})
+                        persisted=committed==request_id
             else:
-                await db.execute(
+                changed=await db.execute(
                     """UPDATE dz_first_party_chat_requests SET status='completed',
                        response=$3::jsonb, updated_at=now()
                        WHERE owner_id=$1 AND request_id=$2 AND status='accepted'""",
                     user, request_id, json.dumps(result))
+                persisted=changed=="UPDATE 1"
+        collector.trace_record("ledger_persistence","returned" if persisted else "unknown",
+                               metadata={"persisted":persisted})
         journal_outcome = "scope_returned"
         # The primary response is durably saved before any optional title
         # inference. Never await it or run it on a replay/continuation.
@@ -3782,6 +3801,12 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
         return {k:v for k,v in result.items() if k not in {"connection_resume","incomplete_resume","objective_admission","recovery_source_records"}}
     except BaseException as exc:
         journal_outcome = "scope_cancelled" if isinstance(exc,asyncio.CancelledError) else "scope_raised"
+        try:
+            collector.trace_record("objective_outcome" if capture.get("stage")=="execution" else "ledger_persistence",
+                                   "cancelled" if isinstance(exc,asyncio.CancelledError) else "failed",
+                                   reason_code=safe_exception_code(exc),exception_kind=safe_exception_kind(exc))
+        except Exception:
+            pass  # observational classification cannot mask the original failure
         if isinstance(progress, ExecutionProgress) and progress.active:
             await progress.stop()
         # Best-effort uncertainty marker; if storage is unavailable the durable
@@ -3798,9 +3823,12 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
         raise
     finally:
         try:
+            collector.trace_record("scope_final","returned" if journal_outcome=="scope_returned" else "cancelled" if journal_outcome=="scope_cancelled" else "unconfirmed",
+                                   metadata={"status":journal_outcome})
             if journal is not None:
                 await journal.close(journal_outcome)
         finally:
+            trace_context.reset(trace_token)
             _resume_root.reset(resume_token)
             _failure_capture.reset(capture_token)
 
@@ -4213,8 +4241,8 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     from .runtime import model_client
     from .runtime import build_agent
     from .run_telemetry import RunTelemetry
-    run_telemetry=RunTelemetry()
     capture=_failure_capture.get()
+    run_telemetry=(capture.get("collector") if capture is not None else None) or RunTelemetry()
     if capture is not None:
         capture["collector"]=run_telemetry
         if capture.get("journal") is not None:
@@ -4982,6 +5010,9 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 **({"workflow_tools":workflow_tools} if workflow_tools else {}),
                 **({"computer_run":computer_run,"computer_artifacts":computer_artifacts} if computer_run else {}),
             )
+            run_telemetry.trace_record("representation_prepared","returned",metadata={
+                "message_bytes":len(message.encode("utf-8","replace")),"attachment_count":len(attachments),
+                "modality":payload.interaction_modality},effect_certainty="not_dispatched")
             config = {
                 "configurable": {
                     "thread_id": personal_thread(user, str(conversation_id)),

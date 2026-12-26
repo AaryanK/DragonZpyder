@@ -8,6 +8,7 @@ unknown. Writes fail open, and the last batch may be lost on hard process loss.
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import re
 from uuid import UUID, uuid4
@@ -54,6 +55,16 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
 ON CONFLICT (attempt_id,ordinal) DO NOTHING
 """
 _ready = False
+_trace_ready = False
+_trace_cleanup_ready = False
+_TRACE_INSERT = """
+INSERT INTO dz_request_trace_events(event_id,attempt_id,owner_id,request_id,goal_id,phase,
+ ordinal,stage,outcome,operation_id,parent_operation_id,trace_id,span_id,tool_name,
+ capability_ref,callback_ref,parent_callback_ref,offset_ms,duration_ms,reason_code,
+ exception_kind,effect_certainty,metadata,observed_at)
+VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23::jsonb,$24)
+ON CONFLICT(event_id) DO NOTHING
+"""
 _MAX_CALLS = 256
 _MAX_CHECKPOINTS = 512
 _INTERVAL = 2
@@ -70,8 +81,10 @@ def revision_identity(sha, deployment):
 
 
 async def prepare(connect):
-    global _ready
+    global _ready, _trace_ready, _trace_cleanup_ready
     _ready = False
+    _trace_ready = False
+    _trace_cleanup_ready = False
     try:
         async with asyncio.timeout(5):
             async with connect() as db:
@@ -88,6 +101,38 @@ async def prepare(connect):
         _ready = True
     except Exception:
         pass
+    # The preview requires explicit migration and config. Failure to read
+    # grants/table readiness must never disable the legacy execution journal.
+    from .request_trace import enabled
+    try:
+        async with asyncio.timeout(2):
+            async with connect() as db:
+                _trace_cleanup_ready=bool(await db.fetchval("""SELECT COALESCE(
+                    has_table_privilege(current_user,to_regclass('dz_request_trace_events'),'DELETE'),false)"""))
+                if enabled():
+                    _trace_ready=_trace_cleanup_ready and bool(await db.fetchval("""SELECT bool_and(COALESCE(
+                        has_table_privilege(current_user,to_regclass('dz_request_trace_events'),priv),false))
+                        FROM unnest(ARRAY['SELECT','INSERT']) AS priv"""))
+    except Exception:
+        _trace_ready=False
+        _trace_cleanup_ready=False
+
+
+async def prune_request_traces(connect):
+    """Bound maintenance cost; never touch request records or other ledgers."""
+    if not _trace_cleanup_ready:
+        return
+    try:
+        async with asyncio.timeout(2):
+            async with connect() as db:
+                await db.execute("""WITH expired AS (
+                    SELECT event_id FROM dz_request_trace_events
+                    WHERE recorded_at<now()-interval '7 days'
+                    ORDER BY recorded_at LIMIT 5000 FOR UPDATE SKIP LOCKED
+                ) DELETE FROM dz_request_trace_events t USING expired e
+                    WHERE t.event_id=e.event_id""")
+    except Exception:
+        pass
 
 
 class ExecutionJournal:
@@ -100,6 +145,7 @@ class ExecutionJournal:
                                           os.getenv("RAILWAY_DEPLOYMENT_ID"))
         self.collector = None
         self.persisted = set()
+        self.trace_persisted = set()
         self.checkpoint = 0
         self.task = None
 
@@ -118,6 +164,31 @@ class ExecutionJournal:
             # An unknown commit may already have succeeded. Retry the same
             # ordinal, never the underlying tool or model call.
             return False
+
+    async def _write_trace(self):
+        if not _trace_ready or self.collector is None:
+            return
+        trace=getattr(self.collector,"trace",None)
+        if trace is None:
+            return
+        rows=[r for r in trace.rows() if r["event_id"] not in self.trace_persisted]
+        if not rows:
+            return
+        keys=("ordinal","stage","outcome","operation_id","parent_operation_id","trace_id","span_id",
+              "tool_name","capability_ref","callback_ref","parent_callback_ref","offset_ms","duration_ms",
+              "reason_code","exception_kind","effect_certainty")
+        items=[(r["event_id"],*self.identity,*(r[k] for k in keys),
+                json.dumps(r["metadata"]),r["observed_at"]) for r in rows]
+        try:
+            async with asyncio.timeout(1.5):
+                async with self.connect() as db:
+                    async with db.transaction():
+                        await db.executemany(_TRACE_INSERT,items)
+            self.trace_persisted.update(r["event_id"] for r in rows)
+        except Exception:
+            # A lost commit can only re-insert identical immutable event IDs.
+            # No execution is retried or inferred from a missing trace.
+            pass
 
     def _records(self):
         rows = [(0,"scope_started",None,None,None,None,None,None)]
@@ -145,7 +216,12 @@ class ExecutionJournal:
             rows.append((1000+self.checkpoint,"writer_checkpoint",None,None,None,None,None,omitted))
         if terminal is not None:
             rows.append((_TERMINAL,"scope_ended",None,None,None,None,terminal,omitted))
-        await self._write(rows)
+        if _trace_ready and self.collector is not None:
+            # Both observational writes have the existing 1.5s deadline.
+            # Do not add a second sequential wait to request settlement.
+            await asyncio.gather(self._write(rows), self._write_trace())
+        else:
+            await self._write(rows)
 
     async def _periodic(self):
         tick = 0
