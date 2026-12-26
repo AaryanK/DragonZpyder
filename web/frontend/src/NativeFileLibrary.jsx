@@ -222,10 +222,10 @@ function OfficePackageEditor({file,disabled,onSaved,onDirty}){
    lock.current=true;setBusy(true);setStatus("");
    const dot=file.filename.lastIndexOf("."),name=file.filename.slice(0,dot).slice(0,90)+"-edited-"+Date.now()+file.filename.slice(dot);
    try{
-     const info=await requestJson("/dz/v2/personal/files/"+file.id+"/revisions",{method:"POST",body:{filename:name,package_edits:edits}});
+     const info=await requestJson("/dz/v2/personal/files/"+file.id+"/revisions",{method:"POST",body:{filename:name,expected_parent_sha256:file.sha256,package_edits:edits}});
      if(!safeFileId(info.id)||info.parent_artifact_id!==file.id||info.filename!==name||info.integrity_verified!==true||typeof info.sha256!=="string"||!/^[a-f0-9]{64}$/.test(info.sha256))throw Error("Copy receipt not confirmed.");
      if(current()){setEdits({});setSource(null);setStatus("Saved a separate copy: "+name);onSaved?.();}
-   }catch(e){if(current()){if(![400,401,403,404,413,422].includes(e.status))setUncertain(true);setStatus([400,401,403,404,413,422].includes(e.status)?e.message||"Edit rejected.":"Copy outcome unconfirmed. Check your library before retrying.");}}
+   }catch(e){if(current()){if(![400,401,403,404,409,413,422,429].includes(e.status))setUncertain(true);setStatus([400,401,403,404,409,413,422,429].includes(e.status)?e.message||"Edit rejected.":"Copy outcome unconfirmed. Check your library before retrying.");}}
    finally{lock.current=false;if(current())setBusy(false);}
  }
  const change=(field,value)=>setEdits(old=>{const next={...old};if(value===field.value)delete next[field.id];else next[field.id]=value;return next;});
@@ -534,13 +534,13 @@ function LibrarySession({onClose,dashboard=false,session,workspaceScope=null,wor
     }
     const parentId=preview.file.id;saveLock.current=true;setSaving(true);setSaveNotice("");
     try{
-      const info=await requestJson("/dz/v2/personal/files/"+encodeURIComponent(parentId)+"/revisions",{method:"POST",body:{filename:name,...(preview.document?{specification}:{text:draft})}});
+      const info=await requestJson("/dz/v2/personal/files/"+encodeURIComponent(parentId)+"/revisions",{method:"POST",body:{filename:name,expected_parent_sha256:preview.file.sha256,...(preview.document?{specification}:{text:draft})}});
       const digest=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");
       if(!safeFileId(info.id)||info.parent_artifact_id!==parentId||info.filename!==name||info.integrity_verified!==true||(!preview.document&&(info.sha256!==digest||info.size!==bytes.length)))throw Error("Copy integrity receipt not confirmed.");
       if(current()){setEditing(false);setSaveNotice("Saved a separate copy: "+info.filename);await refresh();}
     }catch(e){if(current()){
       if(e.status===429){setSaveNotice("Copy rejected: storage quota reached. Free space in your library before saving.");void refresh();}
-      else if([400,401,403,404,413,422].includes(e.status))setSaveNotice(e.message||"Copy request rejected.");
+      else if([400,401,403,404,409,413,422,429].includes(e.status))setSaveNotice(e.message||"Copy request rejected.");
       else{setUncertain({filename:name,parentId});setSaveNotice("Copy outcome unconfirmed. Check the library before another edit.");}
     }}finally{saveLock.current=false;if(current())setSaving(false);}
   };

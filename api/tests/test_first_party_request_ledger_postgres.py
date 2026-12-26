@@ -745,7 +745,7 @@ def test_native_tasks_and_files_chat_uses_owner_metadata_not_external_apps(monke
     monkeypatch.setattr(hatchet_library_events,"_ready",False)
     monkeypatch.setattr(conversation_titles,"_READY",False)
     owner,other="inventory-"+uuid4().hex,"foreign-"+uuid4().hex
-    task_request,file_request,quota_request=uuid4(),uuid4(),uuid4()
+    task_request,file_request,quota_request,read_request=uuid4(),uuid4(),uuid4(),uuid4()
     mcp_discovery_calls=[]
     class Manager:
         async def list_connections(self,*args):
@@ -763,6 +763,7 @@ def test_native_tasks_and_files_chat_uses_owner_metadata_not_external_apps(monke
         Model(responses=[invoke("personal.tasks.list",{}),AIMessage(content="Recorded native task inventory is ready.")]),
         Model(responses=[invoke("personal.files.list",{"limit":1}),AIMessage(content="Recent native Library metadata is ready.")]),
         Model(responses=[invoke("personal.files.usage",{}),AIMessage(content="Native storage capacity is ready.")]),
+        Model(responses=[invoke("personal.files.open",{}),AIMessage(content="The selected file was read.")]),
     ]
     monkeypatch.setattr(runtime,"model_client",lambda **kwargs:models.pop(0))
     async def browser_owner(request,*,changing):
@@ -772,6 +773,7 @@ def test_native_tasks_and_files_chat_uses_owner_metadata_not_external_apps(monke
     async def forbidden(*args,**kwargs):
         content_reads.append(True)
         raise AssertionError("Inventory cannot read file contents, stage a workflow or reserve budget")
+    real_get=artifacts.get
     monkeypatch.setattr(artifacts,"get",forbidden)
     monkeypatch.setattr(native_workflows,"schedule",forbidden)
     monkeypatch.setattr(native_workflows,"create_budget",forbidden)
@@ -784,6 +786,7 @@ def test_native_tasks_and_files_chat_uses_owner_metadata_not_external_apps(monke
                         "20261121_personal_goal_receipts.sql","20261125_shared_artifacts.sql",
                         "20261126_native_workflows.sql"):
                 await db.execute((migrations/sql).read_text())
+            await db.execute("ALTER TABLE dz_agent_artifacts ADD COLUMN IF NOT EXISTS editor_source bytea")
             await hatchet_cron.prepare()
             await hatchet_library_events.prepare()
             assert hatchet_cron.ready() and hatchet_library_events.ready()
@@ -816,7 +819,9 @@ def test_native_tasks_and_files_chat_uses_owner_metadata_not_external_apps(monke
                 responses=[]
                 for message,rid in (("Show me my scheduled tasks.",task_request),
                                     ("Show me my recent files in DragonZpyder.",file_request),
-                                    ("How much storage do I have left?",quota_request)):
+                                    ("How much storage do I have left?",quota_request),
+                                    ("Read my file named Recent.txt",read_request)):
+                    if rid==read_request:monkeypatch.setattr(artifacts,"get",real_get)
                     result=await native._chat_owned(native.ChatInput(message=message,request_id=rid),
                         request,owner)
                     responses.append(result)
@@ -837,7 +842,8 @@ def test_native_tasks_and_files_chat_uses_owner_metadata_not_external_apps(monke
                         if getattr(m,"type",None)=="tool" and getattr(m,"name",None)=="platform"]
                     assert len(receipts)==1
                     raw=json.dumps(receipts[0])
-                    assert "PRIVATE_FILE_BYTES" not in raw and "NEVER_EXPOSE_PHASE_BODY" not in raw
+                    if rid!=read_request:assert "PRIVATE_FILE_BYTES" not in raw
+                    assert "NEVER_EXPOSE_PHASE_BODY" not in raw
                     assert "Foreign task" not in raw and "Foreign.txt" not in raw
                     if rid==task_request:
                         recorded=receipts[0]
@@ -846,6 +852,11 @@ def test_native_tasks_and_files_chat_uses_owner_metadata_not_external_apps(monke
                         for source in recorded["sources"].values():
                             assert source["status"]=="available" and len(source["items"])==1
                             assert source["items"][0]["state"]=="active" and len(source["items"][0]["title"])<=160
+                    elif rid==read_request:
+                        assert receipts[0]["text"]=="PRIVATE_FILE_BYTES_NEW"
+                        assert "PRIVATE_FILE_BYTES_OTHER" not in raw
+                        assert result["platform_receipts"][0]["file"]["id"]==recent["id"]
+                        assert "PRIVATE_FILE_BYTES_NEW" not in json.dumps(result["platform_receipts"])
                     elif rid==quota_request:
                         recorded=receipts[0]
                         assert recorded["files"]==2 and recorded["bytes"]==len(b"PRIVATE_FILE_BYTES_OLD")+len(b"PRIVATE_FILE_BYTES_NEW")
