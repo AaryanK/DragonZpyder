@@ -1,10 +1,10 @@
 """Opt-in dependency-ready native workflow preview.
 
 Every scheduled node is leased in PostgreSQL before execution. The initial
-executor deliberately admits only reviewed pure chains: no costly inference,
-remote effect, sandbox, artifact write, or credential. Future executors must
-provide their own proven effect reconciliation before adopting this lease
-protocol; do not treat expiry as proof a remote effect never happened.
+executor still defaults to reviewed pure chains. A separate mixed gate binds
+reviewed capabilities under current authority. Non-pure expiry never retries;
+provider effect reconciliation is not yet qualified. Do not treat expiry as
+proof a remote effect never happened.
 """
 from __future__ import annotations
 
@@ -29,8 +29,11 @@ WAVE_LIMIT = 2
 LEASE_SECONDS = 90
 EXECUTE_SECONDS = 30
 MAX_ATTEMPTS = 2
+MIXED_EXECUTE_SECONDS = 180
+MIXED_LEASE_SECONDS = 300
 PURE_TOOLS = frozenset({"workflow_clock", "workflow_value", "workflow_compare", "workflow_sum",
-                        "workflow_assert", "workflow_table", "workflow_dataset"})
+                        "workflow_assert", "workflow_table", "workflow_dataset", "workflow_json",
+                        "workflow_json_parse", "workflow_arithmetic"})
 TERMINAL = frozenset({"completed", "failed", "blocked", "skipped", "cancelled"})
 
 
@@ -138,6 +141,152 @@ async def prepare_dag_schema():
         return {"enabled":False,"reason":"dag_schema_prepare_failed"}
 
 
+
+def mixed_enabled():
+    """Separate operator gate; pure preview behavior is unchanged."""
+    return os.getenv("DRAGONZPYDER_NATIVE_MIXED_DAG_ENABLED") == "1"
+
+
+def pure_phase(phase):
+    return phase.tool_chain is not None and all(s.tool in PURE_TOOLS for s in phase.tool_chain.steps)
+
+
+def mixed_plan(plan):
+    return any(not pure_phase(phase) for phase in plan.phases)
+
+
+def mcp_accounts(phases):
+    from .mcp_actions import WORKFLOW_ACTION_NAMES
+    names={"describe_tool","invoke_tool"} | WORKFLOW_ACTION_NAMES
+    from .native_workflows import WorkflowPlanRejected
+    accounts=set()
+    for p in phases:
+        for step in p.tool_chain.steps if p.tool_chain else ():
+            if step.tool not in names:
+                continue
+            alias=step.arguments.get("provider_id")
+            if not isinstance(alias,str) or not isinstance(step.arguments.get("tool_name"),str):
+                raise WorkflowPlanRejected("dag_mcp_literal_identity_required")
+            if {"provider_id","tool_name"} & set(step.bindings):
+                raise WorkflowPlanRejected("dag_mcp_literal_identity_required")
+            accounts.add(alias)
+    return accounts
+
+
+def validate_mixed(plan, contracts, deny):
+    """Reviewed typed chains only. Scope is authority, never model text."""
+    if not mixed_enabled():
+        deny("dag_preview_pure_only")
+    if plan.allow_media or plan.allow_appearance or plan.attachment_ids or plan.origin_artifacts or plan.workspace_snapshot:
+        deny("dag_mixed_artifact_or_surface_scope_unavailable")
+    # This first mixed increment passes structured data, not shared files.
+    accounts=mcp_accounts(plan.phases)
+    if any(not isinstance(alias,str) for alias in accounts) or accounts!=set(plan.mcp_connection_ids):
+        deny("dag_mcp_exact_account_selection_required")
+    transitive={}
+    writes=set()
+    compute=False
+    for phase in plan.phases:
+        if not phase.tool_chain:
+            deny("dag_agent_phase_not_qualified")
+        parents=set(phase.depends_on)
+        if not parents <= transitive.keys():
+            deny("invalid_phase_dependencies")
+        ancestors=parents | {ancestor for parent in parents for ancestor in transitive[parent]}
+        transitive[phase.id]=ancestors
+        for step in phase.tool_chain.steps:
+            c=contracts.get(step.tool)
+            if c is None:
+                deny("dag_capability_not_registered")
+            if c.effect in {"unknown","publish"} or step.tool in {"invoke_workflow_mcp_artifact_action","inspect_attachment","computer_import_attachment","computer_inspect_attachment","computer_read_pdf_page","computer_probe_media","computer_mux_media","computer_compose_storyboard"}:
+                deny("dag_capability_not_qualified")
+            if c.requires_computer:
+                compute=True
+            if c.effect=="write":
+                writes.add(phase.id)
+        # No ambiguous concurrent writes, even between independent providers.
+        if phase.id in writes and ancestors!=set(transitive)-{phase.id}:
+            deny("dag_write_requires_ordering")
+        if not writes-{phase.id} <= ancestors:
+            deny("dag_write_requires_ordering")
+    if compute != plan.allow_computer:
+        deny("dag_computer_scope_mismatch")
+    if compute and os.getenv("DRAGONZPYDER_NATIVE_DURABLE_COMPUTER_ENABLED")!="1":
+        deny("dag_computer_unavailable")
+
+
+async def execute_mixed_chain(plan,row,phase,token,goal,dependencies,authorize,app_state):
+    """Rebind reviewed phase-local tools with live scope; never share a sandbox."""
+    from . import native_workflows as native
+    from .workflow_providers import REGISTRY,BindingContext
+    from .mcp_durable_grants import checked_grant
+    from .run_telemetry import RunTelemetry
+    if app_state is None:
+        raise PermissionError("Mixed DAG execution context unavailable")
+    owner=row["owner_id"]
+    names={s.tool for s in phase.tool_chain.steps}
+    contracts=native.workflow_plan_contracts(plan)
+    telemetry=RunTelemetry()
+    tools=await REGISTRY.bind(plan,BindingContext(owner,authorize,native._conversation_db,
+        app_state,token,(),telemetry),names)
+    phase_accounts=mcp_accounts([phase])
+    if phase_accounts:
+        from .mcp_managed_catalog import managed_catalog_tools
+        from .mcp_actions import workflow_action_tools
+        manager=getattr(app_state,"mcp_connections",None)
+        if manager is None:
+            raise PermissionError("MCP runtime unavailable")
+        grant=checked_grant(row,owner,goal)
+        action_keys=native.workflow_action_keys([phase])
+        if action_keys and grant is not None:
+            raise PermissionError("Read-only grant cannot authorize action")
+        # Existing durable grant validates the entire selected account set.
+        # Only the exact phase steps will be passed to execute_chain.
+        if names & {"describe_tool","invoke_tool"}:
+            selected=list(plan.mcp_connection_ids) if grant else sorted(phase_accounts)
+            action_accounts={key[0] for key in action_keys}
+            delegated=await managed_catalog_tools(manager=manager,owner=owner,
+                selected_account_ids=selected,scheduled=True,authorize=authorize,telemetry=telemetry,
+                **({"durable_grant":grant} if grant else {}),
+                **({"action_only_account_ids":action_accounts & set(selected)} if action_accounts & set(selected) else {}))
+            tools.extend(t for t in delegated if t.name in names)
+        if action_keys:
+            tools.extend(t for t in workflow_action_tools(manager=manager,owner=owner,
+                allowed=action_keys,authorize=authorize) if t.name in names)
+    if names & {"web_search","web_fetch"} and os.getenv("DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED")=="1":
+        from .web_research import scoped_research_tools
+        tools.extend(t for t in scoped_research_tools() if t.name in names and
+            (t.name!="web_fetch" or os.getenv("DRAGONZPYDER_AGENT_WEB_FETCH_ENABLED")=="1"))
+    run=None
+    try:
+        compute=any(contracts[name].requires_computer for name in names)
+        if compute:
+            if os.getenv("DRAGONZPYDER_NATIVE_DURABLE_COMPUTER_ENABLED")!="1":
+                raise PermissionError("Computer unavailable")
+            from .computer import ScopedComputerTransport
+            from .computer_admission import ComputerAdmissionPolicy,admitted_run
+            from .computer_run import computer_tools
+            transport=ScopedComputerTransport.from_environment()
+            transport.personal_files=False
+            transport.isolated_workspace=True
+            run=admitted_run(db_factory=native._conversation_db,owner=owner,
+                run_id=token,policy=ComputerAdmissionPolicy.from_environment(),
+                transport=transport,authorize=authorize,deadline_seconds=MIXED_EXECUTE_SECONDS)
+            run.telemetry=telemetry
+            tools.extend(t for t in computer_tools(run) if t.name in names)
+        await authorize()
+        # Verify declared and rebound reviewed contracts before dispatch.
+        from .workflow_chains import workflow_bindings
+        bound=workflow_bindings(tools)
+        if any(name not in bound or bound[name].contract!=contracts[name] for name in names):
+            raise ChainFailure("chain_dag_capability_unavailable")
+        return await execute_chain(phase.tool_chain,tools=tools,dependencies=dependencies,
+            origin={},authorize=authorize,allow_computer=compute,telemetry=telemetry)
+    finally:
+        if run and not await run.close():
+            raise ChainOutcomeUnconfirmed("dag_computer_cleanup_unconfirmed")
+
+
 def condition_is_boolean(parent, predicate):
     """Check the selected *parent output* against reviewed boolean shapes.
 
@@ -159,9 +308,14 @@ def validate_dag(plan, contracts):
         raise WorkflowPlanRejected(code)
     if not enabled():
         deny("dag_preview_disabled")
-    if (plan.allow_computer or plan.allow_media or plan.allow_appearance or plan.attachment_ids
+    mixed=mixed_plan(plan) and mixed_enabled()
+    if mixed:
+        validate_mixed(plan,contracts,deny)
+    if (not mixed and (plan.allow_computer or plan.allow_media or plan.allow_appearance or plan.attachment_ids
         or plan.origin_artifacts or plan.workspace_snapshot or plan.mcp_connection_ids
-        or plan.include_event_context or plan.event_context is not None or plan.event_file_inspection):
+        or plan.include_event_context or plan.event_context is not None or plan.event_file_inspection)):
+        deny("dag_preview_pure_only")
+    if mixed and (plan.include_event_context or plan.event_context is not None or plan.event_file_inspection):
         deny("dag_preview_pure_only")
     seen = {}
     for phase in plan.phases:
@@ -173,7 +327,7 @@ def validate_dag(plan, contracts):
                 or phase.required_workspace_paths or phase.required_input_artifact_names
                 or phase.required_artifact_names or phase.wait_for_mcp_action_id is not None):
             deny("dag_preview_pure_only")
-        if any(s.tool not in PURE_TOOLS or s.tool not in contracts or contracts[s.tool].effect != "pure"
+        if not mixed and any(s.tool not in PURE_TOOLS or s.tool not in contracts or contracts[s.tool].effect != "pure"
                for s in chain.steps):
             deny("dag_preview_pure_only")
         if (phase.wait_after_previous_minutes or phase.wait_after_previous_seconds
@@ -333,12 +487,16 @@ async def claim_wave(goal):
             by_id={n["phase_id"]:n for n in nodes}
             # Only the pure preview permits retry after lease expiry. An old
             # attempt cannot commit because its token and lease are checked.
+            phases_by_id={p.id:p for p in plan.phases}
             for n in nodes:
                 if n["state"]=="running" and n["lease_until"]<=now:
                     await db.execute("""UPDATE dz_native_workflow_node_attempts SET state='expired',
                         finished_at=now(),error_code='dag_lease_expired' WHERE goal_id=$1 AND phase_id=$2
                         AND attempt_id=$3 AND state='running'""",goal,n["phase_id"],n["attempt_id"])
-                    if n["attempts"]>=MAX_ATTEMPTS:
+                    if not pure_phase(phases_by_id[n["phase_id"]]):
+                        await _close_node(db,goal,n["phase_id"],"failed","dag_effect_outcome_unconfirmed")
+                        n.update(state="failed")
+                    elif n["attempts"]>=MAX_ATTEMPTS:
                         await _close_node(db,goal,n["phase_id"],"failed","dag_retry_exhausted")
                         n.update(state="failed")
                     else:
@@ -401,7 +559,7 @@ async def claim_wave(goal):
             claims=[]
             for phase,n,dependencies in candidates[:available]:
                 token=uuid4()
-                lease=now+timedelta(seconds=LEASE_SECONDS)
+                lease=now+timedelta(seconds=LEASE_SECONDS if pure_phase(phase) else MIXED_LEASE_SECONDS)
                 attempt=await db.fetchval("""UPDATE dz_native_workflow_nodes SET state='running',
                     attempt_id=$3,attempts=attempts+1,lease_until=$4,started_at=$5,error_code=NULL
                     WHERE goal_id=$1 AND phase_id=$2 AND state='pending' AND attempts<$6
@@ -424,7 +582,7 @@ async def claim_wave(goal):
             return {"goal_id":str(goal),"state":"active","reason":"timed_phase_wait","next_wake_at":wake_at.isoformat()},claims
 
 
-async def _run_node(goal, claim):
+async def _run_node(goal, claim, app_state=None):
     from . import native_workflows as native
     from .mcp_durable_grants import verify_authority
     from observability import operation_span
@@ -439,7 +597,10 @@ async def _run_node(goal, claim):
                 goal,owner,phase.id,token)
         if row is None or not enabled():
             raise PermissionError("DAG claim no longer authorized")
+        if not pure_phase(phase) and not mixed_enabled():
+            raise PermissionError("Mixed DAG disabled")
         await verify_authority(row,owner,goal)
+        return row
 
     report=None
     error=None
@@ -452,11 +613,16 @@ async def _run_node(goal, claim):
         span.set_attribute("dragonzpyder.workflow.phase_id",phase.id)
         span.set_attribute("dragonzpyder.workflow.attempt_ref",attempt_reference(token))
         try:
-            await authorize()
+            row=await authorize()
             execution_started_at=datetime.now(timezone.utc)
             try:
-                result=await asyncio.wait_for(execute_chain(phase.tool_chain,tools=[],dependencies=dependencies,
-                    origin={},authorize=authorize,allow_computer=False),timeout=EXECUTE_SECONDS)
+                if pure_phase(phase):
+                    result=await asyncio.wait_for(execute_chain(phase.tool_chain,tools=[],dependencies=dependencies,
+                        origin={},authorize=authorize,allow_computer=False),timeout=EXECUTE_SECONDS)
+                else:
+                    plan=native.WorkflowPlan.model_validate(native.as_json(row["plan"]))
+                    result=await asyncio.wait_for(execute_mixed_chain(plan,row,phase,token,goal,dependencies,
+                        authorize,app_state),timeout=MIXED_EXECUTE_SECONDS)
             finally:
                 execution_finished_at=datetime.now(timezone.utc)
             if phase.expected_answer is not None and not native.exact_phase_answer(result["answer"],phase.expected_answer):
@@ -467,22 +633,27 @@ async def _run_node(goal, claim):
                     "failed_tool_count":result["failed_tool_count"],"chain_output":result["output"],
                     "successful_step_ids":result["successful_step_ids"],"execution_kind":"tool_chain",
                     "acceptance_verified":True,"objective_verified":False}
+            from .mcp_actions import WORKFLOW_ACTION_NAMES
+            if set(result["successful_tools"]) & WORKFLOW_ACTION_NAMES:
+                report["external_effect_verified"]=False
             await authorize()
         except PermissionError:
-            error="dag_authority_unavailable"
+            error="dag_authority_unavailable" if execution_started_at is None or pure_phase(phase) else "dag_effect_outcome_unconfirmed"
         except TimeoutError:
             error="dag_node_timeout"
-            retryable=True
+            retryable=pure_phase(phase)
+            if not retryable:
+                error="dag_effect_outcome_unconfirmed"
         except ChainOutcomeUnconfirmed:
             # No external effects admitted, but do not silently reinterpret a
             # contract-level unconfirmed receipt as successful execution.
-            error="dag_pure_receipt_unconfirmed"
+            error="dag_pure_receipt_unconfirmed" if pure_phase(phase) else "dag_effect_outcome_unconfirmed"
         except ChainFailure as exc:
             error=str(exc)
             if not error.startswith("chain_") and error not in {"required_answer_mismatch","required_tool_step_unverified"}:
                 error="dag_chain_failed"
         except Exception:
-            error="dag_node_failed"
+            error="dag_node_failed" if pure_phase(phase) or execution_started_at is None else "dag_effect_outcome_unconfirmed"
         if error:
             span.set_attribute("dragonzpyder.error_code",error)
         async with native._conversation_db() as db:
@@ -520,12 +691,12 @@ async def _run_node(goal, claim):
                 await db.execute("UPDATE dz_native_workflows SET updated_at=now(),capacity_retry_at=now() WHERE goal_id=$1",goal)
 
 
-async def execute_wave(goal):
+async def execute_wave(goal, app_state=None):
     """Hatchet-authenticated wake: bounded overlapping node executions."""
     outcome,claims=await claim_wave(goal)
     if not claims:
         return outcome
-    results=await asyncio.gather(*(_run_node(goal,claim) for claim in claims),return_exceptions=True)
+    results=await asyncio.gather(*(_run_node(goal,claim,app_state) for claim in claims),return_exceptions=True)
     if any(isinstance(r,BaseException) for r in results):
         # Storage/transport failure retains the attempt lease, not a success.
         log.warning("DZ_DAG_NODE_COMMIT_UNCONFIRMED goal=%s",goal)

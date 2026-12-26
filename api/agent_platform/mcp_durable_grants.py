@@ -113,6 +113,11 @@ async def approve(db,manager,owner,goal_id,request:ApproveGrant,authorize):
         row=await db.fetchrow("SELECT * FROM dz_native_workflows WHERE owner_id=$1 AND goal_id=$2 FOR UPDATE",owner,goal_id)
         if row is None:
             raise ConnectionDenied("Workflow unavailable")
+        # DAG claims lock the workflow row before changing node attempts.
+        # A parallel wave can have next_sequence=0 after execution started.
+        if decode(row["plan"]).get("execution_mode")=="dag_v1" and await db.fetchval(
+                "SELECT EXISTS(SELECT 1 FROM dz_native_workflow_nodes WHERE goal_id=$1 AND attempts>0)",goal_id):
+            raise ConnectionDenied("Workflow already executing")
         preview=await review(manager,owner,row)
         if not hmac.compare_digest(preview["review_digest"],request.review_digest):
             raise ConnectionDenied("Workflow or account review changed")

@@ -22,6 +22,9 @@ from .capability_hub import (CapabilityHubError, WorkflowContract,
 CONTRACTS = {
     "workflow_clock": ("Actual UTC timestamp: utc", "pure", ()),
     "workflow_value": ("value (JSON data)", "pure", ("value",)),
+    "workflow_json": ("Bounded JSON text serialization", "pure", ("value",)),
+    "workflow_arithmetic": ("Numeric calculation", "pure", ("left","right")),
+    "workflow_json_parse": ("Validated JSON value from bounded text", "pure", ("text",)),
     "workflow_compare": ("value (boolean)", "pure", ("left", "right")),
     "workflow_sum": ("value (numeric sum)", "pure", ("values",)),
     "workflow_assert": ("value=true; rejects false", "pure", ("condition",)),
@@ -55,6 +58,9 @@ PURE_RESULT_PROPERTIES = {
     "workflow_state_count": {"resource": {"type": "string"}, "count": {"type": "integer"}},
     "workflow_clock": {"utc": {"type": "string"}},
     "workflow_value": {"value": {}},
+    "workflow_json": {"value": {"type": "string"}},
+    "workflow_arithmetic": {"value": {"type": "number"}},
+    "workflow_json_parse": {"value": {}},
     "workflow_compare": {"value": {"type": "boolean"}},
     "workflow_sum": {"value": {"type": "number"}},
     "workflow_assert": {"value": {"type": "boolean", "const": True}},
@@ -400,6 +406,40 @@ def pure_tools():
         packed(value)
         return {"value":value}
     @tool
+    def workflow_json(value:Any)->dict:
+        """Serialize bound structured data as bounded JSON text, never executable code."""
+        return {"value":packed(value)}
+    @tool
+    def workflow_json_parse(text:str)->dict:
+        """Parse bounded JSON emitted by a tool; never execute it. Invalid JSON fails."""
+        try:
+            if len(text.encode("utf-8"))>MAX_RESULT_BYTES:
+                raise ValueError("JSON bound")
+            value=json.loads(text,parse_constant=lambda _: (_ for _ in ()).throw(ValueError("Nonfinite JSON")))
+            packed(value)
+        except (ValueError,TypeError,RecursionError):
+            raise ToolException("Invalid bounded JSON") from None
+        return {"value":value}
+    @tool
+    def workflow_arithmetic(left:Any,right:Any,operator:Literal["add","subtract","multiply","divide"])->dict:
+        """Compute two finite numbers; bind left and right separately to actual parent outputs."""
+        try:
+            if any(type(x) not in (int,float) or not math.isfinite(x) for x in (left,right)):
+                raise ValueError("Expected finite numbers")
+            if operator=="add":
+                result=left+right
+            elif operator=="subtract":
+                result=left-right
+            elif operator=="multiply":
+                result=left*right
+            else:
+                result=left/right
+            if not math.isfinite(result):
+                raise ValueError("Nonfinite result")
+            return {"value":result}
+        except (ValueError,OverflowError,ZeroDivisionError):
+            raise ToolException("Invalid finite arithmetic") from None
+    @tool
     def workflow_compare(left:Any,right:Any,operator:Literal["eq","ne","gt","ge","lt","le"]="eq")->dict:
         """Compare JSON values for equality or finite numbers for ordering."""
         if operator in {"eq","ne"}:
@@ -457,7 +497,7 @@ def pure_tools():
             return {"values":_project_dataset_values(records,labels,label_field,value_field,value_kind)}
         except (ValueError,TypeError,KeyError):
             raise ToolException("Dataset projection rejected; source labels or typed values did not match") from None
-    return [workflow_clock,workflow_value,workflow_compare,workflow_sum,workflow_assert,workflow_table,workflow_dataset]
+    return [workflow_clock,workflow_value,workflow_json,workflow_json_parse,workflow_arithmetic,workflow_compare,workflow_sum,workflow_assert,workflow_table,workflow_dataset]
 
 def workflow_bindings(tools):
     return resolve_workflow_bindings({"workflow_primitives": pure_tools(), "bound": tools},
@@ -523,8 +563,11 @@ def discovery_tool(tools, *, agent_tools=()):
                            "execution_kind":"agent_phase_candidate"}
                           for t in agent_tools if t.name not in registry
                           and (not q or any(word in (t.name+" "+t.description).casefold() for word in q.split()))]
+        from .native_dag import mixed_enabled
         return {"tools":matches,"agent_phase_candidates":agent_candidates,
-                "reference_contract":REFERENCE_HELP,"agent_phase":"Omit tool_chain to invoke the canonical scoped agent; live durable authority is still required.",
+                "mixed_dag_enabled":mixed_enabled(),
+                "mixed_dag_limits":"Reviewed typed tool chains only; no agent inference, shared artifacts, UI-only capabilities or media. Exact MCP identity and selected account required. No automatic replay of non-pure nodes.",
+                "reference_contract":REFERENCE_HELP+' A direct parent output uses source="phase:<id>", path=["output"]. For a budget join use workflow_arithmetic operator subtract and bind left and right to respective parent outputs; never copy their expected literal values.',"agent_phase":"Omit tool_chain to invoke the canonical scoped agent; live durable authority is still required.",
                 "wait":"Hatchet schedules the initial wake; in-chain durable waits are not implemented.",
                 "monitor_condition":"Optional boolean step reference in a single-phase tool_chain. Only read/pure steps before it; false ends the occurrence without invoking subsequent actions. Optional monitor_key is a stable string/integer observation ID from the read prefix; cron claims it once across occurrences."}
     return discover_workflow_tools

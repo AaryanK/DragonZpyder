@@ -352,6 +352,10 @@ def workflow_contract_pins(plan,contracts):
     from dataclasses import asdict
     names={s.tool for p in plan.phases if p.tool_chain for s in p.tool_chain.steps}
     legacy=legacy_workflow_contracts()
+    if plan.execution_mode=="dag_v1":
+        from .native_dag import mixed_plan
+        if mixed_plan(plan):
+            return {name:plan_digest(asdict(contracts[name])) for name in sorted(names) if name in contracts}
     return {name:plan_digest(asdict(contracts[name])) for name in sorted(names-set(legacy))
             if name in contracts}
 
@@ -890,6 +894,8 @@ async def create_workflow(plan:WorkflowPlan,request:Request):
         raise HTTPException(503,"Appearance capability unavailable")
     try:
         return await schedule(owner=owner,session_hash=session_reference(request),plan=plan,http=request.app.state.http)
+    except WorkflowPlanRejected as exc:
+        raise HTTPException(422,"Workflow plan rejected: "+exc.code) from None
     except (ValueError,RuntimeError,KeyError,PermissionError):
         raise HTTPException(422,"Workflow plan, authority or budget unavailable") from None
 
@@ -1132,6 +1138,11 @@ def native_workflow_tools(*,owner,session_hash,conversation_id,request_id,
         or pure operations only. Bind only declared data arguments; never interpolate code.
         Origin and dependency references expose artifacts, and dependencies expose answer
         and output (when a chain produced one). Select the actual result to persist.
+        Dependencies control ordering only. If a join calculates from parent results, bind each input
+        to source="phase:<parent_id>", path=["output"] instead of repeating expected literal values.
+        workflow_arithmetic supports add/subtract/multiply/divide with separate left/right bindings.
+        Use workflow_json to serialize structured data to a literal Computer file path, and
+        workflow_json_parse for a bounded JSON stdout; never bind data into executable source.
         No extra inference is performed for deterministic steps. Each chain shares
         one scoped computer and web source-grant context; no VM survives a phase.
         Hatchet dispatches a fresh scoped Deep Agents instance for each agent phase with its own checkpoint.
@@ -1140,8 +1151,9 @@ def native_workflow_tools(*,owner,session_hash,conversation_id,request_id,
         names and success evidence. Use earlier dependencies to pass actual artifacts or observations;
         do not rely on another phase's conversation memory. Independent phases may be listed separately
         but serial mode executes them in stored order, not concurrently. For explicitly requested parallel
-        work, execution_mode=dag_v1 is an opt-in preview for deterministic pure tool chains only:
-        no agent inference, connected account, media, file, or Computer capability. Nodes need explicit
+        work, execution_mode=dag_v1 uses reviewed deterministic tool chains. Mixed reviewed tools require
+        the separate server gate; use discovered exact MCP account/schema identities and isolated Computer
+        scope. Agent inference, shared files and media are not yet qualified in mixed DAGs. Nodes need explicit
         earlier depends_on IDs, may use wait_after_dependencies_seconds, and optional run_if referencing
         a direct parent's selected boolean output (path=[] for a scalar boolean). Every join requires
         all parents completed; skipped parents skip descendants, and failed parents block descendants.
@@ -1192,10 +1204,17 @@ def native_workflow_tools(*,owner,session_hash,conversation_id,request_id,
                     if use_computer and not (allow_computer or draft_computer):
                         raise WorkflowAdmissionRejected(403,"workflow_computer_unavailable","Future isolated compute unavailable")
                     stage="plan_validation"
+                    from .native_dag import mixed_enabled,mcp_accounts
+                    selected_accounts=mcp_connection_ids if execution_mode=="serial" else []
+                    if execution_mode=="dag_v1" and mixed_enabled():
+                        aliases=mcp_accounts(phases)
+                        if not aliases <= set(mcp_connection_ids):
+                            raise WorkflowPlanRejected("dag_mcp_exact_account_selection_required")
+                        selected_accounts=sorted(aliases)
                     draft=WorkflowPlan(objective=objective,execution_mode=execution_mode,phases=[WorkflowPhase.model_validate(p.model_dump()) for p in phases],
                         start_after_minutes=start_after_minutes,start_after_seconds=start_after_seconds,start_at=start_at,
                         conversation_id=conversation_id,request_id=request_id,
-                        attachment_ids=attachment_ids if execution_mode=="serial" else [],mcp_connection_ids=mcp_connection_ids if execution_mode=="serial" else [],
+                        attachment_ids=attachment_ids if execution_mode=="serial" else [],mcp_connection_ids=selected_accounts,
                         allow_computer=bool(use_computer or (execution_mode=="serial" and allow_computer)),client_surface=client_surface,client_timezone=client_timezone,
                         allow_appearance=bool(appearance_ready and uses_appearance(phases)),
                         allow_media=bool(media_allowed and uses_media(phases)))
@@ -1549,7 +1568,7 @@ async def wake(payload:WorkflowWake,request:Request):
             mode=await db.fetchval("SELECT plan->>'execution_mode' FROM dz_native_workflows WHERE goal_id=$1",payload.goal_id)
         if mode=="dag_v1":
             from .native_dag import execute_wave
-            result=await execute_wave(payload.goal_id)
+            result=await execute_wave(payload.goal_id,request.app.state)
         else:
             result=await execute_phase(payload.goal_id,request.app.state)
     if result.get("state") in ("completed","blocked","uncertain","cancelled"):
