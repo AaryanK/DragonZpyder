@@ -104,6 +104,27 @@ def safe_tool_error_code(output):
     return None
 
 
+# Fixed diagnostic classes, not arbitrary module/exception names or messages.
+_GRAPH_EXCEPTION_KIND = {
+    "KeyError":"key_error", "AttributeError":"attribute_error",
+    "RuntimeError":"runtime_error", "AssertionError":"assertion_error",
+    "TypeError":"type_error", "ValueError":"value_error", "IndexError":"index_error",
+    "ImportError":"import_error", "ModuleNotFoundError":"import_error",
+    "NotImplementedError":"not_implemented_error", "RecursionError":"recursion_error",
+    "ValidationError":"validation_error", "PydanticSerializationError":"serialization_error",
+    "UnicodeEncodeError":"encoding_error", "UnicodeDecodeError":"encoding_error",
+    "CancelledError":"cancelled_error", "TimeoutError":"timeout_error",
+    "GraphRecursionError":"graph_recursion_error", "GraphInterrupt":"graph_interrupt",
+    "InvalidUpdateError":"invalid_graph_update", "InvalidStateError":"invalid_graph_state",
+    "ToolException":"tool_exception", "PermissionError":"permission_error",
+    "HTTPException":"http_exception", "UndefinedTableError":"database_schema_error",
+    "UndefinedColumnError":"database_schema_error", "InterfaceError":"database_interface_error",
+}
+def safe_exception_kind(error):
+    """Allowlisted class category; never return arbitrary names or text."""
+    return _GRAPH_EXCEPTION_KIND.get(type(error).__name__, "other")
+
+
 def safe_exception_code(error):
     """Classify typed exceptions only; never inspect exception text."""
     import asyncio

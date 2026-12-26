@@ -2504,6 +2504,8 @@ def _failure_snapshot(exc, capture):
         # Preserve the original classified graph exception when the public
         # request boundary has replaced it with a sanitized HTTPException.
         receipt["failure_code"]=capture.get("graph_failure_code") or safe_exception_code(exc)
+        if capture.get("graph_failure_kind"):
+            receipt["failure_kind"]=capture["graph_failure_kind"]
         receipt["execution_telemetry"] = collector.snapshot(
             status="cancelled" if category=="cancelled" else "failed",termination_reason=reason)
     return receipt
@@ -4008,15 +4010,17 @@ async def _run_checkpointed_turn(agent, prompt, config, db, user, request_id, em
         if reason is None:
             reason = inference_recovery_reason(error)
         if reason is None:
-            from .run_telemetry import safe_exception_code
+            from .run_telemetry import safe_exception_code,safe_exception_kind
             original_code=safe_exception_code(error)
+            original_kind=safe_exception_kind(error)
             capture=_failure_capture.get()
             if capture is not None:
                 capture["graph_failure_code"]=original_code
-            # Request UUID and authored diagnostic code only; never emit the
-            # exception message, model arguments, stack, owner or credentials.
-            logging.getLogger(__name__).warning("DZ_FOREGROUND_GRAPH_UNCONFIRMED request_id=%s code=%s",
-                str(request_id) if request_id is not None else "unrecorded",original_code)
+                capture["graph_failure_kind"]=original_kind
+            # Request UUID and authored diagnostic classification only; never
+            # emit the exception message, arguments, stack, owner or credentials.
+            logging.getLogger(__name__).warning("DZ_FOREGROUND_GRAPH_UNCONFIRMED request_id=%s code=%s kind=%s",
+                str(request_id) if request_id is not None else "unrecorded",original_code,original_kind)
             raise HTTPException(503, "DragonZpyder agent execution unavailable; outcome unconfirmed") from None
 
     try:
@@ -4624,6 +4628,8 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                                 RETURNING request_id""",user,workflow_origin,conversation_id,json.dumps(record))
                             if saved!=workflow_origin:
                                 raise ToolException("Original exact workflow proposal already exists")
+                        from .workflow_primitive import workflow_trace
+                        workflow_trace("draft_persisted")
                     workflow_choice["draft"]=record
                     return {"status":"waiting_for_approval","draft_id":str(plan.request_id),
                             "kind":kind,"digest":record["digest"],

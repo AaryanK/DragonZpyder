@@ -193,6 +193,7 @@ def test_late_original_failure_evidence_after_checkpoint_recovery(monkeypatch, c
             finally:
                 native._failure_capture.reset(token)
             assert error.value.status_code==503 and capture["graph_failure_code"]=="invalid_arguments"
+            assert capture["graph_failure_kind"]=="type_error"
             assert "private payload" not in caplog.text
             assert str(rid) in caplog.text and "invalid_arguments" in caplog.text
             await native._save_failure_evidence(owner,rid,error.value,capture)
@@ -200,9 +201,11 @@ def test_late_original_failure_evidence_after_checkpoint_recovery(monkeypatch, c
             assert row["status"]=="completed" and json.loads(row["response"])==recovered
             evidence=json.loads(row["failure_evidence"])
             assert evidence["failure_code"]=="invalid_arguments" and evidence["stage"]=="execution"
+            assert evidence["failure_kind"]=="type_error"
             assert "private payload" not in row["failure_evidence"]
             diagnostic=await db.fetchrow(FAILED_CHAT,rid)
             assert diagnostic["diagnostic_disposition"]=="recovered_incomplete" and diagnostic["failure_code"]=="invalid_arguments"
+            assert diagnostic["failure_kind"]=="type_error"
             assert len(await db.fetch(FAILED_CALLBACK_RECEIPTS,rid))==1
             assert (await db.fetchrow(DIAGNOSTIC_COVERAGE,rid))["retained_receipts"]==1
             # Duplicate late receipts and wrong-owner writes cannot overwrite.
@@ -217,7 +220,7 @@ def test_late_original_failure_evidence_after_checkpoint_recovery(monkeypatch, c
     asyncio.run(scenario())
 
 
-def test_exact_dag_proposal_foreground_stream_postgres(monkeypatch):
+def test_exact_dag_proposal_foreground_stream_postgres(monkeypatch,caplog):
     """Provider-free foreground request with real authority query and persistence.
 
     Mock only browser session resolution and the gateway HTTP response. The
@@ -226,6 +229,7 @@ def test_exact_dag_proposal_foreground_stream_postgres(monkeypatch):
     """
     import base64
     import json
+    import logging
     from contextlib import asynccontextmanager
     from types import SimpleNamespace
     from urllib.parse import urlsplit
@@ -272,8 +276,9 @@ def test_exact_dag_proposal_foreground_stream_postgres(monkeypatch):
     monkeypatch.setenv("DRAGONZPYDER_AGENT_GATEWAY_TOKEN",uuid4().hex)
     monkeypatch.setenv("DRAGONZPYDER_AGENT_GATEWAY_OUTPUT_TOKENS","16384")
     monkeypatch.setattr(native,"_failure_evidence_ready",True)
-    monkeypatch.setattr(execution_journal,"_ready",True)
+    monkeypatch.setattr(execution_journal,"_ready",False)
     monkeypatch.setattr(conversation_titles,"_READY",False)
+    caplog.set_level(logging.INFO,logger="agent_platform.workflow_primitive")
 
     def phase(ident,tool,args,deps=(),bindings=None,run_if=None):
         return {"id":ident,"objective":"Compute "+ident,"required_artifact_names":[],
@@ -310,12 +315,6 @@ def test_exact_dag_proposal_foreground_stream_postgres(monkeypatch):
                 "id":"call_"+request_id.hex,"type":"function","function":{
                     "name":"workflow","arguments":json.dumps(call)}}]}
             finish="tool_calls"
-        elif len(provider_calls)==2:
-            receipts=[m for m in body["messages"] if m["role"]=="tool"]
-            assert len(receipts)==1
-            assert json.loads(receipts[0]["content"])["status"]=="waiting_for_approval"
-            message={"role":"assistant","content":"Review the exact proposal; nothing scheduled."}
-            finish="stop"
         else:
             raise AssertionError("Unexpected inference call")
         return httpx.Response(200,json={"id":"chatcmpl-fixture-"+str(len(provider_calls)),
@@ -354,6 +353,8 @@ def test_exact_dag_proposal_foreground_stream_postgres(monkeypatch):
                         "20261125_shared_artifacts.sql","20261126_native_workflows.sql",
                         "20261225_native_dag.sql","20261226_native_dag_execution_intervals.sql"):
                 await db.execute((migrations/sql).read_text())
+            await execution_journal.prepare(native._conversation_db)
+            assert execution_journal._ready is True
             await db.execute(f"CREATE SCHEMA {identity_schema}")
             async with identity_db() as identity:
                 for sql in ("schema_staging.sql","schema_native_google_signup.sql","schema_sessions_staging.sql"):
@@ -417,11 +418,61 @@ def test_exact_dag_proposal_foreground_stream_postgres(monkeypatch):
                                   if getattr(m,"type",None)=="tool" and getattr(m,"name",None)=="workflow"]
                         assert len(receipts)==1
                         assert json.loads(receipts[0].content)["digest"]==persisted["digest"]
-                        assert len(provider_calls)==2
+                        # The production progress guard stops at unresolved approval,
+                        # so no second model call is needed to synthesize a proposal.
+                        assert len(provider_calls)==1
+                        journal=await db.fetch("""SELECT event,family,outcome FROM dz_execution_journal
+                            WHERE owner_id=$1 AND request_id=$2""",owner,request_id)
+                        assert any(r["event"]=="scope_started" for r in journal)
+                        assert any(r["event"]=="callback_finished" and r["family"]=="workflow"
+                                   and r["outcome"]=="approval_required" for r in journal)
+                        assert any(r["event"]=="scope_ended" and r["outcome"]=="scope_returned" for r in journal)
+                        markers=[r.getMessage() for r in caplog.records if r.name=="agent_platform.workflow_primitive"]
+                        for stage in ("route_entered","schema_validated","observer_returned","handler_entered",
+                                      "authority_verified","dag_readiness_verified","plan_validated","draft_persisted",
+                                      "draft_prepared","handler_returned"):
+                            assert any(f"request_id={request_id}" in m and f"stage={stage} outcome=observed" in m for m in markers),stage
+                        assert all("Calculate sales" not in m for m in markers)
                         # Stable accepted request identity must never invoke inference twice.
                         replay=await native._chat_owned(payload,request,owner,events.append)
-                        assert replay["workflow_draft"]==persisted and len(provider_calls)==2
+                        assert replay["workflow_draft"]==persisted and len(provider_calls)==1
+
+                        # Inject a precise synthetic failure between universal
+                        # schema validation and actual handler entry. This is NOT
+                        # a recreation of the unknown production exception.
+                        from agent_platform import workflow_primitive as primitive
+                        original=primitive.workflow_primitive
+                        def broken_observer(*args,**kwargs):
+                            def fail(*_):
+                                raise KeyError("private fixture payload")
+                            return original(*args,**{**kwargs,"observe":fail})
+                        monkeypatch.setattr(primitive,"workflow_primitive",broken_observer)
+                        provider_calls.clear()
+                        failed_id=uuid4()
+                        failed_payload=payload.model_copy(update={"request_id":failed_id})
+                        with pytest.raises(HTTPException) as failure:
+                            await native._chat_owned(failed_payload,request,owner,events.append)
+                        assert failure.value.status_code==503 and len(provider_calls)==1
+                        failed_row=await db.fetchrow("""SELECT status,conversation_id,failure_evidence,
+                            workflow_recovery_claim,workflow_recovery_draft FROM dz_first_party_chat_requests
+                            WHERE owner_id=$1 AND request_id=$2""",owner,failed_id)
+                        assert failed_row["status"]=="uncertain" and failed_row["workflow_recovery_claim"] is None
+                        assert failed_row["workflow_recovery_draft"] is None
+                        failed_evidence=json.loads(failed_row["failure_evidence"])
+                        assert failed_evidence["failure_code"]=="internal_error"
+                        assert failed_evidence["failure_kind"]=="key_error"
+                        assert "private fixture payload" not in failed_row["failure_evidence"] and "private fixture payload" not in caplog.text
+                        from admin_evidence import FAILED_CHAT
+                        observed=await db.fetchrow(FAILED_CHAT,failed_id)
+                        assert observed["failure_kind"]=="key_error" and observed["diagnostic_disposition"]=="uncertain"
+                        assert not await db.fetchrow(FAILED_CHAT,request_id)
+                        failure_markers=[r.getMessage() for r in caplog.records if r.name=="agent_platform.workflow_primitive" and f"request_id={failed_id}" in r.getMessage()]
+                        assert any("stage=schema_validated outcome=raised kind=key_error" in m for m in failure_markers)
+                        assert not any("stage=handler_entered" in m for m in failure_markers)
+                        assert await db.fetchval("SELECT count(*) FROM dz_native_workflows WHERE owner_id=$1",owner)==0
+                        assert not forbidden_calls
                         await saver.adelete_thread(personal_thread(owner,str(cid)))
+                        await saver.adelete_thread(personal_thread(owner,str(failed_row["conversation_id"])))
         finally:
             await db.execute("DELETE FROM dz_execution_journal WHERE owner_id=$1",owner)
             await db.execute("DELETE FROM dz_first_party_chat_requests WHERE owner_id=$1",owner)

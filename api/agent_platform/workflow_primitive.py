@@ -35,6 +35,31 @@ def recovery_route(arguments):
     return ROUTES.get((op, kind))
 
 
+_TRACE_STAGES=frozenset({"route_entered","schema_validated","observer_returned",
+    "handler_entered","authority_verified","dag_readiness_verified","plan_validated",
+    "draft_prepared","draft_persisted","handler_returned"})
+
+def workflow_trace(stage, error=None):
+    """Request-correlated, fixed workflow boundary markers; never log arguments."""
+    import logging
+    from uuid import UUID
+    from .inference_telemetry import origin_context,current_operation_id
+    if stage not in _TRACE_STAGES:
+        return
+    origin=origin_context.get()
+    ident=current_operation_id()
+    if not origin or len(origin)!=3 or not isinstance(origin[1],UUID) or ident is None:
+        return
+    log=logging.getLogger(__name__)
+    if error is None:
+        log.info("DZ_WORKFLOW_BOUNDARY request_id=%s operation_id=%s stage=%s outcome=observed",
+            str(origin[1]),ident,stage)
+    else:
+        from .run_telemetry import safe_exception_kind
+        log.warning("DZ_WORKFLOW_BOUNDARY request_id=%s operation_id=%s stage=%s outcome=raised kind=%s",
+            str(origin[1]),ident,stage,safe_exception_kind(error))
+
+
 def workflow_primitive(handlers, *, candidates=(), discover_candidates=None, observe=None):
     """Build the sole model-facing workflow tool; no implicit handler grants."""
     from langchain.tools import ToolRuntime
@@ -102,6 +127,8 @@ def workflow_primitive(handlers, *, candidates=(), discover_candidates=None, obs
         target = available.get((operation, kind))
         if target is None:
             raise ToolException("Workflow operation unavailable in this authorized turn; discover available operations")
+        stage="route_entered"
+        workflow_trace(stage)
         try:
             schema = target.tool_call_schema
             if set(args) - set(schema.model_fields):
@@ -113,15 +140,32 @@ def workflow_primitive(handlers, *, candidates=(), discover_candidates=None, obs
                 from .native_workflows import DispatchPhase
                 kwargs["phases"] = [DispatchPhase.model_validate(p) for p in kwargs["phases"]]
                 kwargs["runtime"] = runtime
-        except (ValueError, ValidationError):
+        except (ValueError, ValidationError) as error:
+            workflow_trace(stage,error)
             raise ToolException("Invalid workflow arguments; discover the exact schema before retrying") from None
-        if observe is not None and operation in ("create", "confirm"):
-            observe(operation, kind)
-        try:
-            return await target.coroutine(**kwargs)
-        except ToolException:
+        except Exception as error:
+            workflow_trace(stage,error)
             raise
-        except Exception:
+        stage="schema_validated"
+        workflow_trace(stage)
+        if observe is not None and operation in ("create", "confirm"):
+            try:
+                observe(operation, kind)
+            except Exception as error:
+                workflow_trace(stage,error)
+                raise
+        workflow_trace("observer_returned")
+        stage="handler_entered"
+        workflow_trace(stage)
+        try:
+            result=await target.coroutine(**kwargs)
+            workflow_trace("handler_returned")
+            return result
+        except ToolException as error:
+            workflow_trace(stage,error)
+            raise
+        except Exception as error:
+            workflow_trace(stage,error)
             # Validation errors raised after invocation do not prove no effect.
             raise ToolException("Workflow operation unavailable or outcome unconfirmed; inspect persisted status before retrying") from None
 

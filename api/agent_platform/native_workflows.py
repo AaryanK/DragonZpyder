@@ -1149,6 +1149,8 @@ def native_workflow_tools(*,owner,session_hash,conversation_id,request_id,
             try:
                 require_gate()
                 await verify_authority(owner,session_hash)
+                from .workflow_primitive import workflow_trace
+                workflow_trace("authority_verified")
                 # One exact-plan confirmation for unattended external actions,
                 # not a new approval for every invocation during execution.
                 direct = (execution_mode=="serial" and dispatch_allowed and (not use_computer or allow_computer)
@@ -1177,7 +1179,9 @@ def native_workflow_tools(*,owner,session_hash,conversation_id,request_id,
                             readiness=await preview_readiness(db)
                         if not readiness["enabled"]:
                             raise WorkflowAdmissionRejected(503,readiness["reason"],"Dependency-based workflow unavailable: "+readiness["reason"])
+                        workflow_trace("dag_readiness_verified")
                     validate_plan(draft)
+                    workflow_trace("plan_validated")
                     # No workspace snapshot or artifact publication is performed
                     # for an unapproved proposal. Confirmed drafts may use only
                     # explicitly selected attachments and declared dependencies.
@@ -1186,6 +1190,7 @@ def native_workflow_tools(*,owner,session_hash,conversation_id,request_id,
                     if claim is not None:
                         claim("finite")
                     result=await prepare_draft("finite",draft)
+                    workflow_trace("draft_prepared")
                     dispatch_closed=True
                     return result
                 if claim is not None:
