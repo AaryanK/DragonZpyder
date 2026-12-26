@@ -135,6 +135,54 @@ async def prune_request_traces(connect):
         pass
 
 
+async def persist_title_observation(connect, *, owner, request_id, conversation_id, metadata, duration_ms):
+    """Persist one optional title event after the foreground scope closes.
+    
+    Do not infer a causal link to an execution attempt; the only correlation
+    is the exact owner/request/conversation fence. Title text is validated a
+    second time at the persistence boundary. Failure never retries inference.
+    """
+    from .request_trace import enabled, _span_refs
+    from .conversation_titles import (_TITLE_TRACE_OUTCOMES,_TITLE_TRACE_REASONS,
+        _TITLE_TRACE_CANDIDATE_STATES,title_trace_text)
+    import math
+    if not _trace_ready or not enabled() or not isinstance(metadata,dict):
+        return
+    outcome=metadata.get("title_outcome");reason=metadata.get("title_reason")
+    state=metadata.get("title_candidate_state")
+    if outcome not in _TITLE_TRACE_OUTCOMES or reason not in _TITLE_TRACE_REASONS or state not in _TITLE_TRACE_CANDIDATE_STATES:
+        return
+    safe={"title_outcome":outcome,"title_reason":reason,"title_candidate_state":state}
+    fallback=title_trace_text(metadata.get("title_fallback"))
+    if fallback is not None:safe["title_fallback"]=fallback
+    if state=="captured":
+        candidate=title_trace_text(metadata.get("title_candidate"))
+        if candidate is not None and os.getenv("DRAGONZPYDER_TITLE_TRACE_CANDIDATE_ENABLED")=="1":
+            safe["title_candidate"]=candidate
+        else:safe["title_candidate_state"]="redacted"
+    elapsed=round(duration_ms,3) if type(duration_ms) in (int,float) and math.isfinite(duration_ms) and 0<=duration_ms<=1e9 else None
+    trace_id,span_id=_span_refs()
+    # An optional title fallback is not evidence that the user's objective
+    # failed. Settle as a retained observation with the precise title outcome.
+    query="""
+INSERT INTO dz_request_trace_events(
+    event_id,attempt_id,owner_id,request_id,ordinal,stage,outcome,trace_id,span_id,
+    offset_ms,duration_ms,effect_certainty,metadata,observed_at)
+SELECT $1,$2,$3,$4,1,'title_generation','retained',$6,$7,
+    COALESCE($8,0),$8,'not_applicable',$9::jsonb,now()
+WHERE EXISTS(SELECT 1 FROM dz_first_party_chat_requests
+    WHERE owner_id=$3 AND request_id=$4 AND conversation_id=$5 AND status='completed')
+ON CONFLICT(event_id) DO NOTHING
+"""
+    try:
+        async with asyncio.timeout(1.5):
+            async with connect() as db:
+                await db.execute(query,uuid4(),uuid4(),owner,request_id,conversation_id,
+                    trace_id,span_id,elapsed,json.dumps(safe))
+    except Exception:
+        pass
+
+
 class ExecutionJournal:
     def __init__(self, connect, *, owner, request_id, goal_id=None, phase=None):
         self.connect = connect

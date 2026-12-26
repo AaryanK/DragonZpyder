@@ -1,5 +1,17 @@
 # Codebase change records
 
+## 2026-12-26 — Simplify natural titles and capture privacy-bounded title diagnostics
+
+- `api/agent_platform/conversation_titles.py`: Accept ordinary bounded semantic titles without topic-overlap rejection; preserve privacy, format and ownership checks, improve appearance fallback and record terminal title decisions.
+- `api/agent_platform/execution_journal.py`: Add separately fenced optional title observation and validate safe candidate fields at persistence.
+- `api/agent_platform/request_trace.py`: Register terminal title generation stage.
+- `api/admin_evidence.py`: Project reviewed title metadata only; redact unexpected text at reading boundary.
+- `api/tests/test_conversation_titles.py`: Verify natural titles, length, privacy and safe diagnostic capture.
+- `api/tests/test_request_trace.py`: Qualify title request and owner fence, exact candidate projection and defense-in-depth redaction in existing disposable PostgreSQL fixture.
+- `web/frontend/src/admin.jsx`: Show title outcome, candidate disposition, fallback, reason and duration alongside structured request trace.
+- `web/frontend/tests/admin-usability.spec.js`: Exercise title candidate/fallback/reason, redaction and separate attempt counts within the request evidence page.
+- `docs/first-party-structured-trace.md`: Document optional capture flag, privacy bounds, correlation and retention.
+
 ## 2026-12-26 — Qualify admin integration with native platform and history capabilities
 
 - `.github/workflows/dragonzpyder-api.yml`: Combine both API test lists without dropping conversation-title, workflow, structured-trace and existing contract checks; include owner-only native admin authorization/revocation tests in normal CI.

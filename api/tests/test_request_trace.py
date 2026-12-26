@@ -185,7 +185,7 @@ def test_trace_manual_migration_owner_projection_and_retention(monkeypatch):
     from admin_evidence import REQUEST_TRACE_EVENTS
     dsn=os.environ["DRAGONZPYDER_BUDGET_TEST_DSN"]
     schema="trace_fixture_"+uuid4().hex
-    owner="trace-owner"; rid=uuid4()
+    owner="trace-owner"; rid=uuid4(); cid=uuid4()
     monkeypatch.setenv("DRAGONZPYDER_STRUCTURED_TRACE_ENABLED","1")
     for key in ("_ready","_trace_ready","_trace_cleanup_ready"):
         monkeypatch.setattr(journal,key,False)
@@ -216,7 +216,7 @@ def test_trace_manual_migration_owner_projection_and_retention(monkeypatch):
                 await scoped.execute(migration)
                 await scoped.execute("""INSERT INTO dz_first_party_chat_requests
                     (owner_id,request_id,fingerprint,conversation_id,status)
-                    VALUES($1,$2,$3,$4,'accepted')""",owner,rid,"a"*64,uuid4())
+                    VALUES($1,$2,$3,$4,'accepted')""",owner,rid,"a"*64,cid)
             await journal.prepare(connect)
             assert journal._trace_ready and journal._trace_cleanup_ready
             scope=journal.ExecutionJournal(connect,owner=owner,request_id=rid)
@@ -237,6 +237,25 @@ def test_trace_manual_migration_owner_projection_and_retention(monkeypatch):
                 rows=await scoped.fetch(REQUEST_TRACE_EVENTS,rid)
                 assert rows[0]["tool_name"] is None and rows[0]["operation_id"] is None
                 assert "secret" not in str(rows[0])
+                # Title observation is supplementary, request-fenced and never stores arbitrary title text.
+                await scoped.execute("UPDATE dz_first_party_chat_requests SET status='completed',response='{}'::jsonb WHERE owner_id=$1 AND request_id=$2",owner,rid)
+                monkeypatch.setenv("DRAGONZPYDER_TITLE_TRACE_CANDIDATE_ENABLED","1")
+            metadata={"title_outcome":"fallback","title_reason":"generic_or_length",
+                "title_candidate_state":"captured","title_candidate":"Gmail",
+                "title_fallback":"Customize chat appearance"}
+            await journal.persist_title_observation(connect,owner="other-owner",request_id=rid,conversation_id=cid,metadata=metadata,duration_ms=123)
+            await journal.persist_title_observation(connect,owner=owner,request_id=rid,conversation_id=uuid4(),metadata=metadata,duration_ms=123)
+            await journal.persist_title_observation(connect,owner=owner,request_id=rid,conversation_id=cid,metadata=metadata,duration_ms=123)
+            async with connect() as scoped:
+                rows=await scoped.fetch(REQUEST_TRACE_EVENTS,rid)
+                title_rows=[row for row in rows if row["stage"]=="title_generation"]
+                assert len(title_rows)==1 and title_rows[0]["duration_ms"]==123
+                assert json.loads(title_rows[0]["metadata_json"])==metadata
+                await scoped.execute("""UPDATE dz_request_trace_events SET metadata=jsonb_set(metadata,'{title_candidate}','"private-credential"') WHERE stage='title_generation'""")
+                rows=await scoped.fetch(REQUEST_TRACE_EVENTS,rid)
+                title_row=next(row for row in rows if row["stage"]=="title_generation")
+                assert "private-credential" not in str(title_row)
+                assert json.loads(title_row["metadata_json"])["title_candidate_state"]=="redacted"
                 await scoped.execute("""INSERT INTO dz_first_party_chat_requests
                     (owner_id,request_id,fingerprint,conversation_id,status)
                     VALUES('other-owner',$1,$2,$3,'accepted')""",rid,"b"*64,uuid4())

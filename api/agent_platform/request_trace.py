@@ -19,7 +19,7 @@ from uuid import UUID, uuid4
 TRACE_LIMIT = 384
 trace_context = ContextVar("dz_request_trace", default=None)
 _STAGES = frozenset({
-    "request_admission","representation_prepared","capability_admission","tool_selection",
+    "request_admission","representation_prepared","capability_admission","tool_selection","title_generation",
     "model_context","model_callback","model_wire_preflight","tool_callback","tool_dispatch",
     "retry","objective_outcome","ledger_persistence","scope_final",
     "model_escalation","model_provider_fallback","model_provider_retry","pure_discovery_cache",
