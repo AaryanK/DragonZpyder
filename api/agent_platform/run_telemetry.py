@@ -780,12 +780,12 @@ class RunTelemetry(BaseCallbackHandler):
                 if boundary["outcome"] not in ("failed","denied","unconfirmed","cancelled","unknown"):
                     continue
                 stage=boundary["stage"]
-                family="computer" if stage.startswith("computer_") else "mcp" if stage.startswith("mcp_") else "native" if stage.startswith(("research_","history_")) or stage in {"memory_retrieval","semantic_memory_retrieval"} else "other"
+                family="computer" if stage.startswith("computer_") else "mcp" if stage.startswith("mcp_") else "native" if stage.startswith(("research_","history_","native_")) or stage in {"memory_retrieval","semantic_memory_retrieval"} else "other"
                 details.append({"sequence":len(details)+1,"call_sequence":None,
                     "operation_id":boundary.get("operation_id"),"tool_family":family,
-                    "stage":"admission" if stage in {"computer_admission","computer_readiness"} else "cleanup" if stage=="computer_cleanup" else "execution",
+                    "stage":"admission" if stage in {"computer_admission","computer_readiness","native_input_validation"} else "cleanup" if stage=="computer_cleanup" else "execution",
                     "reason_code":boundary.get("error_code") or "other",
-                    "effect_certainty":"not_dispatched" if stage=="computer_readiness" or (stage=="computer_admission" and boundary["outcome"]=="denied") else "unknown"})
+                    "effect_certainty":"not_dispatched" if stage in {"computer_readiness","native_input_validation"} or (stage=="computer_admission" and boundary["outcome"]=="denied") else "unknown"})
             diagnostics={}
             if self._native_admission:
                 diagnostics["native_capability_admission"]=[dict(row) for row in self._native_admission]

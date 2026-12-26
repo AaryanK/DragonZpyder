@@ -709,7 +709,7 @@ const REASON_GUIDANCE={
  native_chat_query_invalid:["Conversation title query rejected","Use a nonempty title search term no longer than 200 characters."],
  native_chat_limit_invalid:["Conversation search limit rejected","Use an integer from 1 to 20."],
  native_context_section_invalid:["Unknown native context section","Inspect the reviewed user-context schema and choose an allowed section."],
- native_tool_schema_invalid:["Native tool arguments failed schema validation","Correct the recorded schema field or shape before retrying; no call was dispatched."],
+ native_tool_schema_invalid:["Native tool arguments failed schema validation","Correct the recorded schema field or shape before retrying; the native handler did not receive valid arguments."],
  native_history_consent_disabled:["History recall consent is disabled","Do not search private history. The account owner can review consent in Settings."],
  native_history_not_ready:["History retrieval was unavailable","Check recall service readiness and checkpoint binding; no history matches were returned."],
  native_context_not_ready:["Native context unavailable","Check the corresponding native service and permission or readiness flags."],
@@ -767,8 +767,9 @@ function FirstObservedRequestIssue({reports}){
  const legacyIssues=[...legacyGroups.values()].flatMap(entries=>{const row=[...entries].sort((a,b)=>Number(a.sequence)-Number(b.sequence)).find(r=>failures.has(r.outcome));return row?[{...row,reason_code:row.error_code,legacy:true}]:[]});
  // A structured issue and legacy boundary are independent unless they share
  // an exact operation identity; show unmatched legacy evidence separately.
- const linked=new Set(first.map(r=>r.operation_id).filter(Boolean));
- const issues=[...first,...legacyIssues.filter(r=>!r.operation_id||!linked.has(r.operation_id))].slice(0,8);
+ const linkKey=r=>r.operation_id?[r.goal_id||"",r.phase??"",r.operation_id].join("|"):null;
+ const linked=new Set(first.map(linkKey).filter(Boolean));
+ const issues=[...first,...legacyIssues.filter(r=>!linkKey(r)||!linked.has(linkKey(r)))].slice(0,8);
  const admission=rowsAvailable(reports.native_capability_admission),relevant=admission.filter(r=>r.outcome!=="not_requested");
  const request=firstAvailable(reports.requests),delivery=firstAvailable(reports.browser_delivery);
  const dispatch=firstAvailable(reports.tool_activity_summary);
