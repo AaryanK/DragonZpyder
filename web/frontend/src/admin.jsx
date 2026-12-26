@@ -723,7 +723,7 @@ const REASON_GUIDANCE={
 function StructuredRequestTrace({report}){
  const rows=rowsAvailable(report);
  const [attempt,setAttempt]=useState(""),[filter,setFilter]=useState("all"),[query,setQuery]=useState(""),[limit,setLimit]=useState(35);
- const groups=new Map();for(const row of rows){if(!row.attempt_id)continue;if(!groups.has(row.attempt_id))groups.set(row.attempt_id,[]);groups.get(row.attempt_id).push(row);}
+ const groups=new Map();for(const row of rows){if(!row.attempt_id||row.stage==="title_generation")continue;if(!groups.has(row.attempt_id))groups.set(row.attempt_id,[]);groups.get(row.attempt_id).push(row);}
  const attempts=[...groups.keys()],selected=groups.has(attempt)?attempt:attempts[0];
  const scoped=[...(groups.get(selected)||[])].sort((a,b)=>Number(a.ordinal)-Number(b.ordinal));
  const opIds=new Set(scoped.map(r=>r.operation_id).filter(Boolean)),callbackIds=new Set(scoped.map(r=>r.callback_ref).filter(Boolean));

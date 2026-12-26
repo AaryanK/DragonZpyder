@@ -207,6 +207,10 @@ def test_meaningful_native_media_fallback_without_private_attachment_data():
 
 
 def test_title_diagnostics_correlate_outcome_without_prompt_or_title_text(monkeypatch,caplog):
+    from agent_platform import execution_journal
+    persist=AsyncMock()
+    monkeypatch.setattr(execution_journal,"persist_title_observation",persist)
+    monkeypatch.setenv("DRAGONZPYDER_TITLE_TRACE_CANDIDATE_ENABLED","1")
     monkeypatch.setattr(titles,"_READY",True)
     async def check():
         db=FakeDB(); owner="fixture-owner"; cid=uuid4(); rid=uuid4()
@@ -219,6 +223,11 @@ def test_title_diagnostics_correlate_outcome_without_prompt_or_title_text(monkey
         kwargs={"model":model,"seed":seed,"db_factory":factory,"authorize":AsyncMock(),"owner":owner,"conversation_id":cid,"request_id":rid}
         await titles._summarize(**kwargs)
         assert db.rows[cid]["title"]=="Why Earth has seasons"
+        observed=persist.await_args.kwargs
+        assert observed["request_id"]==rid and observed["owner"]==owner and observed["conversation_id"]==cid
+        assert observed["metadata"]["title_outcome"]=="updated"
+        assert observed["metadata"]["title_candidate"]=="Why Earth has seasons"
+        assert observed["duration_ms"]>=0
         assert f"request_id={rid} outcome=updated reason=committed" in caplog.text
         assert "Why Earth has seasons" not in caplog.text and "warmer summers" not in caplog.text
         cid2=uuid4(); rid2=uuid4()
@@ -226,6 +235,8 @@ def test_title_diagnostics_correlate_outcome_without_prompt_or_title_text(monkey
         model.ainvoke.return_value=SimpleNamespace(content="Gmail")
         await titles._summarize(**{**kwargs,"conversation_id":cid2,"request_id":rid2})
         assert db.rows[cid2]["title"]==seed.fallback
+        assert persist.await_args.kwargs["metadata"]["title_candidate"]=="Gmail"
+        assert persist.await_args.kwargs["metadata"]["title_reason"]=="generic_or_length"
         assert f"request_id={rid2} outcome=fallback reason=generic_or_length" in caplog.text
         assert "Gmail" not in caplog.text
         await rename_conversation(db,owner=owner,conversation_id=cid2,title="My title")
