@@ -1,5 +1,14 @@
 # Codebase change records
 
+## 2026-12-26 — Honest DAG node status visuals and settled progress
+
+- `api/agent_platform/native_workflows.py`: Read bounded owner-scoped node status counts for listed DAG goals within the same repeatable-read snapshot as the parent cursor. Return settled nodes only if the ledger matches the declared count and successful cursor; existing serial or unavailable historical ledgers retain safe legacy readback without inventing counts.
+- `api/tests/test_native_dag_postgres.py`: Verify actual successful and skipped node totals through the owner-scoped ASGI list, including after DAG admission disable and a separate owner.
+- `web/frontend/src/NativeGoals.jsx`: Distinguish settled nodes from successful receipts at top-level and in the detailed graph. Use a recorded future due time to label waiting while keeping canonical pending counts.
+- `web/frontend/src/WorkflowReview.jsx`: Larger graph node slots, full accessible labels, explicit state legend, accessible horizontal diagram navigation and honestly destination-colored prerequisite edges; dashed blocked, skipped and not-started edges are not evidence of transfer.
+- `web/frontend/src/design-tokens.css`: Preserve readable status labels under long titles and supply distinct green completed, blue running, amber waiting/approval, red failed/blocked and gray skipped/not started.
+- `web/frontend/tests/native-routing.spec.js`: Verify colors, full status geometry and recorded state, 5/5 settled with 4 successes/1 skip, and desktop/mobile graph screenshots; await the real smooth composer scroll to settle before the unchanged fixed visual reference comparison.
+
 ## 2026-12-26 — Restore materialized owner-history recall and bounded multi-topic discovery
 
 - `api/agent_platform/first_party_chat.py`: Replace raw checkpoint tuple message lookup with state hydration of the already constructed native graph; retain owner authentication and history opt-in and avoid model calls.

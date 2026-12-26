@@ -241,6 +241,9 @@ def test_dag_native_routes_parallel_recovery_and_cancel(monkeypatch):
                 assert done["durable_dag_preview_enabled"] is True
                 assert done["execution_mode"]=="dag_v1"
                 assert done["completed_phases"]==4 and len(done["phase_receipts"])==4
+                listed=next(item for item in (await http.get("/v2/personal/workflows")).json()["workflows"] if item["goal_id"]==goal)
+                assert listed["node_status_counts"]=={"completed":4,"skipped":2}
+                assert listed["settled_nodes"]==6 and listed["total_phases"]==6 and listed["completed_phases"]==4
                 assert {n["phase_id"] for n in done["node_states"] if n["state"]=="skipped"}=={"skip","skip_child"}
                 assert done["phase_receipts"][-1]["report"]["chain_output"] is True
                 assert all(n["attempts"]==1 for n in done["node_states"] if n["state"]=="completed")
@@ -257,11 +260,14 @@ def test_dag_native_routes_parallel_recovery_and_cancel(monkeypatch):
                 monkeypatch.setenv("DRAGONZPYDER_NATIVE_DAG_ENABLED","0")
                 historical=await status(goal)
                 assert historical["durable_dag_preview_reason"]=="dag_preview_disabled" and len(historical["node_attempts"])==4
+                retained=next(item for item in (await http.get("/v2/personal/workflows")).json()["workflows"] if item["goal_id"]==goal)
+                assert retained["node_status_counts"]=={"completed":4,"skipped":2} and retained["settled_nodes"]==6
                 rejected=await http.post("/v2/personal/workflows",json={**payload,"request_id":str(uuid4())})
                 assert rejected.status_code==503 and "dag_preview_disabled" in rejected.text
                 monkeypatch.setenv("DRAGONZPYDER_NATIVE_DAG_ENABLED","1")
                 current_owner="other-user"
                 assert (await http.get("/v2/personal/workflows/"+goal)).status_code==404
+                assert all(item["goal_id"]!=goal for item in (await http.get("/v2/personal/workflows")).json()["workflows"])
                 assert (await http.post("/v2/personal/workflows/"+goal+"/cancel")).json()["state"]=="not_cancellable"
                 current_owner=owner
 
