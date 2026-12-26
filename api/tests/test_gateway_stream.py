@@ -48,3 +48,76 @@ def test_provider_error_is_not_an_answer():
     a=CompletionAssembler()
     with pytest.raises(AgentProtocolError):
         a.feed(json.dumps({"error":{"message":"upstream failure"}}))
+
+
+def test_compatible_zero_index_terminal_noop_and_usage_only():
+    a=CompletionAssembler()
+    chunk(a,{"content":"Confirmed answer"},"stop")
+    chunk(a,{})
+    chunk(a,{"content":None,"tool_calls":[],"reasoning":None})
+    a.feed(json.dumps({"choices":[{"index":0,"delta":None,"finish_reason":None}],"usage":{"prompt_tokens":13,"completion_tokens":2}}))
+    a.feed(json.dumps({"choices":[],"usage":{"prompt_tokens":13,"completion_tokens":2,"total_tokens":15}}))
+    a.feed("[DONE]")
+    result=validate_agent_response(a.response(),"test")
+    assert result["choices"][0]["message"]["content"]=="Confirmed answer"
+    assert result["usage"]["total_tokens"]==15
+
+
+@pytest.mark.parametrize("choice,code",[
+    ({"index":1,"delta":{},"finish_reason":None},"agent_stream_choice_index"),
+    ({"index":False,"delta":{},"finish_reason":None},"agent_stream_choice_index"),
+    ({"index":0,"delta":{},"finish_reason":"stop"},"agent_stream_duplicate_finish"),
+    ({"index":0,"delta":{"content":"PRIVATE TEXT"},"finish_reason":None},"agent_stream_post_finish_data"),
+    ({"index":0,"delta":{"reasoning":"PRIVATE THOUGHT"},"finish_reason":None},"agent_stream_post_finish_data"),
+    ({"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"PRIVATE ARGS"}}]},"finish_reason":None},"agent_stream_post_finish_data"),
+    ({"index":0,"delta":{"unreviewed":"PRIVATE FIELD"},"finish_reason":None},"agent_stream_post_finish_data"),
+    ({"index":0,"delta":[],"finish_reason":None},"agent_stream_delta_invalid"),
+])
+def test_malformed_tail_is_typed_never_salvaged_or_replayed(choice,code):
+    a=CompletionAssembler()
+    chunk(a,{"content":"Text before finish"},"stop")
+    a.feed(json.dumps({"choices":[],"usage":{"prompt_tokens":12,"completion_tokens":3,"other":"PRIVATE USAGE"}}))
+    with pytest.raises(AgentProtocolError) as rejected:
+        a.feed(json.dumps({"choices":[choice]}))
+    error=rejected.value
+    assert error.code==code and error.finish_seen and error.frames==3
+    assert error.accounting["usage"]=={"prompt_tokens":12,"completion_tokens":3}
+    assert "PRIVATE" not in str(error)+str(error.accounting)
+    with pytest.raises(AgentProtocolError):
+        a.feed("[DONE]")
+    with pytest.raises(AgentProtocolError):
+        a.response()
+
+
+def test_duplicate_choices_and_tool_fragments_rejected_before_completion():
+    a=CompletionAssembler()
+    with pytest.raises(AgentProtocolError) as rejected:
+        a.feed(json.dumps({"choices":[{"index":0,"delta":{}},{"index":0,"delta":{}}]}))
+    assert rejected.value.code=="agent_stream_choice_shape"
+    b=CompletionAssembler()
+    with pytest.raises(AgentProtocolError) as rejected:
+        chunk(b,{"tool_calls":[{"index":0,"function":{"name":"read_file"}},{"index":0,"function":{"arguments":"{}"}}]})
+    assert rejected.value.code=="agent_stream_tool_fragment"
+
+
+def test_trailing_noop_frames_are_bounded():
+    a=CompletionAssembler()
+    chunk(a,{"content":"Answer"},"stop")
+    for _ in range(8):chunk(a,{})
+    with pytest.raises(AgentProtocolError) as rejected:chunk(a,{})
+    assert rejected.value.code=="agent_stream_bounds"
+
+
+def test_stream_gateway_receipt_is_not_a_transport_retry():
+    import httpx
+    from openai import APIStatusError
+    from agent_platform.execution_contract import inference_failure_code,inference_recovery_reason
+    from agent_platform.run_telemetry import safe_exception_code
+    from agent_platform.gateway_protocol import stream_failure_code
+    response=httpx.Response(502,request=httpx.Request("POST","https://fixture.invalid"))
+    error=APIStatusError("Private provider body",response=response,body={"error":{"type":"dragonzpyder_inference_error",
+        "code":"agent_stream_post_finish_data"}})
+    assert stream_failure_code(error)=="agent_stream_post_finish_data"
+    assert inference_failure_code(error)=="INFERENCE_STREAM_REJECTED"
+    assert inference_recovery_reason(error) is None
+    assert safe_exception_code(error)=="agent_stream_post_finish_data"

@@ -1295,13 +1295,25 @@ async def _inference(prefix: str, request: Request, stream_sink=None):
                             # The internal SDK response remains atomic until tool
                             # validation and usage persistence finish. This first
                             # stage consumes upstream SSE without a second call.
-                            from agent_platform.gateway_stream import read_completion_stream
+                            from agent_platform.gateway_stream import read_completion_stream, StreamProtocolError
                             stream_body={**body,"stream":True,"usage":{"include":True}}
                             async with request.app.state.http.stream(
                                     "POST",OPENROUTER_URL,json=stream_body,headers=upstream_headers,
                                     **({"timeout": 290.0} if expanded_agent and body["max_tokens"] > 16384 else {"timeout": 110.0} if expanded_agent and body["max_tokens"] > 4096 else {})) as upstream:
                                 if upstream.status_code==200:
-                                    streamed_response=await read_completion_stream(upstream,on_text=stream_sink)
+                                    try:
+                                        streamed_response=await read_completion_stream(upstream,on_text=stream_sink)
+                                    except StreamProtocolError as stream_error:
+                                        # Preserve known usage/IDs only; never log the rejected frame,
+                                        # tool fragments or response body. A paid malformed response is
+                                        # not a transport retry and never triggers a second inference.
+                                        provider_response=stream_error.accounting or None
+                                        generation_id=stream_error.accounting.get("id")
+                                        served_model=stream_error.accounting.get("model")
+                                        log.warning("Voice provider stream rejected reason=%s frames=%d finish_seen=%s tool_fragments_seen=%s request_id=%s origin_request_id=%s",
+                                            stream_error.code,stream_error.frames,stream_error.finish_seen,stream_error.tool_fragments_seen,
+                                            request_id,correlation.get("origin_request_id") or "unrecorded")
+                                        raise GatewayError(502,"Provider stream rejected before completion",code=stream_error.code) from None
                         else:
                             upstream = await request.app.state.http.post(
                                 OPENROUTER_URL,json=body,headers=upstream_headers,

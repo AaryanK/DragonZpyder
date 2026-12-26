@@ -760,6 +760,11 @@ def inference_failure_code(error: Exception) -> str | None:
     status alone. A nested provider APIStatusError may be wrapped by LangGraph.
     """
     from .gateway_context import LocalAgentRequestRejected
+    from .gateway_protocol import stream_failure_code
+    # A malformed paid stream is not transport unavailability. Keep it
+    # outside automatic repair/retry and checkpoint answer recovery; no
+    # partial model output or tool fragments have been admitted.
+    if stream_failure_code(error) is not None:return "INFERENCE_STREAM_REJECTED"
     seen: set[int] = set()
     current: BaseException | None = error
     for _ in range(5):

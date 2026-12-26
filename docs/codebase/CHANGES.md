@@ -1,5 +1,20 @@
 # Codebase change records
 
+## 2026-12-26 — Qualify compatible voice stream completion and typed failure receipts
+
+- `api/agent_platform/gateway_stream.py`: Accept explicitly bounded zero-index terminal no-op and usage-only frames; reject duplicate finish, malformed/nonzero choices, post-finish payload and incomplete tool streams with fixed codes; preserve only bounded known accounting metadata on rejection, never raw content or reasoning.
+- `api/agent_platform/gateway_protocol.py`: Define reviewed stream error vocabulary and classify only typed gateway envelopes.
+- `api/main.py`: Translate rejected provider streams to a typed gateway error, retain known usage and correlate gateway and canonical request IDs, with no inference fallback/replay.
+- `api/agent_platform/execution_contract.py`: Keep malformed paid streams outside transport retry and incomplete answer recovery.
+- `api/agent_platform/run_telemetry.py`: Capture reviewed stream codes from the typed gateway envelope.
+- `api/agent_platform/openrouter_voice.py`: Correlate transcription, canonical chat, speech admission and playback receipt using fixed checkpoint labels and canonical request IDs; no user content or secrets.
+- `api/admin_evidence.py`: Project fixed provider-stream failure labels through existing diagnostic evidence.
+- `web/frontend/src/admin.jsx`: Explain stream-specific failures and avoid blind replay recommendations.
+- `api/tests/test_gateway_stream.py`: Qualify compatible tail, bounds, rejection, redaction and no-retry classifications.
+- `api/tests/test_fastapi_gateway.py`: Exercise actual voice gateway endpoint with mock SSE and metering receipts.
+- `api/tests/test_openrouter_voice.py`: Extend disposable PostgreSQL voice fixture through valid stream, speech, playback and rejected stream with no replay or TTS.
+- `.github/workflows/dragonzpyder-api.yml`: Include focused stream tests in the normal API contract gate.
+
 ## 2026-12-26 — Qualify admin integration with native platform and history capabilities
 
 - `.github/workflows/dragonzpyder-api.yml`: Combine both API test lists without dropping conversation-title, workflow, structured-trace and existing contract checks; include owner-only native admin authorization/revocation tests in normal CI.
