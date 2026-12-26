@@ -579,3 +579,60 @@ def test_native_visual_input_requires_correlated_foreground_supervisor(monkeypat
             assert charges[-1]["origin_request_id"]==origin["X-DZ-Origin-Request"]
         finally:
             monkeypatch.setattr(main.ledger,"pool",None)
+
+
+def test_voice_gateway_accepts_compatible_tail_and_records_malformed_no_replay(monkeypatch,caplog):
+    import json
+    import httpx
+    import main
+    from uuid import uuid4
+    from agent_platform.inference_telemetry import origin_headers
+
+    key="v"*44
+    model="test/voice-tail"
+    monkeypatch.setenv("DRAGONZPYDER_APP_KEYS_JSON",json.dumps({"agent-runtime":key}))
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_TOOL_CALLS_ENABLED","1")
+    monkeypatch.setenv("OPENROUTER_API_KEY","not-real")
+    monkeypatch.setenv("DRAGONZPYDER_RUNTIME_ALLOWED_MODELS",model)
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME","production")
+    monkeypatch.delenv("DRAGONZPYDER_AGENT_PAID_TEST_MAX_KEY_LIMIT_USD",raising=False)
+    monkeypatch.delenv("DRAGONZPYDER_STAGING_PAID_TEST_CAP_USD",raising=False)
+    paid_attempts=[]; charges=[]
+    async def record(**event):
+        charges.append(event)
+        return True
+    def upstream(req):
+        paid_attempts.append(json.loads(req.content))
+        def frame(choice):
+            return {"id":"gen-fixture","model":model,"choices":[choice]}
+        frames=[frame({"index":0,"delta":{"role":"assistant"},"finish_reason":None}),
+                frame({"index":0,"delta":{"content":"Valid answer."},"finish_reason":"stop"}),
+                {"choices":[],"usage":{"prompt_tokens":6,"completion_tokens":3,"total_tokens":9}}]
+        delta={} if len(paid_attempts)==1 else {"content":"PRIVATE MALFORMED TAIL"}
+        frames.append(frame({"index":0,"delta":delta,"finish_reason":None}))
+        body="".join("data: "+json.dumps(frame)+"\n\n" for frame in frames)+"data: [DONE]\n\n"
+        return httpx.Response(200,content=body,headers={"content-type":"text/event-stream"})
+    origin=origin_headers("fixture-owner",uuid4())
+    headers={"Authorization":"Bearer "+key,"X-DZ-Interaction-Modality":"voice",**origin}
+    body={"model":model,"messages":[{"role":"user","content":"Hello"}],"max_tokens":100}
+    with TestClient(app) as client:
+        monkeypatch.setattr(main.ledger,"pool",object())
+        monkeypatch.setattr(main.ledger,"record",record)
+        client.app.state.http=httpx.AsyncClient(transport=httpx.MockTransport(upstream))
+        path="/internal/agent/v1/chat/completions"
+        try:
+            good=client.post(path,json=body,headers=headers)
+            assert good.status_code==200,good.text
+            assert good.json()["choices"][0]["message"]["content"]=="Valid answer."
+            assert good.headers["x-dragonzpyder-audit"]=="persisted"
+            assert charges[-1]["response"]["usage"]["total_tokens"]==9
+            bad=client.post(path,json=body,headers=headers)
+            assert bad.status_code==502,bad.text
+            assert bad.json()["error"]["code"]=="agent_stream_post_finish_data"
+            assert len(paid_attempts)==2 and all(p["stream"] is True for p in paid_attempts)
+            assert charges[-1]["failure_code"]=="agent_stream_post_finish_data"
+            assert charges[-1]["origin_request_id"]==origin["X-DZ-Origin-Request"]
+            assert charges[-1]["response"]["usage"]["total_tokens"]==9
+            assert "PRIVATE MALFORMED TAIL" not in str(charges[-1]["response"])+caplog.text+bad.text
+        finally:
+            monkeypatch.setattr(main.ledger,"pool",None)

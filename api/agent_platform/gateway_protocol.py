@@ -15,6 +15,35 @@ OUTPUT_LIMIT_CODE = "agent_output_limit_reached"
 INVALID_TOOL_ARGUMENTS_CODE = "agent_invalid_tool_arguments"
 PAYMENT_REQUIRED_CODE = "agent_provider_payment_required"
 PROVIDER_ACCESS_DENIED_CODE = "agent_provider_access_denied"
+# Fixed provider-stream failures. Never expose the rejected provider frame.
+STREAM_FRAME_CODES=frozenset({
+    "agent_stream_bounds","agent_stream_invalid_json","agent_stream_error_frame",
+    "agent_stream_choice_shape","agent_stream_choice_index","agent_stream_delta_invalid",
+    "agent_stream_tool_fragment","agent_stream_finish_invalid","agent_stream_duplicate_finish",
+    "agent_stream_post_finish_data","agent_stream_incomplete","agent_stream_after_done",
+    "agent_stream_incomplete_tools","agent_stream_transport_interrupted","agent_stream_rejected",
+})
+
+def stream_failure_code(error):
+    """Only a gateway-authored error envelope from the internal SDK boundary."""
+    seen=set()
+    current=error
+    for _ in range(5):
+        if current is None or id(current) in seen:break
+        seen.add(id(current))
+        if isinstance(current,AgentProtocolError):
+            code=current.code
+            if isinstance(code,str) and code in STREAM_FRAME_CODES:return code
+        elif type(current).__module__.startswith(("openai","langchain_openai")) and (getattr(current,"status_code",None)==502 or type(current).__name__=="APIError" and getattr(current,"status_code",None) is None):
+            body=getattr(current,"body",None)
+            detail=body.get("error",body) if isinstance(body,dict) else None
+            if isinstance(detail,dict) and detail.get("type")=="dragonzpyder_inference_error":
+                code=detail.get("code")
+                if isinstance(code,str) and code in STREAM_FRAME_CODES:return code
+        current=getattr(current,"__cause__",None) or getattr(current,"__context__",None)
+    return None
+
+
 MAX_AGENT_OUTPUT_TOKENS = 128_000
 MAX_AGENT_REQUEST_BYTES = 2 * 1024 * 1024
 MAX_AGENT_TOOL_ARGUMENTS = 512_000

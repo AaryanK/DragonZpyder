@@ -43,6 +43,8 @@ _COMPUTER_NONZERO_HINTS = {name: "computer_" + name for name in (
     "browser_binary_missing", "headless_display", "python_module_missing", "native_library_error", "workspace_capacity", "offline_network", "browser_launch_failed", "permission_or_policy", "memory_allocation", "syntax_error", "python_import_error", "path_missing", "command_missing", "command_not_executable"
 )}
 _DIAGNOSTIC_CODES = _DIAGNOSTIC_CODES | frozenset(_COMPUTER_NONZERO_HINTS.values())
+from .gateway_protocol import STREAM_FRAME_CODES
+_DIAGNOSTIC_CODES = _DIAGNOSTIC_CODES | STREAM_FRAME_CODES
 _DIAGNOSTIC_TOOLS=frozenset({"prepare_mcp_action","create_workspace_document","describe_mcp_action","invoke_tool","describe_tool","web_search","web_fetch","verify_source_excerpt","inspect_workspace_document","ls","glob","grep","read_file","write_file","edit_file"})
 
 def safe_tool_error_code(output):
@@ -131,8 +133,10 @@ def safe_exception_code(error):
     """Classify typed exceptions only; never inspect exception text."""
     import asyncio
     import httpx
-    from .gateway_protocol import AgentProtocolError
+    from .gateway_protocol import AgentProtocolError, stream_failure_code
     from .computer_run import ComputerAdmissionDenied
+    stream_code=stream_failure_code(error)
+    if stream_code is not None:return stream_code
     if isinstance(error,(AgentProtocolError,ComputerAdmissionDenied)):
         code=error.code
         if isinstance(code,str) and code in _DIAGNOSTIC_CODES:return code

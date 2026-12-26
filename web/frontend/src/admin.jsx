@@ -704,6 +704,14 @@ function RequestCheckpointTrace({data,requestId}){
  </section>;
 }
 const REASON_GUIDANCE={
+ agent_stream_post_finish_data:["Provider sent data after completion","The stream was rejected before admitting a model reply. Inspect the correlated provider-call receipt; do not automatically replay paid inference."],
+ agent_stream_duplicate_finish:["Repeated provider completion marker","Duplicate finish frames are not accepted. No streamed tool payload was admitted."],
+ agent_stream_choice_index:["Unexpected provider choice index","The single-choice model request returned an invalid index. Review provider compatibility using the exact correlated call."],
+ agent_stream_choice_shape:["Unexpected provider choices","The provider did not return the expected single-choice stream. No valid reply was admitted."],
+ agent_stream_transport_interrupted:["Accepted provider stream interrupted","An HTTP 200 response was interrupted before a complete receipt. Do not automatically start a second paid inference."],
+ agent_stream_incomplete:["Provider stream incomplete","The required completion and terminator were not both observed. Do not infer that the response succeeded."],
+ agent_stream_tool_fragment:["Malformed streamed tool fragment","Tool fragments were rejected before admission; do not execute or reconstruct them from partial output."],
+ agent_stream_bounds:["Provider stream exceeded a bound","Review the provider stream envelope. Do not blindly increase limits or replay a paid request."],
  mcp_consent_denied:["Consent was denied","Review the pending consent or connected-app permissions with the account owner."],
  mcp_scope_mismatch:["The granted scopes do not cover this capability","Inspect the connection’s allowed scopes; reconnect only if required."],
  mcp_token_refresh_failed:["The connected account token could not be refreshed","Inspect the saved connection before requesting reauthorization."],
