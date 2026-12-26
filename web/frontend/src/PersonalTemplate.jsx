@@ -403,6 +403,7 @@ export function PersonalTemplate() {
         <SidebarToggle />
         <div className="workspace-heading"><div className="workspace-breadcrumb">{v4&&state.firstParty&&state.session&&!state.archiveSelected&&state.conversationId&&typeof state.renameCurrentConversation==="function"?<ConversationTitleEditor key={state.conversationId} id={state.conversationId} title={chatTitle} rename={state.renameCurrentConversation}/>:<strong title={v4?chatTitle:"Personal"}>{v4?chatTitle:"Personal"}</strong>}</div><div className="runtime-status"><span id="status-dot" data-state={state.runtime.mode||undefined} className={"status-dot "+(state.runtime.mode||"")}></span><span id="status-text" lang={locale} role="status" title={t(state.runtime.text)}>{t(state.runtime.text)}</span></div></div>
         <div className="head-actions">
+          {v4&&surface==="chat"&&state.firstParty&&state.session&&!state.archiveSelected&&state.conversations.some(c=>c.id===state.conversationId&&!c.archived)&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(state.conversationId||"")&&<CopyChatLink key={state.conversationId} origin={{session:state.session,conversationId:state.conversationId,selectionVersion:state.selectionVersion}}/>}
           {v4&&!desk.layout&&<button type="button" className="v4-panel-toggle" aria-expanded={contextOpen} aria-controls="v4-context" aria-label="Toggle assistant panel" onClick={()=>setContextOpen(x=>!x)}><UiIcon name="panel"/></button>}
           <div ref={headMoreRef} className={v4&&compactHead?"dz-head-overflow compact":"dz-head-overflow"}>
             {v4&&compactHead&&<button ref={headMoreToggle} type="button" className="dz-head-more" aria-label={t("More chat actions")} title={t("More chat actions")} aria-expanded={headMoreOpen} aria-controls="dz-head-extra" onClick={()=>setHeadMoreOpen(x=>!x)}><UiIcon name="menu" size={18}/></button>}
@@ -562,6 +563,19 @@ function ConversationExecutionPanel(){
   </section>;
 }
 
+function CopyChatLink({origin}){
+ const [notice,setNotice]=React.useState(""),timer=React.useRef(null);
+ React.useEffect(()=>()=>clearTimeout(timer.current),[]);
+ const current=()=>workspaceState.firstParty&&workspaceState.session===origin.session&&workspaceState.conversationId===origin.conversationId&&workspaceState.selectionVersion===origin.selectionVersion&&!workspaceState.archiveSelected&&workspaceState.conversations.some(c=>c.id===origin.conversationId&&!c.archived);
+ async function copy(){
+  if(!current())return;
+  const link=new URL("/app",window.location.origin);link.searchParams.set("conversation",origin.conversationId);
+  try{await navigator.clipboard.writeText(link.href);if(current())setNotice("Chat link copied");}
+  catch{if(current())setNotice("Could not copy chat link");}
+  clearTimeout(timer.current);timer.current=setTimeout(()=>setNotice(""),2500);
+ }
+ return <button type="button" className="dz-copy-chat-link" title="Copy chat link (requires your account)" aria-label="Copy chat link" onClick={()=>void copy()}><UiIcon name="copy" size={17}/><span>{notice||"Copy chat link"}</span><span role="status" className="dz-copy-chat-status">{notice}</span></button>;
+}
 function ConversationTitleEditor({id,title,rename}){
   const [editing,setEditing]=React.useState(false),[draft,setDraft]=React.useState(title),[busy,setBusy]=React.useState(false),[error,setError]=React.useState("");
   const saving=React.useRef(false);
