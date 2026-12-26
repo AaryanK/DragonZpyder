@@ -449,14 +449,8 @@ def _projects_ready(request):
     if not getattr(request.app.state,"personal_projects_ready",False):
         raise HTTPException(503,"Project storage unavailable")
 
-def _project_name(name):
-    name=name.strip()
-    if not name:
-        raise HTTPException(422,"Project name is required")
-    return name
-
-async def _project_lock(db,owner):
-    await db.execute("SELECT pg_advisory_xact_lock(hashtextextended($1,0))","dz-personal-projects:"+owner)
+# Preserve one shared project name, storage and lock contract for HTTP/chat.
+from .personal_projects import project_name as _project_name, project_lock as _project_lock
 
 async def _require_project(db,owner,project_id):
     if not await db.fetchval("SELECT 1 FROM dz_personal_projects WHERE owner_id=$1 AND id=$2",owner,project_id):
@@ -466,15 +460,10 @@ async def _require_project(db,owner,project_id):
 async def list_projects(request: Request):
     owner=await _owner(request,changing=False)
     _projects_ready(request)
+    from .personal_projects import list_owned_projects
     async with _conversation_db() as db:
-        rows=await db.fetch("SELECT id,name FROM dz_personal_projects WHERE owner_id=$1 ORDER BY lower(name),id LIMIT 100",owner)
-        chats=await db.fetch("""SELECT m.project_id,c.id,c.title FROM dz_personal_project_chats m
-            JOIN dz_first_party_conversations c ON c.id=m.conversation_id AND c.owner_id=m.owner_id
-            WHERE m.owner_id=$1 ORDER BY c.updated_at DESC LIMIT 1000""",owner)
-    groups={}
-    for row in chats:
-        groups.setdefault(row["project_id"],[]).append({"id":str(row["id"]),"title":row["title"]})
-    return {"projects":[{"id":str(row["id"]),"name":row["name"],"conversations":groups.get(row["id"],[])} for row in rows], "conversation_layouts_enabled":bool(getattr(request.app.state,"personal_conversation_layouts_ready",False)), "project_plans_enabled":bool(getattr(request.app.state,"personal_project_plans_ready",False))}
+        projects=await list_owned_projects(db,owner)
+    return {"projects":projects, "conversation_layouts_enabled":bool(getattr(request.app.state,"personal_conversation_layouts_ready",False)), "project_plans_enabled":bool(getattr(request.app.state,"personal_project_plans_ready",False))}
 
 def _project_plans_ready(request):
     _projects_ready(request)
@@ -517,19 +506,10 @@ async def put_project_planning(project_id:UUID,payload:ProjectPlanUpdate,request
 async def create_project(payload:ProjectCreate,request:Request):
     owner=await _owner(request,changing=True)
     _projects_ready(request)
-    name=_project_name(payload.name)
+    from .personal_projects import create_owned_project
     async with _conversation_db() as db:
-        async with db.transaction():
-            await _project_lock(db,owner)
-            existing=await db.fetchval("SELECT name FROM dz_personal_projects WHERE owner_id=$1 AND id=$2",owner,payload.id)
-            if existing is not None:
-                if existing!=name:
-                    raise HTTPException(409,"Project identifier already used")
-            else:
-                if await db.fetchval("SELECT count(*) FROM dz_personal_projects WHERE owner_id=$1",owner)>=100:
-                    raise HTTPException(409,"Project limit reached")
-                await db.execute("INSERT INTO dz_personal_projects(owner_id,id,name) VALUES($1,$2,$3)",owner,payload.id,name)
-    return {"id":str(payload.id),"name":name}
+        result=await create_owned_project(db,owner,payload.id,payload.name)
+    return {key:result[key] for key in ("id","name")}
 
 @router.patch("/projects/{project_id}")
 async def rename_project(project_id:UUID,payload:ProjectRename,request:Request):
@@ -4314,6 +4294,15 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             research_answer_review["persist"]=bind_answer_review_store(_conversation_db,owner=user,
                 conversation_id=conversation_id,run_id=payload.request_id,objective=objective_message)
     automatic = _server_automatic_tools(payload, authority) and recovery_authority is None
+    from .personal_projects import project_intent,ProjectIntent
+    platform_intent=(project_intent(payload.message)
+        if automatic and payload.interaction_modality=="text" else ProjectIntent())
+    from .personal_inventory import inventory_intent,InventoryIntent
+    native_inventory_intent=(inventory_intent(payload.message)
+        if automatic and payload.interaction_modality=="text" else InventoryIntent())
+    platform_relevant=platform_intent.relevant or native_inventory_intent.relevant
+    platform_native_only=platform_intent.native_only or native_inventory_intent.native_only
+    platform_receipts=[]
     # The reduced profile stays in place. Only ordinary authenticated,
     # ledger-backed foreground text turns acquire native presentation/context
     # capabilities. Recovery cannot discover new native authority.
@@ -4328,6 +4317,8 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         native_admission = {family: ("unavailable", "not_ready") if intent in native_intents
                             else ("not_requested", "not_relevant")
                             for intent, family in native_families.items()}
+    if automatic and payload.interaction_modality=="text" and platform_relevant:
+        native_admission["platform"]=("unavailable","platform_unavailable")
     workflow_eligible=(automatic or bool(recovery_scope and recovery_scope.get("durable"))) and payload.interaction_modality=="text"
     workflow_origin=UUID(recovery_scope["root"]) if recovery_scope and recovery_scope.get("durable") else payload.request_id
     prior_workflow=recovery_scope.get("workflow_state") if recovery_scope else None
@@ -4448,7 +4439,10 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         from .mcp_connections import ConnectionDenied, reviewed_providers, require_gate
         # Ordinary signed-in foreground text only. No new worker, voice,
         # scheduled or delegated authority. Explicit scopes retain old rules.
-        discover_apps = authority is None and payload.interaction_modality == "text"
+        # Native-only Projects do not need remote app discovery. Explicit
+        # selected connections and genuinely mixed requests retain their scope.
+        discover_apps = (authority is None and payload.interaction_modality == "text"
+                         and not (platform_native_only and not chosen))
         live_actions=set() if discover_apps else None
         async def authorize_apps():
             if recovery_authority is not None:
@@ -4911,6 +4905,30 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                         product_tools.extend(workspace_value_tools(owner=user,conversation_id=conversation_id,db_factory=_conversation_db,authorize=authorize_product_context))
                     if getattr(request.app.state,"personal_conversation_layouts_ready",False):
                         product_tools.extend(workspace_layout_tools(owner=user,conversation_id=conversation_id,db_factory=_conversation_db,authorize=authorize_product_context))
+            if platform_relevant:
+                from .platform_capabilities import personal_project_bindings,personal_inventory_bindings,platform_tool
+                async def authorize_platform(changing):
+                    if await _owner(request,changing=changing)!=user:
+                        raise PermissionError("Native platform authority revoked")
+                bindings=[]
+                if platform_intent.relevant:
+                    if getattr(request.app.state,"personal_projects_ready",False):
+                        async def authorize_projects(changing):
+                            await authorize_platform(changing)
+                            _projects_ready(request)
+                        bindings.extend(personal_project_bindings(owner=user,request_id=payload.request_id,
+                            db_factory=_conversation_db,authorize=authorize_projects,intent=platform_intent,
+                            receipts=platform_receipts))
+                    else:
+                        message += "\n\nNative Personal Projects are unavailable on this request. Do not suggest connecting an external app as a substitute."
+                if native_inventory_intent.relevant:
+                    bindings.extend(personal_inventory_bindings(owner=user,db_factory=_conversation_db,
+                        authorize=authorize_platform,intent=native_inventory_intent,files_ready=artifacts.enabled()))
+                    if native_inventory_intent.files and not artifacts.enabled():
+                        message += "\n\nNative Personal Library is unavailable on this request. Do not query an external Drive as a substitute."
+                if bindings:
+                    product_tools.append(platform_tool(bindings,authorize=authorize_platform))
+                    native_admission["platform"]=("admitted","explicit_request")
             surface = request.headers.get("x-dz-client-surface") if "surface" in native_intents else None
             if "surface" in native_intents:
                 native_admission["genui"] = (("admitted", "explicit_request") if surface == "web" and SURFACES.recognizes("dragonzpyder", surface)
@@ -5073,6 +5091,27 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                         await computer_run.close()
             finally:
                 await db.execute("SELECT pg_advisory_unlock(hashtextextended($1, 0))", lock_key)
+    # A native project action is credited only by its committed readback.
+    # In a single native-create request, suppress any unsupported model claim.
+    if platform_intent.requested_create and platform_intent.native_only:
+        if platform_receipts:
+            project=platform_receipts[0]
+            report["answer"]=("Added " if project["created"] else "Verified ")+project["name"]+" in your Personal Projects."
+        elif not platform_intent.can_create:
+            report["answer"]=("I can add a project directly to your Personal Projects. What should I name it? You can also ask me to choose a name."
+                if getattr(request.app.state,"personal_projects_ready",False)
+                else "Native Personal Projects are unavailable in this request. No external app connection is required.")
+            report["status"]="incomplete"
+            report["termination_reason"]="execution_requirements_unmet"
+            report["objective_verified"]=False
+        else:
+            report["answer"]="No project creation was verified in your Personal Projects. Please inspect the project list before retrying."
+            report["status"]="incomplete"
+            if report.get("termination_reason")!="external_outcome_unconfirmed":
+                report["termination_reason"]="execution_requirements_unmet"
+            report["objective_verified"]=False
+        if emit is not None:
+            emit({"type":"reset"})
     # For a dispatched scheduling request, only persisted owner-scoped state can
     # establish whether a goal was scheduled. Never echo model assertions in lieu
     # of a receipt. Ordinary chat and workflow inspections remain unchanged.
@@ -5448,11 +5487,12 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
               "payload":payload.model_copy(update={"message":objective_message}).model_dump(mode="json",exclude={"resume_request_id","resume_incomplete_request_id"})}}
            if authority is None and objective_root is not None and (report.get("mcp_connection_request") or report.get("mcp_approval_request")) else {}),
         **({"incomplete_resume":{"root_request_id":str(objective_root),"message":objective_message}}
-           if report["status"]=="incomplete" and authority is None and objective_root is not None and original_objective_available else {}),
+           if report["status"]=="incomplete" and authority is None and objective_root is not None and original_objective_available and not platform_intent.requested_create else {}),
         **({"intermediate_artifacts":intermediate_artifacts} if intermediate_artifacts else {}),
         **({"resumed_from_request_id":str(continuation_parent)} if continuation_parent else {}),
         **({"mcp_app_results":app_results} if app_results else {}),
         **({"workspace_cards":workspace_cards} if workspace_cards else {}),
+        **({"platform_receipts":platform_receipts} if platform_receipts else {}),
         "capability_selection":{"automatic":automatic,"computer_bound":computer_run is not None,"media_bound":media_run is not None,"durable_bound":bool(workflow_tools)},
         "artifact_delivery": delivery,
         **({"objective_progress":acceptance} if acceptance else {}),
@@ -5479,7 +5519,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         "decision_shadow": None,  # Retired advisory field; preserve older client shape.
         "execution_telemetry":run_telemetry.snapshot(status=report["status"],termination_reason=report.get("termination_reason")),
         "status": report["status"],
-        "continuation_available":report["status"]=="incomplete" and authority is None and payload.request_id is not None and not report.get("mcp_connection_request") and not report.get("mcp_approval_request"),
+        "continuation_available":report["status"]=="incomplete" and authority is None and payload.request_id is not None and not platform_intent.requested_create and not report.get("mcp_connection_request") and not report.get("mcp_approval_request"),
         "recovery_requires_reconciliation":report["status"]=="incomplete" and (report.get("termination_reason")=="external_outcome_unconfirmed" or bool(continuation_parent is not None and context.get("requires_reconciliation"))),
         "termination_reason": report.get("termination_reason"),
         "mcp_connection_request": report.get("mcp_connection_request"),

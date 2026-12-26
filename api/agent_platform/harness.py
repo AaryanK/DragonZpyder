@@ -576,7 +576,7 @@ def build_computer_harness(model, checkpointer, *, computer_run=None, computer_a
     product_names = {t.name for t in product_tools}
     shared_reads = {"shared_applications_list", "shared_application_get"}
     if (len(product_names) != len(product_tools)
-            or not product_names <= shared_reads | {"user_history_search", "user_chats_search", "shared_application_update"}
+            or not product_names <= shared_reads | {"user_history_search", "user_chats_search", "shared_application_update", "platform"}
             or (product_names & (shared_reads | {"shared_application_update"})
                 and not shared_reads <= product_names)):
         raise ValueError("Trusted Personal native product binding required")
@@ -687,6 +687,13 @@ def build_computer_harness(model, checkpointer, *, computer_run=None, computer_a
                    "shared_application_get for the current authorized data and revision, not MCP or Computer. "
                    "Only if shared_application_update is available, requested, and the role permits it, update "
                    "with the exact current revision; never blindly retry a conflict or unconfirmed effect.")
+    if "platform" in product_names:
+        prompt += ("\nUse platform for DragonZpyder's own native features when relevant. "
+                   "Personal Projects require no external account or MCP connection. Discover/describe the native contracts; "
+                   "only invoke the exact authorized operation and report its confirmed receipt. Ask for a missing project name, "
+                   "unless the current user explicitly delegates naming. Use personal.tasks.list for native task inventories "
+                   "and personal.files.list for recent native Library metadata. Do not guess a scheduler ID, infer unavailable "
+                   "sources are empty, or treat file metadata as content.")
     if attachment_tools:
         prompt += ("\nFor selected text/CSV/TSV/JSON/Markdown attachments, use the complete direct text "
                    "if supplied in the current input. Otherwise use inspect_attachment, which does not "
@@ -701,11 +708,11 @@ def build_computer_harness(model, checkpointer, *, computer_run=None, computer_a
                    "Only claim a downloadable output after verified publication.")
     prompt += surface_binding.guidance
     if native_admission:
-        families = {"memory", "history", "genui", "shared_app", "media_image",
+        families = {"memory", "history", "genui", "shared_app", "platform", "media_image",
                     "media_vision", "media_speech", "media_transcription"}
         outcomes = {"admitted", "unavailable", "excluded", "not_requested"}
         reasons = {"explicit_request", "relevant_context", "not_ready", "feature_disabled",
-                   "missing_binding", "consent_denied", "scope_denied", "surface_unsupported", "not_relevant"}
+                   "missing_binding", "consent_denied", "scope_denied", "platform_unavailable", "surface_unsupported", "not_relevant"}
         if (not isinstance(native_admission,dict) or set(native_admission) - families
                 or any(not isinstance(status,tuple) or len(status)!=2
                        or status[0] not in outcomes or status[1] not in reasons
@@ -1128,15 +1135,17 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
         layout_names={"workspace_layout_get","workspace_layout_update"}
         shared_names={"shared_applications_list","shared_application_get","shared_application_update"}
         history_names={"user_history_search"}
-        base_names=names-workspace_names-layout_names-shared_names-history_names
+        base_names=names-workspace_names-layout_names-shared_names-history_names-{"platform"}
         allowed_base=(context_names,context_with_rename,appearance_names,context_names|appearance_names,context_with_rename|appearance_names)
-        if (product_surface!="dragonzpyder" or base_names not in allowed_base
+        if (product_surface!="dragonzpyder" or (base_names not in allowed_base and not (base_names==set() and names=={"platform"}))
                 or (names & workspace_names and not workspace_names <= names)
                 or (names & layout_names and not layout_names <= names)
                 or (names & shared_names and (not shared_names <= names or not context_names <= names))
                 or (names & history_names and not context_names <= names)
                 or len(names)!=len(product_tools)):
             raise ValueError("Trusted Personal product binding required")
+        if "platform" in names:
+            prompt += "\nUse platform for relevant native DragonZpyder functions, not a connected app; report only confirmed effects."
         if context_names <= names:
             from .user_context import GUIDANCE as context_guidance
             prompt += "\n"+context_guidance

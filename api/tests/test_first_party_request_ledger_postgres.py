@@ -516,3 +516,362 @@ def test_exact_dag_proposal_foreground_stream_postgres(monkeypatch,caplog,with_d
             await db.execute(f"DROP SCHEMA IF EXISTS {identity_schema} CASCADE")
             await db.close()
     asyncio.run(scenario())
+
+
+def test_project_request_intent_requires_current_name_or_delegation():
+    from agent_platform.personal_projects import project_intent
+    vague=project_intent("Add a new project")
+    assert vague.native_only and vague.requested_create and not vague.can_create
+    delegated=project_intent("Here in my DragonZpyder personal Projects. Choose a sensible name for a temporary QA test project and add it.")
+    assert delegated.native_only and delegated.can_create and delegated.permits("Temporary QA Test")
+    named=project_intent('Create a project named "Research archive".')
+    assert named.can_create and named.permits("Research archive") and not named.permits("Unrelated")
+    for text in ("Do not create a project named Secret", "How to create a project named Demo",
+                 "Create a GitHub project named Demo","What if I create a project named Demo",
+                 "List my personal Projects","Add a new project"):
+        assert not project_intent(text).can_create
+    assert not project_intent("Create a GitHub project named Demo").native_only
+
+
+def test_native_platform_projects_chat_and_http_use_same_owner_store(monkeypatch):
+    """Actual two-turn reduced foreground graph; synthetic model, real Postgres."""
+    import json
+    from contextlib import asynccontextmanager
+    from types import SimpleNamespace
+    from urllib.parse import urlsplit
+    from uuid import UUID
+    from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
+    from langchain_core.messages import AIMessage
+    from langchain_core.tools import ToolException
+    from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+    from agent_platform import runtime,conversation_titles
+    from agent_platform.execution_contract import personal_thread
+    from agent_platform.personal_projects import project_intent,request_project_id,list_owned_projects
+    from agent_platform.platform_capabilities import platform_tool,personal_project_bindings
+
+    if urlsplit(DSN).path != "/budget_test":
+        raise RuntimeError("Refusing project integration outside disposable budget_test DB")
+    for flag in ("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED","DRAGONZPYDER_FIRST_PARTY_COMPUTER_HARNESS",
+                 "DRAGONZPYDER_FOREGROUND_RECOVERY_ENABLED","DRAGONZPYDER_MCP_USER_CONNECTIONS_ENABLED"):
+        monkeypatch.setenv(flag,"1")
+    for flag in ("DRAGONZPYDER_AGENT_ARTIFACTS_ENABLED","DRAGONZPYDER_FIRST_PARTY_COMPUTER_ENABLED",
+                 "DRAGONZPYDER_AGENT_MEDIA_ENABLED","DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED",
+                 "DRAGONZPYDER_NATIVE_DURABLE_WORKFLOWS_ENABLED","DRAGONZPYDER_AGENT_USE_GATEWAY"):
+        monkeypatch.setenv(flag,"0")
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME","production")
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_DATABASE_URL",DSN)
+    monkeypatch.setenv("DRAGONZPYDER_IDENTITY_GRANT_HASH_KEY",uuid4().hex+uuid4().hex)
+    monkeypatch.setattr(conversation_titles,"_READY",False)
+    owner,other="platform-project-"+uuid4().hex,"outsider-"+uuid4().hex
+    first_id,second_id,manual_id=uuid4(),uuid4(),uuid4()
+    cookie=uuid4().hex
+    foreign_project=uuid4()
+    model_bindings=[]
+    class Model(FakeMessagesListChatModel):
+        def bind_tools(self,tools,**kwargs):
+            names={t.name if hasattr(t,"name") else t.get("function",{}).get("name") for t in tools}
+            model_bindings.append(names)
+            assert "platform" in names and "mcp" not in names
+            return self
+    def call(operation,capability=None,arguments=None):
+        return AIMessage(content="",tool_calls=[{"name":"platform","id":"call_"+uuid4().hex,
+            "type":"tool_call","args":{"operation":operation,"capability":capability,"arguments":arguments}}])
+    # The first synthetic model deliberately tries an unapproved name. The
+    # tool and backend must refuse it even when the model claims success.
+    models=[
+        Model(responses=[call("discover"),call("invoke","personal.projects.create",{"name":"Unapproved"}),
+                         AIMessage(content="Created the project.")]),
+        Model(responses=[call("discover"),call("describe","personal.projects.create"),
+                         call("invoke","personal.projects.create",{"name":"Temporary QA Test"}),
+                         AIMessage(content="The project is ready.")]),
+    ]
+    selected_models=[]
+    def next_model(**kwargs):
+        selected_models.append(True)
+        return models.pop(0)
+    monkeypatch.setattr(runtime,"model_client",next_model)
+    mcp_discovery_calls=[]
+    class Manager:
+        async def list_connections(self,*args):
+            mcp_discovery_calls.append(True)
+            raise AssertionError("Native project-only turn must not discover unrelated MCP accounts")
+    async def browser_owner(request,*,changing):
+        return request.fixture_owner
+    monkeypatch.setattr(native,"_owner",browser_owner)
+
+    async def run():
+        db=await asyncpg.connect(DSN)
+        migrations=Path(__file__).resolve().parents[1]/"agent_platform/migrations"
+        cid=None
+        try:
+            for sql in ("20261122_first_party_chat.sql","20261125_first_party_request_ledger.sql"):
+                await db.execute((migrations/sql).read_text())
+            await native.prepare_projects(db)
+            await db.execute("INSERT INTO dz_personal_projects(owner_id,id,name) VALUES($1,$2,'Foreign project')",other,foreign_project)
+            async with AsyncPostgresSaver.from_conn_string(DSN) as saver:
+                await saver.setup()
+                state=SimpleNamespace(agent_runtime=SimpleNamespace(_checkpointer=saver),
+                    personal_projects_ready=True,mcp_connections=Manager(),http=None)
+                request=SimpleNamespace(headers={"x-dz-client-surface":"web"},
+                    cookies={"__Host-dz_identity":cookie},app=SimpleNamespace(state=state),fixture_owner=owner)
+                outsider=SimpleNamespace(headers=request.headers,cookies=request.cookies,
+                    app=request.app,fixture_owner=other)
+                events=[]
+                first=native.ChatInput(message="Add a new project",request_id=first_id)
+                vague=await native._chat_owned(first,request,owner,events.append)
+                cid=UUID(vague["conversation_id"])
+                assert vague["status"]=="incomplete" and vague["continuation_available"] is False
+                assert "What should I name it?" in vague["message"]
+                assert not vague.get("platform_receipts")
+                assert await db.fetchval("SELECT count(*) FROM dz_personal_projects WHERE owner_id=$1",owner)==0
+                followup=native.ChatInput(message="Here in my DragonZpyder personal Projects. Choose a sensible name for a temporary QA test project and add it.",
+                    request_id=second_id,conversation_id=cid)
+                result=await native._chat_owned(followup,request,owner,events.append)
+                assert result["status"]=="completed" and result["message"]=="Added Temporary QA Test in your Personal Projects."
+                ident=request_project_id(owner,second_id)
+                receipt={"capability":"personal.projects.create","effect_certainty":"confirmed",
+                         "project_id":str(ident),"name":"Temporary QA Test","created":True}
+                assert result["platform_receipts"]==[receipt]
+                assert await db.fetchval("SELECT name FROM dz_personal_projects WHERE owner_id=$1 AND id=$2",owner,ident)=="Temporary QA Test"
+                stored=await db.fetchval("SELECT response FROM dz_first_party_chat_requests WHERE owner_id=$1 AND request_id=$2",owner,second_id)
+                assert json.loads(stored)["platform_receipts"]==[receipt]
+                assert any(e.get("family")=="platform" and e.get("outcome")=="admitted"
+                           for e in result["execution_telemetry"]["native_capability_admission"])
+                assert any(e.get("family")=="platform" and e.get("outcome")=="returned"
+                           for e in result["execution_telemetry"]["call_observations"])
+                assert all("mcp" not in names for names in model_bindings) and len(selected_models)==2
+                assert mcp_discovery_calls==[]
+                assert (await native._chat_owned(followup,request,owner))["platform_receipts"]==[receipt]
+                assert len(selected_models)==2
+                assert await db.fetchval("SELECT count(*) FROM dz_personal_projects WHERE owner_id=$1",owner)==1
+                assert (await native.list_projects(request))["projects"]==[{
+                    "id":str(ident),"name":"Temporary QA Test","conversations":[]}]
+                assert (await native.list_projects(outsider))["projects"]==[{
+                    "id":str(foreign_project),"name":"Foreign project","conversations":[]}]
+                # HTTP create uses shared service and preserves old response shape.
+                created=await native.create_project(native.ProjectCreate(id=manual_id,name="Manual folder"),request)
+                assert created=={"id":str(manual_id),"name":"Manual folder"}
+                assert await native.create_project(native.ProjectCreate(id=manual_id,name="Manual folder"),request)==created
+                with pytest.raises(HTTPException) as conflict:
+                    await native.create_project(native.ProjectCreate(id=manual_id,name="Changed"),request)
+                assert conflict.value.status_code==409
+                # Existing exact create ID is idempotent even if model repeats in a
+                # single graph. Foreign owner data never enters capability results.
+                @asynccontextmanager
+                async def factory():
+                    con=await asyncpg.connect(DSN)
+                    try:yield con
+                    finally:await con.close()
+                allowed=True
+                async def authorize(changing):
+                    if not allowed:
+                        raise PermissionError("revoked")
+                receipts=[]
+                bindings=personal_project_bindings(owner=owner,request_id=second_id,db_factory=factory,
+                    authorize=authorize,intent=project_intent(followup.message),receipts=receipts)
+                tool=platform_tool(bindings,authorize=authorize)
+                repeated=await tool.coroutine(operation="invoke",capability="personal.projects.create",
+                    arguments={"name":"Temporary QA Test"})
+                assert repeated["status"]=="confirmed" and repeated["created"] is False
+                different=await tool.coroutine(operation="invoke",capability="personal.projects.create",
+                    arguments={"name":"Different"})
+                assert different["status"]=="failed"
+                listed=await tool.coroutine(operation="invoke",capability="personal.projects.list",arguments={})
+                assert {p["name"] for p in listed["projects"]}=={"Temporary QA Test","Manual folder"}
+                with pytest.raises(ToolException):
+                    await tool.coroutine(operation="invoke",capability="personal.projects.list",arguments={"owner":other})
+                with pytest.raises(ToolException):
+                    await tool.coroutine(operation="invoke",capability="/v2/personal/projects",arguments={})
+                allowed=False
+                with pytest.raises(ToolException):
+                    await tool.coroutine(operation="invoke",capability="personal.projects.list",arguments={})
+                assert len(await list_owned_projects(db,owner))==2
+                await saver.adelete_thread(personal_thread(owner,str(cid)))
+        finally:
+            await db.execute("DELETE FROM dz_personal_projects WHERE owner_id=ANY($1::text[])",[owner,other])
+            await db.execute("DELETE FROM dz_execution_journal WHERE owner_id=$1",owner)
+            await db.execute("DELETE FROM dz_first_party_chat_requests WHERE owner_id=$1",owner)
+            await db.execute("DELETE FROM dz_first_party_conversations WHERE owner_id=$1",owner)
+            await db.close()
+    asyncio.run(run())
+
+
+def test_native_inventory_intent_is_read_only_and_native_by_default():
+    from agent_platform.personal_inventory import inventory_intent
+    tasks=inventory_intent("Show me my scheduled tasks.")
+    files=inventory_intent("Show me my recent files in DragonZpyder.")
+    assert tasks.tasks and tasks.native_only and not tasks.files
+    assert files.files and files.native_only and not files.tasks
+    assert not inventory_intent("Show me my recent files in Google Drive.").relevant
+    assert not inventory_intent("Cancel my scheduled tasks.").relevant
+    assert not inventory_intent("Download my recent files.").relevant
+
+
+def test_native_tasks_and_files_chat_uses_owner_metadata_not_external_apps(monkeypatch):
+    """Real native ledger, library and foreground graph with synthetic model only."""
+    import base64
+    import json
+    from types import SimpleNamespace
+    from urllib.parse import urlsplit
+    from uuid import UUID
+    from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
+    from langchain_core.messages import AIMessage
+    from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+    from agent_platform import runtime,conversation_titles,artifacts,native_workflows
+    from agent_platform import hatchet_cron,hatchet_library_events
+    from agent_platform.execution_contract import personal_thread
+    from agent_platform.personal_inventory import list_owned_task_metadata
+
+    if urlsplit(DSN).path!="/budget_test":
+        raise RuntimeError("Refusing inventories outside disposable budget_test DB")
+    for flag in ("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED","DRAGONZPYDER_FIRST_PARTY_COMPUTER_HARNESS",
+                 "DRAGONZPYDER_FOREGROUND_RECOVERY_ENABLED","DRAGONZPYDER_MCP_USER_CONNECTIONS_ENABLED",
+                 "DRAGONZPYDER_NATIVE_DURABLE_WORKFLOWS_ENABLED","DRAGONZPYDER_AGENT_ARTIFACTS_ENABLED",
+                 "DRAGONZPYDER_AGENT_USE_GATEWAY","DRAGONZPYDER_AGENT_PARALLEL_GATEWAY_ENABLED",
+                 "DRAGONZPYDER_NATIVE_CRON_ENABLED","DRAGONZPYDER_NATIVE_EVENTS_ENABLED",
+                 "DRAGONZPYDER_FIRST_PARTY_GOAL_MANAGEMENT_ENABLED"):
+        monkeypatch.setenv(flag,"1")
+    for flag in ("DRAGONZPYDER_FIRST_PARTY_COMPUTER_ENABLED","DRAGONZPYDER_AGENT_MEDIA_ENABLED","DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED"):
+        monkeypatch.setenv(flag,"0")
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME","production")
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_DATABASE_URL",DSN)
+    monkeypatch.setenv("DRAGONZPYDER_IDENTITY_GRANT_HASH_KEY",uuid4().hex+uuid4().hex)
+    monkeypatch.setenv("DRAGONZPYDER_ARTIFACT_KEY_B64",base64.b64encode(bytes(range(32))).decode())
+    monkeypatch.setenv("DRAGONZPYDER_ARTIFACT_STORAGE_BACKEND","postgres")
+    monkeypatch.setenv("DRAGONZPYDER_NATIVE_DURABLE_MAX_USD","0.50")
+    monkeypatch.setenv("HATCHET_CLIENT_TOKEN",uuid4().hex)
+    monkeypatch.setenv("DRAGONZPYDER_NATIVE_DURABLE_WORKER_TOKEN",uuid4().hex+uuid4().hex)
+    monkeypatch.setattr(hatchet_cron,"_ready",False)
+    monkeypatch.setattr(hatchet_library_events,"_ready",False)
+    monkeypatch.setattr(conversation_titles,"_READY",False)
+    owner,other="inventory-"+uuid4().hex,"foreign-"+uuid4().hex
+    task_request,file_request=uuid4(),uuid4()
+    mcp_discovery_calls=[]
+    class Manager:
+        async def list_connections(self,*args):
+            mcp_discovery_calls.append(True)
+            raise AssertionError("Native inventory must not discover unrelated accounts")
+    class Model(FakeMessagesListChatModel):
+        def bind_tools(self,tools,**kwargs):
+            names={t.name if hasattr(t,"name") else t.get("function",{}).get("name") for t in tools}
+            assert "platform" in names and "mcp" not in names
+            return self
+    def invoke(capability,args):
+        return AIMessage(content="",tool_calls=[{"name":"platform","id":"call_"+uuid4().hex,"type":"tool_call",
+            "args":{"operation":"invoke","capability":capability,"arguments":args}}])
+    models=[
+        Model(responses=[invoke("personal.tasks.list",{}),AIMessage(content="Recorded native task inventory is ready.")]),
+        Model(responses=[invoke("personal.files.list",{"limit":1}),AIMessage(content="Recent native Library metadata is ready.")]),
+    ]
+    monkeypatch.setattr(runtime,"model_client",lambda **kwargs:models.pop(0))
+    async def browser_owner(request,*,changing):
+        return request.fixture_owner
+    monkeypatch.setattr(native,"_owner",browser_owner)
+    content_reads=[]
+    async def forbidden(*args,**kwargs):
+        content_reads.append(True)
+        raise AssertionError("Inventory cannot read file contents, stage a workflow or reserve budget")
+    monkeypatch.setattr(artifacts,"get",forbidden)
+    monkeypatch.setattr(native_workflows,"schedule",forbidden)
+    monkeypatch.setattr(native_workflows,"create_budget",forbidden)
+    ids=[]
+    async def run():
+        db=await asyncpg.connect(DSN)
+        migrations=Path(__file__).resolve().parents[1]/"agent_platform/migrations"
+        try:
+            for sql in ("20261122_first_party_chat.sql","20261125_first_party_request_ledger.sql",
+                        "20261121_personal_goal_receipts.sql","20261125_shared_artifacts.sql",
+                        "20261126_native_workflows.sql"):
+                await db.execute((migrations/sql).read_text())
+            await hatchet_cron.prepare()
+            await hatchet_library_events.prepare()
+            assert hatchet_cron.ready() and hatchet_library_events.ready()
+            for who,title in ((owner,"My scheduled fixture"),(other,"Foreign task fixture")):
+                cid,goal,cron,event,rid=uuid4(),uuid4(),uuid4(),uuid4(),uuid4()
+                plan=json.dumps({"objective":title+" "+"x"*220,"phases":[{"private_prompt":"NEVER_EXPOSE_PHASE_BODY"}]})
+                await db.execute("""INSERT INTO dz_first_party_conversations(id,owner_id,title)
+                    VALUES($1,$2,$3)""",cid,who,title)
+                await db.execute("""INSERT INTO dz_native_workflows(goal_id,owner_id,session_hash,request_id,conversation_id,
+                    plan,plan_sha256,ceiling_usd,state,scheduled_wake_at)
+                    VALUES($1,$2,$3,$4,$5,$6::jsonb,$7,'0.10','active',now()+interval '1 hour')""",
+                    goal,who,uuid4().hex,rid,cid,plan,"a"*64)
+                await db.execute("""INSERT INTO dz_native_crons(id,owner_id,session_hash,request_id,plan,expression,state,max_runs)
+                    VALUES($1,$2,$3,$4,$5::jsonb,'0 12 * * *','active',5)""",cron,who,uuid4().hex,rid,plan)
+                await db.execute("""INSERT INTO dz_event_subscriptions(id,owner_id,session_hash,request_id,plan,event_type,filters,state,max_runs)
+                    VALUES($1,$2,$3,$4,$5::jsonb,'library.file.uploaded','{}'::jsonb,'active',1)""",event,who,uuid4().hex,rid,plan)
+                await db.execute("""INSERT INTO dz_personal_mcp_goals(goal_id,user_id,session_id,conversation_id,
+                    total_wakes,objective_hash,state) VALUES($1,$2,$3,$4,2,$5,'active')""",
+                    str(uuid4()),who,uuid4().hex,str(cid),"b"*64)
+            first=await artifacts.put(db,owner=owner,name="Old.txt",mime="text/plain",data=b"PRIVATE_FILE_BYTES_OLD")
+            recent=await artifacts.put(db,owner=owner,name="Recent.txt",mime="text/plain",data=b"PRIVATE_FILE_BYTES_NEW")
+            await artifacts.put(db,owner=other,name="Foreign.txt",mime="text/plain",data=b"PRIVATE_FILE_BYTES_OTHER")
+            await db.execute("UPDATE dz_agent_artifacts SET created_at=now()-interval '1 day' WHERE owner_id=$1 AND id=$2",owner,UUID(first["id"]))
+            async with AsyncPostgresSaver.from_conn_string(DSN) as saver:
+                await saver.setup()
+                request=SimpleNamespace(headers={"x-dz-client-surface":"web"},
+                    cookies={"__Host-dz_identity":uuid4().hex},fixture_owner=owner,
+                    app=SimpleNamespace(state=SimpleNamespace(agent_runtime=SimpleNamespace(_checkpointer=saver),
+                        mcp_connections=Manager(),http=None)))
+                responses=[]
+                for message,rid in (("Show me my scheduled tasks.",task_request),
+                                    ("Show me my recent files in DragonZpyder.",file_request)):
+                    result=await native._chat_owned(native.ChatInput(message=message,request_id=rid),
+                        request,owner)
+                    responses.append(result)
+                    assert result["status"]=="completed"
+                    assert any(e.get("family")=="platform" and e.get("outcome")=="admitted"
+                               for e in result["execution_telemetry"]["native_capability_admission"])
+                    cid=result["conversation_id"]
+                    ids.append(cid)
+                    # Materialize original PostgreSQL graph state, not raw delta
+                    # channel values, to inspect exact owner-facing tool receipts.
+                    from agent_platform.harness import build_computer_harness
+                    class CheckpointModel(FakeMessagesListChatModel):
+                        def bind_tools(self,tools,**kwargs):
+                            return self
+                    graph=build_computer_harness(CheckpointModel(responses=[AIMessage(content="Checkpoint only")]),saver)
+                    checkpoint=await graph.aget_state({"configurable":{"thread_id":personal_thread(owner,cid)}})
+                    receipts=[json.loads(m.content) for m in checkpoint.values["messages"]
+                        if getattr(m,"type",None)=="tool" and getattr(m,"name",None)=="platform"]
+                    assert len(receipts)==1
+                    raw=json.dumps(receipts[0])
+                    assert "PRIVATE_FILE_BYTES" not in raw and "NEVER_EXPOSE_PHASE_BODY" not in raw
+                    assert "Foreign task" not in raw and "Foreign.txt" not in raw
+                    if rid==task_request:
+                        recorded=receipts[0]
+                        assert recorded["coverage"]=="complete"
+                        assert set(recorded["sources"])=={"workflows","recurring","events","legacy_goals"}
+                        for source in recorded["sources"].values():
+                            assert source["status"]=="available" and len(source["items"])==1
+                            assert source["items"][0]["state"]=="active" and len(source["items"][0]["title"])<=160
+                    else:
+                        recorded=receipts[0]
+                        assert recorded["metadata_only"] and recorded["next_offset"]==1
+                        assert [f["filename"] for f in recorded["files"]]==["Recent.txt"]
+                        assert recorded["files"][0]["id"]==recent["id"]
+                        assert set(recorded["files"][0])=={"id","filename","content_type","size","direction","created_at","download_path"}
+                for cid in ids:
+                    await saver.adelete_thread(personal_thread(owner,cid))
+            # Explicit source readiness loss is partial/unavailable, not empty.
+            monkeypatch.setenv("DRAGONZPYDER_FIRST_PARTY_GOAL_MANAGEMENT_ENABLED","0")
+            monkeypatch.setattr(hatchet_library_events,"_ready",False)
+            partial=await list_owned_task_metadata(db,owner)
+            assert partial["coverage"]=="partial"
+            assert partial["sources"]["legacy_goals"]["status"]=="unavailable"
+            assert partial["sources"]["events"]["status"]=="unavailable"
+            assert partial["sources"]["workflows"]["status"]=="available"
+            assert await db.fetchval("SELECT count(*) FROM dz_native_workflows WHERE owner_id=$1",owner)==1
+            assert await db.fetchval("SELECT count(*) FROM dz_native_crons WHERE owner_id=$1",owner)==1
+            assert await db.fetchval("SELECT count(*) FROM dz_event_subscriptions WHERE owner_id=$1",owner)==1
+            assert mcp_discovery_calls==[] and content_reads==[]
+        finally:
+            # Synthetic fixture stores only; never delete real user records.
+            for table,column in (("dz_event_outbox","owner_id"),("dz_event_subscriptions","owner_id"),
+                                 ("dz_native_crons","owner_id"),("dz_native_workflows","owner_id"),
+                                 ("dz_personal_mcp_goals","user_id"),("dz_agent_artifacts","owner_id"),
+                                 ("dz_execution_journal","owner_id"),("dz_first_party_chat_requests","owner_id"),
+                                 ("dz_first_party_conversations","owner_id")):
+                if await db.fetchval("SELECT to_regclass($1) IS NOT NULL",table):
+                    await db.execute(f"DELETE FROM {table} WHERE {column}=ANY($1::text[])",[owner,other])
+            await db.close()
+    asyncio.run(run())

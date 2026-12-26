@@ -167,7 +167,7 @@ def safe_exception_code(error):
 def tool_family(name):
     if not isinstance(name,str):
         return "other"
-    if name in _NATIVE or name in {"workflow","workflow_state_count","verify_source_excerpt","observe_source_claim","inspect_research_claims_for_review","record_research_claim_review","record_research_answer_review","select_capabilities","memory_search","discover_workflow_tools","discover_mcp_actions","describe_mcp_action","prepare_mcp_action","discover_events"}:
+    if name in _NATIVE or name in {"platform","workflow","workflow_state_count","verify_source_excerpt","observe_source_claim","inspect_research_claims_for_review","record_research_claim_review","record_research_answer_review","select_capabilities","memory_search","discover_workflow_tools","discover_mcp_actions","describe_mcp_action","prepare_mcp_action","discover_events"}:
         return name
     if name == "mcp":
         return "mcp_capability"
@@ -371,7 +371,7 @@ class RunTelemetry(BaseCallbackHandler):
 
     def record_native_capability_admission(self, family, outcome, reason):
         """Record a trusted platform/surface admission decision, never user text."""
-        if family not in ("memory","history","genui","shared_app","media_image","media_vision",
+        if family not in ("memory","history","genui","shared_app","platform","media_image","media_vision",
                           "media_speech","media_transcription","appearance","workspace","other"):
             return
         if outcome not in ("admitted","excluded","unavailable","not_requested"):
@@ -702,7 +702,7 @@ class RunTelemetry(BaseCallbackHandler):
             for event in observations:
                 if event.get("outcome") not in ("failed","unknown") or event.get("kind")!="tool": continue
                 family=event.get("family","other")
-                category=("computer" if family=="computer_capability" else "mcp" if family=="mcp_capability" or family in ("invoke_tool","prepare_mcp_action","describe_mcp_action") else "native" if family in ("ls","glob","grep","read_file","write_file","edit_file","web_search","web_fetch","artifact_capability") else "other")
+                category=("computer" if family=="computer_capability" else "mcp" if family=="mcp_capability" or family in ("invoke_tool","prepare_mcp_action","describe_mcp_action") else "native" if family in ("platform","ls","glob","grep","read_file","write_file","edit_file","web_search","web_fetch","artifact_capability") else "other")
                 details.append({"sequence":len(details)+1,"call_sequence":event["sequence"],
                     "operation_id":event.get("operation_id"),"stage":"admission" if event.get("error_code") in {"filesystem_namespace_mismatch","strategy_change_required"} else "execution","tool_family":category,"reason_code":event.get("error_code","other"),
                     "effect_certainty":"not_dispatched" if event.get("error_code") in {"filesystem_namespace_mismatch","strategy_change_required"} else "unknown"})

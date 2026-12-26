@@ -335,6 +335,27 @@ async def require_run_artifact(db, *, owner, file_id, selected_ids, run_id, conv
     if allowed is not True:
         raise PermissionError("Artifact outside authorized run or published conversation")
 
+async def list_owned_file_metadata(db,*,owner,offset=0,limit=100):
+    """Shared native Library inventory; no file bytes, object keys or cipher text."""
+    import asyncpg
+    if not 0<=offset<=10000 or not 1<=limit<=100:
+        raise HTTPException(422,"Invalid pagination")
+    cipher()
+    try:
+        rows=await db.fetch("""SELECT id,filename,content_type,byte_count,sha256,direction,created_at,
+            parent_artifact_id::text AS parent_artifact_id,editor_source IS NOT NULL AS editable_source
+            FROM dz_agent_artifacts WHERE owner_id=$1 AND storage_state='ready'
+            ORDER BY created_at DESC,id DESC LIMIT $2 OFFSET $3""",owner,limit+1,offset)
+    except asyncpg.UndefinedColumnError:
+        rows=await db.fetch("""SELECT id,filename,content_type,byte_count,sha256,direction,created_at
+            FROM dz_agent_artifacts WHERE owner_id=$1 AND storage_state='ready'
+            ORDER BY created_at DESC,id DESC LIMIT $2 OFFSET $3""",owner,limit+1,offset)
+    return {"files":[{**metadata(row),"created_at":row["created_at"].isoformat(),
+                      "parent_artifact_id":row.get("parent_artifact_id"),
+                      "editable_source":bool(row.get("editable_source"))} for row in rows[:limit]],
+            "next_offset":offset+limit if len(rows)>limit else None}
+
+
 async def published_conversation_artifacts(db, *, owner, run_id, conversation_id):
     """Bounded metadata for committed outputs of the currently authorized chat."""
     if not isinstance(run_id,UUID) or not isinstance(conversation_id,UUID):

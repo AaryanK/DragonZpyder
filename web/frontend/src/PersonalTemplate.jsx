@@ -688,14 +688,15 @@ function V4ComputerSurface({state,onClose,openFiles}){
 function V4SidebarProjects({state,onManage}){
   const [projects,setProjects]=React.useState(null),[error,setError]=React.useState("");
   React.useEffect(()=>{
-    const c=new AbortController();
+    const c=new AbortController();setError("");setProjects(null);
+    const session=state.session;
     requestJson("/dz/v2/personal/projects",{signal:c.signal}).then(r=>{
-      if(c.signal.aborted)return;
+      if(c.signal.aborted||workspaceState.session!==session)return;
       if(!Array.isArray(r.projects))throw Error("Project list unavailable.");
       setProjects(r.projects.filter(p=>typeof p.id==="string"&&typeof p.name==="string"&&Array.isArray(p.conversations)));
-    }).catch(e=>{if(!c.signal.aborted)setError(e.message||"Project list unavailable.");});
+    }).catch(e=>{if(!c.signal.aborted&&workspaceState.session===session)setError(e.message||"Project list unavailable.");});
     return()=>c.abort();
-  },[]);
+  },[state.session,state.projectInventoryRevision]);
   return <div className="v4-sidebar-projects">
     <div className="v4-side-section"><span>Projects</span><button type="button" aria-label="Manage project folders" onClick={onManage}><UiIcon name="plus" size={16}/></button></div>
     {!projects&&!error&&<small role="status">Loading folders…</small>}

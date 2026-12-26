@@ -692,7 +692,7 @@ TOOL_FAILURE_DETAILS = _diagnostic_query("tool_failure_details", ",\n".join((
 )))
 NATIVE_CAPABILITY_ADMISSION = _diagnostic_query("native_capability_admission", ",\n".join((
     _SEQUENCE,
-    _enum("family","'memory','history','genui','shared_app','media_image','media_vision','media_speech','media_transcription','appearance','workspace','other'","family"),
+    _enum("family","'memory','history','genui','shared_app','platform','media_image','media_vision','media_speech','media_transcription','appearance','workspace','other'","family"),
     _enum("outcome","'admitted','excluded','unavailable','not_requested'","outcome"),
     _enum("reason","'explicit_request','relevant_context','consent_denied','scope_denied','platform_unavailable','surface_unsupported','feature_disabled','not_relevant','not_ready','reduced_profile','missing_binding','other'","reason"),
     "CASE WHEN e.event->>'offset_ms' ~ '^[0-9]{1,10}([.][0-9]{1,3})?$' THEN (e.event->>'offset_ms')::double precision END AS offset_ms",
@@ -826,7 +826,7 @@ _CALLBACK_GROUP_FAMILIES = frozenset((
     "prepare_mcp_action","describe_mcp_action","invoke_tool","describe_tool","search_tools","search_apps",
     "mcp_capability","computer_capability","artifact_capability","operly_capability",
     "persistent_capability","web_search","web_fetch","read_file","write_file","edit_file",
-    "ls","glob","grep","task","eval","write_todos","workflow","workflow_state_count",
+    "ls","glob","grep","task","eval","write_todos","platform","workflow","workflow_state_count",
     "memory_search","select_capabilities","discover_workflow_tools","discover_events","discover_mcp_actions",
     "verify_source_excerpt","observe_source_claim","inspect_research_claims_for_review",
     "record_research_claim_review","record_research_answer_review","other",
