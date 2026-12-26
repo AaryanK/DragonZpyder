@@ -1,5 +1,15 @@
 # Codebase change records
 
+## 2026-12-26 — Exact Computer publication recovery and remote Calendar failure category
+
+- `api/agent_platform/harness.py`: Instruct the Computer to confirm nonempty relative paths and byte sizes in the producing command and reconcile one missing export before retry, without extra preflight dispatch.
+- `api/agent_platform/computer_artifacts.py`: Distinguish a verified missing-file export from an uncertain publication with a fixed safe recovery instruction and no storage success claim.
+- `api/tests/test_computer_readiness.py`: Assert typed missing-file publication failure, no storage write, and safe guidance.
+- `apps/sandbox_runner/mcp_runner.mjs`: Preserve the exact Calendar events-not-returned category from the restricted MCP runner and bounded diagnostics.
+- `apps/sandbox_runner/mcp_runner.test.mjs`: Accept only the exact allowlisted category and deny additional private fields and unknown error categories.
+
+No change to namespace qualification, persistent shared workspace or provider grants. The exact old Computer deployment is not evidence of the new startup path.
+
 ## 2026-12-26 — Propose exact unambiguous scheduled accounts without manual picker
 
 - `api/agent_platform/native_dag.py`: Restrict candidate account inventory to authenticated current active records and exact reviewed scheduled tool names; automatic discovery is only a proposal ceiling.

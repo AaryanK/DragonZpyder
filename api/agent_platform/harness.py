@@ -799,7 +799,11 @@ def build_computer_harness(model, checkpointer, *, computer_run=None, computer_a
             "If an earlier file is gone, regenerate independent local outputs in the fresh workspace when authorized. "
             "The Computer workspace is isolated and offline. Import authorized attachments by exact "
             "file ID, inspect the actual results, and publish requested deliverables using their "
-            "workspace-relative paths. A local file becomes downloadable after publication."
+            "workspace-relative paths. At the end of the file-producing command, print each exact "
+            "existing nonempty file's relative path and byte size (not its contents). "
+            "Publish each confirmed file once. On filesystem_not_found, inspect the exact "
+            "containing directory once, correct the path or the producer, and never simply "
+            "repeat the failed export. A local file becomes downloadable only after verified publication."
         )
         if computer_run.persistent_files_enabled:
             prompt += " Files may persist across conversations. Inspect paths before modifying existing user files."
