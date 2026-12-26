@@ -4604,7 +4604,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                     automatic_account_ids=automatic,live_actions=live_actions, telemetry=run_telemetry,
                     **({"public_entries":public_entries} if public_entries else {}),
                     routine_request=(objective_root,objective_message) if discover_apps and payload.request_id else None,
-                    origin_request_id=payload.request_id,workspace_cards=workspace_cards,
+                    origin_request_id=payload.request_id,workspace_cards=workspace_cards,client_timezone=client_timezone,
                      **({"artifact_context":{"run_id":artifact_run,"selected_ids":tuple(payload.attachment_ids),**conversation_artifact_scope}} if artifacts.enabled() and discover_apps and payload.request_id else {}),
                     **({"app_results":app_results} if app_results is not None else {}),
                     **({"authorize":authority or authorize_apps} if authority or discover_apps else {}),

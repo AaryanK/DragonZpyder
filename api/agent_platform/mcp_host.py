@@ -280,7 +280,10 @@ class GoogleStatelessClient:
             return raw
         if calendar and not raw.get("isError"):
             try:validate_calendar_result(name,raw)
-            except ValueError:raise McpHostUnavailable("Invalid MCP structured content") from None
+            except ValueError as exc:
+                if str(exc)=="Calendar event list not returned":
+                    raise McpHostUnavailable("Calendar event list not returned") from None
+                raise McpHostUnavailable("Invalid MCP structured content") from None
         schema=self.output_schemas.get(name)
         if schema and not raw.get("isError"):
             from jsonschema.validators import validator_for

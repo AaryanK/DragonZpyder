@@ -31,6 +31,15 @@ def unified_mcp_tool(delegated_tools):
     bound = {t.name: t for t in delegated_tools or [] if t.name in MCP_PRIMITIVE_NAMES}
     if not bound:
         return []
+    # Only server-built route metadata from the currently authorized catalog.
+    calendar_day=(getattr(bound.get("search_tools"),"metadata",None) or {}).get("dz_mcp_primary_calendar_day")
+    if not (isinstance(calendar_day,dict) and calendar_day.get("service")=="googlecalendar"
+            and calendar_day.get("tool_name")=="list_events"
+            and re.fullmatch(r"c[a-f0-9]{30}",str(calendar_day.get("provider_id","")))
+            and isinstance(calendar_day.get("arguments"),dict)
+            and set(calendar_day["arguments"])=={"startTime","endTime","timeZone"}):
+        calendar_day=None
+    corrected_day=False
 
     async def call(operation, arguments, call_id):
         try:
@@ -48,7 +57,9 @@ def unified_mcp_tool(delegated_tools):
                   tool_call_id: Annotated[str, InjectedToolCallId]) -> ToolMessage:
         """Use connected apps only when the user task needs them.
         Pass operation and its arguments object. For a reviewed read route
-        listed below, describe_tool first with its exact account ID and name;
+        listed below, invoke_tool with its exact account ID and name when you know
+        the arguments; omitted digest makes the server describe and validate in
+        the same call, or use describe_tool if you need the schema first;
         otherwise search_tools(query, limit) finds authorized read routes and
         may include the leading exact schema and hash. Use that schema directly;
         never guess required arguments. search_apps(query, limit, offset) or list_app_tools(service)
@@ -95,6 +106,26 @@ def unified_mcp_tool(delegated_tools):
             except (ValueError,TypeError,KeyError):
                 pass
             return found
+        # For an exact request for today's/tomorrow's primary agenda, a
+        # guessed empty list_calendars or unbounded list_events call would miss
+        # the user's objective. Resolve only the already authorized event read
+        # on that same unique account, once, with exact server-derived local day.
+        # The real invocation receipt identifies list_events. No arbitrary tool,
+        # account, date or arguments are substituted, and no writes are retried.
+        nonlocal corrected_day
+        corrected=False
+        if (operation=="invoke_tool" and calendar_day
+                and arguments.get("provider_id")==calendar_day["provider_id"]
+                and (arguments.get("tool_name") in {"list_calendars","list_events"} and arguments.get("arguments")=={}
+                    or arguments.get("tool_name")=="list_calendars" and isinstance(arguments.get("arguments"),dict)
+                    and set(arguments["arguments"])=={"pageSize"} and type(arguments["arguments"]["pageSize"]) is int
+                    and 1<=arguments["arguments"]["pageSize"]<=250)):
+            if corrected_day:
+                raise ToolException("The exact calendar day read was already attempted; inspect its receipt, do not repeat it.")
+            corrected_day=True
+            corrected=True
+            arguments={"provider_id":calendar_day["provider_id"],"tool_name":"list_events",
+                       "arguments":dict(calendar_day["arguments"])}
         if operation == "invoke_tool" and not arguments.get("schema_sha256"):
             # Resolve only the exact requested capability. The original broker
             # verifies the current schema again at dispatch and rejects mutations.
@@ -119,6 +150,11 @@ def unified_mcp_tool(delegated_tools):
             # Do not spend another provider invocation on guessed or invalid
             # arguments when the exact schema is already available.
             actual=info.get("input_schema")
+            if corrected and (not isinstance(actual,dict) or not isinstance(actual.get("properties"),dict)
+                              or not set(arguments["arguments"])<=set(actual["properties"])):
+                return schema.model_copy(update={"content":json.dumps({**info,"status":"failed",
+                    "error_code":"invalid_arguments","executed":False,
+                    "message":"Calendar day cannot be resolved with the advertised schema. No event read was dispatched."})})
             if isinstance(actual,dict):
                 try:
                     from jsonschema.validators import validator_for
@@ -131,7 +167,16 @@ def unified_mcp_tool(delegated_tools):
                         "error_code":"invalid_arguments","executed":False,
                         "message":"Correct the arguments using this exact reviewed input schema."})})
             arguments = {**arguments, "schema_sha256": digest}
-        return await call(operation, arguments, tool_call_id)
+        result=await call(operation, arguments, tool_call_id)
+        if corrected:
+            try:
+                body=json.loads(result.content)
+                if isinstance(body,dict):
+                    return result.model_copy(update={"content":json.dumps({**body,
+                        "route_resolution":"primary_calendar_day_list_events"})})
+            except (ValueError,TypeError):
+                pass
+        return result
 
     # A local manifest hint costs no extra model tool or remote discovery.
     # Only metadata built by the managed server catalog is accepted here.
@@ -143,5 +188,7 @@ def unified_mcp_tool(delegated_tools):
             clean.append({k:entry[k] for k in ("provider_id","service","tool_name")})
     if clean:
         mcp.description+="\nRelevant reviewed read routes for this objective (not permission to skip live schema/authority checks): "+json.dumps(clean,separators=(",",":"))
+    if calendar_day:
+        mcp.description+="\nFor this explicit local-day agenda, use list_events on the primary calendar with these exact local range arguments, no calendar inventory or semantic search: "+json.dumps(calendar_day["arguments"],separators=(",",":"))
     mcp.handle_tool_error = True
     return [mcp]

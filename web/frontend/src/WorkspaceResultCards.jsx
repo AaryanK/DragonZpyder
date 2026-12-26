@@ -10,7 +10,7 @@ export function validWorkspaceCards(value){
   for(const item of value.slice(0,24)){
     if(!item||typeof item!=="object")continue;
     if(item.kind==="notice"){
-      if(Object.hasOwn(serviceKinds,item.service)&&["empty","denied","unavailable"].includes(item.state)){
+      if(Object.hasOwn(serviceKinds,item.service)&&(["empty","denied","unavailable"].includes(item.state)||item.service==="calendar"&&item.state==="events_unconfirmed")){
         clean.push({kind:"notice",service:item.service,state:item.state});
       }
       continue;
@@ -99,7 +99,8 @@ function Header({kind,count,children}){
 const noticeCopy={
   empty:"The provider returned no records in this result page.",
   denied:"A read was denied. Check the connected account’s access.",
-  unavailable:"A read did not return a confirmed result. Try again only after checking the connection."
+  unavailable:"A read did not return a confirmed result. Try again only after checking the connection.",
+  events_unconfirmed:"Calendar did not return an event list. Your schedule is unconfirmed; this does not mean you are free."
 };
 function Notices({rows,service}){
   return [...new Set(rows.filter(r=>r.kind==="notice"&&r.service===service).map(r=>r.state))].map(state=><p className="dz-workspace-result-notice" role="status" data-result-state={state} key={state}>{noticeCopy[state]}</p>);

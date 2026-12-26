@@ -14,6 +14,7 @@ HINTS={
     "local_permission_denied":"A local permission or artifact authorization check denied the operation.",
     "schema_changed":"Describe the current tool before calling it.",
     "output_schema":"The provider result did not match its advertised schema.",
+    "calendar_events_not_returned":"Calendar did not return a confirmed event list. This is not evidence of an empty calendar; do not repeat the same read without new evidence.",
     "transport_connect":"The provider connection failed.",
     "transport_timeout":"The provider timed out.",
     "provider_timeout":"The provider timed out.",
@@ -70,19 +71,20 @@ def validate_calendar_arguments(name,args):
 def validate_calendar_result(name,raw):
     if name not in {"list_events","search_events"}:return
     data=result_object(raw)
-    if data is None:raise ValueError("Invalid MCP structured content")
-    if "events" not in data and not any(k in data for k in ("summary","timeZone","nextPageToken","accessRole")):
-        raise ValueError("Invalid MCP structured content")
-    events=data.get("events",[])
+    if data is None:raise ValueError("Calendar event list not returned")
+    # Metadata-only response or omitted repeated field is ambiguous. Do not
+    # invent an empty calendar: only an explicit events array is evidence.
+    if "events" not in data or "calendars" in data:
+        raise ValueError("Calendar event list not returned")
+    events=data["events"]
     if not isinstance(events,list) or any(not isinstance(e,dict) for e in events):
-        raise ValueError("Invalid MCP structured content")
+        raise ValueError("Calendar event list not returned")
     for event in events:
         if event.get("status")=="cancelled":continue
         for key in ("start","end"):
-            if key in event:
-                val=event[key]
-                if not isinstance(val,dict) or not isinstance(val.get("dateTime",val.get("date")),str):
-                    raise ValueError("Invalid MCP structured content")
+            val=event.get(key)
+            if not isinstance(val,dict) or not isinstance(val.get("dateTime",val.get("date")),str):
+                raise ValueError("Calendar event list not returned")
 
 def gmail_sent_metadata(sent_result,readback,arguments):
     """Compare only exact provider-observed sent-message metadata.
@@ -147,7 +149,9 @@ def workspace_read_notice(service, name, category):
         state = "empty"
     elif category == "http_auth_denied":
         state = "denied"
-    elif category in TRANSIENT | {"http_rate_limited"}:
+    elif category == "calendar_events_not_returned" and service=="calendar":
+        state = "events_unconfirmed"
+    elif category in TRANSIENT | {"http_rate_limited","wire_validation","output_schema"}:
         state = "unavailable"
     else:
         return None

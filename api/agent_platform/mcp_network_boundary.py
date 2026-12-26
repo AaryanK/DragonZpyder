@@ -247,6 +247,7 @@ _CHILD_FAILURES = {
     "MCP provider returned an unsuccessful tool result": "provider_failure",
     "MCP content requires unsupported host handler": "unsupported_content",
     "Invalid MCP structured content": "wire_validation",
+    "Calendar event list not returned": "calendar_events_not_returned",
     "Invalid MCP content": "wire_validation",
     "MCP result exceeds host bound": "result_bound",
     "Operation exceeds output bound": "result_bound",

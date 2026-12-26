@@ -6404,3 +6404,20 @@ Production acceptance after PR #387 showed repeated schema failures, including p
 ## 2026-12-26 — Library quota compatibility and visual review
 - `web/frontend/src/NativeFileLibrary.jsx`: Render authoritative quota estimates only when server reports valid counters; compact truthful unavailable/reading status preserves files layout on older servers. Maintain existing card size presentation and show precise binary units in quota.
 - `web/frontend/tests/native-routing.spec.js`: Preserve the sixteen screenshot gate; explicitly assert unknown quota in legacy fixture and actual full quota/value/mobile overflow in supported fixture.
+
+## 2026-12-26 — Exact temporal Calendar and inbox read routing
+
+- `api/agent_platform/tool_relevance.py`: Canonical high-precision Google inbox/agenda shortlist; exact primary local-day context only for unambiguous today/tomorrow requests.
+- `api/agent_platform/mcp_managed_catalog.py`: Prioritize unique owner-bound Google service routes for compound requests, no arbitrary account choice; same live schema/authorization and warm-only direct bindings.
+- `api/agent_platform/mcp_primitive.py`: Exact canonical route hints and one bounded no-write redirect of erroneous unqualified calendar metadata read to the actual local-day event list. Keep schema validation, real receipts and failure path.
+- `api/agent_platform/first_party_chat.py`: Pass validated client timezone as explicit request context for that narrow read.
+- `api/agent_platform/harness.py`: Correct primary-calendar default versus metadata discovery, date-range list versus semantic search, and bounded Gmail summary guidance.
+- `api/agent_platform/workspace_results.py`: Reject omitted/malformed event arrays instead of treating metadata as empty; typed diagnostic and result notice.
+- `api/agent_platform/mcp_host.py`: Map wrong Calendar response shape to fixed local exception, never infer event records or retry without new evidence.
+- `api/agent_platform/mcp_network_boundary.py`: Translate fixed Calendar event-list diagnostic without provider content.
+- `api/agent_platform/run_telemetry.py`: Permit fixed non-private event-list error code in structured diagnosis.
+- `api/tests/test_google_workspace_mcp.py`: Compound route, semantic versus temporal, ambiguous account and local-day tests.
+- `api/tests/test_mcp_interactive.py`: Exact mock wire dispatch and explicit event-list/empty/unconfirmed distinction.
+- `api/tests/test_mcp_primitive.py`: Combined fixture read with two actual synthetic result receipts, correction fence and wrong-schema pre-dispatch denial.
+- `web/frontend/src/WorkspaceResultCards.jsx`: Clearly label unconfirmed calendar event list, never calendar availability.
+- `web/frontend/tests/native-routing.spec.js`: Authenticated fixture preserves real Gmail card alongside explicit Calendar unconfirmed state, never labels it empty.

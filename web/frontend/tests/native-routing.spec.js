@@ -5139,6 +5139,20 @@ test.describe("recorded Gmail and Calendar presentation",()=>{
   await expect(results.getByRole("link")).toHaveCount(0);
   expect(calls).toHaveLength(1);
  });
+ test("confirmed Gmail records and unconfirmed Calendar data remain distinct",async({page})=>{
+  await setupWorkspace(page,[
+    {kind:"email",title:"Fixture mail",detail:"Fixture sender",url:"https://mail.google.com/mail/u/0/#inbox/fixture"},
+    {kind:"notice",service:"calendar",state:"events_unconfirmed"},
+    {kind:"notice",service:"gmail",state:"events_unconfirmed"}
+  ]);
+  const result=page.getByRole("region",{name:"Google Workspace results"});
+  await expect(result.getByRole("region",{name:"Gmail results"}).getByText("Fixture mail")).toBeVisible();
+  const calendar=result.getByRole("region",{name:"Calendar results"});
+  await expect(calendar.getByText("Calendar did not return an event list. Your schedule is unconfirmed; this does not mean you are free.")).toBeVisible();
+  await expect(calendar.getByText("The provider returned no records in this result page.")).toHaveCount(0);
+  await expect(result.locator('[data-result-state="events_unconfirmed"]')).toHaveCount(1);
+  await expect(calendar.getByRole("link")).toHaveCount(0);
+ });
  test("blocked final response never attaches fabricated provider results",async({page})=>{
   await setupWorkspace(page,[{kind:"email",title:"Should not be displayed",url:"https://mail.google.com/"}],{response:{error_code:"mcp_policy_denied",status:"incomplete",message:"Read not authorized."}});
   await expect(page.getByText(/Read not authorized/)).toBeVisible();

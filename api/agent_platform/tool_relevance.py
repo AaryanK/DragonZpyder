@@ -127,3 +127,56 @@ def managed_read_rank(query, entries):
 
 def has_mutation_intent(query):
     return bool(terms(query)&_MUTATION)
+
+
+def workspace_read_intent(query):
+    """High precision read shortlist for Google Workspace, never permission.
+
+    Date-only agendas are different from calendar/account inventory and
+    semantic event search. Keep named/resource-specific queries on the general
+    catalog rather than guess account or calendar identity.
+    """
+    if not isinstance(query,str) or has_mutation_intent(query):
+        return ()
+    q=terms(query)
+    lower=query.casefold()
+    wanted=[]
+    if q & {"gmail","email","mail","inbox"} and q & {"latest","recent","inbox","read","show","list","find","search"}:
+        wanted.append(("googlegmail","search_threads"))
+    inventory=bool(re.search(r"\b(?:list|show|which|what|enumerate)\b[^.!?]{0,25}\bcalendars\b",lower))
+    temporal=bool(q & {"today","tomorrow","yesterday","next","last","upcoming","week","month"})
+    agenda=bool(q & {"calendar","agenda"} or (q & {"appointment","meeting"} and not q & {"project","workflow","task"}))
+    keyword=bool(re.search(r"\b(?:with|about|called|named|matching|keyword|title)\b",lower))
+    if agenda and not inventory and temporal and not keyword:
+        wanted.append(("googlecalendar","list_events"))
+    elif agenda and not inventory and q & {"search","find","lookup"} and keyword:
+        wanted.append(("googlecalendar","search_events"))
+    return tuple(wanted)
+
+
+def primary_calendar_day(query,client_timezone,*,now=None):
+    """Only an exact, uncomplicated request for my today/tomorrow agenda.
+
+    The device's validated IANA timezone is request context. No assumed UTC;
+    the read consists of a local half-open day range and an explicit zone.
+    Never parse arbitrary names, multi-calendar queries or other date phrases.
+    """
+    from datetime import datetime,timedelta
+    from zoneinfo import ZoneInfo,ZoneInfoNotFoundError
+    if not isinstance(query,str) or not client_timezone or has_mutation_intent(query):
+        return None
+    lowered=query.casefold().strip()
+    if re.search(r"\b(?:all calendars|multiple calendars|shared calendars|list calendars|calendar ids|availability|free time|other calendars|primary and|with|about|time zone|do not|don't|dont|never|not)\b",lowered):
+        return None
+    match=re.search(r"\b(?:what(?:'s| is) on|show(?: me)?|see|list) my calendar (today|tomorrow)\s*[?.!]?\s*$",lowered)
+    if not match:
+        return None
+    try:
+        zone=ZoneInfo(client_timezone)
+    except (ValueError,TypeError,ZoneInfoNotFoundError):
+        return None
+    if now is not None and now.tzinfo is None:
+        return None
+    local=(now.astimezone(zone) if now is not None else datetime.now(zone)).date()
+    day=local+timedelta(days=match[1]=="tomorrow")
+    return {"startTime":day.isoformat()+"T00:00:00","endTime":(day+timedelta(days=1)).isoformat()+"T00:00:00","timeZone":client_timezone}
