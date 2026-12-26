@@ -160,3 +160,22 @@ def test_compound_workspace_request_canonical_unique_read_routes():
     assert catalog.workspace_read_routes("Send an email and update my calendar tomorrow")==[]
     two=ManagedMcpRunCatalog([*entries,entry("calendar",3)],owner="fixture",manager=None,scheduled=False)
     assert [(r["service"],r["tool_name"]) for r in two.workspace_read_routes(question)]==[("googlegmail","search_threads")]
+
+
+def test_owner_relative_email_intent_uses_unique_contacts_not_gmail():
+    from urllib.parse import urlsplit
+    from agent_platform.tool_relevance import contact_email_query
+    from agent_platform.mcp_broker import CatalogGrant,McpGrant
+    from agent_platform.mcp_managed_catalog import ManagedMcpRunCatalog
+    def entry(service,i):
+        alias="c"+str(i)*30;url=google.endpoint(service);names=frozenset(google.READ_TOOLS[service])
+        return CatalogGrant(McpGrant(alias,url,frozenset({urlsplit(url).hostname}),{},names,"sdk_auto"),names,service,"google"+service)
+    question="What's my dad's email address?"
+    assert contact_email_query(question)=={"query":"dad","maxResults":5}
+    assert contact_email_query("What is my dads email?")=={"query":"dad","maxResults":5}
+    for text in ["What's your dad's email address?", "Send my dad an email", "Do not show my dad's email", "What is my dad's phone?"]:
+        assert contact_email_query(text) is None
+    catalog=ManagedMcpRunCatalog([entry("gmail",1),entry("people",2)],owner="fixture",manager=None,scheduled=False)
+    assert [(r["service"],r["tool_name"]) for r in catalog.search(question) if r.get("resolve_schema")]==[("googlepeople","search_contacts")]
+    multi=ManagedMcpRunCatalog([entry("people",2),entry("people",3)],owner="fixture",manager=None,scheduled=False)
+    assert multi.workspace_read_routes(question)==[]

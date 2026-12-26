@@ -649,3 +649,30 @@ def test_historical_reviewed_read_projection_distinguishes_real_mutation_uncerta
     assert read["operation_kind"]=="reviewed_read"
     mutation=project({**base,"policy":{**base["policy"],"provider_read":False,"tool":"send_message"}})
     assert mutation["state"]=="uncertain" and "provider_read" not in mutation
+
+
+def test_contact_candidates_block_action_prepare_without_provider_dispatch(monkeypatch):
+    from agent_platform.mcp_managed_catalog import action_catalog_tools
+    monkeypatch.setattr(actions,"action_enabled",lambda:True)
+    prepare=AsyncMock()
+    monkeypatch.setattr(actions,"prepare",prepare)
+    cat=SimpleNamespace(scheduled=False,_contact_candidates_observed=True)
+    tools=action_catalog_tools(cat,[("fixture","send_message")])
+    action=next(t for t in tools if t.name=="prepare_mcp_action")
+    result=asyncio.run(action.ainvoke({"provider_id":"fixture","tool_name":"send_message","arguments":{"to":["dad@example.test"]}}))
+    assert result["error_code"]=="contact_confirmation_required" and result["executed"] is False
+    assert prepare.await_count==0
+
+
+def test_described_foreground_action_schema_drift_rejected_before_preparation(monkeypatch):
+    monkeypatch.setattr(actions,"require_action_gate",lambda:None)
+    schema={"type":"object","properties":{"value":{"type":"integer"}}}
+    remote=SimpleNamespace(args_schema=schema,description="fixture action")
+    grant=SimpleNamespace(headers={"Authorization":"Bearer fixture"},isolated=False)
+    resolve=AsyncMock(return_value=({"label":"Fixture"},{"interactive_form":False},grant,remote))
+    monkeypatch.setattr(actions,"resolve",resolve)
+    # No pool is provided: mismatch must fail before any approval storage or invocation.
+    with pytest.raises(connections.ConnectionDenied,match="schema changed after description"):
+        asyncio.run(actions.prepare(SimpleNamespace(),owner="owner",alias="c"+"a"*30,
+            capability="update",arguments={"value":1},described_schema_sha256="a"*64))
+    assert resolve.await_count==1

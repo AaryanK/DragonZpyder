@@ -6421,3 +6421,19 @@ Production acceptance after PR #387 showed repeated schema failures, including p
 - `api/tests/test_mcp_primitive.py`: Combined fixture read with two actual synthetic result receipts, correction fence and wrong-schema pre-dispatch denial.
 - `web/frontend/src/WorkspaceResultCards.jsx`: Clearly label unconfirmed calendar event list, never calendar availability.
 - `web/frontend/tests/native-routing.spec.js`: Authenticated fixture preserves real Gmail card alongside explicit Calendar unconfirmed state, never labels it empty.
+
+## 2026-12-26 — Direct contact-email lookup and compact exact foreground action steps
+
+- `api/agent_platform/tool_relevance.py`: Literal owner-relative contact email intent only; do not infer identity or treat ambiguous relationships as authority.
+- `api/agent_platform/mcp_managed_catalog.py`: Unique authorized People search hint, same-turn contact-candidate confirmation fence on MCP action preparation/Workspace creation, exact described schema digest, explicit provider receipt state.
+- `api/agent_platform/mcp_primitive.py`: Bind exact schema hash from the trusted same-request action description, and guide direct Contacts lookup with observed candidate confirmation.
+- `api/agent_platform/harness.py`: Bounded compact foreground described-action step with one same-budget repair rather than token expansion; no tool forcing or new permission; guide contact candidate confirmation.
+- `api/agent_platform/mcp_actions.py`: Reject described action schema drift before preparation while preserving independently isolated native form contract. For exact Gmail send response, one authorized same-account Sent metadata readback, no resend or delivery/body proof.
+- `api/agent_platform/run_telemetry.py`: Allow fixed safe contact-confirmation denial category, no contact data.
+- `api/tests/test_google_workspace_mcp.py`: Owner-relative canonical Contacts route, ambiguous account and non-lookup denials.
+- `api/tests/test_mcp_primitive.py`: Exact fixture contact schema/read, digest-bound action preparation and mismatch denial.
+- `api/tests/test_mcp_actions.py`: Confirmation and schema-drift fail before action preparation.
+- `api/tests/test_mcp_artifact_binding.py`: Ordinary Gmail send exact readback with no additional send.
+- `api/tests/test_core_harness_reliability.py`: Compact guidance before inference, fixed upper repair budget and unrelated/complex step exclusion.
+- `web/frontend/src/McpActionReview.jsx`: Show verified Sent metadata distinctly from unverified provider response and recipient delivery.
+- `web/frontend/tests/native-routing.spec.js`: Verify exact action receipt copy in Approvals fixture.
