@@ -557,7 +557,10 @@ WHERE (status='uncertain' AND created_at>=now()-interval '30 days')
 ORDER BY updated_at DESC,request_id LIMIT 101
 """
 
-# Keep optional diagnostic schema independent of the core request projections.
+# A recovered, incomplete response marks the ledger completed but retains the
+# original failure evidence. Expose that receipt without changing task disposition.
+_RECOVERED_FAILURE = "(status='completed' AND response->>'status'='incomplete' AND response->>'termination_reason'='interrupted_execution_recovered')"
+_RETAINED_CHAT_FAILURE = "(status='uncertain' OR " + _RECOVERED_FAILURE + ")"
 FAILED_CHAT = """
 SELECT request_id,
        CASE WHEN failure_evidence->>'category' IN ('cancelled','timeout','http_client_error',
@@ -565,18 +568,23 @@ SELECT request_id,
             THEN failure_evidence->>'category' END AS failure_category,
        CASE WHEN failure_evidence->>'stage' IN ('execution','persistence')
             THEN failure_evidence->>'stage' END AS failure_stage,
+       CASE WHEN failure_evidence->>'failure_code' IN (""" + CALLBACK_ERROR_CODES + """)
+            THEN failure_evidence->>'failure_code' END AS failure_code,
+       CASE WHEN status='completed' THEN 'recovered_incomplete' ELSE 'uncertain' END AS diagnostic_disposition,
        updated_at AS ledger_updated_at
-FROM dz_first_party_chat_requests WHERE request_id=$1 AND status='uncertain'
+FROM dz_first_party_chat_requests WHERE request_id=$1 AND """ + _RETAINED_CHAT_FAILURE + """
 AND (SELECT count(*) FROM dz_first_party_chat_requests WHERE request_id=$1)=1
 AND jsonb_typeof(failure_evidence)='object' LIMIT 21
 """
 FAILURE_RECEIPTS = """
 WITH receipts AS (
-    SELECT 'uncertain_chat'::text AS source,NULL::uuid AS goal_id,NULL::integer AS phase,
+    SELECT CASE WHEN status='completed' THEN 'recovered_chat_failure' ELSE 'uncertain_chat' END AS source,
+           NULL::uuid AS goal_id,NULL::integer AS phase,
            updated_at AS recorded_at,failure_evidence->'execution_telemetry' AS telemetry
-    FROM dz_first_party_chat_requests WHERE request_id=$1 AND status='uncertain'
+    FROM dz_first_party_chat_requests WHERE request_id=$1 AND """ + _RETAINED_CHAT_FAILURE + """
     AND (SELECT count(*) FROM dz_first_party_chat_requests WHERE request_id=$1)=1
     AND jsonb_typeof(failure_evidence->'execution_telemetry')='object'
+    AND (status='uncertain' OR failure_evidence->'execution_telemetry' IS DISTINCT FROM response->'execution_telemetry')
 )
 """
 FAILED_CALLBACK_RECEIPTS = FAILURE_RECEIPTS + CALLBACK_RECEIPTS.removeprefix(RECEIPTS)
@@ -820,7 +828,8 @@ _CALLBACK_GROUP_FAMILY_SQL = ",".join("'" + name + "'" for name in sorted(_CALLB
 RECENT_CALLBACK_FAILURE_CTE = """
 WITH sampled AS MATERIALIZED (
     SELECT owner_id,request_id,updated_at,
-           CASE WHEN status='uncertain' THEN failure_evidence->'execution_telemetry'
+           CASE WHEN status='uncertain' OR (""" + _RECOVERED_FAILURE + """ AND jsonb_typeof(failure_evidence->'execution_telemetry')='object')
+                THEN failure_evidence->'execution_telemetry'
                 ELSE response->'execution_telemetry' END AS telemetry
     FROM dz_first_party_chat_requests WHERE updated_at>=now()-interval '30 days'
       AND status IN ('completed','uncertain')
@@ -1528,7 +1537,7 @@ _OPERATION_SOURCES = {
 }
 _ISSUE_STATES = frozenset(("failed", "denied", "approval_required", "unknown",
                           "unfinished", "unconfirmed", "cancelled"))
-_RECEIPT_SOURCES = frozenset(("chat", "workflow_phase", "uncertain_chat", "terminal_workflow_phase"))
+_RECEIPT_SOURCES = frozenset(("chat", "workflow_phase", "uncertain_chat", "recovered_chat_failure", "terminal_workflow_phase"))
 _SAFE_OPERATION = re.compile(r"^[0-9a-f]{32}$")
 _SAFE_CONNECTION = re.compile(r"^[0-9a-f]{20}$")
 _SAFE_REASON_CODES = frozenset(code.strip("'") for code in CALLBACK_ERROR_CODES.split(","))
@@ -1830,6 +1839,7 @@ async def evidence(ledger, view, request_id=None, *, filters=None, request=None)
                               "Selection counts describe the harness boundary, not verified provider acceptance. "
                               "Callback ancestry links only within each collector, not a complete distributed trace. "
                               "Termination codes are allowlisted observations, not inferred root causes; callback token totals are not per-source attribution or billing. Detailed diagnostics depend on producer receipt coverage; missing fields are unknown. Gateway context sizes partition normalized JSON bytes, not tokenizer counts or exact outbound provider wire bytes. User/assistant roles may include history. "
+                              "A recovered incomplete response may retain original failure evidence; identical stored telemetry is projected once. "
                               "Journal records are best-effort writer commits, not dispatch or external-effect receipts; "
                               "the most recent batch can be lost on a crash. Journal deployment identity is recorded by the process that observed the execution; missing identity is unknown.")
         else:

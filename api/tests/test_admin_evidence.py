@@ -374,6 +374,32 @@ def test_real_postgres_operational_projections():
             assert "private" not in str(failed_events)
             assert (await db.fetchrow(FAILURE_COVERAGE))["with_failure_evidence"]==1
             assert (await db.fetchrow(FAILURE_GROUPS))["category"]=="timeout"
+            # Checkpoint recovery preserves the original failure receipt even
+            # after ledger status becomes completed. No raw private detail.
+            recovered_response={"status":"incomplete","termination_reason":"interrupted_execution_recovered","objective_verified":False}
+            await db.execute("UPDATE dz_first_party_chat_requests SET status='completed',response=$2::jsonb WHERE request_id=$1",failed_id,json.dumps(recovered_response))
+            recovered=await db.fetchrow(FAILED_CHAT,failed_id)
+            assert recovered["diagnostic_disposition"]=="recovered_incomplete" and recovered["failure_category"]=="timeout"
+            assert "private" not in str(recovered)
+            request=await db.fetchrow(REQUEST,failed_id)
+            assert request["response_stored"] is True and request["execution_status"]=="incomplete" and request["objective_completed"] is False
+            assert len(await db.fetch(FAILED_CALLBACK_EVENTS,failed_id))==1
+            assert all(r["source"]=="recovered_chat_failure" for r in await db.fetch(TOOL_FAILURE_DETAILS,failed_id))
+            assert (await db.fetchrow(DIAGNOSTIC_COVERAGE,failed_id))["retained_receipts"]==1
+            # Never duplicate the exact same final telemetry snapshot.
+            recovered_response["execution_telemetry"]=json.loads(failure)["execution_telemetry"]
+            await db.execute("UPDATE dz_first_party_chat_requests SET response=$2::jsonb WHERE request_id=$1",failed_id,json.dumps(recovered_response))
+            assert not await db.fetch(FAILED_CALLBACK_EVENTS,failed_id)
+            assert (await db.fetchrow(DIAGNOSTIC_COVERAGE,failed_id))["retained_receipts"]==1
+            assert (await db.fetchrow(FAILED_CHAT,failed_id))["diagnostic_disposition"]=="recovered_incomplete"
+            # A separately completed successful result is not relabeled a failure.
+            await db.execute("UPDATE dz_first_party_chat_requests SET response=$2::jsonb WHERE request_id=$1",failed_id,json.dumps({"status":"completed","objective_verified":True}))
+            assert not await db.fetchrow(FAILED_CHAT,failed_id)
+            # Ambiguous request IDs must not expose either owner's evidence.
+            await db.execute("INSERT INTO dz_first_party_chat_requests (owner_id,request_id,conversation_id,status) VALUES ('other',$1,$2,'accepted')",failed_id,cid)
+            assert not await db.fetch(FAILED_CALLBACK_EVENTS,failed_id) and not await db.fetchrow(FAILED_CHAT,failed_id)
+            await db.execute("DELETE FROM dz_first_party_chat_requests WHERE owner_id='other' AND request_id=$1",failed_id)
+            await db.execute("UPDATE dz_first_party_chat_requests SET status='uncertain',response=NULL WHERE request_id=$1",failed_id)
             await db.execute("UPDATE dz_native_workflows SET state='uncertain',failure_evidence=$2::jsonb WHERE goal_id=$1",gid,
                 json.dumps({"phase":0,"state":"uncertain","recovery":False,"execution_telemetry":telemetry}))
             terminal_receipts=await db.fetch(FAILED_WORKFLOW_CALLBACK_RECEIPTS,rid)

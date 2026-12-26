@@ -2501,7 +2501,9 @@ def _failure_snapshot(exc, capture):
         from .run_telemetry import safe_exception_code
         reason=("cancelled" if category=="cancelled" else "execution_deadline" if category=="timeout"
             else controlled_termination_reason(exc) or inference_recovery_reason(exc))
-        receipt["failure_code"]=safe_exception_code(exc)
+        # Preserve the original classified graph exception when the public
+        # request boundary has replaced it with a sanitized HTTPException.
+        receipt["failure_code"]=capture.get("graph_failure_code") or safe_exception_code(exc)
         receipt["execution_telemetry"] = collector.snapshot(
             status="cancelled" if category=="cancelled" else "failed",termination_reason=reason)
     return receipt
@@ -2511,15 +2513,21 @@ async def _save_failure_evidence(owner, request_id, exc, capture):
     if not _failure_evidence_ready:
         return
     # Separate best-effort write after the authority-bearing uncertainty marker.
-    # Never change a completed request or clear an uncertain reservation.
+    # A status poll can recover the checkpoint before this write wins the race;
+    # attach the original diagnostic only to that exact recovered-incomplete
+    # owner/request, never a normally completed result or an existing receipt.
+    # No authority-bearing status/response is changed.
     try:
         async with asyncio.timeout(2):
             receipt = _failure_snapshot(exc, capture)
             async with _conversation_db() as db:
                 await db.execute("""UPDATE dz_first_party_chat_requests
                     SET failure_evidence=$3::jsonb
-                    WHERE owner_id=$1 AND request_id=$2 AND status='uncertain'
-                    AND failure_evidence IS NULL""", owner, request_id, json.dumps(receipt))
+                    WHERE owner_id=$1 AND request_id=$2 AND failure_evidence IS NULL
+                    AND (status='uncertain' OR (status='completed'
+                        AND response->>'status'='incomplete'
+                        AND response->>'termination_reason'='interrupted_execution_recovered'))""",
+                    owner, request_id, json.dumps(receipt))
     except Exception:
         pass
 
@@ -4000,6 +4008,15 @@ async def _run_checkpointed_turn(agent, prompt, config, db, user, request_id, em
         if reason is None:
             reason = inference_recovery_reason(error)
         if reason is None:
+            from .run_telemetry import safe_exception_code
+            original_code=safe_exception_code(error)
+            capture=_failure_capture.get()
+            if capture is not None:
+                capture["graph_failure_code"]=original_code
+            # Request UUID and authored diagnostic code only; never emit the
+            # exception message, model arguments, stack, owner or credentials.
+            logging.getLogger(__name__).warning("DZ_FOREGROUND_GRAPH_UNCONFIRMED request_id=%s code=%s",
+                str(request_id) if request_id is not None else "unrecorded",original_code)
             raise HTTPException(503, "DragonZpyder agent execution unavailable; outcome unconfirmed") from None
 
     try:
