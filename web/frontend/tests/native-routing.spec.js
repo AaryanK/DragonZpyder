@@ -4983,7 +4983,7 @@ test("native budget workbench edits categories and scenarios, previews atomic sa
  await widget.getByLabel("Plan amount 3").fill("300");
  await expect(widget.getByLabel("Planned balance")).toHaveText("$500.00");
  await widget.getByRole("button",{name:"+ Add expense"}).click();
- await widget.getByLabel("Category 4").fill("Internet");
+ await widget.getByRole("textbox",{name:"Category 4",exact:true}).fill("Internet");
  await widget.getByLabel("Plan amount 4").fill("50");
  await widget.getByLabel("Scenario amount 4").fill("60");
  await expect(widget.getByLabel("Planned balance")).toHaveText("$450.00");
@@ -4991,7 +4991,7 @@ test("native budget workbench edits categories and scenarios, previews atomic sa
  await expect(widget.getByLabel("Internet scenario expense")).toHaveAttribute("value","6000");
  await widget.getByRole("button",{name:"+ Add income"}).click();
  await widget.getByRole("button",{name:"Remove category 5"}).click();
- await expect(widget.getByLabel("Category 5")).toHaveCount(0);
+ await expect(widget.getByRole("textbox",{name:"Category 5",exact:true})).toHaveCount(0);
  await widget.getByLabel("Plan amount 4").fill("");
  await expect(widget.getByLabel("Planned balance")).toHaveText("Unavailable");
  await expect(widget.getByRole("button",{name:"Review budget save"})).toBeDisabled();
