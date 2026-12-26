@@ -687,7 +687,9 @@ def build_computer_harness(model, checkpointer, *, computer_run=None, computer_a
         prompt += ("\nUse platform for DragonZpyder's own native features when relevant. "
                    "Personal Projects require no external account or MCP connection. Discover/describe the native contracts; "
                    "only invoke the exact authorized operation and report its confirmed receipt. Ask for a missing project name, "
-                   "unless the current user explicitly delegates naming.")
+                   "unless the current user explicitly delegates naming. Use personal.tasks.list for native task inventories "
+                   "and personal.files.list for recent native Library metadata. Do not guess a scheduler ID, infer unavailable "
+                   "sources are empty, or treat file metadata as content.")
     if attachment_tools:
         prompt += ("\nFor selected text/CSV/TSV/JSON/Markdown attachments, use the complete direct text "
                    "if supplied in the current input. Otherwise use inspect_attachment, which does not "

@@ -1,5 +1,19 @@
 # Codebase change records
 
+## 2026-12-26 — Read native scheduled tasks and recent files through platform
+
+- `api/agent_platform/personal_inventory.py`: Conservative native list intent and bounded owner-scoped task metadata projection from the same finite workflow, recurring, event and legacy goal ledgers as Tasks UI. Explicit per-source availability/truncation, recorded status only, no provider IDs, session references, raw plan bodies, filters, inferred next cron wakes or mutations.
+- `api/agent_platform/platform_capabilities.py`: Register read-only `personal.tasks.list` and `personal.files.list` on the existing progressively discoverable native platform primitive. Task sources can page separately; file listing accepts only bounded pagination, returns Library metadata not content, and never grants external account access.
+- `api/agent_platform/artifacts.py`: Share bounded owner-scoped ready-file metadata service with native Library HTTP and platform inventory, without reading file bytes or object keys.
+- `api/agent_platform/artifact_http.py`: Existing Library GET uses the shared metadata service and preserves its response and storage usage contract.
+- `api/agent_platform/first_party_chat.py`: Admit the same platform primitive for relevant native task/file listing even without Projects readiness; maintain independent readiness and identity for each family, avoid unrelated MCP discovery for native-only inventory requests, do not substitute external Drive for unavailable native Library.
+- `api/agent_platform/foreground_recovery.py`: Avoid unrelated automatic account discovery when the current authenticated request is native inventory-only.
+- `api/agent_platform/harness.py`: Tell the reduced native harness to use platform list contracts before guessing task IDs or connected providers; qualify unavailable sources and file metadata.
+- `api/tests/test_first_party_request_ledger_postgres.py`: Real disposable PostgreSQL finite/recurring/event/legacy records, own and foreign artifacts, exact live-style scheduled-tasks and recent-files prompts through the actual native foreground graph with synthetic model only. Verify all four sources, bounded metadata and pagination, cross-owner exclusion, no file-content read or MCP access, no scheduling, and explicit partial-source readiness.
+
+No task or file mutation, new scheduler grant, actual provider call or production data access. Scope is metadata listing only, not task cancellation or file content.
+
+
 ## 2026-12-26 — Native Personal Projects through a stable platform capability
 
 - `api/agent_platform/personal_projects.py`: Shared owner-bound Projects service for existing HTTP and native chat; preserve project lock, 100-project cap, identity conflict handling, exact committed readback and no external permission. Bind one stable create ID per authorized request and conservatively recognize a current-user explicit name or delegated name; vague, conditional and external-target requests cannot mutate native Projects.
