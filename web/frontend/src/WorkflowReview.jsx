@@ -10,8 +10,12 @@ const triggerLabel=type=>({once:"One-time task",recurring:"Repeating task",event
 function WorkflowPhaseSummary({phases}){
   return <ol className="dz-workflow-human-phases">{phases.map((phase,i)=>{
     const after=(phase.depends_on||[]).map(id=>phaseName(phases,id)).join(", "),wait=workflowPhaseTiming(phase);
+    const dataParents=[...new Set((phase.tool_chain?.steps||[]).flatMap(s=>Object.values(s.bindings||{})).filter(ref=>ref?.source?.startsWith("phase:")).map(ref=>ref.source.slice(6)))];
+    const orderOnly=(phase.depends_on||[]).filter(id=>!dataParents.includes(id));
     return <li key={phase.id||i}><strong>{phase.objective}</strong>
       {after&&<small>After {after}</small>}
+      {dataParents.length>0&&<small>Uses actual output from {dataParents.map(id=>phaseName(phases,id)).join(", ")}</small>}
+      {orderOnly.length>0&&phase.tool_chain&&<small>Ordering only (no input values from {orderOnly.map(id=>phaseName(phases,id)).join(", ")})</small>}
       {wait?.value>0&&<small>Wait {workflowTimingLabel(wait)} after previous phase</small>}
       {phase.wait_after_dependencies_seconds>0&&<small>Wait {workflowTimingLabel({value:phase.wait_after_dependencies_seconds,unit:"seconds"})} after prerequisites</small>}
       {phase.run_if&&<small>Only if {phaseName(phases,phase.run_if.phase_id)}’s {phase.run_if.path?.length?phase.run_if.path.join("."):"result"} is {phase.run_if.equals?"true":"false"}</small>}
@@ -116,12 +120,13 @@ export function WorkflowGraphDraft({record,origin,onClose,onPrepared,prepared,re
     const parent=selectedNode?.depends_on[0];if(!parent)return;
     patch({conditionSource:JSON.stringify({...{phase_id:parent,path:[],equals:true},...guidedCondition,...changes},null,2)});
   };
-  const pureTools=new Set(["workflow_clock","workflow_value","workflow_compare","workflow_sum","workflow_assert","workflow_table","workflow_dataset"]);
+  const pureTools=new Set(["workflow_clock","workflow_value","workflow_compare","workflow_sum","workflow_assert","workflow_table","workflow_dataset","workflow_json","workflow_json_parse","workflow_arithmetic"]);
+  const mixedReview=record.plan.execution_mode==="dag_v1"&&record.plan.phases.some(p=>p.tool_chain?.steps.some(s=>!pureTools.has(s.tool)));
   const chainFor=n=>{
     if(!n.chainSource.trim())return null;
     const chain=JSON.parse(n.chainSource);
     if(!chain||!Array.isArray(chain.steps)||chain.steps.length<1||chain.steps.length>12||!chain.steps.every(s=>s&&typeof s.id==="string"&&typeof s.tool==="string")||new Set(chain.steps.map(s=>s.id)).size!==chain.steps.length||!chain.result||typeof chain.result.source!=="string")throw Error("Invalid tool chain in "+n.id);
-    if(mode==="dag_v1"&&(chain.monitor_condition!=null||chain.monitor_key!=null||!chain.steps.every(step=>pureTools.has(step.tool))))throw Error("DAG preview requires pure deterministic tools only.");
+    if(mode==="dag_v1"&&(chain.monitor_condition!=null||chain.monitor_key!=null||(!mixedReview&&!chain.steps.every(step=>pureTools.has(step.tool)))))throw Error("DAG preview requires pure deterministic tools only.");
     if(!n.required_tool_steps.every(id=>chain.steps.some(s=>s.id===id)))throw Error("Required receipt step is not in the tool chain.");
     return chain;
   };
@@ -176,7 +181,7 @@ export function WorkflowReview({row,origin,latest}){
   const timing=record.kind==="cron"?record.cron.expression_utc+" (UTC), "+(record.cron.max_runs===null?"unlimited occurrences":"up to "+record.cron.max_runs+" occurrences")+(record.cron.days===null?" until cancelled or authority revoked":" within "+record.cron.days+" days"):plan.start_at?new Date(plan.start_at).toLocaleString():workflowTimingLabel(workflowRelativeTiming(plan))+" after confirmation";
   return <section className="dz-workflow-review" aria-label="Review workflow proposal">
     <header><UiIcon name="tasks" size={20}/><strong>{record.kind==="cron"?"Review recurring task":"Review scheduled task"}</strong></header>
-    <p>Proposal only — nothing has been scheduled by this review.</p>{plan.execution_mode==="dag_v1"&&<p>Dependency-based deterministic preview. Only approved pure tool chains are eligible; execution is not yet recorded.</p>}
+    <p>Proposal only — nothing has been scheduled by this review.</p>{plan.execution_mode==="dag_v1"&&<p>Dependency-based workflow. Reviewed tool chains run only within the approved scope; execution is not yet recorded.</p>}
     <h3>{plan.objective}</h3>
     <dl><dt>Timing</dt><dd>{timing}</dd><dt>Review expires</dt><dd>{new Date(record.expires_at).toLocaleString()}</dd><dt>Delivery</dt><dd>This conversation</dd><dt>Scope</dt><dd>{plan.attachment_ids.length} selected attachments · {plan.mcp_connection_ids.length} selected app connections · Computer {plan.allow_computer?"allowed":"not requested"} · Metered media {plan.allow_media?"allowed":"not requested"}</dd></dl>
     {!editing&&<WorkflowDependencyGraph mode={plan.execution_mode==="dag_v1"?"dag_v1":"serial"} nodes={plan.phases}/>}

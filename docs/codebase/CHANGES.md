@@ -1,5 +1,19 @@
 # Codebase change records
 
+## 2026-12-26 — Reviewed mixed-tool DAG increment
+
+- `api/agent_platform/native_dag.py`: Add default-off reviewed mixed-node binding, attempt-scoped Computer isolation, current authority and fail-closed non-pure outcome handling.
+- `api/agent_platform/native_workflows.py`: Preserve exact selected MCP accounts in reviewed DAG proposals; pin contracts and pass trusted worker binding context.
+- `api/agent_platform/workflow_chains.py`: Serialize typed dependency data as bounded JSON and report separate mixed capability readiness to proposal discovery.
+- `api/agent_platform/mcp_durable_grants.py`: Prevent a reviewed connector grant from being installed after any concurrent DAG attempt has been claimed.
+- `api/tests/test_native_dag_postgres.py`: Test concurrent real managed MCP broker fixtures, owner isolation, reviewed native read routing and non-pure expired attempt fencing.
+- `web/frontend/src/WorkflowReview.jsx`: Preserve graph review of mixed reviewed chains without claiming pure-only execution or treating proposal as a receipt.
+- `web/frontend/src/transcript-store.js`: Accept server-pinned finite mixed DAG proposals with exact connector and Computer scope, while rejecting unpinned or substituted scopes client-side.
+- `web/frontend/scripts/test-workflow-fixtures.mjs`: Cover correctly pinned mixed graph review acceptance and mismatched authority shape rejection.
+- `web/frontend/tests/native-routing.spec.js`: Exercise natural chat request to server-authored mixed review, visible selected scope and actual dataflow before explicit confirmation.
+
+No production flag, schema, service or budget change; mixed execution remains a staged draft.
+
 ## 2026-12-26 — Qualify admin integration with native platform and history capabilities
 
 - `.github/workflows/dragonzpyder-api.yml`: Combine both API test lists without dropping conversation-title, workflow, structured-trace and existing contract checks; include owner-only native admin authorization/revocation tests in normal CI.
