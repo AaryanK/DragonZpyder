@@ -287,3 +287,75 @@ test("triage search and checkpoint map remain usable with keyboard at desktop an
    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1)).toBe(true);
  }
 });
+
+test("overview separates signup, active owner, traffic sample and owner request checkpoints",async({page})=>{
+ await mockAdmin(page);
+ const reference="a".repeat(24),other="b".repeat(24);
+ await page.route("**/admin/api/operations?source=activity&days=30",r=>r.fulfill({json:{retrieved_at:"2026-12-13T12:00:00Z",activity:{identity:{state:"available",accounts:{total_accounts:100,active_accounts:80},daily_signups:available([{day:"2026-12-12",native_signups:4},{day:"2026-12-13",native_signups:7}])}}}}));
+ await page.route("**/admin/api/evidence?view=analytics",r=>r.fulfill({json:{view:"analytics",observed_at:"2026-12-13T12:00:00Z",sources:{engagement:available([{active_owners_today:15,active_owners_30_calendar_days:50}]),daily_activity:available([{day:"2026-12-13",active_owners:15,requests:40}])}}}));
+ await page.route("**/admin/api/operations?source=traffic",r=>r.fulfill({json:{traffic:{geo_state:"available",sample_requests:200,limit:200,countries:{US:90,NP:70,Unknown:40},campaign_sources:{google:15,"Untagged / unknown":185}}}}));
+ await page.route("**/admin/api/evidence?view=owner_ops",r=>r.fulfill({json:{view:"owner_ops",observed_at:"2026-12-13T12:00:00Z",sources:{owner_operations:{...available([
+   {owner_reference:reference,total_requests:42,sampled_requests:8,issue_observation_requests:7,retry_history_requests:2,failed_tasks:1,uncertain_requests:0,approval_requests:2,requests_with_observed_issues:2,observed_issue_operations:3,unlinked_issue_rows:2,observed_retry_chains:2,retry_chains_returned:1,retry_chains_without_return:1},
+   {owner_reference:other,total_requests:5,sampled_requests:0,observed_issue_operations:null,retry_chains_returned:null}
+ ]),total_active_owners:50,truncated:true,sample_truncated:true}}}}));
+ const requests=[];
+ await page.route("**/admin/api/evidence?view=owner_requests&**",r=>{
+   requests.push(new URL(r.request().url()).searchParams.get("owner_reference"));
+   return r.fulfill({json:{view:"owner_requests",observed_at:"2026-12-13T12:00:00Z",sources:{owner_requests:{...available([{...record,task_state:"response_returned_with_tool_issues",observed_issue_operations:3,unlinked_issue_rows:2,issue_operations_without_retry_receipt:3,retry_chains_returned:1,retry_chains_without_return:1,observed_retry_chains:2,has_telemetry:true,observation_complete:false}]),total_requests:42}}}});
+ });
+ await page.goto("/admin.html");
+ const growth=page.getByRole("region",{name:"Onboarding and active request owners"});
+ await expect(growth.getByRole("button",{name:/New native signups today/})).toContainText("7");
+ await expect(growth.getByRole("button",{name:/Active request owners today/})).toContainText("15");
+ const traffic=page.getByRole("region",{name:"Traffic source and geography"});
+ await expect(traffic.getByText(/Sampled HTTP requests, not unique users/)).toBeVisible();
+ await expect(traffic.getByRole("heading",{name:"Sampled requests by tagged source"})).toBeVisible();
+ const owners=page.getByRole("region",{name:"Owner operations"});
+ await expect(owners.getByText("Owner "+reference,{exact:true})).toBeVisible();
+ await owners.getByLabel("Owner activity filter").selectOption("attention");
+ await expect(owners.getByText("Owner "+other,{exact:true})).toHaveCount(0);
+ await expect(owners.getByText(/Sampled 8 of 42 requests/)).toBeVisible();
+ await expect(owners.getByText(/A returned retry is a returned model retry, not verified recovery/)).toBeVisible();
+ await page.setViewportSize({width:320,height:844});
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1)).toBe(true);
+ await owners.getByRole("button",{name:"Inspect owner requests →"}).click();
+ await expect(page).toHaveURL(new RegExp("#evidence/owner_requests/"+reference+"$"));
+ await expect(page.getByText(/Total requests over rolling 30 days: 42/)).toBeVisible();
+ expect(requests).toEqual([reference]);
+ await page.getByLabel("Filter owner requests").selectOption("retry");
+ await expect(page.getByText("Issue ops without retry receipt",{exact:true})).toBeVisible();
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1)).toBe(true);
+ const inspect=page.getByRole("button",{name:"Inspect request checkpoints →"});
+ await inspect.focus();await page.keyboard.press("Enter");
+ await expect(page).toHaveURL(new RegExp("#evidence/request/"+id+"$"));
+ await expect(page.getByRole("group",{name:"Execution checkpoint map"})).toBeVisible();
+});
+
+test("diagnosis names the journal's failed workflow callback and keeps IDs and retry receipts separate",async({page})=>{
+ await mockAdmin(page);
+ const attempt="44444444-4444-4444-8444-444444444444",op="a".repeat(32);
+ await page.route("**/admin/api/evidence?**",route=>{
+   const view=new URL(route.request().url()).searchParams.get("view");
+   if(view!=="request")return route.fallback();
+   return route.fulfill({json:{view,request_id:id,sources:{
+     requests:available([{...record,task_state:"response_returned_with_tool_issues"}]),
+     durable_execution_journal:available([{attempt_id:attempt,event:"callback_finished",family:"workflow",kind:"tool",outcome:"failed",duration_ms:179.728,recorded_at:"2026-12-13T10:00:20Z",deployed_sha:"b".repeat(40)},{attempt_id:attempt,event:"scope_ended",outcome:"incomplete",recorded_at:"2026-12-13T10:00:21Z"}]),
+     callback_tool_failures:available([{source:"chat",operation_id:op,family:"workflow",outcome:"failed",error_code:"internal_error"}]),
+     operation_issue_summary:available([{observed_failed_operations:1,observed_denied_operations:0}]),
+     operation_issues:available([{source:"chat",operation_id:op,outcome:"failed",error_codes:"internal_error"}]),
+     retry_history:available([]),tool_events:available([])
+   },inference:{recorded_calls:0,observations:[]}}});
+ });
+ await page.goto("/admin.html#evidence/request/"+id);
+ const brief=page.getByRole("region",{name:"Diagnostic evidence at a glance"});
+ await expect(brief.getByText("workflow",{exact:true})).toBeVisible();
+ await expect(brief.getByText(/179.728 ms/)).toBeVisible();
+ await expect(brief.getByText("internal_error",{exact:true})).toBeVisible();
+ await expect(brief.getByText("scope ended",{exact:true})).toBeVisible();
+ await expect(brief.getByText(/Journal attempt 44444444/)).toBeVisible();
+ await expect(brief.getByText("Operation ID "+op,{exact:true})).toBeVisible();
+ await expect(brief.getByText(/different namespaces/)).toBeVisible();
+ await expect(brief.getByText(/1 observed issue operation\(s\) lack a matching retry receipt/)).toBeVisible();
+ await brief.getByRole("button",{name:"Jump to Railway log correlation →"}).click();
+ await expect(page.getByRole("heading",{name:"Railway log correlation context"})).toBeFocused();
+});

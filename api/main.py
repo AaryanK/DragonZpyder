@@ -604,7 +604,26 @@ async def admin_identity_activity(days: int):
                         FROM identity_browser_sessions s JOIN identity_accounts a ON a.subject=s.subject
                         WHERE a.identity_origin <> 'operator_test' AND a.status='active' AND a.source_active
                           AND s.revoked_at IS NULL AND s.expires_at > now()""")
-        return {"state": "available", "accounts": dict(accounts), "sessions": dict(sessions)}
+        # Daily native signups are distinct from current account inventory.
+        daily={"state":"unavailable","rows":[]}
+        try:
+            async with asyncio.timeout(5):
+                async with _identity_db() as db:
+                    async with db.transaction(readonly=True):
+                        series=await db.fetch("""WITH days AS (
+                          SELECT ((now() AT TIME ZONE 'UTC')::date-i) AS day
+                          FROM generate_series(0,$1::int-1) AS g(i)
+                        ), counts AS (
+                          SELECT (created_at AT TIME ZONE 'UTC')::date AS day,count(*) AS native_signups
+                          FROM identity_accounts WHERE identity_origin='native_google'
+                          AND created_at>=(((now() AT TIME ZONE 'UTC')::date-($1::int-1))::timestamp AT TIME ZONE 'UTC')
+                          GROUP BY 1
+                        ) SELECT days.day::text AS day,coalesce(counts.native_signups,0) AS native_signups
+                          FROM days LEFT JOIN counts USING(day) ORDER BY day""",days)
+            daily={"state":"available","rows":[dict(r) for r in series]}
+        except Exception:
+            pass
+        return {"state": "available", "accounts": dict(accounts), "sessions": dict(sessions),"daily_signups":daily}
     except Exception:
         return {"state": "unavailable", "accounts": None, "sessions": None}
 
@@ -939,7 +958,7 @@ async def _inference(prefix: str, request: Request, stream_sink=None):
         if request.method != "GET":
             return denied(405, "Method not allowed")
         view = request.query_params.get("view", "coverage")
-        if view not in {"catalog", "recent", "request", "conversation", "coverage", "tools", "workflows", "product", "incidents", "hatchet", "resources", "costs", "capabilities", "live", "delivery", "alerts", "invoices", "analytics", "errors", "error_group", "mcp"}:
+        if view not in {"catalog", "recent", "request", "conversation", "coverage", "tools", "workflows", "product", "incidents", "hatchet", "resources", "costs", "capabilities", "live", "delivery", "alerts", "invoices", "analytics", "errors", "error_group", "mcp", "owner_ops", "owner_requests"}:
             return denied(400, "Invalid evidence view")
         origin_id = None
         if view == "request":
@@ -947,7 +966,7 @@ async def _inference(prefix: str, request: Request, stream_sink=None):
                 origin_id = UUID(request.query_params.get("request_id", ""))
             except ValueError:
                 return denied(400, "Invalid request UUID")
-        from admin_evidence import evidence, recent_filters, conversation_filters, callback_group_filters
+        from admin_evidence import evidence, recent_filters, conversation_filters, callback_group_filters, owner_operation_reference_filters
         options = {}
         if view == "conversation":
             try:
@@ -964,6 +983,11 @@ async def _inference(prefix: str, request: Request, stream_sink=None):
                 options["filters"] = callback_group_filters(request.query_params)
             except (ValueError,TypeError):
                 return denied(400,"Invalid callback failure group")
+        if view == "owner_requests":
+            try:
+                options["filters"]=owner_operation_reference_filters(request.query_params)
+            except (ValueError,TypeError):
+                return denied(400,"Invalid owner reference")
         if view=="mcp": options["request"]=request
         return JSONResponse(await evidence(ledger, view, origin_id, **options),
                             headers={"cache-control": "no-store"})

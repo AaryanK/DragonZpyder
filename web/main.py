@@ -1231,7 +1231,7 @@ async def admin_route(request: Request):
             return JSONResponse({"detail": "Native administrator session required"}, status_code=403,
                                 headers={"cache-control": "no-store"})
         view = params.get("view", "coverage")
-        if view not in {"catalog", "recent", "request", "conversation", "coverage", "tools", "workflows", "product", "incidents", "hatchet", "resources", "costs", "capabilities", "live", "delivery", "alerts", "invoices", "analytics", "errors", "error_group", "mcp"}:
+        if view not in {"catalog", "recent", "request", "conversation", "coverage", "tools", "workflows", "product", "incidents", "hatchet", "resources", "costs", "capabilities", "live", "delivery", "alerts", "invoices", "analytics", "errors", "error_group", "mcp", "owner_ops", "owner_requests"}:
             return JSONResponse({"detail": "Invalid evidence view"}, status_code=400)
         forwarded = {"view": view}
         if view == "request":
@@ -1261,6 +1261,11 @@ async def admin_route(request: Request):
                 if not value or len(value)>80 or not re.fullmatch(r"[a-z][a-z0-9_]*",value):
                     return JSONResponse({"detail":"Invalid callback failure group"},status_code=400)
                 forwarded[key]=value
+        if view == "owner_requests":
+            ref=params.get("owner_reference","")
+            if not re.fullmatch(r"[0-9a-f]{24}",ref):
+                return JSONResponse({"detail":"Invalid owner reference"},status_code=400,headers={"cache-control":"no-store"})
+            forwarded["owner_reference"]=ref
         actor = sha256(request.state.admin_subject.encode()).hexdigest()[:24]
         logging.getLogger("dragonzpyder.admin").info("Operational evidence read view=%s actor=%s", view, actor)
         try:

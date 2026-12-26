@@ -1558,3 +1558,100 @@ def test_admin_dispatch_projection_distinguishes_exact_markers_from_nested_callb
     approval=next(r for r in operations["rows"] if r["operation_id"]==ids[1])
     assert approval["approval_observed"] and approval["effect_unconfirmed_observed"]
     assert request_tool_activity_projection({})["state"]=="unavailable"
+
+
+def test_owner_rollup_uses_opaque_references_and_unknown_sample_values():
+    from admin_evidence import owner_operation_rollup,owner_operational_reference,owner_operation_reference_filters
+    key="A"*48
+    totals={"state":"available","rows":[{"owner_id":"private@example.test","total_requests":12,"total_active_owners":2},
+        {"owner_id":"other-private","total_requests":3,"total_active_owners":2}],"truncated":False}
+    row={"owner_id":"private@example.test","has_telemetry":True,"has_issue_observations":True,
+        "observation_complete":False,"observed_issue_operations":2,"issue_operations_with_retry_receipt":0,
+        "issue_operations_without_retry_receipt":2,"unlinked_issue_rows":4,"observed_retry_chains":None,
+        "retry_chains_returned":None,"retry_chains_without_return":None}
+    report=owner_operation_rollup(totals,{"state":"available","rows":[row],"truncated":True},key)
+    assert report["total_active_owners"]==2 and report["sample_truncated"] is True
+    a,b=report["rows"]
+    assert a["owner_reference"]==owner_operational_reference("private@example.test",key)
+    assert a["owner_reference"]!=owner_operational_reference("private@example.test","B"*48)
+    assert owner_operation_reference_filters({"owner_reference":a["owner_reference"]})==a["owner_reference"]
+    assert a["total_requests"]==12 and a["sampled_requests"]==1 and a["observed_issue_operations"]==2
+    assert a["observed_retry_chains"] is None and a["retry_chains_returned"] is None
+    assert b["sampled_requests"]==0 and b["observed_issue_operations"] is None
+    assert "private" not in str(report) and "owner_id" not in str(report) and key not in str(report)
+    for invalid in ("../../all","private@example.test","A"*24,"a"*25,""):
+        try: owner_operation_reference_filters({"owner_reference":invalid})
+        except ValueError: pass
+        else: raise AssertionError("unbounded owner selector accepted")
+
+
+def test_owner_request_scope_returns_only_reference_match(monkeypatch):
+    from admin_evidence import owner_operations,owner_operational_reference,OWNER_OPERATION_TOTALS,OWNER_OPERATION_SAMPLE
+    key="A"*48
+    monkeypatch.setenv("DRAGONZPYDER_ADMIN_TOKEN",key)
+    calls=[]
+    class DB:
+        @asynccontextmanager
+        async def transaction(self,**kwargs):
+            assert kwargs=={"readonly":True}
+            yield
+        async def fetch(self,sql,*args):
+            calls.append((sql,args))
+            if sql==OWNER_OPERATION_TOTALS:
+                return [{"owner_id":"private-a","total_requests":7,"total_active_owners":2},{"owner_id":"private-b","total_requests":5,"total_active_owners":2}]
+            assert sql==OWNER_OPERATION_SAMPLE and args==(["private-a"],101)
+            return [{"owner_id":"private-a","request_id":str(uuid4()),"observed_issue_operations":2}]
+    @asynccontextmanager
+    async def database():yield DB()
+    valid=asyncio.run(owner_operations(database,"owner_requests",owner_operational_reference("private-a",key)))
+    assert valid["state"]=="available" and valid["total_requests"]==7 and len(valid["rows"])==1
+    assert "private-a" not in str(valid) and "owner_id" not in str(valid)
+    calls.clear()
+    no_match=asyncio.run(owner_operations(database,"owner_requests","0"*24))
+    assert no_match["state"]=="unavailable" and len(calls)==1
+    monkeypatch.delenv("DRAGONZPYDER_ADMIN_TOKEN")
+    calls.clear()
+    assert asyncio.run(owner_operations(database,"owner_ops"))["state"]=="unavailable" and not calls
+
+
+def test_real_postgres_owner_operations_deduplicate_and_preserve_retry_uncertainty():
+    import json,os,pytest,asyncpg
+    from admin_evidence import OWNER_OPERATION_TOTALS,OWNER_OPERATION_SAMPLE
+    dsn=os.getenv("DRAGONZPYDER_BUDGET_TEST_DSN")
+    if not dsn:
+        pytest.skip("Requires disposable CI PostgreSQL")
+    async def scenario():
+        db=await asyncpg.connect(dsn)
+        try:
+            await db.execute("""CREATE TEMP TABLE dz_first_party_chat_requests
+                 (owner_id text,request_id uuid,conversation_id uuid,status text,response jsonb,
+                  cancel_requested bool DEFAULT false,created_at timestamptz DEFAULT now(),
+                  updated_at timestamptz DEFAULT now(),progress_events jsonb DEFAULT '[]',
+                  failure_evidence jsonb,client_received_at timestamptz);""")
+            op="a"*32; retried="b"*32; unresolved="c"*32
+            receipt={"call_observations":[{"kind":"tool","outcome":"failed","operation_id":op},{"kind":"tool","outcome":"failed","operation_id":op},{"kind":"tool","outcome":"approval_required","operation_id":"d"*32},{"kind":"tool","outcome":"failed"}],
+                     "boundary_events":[{"stage":"mcp_describe","outcome":"denied","operation_id":op}],
+                     "retry_history":[{"kind":"retry","attempt":2,"operation_id":retried,"outcome":"attempted"},{"kind":"retry","attempt":2,"operation_id":retried,"outcome":"returned"},{"kind":"retry","attempt":2,"operation_id":unresolved,"outcome":"unconfirmed"}],
+                     "callback_observation_complete":True,"call_observations_omitted":0,"boundary_events_omitted":0}
+            rid=uuid4()
+            async def insert(owner,request,response,day=0):
+                await db.execute("""INSERT INTO dz_first_party_chat_requests(owner_id,request_id,conversation_id,status,response,created_at)
+                    VALUES($1,$2,$3,'completed',$4::jsonb,now()-($5::int * interval '1 day'))""",owner,request,uuid4(),json.dumps(response),day)
+            await insert("a",rid,{"status":"completed","execution_telemetry":receipt})
+            await insert("a",uuid4(),{"status":"completed"})
+            await insert("b",uuid4(),{"status":"failed"})
+            await insert("a",uuid4(),{"status":"completed"},31)
+            totals=await db.fetch(OWNER_OPERATION_TOTALS)
+            assert len(totals)==2 and totals[0]["owner_id"]=="a" and totals[0]["total_requests"]==2
+            rows=await db.fetch(OWNER_OPERATION_SAMPLE,["a"],101)
+            assert len(rows)==2 and all(r["owner_id"]=="a" for r in rows)
+            observed=next(r for r in rows if r["request_id"]==rid)
+            assert observed["observed_issue_operations"]==1 and observed["unlinked_issue_rows"]==1
+            assert observed["issue_operations_without_retry_receipt"]==1
+            assert observed["observed_retry_chains"]==2 and observed["retry_chains_returned"]==1
+            assert observed["retry_chains_without_return"]==1
+            missing=next(r for r in rows if r["request_id"]!=rid)
+            assert missing["observed_issue_operations"] is None and missing["observed_retry_chains"] is None
+        finally:
+            await db.close()
+    asyncio.run(scenario())

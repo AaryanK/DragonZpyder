@@ -1,5 +1,19 @@
 # Codebase change records
 
+## 2026-12-26 — Founder operations and owner-to-request diagnostics
+
+- `api/admin_evidence.py`: Add rolling 30-day request-owner totals and bounded foreground receipt aggregates; exact per-request operation IDs deduplicate issue observations, unlinked rows are separate, retry chains use the latest recorded attempt outcome and missing receipts stay unknown. Owner identity remains internal and displayed references are keyed opaque aliases of the bounded top 100 owners. No private content. Review fixed workflow names rather than categorizing them as other. Workflow-phase and standalone receipts are excluded; returned retry does not prove task recovery.
+- `api/main.py`: Add daily UTC native-registration counts separately from current account/session inventory. Extend existing service-admin read-only evidence with validated owner selectors only.
+- `web/main.py`: Preserve native-admin fence and exact owner-reference forwarding; drop arbitrary identifiers and query fields.
+- `web/frontend/src/admin.jsx`: Prioritize onboarding, recorded active-owner activity, geography and tagged HTTP sample attribution, owner reliability and owner→request→checkpoint navigation. Clearly distinguish sampled traffic from people. Surface latest failed journal callback, duration, exact error and checkpoint in request diagnosis; don't infer a join between journal attempt and operation IDs. Link to existing Railway anchors, not retrieved logs.
+- `web/frontend/src/admin.css`: Responsive, readable operations cards and bounded owner drill-down including narrow-screen select controls.
+- `api/tests/test_admin_evidence.py`: Synthetic alias, authorization scope, missing evidence and disposable PostgreSQL exact-operation/retry regression.
+- `api/tests/test_usage_audit.py`: Check daily signup series uses only UTC grouped native registration counts.
+- `web/tests/test_admin_protection.py`: Native admin and strict forwarding regression.
+- `web/frontend/tests/admin-usability.spec.js`: Browser fixtures for owner drill-down, onboarding versus traffic, narrow-screen overflow, journal diagnosis and exact ID separation.
+
+Scope: no new telemetry producer, raw Railway log retrieval, customer identity lookup, workflow-phase owner totals or production deployment. User-specific geography/source attribution is not collected by these stores. Production DB timing, authenticated release acceptance and broader CI qualification remain gates.
+
 ## 2026-12-26 — Qualify exact foreground DAG proposal with PostgreSQL
 
 - `api/tests/test_first_party_request_ledger_postgres.py`: Add an isolated no-provider regression for the five-node dependency proposal through the actual foreground request ledger, native authority SQL, DAG schema probe, reviewed exact draft persistence, actual PostgreSQL checkpointer, production-style gateway client with synthetic HTTP responses and public streaming callbacks. Verify approval-required result, exact draft integrity/readback, no native workflow registration or budget dispatch, and same-request replay without inference. The exact production-style synthetic path reaches approval with one model request (the unresolved approval guard ends the graph), so the historical production failure is not reproduced. Add an explicitly injected observer failure to exercise the safe trace and retained failure-kind projection before actual handler dispatch, and verify real execution-journal writes. No scheduling or retry authority changes, no production flag change.
