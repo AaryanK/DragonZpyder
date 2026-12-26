@@ -1123,7 +1123,7 @@ test("workflow receipts are restored in their origin conversation once per execu
 });
 
 test("V4 memory recall filter uses owner-scoped records without changing recall permission",async({page})=>{
-  const memories=[{id:"00000000-0000-4000-8000-000000000081",content:"Prefer concise examples",recall_in_chat:true},{id:"00000000-0000-4000-8000-000000000082",content:"Stored project note",recall_in_chat:false}];
+  const memories=[{id:"00000000-0000-4000-8000-000000000081",content:"Prefer concise examples",recall_in_chat:true,sha256:"a".repeat(64)},{id:"00000000-0000-4000-8000-000000000082",content:"Stored project note",recall_in_chat:false,sha256:"b".repeat(64)}];
   await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
   await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
   await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Memory test"}}));
@@ -4933,4 +4933,67 @@ test("owner-authorized history link opens exact chat and highlights unique match
   await page.goto("/app?conversation="+absent+"&message="+mid);
   await expect(page.getByText("This conversation is not available in your current chat list. Search your chats again.")).toBeVisible();
   expect(calls).not.toContain("/dz/v2/personal/conversations/"+absent+"/messages");
+});
+
+test("Mobile memory separates saved records from verified consent even when profile is unavailable",async({page})=>{
+ const id="00000000-0000-4000-8000-000000000081";
+ let memories=[{id,content:"Fixture stored fact",recall_in_chat:true,sha256:"a".repeat(64)}],settings={revision:1,recall_enabled:false,suggestions_enabled:false,history_enabled:true},writes=0,deletes=0;
+ await page.setViewportSize({width:390,height:844});
+ await page.context().addCookies([{name:"__Host-dz_csrf",value:"fixture",url:"https://127.0.0.1:5189",secure:true,sameSite:"Lax"}]);
+ await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+ await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+ await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{id:"owner-a",display_name:"Fixture"}}));
+ await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
+ await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+ await page.route("**/dz/v2/personal/memory",r=>r.fulfill({json:{memories}}));
+ await page.route("**/dz/v2/personal/memory/profile",r=>r.fulfill({status:503,json:{detail:"fixture unavailable"}}));
+ await page.route("**/dz/v2/personal/memory/settings",r=>{
+  if(r.request().method()==="PATCH"){writes++;expect(r.request().postDataJSON()).toEqual({expected_revision:1,recall_enabled:true,suggestions_enabled:false,history_enabled:true});settings={...settings,revision:2,recall_enabled:true};}
+  return r.fulfill({json:settings});
+ });
+ await page.route("**/dz/v2/personal/memory/"+id,r=>{expect(r.request().method()).toBe("DELETE");deletes++;memories=[];return r.fulfill({json:{deleted:true,id}});});
+ await page.goto("/app?panel=memory");
+ const panel=page.getByRole("region",{name:"Personal memory"}),controls=panel.getByRole("region",{name:"Personal intelligence settings"});
+ await expect(panel.getByText("Recall is paused for the account.",{exact:false})).toBeVisible();
+ await expect(controls.getByText("Preference summary unavailable.",{exact:false})).toBeVisible();
+ const master=controls.getByRole("checkbox",{name:/Allow saved memories in future chats/});
+ await expect(master).not.toBeChecked();await master.focus();await page.keyboard.press("Space");
+ await controls.getByRole("button",{name:"Discard changes"}).click();await expect(master).not.toBeChecked();expect(writes).toBe(0);
+ await master.check();await controls.getByRole("button",{name:"Save memory settings"}).click();
+ await expect(controls.getByText("Memory settings saved and read back.")).toBeVisible();expect(writes).toBe(1);
+ await panel.getByRole("button",{name:"Remove",exact:true}).click();await panel.getByRole("button",{name:"Cancel removal"}).click();expect(deletes).toBe(0);
+ await panel.getByRole("button",{name:"Remove",exact:true}).click();await panel.getByRole("button",{name:"Confirm remove"}).click();
+ await expect(panel.getByText("Saved memory removed. Earlier chats are unchanged.")).toBeVisible();expect(deletes).toBe(1);
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
+});
+
+test("Project folder deletion reviews impact, blocks dependencies, rejects stale review, and keeps chat",async({page})=>{
+ const id="00000000-0000-4000-8000-000000000099",other="00000000-0000-4000-8000-000000000098",cid="00000000-0000-4000-8000-000000000097";
+ const chat={id:cid,title:"Retained conversation",updated_at:"2026-12-05T19:32:00Z"};
+ let projects=[{id,name:"Research",conversations:[chat]},{id:other,name:"Dependent",conversations:[]}],blocked=true,stale=true,writes=0,previews=0,enabled=true;
+ let preview=()=>({id,name:"Research",preview_digest:(stale?"a":"b").repeat(64),can_delete:!blocked,detached_membership_count:1,preserved_conversation_count:1,removed_plan:true,removed_layout:true,dependent_projects:blocked?[{id:other,name:"Dependent"}]:[]});
+ await page.context().addCookies([{name:"__Host-dz_csrf",value:"fixture",url:"https://127.0.0.1:5189",secure:true,sameSite:"Lax"}]);
+ await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+ await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+ await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{id:"owner-a",display_name:"Fixture"}}));
+ await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[chat]}}));
+ await page.route("**/dz/v2/personal/conversations/"+cid+"/messages",r=>r.fulfill({json:{messages:[{role:"user",content:"Retained chat content"}]}}));
+ await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+ await page.route("**/dz/v2/personal/projects",r=>r.fulfill({json:{projects,project_deletion_preview_enabled:enabled}}));
+ await page.route("**/dz/v2/personal/projects/"+id+"/deletion-preview",r=>{previews++;return r.fulfill({json:preview()});});
+ await page.route("**/dz/v2/personal/projects/"+id,r=>{
+  writes++;expect(r.request().method()).toBe("DELETE");expect(r.request().postDataJSON()).toEqual({confirm:true,expected_digest:preview().preview_digest});
+  if(stale){stale=false;return r.fulfill({status:409,json:{detail:"stale fixture"}});}
+  projects=projects.filter(p=>p.id!==id);return r.fulfill({json:{...preview(),deleted:true,conversations_preserved:true}});
+ });
+ await page.goto("/app");
+ await page.getByRole("button",{name:"Manage project folders"}).click();
+ const panel=page.getByRole("region",{name:"Project folders"}),del=panel.getByRole("button",{name:"Delete folder Research"}),review=panel.getByRole("region",{name:"Delete project review"});
+ await del.click();await expect(review.getByText("Deletion is blocked")).toBeVisible();await expect(review.getByRole("button",{name:"Confirm delete folder"})).toBeDisabled();expect(writes).toBe(0);
+ await page.keyboard.press("Escape");await expect(review).toHaveCount(0);await expect(del).toBeFocused();
+ blocked=false;await del.click();await expect(review.getByText("Conversations kept")).toBeVisible();await review.getByRole("button",{name:"Confirm delete folder"}).click();
+ await expect(review.getByText("Project changed or another folder depends on it.",{exact:false})).toBeVisible();expect(writes).toBe(1);
+ await review.getByRole("button",{name:"Review again"}).click();await review.getByRole("button",{name:"Confirm delete folder"}).click();
+ await expect(panel.getByText("Folder deleted. 1 conversations kept.")).toBeVisible();await expect(del).toHaveCount(0);expect(writes).toBe(2);expect(previews).toBe(3);
+ await panel.getByRole("button",{name:"Back to chat"}).click();await expect(page.getByText("Retained chat content",{exact:true})).toBeVisible();
 });

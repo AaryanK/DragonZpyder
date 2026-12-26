@@ -74,3 +74,8 @@ See [implementation flow](docs/codebase/IMPLEMENTATION.md#research-desk-workspac
 ## Product-neutral runtime (design review)
 
 See [the product-neutral runtime proposal](docs/product-neutral-runtime-design.md) for the proposed V4 refinement, shared capability/admission contracts, provider and surface boundaries, durable graph and telemetry migration, and release gates. The canonical V4 contract remains authoritative; the proposal does not change the runtime.
+
+
+### Reviewed memory and project management
+
+Personal Projects now exposes an owner-scoped deletion impact preview. The DELETE endpoint requires a fresh preview digest and explicit confirm; retained chats and blocked dependencies are verified, with no unsafe legacy fallback.

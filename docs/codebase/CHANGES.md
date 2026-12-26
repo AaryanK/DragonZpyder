@@ -1,5 +1,22 @@
 # Codebase change records
 
+## 2026-12-26 — Clear memory controls and reviewed project deletion
+
+- `.github/workflows/dragonzpyder-api.yml`: Include project deletion confirmation and isolated PostgreSQL contract tests in existing CI jobs.
+- `api/agent_platform/first_party_chat.py`: Expose owner-scoped deletion impact and require a current digest-bound explicit confirmation for folder deletion.
+- `api/agent_platform/personal_projects.py`: Snapshot exact owner membership and revision impact under project lock, block incoming dependencies and unknown cascades, verify retained conversations and committed deletion.
+- `api/tests/test_fastapi_gateway.py`: Include the new project deletion preview API in the mounted route inventory.
+- `api/tests/test_project_deletion.py`: Synthetic API auth and confirmation tests plus disposable PostgreSQL stale-review, isolation, unknown cascade and chat-preservation regression.
+- `web/frontend/scripts/live-acceptance.mjs`: Use the reviewed deletion contract for explicit fixture cleanup; no live operation performed here.
+- `web/frontend/src/PersonalMemoryControls.jsx`: Separate confirmed account permissions from optional preference summaries; explicitly save and read back consent, expose master recall pause.
+- `web/frontend/src/PersonalTemplate.jsx`: Simplify saved memory records with search, review and explicit removal, and give project folders visible management and reviewed deletion.
+- `web/frontend/src/ProjectDeletionReview.jsx`: Keyboard accessible impact preview with safe confirmation, stale review recovery and uncertain-write fencing.
+- `web/frontend/src/design-tokens.css`: Responsive V4 memory and project management controls and readable impact review styles.
+- `web/frontend/tests/native-routing.spec.js`: Browser fixture coverage for mobile recall permissions and safe project deletion with stale and blocked states.
+
+Folder deletion now requires a fresh owner-scoped review; no chat or file deletion, no implicit removal of dependencies, and no automatic replay after unknown effects. Memory preserves existing consent and source navigation. No migration or live action.
+
+
 ## 2026-12-26 — Qualify admin integration with native platform and history capabilities
 
 - `.github/workflows/dragonzpyder-api.yml`: Combine both API test lists without dropping conversation-title, workflow, structured-trace and existing contract checks; include owner-only native admin authorization/revocation tests in normal CI.

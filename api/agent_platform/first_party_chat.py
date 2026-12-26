@@ -463,7 +463,7 @@ async def list_projects(request: Request):
     from .personal_projects import list_owned_projects
     async with _conversation_db() as db:
         projects=await list_owned_projects(db,owner)
-    return {"projects":projects, "conversation_layouts_enabled":bool(getattr(request.app.state,"personal_conversation_layouts_ready",False)), "project_plans_enabled":bool(getattr(request.app.state,"personal_project_plans_ready",False))}
+    return {"projects":projects, "conversation_layouts_enabled":bool(getattr(request.app.state,"personal_conversation_layouts_ready",False)), "project_plans_enabled":bool(getattr(request.app.state,"personal_project_plans_ready",False)), "project_deletion_preview_enabled":True}
 
 def _project_plans_ready(request):
     _projects_ready(request)
@@ -523,16 +523,34 @@ async def rename_project(project_id:UUID,payload:ProjectRename,request:Request):
             await db.execute("UPDATE dz_personal_projects SET name=$3 WHERE owner_id=$1 AND id=$2",owner,project_id,name)
     return {"id":str(project_id),"name":name}
 
+class ProjectDeleteConfirmation(BaseModel):
+    model_config=ConfigDict(extra="forbid",strict=True)
+    expected_digest:str=Field(pattern=r"^[0-9a-f]{64}$")
+    confirm:Literal[True]
+
+
+@router.get("/projects/{project_id}/deletion-preview")
+async def preview_project_deletion(project_id:UUID,request:Request):
+    owner=await _owner(request,changing=False)
+    _projects_ready(request)
+    from .personal_projects import preview_owned_project_deletion
+    async with _conversation_db() as db:
+        result=await preview_owned_project_deletion(db,owner,project_id)
+    if await _owner(request,changing=False)!=owner:
+        raise HTTPException(403,"Project authority revoked")
+    return result
+
+
 @router.delete("/projects/{project_id}")
-async def delete_project(project_id:UUID,request:Request):
+async def delete_project(project_id:UUID,payload:ProjectDeleteConfirmation,request:Request):
     owner=await _owner(request,changing=True)
     _projects_ready(request)
+    from .personal_projects import delete_owned_project
+    async def authorize():
+        if await _owner(request,changing=True)!=owner:
+            raise HTTPException(403,"Project authority revoked")
     async with _conversation_db() as db:
-        async with db.transaction():
-            await _project_lock(db,owner)
-            await _require_project(db,owner,project_id)
-            await db.execute("DELETE FROM dz_personal_projects WHERE owner_id=$1 AND id=$2",owner,project_id)
-    return {"deleted":True,"id":str(project_id)}
+        return await delete_owned_project(db,owner,project_id,payload.expected_digest,authorize=authorize)
 
 @router.put("/projects/{project_id}/conversations/{conversation_id}")
 async def assign_project(project_id:UUID,conversation_id:UUID,request:Request):
