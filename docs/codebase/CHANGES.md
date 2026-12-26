@@ -1,5 +1,9 @@
 # Codebase change records
 
+## 2026-12-26 — Qualify exact foreground DAG proposal with PostgreSQL
+
+- `api/tests/test_first_party_request_ledger_postgres.py`: Add an isolated no-provider regression for the five-node dependency proposal through the actual foreground request ledger, native authority SQL, DAG schema probe, reviewed exact draft persistence, actual PostgreSQL checkpointer, production-style gateway client with synthetic HTTP responses and public streaming callbacks. Verify approval-required result, exact draft integrity/readback, no native workflow registration or budget dispatch, and same-request replay without inference. This is qualification only; original production error remains unexplained, and no runtime behavior or production flag is changed.
+
 ## 2026-12-26 — Preserve original failure diagnostics across incomplete checkpoint recovery
 
 - `api/agent_platform/first_party_chat.py`: Fix diagnostic-write race when a status poll commits the exact incomplete checkpoint-recovery response before the original best-effort failure receipt is saved. The original owner/request and null-only failure evidence fence remains; normal completed results stay untouched, and no ledger status/response is changed. Preserve the typed graph exception classification before sanitizing the public HTTP response; log only request UUID and reviewed safe code, never raw exception arguments/messages/stack, prompts or credentials.

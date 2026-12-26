@@ -215,3 +215,217 @@ def test_late_original_failure_evidence_after_checkpoint_recovery(monkeypatch, c
             await db.execute("DELETE FROM dz_first_party_chat_requests WHERE owner_id=$1",owner)
             await db.close()
     asyncio.run(scenario())
+
+
+def test_exact_dag_proposal_foreground_stream_postgres(monkeypatch):
+    """Provider-free foreground request with real authority query and persistence.
+
+    Mock only browser session resolution and the gateway HTTP response. The
+    native scheduler, request ledger, authorization query, proposal digest,
+    PostgreSQL checkpointer, stream callbacks and readiness probe are real.
+    """
+    import base64
+    import json
+    from contextlib import asynccontextmanager
+    from types import SimpleNamespace
+    from urllib.parse import urlsplit
+    import httpx
+    from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+    from agent_platform import native_workflows as workflows, native_dag, runtime
+    from agent_platform import execution_journal, conversation_titles
+    from agent_platform.execution_contract import personal_thread
+    from identity import http_bridge
+    from identity.grants import _secret_digest
+
+    if urlsplit(DSN).path != "/budget_test":
+        raise RuntimeError("Refusing foreground integration outside disposable budget_test DB")
+
+    owner="dag-proposal-"+uuid4().hex
+    request_id=uuid4()
+    fixture_cookie=uuid4().hex
+    identity_schema="dag_identity_"+uuid4().hex
+    base=Path(__file__).resolve().parents[1]
+    for flag in ("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED",
+                 "DRAGONZPYDER_FOREGROUND_RECOVERY_ENABLED",
+                 "DRAGONZPYDER_FIRST_PARTY_COMPUTER_HARNESS",
+                 "DRAGONZPYDER_NATIVE_DAG_ENABLED",
+                 "DRAGONZPYDER_NATIVE_DURABLE_WORKFLOWS_ENABLED",
+                 "DRAGONZPYDER_AGENT_ARTIFACTS_ENABLED",
+                 "DRAGONZPYDER_AGENT_USE_GATEWAY",
+                 "DRAGONZPYDER_AGENT_PARALLEL_GATEWAY_ENABLED"):
+        monkeypatch.setenv(flag,"1")
+    for flag in ("DRAGONZPYDER_FIRST_PARTY_COMPUTER_ENABLED",
+                 "DRAGONZPYDER_MCP_USER_CONNECTIONS_ENABLED",
+                 "DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED",
+                 "DRAGONZPYDER_AGENT_MEDIA_ENABLED"):
+        monkeypatch.setenv(flag,"0")
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME","production")
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_DATABASE_URL",DSN)
+    monkeypatch.setenv("DRAGONZPYDER_NATIVE_DURABLE_MAX_USD","0.50")
+    monkeypatch.setenv("HATCHET_CLIENT_TOKEN",uuid4().hex)
+    monkeypatch.setenv("DRAGONZPYDER_NATIVE_DURABLE_WORKER_TOKEN",uuid4().hex+uuid4().hex)
+    monkeypatch.setenv("DRAGONZPYDER_IDENTITY_GRANT_HASH_KEY",uuid4().hex+uuid4().hex)
+    monkeypatch.setenv("DRAGONZPYDER_ARTIFACT_KEY_B64",base64.b64encode(bytes(range(32))).decode())
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_MODEL_ID","openai/gpt-oss-120b")
+    monkeypatch.setenv("DRAGONZPYDER_RUNTIME_ALLOWED_MODELS","openai/gpt-oss-120b")
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_GATEWAY_BASE_URL","https://gateway.fixture.invalid/internal/agent/v1")
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_GATEWAY_TOKEN",uuid4().hex)
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_GATEWAY_OUTPUT_TOKENS","16384")
+    monkeypatch.setattr(native,"_failure_evidence_ready",True)
+    monkeypatch.setattr(execution_journal,"_ready",True)
+    monkeypatch.setattr(conversation_titles,"_READY",False)
+
+    def phase(ident,tool,args,deps=(),bindings=None,run_if=None):
+        return {"id":ident,"objective":"Compute "+ident,"required_artifact_names":[],
+                "expected_answer":None,"required_tool_steps":["calculate"],"depends_on":list(deps),
+                "wait_after_dependencies_seconds":0,"wait_after_previous_minutes":0,
+                "wait_after_previous_seconds":0,"run_if":run_if,
+                "tool_chain":{"steps":[{"id":"calculate","tool":tool,"arguments":args,
+                    **({"bindings":bindings} if bindings else {})}],
+                    "result":{"source":"calculate","path":["result","value"]}}}
+    phases=[
+        phase("phase_1","workflow_compare",{"left":2,"right":2}),
+        phase("phase_2","workflow_sum",{"values":[12,30]},["phase_1"]),
+        phase("phase_3","workflow_sum",{"values":[8,9]},["phase_1"]),
+        phase("phase_4","workflow_compare",{"operator":"gt"},["phase_2","phase_3"],
+            {"left":{"source":"phase:phase_2","path":["output"]},
+             "right":{"source":"phase:phase_3","path":["output"]}}),
+        phase("phase_5","workflow_value",{"value":True},["phase_1"],
+            run_if={"phase_id":"phase_1","path":[],"equals":False}),
+    ]
+    call={"operation":"create","kind":"finite","arguments":{
+        "objective":"Calculate sales 42 and costs 17 and join: sales greater than costs; skip optional branch.",
+        "phases":phases,"execution_mode":"dag_v1","start_after_seconds":1}}
+    provider_calls=[]
+    events=[]
+    # Exact model-facing universal tool call, returned through the production
+    # client and protocol; the MockTransport never opens a network connection.
+    def response(req):
+        body=json.loads(req.content)
+        provider_calls.append(body)
+        assert req.url.host=="gateway.fixture.invalid"
+        if len(provider_calls)==1:
+            assert any(t["function"]["name"]=="workflow" for t in body["tools"])
+            message={"role":"assistant","content":None,"tool_calls":[{
+                "id":"call_"+request_id.hex,"type":"function","function":{
+                    "name":"workflow","arguments":json.dumps(call)}}]}
+            finish="tool_calls"
+        elif len(provider_calls)==2:
+            receipts=[m for m in body["messages"] if m["role"]=="tool"]
+            assert len(receipts)==1
+            assert json.loads(receipts[0]["content"])["status"]=="waiting_for_approval"
+            message={"role":"assistant","content":"Review the exact proposal; nothing scheduled."}
+            finish="stop"
+        else:
+            raise AssertionError("Unexpected inference call")
+        return httpx.Response(200,json={"id":"chatcmpl-fixture-"+str(len(provider_calls)),
+            "object":"chat.completion","created":1800000000,"model":"openai/gpt-oss-120b",
+            "choices":[{"index":0,"message":message,"finish_reason":finish}],
+            "usage":{"prompt_tokens":100,"completion_tokens":50,"total_tokens":150}})
+
+    forbidden_calls=[]
+    async def forbidden(*args,**kwargs):
+        forbidden_calls.append(True)
+        raise AssertionError("Unapproved proposal cannot reserve budget or schedule execution")
+    monkeypatch.setattr(workflows,"schedule",forbidden)
+    monkeypatch.setattr(workflows,"create_budget",forbidden)
+
+    # Isolated synthetic identity schema exercises the actual authority query
+    # without touching the independent identity service or its production roles.
+    @asynccontextmanager
+    async def identity_db():
+        db=await asyncpg.connect(DSN)
+        try:
+            await db.execute(f"SET search_path TO {identity_schema}")
+            yield db
+        finally:
+            await db.close()
+    monkeypatch.setattr(http_bridge,"_identity_db",identity_db)
+    async def owner_from_browser(request,*,changing):
+        assert request.cookies["__Host-dz_identity"]==fixture_cookie and changing
+        return owner
+    monkeypatch.setattr(native,"_owner",owner_from_browser)
+
+    async def scenario():
+        db=await asyncpg.connect(DSN)
+        try:
+            migrations=base/"agent_platform/migrations"
+            for sql in ("20261122_first_party_chat.sql","20261125_first_party_request_ledger.sql",
+                        "20261125_shared_artifacts.sql","20261126_native_workflows.sql",
+                        "20261225_native_dag.sql","20261226_native_dag_execution_intervals.sql"):
+                await db.execute((migrations/sql).read_text())
+            await db.execute(f"CREATE SCHEMA {identity_schema}")
+            async with identity_db() as identity:
+                for sql in ("schema_staging.sql","schema_native_google_signup.sql","schema_sessions_staging.sql"):
+                    await identity.execute((base/"identity"/sql).read_text())
+                await identity.execute("""INSERT INTO identity_accounts
+                    (subject,email,display_name,source_active,status,identity_origin)
+                    VALUES($1,$2,'Synthetic DAG user',true,'active','native_google')""",
+                    owner,owner+"@example.test")
+                await identity.execute("""INSERT INTO identity_browser_sessions
+                    (session_hash,csrf_hash,subject,expires_at) VALUES($1,$2,$3,now()+interval '1 hour')""",
+                    _secret_digest(fixture_cookie),_secret_digest(uuid4().hex),owner)
+            assert (await native_dag.preview_readiness(db))["enabled"] is True
+            await workflows.verify_authority(owner,_secret_digest(fixture_cookie))
+            transport=httpx.MockTransport(response)
+            with httpx.Client(transport=transport) as sync_http:
+                async with httpx.AsyncClient(transport=transport) as async_http:
+                    gateway_cls=runtime.ChatOpenAI
+                    def local_gateway(**kwargs):
+                        return gateway_cls(**kwargs,http_client=sync_http,http_async_client=async_http)
+                    monkeypatch.setattr(runtime,"ChatOpenAI",local_gateway)
+                    async with AsyncPostgresSaver.from_conn_string(DSN) as saver:
+                        await saver.setup()
+                        request=SimpleNamespace(headers={"x-dz-client-surface":"web"},
+                            cookies={"__Host-dz_identity":fixture_cookie},
+                            app=SimpleNamespace(state=SimpleNamespace(agent_runtime=SimpleNamespace(_checkpointer=saver),http=async_http)))
+                        payload=native.ChatInput(message="Prepare proposal only; do not schedule. "+json.dumps(call),
+                            request_id=request_id,mcp_connection_mode="selected_only")
+                        try:
+                            result=await native._chat_owned(payload,request,owner,events.append)
+                        except HTTPException:
+                            diagnostic=await db.fetchval("""SELECT failure_evidence FROM dz_first_party_chat_requests
+                                WHERE owner_id=$1 AND request_id=$2""",owner,request_id)
+                            # Synthetic fixture only: report safe typed receipt fields, not payloads.
+                            evidence=json.loads(diagnostic) if diagnostic else {}
+                            pytest.fail("Foreground proposal raised: "+str({k:evidence.get(k) for k in
+                                ("category","stage","failure_code")}))
+                        assert result["status"]=="incomplete" and result["termination_reason"]=="workflow_confirmation_required"
+                        assert result["workflow_draft"]["plan"]["execution_mode"]=="dag_v1"
+                        assert len(result["workflow_draft"]["plan"]["phases"])==5
+                        from uuid import UUID
+                        cid=UUID(result["conversation_id"])
+                        row=await db.fetchrow("""SELECT status,workflow_recovery_claim,workflow_recovery_draft,
+                            response,foreground_dispatch_started FROM dz_first_party_chat_requests
+                            WHERE owner_id=$1 AND request_id=$2""",owner,request_id)
+                        assert row["status"]=="completed" and row["foreground_dispatch_started"] is True
+                        assert json.loads(row["workflow_recovery_claim"])=={"kind":"finite","target":str(request_id),"mode":"draft"}
+                        persisted=json.loads(row["workflow_recovery_draft"])
+                        assert persisted==result["workflow_draft"]==json.loads(row["response"])["workflow_draft"]
+                        assert native._validate_workflow_draft(persisted,request_id,cid).execution_mode=="dag_v1"
+                        assert await db.fetchval("SELECT count(*) FROM dz_native_workflows WHERE owner_id=$1",owner)==0
+                        assert not forbidden_calls
+                        assert any(e.get("type")=="tool_status" and e.get("name")=="workflow"
+                                   and e.get("outcome")=="approval_required" for e in events)
+                        # Materialize the actual checkpoint with a reconstructed graph,
+                        # never assume raw delta channel_values is a complete state.
+                        from agent_platform.harness import build_computer_harness
+                        check=build_computer_harness(runtime.model_client(),saver)
+                        config={"configurable":{"thread_id":personal_thread(owner,str(cid))}}
+                        checkpoint=await check.aget_state(config)
+                        receipts=[m for m in checkpoint.values["messages"]
+                                  if getattr(m,"type",None)=="tool" and getattr(m,"name",None)=="workflow"]
+                        assert len(receipts)==1
+                        assert json.loads(receipts[0].content)["digest"]==persisted["digest"]
+                        assert len(provider_calls)==2
+                        # Stable accepted request identity must never invoke inference twice.
+                        replay=await native._chat_owned(payload,request,owner,events.append)
+                        assert replay["workflow_draft"]==persisted and len(provider_calls)==2
+                        await saver.adelete_thread(personal_thread(owner,str(cid)))
+        finally:
+            await db.execute("DELETE FROM dz_execution_journal WHERE owner_id=$1",owner)
+            await db.execute("DELETE FROM dz_first_party_chat_requests WHERE owner_id=$1",owner)
+            await db.execute("DELETE FROM dz_first_party_conversations WHERE owner_id=$1",owner)
+            await db.execute(f"DROP SCHEMA IF EXISTS {identity_schema} CASCADE")
+            await db.close()
+    asyncio.run(scenario())
