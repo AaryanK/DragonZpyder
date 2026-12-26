@@ -156,11 +156,17 @@ def test_admin_identity_aggregates_without_personal_fields(monkeypatch):
                 return {"live_sessions": 3, "session_holders": 2}
             assert args == (7,)
             return {"total_accounts": 10, "active_accounts": 7, "pending_accounts": 2, "disabled_accounts": 1, "native_signups": 4}
+        async def fetch(self, sql, *args):
+            assert args == (7,)
+            assert "identity_origin='native_google'" in sql and "AT TIME ZONE 'UTC'" in sql
+            assert "email" not in sql and "password_hash" not in sql
+            return [{"day":"2026-12-25","native_signups":2}]
     @asynccontextmanager
     async def database():
         yield DB()
     monkeypatch.setattr(identity, "_identity_db", database)
     result = asyncio.run(main.admin_identity_activity(7))
+    assert result["daily_signups"]=={"state":"available","rows":[{"day":"2026-12-25","native_signups":2}]}
     assert result["accounts"]["total_accounts"] == 10
     assert result["sessions"]["session_holders"] == 2
     @asynccontextmanager

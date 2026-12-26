@@ -23,6 +23,14 @@ class AdminReadContext:
     inspected: set[str] = field(default_factory=set)
     sources: list[dict] = field(default_factory=list)
     checkpoint: object = None
+    authorize: object = None
+    native_read_only: bool = False
+
+    async def require_authority(self):
+        if ADMIN_READ_CONTEXT.get() is not self:
+            raise PermissionError("Administrator context unavailable")
+        if self.authorize is not None:
+            await self.authorize()
 
     async def retain(self,view,route,projection):
         self.completed_evidence.append({"view":view,"route":route,"projection":projection})
@@ -71,12 +79,11 @@ def build_admin_surface_tools():
         raise PermissionError("Trusted administrator read context required")
 
     @tool
-    async def surface_admin_evidence(view: EvidenceView, request_id: str = "", start: str = "", end: str = "", conversation_id: str = "", offset: int = 0, diagnostic_category: Literal["all","tool_failure_details","termination_details","context_attribution","retry_history","deployed_revisions","configured_scoped_limits","operation_issue_summary","tool_activity_summary","native_capability_admission"] = "all") -> dict:
+    async def surface_admin_evidence(view: EvidenceView, request_id: str = "", start: str = "", end: str = "", conversation_id: str = "", offset: int = 0, diagnostic_category: Literal["all","tool_failure_details","termination_details","context_attribution","retry_history","deployed_revisions","configured_scoped_limits","operation_issue_summary","tool_activity_summary","native_capability_admission","structured_request_trace"] = "all") -> dict:
         """Read admin evidence: recent requests (UTC dates, offset pages of 100), a request by UUID, live activity, incidents, alerts, tool performance, workflows, Hatchet, product, resources, costs, capability checks, delivery, coverage, invoices, analytics (daily and retained tokens, active users and attributed per-owner token averages), errors (recent HTTP/model/request/tool/workflow failures), MCP inventory and adoption, or database catalog. For request view supply the exact UUID. Optionally narrow to one diagnostic_category; missing receipt coverage is unknown, not proof of no failures. Callback codes and typed failure details may overlap; do not sum them. Journal scope events are not a verified crash cause. Read-only; no customer content."""
         try:
+            await ctx.require_authority()
             ctx.admit()
-            if ADMIN_READ_CONTEXT.get() is not ctx:
-                raise PermissionError()
             origin=UUID(request_id) if view=="request" else None
             options={}
             if view=="recent":
@@ -86,6 +93,7 @@ def build_admin_surface_tools():
                 options["filters"]=conversation_filters({"conversation_id":conversation_id})
             if view=="mcp": options["request"]=ctx.request
             result=await evidence(ctx.ledger,view,origin,**options)
+            await ctx.require_authority()
             route="#evidence/"+view+("/"+str(origin) if origin else "/"+str(UUID(conversation_id)) if view=="conversation" else "")
             if origin and result.get("sources",{}).get("requests",{}).get("state")=="available" and len(result["sources"]["requests"].get("rows",[]))==1:
                 ctx.inspected.add(str(origin))
@@ -120,10 +128,12 @@ def build_admin_surface_tools():
     async def surface_admin_usage(days: int = 7, application: str = "") -> dict:
         """Read recorded model spend, calls, token usage and failures for the last 1–90 days. Optional application ID. Provider costs are not invoices."""
         try:
+            await ctx.require_authority()
             ctx.admit()
-            if ADMIN_READ_CONTEXT.get() is not ctx or not 1<=days<=90 or (application and not re.fullmatch(r"[a-z0-9_-]{2,60}",application)):
+            if not 1<=days<=90 or (application and not re.fullmatch(r"[a-z0-9_-]{2,60}",application)):
                 raise ValueError()
             result=await ctx.ledger.summary(days=days,app_id=application or None)
+            await ctx.require_authority()
             ctx.sources.append({"label":"AI spending & tokens","route":"#usage"})
             projection=bounded_projection(result,maximum=12000) if result is not None else {"state":"unavailable"}
             await ctx.retain("usage","#usage",projection)
@@ -135,10 +145,11 @@ def build_admin_surface_tools():
     async def surface_admin_model_calls(request_id: str = "", start: str = "", end: str = "", application: str = "", before_at: str = "", before_id: str = "") -> dict:
         """Read individual model-call receipts; filter by originating request UUID, UTC date range or application. Returns bounded recorded metadata, never private prompts or reasoning."""
         try:
+            await ctx.require_authority()
             ctx.admit()
-            if ADMIN_READ_CONTEXT.get() is not ctx: raise PermissionError()
             params={k:v for k,v in {"request_id":request_id,"start":start,"end":end,"app":application,"before_at":before_at,"before_id":before_id}.items() if v}
             result=await ctx.ledger.observations(limit=30,**observation_filters(params))
+            await ctx.require_authority()
             ctx.sources.append({"label":"Individual model calls","route":"#observations"})
             projection=bounded_projection(result,maximum=12000) if result is not None else {"state":"unavailable"}
             await ctx.retain("model_calls","#observations",projection)
@@ -150,8 +161,10 @@ def build_admin_surface_tools():
     async def surface_admin_operations(source: OperationsSource, days: int = 7, project: Literal["DragonZpyder","Operly"] = "DragonZpyder", service: str = "", trace: str = "") -> dict:
         """Read the existing admin operations panels: data source health, deployments, server resources, traffic history, recent traffic, GitHub changes and CI, repository, Langfuse trace metadata, accounts and configuration. No settings changes. Metrics periods are 1, 7 or 30 days; activity supports up to 90."""
         try:
+            await ctx.require_authority()
             ctx.admit()
-            if ADMIN_READ_CONTEXT.get() is not ctx: raise PermissionError()
+            if ctx.native_read_only and source not in {"activity","resources","traffic_history","traffic","railway"}:
+                return {"state":"unavailable","reason":"Operations source outside native telemetry scope."}
             secret=os.getenv("DRAGONZPYDER_ADMIN_TOKEN","")
             if len(secret)<40: return {"state":"unavailable","reason":"Operations integration unconfigured."}
             params={"source":source,"days":str(days),"project":project}
@@ -162,6 +175,7 @@ def build_admin_surface_tools():
                 headers={"authorization":"Bearer "+secret,"x-dz-admin-actor":ctx.actor,"cookie":""},timeout=35,follow_redirects=False)
             response.raise_for_status()
             result=response.json()
+            await ctx.require_authority()
             ctx.sources.append({"label":"Operations: "+source,"route":"#"+source,"observed_at":result.get("retrieved_at")})
             projection=bounded_projection(result,maximum=12000)
             await ctx.retain("operations","#"+source,projection)
@@ -173,16 +187,20 @@ def build_admin_surface_tools():
     async def surface_admin_saved_investigations(investigation_id: str = "") -> dict:
         """List your own archived administrator investigations, or read one exact investigation UUID. These are historical reports, not refreshed evidence. No other administrator's reports are exposed."""
         try:
+            await ctx.require_authority()
             ctx.admit()
-            if ADMIN_READ_CONTEXT.get() is not ctx: raise PermissionError()
+            if ctx.native_read_only:
+                raise PermissionError()
             from admin_records import investigations
             result=await investigations(ctx.actor,UUID(investigation_id) if investigation_id else None)
+            await ctx.require_authority()
             ctx.sources.append({"label":"Saved investigations","route":"#investigations"})
             return bounded_projection(result) if result is not None else {"state":"unavailable","reason":"Investigation not found."}
         except Exception:
             return {"state":"unavailable","reason":"Investigation archive unavailable or invalid ID."}
 
-    return (surface_admin_evidence,surface_admin_usage,surface_admin_model_calls,surface_admin_operations,surface_admin_saved_investigations)
+    reads=(surface_admin_evidence,surface_admin_usage,surface_admin_model_calls,surface_admin_operations)
+    return reads if ctx.native_read_only else (*reads,surface_admin_saved_investigations)
 
 ADMIN_SURFACE=SurfaceDefinition(name="admin",product="admin",modalities=frozenset({"text"}),
     tool_factory=build_admin_surface_tools,

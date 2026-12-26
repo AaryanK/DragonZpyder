@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import asyncio
 from datetime import datetime, timezone
 
 from deepagents import FilesystemPermission, create_deep_agent
@@ -370,25 +371,42 @@ def early_gateway_compaction(model, backend):
 
 
 def correlated_tool_dispatch(telemetry):
-    """Bind a single actual tool call to its authorized request; no replay."""
+    """Bind one actual admitted callback to its trusted operation ID; no replay."""
     from langchain.agents.middleware import wrap_tool_call
-    from .inference_telemetry import operation_context,tool_operation_id
+    from .inference_telemetry import operation_context,tool_operation_id,current_operation_id
     from .tool_outcomes import tool_outcome
+    from .run_telemetry import safe_exception_code,safe_exception_kind,safe_tool_error_code
+    from time import monotonic
     @wrap_tool_call
     async def correlate(request,handler):
         operation=tool_operation_id(request.tool_call.get("id"))
+        parent=current_operation_id()
+        # ToolCallRequest.tool is the server-resolved callable. An unknown model
+        # proposed name is not a registered capability or authoritative label.
+        name=getattr(getattr(request,"tool",None),"name",None)
         token=operation_context.set(operation)
+        started=monotonic()
+        def error_code(value):
+            try:return safe_tool_error_code(value)
+            except Exception:return None
+        def exception_fields(error):
+            try:return {"error_code":safe_exception_code(error),"exception_kind":safe_exception_kind(error)}
+            except Exception:return {"error_code":"internal_error"}
         try:
             if telemetry is not None:
-                telemetry.record_boundary("tool_dispatch","attempted")
+                telemetry.record_boundary("tool_dispatch","attempted",trace_tool=name,trace_parent=parent)
             result=await handler(request)
             if telemetry is not None:
                 outcome=tool_outcome(result)
-                telemetry.record_boundary("tool_dispatch",outcome if outcome in {"returned","failed","unknown"} else "unknown")
+                telemetry.record_boundary("tool_dispatch",outcome if outcome in {"returned","failed","unknown","approval_required"} else "unknown",
+                    duration_ms=(monotonic()-started)*1000,trace_tool=name,trace_parent=parent,
+                    error_code=error_code(result) if outcome in {"failed","unknown"} else None,
+                    effect_certainty="receipt_observed" if outcome=="returned" else "unknown")
             return result
-        except BaseException:
+        except BaseException as error:
             if telemetry is not None:
-                telemetry.record_boundary("tool_dispatch","unconfirmed")
+                telemetry.record_boundary("tool_dispatch","unconfirmed",trace_tool=name,trace_parent=parent,
+                    duration_ms=(monotonic()-started)*1000,**exception_fields(error))
             raise
         finally:
             operation_context.reset(token)
@@ -485,13 +503,20 @@ def bounded_inference_recovery(telemetry=None):
                     result = await handler(attempt)
                 finally:
                     operation_context.reset(token)
-            except Exception as exc:
+            except asyncio.CancelledError:
                 if retrying and telemetry is not None:
-                    telemetry.record_boundary("model_provider_retry","unconfirmed")
-                    telemetry.record_retry(operation,retry_number,"unconfirmed",retry_reason,certainty)
+                    telemetry.record_boundary("model_provider_retry","cancelled",operation_id=operation)
+                    telemetry.record_retry(operation,retry_number,"cancelled",retry_reason,"unknown")
+                raise
+            except Exception as exc:
                 code = inference_failure_code(exc)
                 repair = code in {"INFERENCE_OUTPUT_LIMIT_REACHED", "INFERENCE_INVALID_TOOL_ARGUMENTS",
                                   "INFERENCE_TOOL_BATCH_REJECTED"}
+                if retrying and telemetry is not None:
+                    settlement="failed" if repair else "unconfirmed"
+                    effect="not_dispatched" if repair else "unknown"
+                    telemetry.record_boundary("model_provider_retry",settlement,operation_id=operation,effect_certainty=effect)
+                    telemetry.record_retry(operation,retry_number,settlement,retry_reason,effect)
                 if repair:
                     if remaining_repairs <= 0 or repairs >= 2:
                         raise
@@ -530,10 +555,10 @@ def bounded_inference_recovery(telemetry=None):
                 certainty="not_dispatched" if repair else "unknown"
                 if telemetry is not None:
                     telemetry.record_retry(operation,retry_number,"attempted",retry_reason,certainty)
-                    telemetry.record_boundary("model_provider_retry","attempted")
+                    telemetry.record_boundary("model_provider_retry","attempted",operation_id=operation)
                 continue
             if retrying and telemetry is not None:
-                telemetry.record_boundary("model_provider_retry","returned")
+                telemetry.record_boundary("model_provider_retry","returned",operation_id=operation,effect_certainty="receipt_observed")
                 telemetry.record_retry(operation,retry_number,"returned",retry_reason,certainty)
             return result
 
