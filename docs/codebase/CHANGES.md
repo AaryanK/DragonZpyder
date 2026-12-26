@@ -8,6 +8,9 @@
 - `api/agent_platform/mcp_durable_grants.py`: Prevent a reviewed connector grant from being installed after any concurrent DAG attempt has been claimed.
 - `api/tests/test_native_dag_postgres.py`: Test concurrent real managed MCP broker fixtures, owner isolation, reviewed native read routing and non-pure expired attempt fencing.
 - `web/frontend/src/WorkflowReview.jsx`: Preserve graph review of mixed reviewed chains without claiming pure-only execution or treating proposal as a receipt.
+- `web/frontend/src/transcript-store.js`: Accept server-pinned finite mixed DAG proposals with exact connector and Computer scope, while rejecting unpinned or substituted scopes client-side.
+- `web/frontend/scripts/test-workflow-fixtures.mjs`: Cover correctly pinned mixed graph review acceptance and mismatched authority shape rejection.
+- `web/frontend/tests/native-routing.spec.js`: Exercise natural chat request to server-authored mixed review, visible selected scope and actual dataflow before explicit confirmation.
 
 No production flag, schema, service or budget change; mixed execution remains a staged draft.
 

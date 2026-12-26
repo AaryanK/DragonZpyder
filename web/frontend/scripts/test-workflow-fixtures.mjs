@@ -63,3 +63,19 @@ test("DAG workflow review accepts exact finite topology and rejects inconsistent
  assert.equal(validWorkflowReview({...record,plan:{...plan,allow_computer:true}},rid,cid),false);
  assert.equal(validWorkflowReview({...record,plan:{...plan,execution_mode:"unknown"}},rid,cid),false);
 });
+
+test("mixed DAG review accepts server-pinned selected scope and rejects unpinned or substituted accounts",async()=>{
+ const {validWorkflowReview}=await import("../src/transcript-store.js");
+ const cid="00000000-0000-4000-8000-000000000255",rid="00000000-0000-4000-8000-000000000256",alias="c"+"1".repeat(30);
+ const phases=[{id:"mail",objective:"Read mail",depends_on:[],required_artifact_names:[],
+   tool_chain:{steps:[{id:"read",tool:"invoke_tool",arguments:{provider_id:alias,tool_name:"list",schema_sha256:"b".repeat(64),arguments:{}}}],result:{source:"read",path:["result"]}}},
+  {id:"compute",objective:"Analyse it",depends_on:["mail"],required_artifact_names:[],
+   tool_chain:{steps:[{id:"python",tool:"computer_python",arguments:{code:"print(1)"}}],result:{source:"python",path:["result"]}}}];
+ const plan={request_id:rid,conversation_id:cid,objective:"Mixed DAG",execution_mode:"dag_v1",start_after_minutes:1,
+   attachment_ids:[],mcp_connection_ids:[alias],allow_computer:true,phases,capability_contracts:{invoke_tool:"c".repeat(64),computer_python:"d".repeat(64)}};
+ const record={kind:"finite",digest:"a".repeat(64),expires_at:new Date().toISOString(),plan};
+ assert.equal(validWorkflowReview(record,rid,cid),true);
+ for(const patch of [{capability_contracts:{}},{mcp_connection_ids:["c"+"2".repeat(30)]},{allow_computer:false},{allow_media:true}]){
+   assert.equal(validWorkflowReview({...record,plan:{...plan,...patch}},rid,cid),false);
+ }
+});

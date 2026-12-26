@@ -4934,3 +4934,47 @@ test("owner-authorized history link opens exact chat and highlights unique match
   await expect(page.getByText("This conversation is not available in your current chat list. Search your chats again.")).toBeVisible();
   expect(calls).not.toContain("/dz/v2/personal/conversations/"+absent+"/messages");
 });
+
+test("natural mixed workflow request shows pinned graph scope and actual bound data before confirmation",async({page})=>{
+ const cid="00000000-0000-4000-8000-000000000287",alias="c"+"1".repeat(30);
+ const phases=[
+   {id:"mail",objective:"Read email",depends_on:[],required_artifact_names:[],required_tool_steps:["read"],
+    tool_chain:{steps:[{id:"read",tool:"invoke_tool",arguments:{provider_id:alias,tool_name:"list",schema_sha256:"b".repeat(64),arguments:{}}}],result:{source:"read",path:["result"]}}},
+   {id:"events",objective:"Read calendar",depends_on:[],required_artifact_names:[],required_tool_steps:["read"],
+    tool_chain:{steps:[{id:"read",tool:"invoke_tool",arguments:{provider_id:alias,tool_name:"calendar",schema_sha256:"b".repeat(64),arguments:{}}}],result:{source:"read",path:["result"]}}},
+   {id:"analyse",objective:"Analyze both with Python",depends_on:["mail","events"],required_artifact_names:[],required_tool_steps:["python"],
+    tool_chain:{steps:[
+      {id:"mail_json",tool:"workflow_json",bindings:{value:{source:"phase:mail",path:["output"]}}},
+      {id:"event_json",tool:"workflow_json",bindings:{value:{source:"phase:events",path:["output"]}}},
+      {id:"python",tool:"computer_python",arguments:{code:"print(1)"}}],result:{source:"python",path:["result"]}}}
+ ];
+ const stored=[];
+ let sent=[];
+ await page.context().addCookies([{name:"__Host-dz_csrf",value:"test",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
+ await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+ await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{request_ledger_enabled:true,agent_stream_enabled:true,automatic_tools_enabled:true,durable_workflows_enabled:true,durable_dag_preview_enabled:true}}));
+ await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+ await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{id:"mixed-dag-owner",display_name:"Workflow fixture"}}));
+ await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id:cid,title:"Mixed workflow"}]}}));
+ await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+ await page.route("**/dz/v2/personal/conversations/"+cid+"/messages",r=>r.fulfill({json:{messages:stored}}));
+ await page.route("**/dz/v2/personal/chat/stream",r=>{
+   const body=r.request().postDataJSON();sent.push(body);
+   const record={kind:"finite",cron:null,digest:"a".repeat(64),expires_at:new Date(Date.now()+600000).toISOString(),
+     plan:{request_id:body.request_id,conversation_id:cid,objective:"Analyze email and calendar",execution_mode:"dag_v1",start_after_minutes:1,
+       phases,attachment_ids:[],mcp_connection_ids:[alias],allow_computer:true,capability_contracts:{
+         invoke_tool:"c".repeat(64),workflow_json:"d".repeat(64),computer_python:"e".repeat(64)}}};
+   stored.push({role:"user",content:body.message},{role:"assistant",content:"Review the workflow",widget_request_id:body.request_id,workflow_draft:record});
+   return r.fulfill({contentType:"text/event-stream",body:"data: "+JSON.stringify({type:"done",response:{dispatch:"dragonzpyder_first_party",conversation_id:cid,request_id:body.request_id,status:"completed",message:"Review the workflow",workflow_draft:record}})+"\n\n"});
+ });
+ await page.goto("/app");
+ await page.locator("#message-input").fill("Read my latest email and calendar at the same time, then analyze them with Python tomorrow.");
+ await page.locator("#composer").evaluate(form=>form.requestSubmit());
+ const review=page.getByRole("region",{name:"Review workflow proposal"});
+ await expect(review).toBeVisible();
+ await expect(review.getByText("Uses actual output from Step 1, Step 2",{exact:true})).toBeVisible();
+ await expect(review.getByText(/1 selected app connections · Computer allowed/)).toBeVisible();
+ await expect(review.getByRole("region",{name:"Workflow dependency graph"}).locator(".fe15-graph-node")).toHaveCount(3);
+ await expect(review.getByRole("button",{name:"Confirm schedule"})).toBeEnabled();
+ expect(sent).toHaveLength(1);expect(sent[0].message).not.toContain("confirm workflow");
+});
