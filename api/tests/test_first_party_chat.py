@@ -435,7 +435,7 @@ def test_authenticated_reduced_chat_admission_is_request_scoped(monkeypatch):
     assert {t.name for t in natural["memory_tools"]}=={"memory_search"}
     assert ("history","admitted","explicit_request") in admissions
     request.app.state.personal_appearance_ready=True
-    appearance=check("Change my UI and fonts")
+    appearance=check("modify my appearance")
     assert [t.name for t in appearance["product_tools"]]==["platform"]
     assert appearance["client_surface"]=="web" and appearance["computer_run"] is None
     assert ("appearance","admitted","explicit_request") in admissions
@@ -446,6 +446,9 @@ def test_authenticated_reduced_chat_admission_is_request_scoped(monkeypatch):
     assert {tool.name for tool in application["product_tools"]} == {
         "shared_applications_list", "shared_application_get"}
     assert application["memory_tools"] == [] and application["client_surface"] is None
+    surface = check("Make me a little monthly budget I can adjust right here. Income is $1500, rent $600, groceries $250 and transport $100. I want to change the amounts myself and see what I have left.")
+    assert surface["native_presentation_only"] is True and surface["computer_run"] is None
+    assert surface["native_admission"]["genui"] == ("admitted","explicit_request")
     surface = check("Show a native GenUI chart.")
     assert surface["client_surface"] == "web" and not surface["product_tools"]
     request.headers["x-dz-client-surface"] = "android"
@@ -836,4 +839,66 @@ def test_history_tool_invalid_limit_and_blank_query_are_correctable(monkeypatch)
             assert "limit 1–5" in message and not called
         result=await tool.ainvoke({"query":" DragonZpyder ","limit":3})
         assert result["status"]=="available" and called==[("DragonZpyder",3)]
+    asyncio.run(run())
+
+def test_plain_native_routes_are_scoped_and_direct_checkpoint_has_zero_model_calls(monkeypatch):
+    from agent_platform import platform_capabilities as p,first_party_chat as native
+    from agent_platform.harness import build_computer_harness
+    from agent_platform.run_telemetry import RunTelemetry
+    from agent_platform.personal_inventory import inventory_intent
+    from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
+    from langchain_core.messages import AIMessage,HumanMessage
+    from langgraph.checkpoint.memory import InMemorySaver
+    from uuid import uuid4
+    import asyncio,json
+    assert p.appearance_intent("modify my appearance")
+    assert p.appearance_preset("Can you change my chat UI to look more beautiful and make the text easier to read? Let me preview it first.")=="readable"
+    assert p.appearance_preset("Customize my chat theme to dark mode")=="dark"
+    assert p.appearance_preset("Switch to dark mode")=="dark"
+    for prompt in ["Modify my appearance in a photo","change my website interface","Do not modify my appearance","modify my theme and email it", "modify my appearance on an external project","change my UI and write a poem"]:
+        assert not p.appearance_intent(prompt)
+    for prompt in ["Make me a monthly budget I can adjust right here. I want to change the amounts myself.", "Build a budget where I can change expenses and see the balance in this chat", "Give me an editable comparison table here"]:
+        assert p.inline_presentation_intent(prompt)
+    for prompt in ["Make me an adjustable budget.xlsx Excel file","Make a chart in Python I can adjust here","Create a weekly budget and email me the editable table","Do not show an interactive budget here","Explain what a budget means"]:
+        assert not p.inline_presentation_intent(prompt)
+    assert p.direct_read_capability("How much storage do I have left?",inventory=inventory_intent("How much storage do I have left?"),web=True)=="personal.files.usage"
+    assert p.direct_read_capability("Show me my files",inventory=inventory_intent("Show me my files"),web=True) is None
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED","0")
+    class Model(FakeMessagesListChatModel):
+        def bind_tools(self,tools,**kwargs):return self
+    class DB:
+        cancelled=False
+        async def fetchval(self,*args):return self.cancelled
+    async def run():
+        allowed=True
+        async def auth(changing):
+            assert changing is False
+            if not allowed:raise PermissionError("revoked")
+        rid=uuid4();receipts=[];db=DB();telemetry=RunTelemetry()
+        bindings=p.personal_surface_bindings(target="settings",web_surface=True,authorize=auth,receipts=receipts,request_id=rid)
+        tool=p.platform_tool(bindings,authorize=auth,default_read="personal.surface.open")
+        model=Model(responses=[AIMessage(content="Next ordinary answer")])
+        graph=build_computer_harness(model,InMemorySaver(),product_tools=[tool])
+        config={"configurable":{"thread_id":"direct-test"},"callbacks":[telemetry]}
+        result=await native._direct_checkpointed_platform_turn(graph,tool,"personal.surface.open","Take me to my settings","Take me to my settings",config,db,"owner-a",rid,None,authorize=auth)
+        assert result["answer"]=="Your Personal navigation is ready: Settings."
+        assert result["status"]=="completed" and len(receipts)==1
+        state=await graph.aget_state(config)
+        assert state.next==()
+        assert [m.type for m in state.values["messages"]]==["human","ai","tool","ai"]
+        assert state.values["messages"][1].response_metadata["dz_native_dispatch"]=="server_selected_read"
+        assert json.loads(state.values["messages"][2].content)["receipt"]==receipts[0]
+        trace=telemetry.snapshot(status="completed")
+        assert trace["model_returned"]==0 and trace["model_failed"]==0 and trace["tool_returned"]==1
+        follow=await graph.ainvoke({"messages":[HumanMessage(content="A different question")]},config)
+        assert follow["messages"][-1].content=="Next ordinary answer"
+        assert any(m.id==native.checkpoint_turn_id(rid) for m in follow["messages"])
+        bad=await tool.ainvoke({"name":"platform","id":"invalid-native","type":"tool_call","args":{"operation":"invoke","capability":"personal.surface.open","arguments":{"target":"admin"}}},config={"callbacks":[telemetry]})
+        err=json.loads(bad.content)
+        assert err["error_code"]=="invalid_arguments" and err["validation_field"]=="arguments"
+        assert len(receipts)==1 and "admin" not in bad.content
+        assert any(x.get("error_code")=="invalid_arguments" for x in telemetry.snapshot(status="incomplete")["call_observations"])
+        allowed=False
+        with pytest.raises(PermissionError):
+            await native._direct_checkpointed_platform_turn(graph,tool,"personal.surface.open","Open settings","Open settings",config,db,"owner-a",uuid4(),None,authorize=auth)
     asyncio.run(run())

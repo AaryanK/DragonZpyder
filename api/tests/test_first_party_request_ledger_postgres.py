@@ -957,11 +957,13 @@ def test_native_navigation_appearance_foreground_graph_ledger(monkeypatch):
                     fixture_owner=owner,app=SimpleNamespace(state=SimpleNamespace(agent_runtime=SimpleNamespace(_checkpointer=saver),
                         personal_appearance_ready=True,mcp_connections=Manager(),http=None)))
                 for prompt,kind in (("Take me to my settings","personal.surface.open"),
-                                    ("Change my UI and fonts","personal.appearance.preview")):
+                                    ("modify my appearance","personal.appearance.preview")):
                     rid=uuid4();payload=native.ChatInput(message=prompt,request_id=rid)
                     result=await native._chat_owned(payload,request,owner)
                     cid=UUID(result["conversation_id"]);cids.append(cid)
                     assert result["status"]=="completed" and result["objective_verified"] is False
+                    assert result["model_route"]=="native_direct"
+                    assert result["execution_telemetry"]["model_returned"]==0 and result["execution_telemetry"]["tool_returned"]==1
                     receipt=result["platform_receipts"][0]
                     assert receipt["capability"]==kind and receipt["request_id"]==str(rid)
                     assert receipt["effect_certainty"]=="not_applicable"

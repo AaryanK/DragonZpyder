@@ -6404,3 +6404,19 @@ Production acceptance after PR #387 showed repeated schema failures, including p
 ## 2026-12-26 — Library quota compatibility and visual review
 - `web/frontend/src/NativeFileLibrary.jsx`: Render authoritative quota estimates only when server reports valid counters; compact truthful unavailable/reading status preserves files layout on older servers. Maintain existing card size presentation and show precise binary units in quota.
 - `web/frontend/tests/native-routing.spec.js`: Preserve the sixteen screenshot gate; explicitly assert unknown quota in legacy fixture and actual full quota/value/mobile overflow in supported fixture.
+
+## 2026-12-26 — Natural native routing and deterministic direct reads
+- `api/agent_platform/first_party_chat.py`: Direct unambiguous native reads use actual scoped tools and canonical owner-bound checkpoint, no provider inference. Native inline and appearance routing; explicit review.
+- `api/agent_platform/foreground_recovery.py`: Mirror native-only inline, file and appearance admission in recovery ceilings.
+- `api/agent_platform/harness.py`: Exclude unrelated research tools for native-only editable inline views.
+- `api/agent_platform/platform_capabilities.py`: Natural appearance, inline, HTML file-open scope and typed platform validation envelopes, safe exact-read default.
+- `api/agent_platform/request_trace.py`: Fixed native platform field/rule/phase and Library error codes.
+- `api/agent_platform/run_telemetry.py`: Typed fixed platform diagnostic receipts from actual callbacks, no argument payload.
+- `api/agent_platform/tool_outcomes.py`: Classify native Library unavailable/ambiguous/unsupported as failed reads.
+- `api/agent_platform/surfaces/web.py`: Allow only reviewed appearance preset enum, explicit revision save.
+- `api/tests/test_first_party_chat.py`: Natural wording, zero model inference, real checkpoint continuity and argument rejection.
+- `api/tests/test_first_party_request_ledger_postgres.py`: Verify direct native route through real owner scoped PostgreSQL ledger.
+- `api/tests/test_shared_artifacts.py`: Exact natural cross-chat Library filename regression.
+- `web/frontend/src/AppearanceSettings.jsx`: Local reviewed draft presets on account revision, explicit save.
+- `web/frontend/src/GenerativeUI.jsx`: Validate only reviewed preset enum and render authenticated preview.
+- `web/frontend/tests/native-routing.spec.js`: Readable local preview and explicit CAS, HTML native Library preview and linked copy.

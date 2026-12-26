@@ -568,7 +568,7 @@ def bounded_inference_recovery(telemetry=None):
 from .mcp_primitive import MCP_PRIMITIVE_NAMES, unified_mcp_tool
 
 
-def build_computer_harness(model, checkpointer, *, computer_run=None, computer_artifacts=None, telemetry=None, delegated_tools=None, workflow_tools=None, workflow_observe=None, workflow_discover=None, research_source_records=None, research_source_persist=None, memory_tools=None, product_tools=None, media_run=None, client_surface=None, native_admission=None, attachment_tools=None):
+def build_computer_harness(model, checkpointer, *, computer_run=None, computer_artifacts=None, telemetry=None, delegated_tools=None, workflow_tools=None, workflow_observe=None, workflow_discover=None, research_source_records=None, research_source_persist=None, memory_tools=None, product_tools=None, media_run=None, client_surface=None, native_admission=None, attachment_tools=None, native_presentation_only=False):
     """Compose the single-agent Personal profile over an admitted workspace."""
     from langchain.agents.middleware import wrap_model_call, wrap_tool_call
     from langchain_core.messages import ToolMessage
@@ -631,7 +631,7 @@ def build_computer_harness(model, checkpointer, *, computer_run=None, computer_a
     # Public research is an independently gated, scoped API capability. It does
     # not require a running Computer and never grants the Computer network access.
     research_tools = []
-    if os.getenv("DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED") == "1":
+    if not native_presentation_only and os.getenv("DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED") == "1":
         from .web_research import scoped_research_tools, MAX_SEARCHES_PER_RUN, MAX_FETCHES_PER_RUN
         bound = scoped_research_tools(research_source_records, persist_source=research_source_persist, telemetry=telemetry)
         research_tools = bound[:2] if os.getenv("DRAGONZPYDER_AGENT_WEB_FETCH_ENABLED") == "1" else bound[:1]
