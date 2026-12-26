@@ -1,5 +1,9 @@
 # Codebase change records
 
+## 2026-12-26 — Review new human-only route inventory
+
+- `docs/codebase/HUMAN_CAPABILITY_PARITY.json`: Review and classify additional native HTTP endpoints as human or runtime protocol only; no implicit model authority or permission change.
+
 ## 2026-12-26 — Qualify admin integration with native platform and history capabilities
 
 - `.github/workflows/dragonzpyder-api.yml`: Combine both API test lists without dropping conversation-title, workflow, structured-trace and existing contract checks; include owner-only native admin authorization/revocation tests in normal CI.
