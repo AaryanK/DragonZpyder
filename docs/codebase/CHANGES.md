@@ -6433,3 +6433,5 @@ Production acceptance after PR #387 showed repeated schema failures, including p
 
 
 - `api/agent_platform/surfaces/web.py`: Explicitly preserve no model-supplied preferences or actions; allow only the fixed reviewed local preset selector before user Save.
+
+- `web/frontend/src/workspace-controller.js`: Show unavailable history links once as a persistent notice rather than duplicating the same status in a toast.

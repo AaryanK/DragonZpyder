@@ -409,7 +409,7 @@ async function loadConversations({ restoreLatest = false, passive = false } = {}
           if(state.session!==session||loadVersion!==historyLoadVersion||state.selectionVersion!==viewVersion||lifetime.signal.aborted)return;
           if(error?.status===401)return showAuth();
           const message=error?.status===404?"This conversation is not available to your current account. Search your chats again.":"Conversation link could not be verified. Retry the link or search your chats.";
-          showMessages();setTranscriptNotice(message);showToast(message,5000);return;
+          showMessages();setTranscriptNotice(message);return;
         }
       }
       if(candidate&&state.session===session&&state.selectionVersion===viewVersion&&!state.conversationId&&!state.sending){
