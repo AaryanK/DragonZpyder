@@ -40,9 +40,23 @@ class ProjectNameArguments(BaseModel):
     name: str = Field(min_length=1,max_length=80)
 
 
-def platform_tool(bindings,*,authorize):
+def platform_tool(bindings,*,authorize,default_read=None):
     """Trusted composition only; discovery and invocation have separate checks."""
     from langchain_core.tools import tool,ToolException
+    import json
+    from .request_trace import native_validation_details
+    class NativePlatformToolError(ToolException):
+        def __init__(self,code,message,field=None,rule=None):
+            self.code=code;self.field=field;self.rule=rule
+            super().__init__(message)
+    def tool_error(error):
+        if not isinstance(error,NativePlatformToolError):
+            return json.dumps({"status":"failed","error_code":"tool_unavailable","effect_certainty":"not_dispatched","message":"Native platform call rejected."})
+        return json.dumps({"status":"failed","error_code":error.code,"effect_certainty":"not_dispatched","message":str(error),
+            **({"validation_field":error.field,"validation_rule":error.rule,"validation_phase":"handler"} if error.field else {})})
+    def schema_error(error):
+        return json.dumps({"status":"failed","error_code":"native_tool_schema_invalid","effect_certainty":"not_dispatched",
+            "message":"Invalid native platform operation or arguments",**(native_validation_details(error,"platform") or {})})
     bound={}
     for binding in bindings:
         if (not isinstance(binding,PlatformBinding) or binding.capability_id in bound
@@ -51,6 +65,9 @@ def platform_tool(bindings,*,authorize):
             raise ValueError("Invalid platform binding")
         bound[binding.capability_id]=binding
 
+    if default_read is not None and (default_read not in bound or bound[default_read].effect!="read" or bound[default_read].arguments is not EmptyArguments):
+        raise ValueError("Default native action must be a scoped empty-argument read")
+
     def descriptor(item):
         return {"capability":item.capability_id,"description":item.description,
                 "effect":item.effect,"arguments_schema":item.arguments.model_json_schema(),
@@ -58,7 +75,7 @@ def platform_tool(bindings,*,authorize):
                     "requirement":item.write_requirement} if item.effect=="write" else {})}
 
     @tool("platform")
-    async def platform(operation:Literal["discover","describe","invoke"],
+    async def platform(operation:Literal["discover","describe","invoke"]|None=None,
                        capability:str|None=None,arguments:dict[str,Any]|None=None)->dict:
         """Use DragonZpyder's own platform features, not an external connected app.
         Discover the bound capabilities or describe one for the exact schema.
@@ -81,24 +98,33 @@ def platform_tool(bindings,*,authorize):
         try:
             await authorize(False)
         except Exception:
-            raise ToolException("Native platform authorization unavailable") from None
+            raise NativePlatformToolError("local_permission_denied","Native platform authorization unavailable") from None
         args={} if arguments is None else arguments
+        # Only a server-selected empty-argument read may default to invocation.
+        # Missing operations for other bindings discover/describe, not mutate.
+        if operation is None:
+            if default_read and capability in (None,default_read) and not args:
+                operation="invoke";capability=default_read
+            else:
+                operation="describe" if capability is not None else "discover"
+        if operation=="invoke" and capability is None and default_read and not args:
+            capability=default_read
         if operation=="discover":
             if capability is not None or args:
-                raise ToolException("Discover accepts no capability or arguments")
+                raise NativePlatformToolError("invalid_arguments","Discover accepts no capability or arguments","capability" if capability is not None else "arguments","unsupported")
             return {"status":"available","scope":"dragonzpyder_personal",
                     "capabilities":[descriptor(item) for item in bound.values()]}
         item=bound.get(capability)
         if item is None:
-            raise ToolException("Native capability unavailable in this authorized request")
+            raise NativePlatformToolError("tool_unavailable","Native capability unavailable in this authorized request","capability","unsupported")
         if operation=="describe":
             if args:
-                raise ToolException("Describe accepts no invocation arguments")
+                raise NativePlatformToolError("invalid_arguments","Describe accepts no invocation arguments","arguments","unsupported")
             return {"status":"available",**descriptor(item)}
         try:
             parsed=item.arguments.model_validate(args)
         except ValidationError:
-            raise ToolException("Invalid native capability arguments; inspect its schema") from None
+            raise NativePlatformToolError("invalid_arguments","Invalid native capability arguments; inspect its schema","arguments","invalid_shape") from None
         if item.effect=="write" and not item.write_authorized:
             return {"status":"failed","effect_certainty":"not_dispatched","error_code":"authorization_required",
                     "capability":item.capability_id,"message":item.write_requirement or "Explicit user authorization required"}
@@ -123,8 +149,12 @@ def platform_tool(bindings,*,authorize):
         return {"status":"confirmed" if item.effect=="write" else "available",
                 "capability":item.capability_id,**result}
 
-    platform.handle_tool_error=True
-    platform.handle_validation_error="Invalid native platform operation or arguments"
+    platform.description += "\nBound capabilities (server-selected): "+", ".join(
+        item.capability_id+" "+str(item.arguments.model_json_schema().get("properties",{})) for item in bound.values())
+    if default_read:
+        platform.description += "\nThis turn's exact scoped read is "+default_read+". Invoke directly with operation=invoke, capability="+default_read+", arguments={}; discovery is optional."
+    platform.handle_tool_error=tool_error
+    platform.handle_validation_error=schema_error
     return platform
 
 
@@ -190,12 +220,12 @@ _SURFACE_TARGETS = {
     "connected apps": "connections", "approvals": "approvals",
 }
 _APPEARANCE_REQUEST = re.compile(
-    r"\b(?:change|customi[sz]e|personalize|adjust|set|update|edit|preview|show|make|switch|read|check)\b"
+    r"\b(?:change|customi[sz]e|personalize|adjust|set|update|edit|modify|improve|redesign|style|preview|show|make|switch|read|check)\b"
     r"[^.!?]{0,120}\b(?:my\s+(?:(?:dragonzpyder|chat|account)\s+)?(?:ui|appearance|theme|fonts?|interface|workspace appearance)"
-    r"|(?:dragonzpyder(?:'s)?|chat|account)\s+(?:appearance|ui|theme|fonts?)|appearance (?:editor|preview))\b",
+    r"|(?:dragonzpyder(?:'s)?|chat|account)\s+(?:appearance|ui|theme|fonts?|interface|text|look)|appearance (?:editor|preview))\b",
     re.I,
 )
-_EXTERNAL_APPEARANCE = re.compile(r"\b(?:website|source code|external|project|react|css|html|component|repository|github|file|send|email|gmail|calendar|schedule|workflow|research|upload|download)\b",re.I)
+_EXTERNAL_APPEARANCE = re.compile(r"\b(?:website|source code|external|project|react|css|html|javascript|component|repository|github|files?|send|email|gmail|calendar|schedule|workflow|research|upload|download|photo|avatar|face|image|picture|clothes|outfit|body|hair|write|compose|generate|delete|connect|search)\b",re.I)
 _NEGATED_OR_MIXED = re.compile(r"\b(?:do not|don't|never|without|if|suppose|example|hypothetical|then|also)\b",re.I)
 
 
@@ -207,9 +237,39 @@ def surface_target(message):
 
 def appearance_intent(message):
     """Only account UI requests, never an arbitrary website-design objective."""
-    return bool(isinstance(message,str) and _APPEARANCE_REQUEST.search(message)
+    return bool(isinstance(message,str) and (_APPEARANCE_REQUEST.search(message) or re.fullmatch(
+        r"(?:please\s+)?(?:switch|turn|set|use|enable|preview)\s+(?:to\s+)?(?:dark|light) (?:mode|theme)[.!?]?",message.strip(),re.I))
                 and not _EXTERNAL_APPEARANCE.search(message)
                 and not _NEGATED_OR_MIXED.search(message))
+
+_INLINE_TARGET = re.compile(r"\b(?:budget|calculator|comparison|worksheet|table|dashboard|form|chart|planner|tracker|expenses|spending|income)\b",re.I)
+_INLINE_CONTROL = re.compile(r"\b(?:interactive|editable|adjustable|adjust|edit|change|tweak|modify|update|play with|enter|fill in|drag|slider|switch|myself|what i have left|see what i have left|recalculat\w*|live totals?|live balance|see (?:how|what) (?:it|that) changes)\b",re.I)
+_INLINE_SCOPE = re.compile(r"\b(?:right here|in (?:this|the|my) chat|inside (?:this|the|my) chat|in place|inline|on this screen|here|myself|interactive|editable|adjustable|live)\b",re.I)
+_INLINE_MIXED = re.compile(r"\b(?:csv|xlsx|excel|google sheets?|spreadsheet file|download|upload|attachment|html|javascript|python|code|script|website|repository|computer|external|gmail|calendar|email|schedule|workflow|send|share|publish|file|read my|do not|don't|never|without|if|suppose|example|hypothetical)\b",re.I)
+def inline_presentation_intent(message):
+    """Direct editable in-chat view, not an external file or execution grant."""
+    return bool(isinstance(message,str) and len(message)<=1600 and _INLINE_TARGET.search(message)
+                and _INLINE_CONTROL.search(message) and _INLINE_SCOPE.search(message)
+                and not _INLINE_MIXED.search(message))
+
+def appearance_preset(message):
+    if not appearance_intent(message):return None
+    if re.search(r"\b(?:easier to read|more readable|readable|larger (?:font|text)|bigger (?:font|text)|(?:font|text) (?:larger|bigger)|increase (?:the )?(?:font|text) size)\b",message,re.I):return "readable"
+    if re.search(r"\b(?:dark mode|dark theme)\b",message,re.I):return "dark"
+    if re.search(r"\b(?:light mode|light theme)\b",message,re.I):return "light"
+    if re.search(r"\b(?:beautiful|modern|calm|clean|minimal|elegant)\b",message,re.I):return "calm"
+    return None
+
+def direct_read_capability(message,*,target=None,appearance=False,inventory=None,file_intent=None,web=False):
+    if target and web:return "personal.surface.open"
+    if appearance and web:
+        if re.match(r"^(?:please\s+)?(?:show|read|check)\b",message.strip(),re.I) and not re.search(r"\b(?:preview|edit|change|adjust|modify)\b",message,re.I):
+            return "personal.appearance.get"
+        return "personal.appearance.preview"
+    if web and file_intent and file_intent[0] in {"open","preview","edit"}:return "personal.files.open"
+    if inventory and inventory.files and inventory.native_only and not inventory.tasks and re.search(r"\b(?:storage|quota|capacity)\b",message,re.I):
+        if not re.search(r"\b(?:and|also|then|projects?|memory|list|find|search|files?)\b",message,re.I):return "personal.files.usage"
+    return None
 
 
 def recall_only_intent(message):
@@ -320,8 +380,8 @@ def personal_inventory_bindings(*,owner,db_factory,authorize,intent,files_ready)
 
 # An exact named file in the current foreground request is the content grant.
 # Neither a model-provided file ID nor a prior inventory grants content access.
-_FILE_ACTION = re.compile(r"^\s*(?:please\s+)?(read|preview|open|edit|show|summarize)\s+(?:me\s+)?(?:the\s+)?(?:my\s+)?(?:personal\s+)?(?:file\s+(?:named|called)\s+|file\s+)?(.+?)\s*(?:from my (?:files|library))?\s*[!?]?\s*$", re.I)
-_FILE_SUFFIXES = {"txt","md","csv","json","docx","xlsx","pptx"}
+_FILE_ACTION = re.compile(r"^\s*(?:please\s+)?(?:(?:can|could|would) you\s+)?(read|preview|open|edit|show|summarize)\s+(?:me\s+)?(?:the\s+)?(?:my\s+)?(?:personal\s+)?(?:file\s+(?:named|called)\s+|file\s+)?(.+?)\s*(?:file\s+)?(?:i (?:just )?(?:made|created|generated|uploaded|saved)(?: in (?:another|the previous|my previous) chat)?\s*)?(?:so i can (?:edit|preview|view|read|open) (?:it )?(?:right )?here\s*)?(?:from my (?:files|library))?\s*[.!?]?\s*$", re.I)
+_FILE_SUFFIXES = {"txt","md","csv","json","html","docx","xlsx","pptx"}
 def file_content_intent(message):
     if not isinstance(message,str) or len(message)>300:
         return None
@@ -346,16 +406,17 @@ def personal_file_content_bindings(*,owner,db_factory,authorize,intent,receipts,
                 WHERE owner_id=$1 AND filename=$2 AND storage_state='ready'
                 ORDER BY id LIMIT 2""",owner,name)
             if len(rows)!=1:
-                return {"status":"ambiguous" if rows else "not_found","message":"Choose the exact file in your Personal Library; no file contents were read."}
+                return {"status":"ambiguous" if rows else "not_found","error_code":"native_file_ambiguous" if rows else "native_file_not_found","effect_certainty":"not_applicable","message":"Choose the exact file in your Personal Library; no file contents were read."}
             row=rows[0]
             suffix=name.rsplit(".",1)[-1].lower()
             office=suffix in {"docx","xlsx","pptx"}
             allowed={"text/plain","text/markdown","text/csv","application/json","application/octet-stream"}
+            if suffix=="html":allowed={"text/plain","text/html","application/octet-stream"}
             if office:
                 from .artifact_formats import MIME
                 allowed={MIME[suffix]}
             if row["content_type"] not in allowed or row["byte_count"]>(1048576 if office else 65536):
-                return {"status":"unsupported","message":"This format or size is outside the bounded Personal file reader. No contents were read."}
+                return {"status":"unsupported","error_code":"native_file_unsupported","effect_certainty":"not_applicable","message":"This format or size is outside the bounded Personal file reader. No contents were read."}
             info,data=await artifacts.get(db,owner=owner,file_id=row["id"])
         await authorize(False)
         content={}
@@ -372,14 +433,14 @@ def personal_file_content_bindings(*,owner,db_factory,authorize,intent,receipts,
                     fields.append({"label":label,"value":value,"type":field["type"]})
                 content={"fields":fields,"limited":bool(source.get("limited") or len(fields)<len(source["package_fields"]))}
             except Exception:
-                return {"status":"unsupported","message":"Office package could not be safely inspected; original remains available."}
+                return {"status":"unsupported","error_code":"native_file_unsupported","effect_certainty":"not_applicable","message":"Office package could not be safely inspected; original remains available."}
         else:
             try:
                 value=data.decode("utf-8")
                 if "\x00" in value:raise ValueError("Binary data")
                 content={"text":value}
             except (ValueError,UnicodeError):
-                return {"status":"unsupported","message":"Not bounded UTF-8 text."}
+                return {"status":"unsupported","error_code":"native_file_unsupported","effect_certainty":"not_applicable","message":"Not bounded UTF-8 text."}
         await authorize(False)
         evidence={**info,"editable_source":bool(row["editable_source"]),"integrity_verified":True}
         receipt={"capability":"personal.files.open","request_id":str(request_id),"status":"read_verified",

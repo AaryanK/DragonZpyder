@@ -2666,6 +2666,30 @@ test("native appearance widget previews locally and saves only an explicit revis
  await expect(page.getByRole("region",{name:"Unsafe editor",exact:true})).toHaveCount(0);
 });
 
+test("native appearance preset previews readable draft and saves only explicit patch",async({page})=>{
+ const cid="00000000-0000-4000-8000-000000000231",rid="00000000-0000-4000-8000-000000000232";
+ const fence=d=>["\x60\x60\x60dz-ui",JSON.stringify(d),"\x60\x60\x60"].join("\n");
+ let snapshot={revision:1,preferences:{theme:"light",accent:"#ed7a3c",font:"system",fontScale:100,density:"comfortable",glow:100}},writes=[];
+ await page.context().addCookies([{name:"__Host-dz_csrf",value:"test",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
+ await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+ await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{request_ledger_enabled:true}}));
+ await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+ await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{id:"appearance-preset-owner",display_name:"Appearance fixture"}}));
+ await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id:cid,title:"Customize"}]}}));
+ await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+ await page.route("**/dz/v2/personal/conversations/"+cid+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",widget_request_id:rid,content:fence({version:7,type:"appearance_editor",title:"Readable preview",preset:"readable"})+"\n\n"+fence({version:7,type:"appearance_editor",title:"Unsafe preset",preset:"arbitrary CSS"})}]}}));
+ await page.route("**/dz/v2/personal/appearance",r=>{if(r.request().method()==="PATCH"){const b=r.request().postDataJSON();writes.push(b);expect(b.expected_revision).toBe(snapshot.revision);snapshot={revision:snapshot.revision+1,preferences:{...snapshot.preferences,...b.patch}};}return r.fulfill({json:snapshot});});
+ await page.goto("/app");
+ const widget=page.getByRole("region",{name:"Readable preview",exact:true});
+ await expect(widget.getByRole("slider",{name:/Font size/})).toHaveValue("115");
+ await expect(widget.getByText("Workspace preview",{exact:true})).toBeVisible();
+ await expect(page.getByRole("region",{name:"Unsafe preset",exact:true})).toHaveCount(0);
+ expect(writes).toHaveLength(0);
+ await widget.getByRole("button",{name:"Save appearance"}).click();
+ await expect.poll(()=>writes.length).toBe(1);
+ expect(writes[0]).toEqual({expected_revision:1,patch:{font:"google_inter",fontScale:115,density:"spacious",glow:50}});
+});
+
 
 test("unconfirmed workflow stop prevents another mutation until a fresh read",async({page})=>{
  const id="00000000-0000-4000-8000-000000000241";let stops=0;
@@ -5297,12 +5321,13 @@ test("Project folder deletion reviews impact, blocks dependencies, rejects stale
  await panel.getByRole("button",{name:"Back to chat"}).click();await expect(page.getByText("Retained chat content",{exact:true})).toBeVisible();
 });
 
-for(const mode of ["verified","wrong-request"]){
+for(const mode of ["verified","wrong-request","verified-html"]){
  test("native named file offers real revision editor: "+mode,async({page})=>{
   const cid="00000000-0000-4000-8000-000000000071",id="00000000-0000-4000-8000-000000000081",copy="00000000-0000-4000-8000-000000000082";
   const {createHash}=await import("node:crypto");
   const digest=text=>createHash("sha256").update(text).digest("hex");
-  const original={id,filename:"notes.txt",direction:"upload",size:5,content_type:"text/plain",sha256:digest("hello"),integrity_verified:true,editable_source:false};
+  const html=mode==="verified-html",filename=html?"monthly_budget.html":"notes.txt",body=html?"<p>hello</p>":"hello",edited=html?"<p>world</p>":"world",prompt=html?"Open the monthly_budget.html file I just made so I can edit it here.":"edit notes.txt";
+  const original={id,filename,direction:html?"generated":"upload",size:Buffer.byteLength(body),content_type:html?"text/html":"text/plain",sha256:digest(body),integrity_verified:true,editable_source:false};
   let copies=[],writes=0;
   await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
   await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{native_chat_enabled:true,request_ledger_enabled:true,artifacts_enabled:true}}));
@@ -5314,28 +5339,29 @@ for(const mode of ["verified","wrong-request"]){
   await page.route("**/dz/v2/personal/goals",r=>r.fulfill({json:{goals:[]}}));
   await page.route("**/dz/v2/personal/projects",r=>r.fulfill({json:{projects:[]}}));
   await page.route("**/dz/v2/personal/files",r=>r.fulfill({json:{files:[original,...copies],next_offset:null}}));
-  await page.route("**/dz/v2/personal/files/"+id,r=>r.fulfill({body:"hello",contentType:"text/plain"}));
+  await page.route("**/dz/v2/personal/files/"+id,r=>r.fulfill({body,contentType:original.content_type}));
   await page.route("**/dz/v2/personal/files/"+id+"/revisions",r=>{
     writes++;const b=r.request().postDataJSON();
     expect(b.expected_parent_sha256).toBe(original.sha256);
-    expect(b.text).toBe("world");
-    const revision={...original,id:copy,filename:b.filename,sha256:digest("world"),parent_artifact_id:id};
+    expect(b.text).toBe(edited);
+    const revision={...original,id:copy,filename:b.filename,size:Buffer.byteLength(edited),content_type:"text/plain",sha256:digest(edited),parent_artifact_id:id};
     copies.push(revision);return r.fulfill({json:revision});
   });
   await page.route("**/dz/v2/personal/chat",r=>{
-    const b=r.request().postDataJSON();expect(b.message).toBe("edit notes.txt");
+    const b=r.request().postDataJSON();expect(b.message).toBe(prompt);
     return r.fulfill({json:{conversation_id:cid,request_id:b.request_id,dispatch:"dragonzpyder_first_party",status:"completed",
       message:"Verified your file.",platform_receipts:[{capability:"personal.files.open",request_id:mode==="wrong-request"?cid:b.request_id,
           status:"read_verified",effect_certainty:"not_applicable",file:original,editor_available:true}]}});
   });
   await page.context().addCookies([{name:"__Host-dz_csrf",value:"test-csrf",url:"https://127.0.0.1:5189",secure:true,sameSite:"Lax"}]);
   await page.goto("/app");await expect(page.locator("#message-input")).toBeEditable();
-  await page.locator("#message-input").fill("edit notes.txt");await page.locator("#composer").evaluate(f=>f.requestSubmit());
+  await page.locator("#message-input").fill(prompt);await page.locator("#composer").evaluate(f=>f.requestSubmit());
   await expect(page.getByText("Verified your file.",{exact:true})).toBeVisible();
-  if(mode==="wrong-request"){await expect(page.getByRole("button",{name:"Open editor for notes.txt"})).toHaveCount(0);expect(writes).toBe(0);return;}
-  await page.getByRole("button",{name:"Open editor for notes.txt"}).click();
+  if(mode==="wrong-request"){await expect(page.getByRole("button",{name:"Open editor for "+filename})).toHaveCount(0);expect(writes).toBe(0);return;}
+  await page.getByRole("button",{name:"Open editor for "+filename}).click();
+  if(html){const frame=page.locator("iframe[title=\"monthly_budget.html preview\"]");await expect(frame).toHaveAttribute("sandbox","");}
   await page.getByRole("button",{name:"Edit a copy",exact:true}).click();
-  await page.getByRole("textbox",{name:"Edit text copy"}).fill("world");
+  await page.getByRole("textbox",{name:"Edit text copy"}).fill(edited);
   expect(writes).toBe(0);
   await page.getByRole("button",{name:"Save edited copy",exact:true}).click();
   await expect(page.getByText(/Saved a separate copy:/)).toBeVisible();

@@ -6,6 +6,8 @@ are not independent outcome receipts or authoritative billing records.
 """
 from __future__ import annotations
 
+import json
+
 from collections import Counter
 from hashlib import sha256
 from threading import Lock
@@ -701,8 +703,17 @@ class RunTelemetry(BaseCallbackHandler):
                     for value in values:
                         if len(target)<200:
                             target.add(sha256(value.encode()).digest())
+        validation=None
+        if outcome in {"failed","unknown"} and getattr(output,"name",None)=="platform":
+            try:
+                raw=json.loads(output.content) if isinstance(output.content,str) and len(output.content)<4000 else {}
+                if (isinstance(raw,dict) and raw.get("effect_certainty")=="not_dispatched"
+                        and raw.get("validation_field") in {"operation","capability","arguments","unknown"}
+                        and raw.get("validation_rule") in _FIXED_FIELDS["validation_rule"]):
+                    validation=NativeArgumentError("native_tool_schema_invalid",raw["validation_field"],raw["validation_rule"],"Native platform validation failed",phase=raw.get("validation_phase","handler"))
+            except (ValueError,TypeError,AttributeError):pass
         self._finish(run_id,outcome,error_code=safe_tool_error_code(output) if outcome in {"failed","unknown"} else None,
-                     tool_name=getattr(output,"name",None),call_id=getattr(output,"tool_call_id",None))
+                     tool_name=getattr(output,"name",None),call_id=getattr(output,"tool_call_id",None),validation_error=validation)
 
     def requested_source_evidence(self, prompt):
         """Compare explicitly requested public HTTPS URLs with direct read receipts.
