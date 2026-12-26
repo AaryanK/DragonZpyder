@@ -24,6 +24,7 @@ _STAGES = frozenset({
     "retry","objective_outcome","ledger_persistence","scope_final",
     "model_escalation","model_provider_fallback","model_provider_retry","pure_discovery_cache",
     "memory_retrieval","history_retrieval","history_candidates_scanned","history_candidates_unavailable",
+    "native_input_validation","native_context_read","native_chats_search",
     "history_coverage_truncated","history_context_exposure","mcp_describe","mcp_invoke","mcp_discovery","computer_admission",
     "computer_readiness","computer_allocate","computer_execute","computer_cleanup",
     "computer_warm_claim","memory_context_exposure","attachment_context_exposure",
@@ -42,7 +43,7 @@ _HEX = re.compile(r"^[0-9a-f]{32}$")
 _DIGEST = re.compile(r"^[0-9a-f]{64}$")
 _FIXED_TOOLS = frozenset({
     "platform","workflow","describe_workflow_engine","mcp","ls","read_file","write_file","edit_file","glob","grep","write_todos","task","eval",
-    "web_search","web_fetch","inspect_attachment","memory_search","user_history_search","user_chats_search",
+    "web_search","web_fetch","inspect_attachment","memory_search","user_history_search","user_chats_search","user_context_get","user_chat_rename",
     "workflow_state_count","discover_workflow_tools","discover_events","schedule_workflow",
     "schedule_cron_workflow","prepare_event_workflow","confirm_workflow","confirm_cron_workflow",
     "confirm_event_workflow","inspect_workflow","stop_workflow","inspect_cron_workflow",
@@ -70,6 +71,10 @@ _NUMERIC_FIELDS = frozenset({"message_bytes","attachment_count","model_call_sequ
     "tool_results_bytes","tool_definitions_bytes"})
 _BOOLEAN_FIELDS = frozenset({"objective_verified","persisted","schema_fingerprint_available"})
 _FIXED_FIELDS = {
+    "validation_field": {"query","limit","section","unknown"},
+    "validation_rule": {"missing","wrong_type","empty","too_long","out_of_range","unsupported","extra_field","invalid_shape"},
+    "validation_phase": {"tool_schema","handler"},
+    "context_section": {"profile","session","apps","appearance","memory","project","project_attention"},
     "modality": {"text","voice"},
     "family": {"model","platform","workflow","user_history_search","user_chats_search","computer_capability","mcp_capability","artifact_capability","other",
         "memory","history","genui","shared_app","media_image","media_vision","media_speech",
@@ -82,6 +87,53 @@ _FIXED_FIELDS = {
         "platform_unavailable","surface_unsupported","feature_disabled","not_relevant","not_ready",
         "reduced_profile","missing_binding","other"},
 }
+
+
+# These codes and fields are authored by the native schema/handlers, never
+# copied from an exception string, input value, provider or model payload.
+_NATIVE_ARGUMENT_CODES=frozenset({"native_history_query_invalid","native_history_limit_invalid",
+    "native_chat_query_invalid","native_chat_limit_invalid","native_context_section_invalid","native_tool_schema_invalid"})
+_NATIVE_STATE_CODES=frozenset({"native_history_not_ready","native_history_consent_disabled",
+    "native_context_not_ready","native_history_no_matches"})
+_NATIVE_VALIDATION_TOOLS={
+    "user_history_search": {"query","limit"},
+    "user_chats_search": {"query","limit"},
+    "user_context_get": {"section"},
+    "memory_search": {"query","limit"},
+}
+
+class NativeArgumentError(ValueError):
+    """Fixed source-level validation receipt; the public message stays generic."""
+    def __init__(self, code, field, rule, message):
+        super().__init__(message)
+        self.code=code if code in _NATIVE_ARGUMENT_CODES else "native_tool_schema_invalid"
+        self.field=field if field in _FIXED_FIELDS["validation_field"] else "unknown"
+        self.rule=rule if rule in _FIXED_FIELDS["validation_rule"] else "invalid_shape"
+
+def native_validation_details(error,tool_name):
+    if tool_name not in _NATIVE_VALIDATION_TOOLS:
+        return None
+    if isinstance(error,NativeArgumentError):
+        return {"validation_field":error.field if error.field in _NATIVE_VALIDATION_TOOLS[tool_name] else "unknown",
+                "validation_rule":error.rule,"validation_phase":"handler"}
+    # Pydantic location keys can be arbitrary input. Only the exact top-level
+    # fields of reviewed native tools may cross this telemetry boundary.
+    from pydantic import ValidationError
+    if not isinstance(error,ValidationError):
+        return None
+    try:
+        errors=error.errors(include_input=False,include_context=False,include_url=False)
+        first=errors[0] if errors else {}
+        loc=first.get("loc",())
+        field=loc[0] if len(loc)==1 and isinstance(loc[0],str) and loc[0] in _NATIVE_VALIDATION_TOOLS[tool_name] else "unknown"
+        kind=first.get("type")
+        rule={"missing":"missing","string_type":"wrong_type","int_type":"wrong_type",
+            "int_parsing":"wrong_type","string_too_short":"empty","string_too_long":"too_long",
+            "greater_than":"out_of_range","less_than":"out_of_range","greater_than_equal":"out_of_range",
+            "less_than_equal":"out_of_range","literal_error":"unsupported","extra_forbidden":"extra_field"}.get(kind,"invalid_shape")
+        return {"validation_field":field,"validation_rule":rule,"validation_phase":"tool_schema"}
+    except Exception:
+        return {"validation_field":"unknown","validation_rule":"invalid_shape","validation_phase":"tool_schema"}
 
 
 def enabled():

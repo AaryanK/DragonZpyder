@@ -390,3 +390,27 @@ test("structured trace shows scoped exact event relationships and preserves the 
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1)).toBe(true);
  await expect(page.getByRole("group",{name:"Execution checkpoint map"})).toBeVisible();
 });
+
+
+test("causal brief shows exact first native validation and distinguishes response receipt from objective",async({page})=>{
+ await mockAdmin(page);
+ const attempt="99999999-9999-4999-8999-999999999999",op="e".repeat(32);
+ await page.route("**/admin/api/evidence?**",route=>{
+   const view=new URL(route.request().url()).searchParams.get("view");
+   if(view!=="request")return route.fallback();
+   return route.fulfill({json:{view,request_id:id,sources:{
+     requests:available([{...record,response_stored:true,response_delivered:true,objective_completed:false}]),
+     structured_request_trace:available([
+      {event_id:"n1",attempt_id:attempt,ordinal:1,stage:"native_input_validation",outcome:"failed",tool_name:"user_history_search",operation_id:op,reason_code:"native_history_limit_invalid",effect_certainty:"not_dispatched",metadata_json:'{"validation_field":"limit","validation_rule":"out_of_range","validation_phase":"handler"}'},
+      {event_id:"n2",attempt_id:attempt,ordinal:2,stage:"tool_callback",outcome:"failed",tool_name:"user_history_search",operation_id:op,reason_code:"invalid_arguments"}
+     ]),subsystem_boundaries:available([{source:"chat",sequence:1,stage:"native_input_validation",outcome:"failed",operation_id:op,error_code:"native_history_limit_invalid"}]),
+     native_capability_admission:available([{family:"history",outcome:"admitted",reason:"explicit_request"}])},inference:{recorded_calls:0,observations:[]}}});
+ });
+ await page.goto("/admin.html#evidence/request/"+id);
+ const brief=page.getByRole("region",{name:"First observed request issue"});
+ await expect(brief.getByText("History limit rejected",{exact:true})).toBeVisible();
+ await expect(brief.getByText("Field: limit · Rule: out_of_range · Phase: handler",{exact:true})).toBeVisible();
+ await expect(brief.getByText(/Client received.*Objective.*Not completed/)).toBeVisible();
+ await expect(brief.getByText("history · admitted",{exact:true})).toBeVisible();
+ await expect(brief.getByText(/Use an integer from 1 to 5/)).toBeVisible();
+});

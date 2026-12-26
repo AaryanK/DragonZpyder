@@ -15,7 +15,8 @@ from langchain_core.callbacks import BaseCallbackHandler
 
 from .tool_outcomes import tool_outcome
 from .inference_telemetry import current_operation_id, tool_operation_id
-from .request_trace import TraceEvents, fixed_tool, valid_operation
+from .request_trace import (TraceEvents, fixed_tool, valid_operation, NativeArgumentError,
+    native_validation_details,_NATIVE_ARGUMENT_CODES,_NATIVE_STATE_CODES,_FIXED_FIELDS)
 
 _MAX_ACTIVE = 256
 _MAX_OBSERVATIONS = 256
@@ -43,6 +44,7 @@ _COMPUTER_NONZERO_HINTS = {name: "computer_" + name for name in (
     "browser_binary_missing", "headless_display", "python_module_missing", "native_library_error", "workspace_capacity", "offline_network", "browser_launch_failed", "permission_or_policy", "memory_allocation", "syntax_error", "python_import_error", "path_missing", "command_missing", "command_not_executable"
 )}
 _DIAGNOSTIC_CODES = _DIAGNOSTIC_CODES | frozenset(_COMPUTER_NONZERO_HINTS.values())
+_DIAGNOSTIC_CODES = _DIAGNOSTIC_CODES | _NATIVE_ARGUMENT_CODES | _NATIVE_STATE_CODES
 _DIAGNOSTIC_TOOLS=frozenset({"prepare_mcp_action","create_workspace_document","describe_mcp_action","invoke_tool","describe_tool","web_search","web_fetch","verify_source_excerpt","inspect_workspace_document","ls","glob","grep","read_file","write_file","edit_file"})
 
 def safe_tool_error_code(output):
@@ -117,7 +119,7 @@ _GRAPH_EXCEPTION_KIND = {
     "CancelledError":"cancelled_error", "TimeoutError":"timeout_error",
     "GraphRecursionError":"graph_recursion_error", "GraphInterrupt":"graph_interrupt",
     "InvalidUpdateError":"invalid_graph_update", "InvalidStateError":"invalid_graph_state",
-    "ToolException":"tool_exception", "PermissionError":"permission_error",
+    "ToolException":"tool_exception", "PermissionError":"permission_error", "NativeArgumentError":"validation_error",
     "CapabilityHubError":"capability_hub_error",
     "HTTPException":"http_exception", "UndefinedTableError":"database_schema_error",
     "UndefinedColumnError":"database_schema_error", "InterfaceError":"database_interface_error",
@@ -133,6 +135,7 @@ def safe_exception_code(error):
     import httpx
     from .gateway_protocol import AgentProtocolError
     from .computer_run import ComputerAdmissionDenied
+    if isinstance(error,NativeArgumentError):return error.code
     if isinstance(error,(AgentProtocolError,ComputerAdmissionDenied)):
         code=error.code
         if isinstance(code,str) and code in _DIAGNOSTIC_CODES:return code
@@ -401,11 +404,12 @@ class RunTelemetry(BaseCallbackHandler):
         if outcome!="not_requested":
             self.trace_record("capability_admission",outcome,metadata={"family":family,"admission_reason":reason})
 
-    def record_boundary(self,stage,outcome,*,duration_ms=None,result_count=None,connection_key=None,score_count=None,mean_score=None,resource_id=None,error_code=None,operation_id=None,trace_tool=None,trace_parent=None,exception_kind=None,effect_certainty="unknown"):
+    def record_boundary(self,stage,outcome,*,duration_ms=None,result_count=None,connection_key=None,score_count=None,mean_score=None,resource_id=None,error_code=None,operation_id=None,trace_tool=None,trace_parent=None,exception_kind=None,effect_certainty="unknown",validation_metadata=None):
         # Fixed operational codes only. No raw errors, content, account IDs,
         # connector aliases, computer commands, or model-generated labels.
         if stage not in {"model_escalation","model_provider_fallback","model_provider_retry","pure_discovery_cache",
                          "memory_retrieval","history_retrieval","history_candidates_scanned","history_candidates_unavailable",
+                         "native_input_validation","native_context_read","native_chats_search",
                          "history_coverage_truncated","history_context_exposure","mcp_describe","mcp_invoke","mcp_discovery",
                          "computer_admission","computer_readiness","computer_allocate","computer_execute","computer_cleanup",
                          "computer_warm_claim","memory_context_exposure","attachment_context_exposure","semantic_memory_retrieval","tool_dispatch",
@@ -420,6 +424,10 @@ class RunTelemetry(BaseCallbackHandler):
         key=connection_key if stage in {"mcp_describe","mcp_invoke"} and isinstance(connection_key,str) and re.fullmatch(r"[0-9a-f]{64}",connection_key) else None
         scored=score_count if stage=="semantic_memory_retrieval" and type(score_count) is int and 0<=score_count<=100000 else None
         score=mean_score if stage=="semantic_memory_retrieval" and type(mean_score) in (float,int) and math.isfinite(mean_score) and -1e6<=mean_score<=1e6 else None
+        safe_native={key:value for key,value in (validation_metadata if isinstance(validation_metadata,dict) else {}).items()
+            if stage in {"native_input_validation","native_context_read","native_chats_search","history_retrieval"}
+            and key in {"validation_field","validation_rule","validation_phase","context_section"}
+            and isinstance(value,str) and value in _FIXED_FIELDS[key]}
         with self._lock:
             self._boundary_sequence+=1
             if len(self._boundaries)>=128:
@@ -434,13 +442,14 @@ class RunTelemetry(BaseCallbackHandler):
                 "score_count":scored,"mean_backend_score":round(score,6) if score is not None else None,
                 "operation_id":valid_operation(operation_id) or current_operation_id(),
                 "error_code":error_code if isinstance(error_code,str) and error_code in _DIAGNOSTIC_CODES else None,
-                "resource_id":resource_id if isinstance(resource_id,str) and re.fullmatch(r"[0-9a-f]{32}",resource_id) else None})
+                "resource_id":resource_id if isinstance(resource_id,str) and re.fullmatch(r"[0-9a-f]{32}",resource_id) else None,
+                **safe_native})
         if stage=="computer_readiness" or (stage=="computer_admission" and outcome=="denied"):
             effect_certainty="not_dispatched"
         self.trace_record(stage,outcome,operation_id=operation_id,parent_operation_id=trace_parent,
                           tool_name=trace_tool,duration_ms=duration,
                           reason_code=error_code,exception_kind=exception_kind,
-                          effect_certainty=effect_certainty,metadata={"result_count":count})
+                          effect_certainty=effect_certainty,metadata={"result_count":count,**safe_native})
 
     def record_retry(self,operation_id,attempt,outcome,reason_code,effect_certainty):
         import re
@@ -581,7 +590,7 @@ class RunTelemetry(BaseCallbackHandler):
         name=(serialized or {}).get("name") or kwargs.get("name")
         self._start(run_id,"tool",tool_family(name),kwargs.get("parent_run_id"),tool_name=name)
 
-    def _finish(self,run_id,status,usage=None,proposed_count=None,error_code=None,tool_name=None,call_id=None,exception_kind=None):
+    def _finish(self,run_id,status,usage=None,proposed_count=None,error_code=None,tool_name=None,call_id=None,exception_kind=None,validation_error=None):
         with self._lock:
             started=self._active.pop(run_id,None)
             if started is None:
@@ -617,13 +626,20 @@ class RunTelemetry(BaseCallbackHandler):
                 else:
                     self._input_tokens+=usage[0]
                     self._output_tokens+=usage[1]
+        validation=native_validation_details(validation_error,tool_name) if validation_error is not None and kind=="tool" else None
+        # Only an actual reviewed schema error changes the callback taxonomy.
+        if validation and validation["validation_phase"]=="tool_schema":
+            self.record_boundary("native_input_validation","failed",operation_id=operation,trace_tool=tool_name,
+                error_code="native_tool_schema_invalid",exception_kind=exception_kind,
+                effect_certainty="not_dispatched",validation_metadata=validation)
         self.trace_record(kind+"_callback",status,operation_id=operation,tool_name=tool_name,
                           callback_id=run_id,parent_callback_id=parent,capability_ref=capability_ref,
                           use_current_operation=kind=="model",
                           duration_ms=elapsed/1_000_000,reason_code=error_code,
                           exception_kind=exception_kind,metadata={"family":family,
                               "proposed_tool_count":proposed_count,
-                              **({"input_tokens":usage[0],"output_tokens":usage[1]} if usage else {})},
+                              **({"input_tokens":usage[0],"output_tokens":usage[1]} if usage else {}),
+                              **(validation or {})},
                           effect_certainty="receipt_observed" if status=="returned" else "unknown")
 
     def on_llm_end(self,response,*,run_id,**kwargs):
@@ -730,7 +746,7 @@ class RunTelemetry(BaseCallbackHandler):
                     "semantic_claims_verified":False}
 
     def on_tool_error(self,error,*,run_id,**kwargs):
-        self._finish(run_id,"failed",error_code=safe_exception_code(error),exception_kind=safe_exception_kind(error))
+        self._finish(run_id,"failed",error_code=safe_exception_code(error),exception_kind=safe_exception_kind(error),validation_error=error)
 
     def journal_observations(self):
         # Only fixed callback fields, no ancestry IDs or content. The writer

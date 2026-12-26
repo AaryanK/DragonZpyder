@@ -704,6 +704,16 @@ function RequestCheckpointTrace({data,requestId}){
  </section>;
 }
 const REASON_GUIDANCE={
+ native_history_query_invalid:["History query rejected","Use a nonempty search phrase no longer than 400 characters; do not retry the same invalid input."],
+ native_history_limit_invalid:["History limit rejected","Use an integer from 1 to 5; split independent topics into bounded calls."],
+ native_chat_query_invalid:["Conversation title query rejected","Use a nonempty title search term no longer than 200 characters."],
+ native_chat_limit_invalid:["Conversation search limit rejected","Use an integer from 1 to 20."],
+ native_context_section_invalid:["Unknown native context section","Inspect the reviewed user-context schema and choose an allowed section."],
+ native_tool_schema_invalid:["Native tool arguments failed schema validation","Correct the recorded schema field or shape before retrying; no call was dispatched."],
+ native_history_consent_disabled:["History recall consent is disabled","Do not search private history. The account owner can review consent in Settings."],
+ native_history_not_ready:["History retrieval was unavailable","Check recall service readiness and checkpoint binding; no history matches were returned."],
+ native_context_not_ready:["Native context unavailable","Check the corresponding native service and permission or readiness flags."],
+ invalid_arguments:["Invalid arguments","Inspect the typed validation checkpoint for a field and rule. Without those details, the source of rejection is unknown."],
  mcp_consent_denied:["Consent was denied","Review the pending consent or connected-app permissions with the account owner."],
  mcp_scope_mismatch:["The granted scopes do not cover this capability","Inspect the connection’s allowed scopes; reconnect only if required."],
  mcp_token_refresh_failed:["The connected account token could not be refreshed","Inspect the saved connection before requesting reauthorization."],
@@ -744,6 +754,32 @@ function StructuredRequestTrace({report}){
  </section>;
 }
 
+// Retained observations are not a causal graph: sequence is comparable only
+// within the exact attempt/receipt. Do not guess a global first failure or
+// infer the user's objective from a callback success.
+function FirstObservedRequestIssue({reports}){
+ const trace=rowsAvailable(reports.structured_request_trace),groups=new Map();
+ for(const row of trace){if(!row.attempt_id||row.stage==="title_generation")continue;const group=groups.get(row.attempt_id)||[];group.push(row);groups.set(row.attempt_id,group);}
+ const failures=new Set(["failed","denied","unknown","unconfirmed","cancelled"]);
+ const first=[...groups.entries()].flatMap(([attempt,entries])=>{const sorted=[...entries].sort((a,b)=>Number(a.ordinal)-Number(b.ordinal));const row=sorted.find(r=>failures.has(r.outcome));return row?[{...row,attempt}]:[]});
+ const legacy=rowsAvailable(reports.subsystem_boundaries),legacyGroups=new Map();
+ for(const row of legacy){const key=[row.source,row.goal_id,row.phase,row.recorded_at].join("|");const group=legacyGroups.get(key)||[];group.push(row);legacyGroups.set(key,group);}
+ const legacyIssues=[...legacyGroups.values()].flatMap(entries=>{const row=[...entries].sort((a,b)=>Number(a.sequence)-Number(b.sequence)).find(r=>failures.has(r.outcome));return row?[{...row,reason_code:row.error_code,legacy:true}]:[]});
+ // A structured issue and legacy boundary are independent unless they share
+ // an exact operation identity; show unmatched legacy evidence separately.
+ const linked=new Set(first.map(r=>r.operation_id).filter(Boolean));
+ const issues=[...first,...legacyIssues.filter(r=>!r.operation_id||!linked.has(r.operation_id))].slice(0,8);
+ const admission=rowsAvailable(reports.native_capability_admission),relevant=admission.filter(r=>r.outcome!=="not_requested");
+ const request=firstAvailable(reports.requests),delivery=firstAvailable(reports.browser_delivery);
+ const dispatch=firstAvailable(reports.tool_activity_summary);
+ function details(row){if(row.legacy)return row;try{return JSON.parse(row.metadata_json||"{}")||{};}catch{return {};}}
+ return <section aria-label="First observed request issue" className="admin-brief"><h4>First observed issue and next step</h4>
+ <p><strong>Response:</strong> {request.response_stored===true?"Stored":"Not confirmed"} · {request.response_delivered===true||delivery.client_received_at?"Client received":"Client receipt not confirmed"} · <strong>Objective:</strong> {request.objective_completed===true?"Verified complete":request.objective_completed===false?"Not completed in this response":"Not independently verified"}</p>
+ {issues.length?<div className="admin-brief-grid">{issues.map((row,index)=>{const meta=details(row),help=REASON_GUIDANCE[row.reason_code];return <article key={row.event_id||index}><strong>{help?.[0]||"Recorded "+String(row.outcome).replaceAll("_"," ")}</strong><p>{String(row.stage||"Unknown checkpoint").replaceAll("_"," ")}{row.tool_name?" · "+row.tool_name:""} · {row.reason_code||"Reason not recorded"}</p>{meta.validation_field&&<p>Field: {meta.validation_field} · Rule: {meta.validation_rule||"Not recorded"} · Phase: {meta.validation_phase||"Not recorded"}</p>}<small>{row.legacy?"Legacy receipt observation":"Attempt "+row.attempt.slice(0,12)+" · checkpoint "+row.ordinal}{row.duration_ms!=null?" · "+formatInteger(row.duration_ms)+" ms":""}{row.exception_kind?" · "+row.exception_kind:""}{row.operation_id?" · operation "+row.operation_id:" · operation not recorded"}{row.effect_certainty?" · effect "+row.effect_certainty.replaceAll("_"," "):""}</small><p>{help?.[1]||"Review the exact recorded checkpoint and effect certainty. Missing reason or receipt requires further evidence; do not blindly replay."}</p></article>;})}</div>:<p>No failed, denied or unresolved checkpoint was returned. This is not proof that the request succeeded.</p>}
+ {relevant.length>0?<><h5>Relevant capability admission</h5><div className="admin-dispatch-grid">{relevant.slice(0,12).map((row,i)=><div key={i}><strong>{row.family} · {row.outcome}</strong><p>{String(row.reason||"unknown").replaceAll("_"," ")}</p></div>)}</div></>:<p>{admission.length?"All returned native admission decisions were marked not requested by the router; this is not evidence that the user's intent did not require a tool.":"No native admission decisions were returned."}</p>}
+ <p className="data-note">{dispatch.observed_dispatch_ids>0?formatInteger(dispatch.observed_dispatch_ids)+" observed harness dispatch IDs.":"No exact harness dispatch ID was returned. Dispatch absence may reflect routing or incomplete capture."} An early issue may be recovered later. Observations from separate attempts or legacy receipts are not globally ordered; compare exact operation IDs and retry evidence.</p>
+ </section>;
+}
 function RequestDiagnosticBrief({reports}){
  const journal=rowsAvailable(reports.durable_execution_journal);
  const failed=journal.filter(r=>r.event==="callback_finished"&&r.kind==="tool"&&r.outcome==="failed").at(-1),last=journal.at(-1);
@@ -788,6 +824,7 @@ function RequestInvestigation({data,requestId,choose,askAboutRequest}){
  <section className={"admin-investigation admin-causal "+(observedFailure?"has-issue":approvalObserved?"has-approval":"")}><div className="admin-request-heading"><div><p className="admin-kicker">Diagnosis · retained evidence</p><h3>What happened?</h3></div><StatusPill tone={observedFailure?"attention":approvalObserved?"approval":"unverified"}>{observedFailure?"Needs attention":approvalObserved?"Approval observed":"Review evidence"}</StatusPill></div>
  {observedFailure?<><p className="admin-diagnosis-lead">Failed or denied tool operations were recorded.{issue.observed_denied_operations>0?" "+issue.observed_denied_operations+" denied operation(s).":""}{issue.observed_failed_operations>0?" "+issue.observed_failed_operations+" failed operation(s).":""}</p>
  {reasonGroups.size>0?<ul className="admin-cause-list">{[...reasonGroups.values()].slice(0,5).map(group=>{const help=REASON_GUIDANCE[group.reason];return <li key={group.stage+"|"+group.reason}><div><strong>{group.count} observed · {help?.[0]|| (group.reason==="Unknown reason"?"Exact reason was not recorded":"Recorded diagnostic code")}</strong><small>Stage: {group.stage} · Code: {group.reason}</small></div><p>{help?.[1]||"Inspect authorization or dispatch evidence at the recorded checkpoint. The exact cause and external effect are not established by this code alone."}</p></li>;})}</ul>:<p>Inspect the operation and callback evidence below; there is no exact correlated tool reason in this snapshot.</p>}</>:approvalObserved?<p className="admin-diagnosis-lead">Approval observations were recorded. Waiting for user approval is not a failed execution, and later approval is not confirmed by this request alone.</p>:diagnostics.length?<p className="admin-diagnosis-lead">{FAILURE_HELP[diagnostics[0].failure_category]||"A diagnostic record exists; the exact cause is not confirmed."}</p>:<p className="admin-diagnosis-lead">No matching request-level failure diagnostic was returned. This does not establish that the request succeeded.</p>}
+ <FirstObservedRequestIssue reports={reports}/>
  <RequestDiagnosticBrief reports={reports}/>
  {approvalObserved&&unconfirmed&&<p className="admin-callout">An approval observation and an unconfirmed result can coexist. Verify both before retrying; approval waiting alone is not a failure.</p>}
  {diagnostics.length>0&&<details className="admin-details"><summary>Request-level diagnostic notes</summary>{diagnostics.map((d,i)=><p key={i}>{FAILURE_HELP[d.failure_category]||"A diagnostic record exists; the exact cause is not confirmed."}{d.failure_stage?" Stage: "+d.failure_stage+".":""}{d.failure_code?" Recorded code: "+d.failure_code+".":""}{d.failure_kind?" Exception category: "+d.failure_kind.replaceAll("_"," ")+".":""}{d.diagnostic_disposition==="recovered_incomplete"?" Original failure retained after incomplete checkpoint recovery; a response was stored, not a verified successful objective.":""}</p>)}</details>}
