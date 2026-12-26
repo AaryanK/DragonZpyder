@@ -12,6 +12,7 @@ from typing import Any, Literal
 from uuid import UUID
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
+from .request_trace import NativeArgumentError, native_validation_details
 
 ContextSection = Literal["profile", "session", "apps", "appearance", "memory", "project", "project_attention"]
 GUIDANCE = (
@@ -101,7 +102,50 @@ class UserContext:
         except (ValueError,TypeError,AttributeError):return {}
         return {"web_link":"/app?conversation="+cid+("&message="+mid if mid else "")}
 
+    def _native_boundary(self,stage,outcome,started,tool,*,code=None,validation=None,count=None):
+        """Observation only; never change the result or authority of a read."""
+        try:
+            if self.telemetry is not None:
+                self.telemetry.record_boundary(stage,outcome,duration_ms=(monotonic()-started)*1000,
+                    result_count=count,error_code=code,trace_tool=tool,
+                    exception_kind="validation_error" if validation and "validation_field" in validation else None,
+                    effect_certainty="not_dispatched" if validation and "validation_field" in validation else "unknown",
+                    validation_metadata=validation)
+        except Exception:
+            pass
+
+    def _native_exception(self,stage,started,tool,error):
+        if self.telemetry is None:
+            return
+        try:
+            from .run_telemetry import safe_exception_code
+            validation=native_validation_details(error,tool)
+            if validation:
+                self._native_boundary("native_input_validation","failed",started,tool,code=safe_exception_code(error),validation=validation)
+            else:
+                code="local_permission_denied" if isinstance(error,PermissionError) else safe_exception_code(error)
+                self._native_boundary(stage,"denied" if isinstance(error,PermissionError) else "failed",started,tool,code=code)
+        except Exception:
+            pass
+
     async def get(self, section: ContextSection) -> dict:
+        started=monotonic()
+        try:
+            result=await self._get_impl(section)
+        except Exception as exc:
+            self._native_exception("native_context_read",started,"user_context_get",exc)
+            raise
+        unavailable=result.get("status")=="unavailable"
+        # An empty memory store is distinct from unavailable readiness:
+        # recall_available=False alone says neither whether consent nor a
+        # record existed; preserve that distinction by checking readiness.
+        unavailable=unavailable or section=="memory" and not self.memory_recall_ready
+        self._native_boundary("native_context_read","unknown" if unavailable else "returned",started,"user_context_get",
+            code="native_context_not_ready" if unavailable else None,
+            validation={"context_section":section} if section in ("profile","session","apps","appearance","memory","project","project_attention") else None)
+        return result
+
+    async def _get_impl(self,section: ContextSection) -> dict:
         await self.authorize()
         if section == "profile":
             async with self.identity_db() as db:
@@ -162,7 +206,7 @@ class UserContext:
             return {"status":"available",**result}
         if section == "project":
             return await self.project_snapshot()
-        raise ValueError("Unknown context section")
+        raise NativeArgumentError("native_context_section_invalid","section","unsupported","Unknown context section")
 
     async def project_snapshot(self) -> dict:
         """Read canonical project membership and recorded work, not a new goal store."""
@@ -240,14 +284,20 @@ class UserContext:
     async def search_history(self, query: str, limit: int = 5) -> dict:
         """Read only bounded prior user excerpts through the existing checkpoint."""
         started=monotonic()
-        result=await self._search_history_impl(query,limit)
+        try:
+            result=await self._search_history_impl(query,limit)
+        except Exception as exc:
+            self._native_exception("history_retrieval",started,"user_history_search",exc)
+            raise
         if self.telemetry is not None:
             # Strict fixed stage labels and counts only. No query, owner,
             # historical excerpts, message IDs or titles leave this facade.
             status=result.get("status")
             self.telemetry.record_boundary("history_retrieval",
                 {"available":"returned","disabled":"denied","unavailable":"unknown"}.get(status,"unknown"),
-                duration_ms=(monotonic()-started)*1000,result_count=len(result.get("matches",[])))
+                duration_ms=(monotonic()-started)*1000,result_count=len(result.get("matches",[])),
+                trace_tool="user_history_search",
+                error_code={"disabled":"native_history_consent_disabled","unavailable":"native_history_not_ready"}.get(status))
             if status=="available":
                 for stage,count in (("history_candidates_scanned",result["conversations_scanned"]),
                                     ("history_candidates_unavailable",result["unavailable"]),
@@ -257,8 +307,12 @@ class UserContext:
 
     async def _search_history_impl(self, query: str, limit: int) -> dict:
         await self.authorize()
-        if not isinstance(query,str) or not 1<=len(query.strip())<=400 or type(limit) is not int or not 1<=limit<=5:
-            raise ValueError("Use a specific history query and a limit of 1–5")
+        if not isinstance(query,str) or not 1<=len(query.strip())<=400:
+            rule="wrong_type" if not isinstance(query,str) else "empty" if not query.strip() else "too_long"
+            raise NativeArgumentError("native_history_query_invalid","query",rule,"Use a specific history query and a limit of 1–5")
+        if type(limit) is not int or not 1<=limit<=5:
+            raise NativeArgumentError("native_history_limit_invalid","limit","wrong_type" if type(limit) is not int else "out_of_range",
+                "Use a specific history query and a limit of 1–5")
         if not self.memory_recall_ready or self.history_reader is None:
             return {"status":"unavailable","matches":[]}
         from .memory import memory_settings
@@ -400,11 +454,21 @@ class UserContext:
                 "coverage":"Up to eight recent and four additional title-matched prior native conversations, last 60 materialized checkpoint messages each, six-second checkpoint-read budget, optional bounded local inference; user text only, excludes augmented and synthetic turns. Not exhaustive. Historical statements may be outdated."}
 
     async def search_chats(self, query: str, limit: int = 10) -> dict:
+        started=monotonic()
+        try:
+            result=await self._search_chats_impl(query,limit)
+        except Exception as exc:
+            self._native_exception("native_chats_search",started,"user_chats_search",exc)
+            raise
+        self._native_boundary("native_chats_search","returned",started,"user_chats_search",count=len(result["matches"]))
+        return result
+
+    async def _search_chats_impl(self,query,limit):
         await self.authorize()
         if not isinstance(query, str) or not 1 <= len(query.strip()) <= 200:
-            raise ValueError("Use a specific conversation title search term")
+            raise NativeArgumentError("native_chat_query_invalid","query","wrong_type" if not isinstance(query,str) else "empty" if not query.strip() else "too_long","Use a specific conversation title search term")
         if type(limit) is not int or not 1 <= limit <= 20:
-            raise ValueError("Conversation search limit must be 1–20")
+            raise NativeArgumentError("native_chat_limit_invalid","limit","wrong_type" if type(limit) is not int else "out_of_range","Conversation search limit must be 1–20")
         async with self.conversation_db() as db:
             rows = await db.fetch(
                 """SELECT id,title,updated_at FROM dz_first_party_conversations

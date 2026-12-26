@@ -82,3 +82,19 @@ pricing and retention qualification. Keep high-cardinality IDs in events,
 never metrics labels. Require machine-readable graph causality, explicit
 authority/effect/verification evidence, and independent request outcome
 before advertising a comprehensive observability product.
+
+
+## Causal native validation observations
+
+Native history and conversation search record reviewed query/limit validation
+failures at the source, before reads; reviewed Pydantic schema failures capture
+only a fixed field, rule and phase, and unknown dynamic fields are represented as
+unknown. Native context read, availability and consent outcomes are separate
+from a returned tool callback. Legacy boundary evidence includes the same
+fixed fields even when optional structured trace is off. No query value, input
+length contents, arbitrary exception string, returned history or secrets are
+recorded. Same-operation markers correlate across observations only when the
+existing exact operation ID is present. Admin displays the first returned issue
+within each trace attempt or legacy receipt, not a fabricated global causal
+order. A failed first observation may be recovered later; absent admission or
+dispatch evidence does not establish absence of user intent or execution.

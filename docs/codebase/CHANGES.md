@@ -1,5 +1,17 @@
 # Codebase change records
 
+## 2026-12-26 — Causal native validation and request diagnosis
+
+- `api/agent_platform/user_context.py`: Preserve source-level history, chat and context validation/availability/consent observations with fixed labels only; maintain owner authorization and previous validation bounds.
+- `api/agent_platform/request_trace.py`: Add reviewed native validation stages, schema-field and rule vocabulary, typed native argument errors and safe Pydantic field projection.
+- `api/agent_platform/run_telemetry.py`: Capture native validation receipts using exact existing operation IDs and allowlisted boundary metadata even when structured tracing is disabled.
+- `api/admin_evidence.py`: Project reviewed native diagnostic codes and fixed field/rule/phase at the existing receipt boundary, filtering arbitrary stored text.
+- `web/frontend/src/admin.jsx`: Highlight first observed issue per attempt or receipt, next step, capability decisions, response/client/objective distinctions and missing-evidence caveats.
+- `api/tests/test_user_context.py`: Exercise real source and callback validation, operation correlation and redaction.
+- `api/tests/test_admin_evidence.py`: Qualify safe stored validation projection in disposable PostgreSQL.
+- `web/frontend/tests/admin-usability.spec.js`: Check customer-facing request evidence shows exact first native validation with distinct task disposition.
+- `docs/first-party-structured-trace.md`: Document scoped order, fixed metadata and trace-off legacy behavior.
+
 ## 2026-12-26 — Qualify admin integration with native platform and history capabilities
 
 - `.github/workflows/dragonzpyder-api.yml`: Combine both API test lists without dropping conversation-title, workflow, structured-trace and existing contract checks; include owner-only native admin authorization/revocation tests in normal CI.
