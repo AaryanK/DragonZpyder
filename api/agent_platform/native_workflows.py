@@ -1138,6 +1138,11 @@ def native_workflow_tools(*,owner,session_hash,conversation_id,request_id,
         or pure operations only. Bind only declared data arguments; never interpolate code.
         Origin and dependency references expose artifacts, and dependencies expose answer
         and output (when a chain produced one). Select the actual result to persist.
+        Dependencies control ordering only. If a join calculates from parent results, bind each input
+        to source="phase:<parent_id>", path=["output"] instead of repeating expected literal values.
+        workflow_arithmetic supports add/subtract/multiply/divide with separate left/right bindings.
+        Use workflow_json to serialize structured data to a literal Computer file path, and
+        workflow_json_parse for a bounded JSON stdout; never bind data into executable source.
         No extra inference is performed for deterministic steps. Each chain shares
         one scoped computer and web source-grant context; no VM survives a phase.
         Hatchet dispatches a fresh scoped Deep Agents instance for each agent phase with its own checkpoint.

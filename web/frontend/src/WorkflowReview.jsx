@@ -10,8 +10,12 @@ const triggerLabel=type=>({once:"One-time task",recurring:"Repeating task",event
 function WorkflowPhaseSummary({phases}){
   return <ol className="dz-workflow-human-phases">{phases.map((phase,i)=>{
     const after=(phase.depends_on||[]).map(id=>phaseName(phases,id)).join(", "),wait=workflowPhaseTiming(phase);
+    const dataParents=[...new Set((phase.tool_chain?.steps||[]).flatMap(s=>Object.values(s.bindings||{})).filter(ref=>ref?.source?.startsWith("phase:")).map(ref=>ref.source.slice(6)))];
+    const orderOnly=(phase.depends_on||[]).filter(id=>!dataParents.includes(id));
     return <li key={phase.id||i}><strong>{phase.objective}</strong>
       {after&&<small>After {after}</small>}
+      {dataParents.length>0&&<small>Uses actual output from {dataParents.map(id=>phaseName(phases,id)).join(", ")}</small>}
+      {orderOnly.length>0&&phase.tool_chain&&<small>Ordering only (no input values from {orderOnly.map(id=>phaseName(phases,id)).join(", ")})</small>}
       {wait?.value>0&&<small>Wait {workflowTimingLabel(wait)} after previous phase</small>}
       {phase.wait_after_dependencies_seconds>0&&<small>Wait {workflowTimingLabel({value:phase.wait_after_dependencies_seconds,unit:"seconds"})} after prerequisites</small>}
       {phase.run_if&&<small>Only if {phaseName(phases,phase.run_if.phase_id)}’s {phase.run_if.path?.length?phase.run_if.path.join("."):"result"} is {phase.run_if.equals?"true":"false"}</small>}
@@ -116,7 +120,7 @@ export function WorkflowGraphDraft({record,origin,onClose,onPrepared,prepared,re
     const parent=selectedNode?.depends_on[0];if(!parent)return;
     patch({conditionSource:JSON.stringify({...{phase_id:parent,path:[],equals:true},...guidedCondition,...changes},null,2)});
   };
-  const pureTools=new Set(["workflow_clock","workflow_value","workflow_compare","workflow_sum","workflow_assert","workflow_table","workflow_dataset","workflow_json"]);
+  const pureTools=new Set(["workflow_clock","workflow_value","workflow_compare","workflow_sum","workflow_assert","workflow_table","workflow_dataset","workflow_json","workflow_json_parse","workflow_arithmetic"]);
   const mixedReview=record.plan.execution_mode==="dag_v1"&&record.plan.phases.some(p=>p.tool_chain?.steps.some(s=>!pureTools.has(s.tool)));
   const chainFor=n=>{
     if(!n.chainSource.trim())return null;

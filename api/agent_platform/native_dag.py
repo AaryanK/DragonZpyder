@@ -1,10 +1,10 @@
 """Opt-in dependency-ready native workflow preview.
 
 Every scheduled node is leased in PostgreSQL before execution. The initial
-executor deliberately admits only reviewed pure chains: no costly inference,
-remote effect, sandbox, artifact write, or credential. Future executors must
-provide their own proven effect reconciliation before adopting this lease
-protocol; do not treat expiry as proof a remote effect never happened.
+executor still defaults to reviewed pure chains. A separate mixed gate binds
+reviewed capabilities under current authority. Non-pure expiry never retries;
+provider effect reconciliation is not yet qualified. Do not treat expiry as
+proof a remote effect never happened.
 """
 from __future__ import annotations
 
@@ -32,7 +32,8 @@ MAX_ATTEMPTS = 2
 MIXED_EXECUTE_SECONDS = 180
 MIXED_LEASE_SECONDS = 300
 PURE_TOOLS = frozenset({"workflow_clock", "workflow_value", "workflow_compare", "workflow_sum",
-                        "workflow_assert", "workflow_table", "workflow_dataset", "workflow_json"})
+                        "workflow_assert", "workflow_table", "workflow_dataset", "workflow_json",
+                        "workflow_json_parse", "workflow_arithmetic"})
 TERMINAL = frozenset({"completed", "failed", "blocked", "skipped", "cancelled"})
 
 

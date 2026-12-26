@@ -221,7 +221,11 @@ No additional database tables, scheduler or grants are introduced.
 - Computer shell/Python and bounded workspace read/write/list/search use the
   existing admission policy and a distinct attempt-owned isolated namespace,
   with cleanup required before receipt. Structured data may pass through
-  `workflow_json` and literal-path file writes before Python; dynamic code
+  `workflow_json` and literal-path file writes before Python, then
+  `workflow_json_parse` for bounded JSON stdout. `workflow_arithmetic` binds two
+  actual parent outputs separately for numeric joins, rather than duplicating
+  expected values in the plan. The proposal displays actual data input vs
+  ordering-only dependencies. Dynamic code
   injection and implicit shared workspaces are not supported.
 - Only original pure nodes retry. Non-pure timeout/lease loss remains
   `dag_effect_outcome_unconfirmed` and blocks downstream execution with no
@@ -231,6 +235,9 @@ No additional database tables, scheduler or grants are introduced.
   two active owner nodes/four global active leases, 180 seconds mixed execution
   and a 300-second lease. Calendar/email read forks and a typed join can run,
   but do not assume provider support or consent without the actual live review.
+  Provider-free fixtures use the actual managed MCP read broker, ComputerRun
+  adapter with synthetic transport, and exact action adapter with synthetic
+  private document provider; they do not claim production runner/provider readiness.
 
 Still **not qualified**: arbitrary inference/agent-phase nodes, metered media,
 initial/shared files and published artifact handoff, remote-effect reconciliation

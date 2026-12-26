@@ -257,6 +257,19 @@ def test_dag_native_routes_parallel_recovery_and_cancel(monkeypatch):
                 for a in intervals:
                     assert datetime.fromisoformat(a["claimed_at"])<=datetime.fromisoformat(a["execution_started_at"])<=datetime.fromisoformat(a["execution_finished_at"])<=datetime.fromisoformat(a["settled_at"])
                 assert (await wake(goal))["state"]=="completed"
+                # Same join shape, different observed values. Both inputs must be
+                # resolved from actual committed parent receipts, not prompt literals.
+                for income,expenses,expected in [(1500,950,550),(1705,1019,686)]:
+                    arithmetic=[phase("income",args={"value":income}),phase("expenses",args={"value":expenses}),
+                        phase("balance",deps=["income","expenses"],tool="workflow_arithmetic",
+                            args={"operator":"subtract"},bindings={
+                                "left":{"source":"phase:income","path":["output"]},
+                                "right":{"source":"phase:expenses","path":["output"]}})]
+                    budget,_=await submit(arithmetic)
+                    await wake(budget)
+                    await wake(budget)
+                    assert (await wake(budget))["state"]=="completed"
+                    assert (await status(budget))["phase_receipts"][-1]["report"]["chain_output"]==expected
                 # A real reviewed native read uses the same authenticated route and ledger,
                 # not a mock of the DAG executor. Non-pure expired attempts cannot replay.
                 monkeypatch.setenv("DRAGONZPYDER_NATIVE_MIXED_DAG_ENABLED","1")
@@ -489,6 +502,12 @@ def test_mixed_dag_real_broker_fork_join_and_owner_isolation(manager,monkeypatch
                                       for p in plan.phases))
         assert [r["output"] for r in results]==["left","right"]
         assert started=={"left","right"}
+        compare=phase("compare",deps=["left","right"],tool="workflow_compare",args={"operator":"ne"},
+            bindings={"left":{"source":"phase:left","path":["output"]},"right":{"source":"phase:right","path":["output"]}})
+        joined=await d.execute_chain(w.WorkflowPhase.model_validate(compare).tool_chain,tools=[],
+            dependencies={p.id:{"output":result["output"],"answer":result["answer"],"artifacts":[]}
+                          for p,result in zip(plan.phases,results)},origin={},authorize=authorize,allow_computer=False)
+        assert joined["output"] is True
         # The same alias cannot be rebound for another owner.
         with pytest.raises(PermissionError):
             await d.execute_mixed_chain(plan,{"owner_id":"owner-other"},plan.phases[0],uuid4(),uuid4(),{},authorize,app)
@@ -497,4 +516,138 @@ def test_mixed_dag_real_broker_fork_join_and_owner_isolation(manager,monkeypatch
             await d.execute_mixed_chain(plan,row,plan.phases[0],uuid4(),uuid4(),{},authorize,app)
         with pytest.raises(w.WorkflowPlanRejected,match="dag_mcp_exact_account_selection_required"):
             w.validate_plan(plan.model_copy(update={"mcp_connection_ids":[left]}))
+    asyncio.run(run())
+
+def test_numeric_join_and_json_handoff():
+    async def authorize(): pass
+    async def run():
+        for a,b in ((1500,950),(1705,1019)):
+            p=phase("balance",deps=["income","expenses"],tool="workflow_arithmetic",
+                args={"operator":"subtract"},bindings={"left":{"source":"phase:income","path":["output"]},
+                                                       "right":{"source":"phase:expenses","path":["output"]}})
+            chain=w.WorkflowPhase.model_validate(p).tool_chain
+            out=await d.execute_chain(chain,tools=[],dependencies={"income":{"output":a},"expenses":{"output":b}},
+                origin={},authorize=authorize,allow_computer=False)
+            assert out["output"]==a-b
+        p=phase("parse",tool="workflow_json_parse",args={"text":'{"value":686}'})
+        out=await d.execute_chain(w.WorkflowPhase.model_validate(p).tool_chain,tools=[],dependencies={},
+            origin={},authorize=authorize,allow_computer=False)
+        assert out["output"]=={"value":686}
+    asyncio.run(run())
+
+def test_mixed_computer_join_and_exact_action_fixture(monkeypatch):
+    """Real ComputerRun and action/broker binding; isolated synthetic transports only."""
+    import json
+    from agent_platform import computer, computer_admission, mcp_actions
+    from agent_platform.mcp_broker import McpGrant,tool_alias
+    monkeypatch.setenv("DRAGONZPYDER_NATIVE_DAG_ENABLED","1")
+    monkeypatch.setenv("DRAGONZPYDER_NATIVE_MIXED_DAG_ENABLED","1")
+    monkeypatch.setenv("DRAGONZPYDER_NATIVE_DURABLE_COMPUTER_ENABLED","1")
+    allocations={}
+    finished=set()
+    code='import json; print(json.dumps({"title":"Fixture","body":json.load(open("left.json"))+" "+json.load(open("right.json"))}))'
+    class Transport:
+        backend="railway_vm"
+        personal_files=True
+        isolated_workspace=False
+        async def create(self,*,scope,**kw):
+            assert scope.principal_id=="owner-one" and self.personal_files is False and self.isolated_workspace is True
+            key=scope.client_session_id
+            assert key not in allocations
+            allocations[key]={}
+            return {"id":key}
+        async def execute_authorized(self,*,sandbox_id,scope,tool_id,args):
+            assert sandbox_id==scope.client_session_id and sandbox_id not in finished
+            files=allocations[sandbox_id]
+            if tool_id=="files.write":
+                files[args["path"]]=args["content"]
+                return {"ok":True}
+            assert tool_id=="python.exec" and args["code"]==code
+            # Fixed fixture runner: return the actual values passed to its private files.
+            return {"ok":True,"exit_code":0,"stdout":json.dumps({"title":"Fixture",
+                "body":json.loads(files["left.json"])+" "+json.loads(files["right.json"])})}
+        async def destroy_authorized(self,sandbox_id,*,scope):
+            assert scope.client_session_id==sandbox_id
+            finished.add(sandbox_id)
+            return {"destroyed":True}
+    class Admission:
+        def __init__(self,db_factory,*,scope,run_id,policy):
+            assert scope.client_session_id==str(run_id)
+        async def reserve(self): pass
+        async def mark_dispatched(self): pass
+        async def allocated(self,_): pass
+        async def finish(self,**kw): assert kw["confirmed"]
+    monkeypatch.setattr(computer.ScopedComputerTransport,"from_environment",lambda:Transport())
+    monkeypatch.setattr(computer_admission.ComputerAdmissionPolicy,"from_environment",lambda:object())
+    monkeypatch.setattr(computer_admission,"ComputerAdmission",Admission)
+    alias="c"+"1"*30
+    name="create_document"
+    calls=[]
+    class Docs:
+        name=tool_alias(alias,"create_document")
+        description="Create a private document"
+        args_schema={"type":"object","properties":{"title":{"type":"string"},"body":{"type":"string"}},
+                     "required":["title","body"],"additionalProperties":False}
+        async def ainvoke(self,args):
+            calls.append(args)
+            return {"id":"private-fixture-doc","title":args["title"]}
+    docs=Docs()
+    record={"connection_id":alias,"provider_id":"fixture_docs","label":"Private fixture","scopes":["docs.write"]}
+    policy={"provider":"fixture_docs","tool":name,"required_scopes":["docs.write"]}
+    identity=mcp_actions.workflow_action_identity(record,policy,docs)
+    grant=McpGrant(alias,"https://example.com/mcp",frozenset({"example.com"}),{},
+                   frozenset({name}),"sdk_auto")
+    async def resolve(manager,owner,account,tool,*,dynamic):
+        assert owner=="owner-one" and account==alias and tool==name and dynamic is False
+        return record,policy,grant,docs
+    monkeypatch.setattr(mcp_actions,"resolve",resolve)
+    def ref(source,path):return {"source":source,"path":path}
+    a=phase("left",args={"value":"gmail"})
+    b=phase("right",args={"value":"calendar"})
+    compute={"id":"analyse","objective":"Analyse exact parent data in private Computer","depends_on":["left","right"],
+        "required_tool_steps":["python"],"tool_chain":{"steps":[
+            {"id":"left_json","tool":"workflow_json","bindings":{"value":ref("phase:left",["output"])}},
+            {"id":"right_json","tool":"workflow_json","bindings":{"value":ref("phase:right",["output"])}},
+            {"id":"left_file","tool":"computer_write_file","arguments":{"path":"left.json"},"bindings":{"content":ref("left_json",["result","value"])}},
+            {"id":"right_file","tool":"computer_write_file","arguments":{"path":"right.json"},"bindings":{"content":ref("right_json",["result","value"])}},
+            {"id":"python","tool":"computer_python","arguments":{"code":code}},
+            {"id":"parse","tool":"workflow_json_parse","bindings":{"text":ref("python",["result","stdout"])}}
+        ],"result":ref("parse",["result","value"])}}
+    action=phase("document",deps=["analyse"],tool="invoke_workflow_mcp_action",
+        args={"provider_id":alias,"tool_name":name,**identity},bindings={"arguments":ref("phase:analyse",["output"])})
+    action["tool_chain"]["result"]["path"]=["result"]
+    p=w.WorkflowPlan(objective="Read then analyse then create private document",execution_mode="dag_v1",
+        phases=[a,b,compute,action],mcp_connection_ids=[alias],allow_computer=True,
+        conversation_id=uuid4(),request_id=uuid4())
+    assert w.validate_plan(p)["capability_contracts"]["computer_python"]
+    # Exact action must follow all earlier branches, through declared transitive edges.
+    invalid=p.phases[-1].model_copy(update={"depends_on":["left"]})
+    with pytest.raises(w.WorkflowPlanRejected,match="dag_write_requires_ordering"):
+        w.validate_plan(p.model_copy(update={"phases":[*p.phases[:-1],invalid]}))
+    async def authorize():pass
+    async def run():
+        row={"owner_id":"owner-one"}
+        app=SimpleNamespace(mcp_connections=object())
+        outputs=[]
+        for left,right in [("gmail","calendar"),("different mail","different calendar")]:
+            token=uuid4()
+            result=await d.execute_mixed_chain(p,row,p.phases[2],token,uuid4(),
+                {"left":{"output":left},"right":{"output":right}},authorize,app)
+            assert str(token) in finished
+            assert result["output"]=={"title":"Fixture","body":left+" "+right}
+            outputs.append(result["output"])
+        assert len(allocations)==2
+        assert len({files["left.json"] for files in allocations.values()})==2
+        result=await d.execute_mixed_chain(p,row,p.phases[3],uuid4(),uuid4(),
+            {"analyse":{"output":outputs[-1]}},authorize,app)
+        assert result["output"]["receipt"]["status"]=="completed"
+        assert result["output"]["effect_verified"] is False
+        assert calls==[outputs[-1]]
+        # Changing an immutable schema hash denies before the provider sees an invocation.
+        altered=p.phases[3].model_copy(deep=True)
+        altered.tool_chain.steps[0].arguments["schema_sha256"]="0"*64
+        with pytest.raises(d.ChainOutcomeUnconfirmed):
+            await d.execute_mixed_chain(p,row,altered,uuid4(),uuid4(),
+                {"analyse":{"output":outputs[-1]}},authorize,app)
+        assert len(calls)==1
     asyncio.run(run())
