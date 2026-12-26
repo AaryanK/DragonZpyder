@@ -482,6 +482,10 @@ test("DAG graph renders fork join, recorded concurrent states, diagnostics and l
   await expect(analysis.getByText("2 nodes reported running in the same recorded snapshot.")).toBeVisible();
   await expect(analysis.getByText(/No overlapping chain execution intervals recorded yet/)).toBeVisible();
   await expect(analysis.getByRole("progressbar")).toHaveAttribute("value","1");
+  const progressColor=locator=>locator.evaluate(el=>getComputedStyle(el).accentColor);
+  const graphProgress=analysis.getByRole("progressbar"),listProgress=activity.locator(".dz-workflow-row").getByRole("progressbar");
+  await expect(graphProgress).toHaveAttribute("data-node-state","running");
+  expect(await progressColor(graphProgress)).toBe("rgb(39, 120, 220)");
   const color=async(id)=>graph.locator("[data-node-id="+id+"]").evaluate(el=>getComputedStyle(el).getPropertyValue("--fe15-node-color").trim());
   expect(await color("root")).toBe("#23864d");
   expect(await color("left")).toBe("#2778dc");
@@ -523,6 +527,8 @@ test("DAG graph renders fork join, recorded concurrent states, diagnostics and l
   await expect(selected.getByText("att_"+"2".repeat(32))).toBeVisible();
   await expect(analysis.getByText(/Recorded chain execution intervals overlap for distinct nodes/)).toBeVisible();
   await expect(analysis.getByRole("progressbar")).toHaveAttribute("value","5");
+  await expect(graphProgress).toHaveAttribute("data-node-state","failed");
+  expect(await progressColor(graphProgress)).toBe("rgb(215, 75, 68)");
   await analysis.getByRole("button",{name:/Calculate sales Completed/}).click();
   await expect(selected.getByText("Sales result 42")).toBeVisible();
   await expect(selected.getByRole("heading",{name:"Actual recorded result"})).toBeVisible();
@@ -561,6 +567,12 @@ test("DAG graph renders fork join, recorded concurrent states, diagnostics and l
   await expect(graph.locator("[data-node-id=join]")).toHaveAttribute("data-node-state","completed",{timeout:10000});
   await expect(analysis.getByRole("progressbar")).toHaveAttribute("value","5");
   await expect(analysis.getByText("4 successful · 1 skipped",{exact:true})).toBeVisible();
+  await expect(graphProgress).toHaveAttribute("data-node-state","completed");
+  await expect(listProgress).toHaveAttribute("data-node-state","completed");
+  expect(await progressColor(graphProgress)).toBe("rgb(35, 134, 77)");
+  expect(await progressColor(listProgress)).toBe("rgb(35, 134, 77)");
+  await expect(activity.getByText(/Objective not independently verified/)).toBeVisible();
+  expect(await color("independent")).toBe("#8190a0");
   await activity.getByRole("button",{name:"Create revised workflow"}).click();
   const builder=page.getByRole("region",{name:"Workflow graph editor"});
   await expect(builder.getByLabel("Execution mode")).toHaveValue("dag_v1");
