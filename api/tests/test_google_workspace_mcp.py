@@ -132,3 +132,48 @@ def test_foreground_read_routes_rank_service_and_object_without_network():
         assert first["resolve_schema"] is True
     assert catalog.search("hello")==[]
     assert not any(row.get("resolve_schema") for row in catalog.search("send an email"))
+
+def test_finite_google_reads_require_exact_gate_and_scope_and_never_recurring(monkeypatch):
+    monkeypatch.setenv(google.ENABLE_ENV, "1")
+    monkeypatch.setenv(google.CLIENT_ID_ENV, "test.apps.googleusercontent.com")
+    monkeypatch.setenv(google.SECRET_ENV, "test-secret")
+    monkeypatch.setenv("DRAGONZPYDER_MCP_OAUTH_PROVIDERS_JSON", "[]")
+    providers=connections.reviewed_providers()
+    gmail=providers["googlegmail"]
+    calendar=providers["googlecalendar"]
+    s=google.SCOPE_PREFIX
+    monkeypatch.delenv(google.FINITE_DAG_READ_ENV,raising=False)
+    assert google.scheduled_read_names(gmail,[s+"gmail.readonly"],finite_dag=True)==set()
+    monkeypatch.setenv(google.FINITE_DAG_READ_ENV,"1")
+    assert google.scheduled_read_names(gmail,[s+"gmail.readonly"],finite_dag=True)=={"get_message","get_thread","search_threads"}
+    assert google.scheduled_read_names(gmail,[s+"gmail.compose"],finite_dag=True)==set()
+    assert google.scheduled_read_names(calendar,[s+"calendar.events.readonly"],finite_dag=True)=={"get_event","list_events"}
+    assert google.scheduled_read_names(calendar,[s+"calendar.calendarlist.readonly"],finite_dag=True)=={"list_calendars"}
+    for p in (gmail,calendar,providers["googledrive"],providers["googledocs"]):
+        assert google.scheduled_read_names(p,p.requested_scopes)==set()
+        assert not p.scheduled_tools
+    assert google.scheduled_read_names(providers["googledrive"],providers["googledrive"].requested_scopes,finite_dag=True)==set()
+
+
+def test_google_proposal_inventory_is_owner_selection_not_durable_grant(monkeypatch):
+    from agent_platform.native_dag import proposal_mcp_inventory
+    from agent_platform.mcp_managed_catalog import automatic_chat_accounts
+    monkeypatch.setenv(google.ENABLE_ENV,"1")
+    monkeypatch.setenv(google.CLIENT_ID_ENV,"test.apps.googleusercontent.com")
+    monkeypatch.setenv(google.SECRET_ENV,"test-secret")
+    monkeypatch.setenv(google.FINITE_DAG_READ_ENV,"1")
+    monkeypatch.setenv("DRAGONZPYDER_MCP_OAUTH_PROVIDERS_JSON","[]")
+    providers=connections.reviewed_providers()
+    rows=[{"connection_id":"gmail","provider_id":"googlegmail","status":"active",
+           "automatic_chat":True,"scopes":[google.SCOPE_PREFIX+"gmail.readonly"]},
+          {"connection_id":"calendar","provider_id":"googlecalendar","status":"active",
+           "automatic_chat":True,"scopes":[google.SCOPE_PREFIX+"calendar.events.readonly"]}]
+    auto=automatic_chat_accounts(rows,[],providers)
+    inventory=proposal_mcp_inventory(rows,[],auto,providers)
+    assert set(inventory)=={"gmail","calendar"}
+    assert inventory["gmail"]=={"search_threads","get_thread","get_message"}
+    assert inventory.google_aliases=={"gmail","calendar"}
+    assert set(proposal_mcp_inventory(rows,["calendar"],auto,providers))=={"calendar"}
+    ambiguous=rows+[dict(rows[0],connection_id="second")]
+    assert automatic_chat_accounts(ambiguous,[],providers)==("calendar",)
+    assert set(proposal_mcp_inventory([dict(rows[0],status="revoked"),rows[1]],[],auto,providers))=={"calendar"}
