@@ -1302,7 +1302,12 @@ async def _inference(prefix: str, request: Request, stream_sink=None):
                                     **({"timeout": 290.0} if expanded_agent and body["max_tokens"] > 16384 else {"timeout": 110.0} if expanded_agent and body["max_tokens"] > 4096 else {})) as upstream:
                                 if upstream.status_code==200:
                                     try:
-                                        streamed_response=await read_completion_stream(upstream,on_text=stream_sink)
+                                        stream_diagnostics={}
+                                        streamed_response=await read_completion_stream(upstream,on_text=stream_sink,diagnostics=stream_diagnostics)
+                                        if stream_diagnostics["duplicate_finishes"]:
+                                            log.info("Voice provider stream terminal normalized reason=agent_stream_duplicate_finish_normalized frames=%d duplicate_finishes=%d request_id=%s origin_request_id=%s",
+                                                stream_diagnostics["frames"],stream_diagnostics["duplicate_finishes"],request_id,
+                                                correlation.get("origin_request_id") or "unrecorded")
                                     except StreamProtocolError as stream_error:
                                         # Preserve known usage/IDs only; never log the rejected frame,
                                         # tool fragments or response body. A paid malformed response is

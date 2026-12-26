@@ -125,10 +125,38 @@ def test_foreground_read_routes_rank_service_and_object_without_network():
     catalog=ManagedMcpRunCatalog(entries,owner="synthetic",manager=None,scheduled=False)
     for query,service,name in (
             ("find recent emails from Railway about billing","googlegmail","search_threads"),
-            ("find my calendar appointments next week","googlecalendar","search_events"),
+            ("find my calendar appointments next week","googlecalendar","list_events"),
+            ("find my calendar appointments with Alex next week","googlecalendar","search_events"),
             ("find recent Drive files","googledrive","list_recent_files")):
         first=catalog.search(query,limit=3)[0]
         assert first["service"]==service and first["tool_name"]==name
         assert first["resolve_schema"] is True
     assert catalog.search("hello")==[]
     assert not any(row.get("resolve_schema") for row in catalog.search("send an email"))
+
+
+def test_compound_workspace_request_canonical_unique_read_routes():
+    from datetime import datetime,timezone
+    from urllib.parse import urlsplit
+    from agent_platform.mcp_broker import CatalogGrant,McpGrant
+    from agent_platform.mcp_managed_catalog import ManagedMcpRunCatalog
+    from agent_platform.tool_relevance import primary_calendar_day
+    def entry(service,i):
+        alias="c"+str(i)*30
+        url=google.endpoint(service)
+        names=frozenset(google.READ_TOOLS[service])
+        return CatalogGrant(McpGrant(alias,url,frozenset({urlsplit(url).hostname}),{},names,"sdk_auto"),names,service,"google"+service)
+    entries=[entry("gmail",1),entry("calendar",2)]
+    catalog=ManagedMcpRunCatalog(entries,owner="fixture",manager=None,scheduled=False)
+    question="Can you show my five latest emails and tell me what is on my calendar tomorrow?"
+    rows=catalog.search(question,limit=3)
+    assert [(r["service"],r["tool_name"]) for r in rows if r.get("resolve_schema")]==[("googlegmail","search_threads"),("googlecalendar","list_events")]
+    day=primary_calendar_day(question,"America/Chicago",now=datetime(2026,12,27,3,tzinfo=timezone.utc))
+    assert day=={"startTime":"2026-12-27T00:00:00","endTime":"2026-12-28T00:00:00","timeZone":"America/Chicago"}
+    assert primary_calendar_day(question,None) is None
+    for ambiguous in ["List calendars", "What is on my calendar tomorrow with Alex?", "Show my calendar tomorrow and my shared calendars", "Delete my calendar tomorrow", "Do not show my calendar tomorrow"]:
+        assert primary_calendar_day(ambiguous,"America/Chicago") is None
+    assert catalog.workspace_read_routes("List calendars")==[]
+    assert catalog.workspace_read_routes("Send an email and update my calendar tomorrow")==[]
+    two=ManagedMcpRunCatalog([*entries,entry("calendar",3)],owner="fixture",manager=None,scheduled=False)
+    assert [(r["service"],r["tool_name"]) for r in two.workspace_read_routes(question)]==[("googlegmail","search_threads")]

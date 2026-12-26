@@ -978,3 +978,63 @@ html[data-workspace-theme] #app-shell.dz-luminous-v4 .empty-state{justify-conten
 #app-shell.dz-luminous-v4 .dz-project-detail{margin:14px 0}
 @media(max-width:980px){#app-shell.dz-luminous-v4 .dz-memory-sections{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:520px){#app-shell.dz-luminous-v4 .dz-project-toolbar input,#app-shell.dz-luminous-v4 .dz-memory-filters input{flex:1 1 100%}#app-shell.dz-luminous-v4 .dz-project-actions button{max-width:100%;overflow-wrap:anywhere}}
+
+/* Receipt-first workflow workbench. Scope navigation controls to this graph; no
+   shell/grid changes and no animated/fabricated progress. */
+.fe15-graph-navigation .fe15-graph-toolbar{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;padding:4px 0;min-width:0}
+.fe15-graph-navigation .fe15-graph-pan{gap:4px;margin:0;min-width:0;flex-wrap:wrap}
+.fe15-graph-navigation .fe15-graph-pan button{min-width:32px;min-height:36px;padding:4px 8px;font-size:12px;white-space:nowrap}
+.fe15-graph-navigation .fe15-graph-pan output{min-width:44px;text-align:center;font-size:12px;font-variant-numeric:tabular-nums}
+.fe15-graph-navigation .fe15-graph-pan button[aria-pressed=true]{background:color-mix(in srgb,var(--dz-shell-accent) 15%,var(--dz-shell-surface));border-color:var(--dz-shell-accent)}
+.fe15-graph-navigation .fe15-graph-scroll{position:relative;max-height:min(58dvh,560px);min-height:180px;scrollbar-gutter:stable;cursor:grab;
+  background-color:var(--dz-shell-bg);background-image:radial-gradient(color-mix(in srgb,var(--dz-shell-line) 70%,transparent) 1px,transparent 1px);background-size:16px 16px}
+.fe15-graph-navigation .fe15-graph-scroll[data-grabbing=true]{cursor:grabbing;user-select:none}
+.fe15-graph-navigation .fe15-graph-scale{position:relative;margin-inline:auto;max-width:none}
+.fe15-graph-navigation .fe15-graph-canvas{position:absolute;inset:0 auto auto 0;margin:0;transform-origin:top left}
+.fe15-graph-navigation .fe15-graph-node{cursor:default;transition:none}
+.fe15-graph-navigation .fe15-graph-node[draggable=true]{cursor:grab}
+.fe15-graph-navigation .fe15-graph-node[data-match=false]:not([data-selected=true]){opacity:.65}
+.fe15-graph-navigation .fe15-graph-node[data-match=false]:focus-within{opacity:1}
+.fe15-graph-navigation .fe15-graph-node strong{-webkit-line-clamp:2;line-height:1.28}
+.fe15-graph-navigation .fe15-graph-node button{cursor:pointer}
+.fe15-graph-navigation .fe15-graph-footer{display:flex;align-items:center;gap:8px;min-width:0}
+.fe15-graph-navigation .fe15-graph-footer small{flex:1;line-height:1.4;color:var(--dz-shell-muted)}
+.fe15-graph-navigation .fe15-graph-map{width:104px;height:70px;flex:none;border:1px solid var(--dz-shell-line);background:var(--dz-shell-surface);border-radius:8px}
+.fe15-graph-navigation .fe15-graph-legend{gap:6px 11px;margin:2px 0}
+.fe15-graph-navigation>.fe15-graph-pan button:focus-visible,.fe15-graph-toolbar button:focus-visible,.fe15-inspector-filters :is(input,select,button):focus-visible,.fe15-node-prerequisites button:focus-visible{outline:2px solid var(--dz-shell-accent);outline-offset:2px}
+.fe15-execution-inspector{container-type:inline-size}
+.fe15-execution-inspector .fe15-run-heading,.fe15-node-detail-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.fe15-run-heading strong{font-size:16px}.fe15-run-heading p{margin:4px 0;color:var(--dz-shell-muted)}
+.fe15-run-disposition{border:1px solid var(--fe15-node-color,var(--dz-shell-line));background:color-mix(in srgb,var(--fe15-node-color,var(--dz-shell-line)) 10%,var(--dz-shell-surface));border-radius:999px;padding:5px 10px;font-size:12px;font-weight:700}
+.fe15-execution-workbench{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;align-items:start;min-width:0}
+.fe15-run-diagram{display:grid;gap:8px;min-width:0}
+.fe15-inspector-filters{display:flex;align-items:end;flex-wrap:wrap;gap:8px;min-width:0}
+.fe15-inspector-filters label{display:grid;gap:4px;flex:1 1 120px;min-width:0;font-size:12px;font-weight:600;color:var(--dz-shell-muted)}
+.fe15-inspector-filters input,.fe15-inspector-filters select{box-sizing:border-box;width:100%;min-width:0;min-height:36px;border:1px solid var(--dz-shell-line);background:var(--dz-shell-surface);color:var(--dz-shell-text);border-radius:8px;padding:6px 8px}
+.fe15-inspector-filters button{min-height:36px;white-space:nowrap}
+.fe15-execution-inspector .fe15-evidence-note{font-size:12px;color:var(--dz-shell-muted);line-height:1.4;margin:2px 0}
+.fe15-execution-inspector .fe15-node-list{max-height:150px;overflow:auto;overscroll-behavior:contain;padding:4px}
+.fe15-execution-inspector .fe15-node-list button{font-size:12px;max-width:100%;padding:6px 8px}
+.fe15-execution-inspector .fe15-node-list button small{color:var(--dz-shell-muted)}
+.fe15-node-detail-heading h4{flex:1 1 140px;min-width:0;margin:0;font-size:15px;line-height:1.35}
+.fe15-node-detail-heading p{margin:0;font-size:12px;font-weight:600}
+.fe15-node-diagnostic{border-inline-start:3px solid var(--fe15-node-color,var(--dz-shell-line));border-radius:6px;padding:8px 10px;background:color-mix(in srgb,var(--fe15-node-color,var(--dz-shell-line)) 9%,var(--dz-shell-surface));overflow-wrap:anywhere}
+.fe15-node-diagnostic strong{font-size:12px}.fe15-node-diagnostic p{margin:4px 0 0;line-height:1.45;font-size:12px}
+.fe15-node-result-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;min-width:0}
+.fe15-node-result-grid section{padding:8px;border:1px solid var(--dz-shell-line);border-radius:8px;min-width:0;overflow-wrap:anywhere}
+.fe15-node-result-grid section h5{font-size:11px;color:var(--dz-shell-muted);margin:0 0 5px}
+.fe15-node-result-grid section p{margin:0;font-size:13px;line-height:1.5;white-space:pre-wrap;max-height:150px;overflow:auto}
+.fe15-node-result-grid code{display:block;font-size:12px;overflow-wrap:anywhere;white-space:pre-wrap;margin-top:4px}
+.fe15-node-prerequisites{margin:0;padding:0;list-style:none;display:grid;gap:5px}
+.fe15-node-prerequisites li{min-width:0;display:grid;gap:2px}
+.fe15-node-prerequisites button{max-width:100%;width:fit-content;min-height:30px;white-space:normal;text-align:left}
+.fe15-node-prerequisites small{font-size:11px;color:var(--dz-shell-muted)}
+@container (min-width:840px){.fe15-execution-workbench{grid-template-columns:minmax(0,1.1fr) minmax(300px,.9fr)}}
+@container (max-width:430px){.fe15-graph-navigation .fe15-graph-toolbar{justify-content:flex-start}.fe15-node-result-grid{grid-template-columns:minmax(0,1fr)}.fe15-graph-map{width:82px;height:54px}}
+
+
+/* An explicitly classified DAG progress bar is not a generic brand accent.
+   Preserve legacy cards and let the recorded run state determine the color. */
+#app-shell.dz-luminous-v4 .v4-task-card progress[data-node-state],
+html[data-workspace-theme] .dz-center-row-body progress[data-node-state],
+.fe15-execution-progress progress[data-node-state]{accent-color:var(--fe15-node-color,#8190a0)}

@@ -71,7 +71,7 @@ _NUMERIC_FIELDS = frozenset({"message_bytes","attachment_count","model_call_sequ
     "tool_results_bytes","tool_definitions_bytes"})
 _BOOLEAN_FIELDS = frozenset({"objective_verified","persisted","schema_fingerprint_available"})
 _FIXED_FIELDS = {
-    "validation_field": {"query","limit","section","unknown"},
+    "validation_field": {"query","limit","section","operation","capability","arguments","unknown"},
     "validation_rule": {"missing","wrong_type","empty","too_long","out_of_range","unsupported","extra_field","invalid_shape"},
     "validation_phase": {"tool_schema","handler"},
     "context_section": {"profile","session","apps","appearance","memory","project","project_attention"},
@@ -94,28 +94,30 @@ _FIXED_FIELDS = {
 _NATIVE_ARGUMENT_CODES=frozenset({"native_history_query_invalid","native_history_limit_invalid",
     "native_chat_query_invalid","native_chat_limit_invalid","native_context_section_invalid","native_tool_schema_invalid"})
 _NATIVE_STATE_CODES=frozenset({"native_history_not_ready","native_history_consent_disabled",
-    "native_context_not_ready","native_history_no_matches"})
+    "native_context_not_ready","native_history_no_matches","native_file_not_found","native_file_ambiguous","native_file_unsupported"})
 _NATIVE_VALIDATION_TOOLS={
     "user_history_search": {"query","limit"},
     "user_chats_search": {"query","limit"},
     "user_context_get": {"section"},
     "memory_search": {"query","limit"},
+    "platform": {"operation","capability","arguments"},
 }
 
 class NativeArgumentError(ValueError):
     """Fixed source-level validation receipt; the public message stays generic."""
-    def __init__(self, code, field, rule, message):
+    def __init__(self, code, field, rule, message, *, phase="handler"):
         super().__init__(message)
         self.code=code if code in _NATIVE_ARGUMENT_CODES else "native_tool_schema_invalid"
         self.field=field if field in _FIXED_FIELDS["validation_field"] else "unknown"
         self.rule=rule if rule in _FIXED_FIELDS["validation_rule"] else "invalid_shape"
+        self.phase=phase if phase in _FIXED_FIELDS["validation_phase"] else "handler"
 
 def native_validation_details(error,tool_name):
     if tool_name not in _NATIVE_VALIDATION_TOOLS:
         return None
     if isinstance(error,NativeArgumentError):
         return {"validation_field":error.field if error.field in _NATIVE_VALIDATION_TOOLS[tool_name] else "unknown",
-                "validation_rule":error.rule,"validation_phase":"handler"}
+                "validation_rule":error.rule,"validation_phase":error.phase}
     # Pydantic location keys can be arbitrary input. Only the exact top-level
     # fields of reviewed native tools may cross this telemetry boundary.
     from pydantic import ValidationError

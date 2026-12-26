@@ -14,6 +14,7 @@ HINTS={
     "local_permission_denied":"A local permission or artifact authorization check denied the operation.",
     "schema_changed":"Describe the current tool before calling it.",
     "output_schema":"The provider result did not match its advertised schema.",
+    "calendar_events_not_returned":"Calendar did not return a confirmed event list. This is not evidence of an empty calendar; do not repeat the same read without new evidence.",
     "transport_connect":"The provider connection failed.",
     "transport_timeout":"The provider timed out.",
     "provider_timeout":"The provider timed out.",
@@ -70,19 +71,20 @@ def validate_calendar_arguments(name,args):
 def validate_calendar_result(name,raw):
     if name not in {"list_events","search_events"}:return
     data=result_object(raw)
-    if data is None:raise ValueError("Invalid MCP structured content")
-    if "events" not in data and not any(k in data for k in ("summary","timeZone","nextPageToken","accessRole")):
-        raise ValueError("Invalid MCP structured content")
-    events=data.get("events",[])
+    if data is None:raise ValueError("Calendar event list not returned")
+    # Metadata-only response or omitted repeated field is ambiguous. Do not
+    # invent an empty calendar: only an explicit events array is evidence.
+    if "events" not in data or "calendars" in data:
+        raise ValueError("Calendar event list not returned")
+    events=data["events"]
     if not isinstance(events,list) or any(not isinstance(e,dict) for e in events):
-        raise ValueError("Invalid MCP structured content")
+        raise ValueError("Calendar event list not returned")
     for event in events:
         if event.get("status")=="cancelled":continue
         for key in ("start","end"):
-            if key in event:
-                val=event[key]
-                if not isinstance(val,dict) or not isinstance(val.get("dateTime",val.get("date")),str):
-                    raise ValueError("Invalid MCP structured content")
+            val=event.get(key)
+            if not isinstance(val,dict) or not isinstance(val.get("dateTime",val.get("date")),str):
+                raise ValueError("Calendar event list not returned")
 
 def gmail_sent_metadata(sent_result,readback,arguments):
     """Compare only exact provider-observed sent-message metadata.
@@ -147,14 +149,31 @@ def workspace_read_notice(service, name, category):
         state = "empty"
     elif category == "http_auth_denied":
         state = "denied"
-    elif category in TRANSIENT | {"http_rate_limited"}:
+    elif category == "calendar_events_not_returned" and service=="calendar":
+        state = "events_unconfirmed"
+    elif category in TRANSIENT | {"http_rate_limited","wire_validation","output_schema"}:
         state = "unavailable"
     else:
         return None
     return {"kind": "notice", "service": service, "state": state}
 
 
-def cards(service,name,args,raw):
+def result_binding(service, alias, ident, calendar=None):
+    """Server-derived selection identity, not authority or a credential."""
+    import hashlib
+    import re
+    if not isinstance(alias,str) or not re.fullmatch(r"c[a-f0-9]{30}",alias):
+        return {}
+    def valid(v):
+        return isinstance(v,str) and 0<len(v)<=250 and not any(ord(c)<33 or ord(c)>126 for c in v)
+    if not valid(ident) or service=="calendar" and not valid(calendar):
+        return {}
+    binding={"service":service,"account":alias,"item":ident}
+    if calendar is not None:binding["calendar"]=calendar
+    return {"source_ref":hashlib.sha256(json.dumps(binding,sort_keys=True).encode()).hexdigest(),"source_binding":binding}
+
+
+def cards(service,name,args,raw,*,account=None):
     """Only observed, successful provider fields; never model-generated URLs."""
     data=result_object(raw)
     if data is None:return []
@@ -171,7 +190,7 @@ def cards(service,name,args,raw):
                  "detail":bounded_text(m.get("sender")),"when":bounded_text(m.get("date")),
                  "preview":bounded_text(m.get("plaintextBody",m.get("snippet")),1200),
                  "preview_kind":"body_excerpt" if isinstance(m.get("plaintextBody"),str) else "snippet",
-                 "url":safe_link(m.get("viewUrl"),"mail.google.com")} for m in rows[:12] if isinstance(m,dict) and isinstance(m.get("id"),str)]
+                 "url":safe_link(m.get("viewUrl"),"mail.google.com"), **result_binding("gmail",account,m.get("id"))} for m in rows[:12] if isinstance(m,dict) and isinstance(m.get("id"),str)]
     if service=="calendar" and name in {"list_events","search_events","get_event","create_event"}:
         if name in {"list_events","search_events"} and data.get("events") == []:
             return [workspace_read_notice(service,name,"empty")]
@@ -179,7 +198,8 @@ def cards(service,name,args,raw):
         return [{"kind":"event","title":bounded_text(e.get("summary")) or "(Untitled event)",
             "detail":bounded_text(e.get("location")),"when":bounded_text(e.get("start",{}).get("dateTime",e.get("start",{}).get("date"))),
             "end":bounded_text(e.get("end",{}).get("dateTime",e.get("end",{}).get("date"))),
-            "url":safe_link(e.get("htmlLink"),"calendar.google.com")} for e in rows[:20] if isinstance(e,dict) and e.get("status")!="cancelled" and isinstance(e.get("start"),dict) and isinstance(e.get("end"),dict)]
+            "url":safe_link(e.get("htmlLink"),"calendar.google.com"),
+            **(result_binding("calendar",account,e.get("id"),args.get("calendarId")) if name in {"list_events","get_event"} and isinstance(args.get("calendarId"),str) else {})} for e in rows[:20] if isinstance(e,dict) and e.get("status")!="cancelled" and isinstance(e.get("start"),dict) and isinstance(e.get("end"),dict)]
     if service=="drive" and name in {"create_file","get_file_metadata","search_files","list_recent_files"}:
         rows=data.get("files",[data] if name in {"create_file","get_file_metadata"} else [])
         return [{"kind":"document","title":bounded_text(f.get("title")) or "(Untitled file)",

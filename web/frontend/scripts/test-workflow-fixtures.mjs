@@ -79,3 +79,16 @@ test("mixed DAG review accepts server-pinned selected scope and rejects unpinned
    assert.equal(validWorkflowReview({...record,plan:{...plan,...patch}},rid,cid),false);
  }
 });
+
+test("metered mixed media review accepts exact declared speech artifact and rejects mismatched scope",async()=>{
+ const {validWorkflowReview}=await import("../src/transcript-store.js");
+ const cid="00000000-0000-4000-8000-000000000257",rid="00000000-0000-4000-8000-000000000258";
+ const phase={id:"speech",objective:"Create audio",depends_on:[],required_artifact_names:["generated-speech.mp3"],
+   tool_chain:{steps:[{id:"speech",tool:"generate_speech",arguments:{text:"Fixture"}}],result:{source:"speech",path:["result","artifact"]}}};
+ const plan={request_id:rid,conversation_id:cid,objective:"Produce speech audio",execution_mode:"dag_v1",start_after_minutes:1,
+   attachment_ids:[],mcp_connection_ids:[],allow_computer:false,allow_media:true,phases:[phase],
+   capability_contracts:{generate_speech:"a".repeat(64)}};
+ const record={kind:"finite",digest:"a".repeat(64),expires_at:new Date().toISOString(),plan};
+ assert.equal(validWorkflowReview(record,rid,cid),true);
+ assert.equal(validWorkflowReview({...record,plan:{...plan,allow_media:false}},rid,cid),false);
+});

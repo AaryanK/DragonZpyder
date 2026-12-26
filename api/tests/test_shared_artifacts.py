@@ -937,6 +937,8 @@ def test_native_exact_named_file_intent_and_read_scope(monkeypatch):
     import asyncio
     assert file_content_intent("Please read my file named notes.txt")==("read","notes.txt")
     assert file_content_intent('edit "Q4 report.csv"')==("edit","Q4 report.csv")
+    assert file_content_intent("Open the monthly_budget.html file I just made so I can edit it here.")==("open","monthly_budget.html")
+    assert file_content_intent("Can you open the budget.csv I just created in another chat?")==("open","budget.csv")
     for prompt in ["read all my files","read ../notes.txt","open secret.bin","read Google Drive:/notes.txt","read notes.txt and send it"]:
         assert file_content_intent(prompt) is None
     async def run():

@@ -48,11 +48,15 @@ function validReceipt(r,n,data,validateValues){
  return r&&Number.isSafeInteger(r.revision)&&r.revision>=0&&(r.revision===0?r.values===null:Array.isArray(r.values)&&r.values.length===n&&r.values.every(v=>validValue(data,v))&&(!validateValues||validateValues(r.values)));
 }
 
-export async function saveWorkspaceBatch(states){
- const pending=states.filter(x=>x.needsSave);
- if(!pending.length||pending.some(x=>!x.canSave))return;
+export async function saveWorkspaceBatch(states,{includeUnchanged=false}={}){
+ const changed=states.filter(x=>x.needsSave);
+ if(!changed.length||changed.some(x=>!x.canSave))return;
+ const pending=includeUnchanged?states:changed;
  if(pending.length===1){await pending[0].save();return;}
- const targets=pending.map(x=>x.batchTarget?.());
+ // Composite objects can explicitly include unchanged datasets as a CAS
+ // fence, preventing a concurrent remote edit to an otherwise unchanged
+ // companion from silently changing the saved scenario.
+ const targets=pending.map(x=>x.batchTarget?.({includeUnchanged}));
  if(targets.length>4||targets.some(x=>!x)||new Set(targets.map(x=>x.entry)).size!==targets.length)return;
  const origin=targets[0].origin;
  if(targets.some(x=>!current(x.origin)||x.origin.session!==origin.session||x.origin.conversationId!==origin.conversationId||x.entry.busy))return;
@@ -184,5 +188,5 @@ export function useSharedWorksheet(data,origin,path,{validateValues}={}){
   const dirty=JSON.stringify(next.values)!==JSON.stringify(entry.baseline);
   entry.update({values:next.values,dirty,status:dirty?"Unsaved changes":entry.state.revision?"Saved values restored":"Not saved"});
  }
- return {values:state.values,setValues,status:state.status,clockActive,clockOwned,toggleClock,stopClock,canReconcile:!!entry&&state.dirty&&state.revision===null&&!entry.busy&&!clockActive,reconcile,mergeReview:state.mergeReview,resolveMerge:choice=>{if(!entry?.busy&&["local","remote"].includes(choice))applyMerge(state.mergeReview,choice);},needsSave:!!entry&&(state.dirty||state.revision===0),batchTarget:()=>entry&&current(origin)&&!entry.busy&&entry.state.revision!==null&&(entry.state.dirty||entry.state.revision===0)&&entry.state.values.every(v=>validValue(data,v))&&(!validateValues||validateValues(entry.state.values))&&!entry.state.clockOwner&&data.type==="workspace_sheet"?{entry,data,origin,path}:null,canUndo:!!entry&&!entry.busy&&state.revision!==null&&entry.history.past.length>0,canRedo:!!entry&&!entry.busy&&state.revision!==null&&entry.history.future.length>0,undo:()=>historyMove("undo"),redo:()=>historyMove("redo"),canSave:!!entry&&state.revision!==null&&(state.dirty||state.revision===0)&&state.values.every(v=>validValue(data,v))&&(!validateValues||validateValues(state.values))&&!entry.busy&&!clockActive,save,canReload:!!entry&&!entry.busy,reload:()=>{if(!entry?.state.dirty||window.confirm("Discard unsaved values and reload the saved worksheet?"))void load(true);}};
+ return {values:state.values,setValues,revision:state.revision,status:state.status,clockActive,clockOwned,toggleClock,stopClock,canReconcile:!!entry&&state.dirty&&state.revision===null&&!entry.busy&&!clockActive,reconcile,mergeReview:state.mergeReview,resolveMerge:choice=>{if(!entry?.busy&&["local","remote"].includes(choice))applyMerge(state.mergeReview,choice);},needsSave:!!entry&&(state.dirty||state.revision===0),batchTarget:({includeUnchanged=false}={})=>entry&&current(origin)&&!entry.busy&&entry.state.revision!==null&&(includeUnchanged||entry.state.dirty||entry.state.revision===0)&&entry.state.values.every(v=>validValue(data,v))&&(!validateValues||validateValues(entry.state.values))&&!entry.state.clockOwner&&data.type==="workspace_sheet"?{entry,data,origin,path}:null,canUndo:!!entry&&!entry.busy&&state.revision!==null&&entry.history.past.length>0,canRedo:!!entry&&!entry.busy&&state.revision!==null&&entry.history.future.length>0,undo:()=>historyMove("undo"),redo:()=>historyMove("redo"),canSave:!!entry&&state.revision!==null&&(state.dirty||state.revision===0)&&state.values.every(v=>validValue(data,v))&&(!validateValues||validateValues(state.values))&&!entry.busy&&!clockActive,save,canReload:!!entry&&!entry.busy,reload:({confirmed=false}={})=>{if(confirmed||!entry?.state.dirty||window.confirm("Discard unsaved values and reload the saved worksheet?"))void load(true);}};
 }

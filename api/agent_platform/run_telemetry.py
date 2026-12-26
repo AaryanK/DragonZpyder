@@ -6,6 +6,8 @@ are not independent outcome receipts or authoritative billing records.
 """
 from __future__ import annotations
 
+import json
+
 from collections import Counter
 from hashlib import sha256
 from threading import Lock
@@ -33,7 +35,7 @@ _REASONS = frozenset({"graph_recursion_limit","model_call_limit","tool_call_limi
                       "no_progress","turn_limit","cancelled","workflow_not_confirmed","workflow_not_scheduled","workflow_outcome_unconfirmed","workflow_confirmation_required","event_confirmation_required","artifact_not_delivered","artifact_requirements_unmet","media_not_delivered","execution_requirements_unmet","research_evidence_missing"})
 
 
-_DIAGNOSTIC_CODES=frozenset(["mcp_action_not_advertised","action_policy_denied","local_permission_denied","invalid_arguments","http_auth_denied","http_not_found","http_rate_limited","http_client_error","http_server_error","http_redirect","transport_connect","transport_timeout","transport_protocol","provider_timeout","sdk_validation","sdk_protocol","tool_unavailable","endpoint_rejected","child_rejected","schema_changed","output_schema","connection_failure","approval_required","source_url_not_granted","source_read_quota_exhausted","research_search_quota_exhausted","source_read_denied","research_provider_unavailable","agent_tool_batch_rejected","filesystem_namespace_mismatch","filesystem_not_found","strategy_change_required","source_excerpt_not_observed","artifact_quality_requirements_unmet"])
+_DIAGNOSTIC_CODES=frozenset(["mcp_action_not_advertised","action_policy_denied","local_permission_denied","invalid_arguments","http_auth_denied","http_not_found","http_rate_limited","http_client_error","http_server_error","http_redirect","transport_connect","transport_timeout","transport_protocol","provider_timeout","sdk_validation","sdk_protocol","tool_unavailable","endpoint_rejected","child_rejected","schema_changed","output_schema","calendar_events_not_returned","connection_failure","approval_required","source_url_not_granted","source_read_quota_exhausted","research_search_quota_exhausted","source_read_denied","research_provider_unavailable","agent_tool_batch_rejected","filesystem_namespace_mismatch","filesystem_not_found","strategy_change_required","source_excerpt_not_observed","artifact_quality_requirements_unmet"])
 _DIAGNOSTIC_CODES=_DIAGNOSTIC_CODES | frozenset(["source_read_failed","source_evidence_unavailable","source_authority_unconfirmed","artifact_correction_unconfirmed","artifact_render_rejected","artifact_storage_quota","artifact_glyph_unsupported","artifact_publication_unconfirmed","database_error","database_timeout","storage_unavailable","computer_cleanup_unconfirmed","computer_operation_unconfirmed","owner_concurrency_exhausted","global_concurrency_exhausted","owner_spend_reservation_exhausted","global_spend_reservation_exhausted","graph_recursion_limit","model_call_limit","tool_call_limit","tool_exposure_limit","cancelled","deadline_exceeded","permission_denied","internal_error","output_limit","provider_unavailable","rate_limited","provider_rejected","authorization_required","effect_unconfirmed","missing_receipt","resource_exhausted","connection_required","retry_exhausted","policy_denied"])
 _DIAGNOSTIC_CODES = _DIAGNOSTIC_CODES | frozenset({"computer_deadline","computer_file_size_limit","computer_cpu_limit","computer_process_killed","computer_process_signal","computer_nonzero_exit","computer_helper_deadline","computer_helper_receipt_unavailable","computer_snapshot_rejected"})
 # MCP local admission codes are producer-owned and contain no provider text.
@@ -701,8 +703,17 @@ class RunTelemetry(BaseCallbackHandler):
                     for value in values:
                         if len(target)<200:
                             target.add(sha256(value.encode()).digest())
+        validation=None
+        if outcome in {"failed","unknown"} and getattr(output,"name",None)=="platform":
+            try:
+                raw=json.loads(output.content) if isinstance(output.content,str) and len(output.content)<4000 else {}
+                if (isinstance(raw,dict) and raw.get("effect_certainty")=="not_dispatched"
+                        and raw.get("validation_field") in {"operation","capability","arguments","unknown"}
+                        and raw.get("validation_rule") in _FIXED_FIELDS["validation_rule"]):
+                    validation=NativeArgumentError("native_tool_schema_invalid",raw["validation_field"],raw["validation_rule"],"Native platform validation failed",phase=raw.get("validation_phase","handler"))
+            except (ValueError,TypeError,AttributeError):pass
         self._finish(run_id,outcome,error_code=safe_tool_error_code(output) if outcome in {"failed","unknown"} else None,
-                     tool_name=getattr(output,"name",None),call_id=getattr(output,"tool_call_id",None))
+                     tool_name=getattr(output,"name",None),call_id=getattr(output,"tool_call_id",None),validation_error=validation)
 
     def requested_source_evidence(self, prompt):
         """Compare explicitly requested public HTTPS URLs with direct read receipts.

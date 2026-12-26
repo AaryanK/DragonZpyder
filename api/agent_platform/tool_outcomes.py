@@ -108,6 +108,8 @@ def tool_outcome(message: Any) -> str:
                     continue
             if isinstance(value, dict):
                 state = value.get("state")
+                if name=="platform" and value.get("error_code") in {"native_file_not_found","native_file_ambiguous","native_file_unsupported"}:
+                    return "failed"
                 if name in {"workflow","prepare_event_workflow"} and state == "draft":
                     return "approval_required"
                 if isinstance(state, str) and state in UNKNOWN:

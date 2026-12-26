@@ -81,3 +81,71 @@ def test_unified_mcp_routes_exact_bound_capabilities_and_preserves_receipts():
         assert denied.status == "error"
 
     asyncio.run(exercise())
+
+
+def test_combined_inbox_and_agenda_reads_use_exact_canonical_routes_and_correction():
+    from agent_platform.workspace_results import cards
+    from agent_platform.mcp_broker import schema_digest
+    from datetime import datetime,timezone
+    from agent_platform.tool_relevance import primary_calendar_day
+    aliases={"mail":"c"+"a"*30,"calendar":"c"+"b"*30}
+    objective="Can you show my five latest emails and tell me what is on my calendar tomorrow?"
+    day=primary_calendar_day(objective,"America/Chicago",now=datetime(2026,12,27,3,tzinfo=timezone.utc))
+    reads=[]
+    descriptions=[]
+    schemas={
+       "search_threads":{"type":"object","properties":{"pageSize":{"type":"integer"},"view":{"type":"string"}},"required":["pageSize","view"],"additionalProperties":False},
+       "list_events":{"type":"object","properties":{k:{"type":"string"} for k in day},"required":list(day),"additionalProperties":False}
+    }
+    @tool
+    def search_tools(query: str)->list:
+        """Search fixture catalog."""
+        raise AssertionError("canonical routes should need no repeat search")
+    search_tools.metadata={"dz_mcp_read_routes":[
+        {"provider_id":aliases["mail"],"service":"googlegmail","tool_name":"search_threads"},
+        {"provider_id":aliases["calendar"],"service":"googlecalendar","tool_name":"list_events"}],
+        "dz_mcp_primary_calendar_day":{"provider_id":aliases["calendar"],"service":"googlecalendar","tool_name":"list_events","arguments":day}}
+    @tool
+    async def describe_tool(provider_id: str,tool_name: str)->dict:
+        """Exact fixture description."""
+        descriptions.append((provider_id,tool_name))
+        schema=schemas[tool_name]
+        return {"provider_id":provider_id,"tool_name":tool_name,"permission":"reviewed_read_only","input_schema":schema,"schema_sha256":schema_digest(schema)}
+    @tool
+    async def invoke_tool(provider_id: str,tool_name: str,arguments: dict,schema_sha256: str)->dict:
+        """Exact fixture read."""
+        reads.append((provider_id,tool_name,arguments,schema_sha256))
+        if tool_name=="search_threads":
+            assert provider_id==aliases["mail"]
+            data={"threads":[{"messages":[{"id":"synthetic-mail-"+str(i),"subject":"Fixture "+str(i),"viewUrl":"https://mail.google.com/mail/u/0/#inbox/fixture"+str(i)}]} for i in range(5)]}
+            service="gmail"
+        else:
+            assert tool_name=="list_events" and provider_id==aliases["calendar"]
+            assert arguments==day
+            data={"events":[{"id":"event-fixture","summary":"Fixture meeting","start":{"dateTime":"2026-12-27T10:00:00-06:00"},"end":{"dateTime":"2026-12-27T11:00:00-06:00"}}]}
+            service="calendar"
+        return {"receipt":{"capability_id":tool_name,"status":"completed"},"result":cards(service,tool_name,arguments,{"structuredContent":data}),"operation_kind":"reviewed_read"}
+    async def exercise():
+        [primitive]=unified_mcp_tool([search_tools,describe_tool,invoke_tool])
+        assert "search_threads" in primitive.description and "list_events" in primitive.description and "2026-12-27" in primitive.description
+        async def call(provider,name,args,**extra):
+            return await primitive.ainvoke({"type":"tool_call","name":"mcp","id":name,
+                "args":{"operation":"invoke_tool","arguments":{"provider_id":provider,"tool_name":name,"arguments":args,**extra}}})
+        mail,agenda=await asyncio.gather(call(aliases["mail"],"search_threads",{"pageSize":5,"view":"THREAD_VIEW_SUMMARY"}),
+            call(aliases["calendar"],"list_calendars",{}))
+        assert len(json.loads(mail.content)["result"])==5
+        result=json.loads(agenda.content)
+        assert result["receipt"]["capability_id"]=="list_events" and result["result"][0]["title"]=="Fixture meeting"
+        assert result["route_resolution"]=="primary_calendar_day_list_events"
+        assert len(reads)==len(descriptions)==2
+        assert (await call(aliases["calendar"],"list_calendars",{})).status=="error"
+        assert len(reads)==2
+        # Missing live schema key fails before dispatch, even though the user
+        # requested this exact agenda and the account was admitted.
+        schemas["list_events"]["properties"].pop("timeZone")
+        [bad]=unified_mcp_tool([search_tools,describe_tool,invoke_tool])
+        blocked=await bad.ainvoke({"type":"tool_call","name":"mcp","id":"bad",
+          "args":{"operation":"invoke_tool","arguments":{"provider_id":aliases["calendar"],"tool_name":"list_calendars","arguments":{}}}})
+        assert json.loads(blocked.content)["executed"] is False
+        assert len(reads)==2
+    asyncio.run(exercise())

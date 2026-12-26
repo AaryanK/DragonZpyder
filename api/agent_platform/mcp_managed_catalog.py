@@ -138,6 +138,19 @@ class ManagedMcpRunCatalog(McpRunCatalog):
                 _log_operation_failure(kind, outcome, error_code, key)
 
 
+    def workspace_read_routes(self, query):
+        from .tool_relevance import workspace_read_intent
+        routes=[]
+        if self.scheduled:
+            return routes
+        for service,name in workspace_read_intent(query):
+            matches=[alias for alias,entry in self._entries.items()
+                     if entry.service_id==service and name in entry.readonly_ids and alias not in self._public_ids]
+            if len(matches)==1:
+                routes.append({"provider_id":matches[0],"service":service,"tool_name":name,
+                               "permission":"reviewed_read_only","resolve_schema":True})
+        return routes
+
     def search(self, query: str, *, limit: int = 10) -> list[dict]:
         """Owner-scoped reviewed read candidates with explicit service identity."""
         if self.scheduled:
@@ -160,8 +173,14 @@ class ManagedMcpRunCatalog(McpRunCatalog):
         entries=self.relevance_entries()
         if matched:entries=[entry for entry in entries if entry[0] in matched]
         ranked=managed_read_rank(query, entries)
-        values=[]
-        for index,candidate in enumerate(ranked[:limit]):
+        # Exact reviewed Google service identities outrank token overlap for
+        # temporal agenda and inbox-list reads. A compound objective may have
+        # two independent clear leaders; never pick among competing accounts.
+        values=self.workspace_read_routes(query)[:limit]
+        canonical={(r["provider_id"],r["tool_name"]) for r in values}
+        for index,candidate in enumerate(ranked):
+            if len(values)>=limit:break
+            if (candidate.provider_id,candidate.tool_name) in canonical:continue
             if candidate.provider_id in self._public_ids:
                 values.append({"provider_id":candidate.provider_id,"tool_name":candidate.tool_name})
                 continue
@@ -171,7 +190,7 @@ class ManagedMcpRunCatalog(McpRunCatalog):
             # model asks for relevant reads, never during ordinary greeting.
             exact=terms(candidate.tool_name) <= query_words
             unique_lead=len(ranked)==1 or candidate.score>ranked[1].score
-            if index==0 and unique_lead and not has_mutation_intent(query) and (candidate.substantive_overlap>0 or
+            if not values and index==0 and unique_lead and not has_mutation_intent(query) and (candidate.substantive_overlap>0 or
                     (candidate.provider_id in matched and (exact or bool(terms(candidate.tool_name)&query_words)
                          or bool(query_words & {"search","find","lookup","query","list","read","get","view","show","open","inspect","retrieve","fetch","recent","latest"})))):
                 item["resolve_schema"]=True
@@ -366,6 +385,14 @@ class ManagedMcpRunCatalog(McpRunCatalog):
                     arguments=arguments, expected_schema_sha256=schema_sha256,
                     timeout_seconds=30,
                 )
+                # Defense in depth at the authorized catalog boundary: even
+                # if a connector adapter returned a completed transport receipt,
+                # Calendar metadata is not a successful event-list data read.
+                if grant.url==endpoint("calendar") and tool_name in {"list_events","search_events"}:
+                    from .workspace_results import validate_calendar_result
+                    from .mcp_network_boundary import ProviderOperationFailure
+                    try:validate_calendar_result(tool_name,outcome.result)
+                    except ValueError:raise ProviderOperationFailure("calendar_events_not_returned") from None
                 break
             except BaseException as exc:
                 _SCHEMA_CACHE.pop(self._cache_key(grant, provider_id, tool_name), None)
@@ -405,7 +432,7 @@ class ManagedMcpRunCatalog(McpRunCatalog):
         if self._workspace_cards is not None:
             from .google_workspace_mcp import endpoint,SERVICES
             service=next((n for n in SERVICES if grant.url==endpoint(n)),None)
-            if service:self.capture_workspace(service,tool_name,arguments,safe)
+            if service:self.capture_workspace(service,tool_name,arguments,safe,account=provider_id if provider_id not in self._public_ids else None)
         data = json.dumps(safe, default=str, sort_keys=True).encode("utf-8")
         truncated = len(data) > 32000
         if not truncated and self._app_results is not None and provider_id not in self._public_ids:
@@ -418,11 +445,11 @@ class ManagedMcpRunCatalog(McpRunCatalog):
         }
 
 
-    def capture_workspace(self,service,name,arguments,result):
+    def capture_workspace(self,service,name,arguments,result,*,account=None):
         if self._workspace_cards is None or len(self._workspace_cards)>=24:return
         from .workspace_results import cards
         try:
-            for card in cards(service,name,arguments,result):
+            for card in cards(service,name,arguments,result,account=account):
                 if card not in self._workspace_cards and len(self._workspace_cards)<24:self._workspace_cards.append(card)
         except (TypeError,ValueError,AttributeError):
             pass  # Presentation must not change execution outcomes.
@@ -1136,8 +1163,12 @@ def _direct_read_tool(catalog, info):
 
 async def direct_read_tools(catalog, objective: str, *, cached_only=False) -> list:
     """Bounded prefetch of relevant reviewed read schemas, not tool execution."""
-    from .tool_relevance import direct_candidates
-    candidates = direct_candidates(objective, catalog.relevance_entries())
+    from .tool_relevance import direct_candidates,Candidate
+    # Prefer the same unique canonical routes for any warm direct bindings;
+    # do not bind a lexical list_calendars candidate for an explicit agenda.
+    routes=catalog.workspace_read_routes(objective) if isinstance(catalog,ManagedMcpRunCatalog) else []
+    candidates=([Candidate(r["provider_id"],r["tool_name"],100,1) for r in routes]
+                if routes else direct_candidates(objective,catalog.relevance_entries()))
 
     if cached_only:
         # Do not perform network discovery at the start of an ordinary chat.
@@ -1176,7 +1207,7 @@ async def managed_catalog_tools(
     selected_account_ids: list[str], scheduled: bool = False,
     objective: str | None = None, authorize=None,durable_grant=None,conversation_id=None,telemetry=None,
     automatic_account_ids=(),routine_request=None,live_actions=None,app_results=None,public_entries=(),
-    action_only_account_ids=(),origin_request_id=None,workspace_cards=None,artifact_context=None,recovery_scope=None,
+    action_only_account_ids=(),origin_request_id=None,workspace_cards=None,artifact_context=None,recovery_scope=None,client_timezone=None,
 ) -> list:
     started=monotonic()
     outcome="unknown"
@@ -1187,7 +1218,7 @@ async def managed_catalog_tools(
             selected_account_ids=selected_account_ids,scheduled=scheduled,objective=objective,
             authorize=authorize,durable_grant=durable_grant,conversation_id=conversation_id,telemetry=telemetry,
             automatic_account_ids=automatic_account_ids,routine_request=routine_request,live_actions=live_actions,app_results=app_results,public_entries=public_entries,
-            action_only_account_ids=action_only_account_ids,origin_request_id=origin_request_id,workspace_cards=workspace_cards,artifact_context=artifact_context,recovery_scope=recovery_scope)
+            action_only_account_ids=action_only_account_ids,origin_request_id=origin_request_id,workspace_cards=workspace_cards,artifact_context=artifact_context,recovery_scope=recovery_scope,client_timezone=client_timezone)
         count=len(tools)
         outcome="returned"
         return tools
@@ -1216,7 +1247,7 @@ async def _managed_catalog_tools(
     selected_account_ids: list[str], scheduled: bool = False,
     objective: str | None = None, authorize=None,durable_grant=None,conversation_id=None,telemetry=None,
     automatic_account_ids=(),routine_request=None,live_actions=None,app_results=None,public_entries=(),
-    action_only_account_ids=(),origin_request_id=None,workspace_cards=None,artifact_context=None,recovery_scope=None,
+    action_only_account_ids=(),origin_request_id=None,workspace_cards=None,artifact_context=None,recovery_scope=None,client_timezone=None,
 ) -> list:
     """Only a trusted, authenticated caller may choose account IDs.
 
@@ -1320,6 +1351,11 @@ async def _managed_catalog_tools(
         if routes:
             search=next(t for t in bound if t.name=="search_tools")
             search.metadata={**(search.metadata or {}),"dz_mcp_read_routes":routes}
+            from .tool_relevance import primary_calendar_day
+            day=primary_calendar_day(objective,client_timezone)
+            calendar_route=next((r for r in catalog.workspace_read_routes(objective) if r["service"]=="googlecalendar" and r["tool_name"]=="list_events"),None)
+            if day and calendar_route:
+                search.metadata["dz_mcp_primary_calendar_day"]={**calendar_route,"arguments":day}
     # No live action or automatic foreground account receives durable authority.
     if scheduled or (selected_account_ids and not automatic and not public_entries):
         bound = [with_workflow_contract(t, MCP_READ_WORKFLOW_CONTRACTS[t.name])

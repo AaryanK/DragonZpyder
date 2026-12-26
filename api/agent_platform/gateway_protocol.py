@@ -20,6 +20,7 @@ STREAM_FRAME_CODES=frozenset({
     "agent_stream_bounds","agent_stream_invalid_json","agent_stream_error_frame",
     "agent_stream_choice_shape","agent_stream_choice_index","agent_stream_delta_invalid",
     "agent_stream_tool_fragment","agent_stream_finish_invalid","agent_stream_duplicate_finish",
+    "agent_stream_finish_conflict",
     "agent_stream_post_finish_data","agent_stream_incomplete","agent_stream_after_done",
     "agent_stream_incomplete_tools","agent_stream_transport_interrupted","agent_stream_rejected",
 })

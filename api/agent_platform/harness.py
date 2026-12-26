@@ -568,7 +568,7 @@ def bounded_inference_recovery(telemetry=None):
 from .mcp_primitive import MCP_PRIMITIVE_NAMES, unified_mcp_tool
 
 
-def build_computer_harness(model, checkpointer, *, computer_run=None, computer_artifacts=None, telemetry=None, delegated_tools=None, workflow_tools=None, workflow_observe=None, workflow_discover=None, research_source_records=None, research_source_persist=None, memory_tools=None, product_tools=None, media_run=None, client_surface=None, native_admission=None, attachment_tools=None):
+def build_computer_harness(model, checkpointer, *, computer_run=None, computer_artifacts=None, telemetry=None, delegated_tools=None, workflow_tools=None, workflow_observe=None, workflow_discover=None, research_source_records=None, research_source_persist=None, memory_tools=None, product_tools=None, media_run=None, client_surface=None, native_admission=None, attachment_tools=None, native_presentation_only=False):
     """Compose the single-agent Personal profile over an admitted workspace."""
     from langchain.agents.middleware import wrap_model_call, wrap_tool_call
     from langchain_core.messages import ToolMessage
@@ -631,7 +631,7 @@ def build_computer_harness(model, checkpointer, *, computer_run=None, computer_a
     # Public research is an independently gated, scoped API capability. It does
     # not require a running Computer and never grants the Computer network access.
     research_tools = []
-    if os.getenv("DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED") == "1":
+    if not native_presentation_only and os.getenv("DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED") == "1":
         from .web_research import scoped_research_tools, MAX_SEARCHES_PER_RUN, MAX_FETCHES_PER_RUN
         bound = scoped_research_tools(research_source_records, persist_source=research_source_persist, telemetry=telemetry)
         research_tools = bound[:2] if os.getenv("DRAGONZPYDER_AGENT_WEB_FETCH_ENABLED") == "1" else bound[:1]
@@ -944,8 +944,11 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
                 "application/vnd.google-apps.presentation. Use current contentMimeType rather than deprecated mimeType. Inspect the actual advertised schema first. "
                 "When create_workspace_document is bound, prefer its preflighted Drive-to-editor chain for a single new native file. On continuation use exactly the same creation and update arguments so the original action ledger is reused. Retain the returned file ID, use the matching editor to populate it, and read back the "
                 "actual contents before claiming completion. Never create a second file just because "
-                "the previous write outcome is uncertain. For Calendar, discover calendar IDs first, "
-                "then list actual events over the requested time range using the advertised argument schema. "
+                "the previous write outcome is uncertain. For Calendar agenda/time-range reads use list_events "
+                "on the primary calendar (default); discover calendar IDs only for named or multiple calendars. "
+                "Use search_events for semantic keyword queries, not a date range alone. An omitted events array is unconfirmed, never empty. "
+                "For Gmail latest-thread lists use the smallest requested page and THREAD_VIEW_SUMMARY when supported by the live schema; "
+                "that returns the latest message per returned thread, not a complete inbox. "
                 "Calendar metadata is not an event list. Compute availability in the user's timezone "
                 "using the requested duration and event intervals, including all-day and overlapping busy events; "
                 "do not label a whole date range as one available slot. For Contacts, match the actual "

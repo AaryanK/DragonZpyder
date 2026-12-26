@@ -66,7 +66,12 @@ def test_compatible_zero_index_terminal_noop_and_usage_only():
 @pytest.mark.parametrize("choice,code",[
     ({"index":1,"delta":{},"finish_reason":None},"agent_stream_choice_index"),
     ({"index":False,"delta":{},"finish_reason":None},"agent_stream_choice_index"),
-    ({"index":0,"delta":{},"finish_reason":"stop"},"agent_stream_duplicate_finish"),
+    ({"index":0,"delta":{},"finish_reason":"length"},"agent_stream_finish_conflict"),
+    ({"index":0,"delta":{},"finish_reason":{"private":"PRIVATE REASON"}},"agent_stream_finish_conflict"),
+    ({"index":0,"delta":{"content":"PRIVATE REPEATED FINISH PAYLOAD"},"finish_reason":"stop"},"agent_stream_post_finish_data"),
+    ({"index":0,"delta":{"reasoning":"PRIVATE REASONING"},"finish_reason":"stop"},"agent_stream_post_finish_data"),
+    ({"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"PRIVATE ARGS"}}]},"finish_reason":"stop"},"agent_stream_post_finish_data"),
+    ({"index":1,"delta":{},"finish_reason":"stop"},"agent_stream_choice_index"),
     ({"index":0,"delta":{"content":"PRIVATE TEXT"},"finish_reason":None},"agent_stream_post_finish_data"),
     ({"index":0,"delta":{"reasoning":"PRIVATE THOUGHT"},"finish_reason":None},"agent_stream_post_finish_data"),
     ({"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"PRIVATE ARGS"}}]},"finish_reason":None},"agent_stream_post_finish_data"),
@@ -138,3 +143,50 @@ def test_accepted_stream_transport_interruption_is_not_retryable():
     assert stream_failure_code(error)=="agent_stream_transport_interrupted"
     assert error.accounting["usage"]=={"prompt_tokens":4,"completion_tokens":2}
     assert "private" not in str(error)+str(error.accounting)
+
+
+@pytest.mark.parametrize("finish",["stop","tool_calls"])
+def test_identical_terminal_marker_is_inert_and_requires_done(finish):
+    a=CompletionAssembler()
+    if finish=="tool_calls":
+        chunk(a,{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"read_file","arguments":"{}"}}]},finish)
+    else:
+        chunk(a,{"content":"Confirmed answer"},finish)
+    chunk(a,{},finish)
+    chunk(a,{"content":None,"tool_calls":[],"reasoning_content":""},finish)
+    a.feed(json.dumps({"choices":[{"index":0,"delta":None,"finish_reason":finish}]}))
+    with pytest.raises(AgentProtocolError) as rejected:
+        a.response()
+    assert rejected.value.code=="agent_stream_incomplete"
+    assert a.duplicate_finishes==3
+    a.feed(json.dumps({"choices":[],"usage":{"prompt_tokens":12,"completion_tokens":3}}))
+    a.feed("[DONE]")
+    result=validate_agent_response(a.response(),"test",allowed_tool_names={"read_file"})
+    if finish=="tool_calls":
+        assert len(result["choices"][0]["message"]["tool_calls"])==1
+    else:
+        assert result["choices"][0]["message"]["content"]=="Confirmed answer"
+
+
+def test_identical_terminal_markers_share_existing_trailing_bound():
+    a=CompletionAssembler()
+    chunk(a,{"content":"Answer"},"stop")
+    for _ in range(8):chunk(a,{},"stop")
+    with pytest.raises(AgentProtocolError) as rejected:chunk(a,{},"stop")
+    assert rejected.value.code=="agent_stream_bounds"
+    with pytest.raises(AgentProtocolError):
+        a.response()
+
+
+def test_duplicate_terminal_without_done_cannot_report_normalized_completion():
+    import asyncio
+    from agent_platform.gateway_stream import read_completion_stream
+    class MissingDone:
+        async def aiter_lines(self):
+            for delta in ({"content":"Answer"},{}):
+                yield "data: "+json.dumps({"choices":[{"index":0,"delta":delta,"finish_reason":"stop"}]})
+    diagnostics={}
+    with pytest.raises(AgentProtocolError) as rejected:
+        asyncio.run(read_completion_stream(MissingDone(),diagnostics=diagnostics))
+    assert rejected.value.code=="agent_stream_incomplete"
+    assert diagnostics=={}

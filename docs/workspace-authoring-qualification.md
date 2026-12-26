@@ -89,3 +89,39 @@ Google documents the reviewed Drive read `download_file_content` with fileId and
 - Candidate page review uses the existing metered vision and isolated computer grants. Full coverage of the candidate, not the original, is mandatory before publication. The final copy uses a deterministic ID and exact storage readback; previously published bytes can be recovered without creating a second copy. No replay of pending/unconfirmed publication. Intermediate candidate storage consumes quota, and a final copy also consumes quota. Unsupported defects, missing source, quota failures, renderer changes and ambiguous receipts remain non-success.
 - Page identity is included in each visual request so identical pages still have independent observations. Durable reads join the original artifact and persisted returned vision attempts; mismatches cannot qualify.
 - Added mocked end-to-end staged repair and native Docs foreground phase/guard tests plus real isolated PostgreSQL page-evidence tests. These tests must pass exact-head CI; they do not constitute authenticated Google provider acceptance. No production migration was applied; the actual provider and integrated repair transport/storage behavior must still be qualified. No merge/deploy, changes to core inference/context management or shared retry middleware.
+
+
+## Conversational budget workbench and future media action contracts (2026-12-26)
+
+The reviewed Web GenUI v7 `budget_workspace` schema is a client-rendered
+workbench, not a workbook generator or an external banking integration. The
+model provides bounded categories and integer minor currency amounts. The
+client presents editable category/type/plan/scenario rows, local exact
+minor-unit calculations, two-scenario balance comparisons and live expense
+bars. It can be nested at a state-path-compatible depth or docked into the
+existing adaptive workspace. Incomplete, duplicate or hidden nonzero rows
+prevent saving.
+
+Persistence reuses four fixed-length, typed conversation datasets (category
+labels, category types, planned values and scenario values); removing a row
+clears its hidden slot. The user reviews the exact visible rows, then explicitly
+confirms a single existing batch write. All four known revisions, including
+unchanged companion datasets, are included as compare-and-set fences. The
+server validates owner, conversation, completed originating request, widget path
+and schema digest, and either commits the batch with exact readback or rolls it
+back. A conflict or uncertain outcome requires readback/review before retry.
+There is no new API, schema migration, model call, bank/account action or
+generated script/CSS.
+
+`surface_web_describe(component=media_timecode)` exposes a versioned **proposed
+action inventory only**, not a registered executable surface tool. Supported
+audio/video artifact previews already offer manual browser controls; no
+conversational seek, play/pause, timecode receipt or Blender editing is claimed.
+The inventory describes future exact artifact/revision-bound playback
+inspection, local seek/play/segment preview, reviewed edit proposal, and
+separately approved immutable artifact publication. Timecodes are finite
+integer milliseconds checked against a measured duration; stale selection,
+revision mismatch, unknown duration and arbitrary command/script inputs must
+be rejected. Future adapters can connect an approved editing plan to existing
+authorized media or Computer capabilities without allowing a model to bypass
+the platform. Playback observation is not proof the user heard or saw media.

@@ -1,5 +1,18 @@
 # Codebase change records
 
+## 2026-12-26 — Versioned native platform and bounded media DAG adapters
+
+- `api/agent_platform/platform_capabilities.py`: Add versioned reviewed native capability descriptors and exact literal read/write adapters; reuse owner-scoped Projects, Tasks, Files services and stable private project identity.
+- `api/agent_platform/native_dag.py`: Add separate default-off native/media flags, versioned descriptor validation, exact media artifact scope and workflow-wide maximum four paid media calls; preserve no replay and current lease authority.
+- `api/agent_platform/native_workflows.py`: Restrict new native adapter to finite DAG mode; verify exact media input source receipt and expose accurate proposal guidance.
+- `api/agent_platform/workflow_chains.py`: Surface inert native descriptor catalog and typed read/write contracts only to reviewed workflow discovery.
+- `api/agent_platform/workflow_providers.py`: Bind trusted durable goal and exact output names only for DAG media; preserve serial binding defaults.
+- `api/agent_platform/media_tools.py`: Enforce aggregate workflow media limit across node attempts under existing owner lock, recheck current lease/authority before gateway dispatch, reject unexpected output names before publication, retain exact input identity.
+- `api/tests/test_native_dag_postgres.py`: Exercise explicit native write proposal and actual shared service receipts/cancel, synthetic metered media handoff and aggregate quota/lease denial without provider calls.
+- `web/frontend/src/transcript-store.js`: Accept only correctly pinned finite mixed media scope matching actual tool names.
+- `web/frontend/src/WorkflowReview.jsx`: Show exact native project action and metered media operation labels in the review card.
+- `web/frontend/scripts/test-workflow-fixtures.mjs`: Verify correctly scoped server-pinned speech artifact review and mismatched media scope denial.
+
 ## 2026-12-26 — Propose exact unambiguous scheduled accounts without manual picker
 
 - `api/agent_platform/native_dag.py`: Restrict candidate account inventory to authenticated current active records and exact reviewed scheduled tool names; automatic discovery is only a proposal ceiling.
@@ -161,6 +174,27 @@ This increment is presentation and trusted read-state reporting, not an embedded
 
 Folder deletion now requires a fresh owner-scoped review; no chat or file deletion, no implicit removal of dependencies, and no automatic replay after unknown effects. Memory preserves existing consent and source navigation. No migration or live action.
 
+## 2026-12-26 — Receipt-first interactive workflow and Activity inspector
+
+- `web/frontend/src/WorkflowReview.jsx`: Add responsive bounded zoom, fit, orientation, keyboard/pointer panning and compact overview/minimap; label declared value, condition and order-only relationships without implying data transfer; retain plan editor and recorded state semantics.
+- `web/frontend/src/NativeGoals.jsx`: Retain the established Activity overview, prioritize failed/blocked node details, add searchable status filters without removing graph topology, show safe diagnostic and next-step guidance, expected and actual recorded result, and genuine attempt/receipt evidence.
+- `web/frontend/src/design-tokens.css`: Scoped compact responsive workbench, graph controls, statuses, layout, minimap and focus treatment.
+- `web/frontend/tests/native-routing.spec.js`: Exercise fork/join lineage, failure guidance, filters, mobile pan, zoom, horizontal layout, fit, selection and screenshots without changing underlying scheduler semantics.
+## 2026-12-26 — Native budget workbench and proposed media surface inventory
+
+- `web/frontend/src/budget-state.js`: Define bounded budget rows, exact minor-unit calculation, scenario comparison and fixed typed dataset projection.
+- `web/frontend/src/BudgetWorkspace.jsx`: Add chat-native editable categories, plan/scenario amounts, live totals/expense comparison, explicit reviewed save and conflict/readback UI.
+- `web/frontend/src/budget-workspace.css`: Scoped responsive budget presentation and accessible controls, no model-specified scripts or styles.
+- `web/frontend/src/workspace-state.js`: Expose verified revision and optional all-companion atomic batch fences; explicitly confirmed composite reload.
+- `web/frontend/src/GenerativeUI.jsx`: Validate/register budget widget at bounded path-compatible placement, charge its render cost, retain local state and reuse existing docking.
+- `web/frontend/src/component-contracts.js`: Register reviewed budget widget state and interaction metadata.
+- `api/agent_platform/surfaces/web.py`: Mirror budget contract; focus discovery guidance; add explicitly non-executable versioned media/timecode action inventory.
+- `api/tests/test_surface_registry.py`: Assert focused budget discovery, contract parity and no executable media action authority.
+- `api/tests/test_native_workflows_postgres.py`: Qualify four typed budget datasets, all-or-nothing revision fences, exact readback and cross-owner/conversation denial.
+- `web/frontend/scripts/test-workspace-runtime.mjs`: Cover actual budget schema, exact amounts, scenarios, row addition/removal and hidden value rejection.
+- `web/frontend/tests/native-routing.spec.js`: Exercise budget editing, comparison, confirmation, atomic save including unchanged companion datasets, reload, owner conversation and docked view state; mobile screenshot.
+- `docs/workspace-authoring-qualification.md`: Distinguish implemented local budget, existing persistence and proposed future media action contract from unverified live capability.
+- `docs/codebase/FILE_INDEX.md`: Index new budget modules and scoped CSS.
 
 ## 2026-12-26 — Qualify admin integration with native platform and history capabilities
 
@@ -6404,3 +6438,69 @@ Production acceptance after PR #387 showed repeated schema failures, including p
 ## 2026-12-26 — Library quota compatibility and visual review
 - `web/frontend/src/NativeFileLibrary.jsx`: Render authoritative quota estimates only when server reports valid counters; compact truthful unavailable/reading status preserves files layout on older servers. Maintain existing card size presentation and show precise binary units in quota.
 - `web/frontend/tests/native-routing.spec.js`: Preserve the sixteen screenshot gate; explicitly assert unknown quota in legacy fixture and actual full quota/value/mobile overflow in supported fixture.
+
+## 2026-12-26 — DAG progress disposition colors
+- `web/frontend/src/NativeGoals.jsx`: Derive the DAG settled-progress tone from the actual recorded workflow disposition and validated node counts. A completed run with successful nodes and intentional skips is green; failed/blocked is red, running blue, scheduled/waiting amber, cancelled or missing evidence neutral; an all-skipped run is not marked successful.
+- `web/frontend/src/design-tokens.css`: Scope progress color to the explicit DAG state in task cards and the inspector; keep legacy card styling unchanged.
+- `web/frontend/tests/native-routing.spec.js`: Assert real computed blue/running, red/failed and green/completed-with-skip progress on the existing fork/join browser fixture, retaining skipped node gray and objective-verification uncertainty.
+## 2026-12-26 — Exact Google Workspace result card actions
+
+- `api/agent_platform/workspace_card_actions.py`: Restrict source selection to completed recent owner/conversation/request receipts and fixed operations.
+- `api/agent_platform/mcp_actions.py`: Idempotent exact source action preparation; existing digest, one-shot claim, live authorization and uncertain outcome fencing retained.
+- `api/agent_platform/mcp_connection_http.py`: CSRF-authenticated source-selection endpoint with live reviewed schema and provider-bound account authorization. Gmail selected read and Calendar title change review only.
+- `api/agent_platform/mcp_managed_catalog.py`: Bind exact foreground reviewed account to successful Gmail/Calendar card projection.
+- `api/agent_platform/workspace_results.py`: Project exact selected message or calendar event identity from observed provider read and account context; never infer calendar identity from free-form search.
+- `api/tests/test_mcp_interactive.py`: Fixture regression of source ownership, exact account arguments, stale/missing/duplicate selection, revoked permission and provider readback mismatch.
+- `api/tests/test_mcp_actions.py`: PostgreSQL duplicate source approval and uncertain receipt regression.
+- `web/frontend/src/PersonalTemplate.jsx`: Pass current origin request context to server-recorded cards only.
+- `web/frontend/src/WorkspaceResultCards.jsx`: Explicit selected message read and proposed event title edit using exact review, never direct provider writes.
+- `web/frontend/src/workspace-center.css`: Scoped responsive source control styles.
+- `web/frontend/tests/native-routing.spec.js`: Chat fixture test proving selection, approval only on explicit click, exact source arguments and uncertain receipt.
+
+## 2026-12-26 — Card action parity audit
+
+- `docs/codebase/HUMAN_CAPABILITY_PARITY.json`: Classify the browser-authenticated exact source selection endpoint as partial parity; retain explicit user review and deny general model authority.
+
+## 2026-12-26 — Bounded compatible repeated voice terminal markers
+
+- `api/agent_platform/gateway_stream.py`: Normalize identical zero-index empty terminal markers only inside the existing tail bound; distinguish conflicting finish reasons and payload, require [DONE].
+- `api/agent_platform/gateway_protocol.py`: Add fixed conflicting finish error while retaining historical error labels.
+- `api/main.py`: Preserve no replay/partial tool semantics and log fixed correlated counts only after assembly.
+- `api/tests/test_gateway_stream.py`: Qualify same reason, conflict, payload, bounds and missing terminator.
+- `api/tests/test_fastapi_gateway.py`: Verify exact single paid-attempt gateway receipt and safe normalized count; conflicting post-finish data is denied.
+- `api/tests/test_openrouter_voice.py`: Verify canonical voice reply and speech with mocked repeated marker SSE, and deny malformed payload without TTS.
+- `docs/first-party-structured-trace.md`: Document compatible normalization and unchanged rejection/receipt boundary.
+## 2026-12-26 — Exact temporal Calendar and inbox read routing
+
+- `api/agent_platform/tool_relevance.py`: Canonical high-precision Google inbox/agenda shortlist; exact primary local-day context only for unambiguous today/tomorrow requests.
+- `api/agent_platform/mcp_managed_catalog.py`: Prioritize unique owner-bound Google service routes for compound requests, no arbitrary account choice; same live schema/authorization and warm-only direct bindings.
+- `api/agent_platform/mcp_primitive.py`: Exact canonical route hints and one bounded no-write redirect of erroneous unqualified calendar metadata read to the actual local-day event list. Keep schema validation, real receipts and failure path.
+- `api/agent_platform/first_party_chat.py`: Pass validated client timezone as explicit request context for that narrow read.
+- `api/agent_platform/harness.py`: Correct primary-calendar default versus metadata discovery, date-range list versus semantic search, and bounded Gmail summary guidance.
+- `api/agent_platform/workspace_results.py`: Reject omitted/malformed event arrays instead of treating metadata as empty; typed diagnostic and result notice.
+- `api/agent_platform/mcp_host.py`: Map wrong Calendar response shape to fixed local exception, never infer event records or retry without new evidence.
+- `api/agent_platform/mcp_network_boundary.py`: Translate fixed Calendar event-list diagnostic without provider content.
+- `api/agent_platform/run_telemetry.py`: Permit fixed non-private event-list error code in structured diagnosis.
+- `api/tests/test_google_workspace_mcp.py`: Compound route, semantic versus temporal, ambiguous account and local-day tests.
+- `api/tests/test_mcp_interactive.py`: Exact mock wire dispatch and explicit event-list/empty/unconfirmed distinction.
+- `api/tests/test_mcp_primitive.py`: Combined fixture read with two actual synthetic result receipts, correction fence and wrong-schema pre-dispatch denial.
+- `web/frontend/src/WorkspaceResultCards.jsx`: Clearly label unconfirmed calendar event list, never calendar availability.
+- `web/frontend/tests/native-routing.spec.js`: Authenticated fixture preserves real Gmail card alongside explicit Calendar unconfirmed state, never labels it empty.
+
+## 2026-12-26 — Natural native routing and deterministic direct reads
+- `api/agent_platform/first_party_chat.py`: Direct unambiguous native reads use actual scoped tools and canonical owner-bound checkpoint, no provider inference. Native inline and appearance routing; explicit review.
+- `api/agent_platform/foreground_recovery.py`: Mirror native-only inline, file and appearance admission in recovery ceilings.
+- `api/agent_platform/harness.py`: Exclude unrelated research tools for native-only editable inline views.
+- `api/agent_platform/platform_capabilities.py`: Natural appearance, inline, HTML file-open scope and typed platform validation envelopes, safe exact-read default.
+- `api/agent_platform/request_trace.py`: Fixed native platform field/rule/phase and Library error codes.
+- `api/agent_platform/run_telemetry.py`: Typed fixed platform diagnostic receipts from actual callbacks, no argument payload.
+- `api/agent_platform/tool_outcomes.py`: Classify native Library unavailable/ambiguous/unsupported as failed reads.
+- `api/agent_platform/surfaces/web.py`: Allow only reviewed appearance preset enum, explicit revision save.
+- `api/tests/test_first_party_chat.py`: Natural wording, zero model inference, real checkpoint continuity and argument rejection.
+- `api/tests/test_first_party_request_ledger_postgres.py`: Verify direct native route through real owner scoped PostgreSQL ledger.
+- `api/tests/test_shared_artifacts.py`: Exact natural cross-chat Library filename regression.
+- `web/frontend/src/AppearanceSettings.jsx`: Local reviewed draft presets on account revision, explicit save.
+- `web/frontend/src/GenerativeUI.jsx`: Validate only reviewed preset enum and render authenticated preview.
+- `web/frontend/tests/native-routing.spec.js`: Readable local preview and explicit CAS, HTML native Library preview and linked copy.
+
+- `api/agent_platform/surfaces/web.py`: Explicitly preserve no model-supplied preferences or actions; allow only the fixed reviewed local preset selector before user Save.
