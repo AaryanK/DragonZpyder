@@ -4387,12 +4387,13 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     from .personal_inventory import inventory_intent,InventoryIntent
     native_inventory_intent=(inventory_intent(payload.message)
         if automatic and payload.interaction_modality=="text" else InventoryIntent())
-    from .platform_capabilities import surface_target,appearance_intent,recall_only_intent
+    from .platform_capabilities import surface_target,appearance_intent,recall_only_intent,file_content_intent
     native_surface_target=surface_target(payload.message) if automatic and payload.interaction_modality=="text" else None
     appearance_requested=appearance_intent(payload.message) if automatic and payload.interaction_modality=="text" else False
     web_native_surface=(request.headers.get("x-dz-client-surface")=="web" and payload.interaction_modality=="text")
-    platform_relevant=platform_intent.relevant or native_inventory_intent.relevant or bool(native_surface_target) or appearance_requested
-    platform_native_only=platform_intent.native_only or native_inventory_intent.native_only or bool(native_surface_target) or appearance_requested
+    file_content_requested=file_content_intent(payload.message) if automatic and payload.interaction_modality=="text" else None
+    platform_relevant=bool(file_content_requested) or platform_intent.relevant or native_inventory_intent.relevant or bool(native_surface_target) or appearance_requested
+    platform_native_only=bool(file_content_requested) or platform_intent.native_only or native_inventory_intent.native_only or bool(native_surface_target) or appearance_requested
     native_direct_only=(automatic and payload.interaction_modality=="text"
         and not payload.attachment_ids and not payload.mcp_connection_ids and not payload.allow_durable
         and (platform_native_only or recall_only_intent(payload.message)))
@@ -5001,7 +5002,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                         product_tools.extend(workspace_layout_tools(owner=user,conversation_id=conversation_id,db_factory=_conversation_db,authorize=authorize_product_context))
             if platform_relevant:
                 from .platform_capabilities import (personal_project_bindings,personal_inventory_bindings,platform_tool,
-                    personal_surface_bindings,personal_appearance_bindings)
+                    personal_surface_bindings,personal_appearance_bindings,personal_file_content_bindings)
                 async def authorize_platform(changing):
                     if await _owner(request,changing=changing)!=user:
                         raise PermissionError("Native platform authority revoked")
@@ -5031,6 +5032,9 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                             receipts=platform_receipts))
                     else:
                         message += "\n\nNative Personal Projects are unavailable on this request. Do not suggest connecting an external app as a substitute."
+                if file_content_requested and artifacts.enabled():
+                    bindings.extend(personal_file_content_bindings(owner=user,db_factory=_conversation_db,authorize=authorize_platform,
+                        intent=file_content_requested,receipts=platform_receipts,request_id=payload.request_id,web_surface=web_native_surface))
                 if native_inventory_intent.relevant:
                     bindings.extend(personal_inventory_bindings(owner=user,db_factory=_conversation_db,
                         authorize=authorize_platform,intent=native_inventory_intent,files_ready=artifacts.enabled()))
@@ -5243,6 +5247,17 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             {"version":7,"type":"appearance_editor","title":"Appearance preview"})+"\n```"
         report["objective_verified"]=False
         if emit is not None: emit({"type":"reset"})
+    if file_content_requested and native_direct_only:
+        file_receipt=next((r for r in platform_receipts if r.get("capability")=="personal.files.open"),None)
+        if not file_receipt:
+            report["answer"]="No exact, supported Personal file read was verified. Check the filename in your Library; duplicate names need clarification."
+            report["status"]="incomplete"
+            report["objective_verified"]=False
+            if emit is not None:emit({"type":"reset"})
+        elif file_content_requested[0] in {"open","preview","edit"}:
+            report["answer"]="Verified your file. Use its native Preview or Edit control; edits save a separate copy and keep the original."
+            report["objective_verified"]=False
+            if emit is not None:emit({"type":"reset"})
     # For a dispatched scheduling request, only persisted owner-scoped state can
     # establish whether a goal was scheduled. Never echo model assertions in lieu
     # of a receipt. Ordinary chat and workflow inspections remain unchanged.

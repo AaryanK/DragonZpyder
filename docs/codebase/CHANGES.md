@@ -6240,3 +6240,16 @@ Production acceptance after PR #387 showed repeated schema failures, including p
 - `web/frontend/tests/voice-orb.spec.js`: Exercise microphone failure recovery and presentation controls. Evaluation remains gated.
 - `web/main.py`: Relay bounded authenticated recognition WebSockets. Evaluation remains gated.
 - `web/requirements.txt`: Pin reviewed streaming transport dependencies and MessagePack support as applicable. Evaluation remains gated.
+
+## 2026-12-26 — Native bounded Library reads and revision copies
+
+- `api/agent_platform/platform_capabilities.py`: Bind an exact foreground filename to the existing native platform primitive; owner query, MIME/size and UTF-8/Office inspection, no model-selected ID, bounded user-visible read receipt.
+- `api/agent_platform/first_party_chat.py`: Admit explicit native file requests without Computer/MCP and distinguish verified read from actual edit/save.
+- `api/agent_platform/artifacts.py`: Link immutable revision parent inside owner transaction and reject copy filename collisions before dispatch.
+- `api/agent_platform/artifact_http.py`: Check expected parent digest and use atomic owner revision linkage.
+- `api/tests/test_shared_artifacts.py`: Exercise exact filename grant, content read and untrusted argument rejection.
+- `api/tests/test_shared_artifacts_postgres.py`: Exercise real owner isolation, original preservation, collision handling and ambiguity.
+- `web/frontend/src/workspace-controller.js`: Consume exact current-request native file metadata for existing editor card, not generated output.
+- `web/frontend/src/NativeFileLibrary.jsx`: Send expected source digest and classify definitive quota/collision rejection.
+- `web/frontend/tests/native-routing.spec.js`: Exercise exact receipt, stale rejection, explicit editor save and original-preserving linked copy.
+- `api/tests/test_first_party_request_ledger_postgres.py`: Exercise named file request through actual foreground graph and ledger while preserving metadata-only inventory tests.
