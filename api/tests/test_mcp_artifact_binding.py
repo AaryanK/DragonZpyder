@@ -198,3 +198,33 @@ def test_sent_readback_is_read_only_and_never_replays_send(monkeypatch):
     manager.grant=denied
     result=asyncio.run(verify())
     assert result["status"]=="unconfirmed" and calls==["get_message"]
+
+
+def test_plain_sent_readback_is_exact_and_no_resend(monkeypatch):
+    from types import SimpleNamespace
+    from agent_platform import mcp_actions
+    from agent_platform.google_workspace_mcp import ISSUER
+    payload={"policy":{**POLICY,"issuer":ISSUER},"connection_id":"c"+"b"*30}
+    args=dict(ARGS)
+    sent={"structuredContent":{"id":"ordinary-send-fixture"}}
+    calls=[]
+    async def grant(**kw):
+        assert kw["capability"]=="get_message" and kw["alias"]==payload["connection_id"] and kw["owner"]=="fixture"
+        return SimpleNamespace(url=GMAIL_ENDPOINT,capability_ids=frozenset({"get_message"}))
+    async def invoke(**kw):
+        calls.append(kw["capability_id"])
+        assert kw["arguments"]=={"messageId":"ordinary-send-fixture","messageFormat":"PLAIN_TEXT"}
+        return SimpleNamespace(result={"structuredContent":{"id":"ordinary-send-fixture","labelIds":["SENT"],"subject":ARGS["subject"],"toRecipients":ARGS["to"]}})
+    async def auth():pass
+    async def discover(*a,**kw):return [object()]
+    monkeypatch.setattr(mcp_actions,"discover_granted_mcp_tools",discover)
+    monkeypatch.setattr(mcp_actions,"invoke_granted_mcp_tool",invoke)
+    monkeypatch.setattr(mcp_actions,"input_schema",lambda _: {})
+    async def exercise():
+        result=await mcp_actions._verify_sent_attachment_metadata(SimpleNamespace(grant=grant),owner="fixture",payload=payload,sent=sent,arguments=args,authorize=auth)
+        assert result["status"]=="sent_metadata_verified" and result["attachment_count"]==0
+        assert not result["recipient_delivery_verified"] and not result["attachment_bytes_verified"]
+        assert calls==["get_message"]
+        result=await mcp_actions._verify_sent_attachment_metadata(SimpleNamespace(grant=grant),owner="fixture",payload=payload,sent={},arguments=args,authorize=auth)
+        assert result["status"]=="unconfirmed" and calls==["get_message"]
+    asyncio.run(exercise())

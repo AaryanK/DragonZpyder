@@ -1809,6 +1809,8 @@ test("Recurring and event trigger management uses reviewed owner records and exp
 test("Native approvals inbox and originating receipt share the exact-action reviewer",async({page})=>{
   const cid="00000000-0000-4000-8000-000000000151",aid="00000000-0000-4000-8000-000000000152",other="00000000-0000-4000-8000-000000000153";
   const action=id=>({action_id:id,approval_digest:"a".repeat(64),provider_id:"fixture",tool_name:"write_record",account_label:"Test account",connection_id:"c"+"a".repeat(30),state:"pending",expires_at:"2027-01-01T00:00:00Z",arguments:{value:id===aid?"origin argument":"other argument"},required_scopes:["write:record"],question:null});
+  const sent={...action("00000000-0000-4000-8000-000000000154"),provider_id:"googlegmail",tool_name:"send_message",state:"completed",arguments:{to:["fixture@example.test"],body:"Synthetic sent fixture"},
+    receipt:{sent_readback:{status:"sent_metadata_verified",recipient_delivery_verified:false,attachment_bytes_verified:false}}};
   let reads=0,posts=0;
   await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
   await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{}}));
@@ -1817,7 +1819,7 @@ test("Native approvals inbox and originating receipt share the exact-action revi
   await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id:cid,title:"Origin review"}]}}));
   await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
   await page.route("**/dz/v2/personal/conversations/"+cid+"/messages",r=>r.fulfill({json:{messages:[{role:"user",content:"Review my action"}],workflow_results:[],mcp_action_updates:[{action_id:aid,conversation_id:cid,state:"pending"}]}}));
-  await page.route("**/dz/internal/mcp/actions",r=>{reads++;return r.fulfill({json:{enabled:true,actions:[action(aid),action(other)]}});});
+  await page.route("**/dz/internal/mcp/actions",r=>{reads++;return r.fulfill({json:{enabled:true,actions:[action(aid),action(other),sent]}});});
   await page.route("**/dz/internal/mcp/actions/**",r=>{posts++;return r.fulfill({status:500,json:{}});});
   await page.goto("/app");
   await page.locator("#sidebar").getByRole("button",{name:"Origin review",exact:true}).click();
@@ -1832,6 +1834,9 @@ test("Native approvals inbox and originating receipt share the exact-action revi
   const inbox=page.getByRole("region",{name:"Pending approvals",exact:true});
   await expect(inbox.getByText(/origin argument/)).toBeVisible();
   await expect(inbox.getByText(/other argument/)).toBeVisible();
+  await inbox.getByText("Recent action history (1)").click();
+  await inbox.getByText(/googlegmail · send_message/).click();
+  await expect(inbox.getByText("Gmail Sent metadata verified for the exact returned message. Body, attachment bytes and recipient delivery are not independently verified.")).toBeVisible();
   expect(posts).toBe(0);
 });
 

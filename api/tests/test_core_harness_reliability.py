@@ -514,3 +514,42 @@ def test_oversized_tool_batch_retries_serially_without_dispatching_rejected_call
     assert len(attempts) == 2 and attempts[1].model_settings["parallel_tool_calls"] is False
     assert attempts[1].messages[1:] == earlier
     assert attempts[0].model_settings["max_tokens"] == attempts[1].model_settings["max_tokens"] == 4096
+
+
+def test_short_described_action_is_compact_before_rejection_and_never_grows_budget(monkeypatch):
+    import json
+    from types import SimpleNamespace
+    from langchain_core.messages import HumanMessage,ToolMessage
+    from agent_platform import execution_contract
+    from agent_platform.harness import bounded_inference_recovery,compact_foreground_action_step
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_GATEWAY_INITIAL_OUTPUT_TOKENS","4096")
+    monkeypatch.setattr(execution_contract,"inference_failure_code",lambda exc:"INFERENCE_OUTPUT_LIMIT_REACHED")
+    row={"permission":"exact_user_approval_required","schema_sha256":"a"*64,
+        "input_schema":{"type":"object","properties":{"to":{"type":"array"},"body":{"type":"string"}}}}
+    description=ToolMessage(name="mcp",tool_call_id="describe-fixture",content=json.dumps(row),
+        additional_kwargs={"mcp_operation":"describe_mcp_action"})
+    class Request:
+        def __init__(self,settings=None,messages=None):
+            self.model=SimpleNamespace(max_tokens=16384)
+            self.model_settings=settings or {}
+            self.messages=[HumanMessage(content="Send a brief test email."),description] if messages is None else messages
+        def override(self,**kw):
+            return Request(kw.get("model_settings",self.model_settings),kw.get("messages",self.messages))
+    assert compact_foreground_action_step(Request())
+    assert not compact_foreground_action_step(Request(messages=[HumanMessage(content="Create a presentation document and send it"),description]))
+    assert not compact_foreground_action_step(Request(messages=[HumanMessage(content="Unrelated"),ToolMessage(name="mcp",tool_call_id="x",content=json.dumps(row))]))
+    attempts=[]
+    async def handler(request):
+        attempts.append(request)
+        if len(attempts)==1:raise ValueError("rejected before dispatch")
+        return "observed"
+    async def exercise():
+        middleware=bounded_inference_recovery()
+        assert await middleware.awrap_model_call(Request(),handler)=="observed"
+        assert [r.model_settings["max_tokens"] for r in attempts]==[3072,3072]
+        assert "exact tool and schema" in attempts[0].messages[0].content
+        assert description in attempts[1].messages
+        async def always_fail(request):raise ValueError("rejected")
+        with pytest.raises(ValueError):
+            await middleware.awrap_model_call(Request(),always_fail)
+    asyncio.run(exercise())
