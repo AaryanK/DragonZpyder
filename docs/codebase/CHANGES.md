@@ -1,5 +1,17 @@
 # Codebase change records
 
+## 2026-12-26 — Gated DAG one-shot inference and exact artifact handoff
+
+- `api/agent_platform/capability_hub.py`: Add explicit metered inference effect classification; no continuation or blind replay of that effect.
+- `api/agent_platform/native_dag.py`: Bind one bounded no-tool model response under the immutable parent gateway budget; independently verify declared artifact input and output identities and storage readback.
+- `api/agent_platform/native_workflows.py`: Restrict inference to finite DAG mode and preserve explicit selected attachments only for gated handoff.
+- `api/agent_platform/workflow_chains.py`: Define the reviewed typed workflow inference schema with literal instruction and data-only binding; discovery never grants the tool.
+- `api/tests/test_native_dag_postgres.py`: Test gateway parent-budget binding without real inference, actual encrypted artifact readback and cross-owner denial in disposable PostgreSQL.
+- `web/frontend/src/WorkflowReview.jsx`: Allow editing reviewed mixed graphs with explicitly declared artifact outputs.
+- `web/frontend/src/transcript-store.js`: Accept exact finite mixed review metadata with bounded selected attachment IDs and server-pinned tool contracts.
+
+Depends on the reviewed mixed DAG draft; separate default-off inference and artifact gates, no live calls or rollout.
+
 ## 2026-12-26 — Reviewed mixed-tool DAG increment
 
 - `api/agent_platform/native_dag.py`: Add default-off reviewed mixed-node binding, attempt-scoped Computer isolation, current authority and fail-closed non-pure outcome handling.
