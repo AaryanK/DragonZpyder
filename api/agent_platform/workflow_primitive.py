@@ -37,7 +37,8 @@ def recovery_route(arguments):
 
 _TRACE_STAGES=frozenset({"route_entered","schema_validated","observer_returned",
     "handler_entered","authority_verified","dag_readiness_verified","plan_validated",
-    "draft_prepared","draft_persisted","handler_returned"})
+    "draft_prepared","draft_persisted","handler_returned","discovery_entered",
+    "discovery_candidates_bound","discovery_candidates_merged","discovery_returned"})
 
 def workflow_trace(stage, error=None):
     """Request-correlated, fixed workflow boundary markers; never log arguments."""
@@ -65,7 +66,8 @@ def workflow_primitive(handlers, *, candidates=(), discover_candidates=None, obs
     from langchain.tools import ToolRuntime
     from langchain_core.tools import ToolException, tool
     from pydantic import ValidationError
-    from .workflow_chains import discovery_tool
+    from .workflow_chains import discovery_tool,merge_discovery_candidates
+    from .capability_hub import CapabilityHubError
     by_name = {t.name: t for t in handlers}
     if len(by_name) != len(handlers):
         raise ValueError("Duplicate workflow handler")
@@ -107,23 +109,42 @@ def workflow_primitive(handlers, *, candidates=(), discover_candidates=None, obs
             if set(args) - {"query"} or (query is not None and (not isinstance(query, str) or len(query)>200)):
                 raise ToolException('Discovery arguments accept only query (a string up to 200 characters, or null/omitted to list all)')
             query = query or ""
-            extra = await discover_candidates() if discover_candidates is not None else ()
-            discovered = await discovery_tool([*candidates, *extra]).ainvoke({"query": query})
-            event = by_name.get("discover_events")
-            events = (await event.ainvoke({"query": query}))["events"] if event and kind in (None, "event") else []
-            http_count = sum(e["type"].startswith("api.") for e in events)
-            return {
-                "operations": [
-                    {"operation": op, "kind": k, "arguments_schema": t.tool_call_schema.model_json_schema(),
-                     "description": t.description}
-                    for (op, k), t in available.items() if kind is None or k == kind
-                ],
-                "events": events,
-                "event_counts": {"matched": len(events), "http_operations": http_count,
+            stage="discovery_entered"
+            workflow_trace(stage)
+            try:
+                extra = await discover_candidates() if discover_candidates is not None else ()
+                stage="discovery_candidates_bound"
+                workflow_trace(stage)
+                merged=merge_discovery_candidates(candidates,extra)
+                stage="discovery_candidates_merged"
+                workflow_trace(stage)
+                discovered = await discovery_tool(merged).ainvoke({"query": query})
+                event = by_name.get("discover_events")
+                events = (await event.ainvoke({"query": query}))["events"] if event and kind in (None, "event") else []
+                http_count = sum(e["type"].startswith("api.") for e in events)
+                result={
+                    "operations": [
+                        {"operation": op, "kind": k, "arguments_schema": t.tool_call_schema.model_json_schema(),
+                         "description": t.description}
+                        for (op, k), t in available.items() if kind is None or k == kind
+                    ],
+                    "events": events,
+                    "event_counts": {"matched": len(events), "http_operations": http_count,
                                  "committed_business_events": len(events)-http_count},
-                **discovered,
-                "polling": "Use cron with a single deterministic phase and tool_chain.monitor_condition referencing a boolean observation. Only read/pure steps may precede it; false skips all later actions. Each check is a bounded occurrence. Set tool_chain.monitor_key to a stable string/integer observation ID to act once per distinct key across cron runs.",
-            }
+                    **discovered,
+                    "polling": "Use cron with a single deterministic phase and tool_chain.monitor_condition referencing a boolean observation. Only read/pure steps may precede it; false skips all later actions. Each check is a bounded occurrence. Set tool_chain.monitor_key to a stable string/integer observation ID to act once per distinct key across cron runs.",
+                }
+                workflow_trace("discovery_returned")
+                return result
+            except CapabilityHubError as error:
+                workflow_trace(stage,error)
+                raise ToolException("Workflow discovery unavailable: conflicting reviewed capability bindings. Do not retry identical discovery.") from None
+            except PermissionError as error:
+                workflow_trace(stage,error)
+                raise ToolException("Workflow discovery authority unavailable. Do not proceed without authorization.") from None
+            except Exception as error:
+                workflow_trace(stage,error)
+                raise
         target = available.get((operation, kind))
         if target is None:
             raise ToolException("Workflow operation unavailable in this authorized turn; discover available operations")

@@ -449,3 +449,63 @@ def test_projected_values_workflow_must_bind_literal_matching_target_labels():
             altered.steps[3].arguments["expected_labels"]=wrong
         with pytest.raises(ChainRejected,match="chain_workspace_values_invalid"):
             validate_chain(altered,dependencies=[],allow_computer=False)
+
+
+def test_discovery_combines_only_identical_reviewed_foreground_and_durable_bindings():
+    from agent_platform.workflow_chains import merge_discovery_candidates
+    from agent_platform.surfaces.web import build_web_surface_tools
+
+    foreground=build_web_surface_tools()[0]
+    durable=build_web_surface_tools()[0]
+    assert foreground is not durable
+    merged=merge_discovery_candidates([foreground],[durable])
+    assert len(merged)==1 and merged[0] is durable
+    found=discovery_tool(merged).invoke({"query":"surface_web_describe"})
+    assert [item["name"] for item in found["tools"]]==["surface_web_describe"]
+
+    # Discovery never weakens the actual deterministic execution registry.
+    with pytest.raises(CapabilityHubError,match="Duplicate"):
+        workflow_bindings([foreground,durable])
+    with pytest.raises(CapabilityHubError,match="Duplicate"):
+        merge_discovery_candidates([foreground,foreground],[durable])
+    with pytest.raises(CapabilityHubError,match="Duplicate"):
+        merge_discovery_candidates([foreground],[durable,durable])
+    with pytest.raises(CapabilityHubError,match="Conflicting"):
+        merge_discovery_candidates([foreground],[with_workflow_contract(
+            durable,WorkflowContract("Different output or authority","write"))])
+    @tool("surface_web_describe")
+    async def changed_schema(extra: str)->dict:
+        """Synthetic same name with incompatible input schema."""
+        return {}
+    contract=workflow_bindings([foreground])["surface_web_describe"].contract
+    with pytest.raises(CapabilityHubError,match="Conflicting"):
+        merge_discovery_candidates([foreground],[with_workflow_contract(changed_schema,contract)])
+    with pytest.raises(CapabilityHubError,match="Conflicting"):
+        merge_discovery_candidates([custom_tool()],[custom_tool()])
+
+
+def test_universal_discovery_conflict_is_safe_tool_failure_not_handler_dispatch():
+    from langchain_core.tools import ToolException
+    from agent_platform.workflow_primitive import workflow_primitive
+    from agent_platform.surfaces.web import build_web_surface_tools
+
+    original=build_web_surface_tools()[0]
+    conflicting=with_workflow_contract(build_web_surface_tools()[0],
+        WorkflowContract("Different private fixture contract","write"))
+    invoked=[]
+    @tool
+    async def schedule_workflow()->dict:
+        """Synthetic schedule handler."""
+        invoked.append(True)
+        return {"status":"scheduled"}
+    async def discover_candidates():
+        return [conflicting]
+    primitive=workflow_primitive([schedule_workflow],candidates=[original],
+        discover_candidates=discover_candidates)
+
+    async def attempt():
+        with pytest.raises(ToolException,match="conflicting reviewed capability bindings") as rejected:
+            await primitive.coroutine(operation="discover",kind="finite",arguments={},runtime=None)
+        assert "Different private fixture" not in str(rejected.value)
+    asyncio.run(attempt())
+    assert not invoked
