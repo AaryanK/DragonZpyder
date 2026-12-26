@@ -996,3 +996,9 @@ html[data-workspace-theme] #app-shell.dz-luminous-v4 .empty-state{justify-conten
 @container (min-width:840px){.fe15-execution-workbench{grid-template-columns:minmax(0,1.1fr) minmax(300px,.9fr)}}
 @container (max-width:430px){.fe15-graph-navigation .fe15-graph-toolbar{justify-content:flex-start}.fe15-node-result-grid{grid-template-columns:minmax(0,1fr)}.fe15-graph-map{width:82px;height:54px}}
 
+
+/* An explicitly classified DAG progress bar is not a generic brand accent.
+   Preserve legacy cards and let the recorded run state determine the color. */
+#app-shell.dz-luminous-v4 .v4-task-card progress[data-node-state],
+html[data-workspace-theme] .dz-center-row-body progress[data-node-state],
+.fe15-execution-progress progress[data-node-state]{accent-color:var(--fe15-node-color,#8190a0)}

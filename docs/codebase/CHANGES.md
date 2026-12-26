@@ -6231,3 +6231,9 @@ Production acceptance after PR #387 showed repeated schema failures, including p
 - `web/frontend/tests/voice-orb.spec.js`: Exercise microphone failure recovery and presentation controls. Evaluation remains gated.
 - `web/main.py`: Relay bounded authenticated recognition WebSockets. Evaluation remains gated.
 - `web/requirements.txt`: Pin reviewed streaming transport dependencies and MessagePack support as applicable. Evaluation remains gated.
+
+
+## 2026-12-26 — DAG progress disposition colors
+- `web/frontend/src/NativeGoals.jsx`: Derive the DAG settled-progress tone from the actual recorded workflow disposition and validated node counts. A completed run with successful nodes and intentional skips is green; failed/blocked is red, running blue, scheduled/waiting amber, cancelled or missing evidence neutral; an all-skipped run is not marked successful.
+- `web/frontend/src/design-tokens.css`: Scope progress color to the explicit DAG state in task cards and the inspector; keep legacy card styling unchanged.
+- `web/frontend/tests/native-routing.spec.js`: Assert real computed blue/running, red/failed and green/completed-with-skip progress on the existing fork/join browser fixture, retaining skipped node gray and objective-verification uncertainty.

@@ -85,14 +85,25 @@ const elapsed=(start,end)=>{
   return seconds<60?seconds.toFixed(1)+" s":Math.floor(seconds/60)+"m "+Math.floor(seconds%60)+"s";
 };
 const terminalNodeStates=["completed","failed","blocked","skipped","cancelled"];
+// Settled means terminal, not necessarily successful. A green bar requires
+// an authoritative completed run and complete, consistent node evidence;
+// intentional skips are not failures, and an all-skipped run is neutral.
+const dagProgressState=(workflow,counts,total,settled)=>{
+  if(["failed","blocked"].includes(workflow.state)||(counts?.failed||0)>0||(counts?.blocked||0)>0)return "failed";
+  if(workflow.state==="cancelled"||(counts?.cancelled||0)>0)return "cancelled";
+  if(workflow.state==="completed")return counts&&settled===total&&(counts.completed||0)+(counts.skipped||0)===total&&(counts.completed||0)>0?"completed":"unknown";
+  if(workflow.cancel_requested)return "waiting";
+  if((counts?.running||0)>0||workflow.state==="inflight")return "running";
+  return workflow.state==="active"||workflow.state==="preparing"?"waiting":"unknown";
+};
 function WorkflowListProgress({workflow:x}){
   if(!Number.isInteger(x.completed_phases)||!Number.isInteger(x.total_phases)||x.total_phases<=0||x.completed_phases<0||x.completed_phases>x.total_phases)return null;
   if(x.execution_mode!=="dag_v1")return <><progress aria-label="Completed workflow phases" value={x.completed_phases} max={x.total_phases}/><small>{x.completed_phases} of {x.total_phases} phases recorded</small></>;
   const counts=x.node_status_counts;
   const valid=counts&&typeof counts==="object"&&!Array.isArray(counts)&&Object.entries(counts).every(([key,count])=>[...terminalNodeStates,"pending","running"].includes(key)&&Number.isSafeInteger(count)&&count>=0)&&Object.values(counts).reduce((n,count)=>n+count,0)===x.total_phases&&(counts.completed||0)===x.completed_phases;
   const settled=valid?terminalNodeStates.reduce((n,key)=>n+(counts[key]||0),0):null;
-  if(settled===null||settled!==x.settled_nodes)return <><progress aria-label="Successful workflow steps" value={x.completed_phases} max={x.total_phases}/><small>{x.completed_phases} of {x.total_phases} steps successful · open details for settled states</small></>;
-  return <><progress aria-label="Settled workflow nodes" value={settled} max={x.total_phases}/><small>{settled} of {x.total_phases} steps settled · {counts.completed||0} successful{terminalNodeStates.slice(1).filter(key=>counts[key]>0).map(key=>" · "+counts[key]+" "+key).join("")}</small></>;
+  if(settled===null||settled!==x.settled_nodes)return <><progress aria-label="Successful workflow steps" data-node-state={dagProgressState(x,null,x.total_phases,null)} value={x.completed_phases} max={x.total_phases}/><small>{x.completed_phases} of {x.total_phases} steps successful · open details for settled states</small></>;
+  return <><progress aria-label="Settled workflow nodes" data-node-state={dagProgressState(x,counts,x.total_phases,settled)} value={settled} max={x.total_phases}/><small>{settled} of {x.total_phases} steps settled · {counts.completed||0} successful{terminalNodeStates.slice(1).filter(key=>counts[key]>0).map(key=>" · "+counts[key]+" "+key).join("")}</small></>;
 }
 
 const nodeDiagnosticHelp={
@@ -154,7 +165,7 @@ function WorkflowExecutionInspector({detail}){
   return <section className="fe15-execution-inspector" aria-label="Workflow execution analysis">
     <header className="fe15-run-heading"><div><strong>{dag?"Dependency-based workflow":legacy?"Sequential workflow":"Unrecognized workflow mode"}</strong><p>{dag?"Dependency-ready execution · last recorded node states":legacy?"Legacy serial cursor · receipt-based evidence":"No execution-mode evidence is available for this record"}</p></div><span className="fe15-run-disposition" data-node-state={detail.state==="failed"||detail.state==="blocked"?"failed":detail.state==="completed"?"completed":detail.state==="inflight"?"running":"pending"}>{label(detail.state)}</span></header>
     <div className="fe15-execution-progress" aria-live="polite">
-      <label>Recorded progress <progress aria-label="Settled workflow nodes" value={Math.min(settled,nodes.length)} max={nodes.length}/></label>
+      <label>Recorded progress <progress aria-label="Settled workflow nodes" data-node-state={dag?dagProgressState(detail,counts,nodes.length,settled):undefined} value={Math.min(settled,nodes.length)} max={nodes.length}/></label>
       <strong>{Math.min(settled,nodes.length)} / {nodes.length} {dag?"settled":"receipts"}</strong>{dag&&<span>{counts.completed||0} successful{counts.skipped? " · "+counts.skipped+" skipped":""}</span>}
       <ul aria-label="Recorded node status counts">{Object.entries(counts).map(([state,count])=><li key={state} data-node-state={state}><span aria-hidden="true" className="fe15-state-dot"/>{nodeLabels[state]}: {count}</li>)}</ul>
     </div>
