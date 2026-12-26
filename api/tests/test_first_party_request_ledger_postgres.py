@@ -516,3 +516,181 @@ def test_exact_dag_proposal_foreground_stream_postgres(monkeypatch,caplog,with_d
             await db.execute(f"DROP SCHEMA IF EXISTS {identity_schema} CASCADE")
             await db.close()
     asyncio.run(scenario())
+
+
+def test_project_request_intent_requires_current_name_or_delegation():
+    from agent_platform.personal_projects import project_intent
+    vague=project_intent("Add a new project")
+    assert vague.native_only and vague.requested_create and not vague.can_create
+    delegated=project_intent("Here in my DragonZpyder personal Projects. Choose a sensible name for a temporary QA test project and add it.")
+    assert delegated.native_only and delegated.can_create and delegated.permits("Temporary QA Test")
+    named=project_intent('Create a project named "Research archive".')
+    assert named.can_create and named.permits("Research archive") and not named.permits("Unrelated")
+    for text in ("Do not create a project named Secret", "How to create a project named Demo",
+                 "Create a GitHub project named Demo","What if I create a project named Demo",
+                 "List my personal Projects","Add a new project"):
+        assert not project_intent(text).can_create
+    assert not project_intent("Create a GitHub project named Demo").native_only
+
+
+def test_native_platform_projects_chat_and_http_use_same_owner_store(monkeypatch):
+    """Actual two-turn reduced foreground graph; synthetic model, real Postgres."""
+    import json
+    from contextlib import asynccontextmanager
+    from types import SimpleNamespace
+    from urllib.parse import urlsplit
+    from uuid import UUID
+    from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
+    from langchain_core.messages import AIMessage
+    from langchain_core.tools import ToolException
+    from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+    from agent_platform import runtime,conversation_titles
+    from agent_platform.execution_contract import personal_thread
+    from agent_platform.personal_projects import project_intent,request_project_id,list_owned_projects
+    from agent_platform.platform_capabilities import platform_tool,personal_project_bindings
+
+    if urlsplit(DSN).path != "/budget_test":
+        raise RuntimeError("Refusing project integration outside disposable budget_test DB")
+    for flag in ("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED","DRAGONZPYDER_FIRST_PARTY_COMPUTER_HARNESS",
+                 "DRAGONZPYDER_FOREGROUND_RECOVERY_ENABLED","DRAGONZPYDER_MCP_USER_CONNECTIONS_ENABLED"):
+        monkeypatch.setenv(flag,"1")
+    for flag in ("DRAGONZPYDER_AGENT_ARTIFACTS_ENABLED","DRAGONZPYDER_FIRST_PARTY_COMPUTER_ENABLED",
+                 "DRAGONZPYDER_AGENT_MEDIA_ENABLED","DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED",
+                 "DRAGONZPYDER_NATIVE_DURABLE_WORKFLOWS_ENABLED","DRAGONZPYDER_AGENT_USE_GATEWAY"):
+        monkeypatch.setenv(flag,"0")
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME","production")
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_DATABASE_URL",DSN)
+    monkeypatch.setenv("DRAGONZPYDER_IDENTITY_GRANT_HASH_KEY",uuid4().hex+uuid4().hex)
+    monkeypatch.setattr(conversation_titles,"_READY",False)
+    owner,other="platform-project-"+uuid4().hex,"outsider-"+uuid4().hex
+    first_id,second_id,manual_id=uuid4(),uuid4(),uuid4()
+    cookie=uuid4().hex
+    foreign_project=uuid4()
+    model_bindings=[]
+    class Model(FakeMessagesListChatModel):
+        def bind_tools(self,tools,**kwargs):
+            names={t.name if hasattr(t,"name") else t.get("function",{}).get("name") for t in tools}
+            model_bindings.append(names)
+            assert "platform" in names and "mcp" not in names
+            return self
+    def call(operation,capability=None,arguments=None):
+        return AIMessage(content="",tool_calls=[{"name":"platform","id":"call_"+uuid4().hex,
+            "type":"tool_call","args":{"operation":operation,"capability":capability,"arguments":arguments}}])
+    # The first synthetic model deliberately tries an unapproved name. The
+    # tool and backend must refuse it even when the model claims success.
+    models=[
+        Model(responses=[call("discover"),call("invoke","personal.projects.create",{"name":"Unapproved"}),
+                         AIMessage(content="Created the project.")]),
+        Model(responses=[call("discover"),call("describe","personal.projects.create"),
+                         call("invoke","personal.projects.create",{"name":"Temporary QA Test"}),
+                         AIMessage(content="The project is ready.")]),
+    ]
+    selected_models=[]
+    def next_model(**kwargs):
+        selected_models.append(True)
+        return models.pop(0)
+    monkeypatch.setattr(runtime,"model_client",next_model)
+    mcp_discovery_calls=[]
+    class Manager:
+        async def list_connections(self,*args):
+            mcp_discovery_calls.append(True)
+            raise AssertionError("Native project-only turn must not discover unrelated MCP accounts")
+    async def browser_owner(request,*,changing):
+        return request.fixture_owner
+    monkeypatch.setattr(native,"_owner",browser_owner)
+
+    async def run():
+        db=await asyncpg.connect(DSN)
+        migrations=Path(__file__).resolve().parents[1]/"agent_platform/migrations"
+        cid=None
+        try:
+            for sql in ("20261122_first_party_chat.sql","20261125_first_party_request_ledger.sql"):
+                await db.execute((migrations/sql).read_text())
+            await native.prepare_projects(db)
+            await db.execute("INSERT INTO dz_personal_projects(owner_id,id,name) VALUES($1,$2,'Foreign project')",other,foreign_project)
+            async with AsyncPostgresSaver.from_conn_string(DSN) as saver:
+                await saver.setup()
+                state=SimpleNamespace(agent_runtime=SimpleNamespace(_checkpointer=saver),
+                    personal_projects_ready=True,mcp_connections=Manager(),http=None)
+                request=SimpleNamespace(headers={"x-dz-client-surface":"web"},
+                    cookies={"__Host-dz_identity":cookie},app=SimpleNamespace(state=state),fixture_owner=owner)
+                outsider=SimpleNamespace(headers=request.headers,cookies=request.cookies,
+                    app=request.app,fixture_owner=other)
+                events=[]
+                first=native.ChatInput(message="Add a new project",request_id=first_id)
+                vague=await native._chat_owned(first,request,owner,events.append)
+                cid=UUID(vague["conversation_id"])
+                assert vague["status"]=="incomplete" and vague["continuation_available"] is False
+                assert "What should I name it?" in vague["message"]
+                assert not vague.get("platform_receipts")
+                assert await db.fetchval("SELECT count(*) FROM dz_personal_projects WHERE owner_id=$1",owner)==0
+                followup=native.ChatInput(message="Here in my DragonZpyder personal Projects. Choose a sensible name for a temporary QA test project and add it.",
+                    request_id=second_id,conversation_id=cid)
+                result=await native._chat_owned(followup,request,owner,events.append)
+                assert result["status"]=="completed" and result["message"]=="Added Temporary QA Test in your Personal Projects."
+                ident=request_project_id(owner,second_id)
+                receipt={"capability":"personal.projects.create","effect_certainty":"confirmed",
+                         "project_id":str(ident),"name":"Temporary QA Test","created":True}
+                assert result["platform_receipts"]==[receipt]
+                assert await db.fetchval("SELECT name FROM dz_personal_projects WHERE owner_id=$1 AND id=$2",owner,ident)=="Temporary QA Test"
+                stored=await db.fetchval("SELECT response FROM dz_first_party_chat_requests WHERE owner_id=$1 AND request_id=$2",owner,second_id)
+                assert json.loads(stored)["platform_receipts"]==[receipt]
+                assert any(e.get("family")=="platform" and e.get("outcome")=="admitted"
+                           for e in result["execution_telemetry"]["native_capability_admission"])
+                assert any(e.get("family")=="platform" and e.get("outcome")=="returned"
+                           for e in result["execution_telemetry"]["call_observations"])
+                assert all("mcp" not in names for names in model_bindings) and len(selected_models)==2
+                assert mcp_discovery_calls==[]
+                assert (await native._chat_owned(followup,request,owner))["platform_receipts"]==[receipt]
+                assert len(selected_models)==2
+                assert await db.fetchval("SELECT count(*) FROM dz_personal_projects WHERE owner_id=$1",owner)==1
+                assert (await native.list_projects(request))["projects"]==[{
+                    "id":str(ident),"name":"Temporary QA Test","conversations":[]}]
+                assert (await native.list_projects(outsider))["projects"]==[{
+                    "id":str(foreign_project),"name":"Foreign project","conversations":[]}]
+                # HTTP create uses shared service and preserves old response shape.
+                created=await native.create_project(native.ProjectCreate(id=manual_id,name="Manual folder"),request)
+                assert created=={"id":str(manual_id),"name":"Manual folder"}
+                assert await native.create_project(native.ProjectCreate(id=manual_id,name="Manual folder"),request)==created
+                with pytest.raises(HTTPException) as conflict:
+                    await native.create_project(native.ProjectCreate(id=manual_id,name="Changed"),request)
+                assert conflict.value.status_code==409
+                # Existing exact create ID is idempotent even if model repeats in a
+                # single graph. Foreign owner data never enters capability results.
+                @asynccontextmanager
+                async def factory():
+                    con=await asyncpg.connect(DSN)
+                    try:yield con
+                    finally:await con.close()
+                allowed=True
+                async def authorize(changing):
+                    if not allowed:
+                        raise PermissionError("revoked")
+                receipts=[]
+                bindings=personal_project_bindings(owner=owner,request_id=second_id,db_factory=factory,
+                    authorize=authorize,intent=project_intent(followup.message),receipts=receipts)
+                tool=platform_tool(bindings,authorize=authorize)
+                repeated=await tool.coroutine(operation="invoke",capability="personal.projects.create",
+                    arguments={"name":"Temporary QA Test"})
+                assert repeated["status"]=="confirmed" and repeated["created"] is False
+                different=await tool.coroutine(operation="invoke",capability="personal.projects.create",
+                    arguments={"name":"Different"})
+                assert different["status"]=="failed"
+                listed=await tool.coroutine(operation="invoke",capability="personal.projects.list",arguments={})
+                assert {p["name"] for p in listed["projects"]}=={"Temporary QA Test","Manual folder"}
+                with pytest.raises(ToolException):
+                    await tool.coroutine(operation="invoke",capability="personal.projects.list",arguments={"owner":other})
+                with pytest.raises(ToolException):
+                    await tool.coroutine(operation="invoke",capability="/v2/personal/projects",arguments={})
+                allowed=False
+                with pytest.raises(ToolException):
+                    await tool.coroutine(operation="invoke",capability="personal.projects.list",arguments={})
+                assert len(await list_owned_projects(db,owner))==2
+                await saver.adelete_thread(personal_thread(owner,str(cid)))
+        finally:
+            await db.execute("DELETE FROM dz_personal_projects WHERE owner_id=ANY($1::text[])",[owner,other])
+            await db.execute("DELETE FROM dz_execution_journal WHERE owner_id=$1",owner)
+            await db.execute("DELETE FROM dz_first_party_chat_requests WHERE owner_id=$1",owner)
+            await db.execute("DELETE FROM dz_first_party_conversations WHERE owner_id=$1",owner)
+            await db.close()
+    asyncio.run(run())

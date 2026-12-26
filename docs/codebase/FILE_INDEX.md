@@ -1,5 +1,10 @@
 # Tracked file inventory
 
+## Native platform capabilities
+
+- [`api/agent_platform/platform_capabilities.py`](../../api/agent_platform/platform_capabilities.py) — Run-local typed native platform discovery/invocation, exact current authority and verified receipts.
+- [`api/agent_platform/personal_projects.py`](../../api/agent_platform/personal_projects.py) — Shared owner-scoped Projects store, request identity and explicit naming intent.
+
 ## Native DAG preview
 
 - [`api/agent_platform/native_dag.py`](../../api/agent_platform/native_dag.py) — Dependency-ready pure-tool node claims, receipts, retry and cancellation fences.
