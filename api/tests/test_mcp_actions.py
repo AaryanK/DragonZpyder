@@ -169,6 +169,20 @@ def test_postgres_exact_approval_and_no_duplicate_dispatch(monkeypatch):
                 await approve(cancelled)
             assert len(await actions.list_pending(manager,owner))==4
             assert await actions.list_pending(manager,"other")==[]
+            # A user-clicked result-card proposal uses its own explicit review;
+            # it may not activate routine/automatic action authorization.
+            from dataclasses import replace
+            resolve.return_value=({"label":"Example account"},policy,replace(grant,isolated=True),tool)
+            async def selected(value=77):
+                return await actions.prepare(manager,owner=owner,alias=alias,capability="update",arguments={"value":value},
+                    conversation_id=conversation_id,origin_request_id=origin,expected_schema_sha256=broker.schema_digest(schema),source_selection_key="a"*64)
+            draft=await selected()
+            assert (await selected())["action_id"]==draft["action_id"]
+            assert draft["state"]=="pending" and tool.ainvoke.await_count==2
+            with pytest.raises(connections.ConnectionDenied):
+                await selected(78)
+            assert (await approve(draft))["state"]=="uncertain"
+            assert (await selected())["state"]=="uncertain" and tool.ainvoke.await_count==3
         finally:
             await pool.close()
     asyncio.run(exercise())

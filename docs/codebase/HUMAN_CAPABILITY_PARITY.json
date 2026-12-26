@@ -952,6 +952,14 @@
     "evidence": "mcp connection request can propose; user completes OAuth"
   },
   {
+    "source": "api/agent_platform/mcp_connection_http.py",
+    "handler": "workspace_card_action",
+    "method": "POST",
+    "path": "/internal/mcp/workspace-card-action",
+    "state": "partial",
+    "evidence": "Browser CSRF, owner/conversation/request-bound recorded source selection; reviewed Gmail message read and Calendar title proposal only. Existing MCP read and exact action preparation are available separately; no model-controlled UI endpoint or self-approval."
+  },
+  {
     "source": "api/agent_platform/modular_voice.py",
     "handler": "end",
     "method": "POST",

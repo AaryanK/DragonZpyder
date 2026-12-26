@@ -5052,6 +5052,44 @@ test.describe("recorded Gmail and Calendar presentation",()=>{
   await expect(results.getByRole("link")).toHaveCount(0);
   expect(calls).toHaveLength(1);
  });
+ test("recorded item controls prepare only exact source action and show uncertain receipt",async({page})=>{
+  const emailRef="a".repeat(64),eventRef="b".repeat(64),aid="12345678-1234-4123-8123-123456789abc",digest="c".repeat(64);
+  const mailbox={kind:"email",title:"Selected mail",preview:"Snippet",source_ref:emailRef},event={kind:"event",title:"Original title",when:"2026-12-28",end:"2026-12-29",source_ref:eventRef};
+  const submitted=[];let writes=0,action=null;
+  await page.route("**/dz/internal/mcp/workspace-card-action",r=>{
+   const body=r.request().postDataJSON();submitted.push(body);
+   expect(Object.keys(body).sort()).toEqual((body.action==="read_message"?["action","conversation_id","request_id","source_ref"]:["action","conversation_id","request_id","source_ref","title"]).sort());
+   if(body.action==="read_message"){
+    expect(body.source_ref).toBe(emailRef);
+    return r.fulfill({json:{kind:"read",card:{...mailbox,preview:"Exact returned text"},receipt:{result_sha256:"d".repeat(64)}}});
+   }
+   expect(body.source_ref).toBe(eventRef);expect(body.title).toBe("Updated title");
+   action={action_id:aid,approval_digest:digest,provider_id:"googlecalendar",tool_name:"update_event",connection_id:"c"+"a".repeat(30),account_label:"Selected calendar",state:"pending",expires_at:"2099-12-30T00:00:00Z",arguments:{calendarId:"fixture-calendar",eventId:"event-a",summary:body.title},required_scopes:["calendar.events"]};
+   return r.fulfill({json:{kind:"review",approval:action}});
+  });
+  await page.route("**/dz/internal/mcp/actions",r=>r.fulfill({json:{enabled:true,actions:action?[action]:[]}}));
+  await page.route("**/dz/internal/mcp/actions/"+aid+"/approve",r=>{
+   writes++;expect(r.request().postDataJSON()).toEqual({approval_digest:digest});action={...action,state:"uncertain"};return r.fulfill({json:action});
+  });
+  const calls=await setupWorkspace(page,[mailbox,event,{kind:"event",title:"Unbound event",when:"2026-12-28"}]);
+  const panel=page.getByRole("region",{name:"Google Workspace results"});
+  await panel.getByRole("button",{name:/Selected mail/}).click();
+  await panel.getByRole("button",{name:"Read selected message"}).click();
+  await expect(panel.getByText("Exact returned text")).toBeVisible();
+  expect(submitted).toHaveLength(1);expect(submitted[0].request_id).toBe(calls[0].request_id);expect(writes).toBe(0);
+  await expect(panel.getByRole("button",{name:"Edit event title"})).toHaveCount(1);
+  await panel.getByRole("button",{name:"Edit event title"}).click();
+  await panel.getByRole("textbox",{name:"New event title"}).fill("Updated title");
+  await panel.getByRole("button",{name:"Prepare title change"}).click();
+  await expect(panel.getByText("Title change prepared, not applied. Review the exact action.")).toBeVisible();
+  await expect(panel.getByText(/"eventId": "event-a"/)).toBeVisible();
+  expect(writes).toBe(0);expect(submitted).toHaveLength(2);
+  await panel.getByRole("button",{name:"Approve once"}).click();
+  await expect(panel.getByText("Outcome uncertain. Inspect the provider before requesting another action.")).toBeVisible();
+  await expect(panel.getByRole("button",{name:"Approve once"})).toHaveCount(0);
+  await expect(panel.getByRole("button",{name:"Prepare title change"})).toBeDisabled();
+  expect(writes).toBe(1);
+ });
  test("blocked final response never attaches fabricated provider results",async({page})=>{
   await setupWorkspace(page,[{kind:"email",title:"Should not be displayed",url:"https://mail.google.com/"}],{response:{error_code:"mcp_policy_denied",status:"incomplete",message:"Read not authorized."}});
   await expect(page.getByText(/Read not authorized/)).toBeVisible();
