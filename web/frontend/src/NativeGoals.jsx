@@ -74,6 +74,11 @@ function ConnectorGrantPanel({detail,onChange,session}){
 // Receipt-first execution projection. Legacy cursor metadata is not a per-node running or failed receipt.
 const nodeLabels={pending:"Queued",ready:"Ready",running:"Running",waiting:"Waiting",completed:"Completed",failed:"Failed",blocked:"Blocked",skipped:"Skipped",cancelled:"Cancelled",unknown:"Not recorded",verified:"Acceptance verified",recorded:"Receipt recorded",serial_current:"Current serial phase",serial_pending:"Not yet recorded"};
 const validTime=value=>typeof value==="string"&&Number.isFinite(Date.parse(value));
+// Python serializes UTC timestamps with up to microsecond precision. Preserve
+// sub-millisecond evidence for pure chains; Date.parse alone rounds it away.
+const micros=value=>{if(!validTime(value))return null;const fraction=value.match(/\.(\d{1,6})(?=Z$|[+-]\d{2}:\d{2}$)/)?.[1]||"";return Date.parse(value)*1000+Number(fraction.padEnd(6,"0").slice(3));};
+const executionElapsed=(start,end)=>{const a=micros(start),b=micros(end);return a===null||b===null||b<a?"Not recorded":b-a<1000000?((b-a)/1000).toFixed(3)+" ms":elapsed(start,end);};
+const exactStamp=value=>validTime(value)?value:"Time unavailable";
 const elapsed=(start,end)=>{
   if(!validTime(start)||!validTime(end)||Date.parse(end)<Date.parse(start))return "Not recorded";
   const seconds=(Date.parse(end)-Date.parse(start))/1000;
@@ -98,6 +103,12 @@ function WorkflowExecutionInspector({detail}){
   states.forEach(s=>{counts[s.state]=(counts[s.state]||0)+1;});
   const settled=dag?["completed","failed","blocked","skipped","cancelled"].reduce((n,k)=>n+(counts[k]||0),0):Array.from(states.values()).filter(s=>s.receipt).length;
   const report=current?.receipt?.report;
+  // The parent lease's timestamps are not proof of actual execution. Only
+  // bounded server attempt receipts include the measured chain interval.
+  const attempts=dag&&Array.isArray(detail.node_attempts)?detail.node_attempts.slice(0,12).filter(a=>a&&typeof a.attempt_ref==="string"&&/^att_[a-f0-9]{32}$/.test(a.attempt_ref)&&Number.isInteger(a.attempt_number)&&a.attempt_number>=1&&a.attempt_number<=2):[];
+  const chosenAttempts=attempts.filter(a=>a.phase_id===chosen?.id);
+  const recordedIntervals=attempts.filter(a=>micros(a.execution_started_at)!==null&&micros(a.execution_finished_at)!==null&&micros(a.execution_finished_at)>=micros(a.execution_started_at));
+  const overlap=recordedIntervals.some((a,i)=>recordedIntervals.slice(i+1).some(b=>a.phase_id!==b.phase_id&&Math.max(micros(a.execution_started_at),micros(b.execution_started_at))<Math.min(micros(a.execution_finished_at),micros(b.execution_finished_at))));
   if(!nodes.length)return <p>No phase plan was returned.</p>;
   return <section className="fe15-execution-inspector" aria-label="Workflow execution analysis">
     <header><strong>{dag?"Dependency-based workflow":legacy?"Sequential workflow":"Unrecognized workflow mode"}</strong><p>{dag?"Deterministic DAG · last recorded per-node execution states":legacy?"Legacy serial cursor · per-node start and finish times are not available unless recorded":"No execution-mode evidence is available for this record"}</p></header>
@@ -108,6 +119,7 @@ function WorkflowExecutionInspector({detail}){
     </div>
     <WorkflowDependencyGraph mode={dag?"dag_v1":"serial"} nodes={nodes} states={states} selected={chosen?.id} onSelect={setSelected}/>
     {dag&&(counts.running||0)>1&&<p role="status">{counts.running} nodes reported running in the same recorded snapshot.</p>}
+    {dag&&<p>{overlap?"Recorded chain execution intervals overlap for distinct nodes (concurrent async execution, not CPU-core parallelism).":"No overlapping chain execution intervals recorded yet."} Lease claims alone are not proof of execution overlap.</p>}
     <div className="fe15-node-list" aria-label="Workflow node list">
       {nodes.map(n=><button key={n.id} type="button" aria-pressed={chosen?.id===n.id} onClick={()=>setSelected(n.id)}><span className="fe15-state-dot" data-node-state={states.get(n.id)?.state} aria-hidden="true"/>{n.title||n.id}<small>{states.get(n.id)?.label}</small></button>)}
     </div>
@@ -115,13 +127,14 @@ function WorkflowExecutionInspector({detail}){
       <h4>{chosen.title||chosen.id}</h4><p data-node-state={current.state}><span className="fe15-state-dot" aria-hidden="true"/> {current.label}</p>
       <dl>
         <dt>Node ID</dt><dd>{chosen.id}</dd><dt>Prerequisites</dt><dd>{Array.isArray(chosen.depends_on)&&chosen.depends_on.length?chosen.depends_on.join(", "):"None declared"}</dd>
-        <dt>Started</dt><dd>{stamp(current.observed?.started_at)}</dd><dt>Finished</dt><dd>{stamp(current.observed?.finished_at)}</dd>
-        <dt>Elapsed (recorded)</dt><dd>{elapsed(current.observed?.started_at,current.observed?.finished_at)}</dd>
+        <dt>Lease claimed</dt><dd>{stamp(current.observed?.started_at)}</dd><dt>Node settled</dt><dd>{stamp(current.observed?.finished_at)}</dd>
+        <dt>Lease elapsed (recorded)</dt><dd>{elapsed(current.observed?.started_at,current.observed?.finished_at)}</dd>
         <dt>Due</dt><dd>{stamp(current.observed?.due_at)}</dd><dt>Attempts</dt><dd>{Number.isInteger(current.observed?.attempts)?current.observed.attempts:"Not recorded"}</dd>
         <dt>Diagnostic</dt><dd>{current.observed?.error_code||"No node diagnostic returned"}</dd>
         <dt>Phase receipt</dt><dd>{current.receipt?stamp(current.receipt.created_at):"Not returned"}</dd>
         <dt>Acceptance</dt><dd>{report?.acceptance_verified===true?"Verified":report?"Not verified":"Not recorded"}</dd>
       </dl>
+      {dag&&<><h5>Recorded attempts and execution timing</h5>{chosenAttempts.length?chosenAttempts.map(a=><details key={a.attempt_ref} open><summary>Attempt {a.attempt_number} · {label(a.state)}</summary><dl><dt>Attempt reference</dt><dd>{a.attempt_ref}</dd><dt>Lease claimed</dt><dd>{stamp(a.claimed_at)}</dd><dt>Execution started</dt><dd>{exactStamp(a.execution_started_at)}</dd><dt>Execution finished</dt><dd>{exactStamp(a.execution_finished_at)}</dd><dt>Execution elapsed</dt><dd>{executionElapsed(a.execution_started_at,a.execution_finished_at)}</dd><dt>Attempt settled</dt><dd>{stamp(a.settled_at)}</dd><dt>Attempt diagnostic</dt><dd>{a.error_code||"No diagnostic returned"}</dd></dl></details>):<p>No attempt receipt returned for this node.</p>}</>}
       <h5>Planned inputs and checks</h5><p>{chosen.objective||chosen.title||"No instructions returned"}</p>
       {chosen.run_if&&<p>Conditional on {chosen.run_if.phase_id} · path {JSON.stringify(chosen.run_if.path)} · equals {String(chosen.run_if.equals)}</p>}
       {chosen.wait_after_dependencies_seconds>0&&<p>Delay {chosen.wait_after_dependencies_seconds} seconds after prerequisites.</p>}
@@ -142,15 +155,15 @@ function WorkflowExecutionInspector({detail}){
 }
 function NativeWorkflowActivity({dashboard=false,filter="All",query="",requestedWorkflow=null,session,onClone,onDagPreviewChange}={}){
   const [items,setItems]=useState([]),[error,setError]=useState(""),[loading,setLoading]=useState(true),[detail,setDetail]=useState(null),[selected,setSelected]=useState(null),[stopTarget,setStopTarget]=useState(null),[busy,setBusy]=useState(false),[notice,setNotice]=useState("");
-  const [listFresh,setListFresh]=useState(false),[detailError,setDetailError]=useState("");
+  const [listFresh,setListFresh]=useState(false),[detailError,setDetailError]=useState(""),[dagReason,setDagReason]=useState(null);
   const list=useRef(null),lookup=useRef(null),mounted=useRef(true),detailPanel=useRef(null),stopPanel=useRef(null),mutation=useRef(false);
   useEffect(()=>{if(selected)detailPanel.current?.scrollIntoView({block:"nearest"});},[selected]);
   useEffect(()=>{if(stopTarget)stopPanel.current?.scrollIntoView({block:"nearest"});},[stopTarget]);
   const refresh=useCallback(async()=>{
     if(list.current)return;
     const c=new AbortController();list.current=c;
-    try{const r=await requestWorkflow(null,c.signal);if(!Array.isArray(r.workflows))throw Error("Invalid workflow response.");if(!c.signal.aborted){setItems(r.workflows.filter(x=>validId(x.goal_id)));setError("");setListFresh(true);onDagPreviewChange?.(r.durable_dag_preview_enabled===true);}}
-    catch(e){if(!c.signal.aborted){setError(e.message);setListFresh(false);onDagPreviewChange?.(false);}}
+    try{const r=await requestWorkflow(null,c.signal);if(!Array.isArray(r.workflows))throw Error("Invalid workflow response.");if(!c.signal.aborted){setItems(r.workflows.filter(x=>validId(x.goal_id)));setError("");setListFresh(true);onDagPreviewChange?.(r.durable_dag_preview_enabled===true);setDagReason(r.durable_dag_preview_enabled===true?null:r.durable_dag_preview_reason);}}
+    catch(e){if(!c.signal.aborted){setError(e.message);setListFresh(false);onDagPreviewChange?.(false);setDagReason(null);}}
     finally{if(list.current===c)list.current=null;if(!c.signal.aborted)setLoading(false);}
   },[onDagPreviewChange]);
   useEffect(()=>{mounted.current=true;void refresh();const timer=setInterval(()=>{if(document.visibilityState==="visible")void refresh();},15000);return()=>{mounted.current=false;clearInterval(timer);list.current?.abort();list.current=null;lookup.current?.abort();};},[refresh]);
@@ -197,6 +210,17 @@ function NativeWorkflowActivity({dashboard=false,filter="All",query="",requested
     {loading&&<p role="status">Loading workflows…</p>}
     {error&&<p className="dz-center-error" role="alert">{error}{items.length?" Last recorded results shown.":""}</p>}
     {notice&&<p role="status">{notice}</p>}
+    {dagReason&&<details><summary>Dependency-based workflow availability</summary><p>{({
+      dag_preview_disabled:"The deterministic dependency-based preview is disabled on this deployment; sequential workflows remain available.",
+      dag_durable_configuration_unavailable:"The native durable scheduler configuration is incomplete.",
+      dag_budget_configuration_unavailable:"The required workflow budget configuration is unavailable.",
+      dag_worker_auth_unavailable:"The workflow worker connection is not configured.",
+      dag_ledger_missing:"The dependency ledger needs its reviewed schema migration.",
+      dag_attempt_intervals_missing:"The dependency ledger needs its execution timing migration.",
+      dag_ledger_schema_invalid:"The dependency ledger schema is incomplete.",
+      dag_ledger_permissions_missing:"The dependency ledger permissions are unavailable.",
+      dag_ledger_probe_failed:"The dependency ledger readiness check failed."
+    })[dagReason]||"The dependency-based preview is unavailable."}</p></details>}
     {!loading&&!error&&!items.length&&<p className="dz-center-fineprint">No native workflows yet. Ask DragonZpyder to schedule work in chat.</p>}
     {dashboard&&!loading&&!error&&<div className="v4-stat-grid"><article><small>Scheduled / active</small><strong>{items.filter(x=>x.state==="active").length}</strong><span>Recorded workflows</span></article><article><small>Running</small><strong>{items.filter(x=>x.state==="inflight").length}</strong><span>Last recorded state</span></article><article><small>Completed</small><strong>{items.filter(x=>x.state==="completed").length}</strong><span>Returned workflows</span></article></div>}
     {dashboard&&items.length>0&&!shown.length&&<p>No matching workflows.</p>}

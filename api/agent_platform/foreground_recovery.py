@@ -182,6 +182,28 @@ def exact_operations(messages):
     return [(cid,name,args,receipts.get(cid)) for cid,(name,args) in calls.items()]
 
 
+async def observed_reviewed_read_failure(manager, *, owner, scope, args, value):
+    """Treat a proven read failure as a read outcome, never an unknown write."""
+    if (manager is None or not isinstance(scope,dict) or not isinstance(value,dict)
+            or value.get("operation_kind")!="reviewed_read" or value.get("status")!="failed"
+            or value.get("action_id") or value.get("provider_id")!=args.get("provider_id")
+            or value.get("tool_name")!=args.get("tool_name")):
+        return False
+    alias=args.get("provider_id")
+    if alias not in scope.get("selected",[]) and alias not in scope.get("automatic",[]):
+        return False
+    from .mcp_connections import reviewed_providers
+    try:
+        account=next((row for row in await manager.list_connections(owner)
+                      if row.get("connection_id")==alias and row.get("status")=="active"),None)
+        if not account or (alias in scope.get("automatic",[]) and account.get("automatic_chat") is not True):
+            return False
+        provider=reviewed_providers().get(account.get("provider_id"))
+        return provider is not None and args.get("tool_name") in provider.readonly_tools
+    except Exception:
+        return False
+
+
 async def exact_external_action(manager,*,owner,parent,cid,args,receipt):
     """Reconcile only exact origin-bound, integrity-checked approval rows."""
     if manager is None:
@@ -465,6 +487,11 @@ async def reconcile_operations(db,*,owner,parent,root,cid,current,authorize,mana
             item["disposition"]="verified_not_dispatched"
         elif name in (SAFE - remote_files) or name in MCP_READS or (name.startswith("mcp_read_") and outcome=="returned"):
             item["disposition"]="returned" if outcome=="returned" else "safe_local_or_read_retry"
+        elif name=="invoke_tool" and outcome=="failed" and await observed_reviewed_read_failure(
+                manager,owner=owner,scope=scope,args=args,value=decoded(getattr(receipt,"content",None))):
+            # The failure itself is observed. Do not equate a failed read
+            # with a successful result or send it through mutation reconciliation.
+            item.update(disposition="returned",read_failed=True)
         elif name=="invoke_tool" and outcome=="returned":
             value=decoded(getattr(receipt,"content",None)) or {}
             observed=value.get("receipt")
@@ -580,7 +607,13 @@ async def reconcile_operations(db,*,owner,parent,root,cid,current,authorize,mana
                     if observed:
                         item["provider_state"]=observed["state"]
                         item["action_id"]=observed.get("action_id")
-                        item["disposition"]="external_returned" if observed["state"]=="completed" else "external_blocked"
+                        if observed.get("provider_read") is True and observed["state"] in ("rejected","cancelled","expired"):
+                            # An integrity-checked provider read form did not
+                            # return a result; never reconcile as a write or
+                            # replay an answer to the original provider form.
+                            item.update(disposition="returned",read_failed=True)
+                        else:
+                            item["disposition"]="external_returned" if observed["state"]=="completed" else "external_blocked"
                         if observed["state"] in ("pending","executing"):
                             waiting=True
                         if receipt is None and observed["state"]=="completed":

@@ -131,7 +131,10 @@ def approval_view(manager,owner,row):
     if digest(payload)!=row["approval_digest"]:
         raise ConnectionDenied("Action integrity mismatch")
     state=row["visible_state"] if "visible_state" in row else row["state"]
-    return {"action_id":str(row["id"]),"state":state,"approval_digest":row["approval_digest"],
+    provider_read=payload["policy"].get("provider_read") is True
+    if provider_read and state=="uncertain":state="rejected"
+    return {"action_id":str(row["id"]),"state":state,
+            **({"provider_read":True,"operation_kind":"reviewed_read"} if provider_read else {}),"approval_digest":row["approval_digest"],
             "expires_at":row["expires_at"].isoformat(),"connection_id":payload["connection_id"],
             "account_label":payload["account_label"],"provider_id":payload["policy"]["provider"],
             "tool_name":payload["policy"]["tool"],"arguments":_approval_arguments(payload),
@@ -344,6 +347,8 @@ async def _bound_receipt(manager,*,owner,conversation_id,aid,allowed_actions=Non
         if resolve_allowed is None or not await resolve_allowed(*pair):
             raise ConnectionDenied("Action receipt unavailable")
     state=row["visible_state"]
+    provider_read=payload["policy"].get("provider_read") is True
+    if provider_read and state=="uncertain":state="rejected"
     readback={}
     if state=="completed":
         stored=row.get("receipt")
@@ -359,6 +364,7 @@ async def _bound_receipt(manager,*,owner,conversation_id,aid,allowed_actions=Non
     # Only server-generated status fields. No opaque state, user answers,
     # argument values, provider response content, approval digest or credentials.
     return {"action_id":str(aid),"state":state,"expires_at":row["expires_at"].isoformat(),
+            **({"provider_read":True,"operation_kind":"reviewed_read"} if provider_read else {}),
             "provider_response_observed":state=="completed","effect_verified":False,
             "requires_user_approval":state=="pending",**readback,
             "review_location":"Connected Apps > Pending actions" if state=="pending" else None,
@@ -407,6 +413,8 @@ async def conversation_updates(manager,*,owner,conversation_id):
         if payload.get("conversation_id")!=cid:
             continue
         state=row["visible_state"]
+        provider_read=payload["policy"].get("provider_read") is True
+        if provider_read and state=="uncertain":state="rejected"
         # Ordinary completed actions already return in the originating graph.
         # Keep failures/uncertainty visible, not duplicate approval chat rows.
         if payload.get("routine_request_id") and state in ("pending","executing","completed") and not payload.get("provider_prompted"):
@@ -443,9 +451,12 @@ def context_messages(updates):
             continue
         # A stable ID replaces old status in LangGraph instead of growing a
         # duplicate assistant message every time the user continues the chat.
+        read=item.get("provider_read") is True
+        status=("Provider read returned no confirmed result; do not replay a provider form."
+                if read and item["state"] in {"rejected","uncertain"} else labels[item["state"]])
         messages.append({"role":"assistant","id":"mcp-action-status:"+aid,
-                         "content":"Recorded MCP action status (not a user request or authorization). Action "+aid+
-                         ": "+labels[item["state"]]})
+                         "content":"Recorded MCP "+("read" if read else "action")+" status (not a user request or authorization). "+aid+
+                         ": "+status})
     return messages
 
 
@@ -651,8 +662,15 @@ async def approve(manager,*,owner,aid,approval_digest,authorize,answers=None,rou
                                      "result_truncated":len(data)>32000}
     except Exception as exc:
         from .workspace_results import failure
-        receipt={"kind":"provider_failure",**failure(exc,read=bool(payload["policy"].get("provider_read"))),
+        provider_read=payload["policy"].get("provider_read") is True
+        receipt={"kind":"provider_failure",**failure(exc,read=provider_read),
                  "effect_verified":False}
+        if provider_read:
+            # A failed reviewed read does not produce an unknown mutation.
+            # Any claimed continuation stays non-replayable.
+            state="rejected"
+            if payload.get("continuation") or answers is not None:
+                receipt.update(retryable=False,do_not_retry=True)
     if payload["policy"].get("provider_read"):
         receipt={**(receipt or {}),"provider_read":True}
     if final is None:

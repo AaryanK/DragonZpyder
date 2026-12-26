@@ -4392,6 +4392,10 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 deadline_seconds=600 if os.getenv("RAILWAY_ENVIRONMENT_NAME") == "production" else 180,
                 max_calls=256 if os.getenv("RAILWAY_ENVIRONMENT_NAME") == "production" else 16)
             computer_run.telemetry=run_telemetry
+            if emit is not None:
+                computer_run.readiness_progress=lambda state: emit({"type":"phase","message":
+                    "Checking Computer readiness (it may be waking from sleep)" if state=="checking"
+                    else "Computer is ready; checking operation permission"})
             computer_artifacts=ComputerArtifacts(run=computer_run,db_factory=_conversation_db,
                 owner=user,run_id=artifact_run,allowed_ids=payload.attachment_ids,quality_receipts=quality_receipts,**conversation_artifact_scope)
         except (KeyError,ValueError,RuntimeError):
@@ -4762,6 +4766,27 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             # Direct inspection belongs to the active metered route, not a
             # specialist model or the Computer. No work on attachment-free turns.
             direct_images=()
+            direct_texts=()
+            attachment_tools=[]
+            if (computer_only and _server_automatic_tools(payload, authority) and recovery_authority is None
+                    and payload.interaction_modality=="text" and attachments):
+                text_manifest=artifacts.selected_text_manifest(attachments,payload.attachment_ids)
+                if text_manifest:
+                    from .gateway_client import BoundedGatewayChatOpenAI
+                    async def authorize_selected_text():
+                        try:
+                            if await _owner(request,changing=True)==user:
+                                return
+                        except HTTPException:
+                            pass
+                        raise PermissionError("Selected attachment authority revoked")
+                    attachment_tools=[artifacts.selected_text_inspection_tool(_conversation_db,owner=user,
+                        manifest=text_manifest,authorize=authorize_selected_text)]
+                    if isinstance(selected_model,BoundedGatewayChatOpenAI):
+                        direct_texts=await artifacts.direct_selected_text(_conversation_db,owner=user,
+                            manifest=text_manifest,authorize=authorize_selected_text)
+                    if direct_texts:
+                        message += "\n\nUse the complete selected text data delivered with this request for small text/CSV calculations; do not start Computer just to read it unless the user explicitly requests Computer."
             if (_server_automatic_tools(payload, authority) and payload.interaction_modality=="text" and recovery_authority is None
                     and any(isinstance(meta.get("content_type"),str) and meta["content_type"].startswith("image/") for meta in attachments)):
                 direct_images, vision_reason = await _selected_native_image_urls(request,
@@ -4915,7 +4940,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                     research_source_records=research_source_records, research_source_persist=research_source_persist,
                     memory_tools=memory_tools, product_tools=product_tools, media_run=media_run,
                     client_surface=surface if SURFACES.recognizes("dragonzpyder",surface) else None,
-                    native_admission=native_admission)
+                    native_admission=native_admission, attachment_tools=attachment_tools)
             else:agent = build_agent(
                 selected_model, runtime._checkpointer, telemetry=run_telemetry,
                 research_source_records=research_source_records,
@@ -4979,7 +5004,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                     "parent_request_id":str(continuation_parent) if continuation_parent is not None else None}
                     if original_objective_available and objective_root is not None and payload.request_id is not None else None)
                 from .gateway_client import selected_image_input
-                with selected_image_input(getattr(selected_model,"model_name",None), message, direct_images, run_telemetry):
+                with selected_image_input(getattr(selected_model,"model_name",None), message, direct_images, run_telemetry,texts=direct_texts):
                     report = await _run_checkpointed_turn(agent, message, config, db, user, payload.request_id, emit,
                         **({"workflow_context": background} if background else {}),recovery_objective=recovery_objective)
             else:
@@ -5139,6 +5164,9 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     if computer_run is not None and computer_run.failure_code and workflow_draft is None and not (workflow or cron or event_subscription):
         from .runtime import reconcile_failure_response
         notice="Native computer execution was blocked or could not be confirmed ("+computer_run.failure_code+"). Any completed output is listed separately; do not treat this as successful execution."
+        if getattr(computer_run,"readiness_timed_out",False):
+            notice=("Computer did not become ready within this request's allowed wait. No allocation or command "
+                    "was dispatched for that attempt. Any separately completed output is listed independently.")
         reconcile_failure_response(report, "computer_execution_unconfirmed", notice)
         if emit is not None:
             emit({"type":"reset"})

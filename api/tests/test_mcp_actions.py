@@ -609,3 +609,43 @@ def test_durable_document_review_receipts_and_owner_isolation():
             await db.execute("DELETE FROM dz_agent_media_attempts WHERE owner_id=$1",owner)
             await db.close()
     asyncio.run(exercise())
+
+
+def test_read_form_failure_is_not_mutation_uncertainty():
+    import json
+    from langchain_core.messages import ToolMessage
+    from agent_platform.mcp_managed_catalog import _dispatch_foreground_draft
+    from agent_platform.tool_outcomes import tool_outcome, unresolved_external_control
+    aid=str(uuid4())
+    draft={"action_id":aid,"state":"uncertain","tool_name":"search_threads",
+        "provider_read":True,"receipt":{"error_code":"transport_protocol","provider_read":True}}
+    catalog=SimpleNamespace()
+    observed=asyncio.run(_dispatch_foreground_draft(catalog,draft,None))
+    assert observed["status"]=="failed" and observed["state"]=="rejected"
+    assert observed["operation_kind"]=="reviewed_read" and observed["do_not_retry"]
+    assert observed["error_code"]=="transport_protocol"
+    message=ToolMessage(name="invoke_tool",tool_call_id="fixture",content=json.dumps(observed))
+    assert tool_outcome(message)=="failed" and unresolved_external_control([message]) is None
+    # Same transport uncertainty for an actual write must still stop.
+    write={**draft,"provider_read":False,"tool_name":"send_message"}
+    result=asyncio.run(_dispatch_foreground_draft(catalog,write,None))
+    assert result["status"]=="unknown" and result["do_not_retry"]
+
+
+def test_historical_reviewed_read_projection_distinguishes_real_mutation_uncertainty():
+    from datetime import datetime, timezone, timedelta
+    owner="owner"
+    aid=uuid4()
+    manager=SimpleNamespace(cipher=connections.CredentialCipher(Fernet.generate_key().decode()))
+    base={"connection_id":"c"+"a"*30,"account_label":"Fixture","policy":{"provider":"googlegmail","tool":"search_threads",
+        "required_scopes":[],"interactive_form":True,"provider_read":True},"arguments":{},"schema_sha256":"a"*64}
+    def project(payload):
+        row={"id":aid,"state":"uncertain","expires_at":datetime.now(timezone.utc)+timedelta(minutes=1),
+             "approval_digest":actions.digest(payload),"encrypted_payload":manager.cipher.seal(owner,"action:"+str(aid),payload),
+             "receipt":{"kind":"provider_failure","error_code":"transport_protocol"}}
+        return actions.approval_view(manager,owner,row)
+    read=project(base)
+    assert read["state"]=="rejected" and read["provider_read"] is True
+    assert read["operation_kind"]=="reviewed_read"
+    mutation=project({**base,"policy":{**base["policy"],"provider_read":False,"tool":"send_message"}})
+    assert mutation["state"]=="uncertain" and "provider_read" not in mutation

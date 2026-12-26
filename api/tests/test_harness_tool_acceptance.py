@@ -1376,3 +1376,53 @@ def test_reduced_native_capabilities_without_computer_or_unrelated_tools(monkeyp
         assert any("web_genui_supported" in str(m.content) for m in state["messages"] if m.type == "tool")
 
     asyncio.run(run())
+
+
+def test_reduced_selected_text_read_survives_computer_unavailability(monkeypatch):
+    """The real reduced graph can read selected CSV without allocating a VM."""
+    import hashlib
+    import json
+    from contextlib import asynccontextmanager
+    from pydantic import Field
+    from agent_platform import artifacts
+    from agent_platform.harness import build_computer_harness
+    from agent_platform.computer import ComputerScope
+    from agent_platform.computer_run import ComputerRun, ComputerRunGrant
+    monkeypatch.delenv("DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED",raising=False)
+    fid=uuid4(); owner="csv-fixture-owner"
+    raw=b"label,amount\nAMBER-482,17\nX,25\n"
+    meta={"id":str(fid),"filename":"values.csv","content_type":"text/csv",
+          "size":len(raw),"sha256":hashlib.sha256(raw).hexdigest()}
+    reads=[]
+    @asynccontextmanager
+    async def db_factory():
+        yield object()
+    async def auth():
+        pass
+    async def get(db,*,owner,file_id):
+        reads.append((owner,file_id))
+        return meta,raw
+    monkeypatch.setattr(artifacts,"get",get)
+    reader=artifacts.selected_text_inspection_tool(db_factory,owner=owner,
+        manifest=artifacts.selected_text_manifest([meta],[fid]),authorize=auth)
+    class Recording(ToolScript):
+        exposed:list=Field(default_factory=list)
+        def bind_tools(self,tools,**kwargs):
+            self.exposed.append({getattr(t,"name",None) for t in tools})
+            return self
+    class FailedComputer(ComputerRun):
+        async def execute(self,*args,**kwargs):
+            raise AssertionError("Computer must not execute for text fallback")
+    computer=FailedComputer(object(),ComputerRunGrant(ComputerScope("personal",owner,str(uuid4()))))
+    computer.failure_code="computer_preallocation_failed"
+    async def run():
+        model=Recording(responses=[scripted_call("inspect_attachment",{"file_id":str(fid)}),
+                                  AIMessage(content="The values sum to 42.")])
+        graph=build_computer_harness(model,MemorySaver(),computer_run=computer,attachment_tools=[reader])
+        state=await graph.ainvoke({"messages":[("user","Read the selected CSV and sum the amounts.")]},
+                                 config={"configurable":{"thread_id":"text-fallback"}})
+        assert model.exposed and all(names=={"inspect_attachment"} for names in model.exposed)
+        receipt=next(m for m in state["messages"] if m.type=="tool")
+        assert receipt.status=="success" and json.loads(receipt.content)["text"]==raw.decode()
+        assert reads==[(owner,fid)]
+    asyncio.run(run())

@@ -534,7 +534,8 @@ def catalog_tools(catalog: McpRunCatalog, *, action_describe=None, action_candid
             raise ToolException("MCP schema or arguments rejected; describe the tool again") from None
         except Exception as exc:
             from .workspace_results import failure
-            return failure(exc,read=True)
+            return {**failure(exc,read=True),"operation_kind":"reviewed_read",
+                    "provider_id":provider_id,"tool_name":tool_name}
 
     bound = [search_tools, describe_tool, invoke_tool]
     for item in bound:

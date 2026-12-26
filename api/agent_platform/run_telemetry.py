@@ -373,7 +373,7 @@ class RunTelemetry(BaseCallbackHandler):
         if stage not in {"model_escalation","model_provider_fallback","model_provider_retry","pure_discovery_cache",
                          "memory_retrieval","mcp_describe","mcp_invoke","mcp_discovery",
                          "computer_admission","computer_readiness","computer_allocate","computer_execute","computer_cleanup",
-                         "computer_warm_claim","memory_context_exposure","semantic_memory_retrieval","tool_dispatch",
+                         "computer_warm_claim","memory_context_exposure","attachment_context_exposure","semantic_memory_retrieval","tool_dispatch",
                          "research_search","research_source_read","research_evidence_persist","research_answer_review_persist","graph_node","retrieval"}:
             return
         if outcome not in {"attempted","returned","failed","cancelled","denied","unknown","retained","confirmed","unconfirmed"}:

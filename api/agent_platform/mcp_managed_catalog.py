@@ -327,23 +327,33 @@ class ManagedMcpRunCatalog(McpRunCatalog):
         if schema_digest(input_schema(tool)) != schema_sha256:
             raise ConnectionDenied("MCP schema changed; describe again", code="mcp_schema_rejected")
         validate_arguments(tool,arguments)
-        if self._routine_request and provider_id not in self._public_ids:
-            from . import mcp_interactive, mcp_actions
-            from .google_workspace_mcp import endpoint, SERVICES
-            if mcp_interactive.enabled() and mcp_actions.action_enabled() and grant.url in {endpoint(n) for n in SERVICES if n!="people"}:
-                # Reviewed Google reads can themselves require provider approval.
-                # Reuse the same encrypted action fence without write consent.
-                if schema_digest(input_schema(tool))!=schema_sha256:
-                    raise ConnectionDenied("MCP schema changed; describe again", code="mcp_schema_rejected")
-                draft=await mcp_actions.prepare(self.manager,owner=self.owner,alias=provider_id,
-                    capability=tool_name,arguments=arguments,conversation_id=self.conversation_id,
-                    automatic_chat=provider_id in self._automatic_accounts,
-                    routine_request=self._routine_request,provider_read=True,origin_request_id=self._origin_request_id,
-                    **({"expected_schema_sha256":schema_sha256} if grant.isolated else {}),
-                    **({"workspace_read_context":workspace_read_context} if workspace_read_context is not None else {}),
-                    **({"workspace_preview_run_id":workspace_preview_run_id} if workspace_preview_run_id is not None else {}),
-                    **({"recovery_scope":self._recovery_scope} if self._recovery_scope is not None else {}))
-                return await _dispatch_foreground_draft(self,draft,self._routine_request)
+        # Normal reviewed reads are direct read operations, not mutation
+        # approvals. Only the exact observed provider-form requirement or an
+        # internal Workspace verification/preview step may enter the existing
+        # encrypted continuation ledger.
+        from . import mcp_interactive, mcp_actions
+        from .google_workspace_mcp import endpoint, SERVICES
+        allow_read_form=bool(self._routine_request and provider_id not in self._public_ids
+            and grant.url in {endpoint(n) for n in SERVICES if n!="people"}
+            and mcp_interactive.enabled() and mcp_actions.action_enabled())
+
+        async def provider_read_form():
+            if not allow_read_form:
+                raise ConnectionDenied("Trusted Workspace read continuation unavailable", code="mcp_policy_denied")
+            draft=await mcp_actions.prepare(self.manager,owner=self.owner,alias=provider_id,
+                capability=tool_name,arguments=arguments,conversation_id=self.conversation_id,
+                automatic_chat=provider_id in self._automatic_accounts,
+                routine_request=self._routine_request,provider_read=True,origin_request_id=self._origin_request_id,
+                **({"expected_schema_sha256":schema_sha256} if grant.isolated else {}),
+                **({"workspace_read_context":workspace_read_context} if workspace_read_context is not None else {}),
+                **({"workspace_preview_run_id":workspace_preview_run_id} if workspace_preview_run_id is not None else {}),
+                **({"recovery_scope":self._recovery_scope} if self._recovery_scope is not None else {}))
+            return await _dispatch_foreground_draft(self,draft,self._routine_request)
+
+        if allow_read_form and (workspace_read_context is not None or workspace_preview_run_id is not None):
+            # Internal, effect-verification and artifact preview workflow
+            # read receipts retain their existing exact continuation binding.
+            return await provider_read_form()
         if workspace_preview_run_id is not None:
             raise ConnectionDenied("Trusted Workspace preview path unavailable", code="mcp_policy_denied")
 
@@ -362,7 +372,14 @@ class ManagedMcpRunCatalog(McpRunCatalog):
                 # Only this independently reviewed read path can retry. Never
                 # retry mutations, interactive approvals, schema errors or denials.
                 from .mcp_network_boundary import child_failure
-                transient=child_failure(exc) in {"transport_connect","transport_timeout","provider_timeout","http_server_error"}
+                from .workspace_results import TRANSIENT
+                category=child_failure(exc)
+                # A provider protocol response explicitly requiring form
+                # capability is not a transport failure. Only this reviewed,
+                # exact read may negotiate the form; never answer it implicitly.
+                if category=="approval_required" and allow_read_form:
+                    return await provider_read_form()
+                transient=category in TRANSIENT
                 if attempt or self.scheduled or not transient or monotonic()+5>=self._deadline:
                     _log.info("MCP invoke outcome=failed duration_ms=%d", (monotonic()-started)*1000)
                     raise
@@ -384,6 +401,7 @@ class ManagedMcpRunCatalog(McpRunCatalog):
             "receipt": asdict(outcome.receipt),
             "result": data[:32000].decode("utf-8", errors="replace") if truncated else safe,
             "result_truncated": truncated, "objective_verified": False,
+            "operation_kind":"reviewed_read",
         }
 
 
@@ -498,19 +516,21 @@ async def _dispatch_foreground_draft(catalog,draft,routine):
     from uuid import UUID
     aid=UUID(draft["action_id"])
     provider_result={}
+    read_kind={"provider_read":True,"operation_kind":"reviewed_read"} if draft.get("provider_read") is True else {}
     if draft.get("recovery_requires_review") is True:
         return {"action_id":str(aid),"state":"pending_user_approval","status":"approval_required",
                 "tool_name":draft["tool_name"],"executed":False,"expires_at":draft["expires_at"],
-                "review_location":"Connected Apps > Pending actions"}
+                "review_location":"Connected Apps > Pending actions",**read_kind}
     if draft["state"]=="pending" and not draft.get("question"):
         draft=await mcp_actions.approve(catalog.manager,owner=catalog.owner,aid=aid,
             approval_digest=draft["approval_digest"],authorize=catalog._authorize,
             routine_request=routine,result_sink=provider_result)
     state=draft["state"]
+    provider_read=draft.get("provider_read") is True
     if state=="pending":
         return {"action_id":str(aid),"state":"pending_user_approval","status":"approval_required",
                 "tool_name":draft["tool_name"],"executed":False,"expires_at":draft["expires_at"],
-                "review_location":"Connected Apps > Pending actions"}
+                "review_location":"Connected Apps > Pending actions",**read_kind}
     if state=="completed" and not provider_result and draft.get("interactive_form") and getattr(catalog,"conversation_id",None) is not None:
         record=await mcp_actions.conversation_receipt(catalog.manager,owner=catalog.owner,
             conversation_id=catalog.conversation_id,aid=aid,
@@ -518,11 +538,20 @@ async def _dispatch_foreground_draft(catalog,draft,routine):
         provider_result={k:record[k] for k in ("result","result_truncated") if k in record}
     if state=="completed" and isinstance(draft.get("provider_id"),str) and draft["provider_id"].startswith("google") and "result" in provider_result and hasattr(catalog,"capture_workspace"):
         catalog.capture_workspace(draft["provider_id"][6:],draft["tool_name"],draft.get("arguments",{}),provider_result["result"])
+    if provider_read and state in ("uncertain","rejected","cancelled","expired","executing"):
+        # A failed read returned no result. The original provider form must
+        # not be replayed, but there is no mutation effect to reconcile.
+        receipt=draft.get("receipt") or {}
+        return {"action_id":str(aid),"state":"executing" if state=="executing" else "rejected","status":"failed","operation_kind":"reviewed_read",
+                "provider_read":True,"tool_name":draft["tool_name"],"executed":False,
+                "error_code":receipt.get("error_code","connection_failure"),
+                "message":receipt.get("message","Provider read returned no confirmed result."),
+                "retryable":False,"do_not_retry":True,"receipt":receipt}
     return {"action_id":str(aid),"state":state,"status":"completed" if state=="completed" else "unknown" if state in ("uncertain","executing") else "failed",
             "tool_name":draft["tool_name"],"executed":state=="completed",
             "provider_response_observed":state=="completed","effect_verified":False,
             "automatic_routine":True,"receipt":draft.get("receipt"),**provider_result,
-            "do_not_retry":state in ("uncertain","executing","completed","cancelled")}
+            "do_not_retry":state in ("uncertain","executing","completed","cancelled"),**read_kind}
 
 
 def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
@@ -1077,7 +1106,8 @@ def _direct_read_tool(catalog, info):
             raise ToolException("Arguments or current schema rejected; use describe_tool") from None
         except Exception as exc:
             from .workspace_results import failure
-            return failure(exc,read=True)
+            return {**failure(exc,read=True),"operation_kind":"reviewed_read",
+                    "provider_id":provider,"tool_name":capability}
 
     return StructuredTool.from_function(
         coroutine=execute, name=alias, args_schema=schema, infer_schema=False,

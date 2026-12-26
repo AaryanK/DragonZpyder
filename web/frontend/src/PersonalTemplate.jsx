@@ -79,6 +79,7 @@ function CameraAttachment() {
     return () => window.removeEventListener("keydown", handleKeys);
   }, [open, close]);
   const capture = async () => {
+    const origin=workspaceState;
     const video = preview.current;
     const upload = document.getElementById("mesh-upload");
     if (!video || !upload || !video.videoWidth || !video.videoHeight) {
@@ -93,6 +94,7 @@ function CameraAttachment() {
     canvas.getContext("2d")?.drawImage(video, 0, 0, canvas.width, canvas.height);
     const image = await new Promise(resolve => canvas.toBlob(resolve, "image/jpeg", 0.78));
     if (!image) { setError("Could not capture an image."); return; }
+    if(workspaceState.session!==origin.session||workspaceState.selectionVersion!==origin.selectionVersion){setError("Chat changed. Capture again in the intended chat.");return;}
     const file = new File([image], "camera-capture.jpg", { type: "image/jpeg" });
     const files = new DataTransfer();
     files.items.add(file);

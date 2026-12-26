@@ -9,10 +9,12 @@ protocol; do not treat expiry as proof a remote effect never happened.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import os
-from datetime import timedelta
+from datetime import timedelta,datetime,timezone
+from pathlib import Path
 from uuid import uuid4
 
 from fastapi import HTTPException
@@ -36,14 +38,104 @@ def enabled():
     return os.getenv("DRAGONZPYDER_NATIVE_DAG_ENABLED") == "1"
 
 
+def configuration_reason():
+    """Non-secret, authored admission reasons; no scheduler health inference."""
+    from .native_workflows import enabled as native_enabled,require_gate
+    if not enabled():
+        return "dag_preview_disabled"
+    if not native_enabled() or not os.getenv("HATCHET_CLIENT_TOKEN"):
+        return "dag_durable_configuration_unavailable"
+    try:
+        require_gate()
+    except (KeyError,ValueError,RuntimeError):
+        return "dag_budget_configuration_unavailable"
+    if len(os.getenv("DRAGONZPYDER_NATIVE_DURABLE_WORKER_TOKEN",""))<40:
+        return "dag_worker_auth_unavailable"
+    return None
+
+
+async def schema_reason(db):
+    """Read only catalog evidence; require the reviewed ledger shape, not just names."""
+    names=("dz_native_workflow_nodes","dz_native_workflow_node_attempts")
+    columns=(
+        "goal_id phase_id sequence state attempts attempt_id lease_until due_at started_at finished_at error_code",
+        "goal_id phase_id attempt_id attempt_number state started_at finished_at error_code",
+    )
+    for name,required in zip(names,columns):
+        row=await db.fetchrow("""SELECT to_regclass($1) IS NOT NULL AS present,
+            COALESCE((SELECT bool_and(has_table_privilege(current_user,to_regclass($1),priv))
+                FROM unnest(ARRAY['SELECT','INSERT','UPDATE']) AS priv),false) AS allowed,
+            ARRAY(SELECT attname::text FROM pg_attribute WHERE attrelid=to_regclass($1)
+                AND attnum>0 AND NOT attisdropped) AS columns,
+            ARRAY(SELECT contype::text FROM pg_constraint
+                WHERE conrelid=to_regclass($1) AND convalidated) AS constraints,
+            to_regclass('dz_native_workflow_node_leases') IS NOT NULL AS lease_index""",name)
+        if not row["present"]:
+            return "dag_ledger_missing"
+        # Both ledgers require primary key, unique attempt/sequence key,
+        # foreign key and checked states; partial schemas are never silently accepted.
+        if not set(required.split())<=set(row["columns"]) or not {"p","u","f","c"}<=set(row["constraints"]) or not row["lease_index"]:
+            return "dag_ledger_schema_invalid"
+        if not row["allowed"]:
+            return "dag_ledger_permissions_missing"
+        if name=="dz_native_workflow_node_attempts" and not {"execution_started_at","execution_finished_at"}<=set(row["columns"]):
+            return "dag_attempt_intervals_missing"
+    return None
+
+
+async def preview_readiness(db):
+    """Return typed readiness; caller already holds authorized conversation DB access."""
+    reason=configuration_reason()
+    if reason is None:
+        # Savepoint protects existing read/status transactions from a degraded
+        # schema probe, without allowing a failed probe to advertise readiness.
+        try:
+            async with db.transaction():
+                reason=await schema_reason(db)
+        except Exception:
+            reason="dag_ledger_probe_failed"
+    return {"enabled":reason is None,"reason":reason}
+
+
 async def preview_available(db):
-    from .native_workflows import enabled as native_enabled
-    if not enabled() or not native_enabled() or not os.getenv("HATCHET_CLIENT_TOKEN"):
-        return False
-    return bool(await db.fetchval("""SELECT bool_and(COALESCE(
-        has_table_privilege(current_user,to_regclass(tbl),priv),false))
-        FROM unnest(ARRAY['dz_native_workflow_nodes','dz_native_workflow_node_attempts']) AS tbl
-        CROSS JOIN unnest(ARRAY['SELECT','INSERT','UPDATE']) AS priv"""))
+    return (await preview_readiness(db))["enabled"]
+
+
+async def prepare_dag_schema():
+    """Opt-in startup, using the existing bounded additive schema mechanism.
+
+    No new DB, grant, role, table deletion or user data access. Existing serial
+    storage is prerequisite; only the reviewed DAG ledger may be created.
+    """
+    from . import native_workflows as native
+    reason=configuration_reason()
+    if reason is not None:
+        log.info("Native DAG readiness: %s",reason)
+        return {"enabled":False,"reason":reason}
+    try:
+        async with asyncio.timeout(20):
+            async with native._conversation_db() as db:
+                async with db.transaction():
+                    await db.execute("SET LOCAL lock_timeout = '3s'")
+                    await db.execute("SET LOCAL statement_timeout = '8s'")
+                    await db.execute("SELECT pg_advisory_xact_lock(hashtextextended($1,0))","dz-native-dag-schema-v1")
+                    await db.execute("SELECT goal_id,owner_id,plan,plan_sha256,scheduled_wake_at,capacity_retry_at FROM dz_native_workflows LIMIT 0")
+                    await db.execute("SELECT goal_id,sequence,phase_id,report,report_sha256 FROM dz_native_workflow_phases LIMIT 0")
+                    initial=await schema_reason(db)
+                    migrations=Path(__file__).resolve().parent/"migrations"
+                    if initial=="dag_ledger_missing":
+                        await db.execute((migrations/"20261225_native_dag.sql").read_text(encoding="utf-8"))
+                    if initial in {"dag_ledger_missing","dag_attempt_intervals_missing"}:
+                        await db.execute((migrations/"20261226_native_dag_execution_intervals.sql").read_text(encoding="utf-8"))
+                    reason=await schema_reason(db)
+                    if reason is not None:
+                        # Roll back an incomplete or unauthorized initialization.
+                        raise RuntimeError(reason)
+        log.info("Native DAG readiness: schema ready")
+        return {"enabled":True,"reason":None}
+    except Exception:
+        log.warning("Native DAG readiness: schema unavailable; legacy serial workflows unaffected")
+        return {"enabled":False,"reason":"dag_schema_prepare_failed"}
 
 
 def condition_is_boolean(parent, predicate):
@@ -107,6 +199,25 @@ async def public_nodes(db, goal_id):
         FROM dz_native_workflow_nodes WHERE goal_id=$1 ORDER BY sequence""", goal_id)
     return [{k: (v.isoformat() if k in {"started_at", "finished_at", "due_at"} and v is not None else v)
              for k, v in row.items()} for row in rows]
+
+
+def attempt_reference(token):
+    """Diagnostic correlation ID intentionally distinct from the internal lease token."""
+    return "att_"+hashlib.sha256(b"dz-dag-attempt-v1:"+token.bytes).hexdigest()[:32]
+
+
+async def public_attempts(db,goal_id):
+    """Bounded opaque attempt evidence. Historical lease claims are not execution starts."""
+    rows=await db.fetch("""SELECT a.phase_id,a.attempt_id,a.attempt_number,a.state,
+        a.started_at AS claimed_at,a.finished_at AS settled_at,a.error_code,
+        (to_jsonb(a)->>'execution_started_at')::timestamptz AS execution_started_at,
+        (to_jsonb(a)->>'execution_finished_at')::timestamptz AS execution_finished_at
+        FROM dz_native_workflow_node_attempts a JOIN dz_native_workflow_nodes n
+        ON n.goal_id=a.goal_id AND n.phase_id=a.phase_id WHERE a.goal_id=$1
+        ORDER BY n.sequence,a.attempt_number LIMIT 12""",goal_id)
+    return [{"attempt_ref":attempt_reference(row["attempt_id"]),
+              **{k:(v.isoformat() if k.endswith("_at") and v is not None else v)
+                 for k,v in row.items() if k!="attempt_id"}} for row in rows]
 
 
 async def cancel_nodes(db, owner, goal_id):
@@ -333,15 +444,21 @@ async def _run_node(goal, claim):
     report=None
     error=None
     retryable=False
+    execution_started_at=None
+    execution_finished_at=None
     with operation_span("api.workflow.dag.node") as span:
         span.set_attribute("dragonzpyder.goal_id",str(goal))
         span.set_attribute("dragonzpyder.request_id",str(request_id))
         span.set_attribute("dragonzpyder.workflow.phase_id",phase.id)
-        span.set_attribute("dragonzpyder.workflow.attempt_id",str(token))
+        span.set_attribute("dragonzpyder.workflow.attempt_ref",attempt_reference(token))
         try:
             await authorize()
-            result=await asyncio.wait_for(execute_chain(phase.tool_chain,tools=[],dependencies=dependencies,
-                origin={},authorize=authorize,allow_computer=False),timeout=EXECUTE_SECONDS)
+            execution_started_at=datetime.now(timezone.utc)
+            try:
+                result=await asyncio.wait_for(execute_chain(phase.tool_chain,tools=[],dependencies=dependencies,
+                    origin={},authorize=authorize,allow_computer=False),timeout=EXECUTE_SECONDS)
+            finally:
+                execution_finished_at=datetime.now(timezone.utc)
             if phase.expected_answer is not None and not native.exact_phase_answer(result["answer"],phase.expected_answer):
                 raise ChainFailure("required_answer_mismatch")
             if not set(phase.required_tool_steps)<=set(result["successful_step_ids"]):
@@ -382,8 +499,9 @@ async def _run_node(goal, claim):
                 if error:
                     attempt_state="retryable" if retryable and node["attempts"]<MAX_ATTEMPTS else "failed"
                     await db.execute("""UPDATE dz_native_workflow_node_attempts SET state=$4,
-                        error_code=$5,finished_at=now() WHERE goal_id=$1 AND phase_id=$2 AND attempt_id=$3""",
-                        goal,phase.id,token,attempt_state,error)
+                        error_code=$5,finished_at=now(),execution_started_at=$6,execution_finished_at=$7
+                        WHERE goal_id=$1 AND phase_id=$2 AND attempt_id=$3""",
+                        goal,phase.id,token,attempt_state,error,execution_started_at,execution_finished_at)
                     if attempt_state=="retryable":
                         await db.execute("""UPDATE dz_native_workflow_nodes SET state='pending',attempt_id=NULL,
                             lease_until=NULL,error_code=$3,due_at=now()+interval '1 second'
@@ -394,7 +512,9 @@ async def _run_node(goal, claim):
                     await db.execute("""INSERT INTO dz_native_workflow_phases(goal_id,sequence,phase_id,report,report_sha256)
                         VALUES($1,$2,$3,$4::jsonb,$5)""",goal,sequence,phase.id,json.dumps(report),native.plan_digest(report))
                     await db.execute("""UPDATE dz_native_workflow_node_attempts SET state='completed',
-                        finished_at=now() WHERE goal_id=$1 AND phase_id=$2 AND attempt_id=$3""",goal,phase.id,token)
+                        finished_at=now(),execution_started_at=$4,execution_finished_at=$5
+                        WHERE goal_id=$1 AND phase_id=$2 AND attempt_id=$3""",goal,phase.id,token,
+                        execution_started_at,execution_finished_at)
                     await _close_node(db,goal,phase.id,"completed",None)
                     await db.execute("UPDATE dz_native_workflows SET next_sequence=next_sequence+1 WHERE goal_id=$1",goal)
                 await db.execute("UPDATE dz_native_workflows SET updated_at=now(),capacity_retry_at=now() WHERE goal_id=$1",goal)
