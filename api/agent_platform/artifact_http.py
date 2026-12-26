@@ -70,6 +70,7 @@ async def delete(file_id: UUID,request: Request):
 class ArtifactRevision(BaseModel):
     model_config=ConfigDict(extra="forbid")
     filename:str=Field(min_length=1,max_length=180)
+    expected_parent_sha256:str|None=Field(default=None,pattern=r"^[a-f0-9]{64}$")
     text:str|None=Field(default=None,max_length=65536)
     specification:dict|None=None
     package_edits:dict[str,str]|None=None
@@ -111,6 +112,8 @@ async def create_revision(file_id:UUID,request:Request):
     name=artifacts.filename(payload.filename)
     async with _conversation_db() as db:
         parent,original=await artifacts.get(db,owner=owner,file_id=file_id)
+        if payload.expected_parent_sha256 is not None and payload.expected_parent_sha256!=parent["sha256"]:
+            raise HTTPException(409,"Source revision changed. Reopen the original before editing.")
         try:
             sealed=await db.fetchval("SELECT editor_source FROM dz_agent_artifacts WHERE owner_id=$1 AND id=$2 AND storage_state='ready'",owner,file_id)
             await db.execute("SELECT parent_artifact_id FROM dz_agent_artifacts LIMIT 0")
@@ -155,7 +158,7 @@ async def create_revision(file_id:UUID,request:Request):
             if not 0<len(data)<=65536:
                 raise HTTPException(422,"Text revision exceeds bounds")
             mime="text/plain"
-        info=await artifacts.put(db,owner=owner,name=name,mime=mime,data=data)
+        info=await artifacts.put(db,owner=owner,name=name,mime=mime,data=data,library_revision_parent=file_id)
         _,readback=await artifacts.get(db,owner=owner,file_id=UUID(info["id"]))
         if readback!=data:
             raise HTTPException(503,"Revision integrity not confirmed")

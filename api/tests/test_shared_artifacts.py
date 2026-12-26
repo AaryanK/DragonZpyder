@@ -927,3 +927,36 @@ def test_interactive_scenario_obligation_requires_linked_outputs_and_guidance():
     widget["panels"][2]["cases"][0]["when"]=1
     assert not interactive_scenario_evidence(prompt,answer())["observed"]
     assert not interactive_scenario_evidence("Explain a forecast","")["required"]
+
+
+def test_native_exact_named_file_intent_and_read_scope(monkeypatch):
+    from contextlib import asynccontextmanager
+    from uuid import uuid4
+    from agent_platform import artifacts
+    from agent_platform.platform_capabilities import file_content_intent,personal_file_content_bindings,platform_tool
+    import asyncio
+    assert file_content_intent("Please read my file named notes.txt")==("read","notes.txt")
+    assert file_content_intent('edit "Q4 report.csv"')==("edit","Q4 report.csv")
+    for prompt in ["read all my files","read ../notes.txt","open secret.bin","read Google Drive:/notes.txt","read notes.txt and send it"]:
+        assert file_content_intent(prompt) is None
+    async def run():
+        uid=uuid4()
+        class DB:
+            async def fetch(self,query,owner,name):
+                assert owner=="owner-a" and name=="notes.txt"
+                return [{"id":uid,"filename":name,"content_type":"text/plain","byte_count":5,"editable_source":False}]
+        @asynccontextmanager
+        async def db():yield DB()
+        async def get(db,*,owner,file_id):
+            assert owner=="owner-a" and file_id==uid
+            return {"id":str(uid),"filename":"notes.txt","size":5,"sha256":"a"*64,"direction":"upload"},b"hello"
+        monkeypatch.setattr(artifacts,"get",get)
+        async def auth(changing):assert changing is False
+        receipts=[]
+        tool=platform_tool(personal_file_content_bindings(owner="owner-a",db_factory=db,authorize=auth,
+            intent=file_content_intent("read notes.txt"),receipts=receipts,request_id=uuid4(),web_surface=True),authorize=auth)
+        result=await tool.ainvoke({"operation":"invoke","capability":"personal.files.open","arguments":{}})
+        assert result["text"]=="hello" and receipts[0]["file"]["id"]==str(uid)
+        assert "hello" not in str(receipts)
+        assert "Invalid native" in str(await tool.ainvoke({"operation":"invoke","capability":"personal.files.open","arguments":{"name":"other.txt"}}))
+    asyncio.run(run())

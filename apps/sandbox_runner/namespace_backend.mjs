@@ -102,26 +102,37 @@ export async function runNamespace(input,{timeoutSeconds=90,ownerDisk=null}={}){
     child.stdin.end(raw);
   });
 }
+// Fixed startup stages only: no provider data, exception strings, user paths,
+// workspace names or credentials may enter these timing records.
+export async function qualifyStage(stage, check){
+  const started=performance.now();
+  let outcome="failed";
+  try{const result=await check();outcome="pass";return result;}
+  finally{console.info("DZ_COMPUTER_STARTUP_STAGE "+JSON.stringify({stage,outcome,duration_ms:Math.round(performance.now()-started)}));}
+}
 export async function qualifyNamespace(execute=runNamespace){
   // These synthetic inputs are fixed by source, not supplied by users.
-  const probe=await execute({probe:true},{timeoutSeconds:40});
-  if(probe?.probe!==true||probe.pid!==1||probe.uid!==10001||probe.cleanup!==true)throw fail("Namespace isolation qualification failed");
-  for(const name of ["pid","mnt","net","ipc","user","uts"]){
-    if(typeof probe.namespaces?.[name]!=="string"||probe.namespaces[name]===await fs.readlink("/proc/self/ns/"+name))throw fail("Namespace boundary readback failed");
-  }
+  await qualifyStage("namespace_network",async()=>{
+    const probe=await execute({probe:true},{timeoutSeconds:40});
+    if(probe?.probe!==true||probe.pid!==1||probe.uid!==10001||probe.cleanup!==true)throw fail("Namespace isolation qualification failed");
+    for(const name of ["pid","mnt","net","ipc","user","uts"]){
+      if(typeof probe.namespaces?.[name]!=="string"||probe.namespaces[name]===await fs.readlink("/proc/self/ns/"+name))throw fail("Namespace boundary readback failed");
+    }
+  });
   const run=(code,workspace=[])=>execute({tool:"python.exec",arguments:{code,timeout_seconds:15},workspace},{timeoutSeconds:35});
-  const a=await run("from pathlib import Path; import os; assert os.getuid()==10001; Path('user-a.txt').write_text('synthetic A'); print(123*456)");
-  if(a.packet?.result?.stdout?.trim()!=="56088"||a.packet?.result?.exit_code!==0)throw fail("Namespace Python qualification failed");
-  const snapshot=validateSnapshot(a.workspace);
-  const b=await run("from pathlib import Path; assert not Path('user-a.txt').exists(); assert not Path('/app').exists(); assert not Path('/var/run/docker.sock').exists(); print('isolated')");
-  if(b.packet?.result?.stdout?.trim()!=="isolated"||b.packet?.result?.exit_code!==0)throw fail("Cross-user filesystem qualification failed");
-  const detached=await execute({tool:"terminal.exec",arguments:{command:"setsid bash -c 'exec -a dz-namespace-detached sleep 120' </dev/null >/dev/null 2>&1 & printf launched",timeout_seconds:10},workspace:snapshot},{timeoutSeconds:30});
-  if(detached.packet?.result?.stdout!=="launched"||detached.packet?.result?.exit_code!==0||detached.cleanup!==true)throw fail("Detached process cleanup qualification failed");
-  const restored=await run("from pathlib import Path; assert Path('user-a.txt').read_text()=='synthetic A'; print('restored')",validateSnapshot(detached.workspace));
-  if(restored.packet?.result?.stdout?.trim()!=="restored"||restored.packet?.result?.exit_code!==0)throw fail("Workspace handoff qualification failed");
-  const rejected=await run("from pathlib import Path; Path('bad-link').symlink_to('user-a.txt'); Path('user-a.txt').write_text('uncommitted')",snapshot);
-  if(rejected.packet?.ok!==false||rejected.packet.error_type!=="WorkspaceSnapshotRejected"||JSON.stringify(rejected.workspace)!==JSON.stringify(snapshot))throw fail("Snapshot rejection recovery qualification failed");
-  const browserCode = `from http.server import HTTPServer, BaseHTTPRequestHandler
+  const snapshot=await qualifyStage("python_workspace",async()=>{
+    const a=await run("from pathlib import Path; import os; assert os.getuid()==10001; Path('user-a.txt').write_text('synthetic A'); print(123*456)");
+    if(a?.cleanup!==true||a.packet?.ok!==true||a.packet?.result?.stdout?.trim()!=="56088"||a.packet?.result?.exit_code!==0)throw fail("Namespace Python qualification failed");
+    return validateSnapshot(a.workspace);
+  });
+  // The fresh, empty guest independently proves cross-user isolation before
+  // doing the real localhost/browser smoke test. This saves one guest launch
+  // without skipping either policy check or reusing the first owner snapshot.
+  await qualifyStage("fresh_guest_browser",async()=>{
+    const browserCode = `from pathlib import Path
+assert not Path('user-a.txt').exists(); assert not Path('/app').exists(); assert not Path('/var/run/docker.sock').exists()
+print('isolated')
+from http.server import HTTPServer, BaseHTTPRequestHandler
 import threading
 from playwright.sync_api import sync_playwright
 from dz_runtime import launch_chromium
@@ -130,7 +141,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200); self.end_headers()
         self.wfile.write(b'<html><body><script>document.body.textContent=String(6*7)</script></body></html>')
 server=HTTPServer(('127.0.0.1',0),Handler)
-threading.Thread(target=server.serve_forever,daemon=True).start()
+threading.Thread(target=lambda: server.serve_forever(poll_interval=.05),daemon=True).start()
 try:
     with sync_playwright() as p:
         browser=launch_chromium(p)
@@ -142,13 +153,27 @@ try:
 finally:
     server.shutdown()
 print('browser-qualified')`;
-  const browser=await execute({tool:"python.exec",arguments:{code:browserCode,timeout_seconds:30},workspace:[]},{timeoutSeconds:60});
-  if(browser.packet?.result?.stdout?.trim()!=="browser-qualified"||browser.packet?.result?.exit_code!==0){
-    if(process.env.DRAGONZPYDER_NAMESPACE_QUALIFY_ONLY==="1")console.error("DZ_BROWSER_QUALIFICATION_FAILURE",JSON.stringify({
-      exitCode:browser.packet?.result?.exit_code,reason:browser.packet?.result?.failure_reason,
-      stderrTail:String(browser.packet?.result?.stderr||"").slice(-12000)}));
-    throw fail("Namespace Chromium/Playwright qualification failed");
-  }
+    const browser=await execute({tool:"python.exec",arguments:{code:browserCode,timeout_seconds:30},workspace:[]},{timeoutSeconds:60});
+    if(browser?.cleanup!==true||browser.packet?.ok!==true||browser.packet?.result?.stdout?.trim()!=="isolated\nbrowser-qualified"||browser.packet?.result?.exit_code!==0){
+      if(process.env.DRAGONZPYDER_NAMESPACE_QUALIFY_ONLY==="1")console.error("DZ_BROWSER_QUALIFICATION_FAILURE",JSON.stringify({
+        exitCode:browser.packet?.result?.exit_code,reason:browser.packet?.result?.failure_reason,
+        stderrTail:String(browser.packet?.result?.stderr||"").slice(-12000)}));
+      throw fail("Fresh guest cross-user filesystem or Chromium/Playwright qualification failed");
+    }
+  });
+  const restoredSnapshot=await qualifyStage("descendant_cleanup",async()=>{
+    const detached=await execute({tool:"terminal.exec",arguments:{command:"setsid bash -c 'exec -a dz-namespace-detached sleep 120' </dev/null >/dev/null 2>&1 & printf launched",timeout_seconds:10},workspace:snapshot},{timeoutSeconds:30});
+    if(detached?.cleanup!==true||detached.packet?.ok!==true||detached.packet?.result?.stdout!=="launched"||detached.packet?.result?.exit_code!==0)throw fail("Detached process cleanup qualification failed");
+    return validateSnapshot(detached.workspace);
+  });
+  await qualifyStage("workspace_handoff",async()=>{
+    const restored=await run("from pathlib import Path; assert Path('user-a.txt').read_text()=='synthetic A'; print('restored')",restoredSnapshot);
+    if(restored?.cleanup!==true||restored.packet?.ok!==true||restored.packet?.result?.stdout?.trim()!=="restored"||restored.packet?.result?.exit_code!==0)throw fail("Workspace handoff qualification failed");
+  });
+  await qualifyStage("snapshot_rollback",async()=>{
+    const rejected=await run("from pathlib import Path; Path('bad-link').symlink_to('user-a.txt'); Path('user-a.txt').write_text('uncommitted')",snapshot);
+    if(rejected?.cleanup!==true||rejected.packet?.ok!==false||rejected.packet.error_type!=="WorkspaceSnapshotRejected"||JSON.stringify(rejected.workspace)!==JSON.stringify(snapshot))throw fail("Snapshot rejection recovery qualification failed");
+  });
   console.log("DZ_NAMESPACE_QUALIFIED python=pass cross_user=pass descendant_cleanup=pass workspace=pass browser=pass localhost=pass");
 }
 // Personal filesystem identity deliberately excludes conversation/run/worker IDs.
@@ -223,7 +248,7 @@ export class NamespaceComputerBackend{
     const bwrap=await fs.stat("/usr/bin/bwrap");
     if(process.getuid?.()!==0||!bwrap.isFile()||bwrap.uid!==0||(bwrap.mode&0o6022))throw fail("Unprivileged namespace launcher policy unavailable");
     await qualifyNamespace(this.executeNamespace);
-    if(this.personalFilesKey){
+    if(this.personalFilesKey)await qualifyStage("personal_disk",async()=>{
       await qualifyPersonalDisk(this.personalFilesKey);
       // Fixed synthetic qualification, not a user workload. Never inspect
       // guest files on the host. Test direct sharing and owner separation.
@@ -246,16 +271,16 @@ export class NamespaceComputerBackend{
       // synthetic mount directories can be removed after confirmed exit.
       for(const disk of disks){await fs.rmdir(disk);await fs.rmdir(path.dirname(disk));}
       console.info("DZ_PERSONAL_DISK_QUALIFIED shared=pass isolation=pass");
-    }
+    });
     // Qualify independent, simultaneous guests before enabling a larger host.
-    if(this.maxSessions>1){
+    if(this.maxSessions>1)await qualifyStage("concurrent_guests",async()=>{
       await Promise.all(Array.from({length:this.maxSessions},(_,i)=>
         this.executeNamespace({tool:"python.exec",arguments:{code:"from pathlib import Path; p=Path('session-probe'); assert not p.exists(); p.write_text('"+i+"'); print(p.read_text())",timeout_seconds:15},workspace:[]},{timeoutSeconds:40})
           .then(result=>{
             if(result?.cleanup!==true||result.packet?.ok!==true||result.packet?.result?.exit_code!==0||result.packet.result.stdout.trim()!==String(i))throw fail("Concurrent namespace qualification failed");
             validateSnapshot(result.workspace);
           })));
-    }
+    });
   }
   async create(payload){
     const req=parseCreate(payload,this.longCommandsEnabled),id=this.expected(req.scope),hash=this.identity(id,req.scope);

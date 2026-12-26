@@ -133,6 +133,27 @@ def safe_link(value,host):
         return value if p.scheme=="https" and p.hostname==host and not p.username and not p.password and p.port in (443,None) and len(value)<=1500 else ""
     except (ValueError,TypeError,AttributeError):return ""
 
+def workspace_read_notice(service, name, category):
+    """Return only a fixed provider-specific state for an observed read.
+
+    Never attach a query, argument, provider error text, account identifier or
+    preview to these notices. They do not describe the whole inbox/calendar.
+    """
+    reviewed = {"gmail": {"search_threads", "get_thread", "get_message"},
+                "calendar": {"list_events", "search_events", "get_event"}}
+    if name not in reviewed.get(service, set()):
+        return None
+    if category == "empty" and name in {"search_threads", "list_events", "search_events"}:
+        state = "empty"
+    elif category == "http_auth_denied":
+        state = "denied"
+    elif category in TRANSIENT | {"http_rate_limited"}:
+        state = "unavailable"
+    else:
+        return None
+    return {"kind": "notice", "service": service, "state": state}
+
+
 def cards(service,name,args,raw):
     """Only observed, successful provider fields; never model-generated URLs."""
     data=result_object(raw)
@@ -142,13 +163,18 @@ def cards(service,name,args,raw):
         # cards from a provider response to that narrower query.
         if name=="search_threads" and args.get("view")=="THREAD_VIEW_IDS_ONLY":
             return []
+        if name=="search_threads" and data.get("threads") == []:
+            return [workspace_read_notice(service,name,"empty")]
         rows=data.get("messages",[data] if name=="get_message" else [])
         if name=="search_threads":rows=[m for t in data.get("threads",[]) if isinstance(t,dict) for m in t.get("messages",[]) if isinstance(m,dict)]
         return [{"kind":"email","title":bounded_text(m.get("subject")) or "(No subject)",
                  "detail":bounded_text(m.get("sender")),"when":bounded_text(m.get("date")),
                  "preview":bounded_text(m.get("plaintextBody",m.get("snippet")),1200),
+                 "preview_kind":"body_excerpt" if isinstance(m.get("plaintextBody"),str) else "snippet",
                  "url":safe_link(m.get("viewUrl"),"mail.google.com")} for m in rows[:12] if isinstance(m,dict) and isinstance(m.get("id"),str)]
     if service=="calendar" and name in {"list_events","search_events","get_event","create_event"}:
+        if name in {"list_events","search_events"} and data.get("events") == []:
+            return [workspace_read_notice(service,name,"empty")]
         rows=data.get("events",[data] if name in {"get_event","create_event"} else [])
         return [{"kind":"event","title":bounded_text(e.get("summary")) or "(Untitled event)",
             "detail":bounded_text(e.get("location")),"when":bounded_text(e.get("start",{}).get("dateTime",e.get("start",{}).get("date"))),

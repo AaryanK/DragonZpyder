@@ -31,7 +31,7 @@ export function useCompactViewport(maxWidth=750) {
   },[maxWidth]);
   return compact;
 }
-export function LuminousShell({enabled,surface,onNavigate,onSearch,approvalCount=0,children,locale="en",firstRun=false}) {
+export function LuminousShell({enabled,surface,onNavigate,onSearch,approvalCount=0,children,locale="en",firstRun=false,pendingNative=false}) {
   const [advancedChoice,setAdvancedChoice]=React.useState(null);
   const compact=useCompactViewport(),[mobileOpen,setMobileOpen]=React.useState(false);
   const rail=React.useRef(null),disclosure=React.useRef(null);
@@ -49,7 +49,7 @@ export function LuminousShell({enabled,surface,onNavigate,onSearch,approvalCount
   const advancedOpen=compact?mobileOpen:(advancedChoice??(advancedActive||!firstRun));
   function entry([page,label,icon]) {
     return <button key={page} type="button" id={page==="memory"?"personal-memory-open":undefined}
-      aria-label={shellText(locale,page==="memory"?"Personal memory":label)} aria-current={surface===page?"page":undefined}
+      disabled={pendingNative&&page!=="chat"} aria-label={shellText(locale,page==="memory"?"Personal memory":label)} aria-current={surface===page?"page":undefined}
       className={surface===page?"v4-current":undefined} onClick={()=>{if(compact)setMobileOpen(false);onNavigate(page);}}>
       <UiIcon name={icon}/><span>{shellText(locale,label)}{page==="approvals"&&approvalCount?" ("+approvalCount+")":""}</span>
     </button>;

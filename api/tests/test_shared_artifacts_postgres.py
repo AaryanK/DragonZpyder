@@ -711,3 +711,49 @@ def test_published_conversation_artifact_scope_real_postgres(monkeypatch):
             await db.execute("DELETE FROM dz_agent_artifacts WHERE owner_id=$1",owner)
             await db.close()
     asyncio.run(exercise())
+
+
+def test_native_exact_named_file_and_immutable_revision_owner_fences(monkeypatch):
+    from contextlib import asynccontextmanager
+    from agent_platform.platform_capabilities import file_content_intent,personal_file_content_bindings,platform_tool
+    dsn=os.environ.get("DRAGONZPYDER_BUDGET_TEST_DSN")
+    if not dsn:pytest.skip("PostgreSQL integration DSN required")
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_ARTIFACTS_ENABLED","1")
+    monkeypatch.setenv("DRAGONZPYDER_ARTIFACT_KEY_B64",base64.b64encode(os.urandom(32)).decode())
+    async def run():
+        db=await asyncpg.connect(dsn)
+        owner="revision-test-"+uuid4().hex
+        other=owner+"-other"
+        rid=uuid4()
+        try:
+            await db.execute((Path(__file__).resolve().parents[1]/"agent_platform/migrations/20261125_shared_artifacts.sql").read_text())
+            await db.execute("ALTER TABLE dz_agent_artifacts ADD COLUMN IF NOT EXISTS parent_artifact_id uuid, ADD COLUMN IF NOT EXISTS editor_source bytea")
+            parent=await artifacts.put(db,owner=owner,name="notes.txt",mime="text/plain",data=b"owned original")
+            foreign=await artifacts.put(db,owner=other,name="notes.txt",mime="text/plain",data=b"PRIVATE OTHER")
+            @asynccontextmanager
+            async def factory():yield db
+            async def auth(changing):assert changing is False
+            receipts=[]
+            bindings=personal_file_content_bindings(owner=owner,db_factory=factory,authorize=auth,intent=file_content_intent("Read my file named notes.txt"),receipts=receipts,request_id=rid,web_surface=True)
+            tool=platform_tool(bindings,authorize=auth)
+            result=await tool.ainvoke({"operation":"invoke","capability":"personal.files.open","arguments":{}})
+            assert result["text"]=="owned original" and receipts[0]["file"]["id"]==parent["id"]
+            assert "PRIVATE OTHER" not in str(result)
+            denied=await tool.ainvoke({"operation":"invoke","capability":"personal.files.open","arguments":{"file_id":foreign["id"]}})
+            assert "Invalid native" in str(denied)
+            with pytest.raises(HTTPException) as exc:
+                await artifacts.put(db,owner=owner,name="foreign-copy.txt",mime="text/plain",data=b"bad",library_revision_parent=UUID(foreign["id"]))
+            assert exc.value.status_code==404
+            revision=await artifacts.put(db,owner=owner,name="edited.txt",mime="text/plain",data=b"new",library_revision_parent=UUID(parent["id"]))
+            assert (await artifacts.get(db,owner=owner,file_id=UUID(parent["id"])))[1]==b"owned original"
+            assert (await artifacts.get(db,owner=owner,file_id=UUID(revision["id"])))[1]==b"new"
+            assert await db.fetchval("SELECT parent_artifact_id FROM dz_agent_artifacts WHERE id=$1 AND owner_id=$2",UUID(revision["id"]),owner)==UUID(parent["id"])
+            with pytest.raises(HTTPException) as exc:
+                await artifacts.put(db,owner=owner,name="edited.txt",mime="text/plain",data=b"overwrite",library_revision_parent=UUID(parent["id"]))
+            assert exc.value.status_code==409
+            await artifacts.put(db,owner=owner,name="notes.txt",mime="text/plain",data=b"duplicate")
+            assert (await tool.ainvoke({"operation":"invoke","capability":"personal.files.open","arguments":{}}))["status"]=="ambiguous"
+        finally:
+            await db.execute("DELETE FROM dz_agent_artifacts WHERE owner_id IN ($1,$2)",owner,other)
+            await db.close()
+    asyncio.run(run())

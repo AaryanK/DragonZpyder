@@ -11,6 +11,10 @@ inventory only; neither model nor router can use it as an authorization grant. I
 not enumerate dynamically mounted runtime routes, legacy Operly UI routes, client-only
 actions or external provider schemas.
 
+## Incremental native conversation coverage
+
+The [current conversation/surface coverage matrix](../native-conversation-coverage.md) documents exact Personal navigation receipts, account appearance preview, bounded natural history recall and file quota as incremental source changes. The route inventory still deliberately records partial/gap classifications for broader lifecycle operations; browser dispatch does not prove rendering. No production acceptance is claimed.
+
 ## What is implemented and missing
 
 | Area | Existing authoritative code | Remaining human-to-agent parity |
@@ -57,3 +61,5 @@ or claimed success when an unlisted/stale conversation or non-unique message is 
 ## Verified recall repair
 
 The prior raw saver tuple reader missed fresh Deep Agents DeltaChannel messages; actual graph state hydration retrieves them without inference. A disposable PostgreSQL 16.2 saver and metadata fixture verified exact recent and older title-matched owner excerpts after saver restart, current/foreign thread exclusion, no saved-memory entry and consent revocation. A real in-memory saver graph exercised the composite natural request through a scripted user-history tool call, including typed aggregate telemetry; not a live model benchmark. Candidate budget stays bounded: eight recent plus four additional title matches, six-second checkpoint-read window, optional separately bounded local embedding. Coverage is explicitly partial if candidates are unavailable or bounds reached; not an exhaustive searchable index. No raw query, historical text/title, message ID or owner enters the new telemetry boundaries.
+
+Project deletion impact preview and exact confirmation remain human management controls; the native create/list capability cannot delete.

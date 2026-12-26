@@ -22,27 +22,39 @@ const validProfile=v=>v?.source==="explicit_recall_enabled_memories"&&v.preferen
 const validConsolidation=v=>v?.policy==="non_destructive_explicit_equivalence"&&Number.isInteger(v.source_count)&&Number.isInteger(v.distinct_count)&&v.source_count>=v.distinct_count&&v.source_count<=200&&v.distinct_count>=0&&Array.isArray(v.equivalent_groups)&&v.equivalent_groups.length<=100&&v.equivalent_groups.every(g=>typeof g.representative==="string"&&g.representative.length<=2000&&Array.isArray(g.source_ids)&&g.source_ids.length>=2&&g.source_ids.length<=200&&g.source_ids.every(id=>typeof id==="string"&&/^[a-f0-9-]{36}$/i.test(id)));
 const revisionMatches=(before,next,values)=>validMemorySettings(next)&&next.recall_enabled===values.recall_enabled&&next.suggestions_enabled===values.suggestions_enabled&&next.history_enabled===values.history_enabled&&next.revision===before.revision+Number(before.recall_enabled!==values.recall_enabled||before.suggestions_enabled!==values.suggestions_enabled||before.history_enabled!==values.history_enabled);
 
-export function PersonalMemoryControls({session,refreshKey=0}){
- const [snapshot,setSnapshot]=React.useState(null),[draft,setDraft]=React.useState(null),[profile,setProfile]=React.useState(null),[taskPreferences,setTaskPreferences]=React.useState(null),[consolidation,setConsolidation]=React.useState(null),[busy,setBusy]=React.useState(false),[notice,setNotice]=React.useState("");
- const active=React.useRef(null),flight=React.useRef(false);
+export function PersonalMemoryControls({session,refreshKey=0,onSettings}){
+ const [snapshot,setSnapshot]=React.useState(null),[draft,setDraft]=React.useState(null),[profile,setProfile]=React.useState(null),[taskPreferences,setTaskPreferences]=React.useState(null),[consolidation,setConsolidation]=React.useState(null),[busy,setBusy]=React.useState(false),[notice,setNotice]=React.useState(""),[profileUnavailable,setProfileUnavailable]=React.useState(false);
+ const active=React.useRef(null),flight=React.useRef(false),profileVersion=React.useRef(0);
  const current=c=>active.current===c&&!c.signal.aborted&&live(session);
+ const clearProfile=()=>{setProfile(null);setTaskPreferences(null);setConsolidation(null);};
+ async function loadProfile(c){
+  if(!c||!current(c))return;
+  const version=++profileVersion.current;setProfileUnavailable(false);
+  try{
+   const data=await requestJson(route+"/profile",{signal:c.signal});
+   if(!validProfile(data))throw Error("Profile unavailable");
+   if(current(c)&&version===profileVersion.current){setProfile(data.preferences);setTaskPreferences(validTaskPreferences(data.task_preferences)?data.task_preferences:null);setConsolidation(validConsolidation(data.consolidation)?data.consolidation:null);}
+  }catch{
+   if(current(c)&&version===profileVersion.current){clearProfile();setProfileUnavailable(true);}
+  }
+ }
  async function load(c){
   if(!c||!current(c)||flight.current)return;
   flight.current=true;setBusy(true);
   try{
    const settings=await requestJson(route+"/settings",{signal:c.signal});
    if(!validMemorySettings(settings))throw Error("Settings unavailable");
-   const data=await requestJson(route+"/profile",{signal:c.signal});
-   if(!validProfile(data))throw Error("Profile unavailable");
-   if(current(c)){setSnapshot(settings);setDraft(settings);setProfile(data.preferences);setTaskPreferences(validTaskPreferences(data.task_preferences)?data.task_preferences:null);setConsolidation(validConsolidation(data.consolidation)?data.consolidation:null);setNotice("");}
-  }catch{if(current(c)){setSnapshot(null);setDraft(null);setProfile(null);setTaskPreferences(null);setConsolidation(null);setNotice("Memory controls unavailable. Existing saved-memory management is separate.");}}
+   if(current(c)){setSnapshot(settings);setDraft(settings);setNotice("");void loadProfile(c);}
+  }catch{if(current(c)){setSnapshot(null);setDraft(null);clearProfile();setNotice("Memory permissions unavailable. Saved records are managed separately.");}}
   finally{if(current(c)){flight.current=false;setBusy(false);}}
  }
  React.useEffect(()=>{
-  const c=new AbortController();active.current=c;flight.current=false;setSnapshot(null);setDraft(null);setProfile(null);setTaskPreferences(null);setConsolidation(null);setBusy(false);setNotice("");
+  const c=new AbortController();active.current=c;flight.current=false;setSnapshot(null);setDraft(null);clearProfile();setProfileUnavailable(false);setBusy(false);setNotice("");
   if(live(session))void load(c);
-  return()=>{c.abort();if(active.current===c){active.current=null;flight.current=false;}};
- },[session,refreshKey]);
+  return()=>{c.abort();if(active.current===c){active.current=null;flight.current=false;++profileVersion.current;}};
+ },[session]);
+ React.useEffect(()=>{if(refreshKey>0&&active.current)void loadProfile(active.current);},[refreshKey]);
+ React.useEffect(()=>{onSettings?.(snapshot);},[snapshot,onSettings]);
  async function save(){
   const c=active.current;if(!c||!current(c)||!snapshot||!draft||flight.current)return;
   const before=snapshot,values={recall_enabled:draft.recall_enabled,suggestions_enabled:draft.suggestions_enabled,history_enabled:draft.history_enabled};
@@ -52,30 +64,31 @@ export function PersonalMemoryControls({session,refreshKey=0}){
    if(!revisionMatches(before,next,values))throw Error("Unconfirmed settings");
    const verified=await requestJson(route+"/settings",{signal:c.signal});
    if(!revisionMatches(before,verified,values))throw Error("Settings changed");
-   const data=await requestJson(route+"/profile",{signal:c.signal});
-   if(!validProfile(data))throw Error("Profile unavailable");
-   if(current(c)){setSnapshot(verified);setDraft(verified);setProfile(data.preferences);setTaskPreferences(validTaskPreferences(data.task_preferences)?data.task_preferences:null);setConsolidation(validConsolidation(data.consolidation)?data.consolidation:null);setNotice("Memory settings saved and read back.");}
-  }catch{if(current(c)){setSnapshot(null);setDraft(null);setProfile(null);setTaskPreferences(null);setConsolidation(null);setNotice("Settings outcome unconfirmed. Refresh before another update.");}}
+   if(current(c)){setSnapshot(verified);setDraft(verified);clearProfile();setNotice("Memory settings saved and read back.");void loadProfile(c);}
+  }catch{if(current(c)){setSnapshot(null);setDraft(null);clearProfile();setNotice("Settings outcome unconfirmed. Refresh before another update.");}}
   finally{if(current(c)){flight.current=false;setBusy(false);}}
  }
  if(!live(session))return null;
  const dirty=snapshot&&draft&&(snapshot.recall_enabled!==draft.recall_enabled||snapshot.suggestions_enabled!==draft.suggestions_enabled||snapshot.history_enabled!==draft.history_enabled);
- return <section className="dz-center-stack" aria-label="Personal intelligence settings">
-  <h3>Personal intelligence</h3>
-  <p>Choose whether saved memories may inform new conversations and whether DragonZpyder can suggest remembering explicit preferences. Nothing is saved from a conversation without your confirmation.</p>
-  {snapshot&&draft?<fieldset disabled={busy}><legend>Memory and learning</legend>
-   <label className="dz-memory-recall"><input type="checkbox" checked={draft.recall_enabled} onChange={e=>setDraft(old=>({...old,recall_enabled:e.target.checked}))}/> Allow saved memories in future chats</label>
-   <label className="dz-memory-recall"><input type="checkbox" checked={draft.suggestions_enabled} onChange={e=>setDraft(old=>({...old,suggestions_enabled:e.target.checked}))}/> Suggest remembering explicit preferences</label>
-   <label className="dz-memory-recall"><input type="checkbox" checked={draft.history_enabled} onChange={e=>setDraft(old=>({...old,history_enabled:e.target.checked}))}/> Allow relevant excerpts from earlier conversations</label><small>History recall is separate and off by default. Pausing account recall also pauses this search. No transcript is copied into saved memory.</small>
-   <button type="button" disabled={!dirty||busy} onClick={()=>void save()}>Save memory settings</button>
+ const preferenceCount=profile?Object.keys(categories).filter(k=>profile[k]).length:0;
+ return <section className="v4-product-card dz-memory-permissions" aria-label="Personal intelligence settings">
+  <h3>Memory permissions</h3>
+  <p>Choose what may inform future conversations. Nothing is saved from a chat without your confirmation.</p>
+  {snapshot&&draft?<fieldset disabled={busy}><legend>Future conversations</legend>
+   <label className="dz-memory-permission-row"><input type="checkbox" checked={draft.recall_enabled} onChange={e=>setDraft(old=>({...old,recall_enabled:e.target.checked}))}/><span><strong>Allow saved memories in future chats</strong><small>Master recall permission. Turning this off pauses saved-memory and past-chat recall, but keeps your records.</small></span></label>
+   <label className="dz-memory-permission-row"><input type="checkbox" checked={draft.history_enabled} onChange={e=>setDraft(old=>({...old,history_enabled:e.target.checked}))}/><span><strong>Allow relevant excerpts from earlier conversations</strong><small>Search permitted past conversations for relevant context. Separate from saved records; no transcript is copied into memory.</small>{!draft.recall_enabled&&<small>Paused while master recall is off.</small>}</span></label>
+   <label className="dz-memory-permission-row"><input type="checkbox" checked={draft.suggestions_enabled} onChange={e=>setDraft(old=>({...old,suggestions_enabled:e.target.checked}))}/><span><strong>Suggest remembering explicit preferences</strong><small>Offer to remember a preference. You choose whether to save it.</small>{!draft.recall_enabled&&<small>Paused while master recall is off.</small>}</span></label>
+   <div className="dz-project-actions"><button type="button" disabled={!dirty||busy} onClick={()=>void save()}>Save memory settings</button>{dirty&&<button type="button" disabled={busy} onClick={()=>setDraft(snapshot)}>Discard changes</button>}</div>
+   {dirty&&<small role="status">Changes have not been saved.</small>}
   </fieldset>:<button type="button" disabled={busy} onClick={()=>void load(active.current)}>Refresh memory settings</button>}
   {notice&&<p role="status">{notice}</p>}
-  {snapshot?.recall_enabled&&consolidation&&<section aria-label="Consolidated knowledge"><h4>Consolidated knowledge</h4><p>{consolidation.source_count} recalled records · {consolidation.distinct_count} distinct groups. Originals remain editable; equivalent records do not count as additional evidence.</p>{consolidation.equivalent_groups.map(g=><details key={g.source_ids[0]}><summary>{g.source_ids.length} equivalent records</summary><p style={{overflowWrap:"anywhere"}}>{g.representative}</p></details>)}</section>}
-  {profile&&<section aria-label="Confirmed personal preferences"><h4>Confirmed preferences</h4>
-   {!snapshot.recall_enabled?<p>Account recall is paused. Your saved records remain editable.</p>:Object.keys(categories).every(k=>!profile[k])?<p>No recognized saved preferences yet. Add one such as “I prefer concise answers.”</p>:<PreferenceList profile={profile}/>}
+  {snapshot?.recall_enabled&&consolidation&&consolidation.equivalent_groups.length>0&&<details aria-label="Consolidated knowledge"><summary>Equivalent saved records ({consolidation.equivalent_groups.length} groups)</summary><p>{consolidation.source_count} recalled records · {consolidation.distinct_count} distinct groups. Original records remain editable.</p>{consolidation.equivalent_groups.map(g=><details key={g.source_ids[0]}><summary>{g.source_ids.length} equivalent records</summary><p style={{overflowWrap:"anywhere"}}>{g.representative}</p></details>)}</details>}
+  {profile&&snapshot&&<section aria-label="Confirmed personal preferences"><h4>Confirmed preferences</h4>
+   {!snapshot.recall_enabled?<small>Recall is paused; records remain editable.</small>:preferenceCount===0?<small>No recognized saved preferences yet.</small>:<PreferenceList profile={profile}/>}
    {snapshot.recall_enabled&&taskPreferences&&Object.keys(taskPreferences).length>0&&<section aria-label="Task-specific confirmed preferences"><h4>Task-specific preferences</h4>{Object.entries(taskScopes).filter(([scope])=>taskPreferences[scope]).map(([scope,label])=><details key={scope}><summary>{label}</summary><PreferenceList profile={taskPreferences[scope]}/></details>)}</section>}
-   <small>These are interpretations of explicit saved records, not inferred personality or new permissions. Execution priorities guide choices within the available budget, capabilities and verification requirements.</small>
+   <small>Derived from explicit recall-enabled records; not new permissions.</small>
   </section>}
+  {profileUnavailable&&<small>Preference summary unavailable. You can still change verified memory permissions.</small>}
  </section>;
 }
 

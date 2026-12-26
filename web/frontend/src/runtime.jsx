@@ -69,7 +69,7 @@ export function identityRequest(path,options={}){
 // store but cannot render or replace React-owned UI. The server snapshot is
 // intentionally anonymous, so prerendering cannot expose account data.
 const initialWorkspace=Object.freeze({
-  session:null,profile:null,firstParty:false,routingResolved:false,
+  session:null,profile:null,firstParty:false,routingResolved:false,bootstrapComplete:false,
   selectedMcpConnections:[],mcpConnectionMode:"automatic",mcpCatalog:null,workflowSync:null,nativeApprovalSummary:null,nativeCapabilities:{},agentFiles:[],
   conversationId:null,archiveSelected:false,selectionVersion:0,
   conversations:[],historyState:"loading",approvals:[],sending:false,lastRequestId:null,runningRequests:[],recoveredRequests:[],activeRunCount:0,runLimitReached:false,recoveryLocked:false,

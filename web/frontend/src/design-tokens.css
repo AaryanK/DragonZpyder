@@ -941,3 +941,40 @@ html[data-workspace-theme] #app-shell.dz-luminous-v4 .empty-state{justify-conten
 .dz-workflow-edit-dialog{box-sizing:border-box;width:min(740px,calc(100vw - 24px));max-height:calc(100dvh - 32px);overflow:auto;padding:0;border:1px solid var(--dz-shell-line);border-radius:14px;background:var(--dz-shell-surface);color:var(--dz-shell-text)}
 .dz-workflow-edit-dialog::backdrop{background:rgba(0,0,0,.55)}
 #app-shell #message-input[hidden]{display:none!important}
+
+/* Compact Memory and Projects management surfaces. Keep existing V4 tokens,
+   focus order, native controls and responsive workspace shell. */
+#app-shell.dz-luminous-v4 .dz-memory-sections{display:grid;grid-template-columns:minmax(250px,360px) minmax(0,1fr);align-items:start;gap:16px;margin-top:16px}
+#app-shell.dz-luminous-v4 .dz-memory-page-subtitle{font-size:13px;line-height:1.5;color:var(--v4-muted);margin:4px 0 10px;overflow-wrap:anywhere}
+#app-shell.dz-luminous-v4 .dz-memory-records{min-width:0}
+#app-shell.dz-luminous-v4 .dz-memory-records h3,#app-shell.dz-luminous-v4 .dz-memory-permissions h3{margin:0 0 5px;font-size:18px;color:var(--v4-ink)}
+#app-shell.dz-luminous-v4 .dz-memory-records small,#app-shell.dz-luminous-v4 .dz-memory-permissions small{display:block;color:var(--v4-muted);font-size:12px;line-height:1.45}
+#app-shell.dz-luminous-v4 .dz-memory-add{min-width:0;margin:14px 0;padding:12px;border:1px solid var(--v4-line);border-radius:12px}
+#app-shell.dz-luminous-v4 .dz-memory-add textarea{min-height:70px;margin:6px 0;padding:10px}
+#app-shell.dz-luminous-v4 .dz-memory-permissions fieldset{min-width:0;padding:0;border:none}
+#app-shell.dz-luminous-v4 .dz-memory-permission-row{display:flex;align-items:flex-start;gap:10px;padding:12px 0;border-top:1px solid var(--v4-line);min-width:0}
+#app-shell.dz-luminous-v4 .dz-memory-permission-row input{flex:none;margin:3px 0 0;accent-color:var(--v4-accent)}
+#app-shell.dz-luminous-v4 .dz-memory-permission-row span{min-width:0;overflow-wrap:anywhere}
+#app-shell.dz-luminous-v4 .dz-memory-permission-row strong{display:block;font-size:14px;font-weight:600}
+#app-shell.dz-luminous-v4 .dz-memory-paused,#app-shell.dz-luminous-v4 .dz-project-dependency-block{padding:10px;border:1px solid var(--v4-line);border-left:3px solid var(--v4-accent);border-radius:8px;background:var(--v4-fill)}
+#app-shell.dz-luminous-v4 .dz-memory-record{display:grid;grid-template-columns:minmax(0,1fr);gap:9px;border-top:1px solid var(--v4-line);padding:12px 0}
+#app-shell.dz-luminous-v4 .dz-memory-item-actions,#app-shell.dz-luminous-v4 .dz-project-actions{display:flex;align-items:flex-start;gap:8px;flex-wrap:wrap;min-width:0}
+#app-shell.dz-luminous-v4 .dz-memory-item-actions .dz-center-stack{min-width:0;max-width:100%}
+#app-shell.dz-luminous-v4 .dz-memory-remove-review{padding:10px;border:1px solid var(--v4-line);border-radius:10px}
+#app-shell.dz-luminous-v4 .dz-project-toolbar{padding:12px;margin-bottom:12px}
+#app-shell.dz-luminous-v4 .dz-project-toolbar .v4-filter-row{margin:5px 0;justify-content:flex-start}
+#app-shell.dz-luminous-v4 .dz-project-card-head{display:flex;align-items:flex-start;gap:10px}
+#app-shell.dz-luminous-v4 .dz-project-card-head>svg{color:var(--v4-accent);flex:none;margin-top:3px}
+#app-shell.dz-luminous-v4 .dz-project-card-head>div{min-width:0}
+#app-shell.dz-luminous-v4 .dz-project-card h3{margin:0 0 4px;font-size:16px}
+#app-shell.dz-luminous-v4 .dz-project-card small{color:var(--v4-muted)}
+#app-shell.dz-luminous-v4 .dz-project-card>.dz-project-actions{margin-top:12px}
+#app-shell.dz-luminous-v4 .dz-danger-button{color:var(--v4-ink);border-color:#b06d6d;background:var(--v4-panel)}
+#app-shell.dz-luminous-v4 .dz-danger-button:not(:disabled):hover,#app-shell.dz-luminous-v4 .dz-danger-button:not(:disabled):focus-visible{border-color:#d77272;outline:2px solid #d77272;outline-offset:1px}
+#app-shell.dz-luminous-v4 .dz-project-delete-review{margin:12px 0;border-color:#b06d6d}
+#app-shell.dz-luminous-v4 .dz-delete-impact{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 12px;margin:14px 0;font-size:13px}
+#app-shell.dz-luminous-v4 .dz-delete-impact dt{color:var(--v4-muted);overflow-wrap:anywhere}
+#app-shell.dz-luminous-v4 .dz-delete-impact dd{margin:0;text-align:right;font-weight:600}
+#app-shell.dz-luminous-v4 .dz-project-detail{margin:14px 0}
+@media(max-width:980px){#app-shell.dz-luminous-v4 .dz-memory-sections{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:520px){#app-shell.dz-luminous-v4 .dz-project-toolbar input,#app-shell.dz-luminous-v4 .dz-memory-filters input{flex:1 1 100%}#app-shell.dz-luminous-v4 .dz-project-actions button{max-width:100%;overflow-wrap:anywhere}}

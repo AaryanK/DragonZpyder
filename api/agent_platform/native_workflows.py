@@ -352,6 +352,10 @@ def workflow_contract_pins(plan,contracts):
     from dataclasses import asdict
     names={s.tool for p in plan.phases if p.tool_chain for s in p.tool_chain.steps}
     legacy=legacy_workflow_contracts()
+    if plan.execution_mode=="dag_v1":
+        from .native_dag import mixed_plan
+        if mixed_plan(plan):
+            return {name:plan_digest(asdict(contracts[name])) for name in sorted(names) if name in contracts}
     return {name:plan_digest(asdict(contracts[name])) for name in sorted(names-set(legacy))
             if name in contracts}
 
@@ -446,6 +450,8 @@ def validate_plan(plan:WorkflowPlan):
     if plan.execution_mode=="dag_v1":
         from .native_dag import validate_dag
         validate_dag(plan,contracts)
+    elif any(p.tool_chain and any(s.tool=="workflow_inference" for s in p.tool_chain.steps) for p in plan.phases):
+        raise WorkflowPlanRejected("dag_inference_requires_dag_mode")
     elif any(p.run_if is not None or p.wait_after_dependencies_seconds for p in plan.phases):
         raise WorkflowPlanRejected("dag_fields_require_dag_mode")
     if plan.allow_appearance != uses_appearance(plan.phases):
@@ -890,6 +896,8 @@ async def create_workflow(plan:WorkflowPlan,request:Request):
         raise HTTPException(503,"Appearance capability unavailable")
     try:
         return await schedule(owner=owner,session_hash=session_reference(request),plan=plan,http=request.app.state.http)
+    except WorkflowPlanRejected as exc:
+        raise HTTPException(422,"Workflow plan rejected: "+exc.code) from None
     except (ValueError,RuntimeError,KeyError,PermissionError):
         raise HTTPException(422,"Workflow plan, authority or budget unavailable") from None
 
@@ -945,6 +953,7 @@ async def workflow_status(owner,goal_id):
                 **({"run_if":p.get("run_if"),"wait_after_dependencies_seconds":p.get("wait_after_dependencies_seconds",0)} if mode=="dag_v1" else {}),
                 "tool_chain":p.get("tool_chain"),
                 "required_artifact_names":p.get("required_artifact_names",[])[:20],
+                **({"required_input_artifact_names":p["required_input_artifact_names"]} if p.get("required_input_artifact_names") else {}),
                 **({"required_tool_steps":p["required_tool_steps"]} if p.get("required_tool_steps") else {})} for p in plan_phases],
             "phase_receipts":results,"created_at":row["created_at"].isoformat(),"updated_at":row["updated_at"].isoformat(),
             "acceptance_verified":(row["state"]=="completed" and len(results)==len(as_json(row["plan"])["phases"])
@@ -1103,7 +1112,7 @@ def native_workflow_tools(*,owner,session_hash,conversation_id,request_id,
                           attachment_ids,mcp_connection_ids,allow_computer,http,origin_budget=None,
                           dispatch_allowed=True,prepare_draft=None,claim=None,
                           cancel_allowed=None,draft_computer=False,client_surface=None,appearance_ready=False,media_allowed=False,client_timezone=None,
-                          origin_run_id=None,authorize_activation=None,recovery_started_at=None):
+                          origin_run_id=None,authorize_activation=None,recovery_started_at=None,draft_mcp_accounts=None):
     """Bind candidate tools; discovery is not permission to dispatch.
 
     First-party model-led turns supply a trusted consent decision and an inert
@@ -1132,6 +1141,11 @@ def native_workflow_tools(*,owner,session_hash,conversation_id,request_id,
         or pure operations only. Bind only declared data arguments; never interpolate code.
         Origin and dependency references expose artifacts, and dependencies expose answer
         and output (when a chain produced one). Select the actual result to persist.
+        Dependencies control ordering only. If a join calculates from parent results, bind each input
+        to source="phase:<parent_id>", path=["output"] instead of repeating expected literal values.
+        workflow_arithmetic supports add/subtract/multiply/divide with separate left/right bindings.
+        Use workflow_json to serialize structured data to a literal Computer file path, and
+        workflow_json_parse for a bounded JSON stdout; never bind data into executable source.
         No extra inference is performed for deterministic steps. Each chain shares
         one scoped computer and web source-grant context; no VM survives a phase.
         Hatchet dispatches a fresh scoped Deep Agents instance for each agent phase with its own checkpoint.
@@ -1140,8 +1154,11 @@ def native_workflow_tools(*,owner,session_hash,conversation_id,request_id,
         names and success evidence. Use earlier dependencies to pass actual artifacts or observations;
         do not rely on another phase's conversation memory. Independent phases may be listed separately
         but serial mode executes them in stored order, not concurrently. For explicitly requested parallel
-        work, execution_mode=dag_v1 is an opt-in preview for deterministic pure tool chains only:
-        no agent inference, connected account, media, file, or Computer capability. Nodes need explicit
+        work, execution_mode=dag_v1 uses reviewed deterministic tool chains. Mixed reviewed tools require
+        the separate server gate; use discovered exact MCP account/schema identities and isolated Computer
+        scope. The separately gated workflow_inference step performs one bounded metered response,
+        not a tool-using agent phase. Reviewed artifact publication and declared file handoff require
+        the separate artifact flag; media and arbitrary shared workspaces are not qualified. Nodes need explicit
         earlier depends_on IDs, may use wait_after_dependencies_seconds, and optional run_if referencing
         a direct parent's selected boolean output (path=[] for a scalar boolean). Every join requires
         all parents completed; skipped parents skip descendants, and failed parents block descendants.
@@ -1152,7 +1169,10 @@ def native_workflow_tools(*,owner,session_hash,conversation_id,request_id,
         deterministic appearance_get and appearance_update with revision checks.
         Confirmed workflows may update the saved conversation layout using workspace_layout_get and workspace_layout_update with an exact literal layout and same-target expected_revision. Client rendering is separate. Confirmed workflows may update an existing saved dataset in this conversation using workspace_values_get and workspace_values_update. Shared applications may be read or updated with shared_application_get and shared_application_update using a literal application id and same-target revision, live ACL and verified readback. Freeze target identity; values may be literal or a typed scalar array from an earlier structured step. For recurring/event plans bind expected_revision from a same-target read in each wake; require the write step as acceptance evidence.
         Include every write step ID in required_tool_steps. Read-only MCP describe_tool and
-        invoke_tool use selected accounts and the exact discovered schema hash.
+        invoke_tool use selected accounts and the exact discovered schema hash. Unique opted-in app
+        accounts may be proposed in a reviewed mixed DAG without a manual picker; confirmation freezes
+        only accounts and calls actually used. Unavailable or ambiguous accounts need clarification, not
+        blanket reconnect instructions. The scheduled provider policy must permit the exact read.
         For an explicitly requested finite external action use describe_mcp_action in
         the current chat, then invoke_workflow_mcp_action in a deterministic plan.
         For compatible binary/text destinations use invoke_workflow_mcp_artifact_action,
@@ -1192,10 +1212,21 @@ def native_workflow_tools(*,owner,session_hash,conversation_id,request_id,
                     if use_computer and not (allow_computer or draft_computer):
                         raise WorkflowAdmissionRejected(403,"workflow_computer_unavailable","Future isolated compute unavailable")
                     stage="plan_validation"
+                    from .native_dag import mixed_enabled,mcp_accounts,reviewed_proposal_accounts,artifact_enabled
+                    selected_accounts=mcp_connection_ids if execution_mode=="serial" else []
+                    if execution_mode=="dag_v1" and mixed_enabled():
+                        inventory=draft_mcp_accounts
+                        if callable(inventory):
+                            aliases=mcp_accounts(phases)
+                            try:
+                                inventory=await inventory() if aliases else {}
+                            except Exception:
+                                raise WorkflowPlanRejected("dag_mcp_inventory_unavailable") from None
+                        selected_accounts=reviewed_proposal_accounts(phases,mcp_connection_ids,inventory)
                     draft=WorkflowPlan(objective=objective,execution_mode=execution_mode,phases=[WorkflowPhase.model_validate(p.model_dump()) for p in phases],
                         start_after_minutes=start_after_minutes,start_after_seconds=start_after_seconds,start_at=start_at,
                         conversation_id=conversation_id,request_id=request_id,
-                        attachment_ids=attachment_ids if execution_mode=="serial" else [],mcp_connection_ids=mcp_connection_ids if execution_mode=="serial" else [],
+                        attachment_ids=attachment_ids if execution_mode=="serial" or artifact_enabled() and any(p.required_input_artifact_names for p in phases) else [],mcp_connection_ids=selected_accounts,
                         allow_computer=bool(use_computer or (execution_mode=="serial" and allow_computer)),client_surface=client_surface,client_timezone=client_timezone,
                         allow_appearance=bool(appearance_ready and uses_appearance(phases)),
                         allow_media=bool(media_allowed and uses_media(phases)))
@@ -1549,7 +1580,7 @@ async def wake(payload:WorkflowWake,request:Request):
             mode=await db.fetchval("SELECT plan->>'execution_mode' FROM dz_native_workflows WHERE goal_id=$1",payload.goal_id)
         if mode=="dag_v1":
             from .native_dag import execute_wave
-            result=await execute_wave(payload.goal_id)
+            result=await execute_wave(payload.goal_id,request.app.state)
         else:
             result=await execute_phase(payload.goal_id,request.app.state)
     if result.get("state") in ("completed","blocked","uncertain","cancelled"):

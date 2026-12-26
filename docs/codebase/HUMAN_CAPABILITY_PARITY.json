@@ -260,8 +260,8 @@
     "handler": "delete_project",
     "method": "DELETE",
     "path": "/v2/personal/projects/{project_id}",
-    "state": "partial",
-    "evidence": "Limited workspace layout/context primitives; CRUD, extensions, planning and membership parity incomplete"
+    "state": "human_or_protocol",
+    "evidence": "Human project management requires current owner-reviewed deletion impact and explicit digest-bound DELETE; native agent create/list has no deletion authority."
   },
   {
     "source": "api/agent_platform/first_party_chat.py",
@@ -446,6 +446,14 @@
     "path": "/v2/personal/workspaces/{workspace_id}",
     "state": "partial",
     "evidence": "Limited workspace layout/context primitives; CRUD, extensions, planning and membership parity incomplete"
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
+    "handler": "preview_project_deletion",
+    "method": "GET",
+    "path": "/v2/personal/projects/{project_id}/deletion-preview",
+    "state": "human_or_protocol",
+    "evidence": "Owner-scoped deletion impact is available to human management; no conversational delete or implicit authority."
   },
   {
     "source": "api/agent_platform/first_party_chat.py",

@@ -2,9 +2,12 @@
 
 ## Native platform capabilities
 
+- [`docs/native-conversation-coverage.md`](../../docs/native-conversation-coverage.md) — Native conversation role/surface coverage and remaining action acceptance gates.
+
 - [`api/agent_platform/personal_inventory.py`](../../api/agent_platform/personal_inventory.py) — Read-only task source metadata, per-source availability and conservative native inventory intent.
 
 - [`api/agent_platform/platform_capabilities.py`](../../api/agent_platform/platform_capabilities.py) — Run-local typed native platform discovery/invocation, exact current authority and verified receipts.
+- [`api/tests/test_project_deletion.py`](../../api/tests/test_project_deletion.py) — Owner-scoped deletion preview and authoritative transactional preservation tests.
 - [`api/agent_platform/personal_projects.py`](../../api/agent_platform/personal_projects.py) — Shared owner-scoped Projects store, request identity and explicit naming intent.
 
 ## Reviewed human-to-agent capability parity
@@ -743,6 +746,7 @@ Browser-level frontend regression specs.
 
 | File | Purpose / navigation | Evidence |
 | --- | --- | --- |
+| [`app-boot.spec.js`](../../web/frontend/tests/app-boot.spec.js) | Cold-render, session-aware route restoration, theme, viewport and recovery browser fixtures. | Fixture qualification |
 | [`chat-editorial.spec.js`](../../web/frontend/tests/chat-editorial.spec.js) | Test target: chat editorial.spec; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`native-routing.spec.js`](../../web/frontend/tests/native-routing.spec.js) | Test target: native routing.spec; inspect assertions and fixtures for the exact contract. Automatic tool request and progress contract test. | Indexed |
 | [`sso-login-entry.spec.js`](../../web/frontend/tests/sso-login-entry.spec.js) | Test target: sso login entry.spec; inspect assertions and fixtures for the exact contract. | Indexed |
@@ -1206,6 +1210,7 @@ Existing paths: `web/main.py`, `web/frontend/src/runtime.jsx`, `web/frontend/src
 | [`apps/sandbox_runner/test_runtime_expansion.py`](../../apps/sandbox_runner/test_runtime_expansion.py) | Credential-free shared interpreter, process diagnostics and resource policy unit tests. | Source; local unit tests passed |
 | [`apps/sandbox_runner/workstation_qualification.mjs`](../../apps/sandbox_runner/workstation_qualification.mjs) | Verify CPU package imports, Cairo math rendering, LaTeX and decode inside a synthetic namespace. | Candidate; CI and live qualification pending |
 
+- [`web/frontend/src/ProjectDeletionReview.jsx`](../../web/frontend/src/ProjectDeletionReview.jsx) — Explicit project deletion impact, current review confirmation and exact receipt.
 - [`web/frontend/src/PersonalMemoryControls.jsx`](../../web/frontend/src/PersonalMemoryControls.jsx) — Account memory consent controls, digest-bound correction, explicit preference review; no silent storage or automatic execution.
 - [`api/tests/test_personal_knowledge.py`](../../api/tests/test_personal_knowledge.py) — Two-owner memory, correction, consent, conflict and bounded history search fixtures.
 - [`android/app/src/main/java/xyz/dragonzpyder/android/PersonalMemoryContract.java`](../../android/app/src/main/java/xyz/dragonzpyder/android/PersonalMemoryContract.java) — Native account memory settings, exact correction and readback receipt validation.

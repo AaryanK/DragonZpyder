@@ -22,9 +22,10 @@ class InventoryIntent:
 
 _EXTERNAL=re.compile(r"\b(?:google drive|gdrive|dropbox|onedrive|sharepoint|github|gitlab|jira|asana|trello|linear|notion|operly|google calendar|outlook|gmail|slack|teams)\b",re.I)
 _NATIVE=re.compile(r"\b(?:dragonzpyder|native|personal library|personal tasks|here in my account)\b",re.I)
-_READ=re.compile(r"\b(?:show|list|view|find|see|read|what|which|recent|latest|check|how many)\b",re.I)
+_READ=re.compile(r"\b(?:show|list|view|find|see|read|what|which|recent|latest|check|how many|how much|remaining|left|used|usage)\b",re.I)
 _TASKS=re.compile(r"\b(?:scheduled tasks?|scheduled work|scheduled jobs?|tasks?|workflows?|automations?|recurring schedules?|event subscriptions?)\b",re.I)
 _FILES=re.compile(r"\b(?:files?|file library|library)\b",re.I)
+_OWN_STORAGE=re.compile(r"\b(?:my|personal|native|dragonzpyder(?:'s)?|account)\s+(?:storage|(?:file|storage) quota)\b|\bhow much storage (?:do i have|is left|have i used)\b",re.I)
 _MUTATE_OR_CONTENT=re.compile(r"\b(?:create|schedule|cancel|delete|rename|modify|edit|update|reschedule|run now|download|upload|open|inspect contents?|contents? of|summarize|transcribe|extract|send|share|publish|connect|integrate|sync|move|copy)\b",re.I)
 
 
@@ -39,7 +40,7 @@ def inventory_intent(message):
         # Other methods need their own reviewed capabilities and authority.
         return InventoryIntent()
     tasks=bool(_TASKS.search(message))
-    files=bool(_FILES.search(message))
+    files=bool(_FILES.search(message) or _OWN_STORAGE.search(message))
     return InventoryIntent(tasks,files,bool((tasks or files) and not external))
 
 

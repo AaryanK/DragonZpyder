@@ -317,6 +317,21 @@ def test_real_postgres_operational_projections():
             assert "secret" not in str(boundaries)
             assert all(r["operation_id"]=="a"*32 and r["resource_id"] is None and r["error_code"] is None
                        and r["stage"]=="memory_retrieval" for r in boundaries)
+            # Native validation metadata preserves only static reviewed schema fields/rules.
+            native_rows={"status":"completed","execution_telemetry":{"boundary_events":[
+                {"stage":"native_input_validation","outcome":"failed","sequence":1,"operation_id":"c"*32,
+                 "error_code":"native_history_limit_invalid","validation_field":"limit","validation_rule":"out_of_range",
+                 "validation_phase":"handler","private":"private-provider-value"},
+                {"stage":"native_input_validation","outcome":"failed","sequence":2,
+                 "error_code":"native_tool_schema_invalid","validation_field":"private-dynamic-field","validation_rule":"private-rule",
+                 "validation_phase":"private-phase"}]}}
+            await db.execute("UPDATE dz_first_party_chat_requests SET response=$2::jsonb WHERE request_id=$1",rid,json.dumps(native_rows))
+            native=[r for r in await db.fetch(BOUNDARY_EVENTS,rid) if r["stage"]=="native_input_validation"]
+            assert len(native)==2 and native[0]["validation_field"]=="limit" and native[0]["validation_rule"]=="out_of_range"
+            assert native[0]["validation_phase"]=="handler" and native[0]["error_code"]=="native_history_limit_invalid"
+            assert native[1]["validation_field"] is None and native[1]["validation_rule"] is None and native[1]["validation_phase"] is None
+            assert "private" not in str(native)
+            await db.execute("UPDATE dz_first_party_chat_requests SET response=$2::jsonb WHERE request_id=$1",rid,response)
             scoped=await db.fetch(SCOPED_EXECUTION_LIMITS,rid)
             assert len(scoped)==2 and all(r["configured"]==12 and r["observed_consumed"]==3 for r in scoped)
             invocations=await db.fetch(INVOCATION_LIMITS,rid)

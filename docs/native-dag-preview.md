@@ -16,7 +16,7 @@ back the feature flag denies new DAG admission and blocks active DAG work at
 the next authorization/validation checkpoint; never redirect a DAG to the serial cursor.
 Keep the ledger when disabling; do not drop it or silently reinterpret old records.
 
-This is intentionally an initial **pure deterministic** execution slice: the
+With only the original DAG flag, this is intentionally the original **pure deterministic** execution slice: the
 reviewed `workflow_*` calculation/projection tools only, six nodes, twelve
 steps per node. Chat proposes an exact reviewable plan; the user confirms it.
 The existing authenticated API can submit an exact plan directly. The existing
@@ -193,3 +193,116 @@ not available in this preview.
   scheduling, model/Computer/MCP fixture-backed node effects, concurrent
   tenant isolation, artifact delivery and cost accounting before expanded production
   enabling. This PR does not claim those features or live deployment.
+
+
+## Separately gated reviewed mixed chains (draft increment)
+
+The separate API flag `DRAGONZPYDER_NATIVE_MIXED_DAG_ENABLED=1` enables
+reviewed non-pure deterministic chains in finite DAGs. It defaults off; this
+change does not authorize its production activation. Existing pure DAG and
+serial modes retain their original execution, scope, lease and retry semantics.
+No additional database tables, scheduler or grants are introduced.
+
+- The canonical serial workflow contract registry supplies the admission
+  contracts and stable fingerprints. The runtime binds those reviewed tools
+  anew against the authenticated owner, surface, selected account and exact
+  frozen plan. The tool registry is not a blanket model permission.
+- MCP read tool and account identities must be literal and selected; every
+  invocation uses existing scheduled catalog authorization, schema digest and
+  broker receipt validation. Exact reviewed finite MCP actions use the existing
+  action identity and current authorization; they require the same exact plan
+  review as serial writes. Such a receipt shows the remote provider responded,
+  NOT that its business effect was independently verified. User data-dependent
+  arguments may bind earlier outputs, never capability or account identities.
+- Native reviewed read/write providers are rebound through the durable
+  capability registry. Writes must be ordered after every preceding node, and
+  every subsequent node must descend from them. This intentionally rejects
+  concurrent write races until per-target conflict policy exists.
+- Computer shell/Python and bounded workspace read/write/list/search use the
+  existing admission policy and a distinct attempt-owned isolated namespace,
+  with cleanup required before receipt. Structured data may pass through
+  `workflow_json` and literal-path file writes before Python, then
+  `workflow_json_parse` for bounded JSON stdout. `workflow_arithmetic` binds two
+  actual parent outputs separately for numeric joins, rather than duplicating
+  expected values in the plan. The proposal displays actual data input vs
+  ordering-only dependencies. Dynamic code
+  injection and implicit shared workspaces are not supported.
+- Only original pure nodes retry. Non-pure timeout/lease loss remains
+  `dag_effect_outcome_unconfirmed` and blocks downstream execution with no
+  replay. Success requires current authority and lease at commit; prior
+  attempts cannot publish a DAG receipt after cancellation or expiry.
+- Current bound: six nodes, twelve reviewed steps each, 64 KB typed output,
+  two active owner nodes/four global active leases, 180 seconds mixed execution
+  and a 300-second lease. Calendar/email read forks and a typed join can run,
+  but do not assume provider support or consent without the actual live review.
+  Provider-free fixtures use the actual managed MCP read broker, ComputerRun
+  adapter with synthetic transport, and exact action adapter with synthetic
+  private document provider; they do not claim production runner/provider readiness.
+
+Still **not qualified**: arbitrary inference/agent-phase nodes, metered media,
+initial/shared files and published artifact handoff, remote-effect reconciliation
+and verification, idempotent retry of non-pure steps, UI-only tools, recurring
+and event DAGs, and dynamic unreviewed read tools. The API returns fixed
+validation reasons for those unsupported capabilities; reconnecting alone cannot
+make them eligible. The flag remains disabled until independent PostgreSQL,
+Computer, provider-action and browser end-to-end acceptance has passed.
+
+
+## Dependent draft: one-shot metered inference and immutable artifact handoff
+
+This is a separately qualifiable increment layered on the mixed DAG draft.
+Both `DRAGONZPYDER_NATIVE_DAG_INFERENCE_ENABLED` and
+`DRAGONZPYDER_NATIVE_DAG_ARTIFACTS_ENABLED` default off. They also require the
+reviewed mixed DAG flag. No deployment or feature flag change is requested.
+
+- `workflow_inference` is a new explicit **inference** effect. One such step per
+  node, literal instruction (maximum 2,000 chars), bounded structured data
+  binding, one no-tool model response, no automatic retries. It uses the existing
+  model client with the immutable workflow goal as parent job and requires the
+  authenticated atomic budget gateway. Stress/paid evaluation mode is denied.
+  A text output with a complete stop reason is required, and it may be followed
+  by typed JSON parse or separately approved deterministic tools. This is not a
+  general autonomous agent executor, and it cannot authorize or invoke tools.
+  The attempt lease is committed before inference and the existing gateway
+  reserves/records the metered dispatch against the parent. No inference replay
+  following lease expiry, interruption or unknown result.
+- Origin and dependency file metadata must name an exact required input. The
+  artifact storage layer re-authorizes owned IDs, reads back stored bytes and
+  checks the exact digest and filename. A declared successful inspect/import
+  receipt must match each named input. Artifact publication uses the unique
+  attempt run ID and exact literal output filename, independently reads back
+  each output, rejects extra/missing/ambiguous files, and includes the verified
+  manifests in the immutable node receipt. Only explicitly declared parents
+  receive subsequent file scope; separate Computer namespaces remain isolated.
+  Unsupported or missing input blocks execution; no blind replay of uncertain
+  publication or remote transfer. The existing artifact action adapter may
+  transport selected verified bytes only under exact reviewed action authority.
+- A mixed graph can now perform a bounded structured model response and create
+  a reviewed file, then hand the verified file to a dependent node. These are
+  provider-free synthetic inference and disposable PostgreSQL qualification
+  fixtures, not a production inference/runner/provider acceptance claim.
+
+Still separate gates: tool-using agent phases with independent checkpointer
+and scoped tool registry, media, shared mutable workspace merge, recurring/event
+graphs, remote business-effect readback/reconciliation, cost/fairness soak,
+and live natural-language/browser/Computer/connector acceptance. Never infer
+that a tool is available or safe for durable execution from its foreground
+schema alone.
+
+
+### Natural connector selection (proposal only)
+
+A mixed DAG proposal can now select exact aliases from the existing unique,
+active, explicitly opted-in automatic chat account inventory even when there
+was no manual app picker selection. Manual selection or selected-only mode
+remains restrictive. Proposal discovery exposes only the existing scheduled
+read schema for current reviewed providers; it does not invoke a read, refresh
+tokens unnecessarily or broaden foreground tools. Before producing a plan,
+the server revalidates owner/session, intersection with the original account
+inventory, current provider policy and exact scheduled read names. It freezes
+only aliases referenced by literal identities in the reviewed plan, never all
+available accounts. Multiple same-provider accounts, revoked connection,
+unknown alias or unscheduled tool produce explicit admission denial. Exact
+action plans still require confirmation before scheduling; automatic read
+opt-in never becomes durable write consent. Every actual wake and broker call
+continues to enforce current selected-account authority.

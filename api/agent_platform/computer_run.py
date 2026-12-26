@@ -34,6 +34,18 @@ _CONCURRENCY_DENIALS = frozenset({"owner_concurrency_exhausted", "global_concurr
 _EXPOSURE_DENIALS = frozenset({"owner_spend_reservation_exhausted", "global_spend_reservation_exhausted"})
 
 
+def readiness_progress_reporter(emit):
+    """One concise warm-up/ready status per request, not per child operation."""
+    announced = set()
+    def announce(state):
+        if state not in ("checking", "ready") or state in announced:
+            return
+        announced.add(state)
+        emit({"type": "phase", "message":
+              "Starting Computer…" if state == "checking" else "Computer ready"})
+    return announce
+
+
 class ComputerAdmissionDenied(PermissionError):
     def __init__(self, code):
         self.code = code

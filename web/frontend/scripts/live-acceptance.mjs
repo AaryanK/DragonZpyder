@@ -269,8 +269,13 @@ async function workspaceCase(cfg){
   }finally{
     if(attempted){
       stage="workspace_cleanup";
-      const result=await req(owner.ctx,project,{method:"DELETE"});
-      check(result.ok()||result.status()===404,"Test project cleanup failed");
+      const preview=await req(owner.ctx,project+"/deletion-preview");
+      if(preview.status()!==404){
+        const impact=await json(preview,"Review test project cleanup");
+        check(impact.id===pid&&impact.can_delete===true&&typeof impact.preview_digest==="string","Test project cleanup impact unavailable");
+        const result=await json(await req(owner.ctx,project,{method:"DELETE",data:{confirm:true,expected_digest:impact.preview_digest}}),"Delete test project");
+        check(result.deleted===true&&result.id===pid&&result.conversations_preserved===true,"Test project cleanup receipt unconfirmed");
+      }
       const after=await json(await req(owner.ctx,root+"/projects"),"Cleanup inventory");
       check(!after.projects.some(p=>p.id===pid||p.conversations.some(c=>c.id===cid)),"Test project cleanup not confirmed");
       report("workspace_cleanup",{verified:true});
