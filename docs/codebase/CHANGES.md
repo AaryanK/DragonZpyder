@@ -1,5 +1,14 @@
 # Codebase change records
 
+## 2026-12-26 — Preserve interaction during delayed identity and history at boot
+
+- `web/frontend/src/PersonalTemplate.jsx`: Release the canonical V4 shell after a bounded pending-identity wait, applying only the generic pre-paint theme hint (no account data restoration). After authenticated appearance settles, an independent slow conversation history may not block local drafting or owner-bound product navigation. Keep secondary route restoration gated on the confirmed session, and show neutral opening-conversations status until initial selection settles or the user explicitly starts a chat. Preserve original delayed-hydration attachment/recovery/owner checks.
+
+- `web/frontend/src/LuminousShell.jsx`: Disable owner-bound destinations while native identity is pending; local fresh-chat selection remains usable.
+- `web/frontend/tests/native-routing.spec.js`: Retain all delayed hydration assertions and additionally verify Tasks is disabled until native identity resolves.
+
+Fixes four browser regressions in the official Linux and Windows jobs by restoring the original interaction contract and extending the existing isolation assertion. No authentication, consent, provider or deployment changes.
+
 ## 2026-12-26 — Canonical V4 cold boot and safe native surface restoration
 
 - `web/frontend/app.html`: Introduce a responsive, content-free first-paint scaffold with a readable status and slow-start recovery choices. Keep SSR content accessible with JavaScript disabled, and hide/inert the interactive root only while the bootstrap is pending. Use a validated theme-only tab hint or device/system preference for the scaffold; no account data, role, credentials, or permission cache.

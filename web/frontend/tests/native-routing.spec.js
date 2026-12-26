@@ -4842,7 +4842,10 @@ for(const claim of ["new-before-identity","attachment-during-history","new-no-at
   });
   await page.goto("/app");
   await expect.poll(()=>identityRequested).toBeTruthy();
-  if(claim!=="attachment-during-history")await page.getByRole("button",{name:"New chat",exact:true}).click();
+  if(claim!=="attachment-during-history"){
+    await page.getByRole("button",{name:"New chat",exact:true}).click();
+    await expect(page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Tasks",exact:true})).toBeDisabled();
+  }
   releaseIdentity();
   await expect.poll(()=>historyRequested).toBeTruthy();
   await expect(page.locator("#message-input")).toHaveValue("");

@@ -260,20 +260,38 @@ export function PersonalTemplate() {
   const firstRun=!state.routingResolved||(state.firstParty&&!state.conversations.length&&!state.conversationId);
   const chatTitle=state.conversations.find(c=>c.id===state.conversationId)?.title||t("New chat");
   React.useEffect(()=>setTheme(readUiPreferences().theme),[]);
-  // Keep the static boot scaffold visible until shell, authorized conversation
-  // selection and account appearance have actually committed. There is no
-  // extra API request for this, nor an artificial minimum loading duration.
+  // History and optional identity/appearance lookups must not hold fresh
+  // draft interaction or independent product surfaces hostage. A bounded
+  // anonymous shell release keeps the saved theme hint and no private data
+  // while identity is pending. Explicit secondary deep links stay gated.
+  const [bootCanInteract,setBootCanInteract]=React.useState(false);
+  React.useEffect(()=>{
+    if(!state.routingResolved)return;
+    const timer=setTimeout(()=>setBootCanInteract(true),900);
+    return()=>clearTimeout(timer);
+  },[state.routingResolved]);
   React.useLayoutEffect(()=>{
-    if(typeof document==="undefined"||!document.documentElement.hasAttribute("data-dz-app-boot")||!state.bootstrapComplete)return;
+    if(typeof document==="undefined"||!document.documentElement.hasAttribute("data-dz-app-boot"))return;
     if(v4!==(new URLSearchParams(window.location.search).get("ui")!=="v3"))return;
-    if(v4&&state.firstParty&&state.session){
-      if((!appearance.receipt&&!appearance.error)||surface!==readRoutePanel())return;
+    const panel=readRoutePanel(),nativeReady=v4&&state.firstParty&&state.session;
+    if(nativeReady){
+      if((!appearance.receipt&&!appearance.error)||surface!==panel)return;
       if(appearance.receipt&&theme!==appearance.effectiveTheme)return;
+      if(!state.bootstrapComplete&&!bootCanInteract)return;
+    }else if(!state.bootstrapComplete){
+      // Before identity is known, only release the native chat shell. All
+      // authorization/restore fences in the controller remain authoritative.
+      if(!v4||!state.routingResolved||!state.firstParty||state.session||panel!=="chat"||!bootCanInteract)return;
+      const hint=document.documentElement.dataset.dzBootTheme;
+      if(hint==="dark"||hint==="light"){
+        document.documentElement.dataset.workspaceTheme=hint;
+        if(theme!==hint){setTheme(hint);return;}
+      }
     }
     window.dragonzpyderFinishAppBoot?.();
     if(state.authError)document.getElementById("retry-session")?.focus();
     else if(surface!=="chat")secondaryRef.current?.focus();
-  },[state.bootstrapComplete,state.firstParty,state.session,state.authError,v4,surface,appearance.receipt,appearance.error,appearance.effectiveTheme,theme]);
+  },[state.bootstrapComplete,state.routingResolved,state.firstParty,state.session,state.authError,v4,surface,appearance.receipt,appearance.error,appearance.effectiveTheme,theme,bootCanInteract]);
   function toggleTheme(){const next=theme==="light"?"dark":"light";if(appearance.receipt){void appearance.update({theme:next});return;}if(v4&&state.firstParty&&state.session){patchWorkspace({toast:"Account appearance is unavailable. Try again in Settings."});return;}saveUiPreferences({...readUiPreferences(),theme:next});setTheme(next);}
   React.useEffect(()=>setAvatarFailed(false),[state.profile]);
   React.useEffect(()=>{if(!state.profileMenuOpen)return;const close=e=>{if(e.type==="keydown"){if(e.key==="Escape"){patchWorkspace({profileMenuOpen:false});document.getElementById("profile-button")?.focus();}}else if(!document.getElementById("profile-menu")?.contains(e.target)&&!document.getElementById("profile-button")?.contains(e.target))patchWorkspace({profileMenuOpen:false});};document.addEventListener("keydown",close);document.addEventListener("click",close);return()=>{document.removeEventListener("keydown",close);document.removeEventListener("click",close);};},[state.profileMenuOpen]);
@@ -303,7 +321,7 @@ export function PersonalTemplate() {
   return (
     <>
 
-  <LuminousShell locale={locale} firstRun={firstRun} enabled={v4} surface={surface} onNavigate={navigateV4} approvalCount={approvalCount} onSearch={()=>window.dispatchEvent(new Event("dragonzpyder:command-open"))}>
+  <LuminousShell locale={locale} pendingNative={state.firstParty&&!state.session&&!state.bootstrapComplete} firstRun={firstRun} enabled={v4} surface={surface} onNavigate={navigateV4} approvalCount={approvalCount} onSearch={()=>window.dispatchEvent(new Event("dragonzpyder:command-open"))}>
     <aside lang={v4?locale:undefined} className={"sidebar"+(state.sidebarOpen?" open":"")} id="sidebar">
       <div className={v4?"sidebar-head v4-sidebar-heading":"sidebar-head"}>
         {v4?<><h2 className="v4-chats-title">{t("Chats")}</h2><button className="new-chat v4-new-chat" id="new-chat" type="button" onClick={()=>state.newChat?.()}><UiIcon name="edit" size={16}/> {t("New chat")}</button></>:<a className="brand" href="/" aria-label="DragonZpyder home"><img src="/brand-icon.png" alt=""/><span>DragonZpyder</span></a>}
@@ -347,7 +365,7 @@ export function PersonalTemplate() {
       </header>
       <main className="chat-main" id="chat-main">
         <section className="empty-state" id="empty-state" hidden={state.welcomeVisible===false} style={state.welcomeVisible===false?{display:"none"}:undefined}>
-          {v4?<LuminousWelcome locale={appearance.receipt?.preferences?.locale||"en"} disabled={unavailable||busy} capabilities={state.firstParty?state.nativeCapabilities:{}} onPrompt={prompt=>state.prompt?.(prompt)}/>:<>
+          {v4?(state.firstParty&&state.historyState==="loading"&&state.selectionVersion===0?<div className="v4-welcome-content"><p role="status">Opening conversations…</p></div>:<LuminousWelcome locale={appearance.receipt?.preferences?.locale||"en"} disabled={unavailable||busy} capabilities={state.firstParty?state.nativeCapabilities:{}} onPrompt={prompt=>state.prompt?.(prompt)}/>):<>
           <div className="welcome-emblem"><img src="/brand-icon.png" alt="" className="hero-logo"/></div>
           <div className="eyebrow">YOUR SPACE TO THINK AND MAKE</div>
           <h1>What shall we work on?</h1>
