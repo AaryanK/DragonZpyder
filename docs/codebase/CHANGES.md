@@ -6404,3 +6404,10 @@ Production acceptance after PR #387 showed repeated schema failures, including p
 ## 2026-12-26 — Library quota compatibility and visual review
 - `web/frontend/src/NativeFileLibrary.jsx`: Render authoritative quota estimates only when server reports valid counters; compact truthful unavailable/reading status preserves files layout on older servers. Maintain existing card size presentation and show precise binary units in quota.
 - `web/frontend/tests/native-routing.spec.js`: Preserve the sixteen screenshot gate; explicitly assert unknown quota in legacy fixture and actual full quota/value/mobile overflow in supported fixture.
+
+
+## 2026-12-26 — Bounded compatible repeated voice terminal markers
+
+- `api/agent_platform/gateway_stream.py`, `api/agent_platform/gateway_protocol.py`, `api/main.py`: Normalize identical zero-index empty terminal markers only inside the existing tail bound; distinguish conflicting finish reasons and payload; require [DONE], preserve no replay/partial tool semantics and log fixed correlated counts only after assembly.
+- `api/tests/test_gateway_stream.py`, `api/tests/test_fastapi_gateway.py`, `api/tests/test_openrouter_voice.py`: Qualify same reason, conflict, payload, bounds, missing terminator, exact single paid-attempt gateway receipt, canonical voice reply and speech on actual mocked SSE.
+- `docs/first-party-structured-trace.md`: Document compatible normalization and unchanged rejection/receipt boundary.

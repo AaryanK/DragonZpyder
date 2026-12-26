@@ -34,6 +34,7 @@ class CompletionAssembler:
         self.rejected=False
         self.frames = 0
         self.trailing_frames=0
+        self.duplicate_finishes=0
 
     def _accounting(self):
         # Preserve only already-observed bounded numeric usage and actual
@@ -71,17 +72,16 @@ class CompletionAssembler:
 
     def _tail(self,choice):
         # Some compatible providers send a final zero-index no-op chunk
-        # before their empty-choice usage receipt and [DONE]. Do not treat a
-        # second terminal marker or any nonempty content/tool/reasoning delta
-        # as a heartbeat. Unknown delta keys are not reviewed.
-        if choice.get("finish_reason") is not None:
-            self._reject("agent_stream_duplicate_finish")
+        # before their empty-choice usage receipt and [DONE], sometimes
+        # repeating exactly the terminal marker. Normalization is restricted
+        # to the same reason and a reviewed empty delta; conflicting reasons
+        # and any payload are rejected, and the existing tail bound applies.
         if any(k not in {"index","delta","finish_reason","logprobs","native_finish_reason"} for k in choice):
             self._reject("agent_stream_post_finish_data")
         if choice.get("logprobs") is not None or choice.get("native_finish_reason") is not None:
             self._reject("agent_stream_post_finish_data")
         delta=choice.get("delta")
-        if delta is None:return
+        if delta is None:delta={}
         if not isinstance(delta,dict):self._reject("agent_stream_delta_invalid")
         for key,value in delta.items():
             if key in {"content","role","reasoning","reasoning_content"}:
@@ -89,6 +89,11 @@ class CompletionAssembler:
             elif key in {"tool_calls","reasoning_details"}:
                 if value is not None and value!=[]:self._reject("agent_stream_post_finish_data")
             else:self._reject("agent_stream_post_finish_data")
+        finish=choice.get("finish_reason")
+        if finish is not None:
+            if not isinstance(finish,str) or finish!=self.finish:
+                self._reject("agent_stream_finish_conflict")
+            self.duplicate_finishes+=1
 
     def feed(self,data):
         if self.rejected:self._reject("agent_stream_rejected")
@@ -174,7 +179,7 @@ class CompletionAssembler:
             "choices":[{"index":0,"message":message,"finish_reason":self.finish}],"usage":self.usage}
 
 
-async def read_completion_stream(response, on_text=None):
+async def read_completion_stream(response, on_text=None, diagnostics=None):
     import httpx
     assembler = CompletionAssembler()
     try:
@@ -191,7 +196,12 @@ async def read_completion_stream(response, on_text=None):
         # A body interruption is an uncertain paid completion, not a
         # transport-connect error that may trigger another inference.
         assembler._reject("agent_stream_transport_interrupted")
-    return assembler.response()
+    result=assembler.response()
+    # Filled only after a complete [DONE] receipt. Counts are not provider
+    # strings and are not interpreted as proof of the downstream objective.
+    if diagnostics is not None:
+        diagnostics.update(frames=assembler.frames,duplicate_finishes=assembler.duplicate_finishes)
+    return result
 
 async def sdk_events(produce):
     """Translate live text plus an atomic validated receipt to OpenAI SSE.
