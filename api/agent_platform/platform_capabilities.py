@@ -270,9 +270,11 @@ def appearance_preset(message):
     if re.search(r"\b(?:beautiful|modern|calm|clean|minimal|elegant)\b",message,re.I):return "calm"
     return None
 
-def direct_read_capability(message,*,target=None,appearance=False,inventory=None,file_intent=None,project_deletion=None,web=False):
+def direct_read_capability(message,*,target=None,appearance=False,inventory=None,file_intent=None,project_deletion=None,cleanup=False,connection=None,web=False):
     if target and web:return "personal.surface.open"
     if project_deletion and web:return "personal.projects.deletion_preview"
+    if cleanup and web:return "personal.files.cleanup_review"
+    if connection and web:return "personal.connections.review"
     if appearance and web:
         if re.match(r"^(?:please\s+)?(?:show|read|check)\b",message.strip(),re.I) and not re.search(r"\b(?:preview|edit|change|adjust|modify)\b",message,re.I):
             return "personal.appearance.get"
@@ -503,3 +505,48 @@ def personal_project_deletion_bindings(*,owner,subject,db_factory,authorize,rece
         if receipt not in receipts:receipts.append(receipt)
         return {"status":"review_available","preview":preview,"message":"No deletion performed. The user must review current impact and confirm in the native review."}
     return [PlatformBinding("personal.projects.deletion_preview","Review the exact current user's requested private project deletion. No deletion, confirmation or other mutation is authorized by this binding.","read",EmptyArguments,review)]
+
+def file_cleanup_intent(message):
+    return bool(isinstance(message,str) and re.fullmatch(r"(?:(?:please|can you|could you|would you)\s+)*(?:clear|clean up|remove|delete)\s+(?:(?:my|the|all|unwanted|unneeded|old|duplicate|unused|some|personal)\s+)*files(?:\s+please)?[.!?]?",message.strip(),re.I))
+
+def personal_file_cleanup_bindings(*,owner,db_factory,authorize,receipts,request_id,web_surface):
+    from . import artifacts
+    if not web_surface:return []
+    async def review(_):
+        await authorize(False)
+        async with db_factory() as db:
+            inventory=await artifacts.list_owned_file_metadata(db,owner=owner,offset=0,limit=20)
+            usage=await artifacts.storage_usage(db,owner=owner)
+        await authorize(False)
+        # No guessed unnecessary files or content inspection. The user must
+        # select exact immutable ids from the current owner list.
+        files=[{k:f[k] for k in ("id","filename","size","sha256","direction")} for f in inventory["files"]]
+        receipt={"capability":"personal.files.cleanup_review","request_id":str(request_id),"status":"review_available",
+                 "effect_certainty":"not_applicable","files":files,"usage":usage,"more_available":inventory["next_offset"] is not None}
+        if receipt not in receipts:receipts.append(receipt)
+        return {"status":"review_available","candidate_count":len(files),"message":"Review these current files. Nothing is selected or deleted automatically."}
+    return [PlatformBinding("personal.files.cleanup_review","Review current owner Library file metadata and quota, with the user selecting exact files. No deletion, blanket cleanup or content access.","read",EmptyArguments,review)]
+
+_CONNECTION_LABELS={"google contacts":"googlepeople","google contact":"googlepeople","gmail":"googlegmail","google gmail":"googlegmail",
+    "google calendar":"googlecalendar","google drive":"googledrive","google docs":"googledocs","google sheets":"googlesheets","google slides":"googleslides","google tasks":"googletasks","google chat":"googlechat"}
+def connection_lifecycle_intent(message):
+    if not isinstance(message,str) or len(message)>180:return None
+    m=re.fullmatch(r"(?:(?:please|can you|could you|would you)\s+)*(disconnect|unlink|revoke|connect|add)\s+(?:(?:my|a|an|new|another|the)\s+)*(google contacts?|google gmail|gmail|google calendar|google drive|google docs|google sheets|google slides|google tasks|google chat)(?:\s+(?:account|connection|access))?\s*(?:please)?[.!?]?",message.strip(),re.I)
+    if not m:return None
+    return ("disconnect" if m[1].casefold() in {"disconnect","unlink","revoke"} else "connect",_CONNECTION_LABELS[m[2].casefold()])
+
+def personal_connection_review_bindings(*,owner,intent,manager,authorize,receipts,request_id,web_surface):
+    if not web_surface or manager is None:return []
+    from .mcp_connections import reviewed_providers, OAuthConnectionManager
+    action,provider=intent
+    async def review(_):
+        await authorize(False)
+        if provider not in reviewed_providers():return {"status":"failed","error_code":"tool_unavailable","message":"The requested app is not currently offered."}
+        rows=await manager.list_connections(owner)
+        await authorize(False)
+        accounts=[{**{k:r[k] for k in ("connection_id","provider_id","label","scopes","status")}, "review_digest":OAuthConnectionManager.connection_review_digest(r["connection_id"],r["provider_id"],r["label"],r["scopes"],r["status"])} for r in rows if r["provider_id"]==provider and r["status"]=="active"]
+        receipt={"capability":"personal.connections.review","request_id":str(request_id),"status":"review_available","effect_certainty":"not_applicable",
+                 "action":action,"provider":provider,"accounts":accounts}
+        if receipt not in receipts:receipts.append(receipt)
+        return {"status":"review_available","account_count":len(accounts),"message":"No connection changed; the user must review and authorize the exact action."}
+    return [PlatformBinding("personal.connections.review","Review this current owner's exact requested connected app and access scopes. No OAuth action, account change or disconnect is dispatched.","read",EmptyArguments,review)]

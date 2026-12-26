@@ -402,13 +402,15 @@ async def get_for_run(db, *, owner, file_id, selected_ids, run_id, conversation_
     return await get(db, owner=owner, file_id=file_id)
 
 
-async def delete(db, *, owner, file_id):
+async def delete(db, *, owner, file_id, expected_sha256=None):
     cipher()
     async with db.transaction():
         await db.execute("SELECT pg_advisory_xact_lock(hashtextextended($1,0))","dz-artifacts:"+owner)
         row=await db.fetchrow("SELECT * FROM dz_agent_artifacts WHERE owner_id=$1 AND id=$2 FOR UPDATE",owner,file_id)
         if row is None:
             raise HTTPException(404,"Artifact not found")
+        if expected_sha256 is not None and row["sha256"]!=expected_sha256:
+            raise HTTPException(409,"File changed; review again")
         if row["storage_state"]=="deleted":
             return
         if row["storage_state"]=="pending":

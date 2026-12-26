@@ -6436,4 +6436,17 @@ Production acceptance after PR #387 showed repeated schema failures, including p
 
 - `web/frontend/src/workspace-controller.js`: Show unavailable history links once as a persistent notice rather than duplicating the same status in a toast.
 
+### Reviewed native file cleanup and connected-account lifecycle
+- `api/agent_platform/platform_capabilities.py`: Exact owner-scoped review routes and fail-closed foreground receipts; never select guessed unwanted files.
+- `api/agent_platform/first_party_chat.py`: Expose trusted direct read-only lifecycle reviews on natural foreground action requests.
+- `api/agent_platform/foreground_recovery.py`: Preserve native-only lifecycle routing and current receipt requirements during recovery.
+- `api/agent_platform/artifacts.py`: Existing authorized deletion with an optional reviewed SHA-256 guard.
+- `api/agent_platform/artifact_http.py`: Read-back quota receipt only after confirmed exact owner deletion.
+- `api/agent_platform/mcp_connections.py`: Scoped account review digest verified under the existing lock before local revocation.
+- `api/agent_platform/mcp_connection_http.py`: Existing owner-authenticated disconnect route accepts explicit current review digest.
+- `web/frontend/src/workspace-controller.js`: Validate bounded live-request file and connection review receipts.
+- `web/frontend/src/PersonalTemplate.jsx`: Separately select and confirm deletion or account revocation in the current authenticated view.
+- `web/frontend/src/NativeMcpCenter.jsx`: Additional Google authorization reviews exact scopes and confirms only a new alias.
+- `api/tests/test_first_party_chat.py`: Verify native intents, ownership and read-only review receipt isolation.
+- `web/frontend/tests/native-routing.spec.js`: Exercise explicit selection and exact committed browser mutation receipts.
 - `docs/codebase/HUMAN_CAPABILITY_PARITY.json`: record the exact owner-bound conversation locator as partial native history navigation, no additional authority.

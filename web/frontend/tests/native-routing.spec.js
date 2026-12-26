@@ -5337,3 +5337,40 @@ test("native chat project deletion review requires exact current impact and expl
  await expect(page.getByText("Folder deleted. 2 conversations kept.")).toBeVisible();
  expect(deletes).toEqual([{confirm:true,expected_digest:preview.preview_digest}]);
 });
+
+test("review file and connected-account lifecycle only changes exact explicitly confirmed selection",async({page})=>{
+ const cid="00000000-0000-4000-8000-000000000071",file="00000000-0000-4000-8000-000000000081",another="00000000-0000-4000-8000-000000000082",digest="a".repeat(64),alias="c"+"a".repeat(30),other="c"+"b".repeat(30);
+ const usage={files:2,bytes:2048,file_limit:100,byte_limit:1048576};
+ let writes=[];
+ await page.context().addCookies([{name:"__Host-dz_csrf",value:"test-csrf",url:"https://127.0.0.1:5189",secure:true,sameSite:"Lax"}]);
+ await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+ await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{native_chat_enabled:true,request_ledger_enabled:true,artifacts_enabled:true}}));
+ await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+ await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Ada",id:"fixture-owner"}}));
+ await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
+ await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+ await page.route("**/dz/v2/personal/workflows",r=>r.fulfill({json:{workflows:[]}}));
+ await page.route("**/dz/v2/personal/goals",r=>r.fulfill({json:{goals:[]}}));
+ await page.route("**/dz/v2/personal/projects",r=>r.fulfill({json:{projects:[]}}));
+ await page.route("**/dz/v2/personal/files/*?*",r=>{const u=new URL(r.request().url()); expect(r.request().method()).toBe("DELETE");expect(u.pathname.endsWith(file)).toBe(true);expect(u.searchParams.get("confirm")).toBe("true");expect(u.searchParams.get("expected_sha256")).toBe(digest);writes.push(file);return r.fulfill({json:{deleted:file,integrity_verified:true,usage:{...usage,files:1,bytes:1024}}});});
+ await page.route("**/dz/internal/mcp/connections/*?*",r=>{const u=new URL(r.request().url());expect(r.request().method()).toBe("DELETE");expect(u.pathname.endsWith(alias)).toBe(true);expect(u.searchParams.get("expected_digest")).toBe(digest);writes.push(alias);return r.fulfill({json:{disconnected:true}});});
+ await page.route("**/dz/v2/personal/chat",r=>{
+  const b=r.request().postDataJSON(), cleanup=b.message.includes("files");
+  const receipt=cleanup?{capability:"personal.files.cleanup_review",files:[{id:file,filename:"old file.txt",size:1024,sha256:digest,direction:"upload"},{id:another,filename:"keep.txt",size:1024,sha256:digest,direction:"upload"}],usage,more_available:false}:{capability:"personal.connections.review",action:"disconnect",provider:"googlepeople",accounts:[{connection_id:alias,provider_id:"googlepeople",label:"Home",status:"active",scopes:["contacts.read"],review_digest:digest},{connection_id:other,provider_id:"googlepeople",label:"Work",status:"active",scopes:["contacts.read"],review_digest:digest}]};
+  return r.fulfill({json:{request_id:b.request_id,conversation_id:cid,dispatch:"dragonzpyder_first_party",status:"completed",message:"Nothing changed. Review exact selection.",platform_receipts:[{request_id:b.request_id,status:"review_available",effect_certainty:"not_applicable",...receipt}]}});
+ });
+ await page.goto("/app");await expect(page.locator("#message-input")).toBeEditable();
+ await page.locator("#message-input").fill("can you clear the unwanted files please?");await page.locator("#composer").evaluate(f=>f.requestSubmit());
+ const review=page.getByRole("region",{name:"Review Library cleanup"});
+ await expect(review.getByText(/2 of 100 files/)).toBeVisible();
+ await expect(review.getByRole("button",{name:"Review selected files"})).toBeDisabled();
+ await review.getByRole("checkbox",{name:/old file.txt/}).check(); await review.getByRole("button",{name:"Review selected files"}).click();expect(writes).toHaveLength(0);
+ await review.getByRole("button",{name:"Confirm selected file deletion"}).click();
+ await expect(review.getByText("1 selected files deleted and verified.")).toBeVisible();expect(writes).toEqual([file]);
+ await page.locator("#message-input").fill("Please disconnect my Google Contacts");await page.locator("#composer").evaluate(f=>f.requestSubmit());
+ const cr=page.getByRole("region",{name:"Review account disconnection"});
+ await expect(cr.getByText("Home (aaaaaa)")).toBeVisible();
+ await cr.getByRole("radio",{name:/Home/}).check();await cr.getByRole("button",{name:"Review disconnection"}).click();expect(writes).toEqual([file]);
+ await cr.getByRole("button",{name:"Confirm disconnect"}).click();
+ await expect(cr.getByText(/Local connection revoked and verified/)).toBeVisible();expect(writes).toEqual([file,alias]);
+});
