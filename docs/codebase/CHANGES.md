@@ -1,5 +1,18 @@
 # Codebase change records
 
+## 2026-12-26 — Separate ordinary reviewed reads from external mutation approvals
+
+- `api/agent_platform/mcp_managed_catalog.py`: Ordinary Google Workspace reviewed reads use the existing exact-grant direct read broker rather than automatically entering mutation approvals. Only a typed provider form requirement (or internal bound Workspace verification/PDF-preview receipt) uses the existing encrypted read-form continuation. Preserve explicit user approval for the provider question; no automatic answers. Transport protocol failure permits at most one bounded reviewed read retry, never a mutation or form-answer replay. Read failures are returned as typed failed reads, not unknown external actions.
+- `api/agent_platform/mcp_actions.py`: A read-form failure records a rejected read with typed reason, not mutation uncertainty. Never replay claimed form answers. Project historical uncertain read rows as failed reads without rewriting ledger history, and expose a server-verified read marker in approval/conversation status and read-context labels. Genuine mutation uncertainty remains unchanged.
+- `api/agent_platform/mcp_broker.py`: Return reviewed-read failure identity and diagnostic metadata on the read route only; preserve exact grant/schema and separate action handling.
+- `api/agent_platform/workspace_results.py`: Include typed transport protocol failures in the reviewed-read transient category only. IDs-only Gmail searches do not generate content cards.
+- `api/agent_platform/foreground_recovery.py`: Distinguish observed failed direct reads using recorded account scope, current owner consent and exact reviewed manifest. Integrity-checked failed read forms do not trigger mutation reconciliation. Failed forms remain non-replayable; real external writes retain their exact outcome fence.
+- `web/frontend/src/McpActionReview.jsx`: Show provider-marked read failures as failed reads instead of uncertain mutations; retain warning and approval rules for genuine writes and non-replayable form responses.
+- `api/tests/test_mcp_connections.py`: Exact synthetic Gmail search through the real reviewed broker and single MCP primitive: IDS-only, success without approval row, two bounded protocol errors with no mutation blocker, real approval-required fallback, scope/consent-gated recovery. No live data.
+- `api/tests/test_mcp_actions.py`: Verify failed read form projection and historical read record distinction while preserving unknown mutation status and no replay.
+
+Qualification: the expanded offline MCP contract, primitive and dynamic onboarding suite passes (245 tests, seven existing skips). The signed-in production request at 1078e781 surfaced a provider transport_protocol error after the previously unconditional read-form route; its exact upstream transport cause is not established. Source now separates read failures from mutation uncertainty, not a claim that the provider connection is fixed. No production account, data, permission, configuration or deployment changes.
+
 ## 2026-12-26 — Reviewed connected-app Settings visual reference
 
 - `.github/workflows/web.yml`: Pin run 51876638666 at 653d644a after all 158 functional browser tests passed and all sixteen screenshots were reviewed. Apps/Settings and composer changes reflect automatic context, connection management and clearer scope controls; preserve all original pixel thresholds and comparison count.

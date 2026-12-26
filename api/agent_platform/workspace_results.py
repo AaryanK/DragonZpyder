@@ -3,7 +3,7 @@ import json
 from datetime import datetime
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-TRANSIENT={"transport_connect","transport_timeout","provider_timeout","http_server_error"}
+TRANSIENT={"transport_connect","transport_timeout","transport_protocol","provider_timeout","http_server_error"}
 HINTS={
     "http_auth_denied":"Check this account's authorization and granted provider scopes.",
     "http_rate_limited":"Provider quota reached; try later.",
@@ -138,6 +138,10 @@ def cards(service,name,args,raw):
     data=result_object(raw)
     if data is None:return []
     if service=="gmail" and name in {"get_message","get_thread","search_threads"}:
+        # A caller explicitly chose IDs-only. Never surface email-content
+        # cards from a provider response to that narrower query.
+        if name=="search_threads" and args.get("view")=="THREAD_VIEW_IDS_ONLY":
+            return []
         rows=data.get("messages",[data] if name=="get_message" else [])
         if name=="search_threads":rows=[m for t in data.get("threads",[]) if isinstance(t,dict) for m in t.get("messages",[]) if isinstance(m,dict)]
         return [{"kind":"email","title":bounded_text(m.get("subject")) or "(No subject)",
