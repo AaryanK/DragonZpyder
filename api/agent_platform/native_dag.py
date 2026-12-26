@@ -476,9 +476,14 @@ async def execute_mixed_chain(plan,row,phase,token,goal,dependencies,authorize,a
             from .mcp_connections import reviewed_providers
             providers=reviewed_providers()
             action_aliases={key[0] for key in action_keys}
-            for record in await manager.list_connections(owner):
-                provider=providers.get(record["provider_id"])
-                if record["connection_id"] in action_aliases and provider and provider_is_google(provider):
+            records={record["connection_id"]:record for record in await manager.list_connections(owner)
+                     if record["status"]=="active"}
+            for alias in action_aliases:
+                record=records.get(alias)
+                provider=providers.get(record["provider_id"]) if record else None
+                if not provider:
+                    raise PermissionError("DAG action account unavailable or revoked")
+                if provider_is_google(provider):
                     raise PermissionError("Google DAG writes require a separately reviewed private effect contract")
         if action_keys and grant is not None:
             raise PermissionError("Read-only grant cannot authorize action")

@@ -1,5 +1,10 @@
 # Codebase change records
 
+## 2026-12-26 — Recheck active action account in mixed DAG regression
+
+- `api/agent_platform/native_dag.py`: Before node action binding, reject missing, revoked or unreviewed owner aliases, then reject pinned Google private effects.
+- `api/tests/test_native_dag_postgres.py`: Supply the actual synthetic owner inventory contract for the exact non-Google action fixture; explicitly verify Google and revoked alias denials before action dispatch.
+
 ## 2026-12-26 — Reviewed Google finite DAG reads
 
 - `api/agent_platform/google_workspace_mcp.py`: Define exact pinned service/name/scope policy, separate default-off finite DAG gate; keep recurring/background capability manifests unchanged.
