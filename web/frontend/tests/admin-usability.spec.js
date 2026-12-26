@@ -129,6 +129,7 @@ test("saved admin investigations can be reopened after page navigation",async({p
 test("execution inspector displays exact safe evidence and missing coverage without guessing",async({page})=>{
  await mockAdmin(page);
  await page.goto("/admin.html#evidence/request/"+id);
+ await page.getByText("Technical diagnostic inspector",{exact:true}).click();
  const inspector=page.getByRole("region",{name:"Execution diagnostic inspector"});
  await expect(inspector.getByRole("heading",{name:"Execution diagnostic inspector"})).toBeVisible();
  await expect(inspector.getByText("tool_call_limit",{exact:true})).toBeVisible();
@@ -240,6 +241,7 @@ test("logical MCP denials are diagnosed even when the response ledger is complet
         unlinked_detail_rows:0,raw_issue_callback_rows:16,raw_issue_boundary_rows:8,raw_detail_rows:32}]),
       operation_issues:available(Array.from({length:8},(_,i)=>({operation_id:String(i).padStart(32,"0"),outcome:"denied",checkpoint_stages:"mcp_describe",error_codes:"mcp_token_refresh_failed",callback_rows:2,boundary_rows:1,detail_rows:4}))),
       native_capability_admission:available([{family:"memory",outcome:"excluded",reason:"consent_denied"}]),
+      tool_activity_summary:available([{observed_dispatch_ids:8,denied_dispatches:8,failed_dispatches:0,returned_dispatches:0,approval_required_dispatches:0,unknown_dispatches:0,cancelled_dispatches:0,native_dispatches:0,mcp_dispatches:8,computer_dispatches:0,mixed_or_unclassified_dispatches:0,unlinked_callback_rows:1,unlinked_dispatch_rows:0,correlated_without_dispatch_marker:0}]),
       tool_events:available([])
     },inference:{recorded_calls:0,observations:[]}}});
   });
@@ -247,9 +249,38 @@ test("logical MCP denials are diagnosed even when the response ledger is complet
   await expect(page.getByText("Response returned with tool issues",{exact:true})).toBeVisible();
   await expect(page.getByText("Not independently verified",{exact:true})).toBeVisible();
   await expect(page.getByText(/Failed or denied tool operations were recorded/)).toBeVisible();
+  await expect(page.getByText(/8 observed · The connected account token could not be refreshed/)).toBeVisible();
+  await expect(page.getByText(/8 MCP · 0 Computer/)).toBeVisible();
+  await expect(page.getByText("Observed harness tool dispatch IDs",{exact:true}).locator("..")).toContainText("8");
   const issues=page.getByRole("region",{name:"Correlated operation issues"});
   await expect(issues.getByText("Denied operations",{exact:true}).locator("..")).toContainText("8");
   await expect(issues.getByText(/16 callback issue rows · 8 issue boundary rows · 32 detailed diagnostic rows/)).toBeVisible();
+  await issues.getByText("Inspect exact operation IDs and original observation counts",{exact:true}).click();
   await expect(issues.getByRole("cell",{name:"mcp_token_refresh_failed",exact:true})).toHaveCount(8);
   await expect(page.getByRole("heading",{name:"Native capability admission decisions",exact:true})).toBeVisible();
+});
+
+test("triage search and checkpoint map remain usable with keyboard at desktop and mobile widths",async({page})=>{
+ await mockAdmin(page);
+ for(const width of [1365,390,320]){
+   await page.setViewportSize({width,height:844});
+   await page.goto("/admin.html#evidence/recent");
+   const queue=page.getByRole("region",{name:"Recent request results"});
+   await expect(queue).toBeVisible();
+   await queue.getByLabel("Search returned requests").fill("not-a-request");
+   await expect(queue.getByText("0 shown · 0 matching of 1 returned records",{exact:false})).toBeVisible();
+   await queue.getByLabel("Search returned requests").fill(id);
+   await queue.getByLabel("Request state").selectOption("attention");
+   await expect(queue.getByRole("button",{name:"Inspect →",exact:true})).toBeVisible();
+   await queue.getByRole("button",{name:"Inspect →",exact:true}).focus();
+   await page.keyboard.press("Enter");
+   const map=page.getByRole("group",{name:"Execution checkpoint map"});
+   await expect(map).toBeVisible();
+   const node=map.getByRole("button",{name:/Request admitted/});
+   await node.focus();
+   await page.keyboard.press("Enter");
+   await expect(node).toHaveAttribute("aria-pressed","true");
+   await expect(page.locator("#admin-stage-0")).toHaveAttribute("open","");
+   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1)).toBe(true);
+ }
 });

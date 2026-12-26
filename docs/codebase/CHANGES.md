@@ -1,5 +1,16 @@
 # Codebase change records
 
+## 2026-12-26 — Admin investigation desk and visual request diagnostics
+
+- `api/admin_evidence.py`: Separate approval observations from mutually exclusive operation dispositions; an approval may coexist with an unconfirmed receipt without counting a failure. Count distinct exact harness dispatch markers by receipt scope, not nested callbacks or unlinked operations. Keep returned/failed/denied/approval/unknown/cancelled outcomes, MCP/Computer/native domain observations, missing IDs and missing dispatch markers separate. Recorded harness attempts are not verified provider effects or unique retries.
+- `api/agent_platform/surfaces/admin.py`: Expose the new bounded tool activity summary through the existing read-only, authorized request evidence inspector. No new privilege or customer payload.
+- `api/tests/test_admin_evidence.py`: Synthetic nested callback, dispatch-marker, denial, approval with unknown, domain and unlinked-observation regression.
+- `web/frontend/src/admin.jsx`: Redesign home around a periodically refreshed, state-filtered request triage queue and operator actions; show source freshness and returned-page scope. Request diagnosis groups exact stage/reason evidence, offers specific next checks, separates model costs/tokens and harness dispatch counts, and presents a keyboard-operable visual checkpoint map with grouped observations, expandable journal/tool/model detail and existing Railway correlation anchors. Layout is conceptual; no causal DAG, real-time stream, successful external effect or fetched Railway logs inferred. Advanced navigation, authorized evidence and export retained.
+- `web/frontend/src/admin.css`: Responsive triage desk, severity text/pills, checkpoint nodes, coverage strip, detail flow, compact mobile navigation and keyboard focus styles; no page-wide horizontal overflow intended.
+- `web/frontend/tests/admin-usability.spec.js`: Exercise matching request triage, diagnosis and dispatch counts, deliberate disclosure of raw diagnostics, and keyboard checkpoint selection on desktop and 320/390px viewports.
+
+No production deployment or real provider calls in this candidate. Existing API scope remains read-only; durable DAG graph rendering and live acceptance are separate gates.
+
 ## 2026-12-25 — Full integration qualification follow-up
 
 - `api/tests/test_progress_guard.py`: Assert approval waits separately from failed or unknown tool outcomes, preserve actual graph stop after exactly one tool and one model call, and independently assert callback receipt categories.
