@@ -203,12 +203,12 @@ export function PersonalTemplate() {
   const headMoreRef=React.useRef(null),headMoreToggle=React.useRef(null);
   React.useEffect(()=>{setHeadMoreOpen(false);},[compactHead]);
   React.useEffect(()=>{
-    if(!v4||!compactHead||!headMoreOpen)return;
+    if(!v4||!headMoreOpen)return;
     const outside=e=>{if(!headMoreRef.current?.contains(e.target))setHeadMoreOpen(false);};
     const escape=e=>{if(e.key==="Escape"){e.preventDefault();e.stopPropagation();setHeadMoreOpen(false);headMoreToggle.current?.focus();}};
     document.addEventListener("pointerdown",outside);document.addEventListener("keydown",escape,true);
     return()=>{document.removeEventListener("pointerdown",outside);document.removeEventListener("keydown",escape,true);};
-  },[v4,compactHead,headMoreOpen]);
+  },[v4,headMoreOpen]);
   const [surface,setSurface]=React.useState("chat");
   const [providerFocus,setProviderFocus]=React.useState("");
   const secondaryRef=React.useRef(null),voiceDialogRef=React.useRef(null);
@@ -354,9 +354,9 @@ export function PersonalTemplate() {
         <div className="workspace-heading"><div className="workspace-breadcrumb">{v4&&state.firstParty&&state.session&&!state.archiveSelected&&state.conversationId&&typeof state.renameCurrentConversation==="function"?<ConversationTitleEditor key={state.conversationId} id={state.conversationId} title={chatTitle} rename={state.renameCurrentConversation}/>:<strong title={v4?chatTitle:"Personal"}>{v4?chatTitle:"Personal"}</strong>}</div><div className="runtime-status"><span id="status-dot" data-state={state.runtime.mode||undefined} className={"status-dot "+(state.runtime.mode||"")}></span><span id="status-text" lang={locale} role="status" title={t(state.runtime.text)}>{t(state.runtime.text)}</span></div></div>
         <div className="head-actions">
           {v4&&!desk.layout&&<button type="button" className="v4-panel-toggle" aria-expanded={contextOpen} aria-controls="v4-context" aria-label="Toggle assistant panel" onClick={()=>setContextOpen(x=>!x)}><UiIcon name="panel"/></button>}
-          <div ref={headMoreRef} className={v4&&compactHead?"dz-head-overflow compact":"dz-head-overflow"}>
-            {v4&&compactHead&&<button ref={headMoreToggle} type="button" className="dz-head-more" aria-label={t("More chat actions")} title={t("More chat actions")} aria-expanded={headMoreOpen} aria-controls="dz-head-extra" onClick={()=>setHeadMoreOpen(x=>!x)}><UiIcon name="menu" size={18}/></button>}
-            <div className="dz-head-extra" id="dz-head-extra" hidden={v4&&compactHead&&!headMoreOpen} onClick={e=>{if(v4&&compactHead){const action=e.target.closest("button");if(action){setHeadMoreOpen(false);if(action.matches(".theme-toggle,.dz-desk-open[aria-pressed]"))requestAnimationFrame(()=>headMoreToggle.current?.focus());}}}}>
+          <div ref={headMoreRef} className={v4?"dz-head-overflow compact":"dz-head-overflow"}>
+            {v4&&<button ref={headMoreToggle} type="button" className="dz-head-more" aria-label={t("More chat actions")} title={t("More chat actions")} aria-expanded={headMoreOpen} aria-controls="dz-head-extra" onClick={()=>setHeadMoreOpen(x=>!x)}><UiIcon name="menu" size={18}/></button>}
+            <div className="dz-head-extra" id="dz-head-extra" hidden={v4&&!headMoreOpen} onClick={e=>{if(v4){const action=e.target.closest("button");if(action){setHeadMoreOpen(false);if(action.matches(".theme-toggle,.dz-desk-open[aria-pressed]"))requestAnimationFrame(()=>headMoreToggle.current?.focus());}}}}>
               {v4&&surface==="chat"&&desk.session&&<button type="button" className="dz-desk-open" aria-label="Preview research desk" title="Preview research desk" onClick={()=>previewDesk(DEFAULT_DESK)}><UiIcon name="panel" size={18}/></button>}{v4&&surface==="chat"&&desk.session&&!desk.layout&&<button type="button" className="dz-desk-open" disabled={desk.accountPreset!=="auto"} aria-pressed={!desk.autoAllowed} onClick={desk.toggleAutomatic} title={desk.autoAllowed?"Disable automatic layouts":"Enable automatic layouts"}>{desk.autoAllowed?"Auto":"Manual"}</button>}<button type="button" className="dz-command-trigger" id="dz-command-trigger" title="Search commands · Ctrl/⌘ K" aria-label="Open command palette" onClick={() => window.dispatchEvent(new Event("dragonzpyder:command-open"))}><UiIcon name="search"/></button><button className="theme-toggle" id="workspace-theme-toggle" type="button" onClick={toggleTheme} aria-pressed={theme==="dark"} aria-label={theme==="light"?"Switch to dark appearance":"Switch to light appearance"} title="Toggle appearance"><span id="workspace-theme-icon" aria-hidden="true"><UiIcon name="moon" className="dz-theme-moon"/><UiIcon name="sun" className="dz-theme-sun"/></span></button> <button className="ghost-btn" id="approvals-top" onClick={()=>state.openApprovals?.()}>Approvals</button>
             </div>
           </div>

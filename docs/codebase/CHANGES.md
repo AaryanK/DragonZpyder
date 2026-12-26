@@ -1,5 +1,17 @@
 # Codebase change records
 
+## 2026-12-26 — Join the V4 chat and navigation into a calmer workspace
+
+- `web/frontend/app.html`: Align the existing boot scaffold with the joined V4 shell and mobile dock; preserve inert/authenticated boot and slow-start recovery.
+- `web/frontend/src/design-tokens.css`: Replace the V4 floating-panel frame, repeated shadows and composer glow with a joined edge-to-edge shell, flat navigation, restrained typography, distinct active entry and accessible overlays. Preserve validated appearance preferences, rail placement, composer geometry, and scoped V3 compatibility.
+- `web/frontend/src/LuminousShell.jsx`: Avoid duplicate visible chat command searches, use a file glyph for Files, and ensure exactly one visible active advanced destination or its collapsed indicator.
+- `web/frontend/src/PersonalTemplate.jsx`: Disclose secondary header actions behind one keyboard-operable button at all viewport widths; retain all existing controller IDs and workspace/product functions.
+- `web/frontend/tests/ui.spec.js`: Exercise action disclosure, exact active navigation, joined shell geometry and keyboard/focus across dark/light desktop/mobile; preserve existing approvals/theme behavior through the disclosed controls.
+- `web/frontend/tests/native-routing.spec.js`: Qualify the same disclosure for persisted appearance, research desk and long/localized header behavior.
+- `docs/codebase/IMPLEMENTATION.md`: Document joined shell presentation and compatibility limitations.
+
+No persisted appearance rewrite, auth changes, provider calls, removal of legacy routes, deployment or feature-flag mutation. This is dependent on the boot-shell fix.
+
 ## 2026-12-26 — Preserve interaction during delayed identity and history at boot
 
 - `web/frontend/src/PersonalTemplate.jsx`: Release the canonical V4 shell after a bounded pending-identity wait, applying only the generic pre-paint theme hint (no account data restoration). After authenticated appearance settles, an independent slow conversation history may not block local drafting or owner-bound product navigation. Keep secondary route restoration gated on the confirmed session, and show neutral opening-conversations status until initial selection settles or the user explicitly starts a chat. Preserve original delayed-hydration attachment/recovery/owner checks.
@@ -8,6 +20,7 @@
 - `web/frontend/tests/native-routing.spec.js`: Retain all delayed hydration assertions and additionally verify Tasks is disabled until native identity resolves.
 
 Fixes four browser regressions in the official Linux and Windows jobs by restoring the original interaction contract and extending the existing isolation assertion. No authentication, consent, provider or deployment changes.
+
 
 ## 2026-12-26 — Canonical V4 cold boot and safe native surface restoration
 

@@ -144,6 +144,7 @@ test("phone layout has no horizontal overflow and can reach starter actions", as
 });
 
 test("dark-mode shortcuts remain readable", async ({page}) => {
+  if(await page.getByRole("button",{name:"More chat actions"}).isVisible())await page.getByRole("button",{name:"More chat actions"}).click();
   await page.locator("#workspace-theme-toggle").click();
   await expect(page.locator("html")).toHaveAttribute("data-workspace-theme","dark");
   await page.keyboard.press("Control+k");
@@ -170,6 +171,7 @@ test("identical legacy and Kernel approval IDs render once with Kernel authority
       body: JSON.stringify({ approvals: [approval] }),
     });
   });
+  if(await page.getByRole("button",{name:"More chat actions"}).isVisible())await page.getByRole("button",{name:"More chat actions"}).click();
   await page.locator("#approvals-top").click();
   await expect(page.locator("#approvals-drawer")).toBeVisible();
   await expect(page.locator("#approval-list .approval-card")).toHaveCount(1);
@@ -183,6 +185,7 @@ test("identical legacy and Kernel approval IDs render once with Kernel authority
   await expect(queue.getByText("DragonZpyder MCP Experiment",{exact:true})).toBeVisible();
   await expect(queue.getByRole("button",{name:"Reject",exact:true})).toBeVisible();
   await queue.getByRole("button",{name:"Close approvals",exact:true}).click();
+  if(await page.getByRole("button",{name:"More chat actions"}).isVisible())await page.getByRole("button",{name:"More chat actions"}).click();
   await page.locator("#approvals-top").click();
   // Mocked login does not set a real CSRF cookie. Exercise the POST path
   // with a synthetic same-origin token; production still checks it server-side.
@@ -310,4 +313,29 @@ test("V4 assistant context panel switches views without losing draft",async({pag
   await panel.getByRole("button",{name:"Return to chat"}).click();
   await expect(panel).toHaveCount(0);
   await expect(draft).toHaveValue("Preserve this draft");
+});
+
+test("V4 joined shell keeps one stable chat canvas and explicit action disclosure",async({page},testInfo)=>{
+ const nav=page.getByRole("navigation",{name:"Main navigation"});
+ const more=page.getByRole("button",{name:"More chat actions"});
+ const shell=page.locator("#app-shell");
+ for(const width of [1365,820,390,320]){
+  await page.setViewportSize({width,height:width>750?900:844});
+  for(const theme of ["light","dark"]){
+   await page.evaluate(t=>document.documentElement.dataset.workspaceTheme=t,theme);
+   await expect(more).toHaveAttribute("aria-expanded","false");
+   await expect(page.locator("#dz-head-extra")).toBeHidden();
+   await expect(shell).toBeVisible();
+   await expect(page.locator("#composer")).toBeVisible();
+   await expect.poll(()=>shell.evaluate(el=>getComputedStyle(el).gap==="0px")).toBe(true);
+   await expect.poll(()=>shell.locator(".workspace").evaluate(el=>getComputedStyle(el).boxShadow==="none")).toBe(true);
+   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
+   await expect(nav.locator('[aria-current="page"]')).toHaveCount(1);
+   await more.focus();await page.keyboard.press("Enter");
+   await expect(page.getByRole("button",{name:"Open command palette"})).toBeVisible();
+   await page.keyboard.press("Escape");await expect(more).toBeFocused();
+   await expect(more).toHaveAttribute("aria-expanded","false");
+   if(width===1365||width===390)await page.screenshot({path:testInfo.outputPath("v4-"+theme+"-"+width+".png")});
+  }
+ }
 });

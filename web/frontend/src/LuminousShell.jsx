@@ -15,7 +15,7 @@ const firstRunTranslations={
 const moreChatActions={"es":"Más acciones del chat","ar":"مزيد من إجراءات المحادثة","ne":"थप च्याट कार्यहरू","hi":"और चैट कार्रवाइयाँ","ru":"Другие действия чата"};
 export const shellText=(locale,key)=>(key==="More chat actions"?moreChatActions[locale]:null)||firstRunTranslations[locale]?.[key]||translations[locale]?.[key]||contextualTranslations[locale]?.[key]||key;
 const primary = [
-  ["chat","Chat","chat"],["tasks","Tasks","tasks"],["library","Files","folder"]
+  ["chat","Chat","chat"],["tasks","Tasks","tasks"],["library","Files","file"]
 ];
 const advanced = [["connections","Apps","tools"],["memory","Memory","idea"],["projects","Projects","folder"],
   ["activity","Activity","activity"],["computer","Computer","computer"],["customize","Customize","sun"]];
@@ -59,11 +59,11 @@ export function LuminousShell({enabled,surface,onNavigate,onSearch,approvalCount
     {enabled&&<>
       <header className="v4-top">
         <a href="/" className="v4-brand"><img src="/brand-icon.png" alt=""/><strong>DragonZpyder</strong></a>
-        <button type="button" className="v4-global-search" onClick={onSearch}><UiIcon name="search" size={17}/><span>{shellText(locale,"Search")}</span><kbd>Ctrl/⌘ K</kbd></button>
+        {surface!=="chat"&&<button type="button" className="v4-global-search" onClick={onSearch}><UiIcon name="search" size={17}/><span>{shellText(locale,"Search")}</span><kbd>Ctrl/⌘ K</kbd></button>}
       </header>
       <nav ref={rail} className="v4-rail" lang={locale} dir={locale==="ar"?"rtl":"ltr"} aria-label={shellText(locale,"Main navigation")}>
         {primary.map(entry)}
-        <button ref={disclosure} type="button" className={"v4-more-tools"+(compact&&advancedActive?" v4-current":"")} aria-label={shellText(locale,"More tools")} aria-expanded={advancedOpen} aria-controls="v4-advanced-tools"
+        <button ref={disclosure} type="button" className={"v4-more-tools"+(compact&&advancedActive&&!advancedOpen?" v4-current":"")} aria-label={shellText(locale,"More tools")} aria-expanded={advancedOpen} aria-controls="v4-advanced-tools"
           onClick={()=>compact?setMobileOpen(!mobileOpen):setAdvancedChoice(!advancedOpen)}>
           <UiIcon name="menu"/><span>{shellText(locale,advancedOpen?"Fewer tools":"More tools")}</span>
         </button>
