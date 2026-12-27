@@ -1,5 +1,7 @@
 # DragonZpyder — codebase navigation
 
+The [foreground lifecycle](docs/codebase/IMPLEMENTATION.md#foreground-request-lifecycle-telemetry) adds early API and browser delivery checkpoints to the existing structured request inspector without another logging system.
+
 ## Personal Computer harness
 
 The [reduced Personal text profile](docs/codebase/IMPLEMENTATION.md#reduced-first-party-text-harness) maps Deep Agents file tools to the same authorized workspace used by Python, shell, and file transfer. It is selectable independently of the existing capability-rich profile. Its unified `mcp(operation, arguments)` primitive wraps existing authorized broker operations. Its independently gated `web_search` and `web_fetch` primitives use the existing scoped source reader, without widening the Computer network or specialist tool set.

@@ -19,6 +19,8 @@ from uuid import UUID, uuid4
 TRACE_LIMIT = 384
 trace_context = ContextVar("dz_request_trace", default=None)
 _STAGES = frozenset({
+    "api_ingress","request_parsed","request_authentication","request_preflight",
+    "request_ledger_reservation","journal_initialization","response_ready",
     "request_admission","representation_prepared","capability_admission","tool_selection","title_generation",
     "model_context","model_callback","model_wire_preflight","tool_callback","tool_dispatch",
     "retry","objective_outcome","ledger_persistence","scope_final",
@@ -260,6 +262,14 @@ class TraceEvents:
                 "exception_kind":exception_kind if isinstance(exception_kind,str) and exception_kind in _GRAPH_EXCEPTION_KIND.values() else None,
                 "effect_certainty":effect_certainty if effect_certainty in _CERTAINTY else "unknown",
                 "metadata":safe,"observed_at":datetime.now(timezone.utc)})
+
+    def lifecycle(self, stage, outcome="returned", *, started=None, **kwargs):
+        """Record a server-side checkpoint without affecting request handling."""
+        try:
+            duration = (self.clock()-started)/1_000_000 if started is not None else None
+            self.record(stage,outcome,duration_ms=duration,use_current_operation=False,**kwargs)
+        except Exception:
+            pass
 
     def rows(self):
         with self._lock:

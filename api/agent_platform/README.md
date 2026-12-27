@@ -1,5 +1,7 @@
 # DragonZpyder agent platform — universal harness
 
+Foreground chat reuses the optional ingress collector through ledger reservation, journal initialization, execution and response readiness; rejected and replayed requests do not append a new owner-bound execution attempt.
+
 > **Canonical direction:** Read [Universal Harness V4](../../docs/universal-harness-v4.md) and [repository instructions](../../AGENTS.md) before implementing or modifying the harness. The following staged-integration notes preserve historical setup and test evidence; they are not a current deployment inventory. The V4 plan owns the target architecture and acceptance sequence.
 
 DragonZpyder owns the shared inference, agent harness, durable jobs, personal

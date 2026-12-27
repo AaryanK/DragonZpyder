@@ -672,6 +672,19 @@ function RequestOperationIssues({reports}){
  {row.approval_with_unconfirmed_effect_operations>0&&<p className="admin-callout">Approval was observed on {row.approval_with_unconfirmed_effect_operations} operation(s) with an unconfirmed observation. Verify authorization and the effect separately before retrying; do not count these as failures without failure evidence.</p>}
  <details className="admin-details"><summary>Inspect exact operation IDs and original observation counts</summary><EvidenceTable title="Operation evidence by exact ID" report={operations}/></details></section>;
 }
+// Do not combine clocks: browser timings are relative to submit; server
+// observations retain their own exact attempt and clock.
+function RequestLifecycleCoverage({reports}){
+ const rows=rowsAvailable(reports.structured_request_trace),client=firstAvailable(reports.browser_client_timings);
+ const checkpoints=[["api_ingress","API ingress"],["request_parsed","Request parsed"],["request_authentication","Authentication"],["request_preflight","Admission preflight"],["request_ledger_reservation","Ledger reservation"],["journal_initialization","Journal initialization"],["request_admission","Execution admitted"],["objective_outcome","Execution outcome"],["ledger_persistence","Result persistence"],["response_ready","Response ready"],["scope_final","Scope finalized"]];
+ const attempts=new Map();
+ for(const row of rows){if(row.stage==="title_generation"||row.goal_id||!row.attempt_id)continue;const list=attempts.get(row.attempt_id)||[];list.push(row);attempts.set(row.attempt_id,list);}
+ return <section className="admin-brief" aria-label="Request lifecycle coverage"><h4>Request lifecycle coverage</h4><p className="data-note">Per-attempt server checkpoints. Missing means not observed, including older or disabled capture. Response ready is not network delivery.</p>
+ {attempts.size?[...attempts].map(([id,events])=><div key={id}><h5>Attempt {id.slice(0,12)}</h5><div className="admin-dispatch-grid">{checkpoints.map(([stage,label])=>{const event=events.find(row=>row.stage===stage);return <div key={stage}><strong>{label}</strong><p>{event?String(event.outcome).replaceAll("_"," "):"Not recorded"}</p>{event?.duration_ms!=null&&<small>{formatInteger(event.duration_ms)} ms</small>}</div>;})}</div></div>):<p>No retained foreground trace.</p>}
+ <h5>Client observations since submission</h5><div className="admin-dispatch-grid">{[["first_event_ms","First stream event"],["first_content_ms","First content"],["result_received_ms","Result available to client"],["applied_ms","Applied to client state"]].map(([key,label])=><div key={key}><strong>{label}</strong><p>{client[key]==null?"Not recorded":formatInteger(client[key])+" ms"}</p></div>)}</div>
+ <p className="data-note">Client-reported elapsed timings are not server-clock measurements or proof that a human saw the answer. A recovered response may have arrived through status polling.</p></section>;
+}
+
 function RequestCheckpointTrace({data,requestId}){
  const reports=data.sources||{},journal=reports.durable_execution_journal,boundaryKeys=["subsystem_boundaries","failed_chat_boundaries","failed_workflow_boundaries"];
  const boundaries=boundaryKeys.flatMap(key=>(reports[key]?.rows||[]).map(row=>({...row,evidence_source:key})));
@@ -874,6 +887,7 @@ function RequestInvestigation({data,requestId,choose,askAboutRequest}){
  <p className="data-note">Exact dispatch markers identify harness attempts, not confirmed provider effects or unique retry attempts. Missing markers are not counted as zero total calls. {formatInteger(dispatch.correlated_without_dispatch_marker)} correlated operation IDs without dispatch markers; {formatInteger(dispatch.unlinked_callback_rows)} unlinked callback rows; {formatInteger(dispatch.unlinked_dispatch_rows)} unlinked dispatch marker rows. {reports.tool_activity_summary?.partial_sources?"Partial sources.":""}</p>
  {dispatch.observed_dispatch_ids>0&&<div className="admin-dispatch-grid"><div><strong>Observed dispatch disposition</strong><p>{formatInteger(dispatch.returned_dispatches)} returned · {formatInteger(dispatch.failed_dispatches)} failed · {formatInteger(dispatch.denied_dispatches)} denied · {formatInteger(dispatch.approval_required_dispatches)} approval · {formatInteger(dispatch.unknown_dispatches)} unknown · {formatInteger(dispatch.cancelled_dispatches)} cancelled</p></div><div><strong>Observed capability domain</strong><p>{formatInteger(dispatch.native_dispatches)} native · {formatInteger(dispatch.mcp_dispatches)} MCP · {formatInteger(dispatch.computer_dispatches)} Computer · {formatInteger(dispatch.mixed_or_unclassified_dispatches)} mixed/unclassified</p></div></div>}
  <p className="data-note">{known.length} of {inferred.length} returned calls have known costs; {tokenRows.length} have recorded total tokens. Values may be partial and exclude infrastructure or external service charges.</p>{workflows.length>0&&<details className="admin-details"><summary>See related workflow states</summary><EvidenceTable title="Related workflow evidence" report={reports.workflows}/></details>}</section>
+ <RequestLifecycleCoverage reports={reports}/>
  <StructuredRequestTrace key={requestId} report={reports.structured_request_trace}/>
  <RequestOperationIssues reports={reports}/>
  <RequestCheckpointTrace key={requestId} data={data} requestId={requestId}/>

@@ -699,8 +699,10 @@ def test_real_postgres_delivery_activity_and_alert_projections():
             ack=await db.fetchrow(DELIVERY_REQUEST,rid)
             assert 59000<=ack["admission_to_ack_ms"]<=61000
             assert (await db.fetchrow(DELIVERY_COVERAGE))["client_acknowledgments"]==1
-            await db.execute("""UPDATE dz_first_party_chat_requests SET client_delivery_metrics='{"first_delta_ms":100,"applied_ms":200,"visible_at_apply":true}' WHERE request_id=$1""",rid)
-            assert (await db.fetchrow(CLIENT_TIMINGS,rid))["first_content_ms"]==100
+            await db.execute("""UPDATE dz_first_party_chat_requests SET client_delivery_metrics='{"first_event_ms":20,"first_delta_ms":100,"result_received_ms":180,"applied_ms":200,"visible_at_apply":true}' WHERE request_id=$1""",rid)
+            timings=await db.fetchrow(CLIENT_TIMINGS,rid)
+            assert timings["first_content_ms"]==100
+            assert timings["first_event_ms"]==20 and timings["result_received_ms"]==180
             assert (await db.fetchrow(CLIENT_TIMING_COVERAGE))["p95_applied_ms"]==200
             assert (await db.fetchrow(VOICE_CORRELATION))["with_owner_origin_key"]==1
             assert len(await db.fetch(ACTIVITY_CHAT))==2

@@ -1,5 +1,7 @@
 # DragonZpyder React frontend
 
+Admin request investigations show per-attempt lifecycle coverage independently from client first event, first content, result availability and applied timestamps measured since submit. Missing values are explicitly unknown.
+
 React 19 + Vite 7 with Node.js 22 as the build-time toolchain. FastAPI
 continues to serve the compiled frontend and private APIs in production.
 

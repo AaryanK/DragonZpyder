@@ -1265,6 +1265,10 @@ AND occurred_at>=now()-interval '30 days'
 
 CLIENT_TIMINGS = """
 SELECT request_id,client_received_at,
+       CASE WHEN client_delivery_metrics->>'first_event_ms' ~ '^[0-9]{1,7}$'
+            THEN (client_delivery_metrics->>'first_event_ms')::integer END AS first_event_ms,
+       CASE WHEN client_delivery_metrics->>'result_received_ms' ~ '^[0-9]{1,7}$'
+            THEN (client_delivery_metrics->>'result_received_ms')::integer END AS result_received_ms,
        CASE WHEN client_delivery_metrics->>'first_delta_ms' ~ '^[0-9]{1,7}$'
             THEN (client_delivery_metrics->>'first_delta_ms')::integer END AS first_content_ms,
        CASE WHEN client_delivery_metrics->>'applied_ms' ~ '^[0-9]{1,7}$'

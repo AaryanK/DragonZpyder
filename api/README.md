@@ -1,5 +1,7 @@
 # api
 
+The fixed Personal chat/stream entrypoints create an optional early semantic collector in memory, reused only after authenticated ledger admission; see the structured trace rollout document.
+
 Browser authentication uses the shared [auth dependency](auth/README.md); identity remains authoritative for sessions.
 
 The API lifespan initializes the bounded [native HTTP event observer](agent_platform/native_api_events.py) only with the existing native event gate and storage ready. Its ASGI middleware uses registered Personal and reviewed first-party Apps route templates, the trusted browser principal, and successful final responses. It does not observe private service identities or capture request/response content.

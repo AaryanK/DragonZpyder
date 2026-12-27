@@ -1,5 +1,9 @@
 # Implementation and execution flows
 
+## Foreground request lifecycle telemetry
+
+The optional structured trace follows admitted foreground chat/stream from API ingress through parsing, authentication, preflight, ledger reservation, journal setup, execution, result persistence and response readiness; the existing browser delivery receipt adds first adapter event and result availability. Admin renders server attempt checkpoints and separately measured client timings. Unadmitted HTTP errors still use the existing error journal; no content capture, new permissions, or production activation. See [structured trace](../first-party-structured-trace.md).
+
 ## Production Personal voice synthesis
 
 An authenticated voice session fetches a committed answer segment through the existing speech endpoint. The API fences the attempt in PostgreSQL before invoking the provider gateway. When `DRAGONZPYDER_OPENROUTER_FISH_TTS=1` in production, the gateway maps the validated speech request to `fish-audio/s3-pro` with the Fish provider pinned; it returns bounded MP3-signature audio as `audio/mpeg` after writing the usage record, including valid generic binary responses. A rejected media payload is recorded as a failed generation, not a successful playback. The existing OpenRouter key, Whisper transcription, canonical agent execution, and voice clients are reused. See the [voice rollout and verification steps](../voice-conversational-rollout.md).

@@ -362,6 +362,13 @@ app.include_router(mcp_connection_router)
 
 @app.middleware("http")
 async def headers(request: Request, call_next):
+    # Only fixed Personal chat routes; no untrusted header or body identity.
+    # This in-memory observation is persisted later only after owner admission.
+    if request.method=="POST" and request.url.path in ("/v2/personal/chat","/v2/personal/chat/stream"):
+        from agent_platform.request_trace import TraceEvents, enabled as structured_trace_enabled
+        if structured_trace_enabled():
+            request.state.dz_ingress_trace=TraceEvents()
+            request.state.dz_ingress_trace.lifecycle("api_ingress","attempted")
     # Direct native/bridge calls bypass the browser proxy. Bound the JSON body
     # before FastAPI parses base64; require length framing for audio turns.
     if request.method=="POST" and re.fullmatch(r"/v2/personal/voice/(?:sessions|openrouter)/[0-9a-f-]{36}/turn",request.url.path):

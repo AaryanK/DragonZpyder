@@ -1,4 +1,17 @@
 # Tracked file inventory
+
+## Foreground request lifecycle observation
+
+- [`api/main.py`](../../api/main.py) — At exact foreground Personal chat/stream API entry, initialize optional privacy-minimal in-memory trace before route parsing; no request data, new network write or unauthorized durable trace.
+- [`api/agent_platform/request_trace.py`](../../api/agent_platform/request_trace.py) — Add fixed lifecycle stages and fail-open duration recorder using existing monotonic collector and reviewed metadata projection; reuse existing event schema, limits and journal.
+- [`api/agent_platform/first_party_chat.py`](../../api/agent_platform/first_party_chat.py) — Transfer early collector through authentication and foreground admission into existing owner-bound journal; measure preflight, ledger reservation, journal initialization, persistence and server response readiness. Accept bounded ordered optional browser first-event/result-available metrics in existing authenticated idempotent delivery receipt.
+- [`api/admin_evidence.py`](../../api/admin_evidence.py) — Project two reviewed numeric client delivery checkpoints by existing exact unique request/owner scope; structured stages reuse shared allowlist. Older clients remain unknown.
+- [`api/tests/test_first_party_request_ledger.py`](../../api/tests/test_first_party_request_ledger.py) — Exercise early admitted trace order and durations, no replay, owner-scoped delivery and invalid timing order with synthetic fixtures.
+- [`api/tests/test_request_trace.py`](../../api/tests/test_request_trace.py) — Exercise monotonic lifecycle offsets, fixed stage privacy and fail-open recording without paid provider calls.
+- [`api/tests/test_admin_evidence.py`](../../api/tests/test_admin_evidence.py) — Extend disposable PostgreSQL client timing projection fixture to assert first event and result receipt; live DB verification pending.
+- [`web/frontend/src/workspace-controller.js`](../../web/frontend/src/workspace-controller.js) — Measure first adapter event and returned result on the same client monotonic clock as existing first delta and apply receipt; no extra network call or permission change.
+- [`web/frontend/src/admin.jsx`](../../web/frontend/src/admin.jsx) — Add explicit per-attempt lifecycle coverage and separately displayed client-relative events, unknown for missing coverage; do not infer delivery or causality from server response readiness.
+
 ## Optional frontend session diagnostics
 
 - [`api/agent_platform/frontend_diagnostics.py`](../../api/agent_platform/frontend_diagnostics.py) — Authenticate Personal owner and CSRF through existing resolver; default-off, server-issued sessions, typed metadata, bounded transactional admission and revocation, exact owner-linkage, existing worker retention.
