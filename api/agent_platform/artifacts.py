@@ -6,6 +6,7 @@ untrusted data and may appear in its conversation checkpoints.
 """
 from __future__ import annotations
 
+from service_trace_hooks import traced_operation
 import base64
 import hashlib
 import json
@@ -136,6 +137,7 @@ def _decrypt(enc, row, owner, file_id, ciphertext):
     return data
 
 
+@traced_operation("artifact.put")
 async def put(db, *, owner, name, mime, data, direction="upload", run_id=None, artifact_id=None, publish_library_event=False, internal_preview=False, review_parent=None, revision_parent=None, library_revision_parent=None):
     enc=cipher()
     name=filename(name)
@@ -268,6 +270,7 @@ async def put(db, *, owner, name, mime, data, direction="upload", run_id=None, a
         raise HTTPException(503,"Artifact publication unconfirmed") from None
 
 
+@traced_operation("artifact.read")
 async def get(db, *, owner, file_id):
     enc=cipher()
     row=await db.fetchrow("SELECT * FROM dz_agent_artifacts WHERE owner_id=$1 AND id=$2 AND storage_state='ready'",owner,file_id)
@@ -402,6 +405,7 @@ async def get_for_run(db, *, owner, file_id, selected_ids, run_id, conversation_
     return await get(db, owner=owner, file_id=file_id)
 
 
+@traced_operation("artifact.delete")
 async def delete(db, *, owner, file_id, expected_sha256=None):
     cipher()
     async with db.transaction():
@@ -439,6 +443,7 @@ async def delete(db, *, owner, file_id, expected_sha256=None):
         raise HTTPException(503,"Artifact deletion unconfirmed") from None
 
 
+@traced_operation("artifact.describe")
 async def describe(db, *, owner, ids):
     cipher()
     if not ids:

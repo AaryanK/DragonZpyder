@@ -500,7 +500,7 @@ def test_browser_ack_is_owner_scoped_completed_and_idempotent(ledger,monkeypatch
             assert "owner_id=$1 AND request_id=$2 AND status='completed'" in sql
             if args:
                 assert "client_delivery_metrics=coalesce" in sql
-                assert json.loads(args[0])=={"first_delta_ms":12,"applied_ms":30,"visible_at_apply":True}
+                assert json.loads(args[0])=={"first_event_ms":5,"first_delta_ms":12,"result_received_ms":25,"applied_ms":30,"visible_at_apply":True}
             assert "coalesce(client_received_at,now())" in sql
             assert "updated_at" not in sql
             calls.append((owner,request_id))
@@ -509,11 +509,14 @@ def test_browser_ack_is_owner_scoped_completed_and_idempotent(ledger,monkeypatch
         assert await native.acknowledge_delivery(rid,object())=={"recorded":True}
         assert await native.acknowledge_delivery(rid,object())=={"recorded":True}
         import json
-        assert await native.acknowledge_delivery(rid,object(),native.DeliveryMetrics(first_delta_ms=12,applied_ms=30,visible_at_apply=True))=={"recorded":True}
+        assert await native.acknowledge_delivery(rid,object(),native.DeliveryMetrics(first_event_ms=5,first_delta_ms=12,result_received_ms=25,applied_ms=30,visible_at_apply=True))=={"recorded":True}
         assert len(calls)==3
         with pytest.raises(HTTPException) as invalid:
             await native.acknowledge_delivery(rid,object(),native.DeliveryMetrics(first_delta_ms=40,applied_ms=30))
         assert invalid.value.status_code==422
+        with pytest.raises(HTTPException) as invalid_result:
+            await native.acknowledge_delivery(rid,object(),native.DeliveryMetrics(first_event_ms=20,result_received_ms=10,applied_ms=30))
+        assert invalid_result.value.status_code==422
         assert native._owner.await_args.kwargs["changing"] is True
         monkeypatch.setattr(native,"_owner",AsyncMock(return_value="owner-b"))
         with pytest.raises(HTTPException) as wrong_owner:
@@ -923,11 +926,17 @@ def test_admitted_request_trace_preserves_scope_and_no_replay(ledger,monkeypatch
     async def run():
         rid=uuid4()
         payload=native.ChatInput(message="PRIVATE TRACE INPUT",request_id=rid)
-        await native.chat(payload,object())
+        from types import SimpleNamespace
+        from agent_platform.request_trace import TraceEvents
+        ingress=TraceEvents()
+        ingress.lifecycle("api_ingress","attempted")
+        await native.chat(payload,SimpleNamespace(state=SimpleNamespace(dz_ingress_trace=ingress)))
         await native.chat(payload,object()) # durable readback, no second dispatch
         assert invocations==[rid] and trace_context.get() is None
         assert [row["stage"] for row in captured]==[
-            "request_admission","representation_prepared","objective_outcome","ledger_persistence","scope_final"]
-        assert captured[2]["metadata"]=={"status":"completed","objective_verified":False}
+            "api_ingress","request_parsed","request_authentication","request_preflight","request_ledger_reservation","journal_initialization",
+            "request_admission","representation_prepared","objective_outcome","ledger_persistence","response_ready","scope_final"]
+        assert all(row["duration_ms"] is not None for row in captured if row["stage"] in {"request_authentication","request_preflight","request_ledger_reservation","journal_initialization","ledger_persistence"})
+        assert captured[8]["metadata"]=={"status":"completed","objective_verified":False}
         assert "PRIVATE TRACE INPUT" not in str(captured)
     asyncio.run(run())

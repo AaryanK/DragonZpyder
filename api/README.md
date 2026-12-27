@@ -1,5 +1,7 @@
 # api
 
+The fixed Personal chat/stream entrypoints create an optional early semantic collector in memory, reused only after authenticated ledger admission; see the structured trace rollout document.
+
 Browser authentication uses the shared [auth dependency](auth/README.md); identity remains authoritative for sessions.
 
 The API lifespan initializes the bounded [native HTTP event observer](agent_platform/native_api_events.py) only with the existing native event gate and storage ready. Its ASGI middleware uses registered Personal and reviewed first-party Apps route templates, the trusted browser principal, and successful final responses. It does not observe private service identities or capture request/response content.
@@ -62,3 +64,7 @@ Admin Configuration compares reviewed source gate names with API/Web process sta
 Add a first-page coverage overview with independent provider checks, GitHub develop tracked-tree inventory with filtering and pagination, optional deployed commit metadata, runtime API literal gate references, bounded campaign tags and optional local MMDB country lookup. Countries are coarse estimates from Railway edge logs, no external IP lookup or raw IP response; requires separately provisioned licensed MMDB path. No data mutation or paid inference by overview. Provider metadata is best effort and not proof of health. Source inventory is not exhaustive behavioral proof. CI and live checks pending.
 
 V4 secondary pages: Memory, Approvals and Customize use existing authorized operations; settings uses responsive card layout. Personal project folders are owner-scoped, additive PostgreSQL storage with authenticated CRUD and assignment; folder deletion preserves conversations; no folder-based execution authority. CI and production checks pending.
+
+## Cross-service trace journal
+
+With the existing structured-trace flag explicitly enabled, Web assigns edge and proxy identities, signs the private API parent, and asynchronously batches metadata into the API-owned journal. API ASGI captures arrival, response headers, first body and terminal send/disconnect; reviewed OTel spans correlate admission, inference, voice, MCP, research, storage, durable worker wake/scheduling, DAG and Computer operations. Worker batches use existing private worker auth; Computer evidence is a verified nonce-bound response receipt. Admin can query exact trace IDs and request-linked workflow goals. The seven-day journal is bounded and best-effort, not an audit ledger: queue loss, reboot, external provider internals, pre-edge network, and unconsented client events remain unknown. Enabling the journal records reviewed OTel spans without sampling; configured external export also receives those spans. No payload capture or tool authorization expansion. CI/live verification pending.

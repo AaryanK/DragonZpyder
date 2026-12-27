@@ -1,4 +1,57 @@
 # Tracked file inventory
+
+- [`api/service_trace_hooks.py`](../../api/service_trace_hooks.py) — Lazy optional instrumentation for modules reused in SDK-only test/operator runtimes.
+
+## Cross-service qualification follow-up
+
+- [`.github/workflows/dragonzpyder-api.yml`](../../.github/workflows/dragonzpyder-api.yml) — Run service-journal regressions in regular and disposable PostgreSQL CI.
+- [`.github/workflows/web.yml`](../../.github/workflows/web.yml) — Run Web edge trace regressions in Web CI.
+- [`api/identity/http_bridge.py`](../../api/identity/http_bridge.py) — Allow isolated identity operator runtime without optional OTel installed.
+- [`api/tests/test_service_telemetry.py`](../../api/tests/test_service_telemetry.py) — Verify journal SQL in temporary PostgreSQL schema, deduplication, exact goal link and ambiguous owner denial.
+
+## Cross-service trace journal
+
+- [`api/service_telemetry.py`](../../api/service_telemetry.py) — Metadata-only bounded trace queue, authenticated producer validation, seven-day indexed journal and ASGI checkpoints; no payload or authorization changes.
+- [`api/admin_evidence.py`](../../api/admin_evidence.py) — Expose bounded exact trace, group and unique owner-linked request/goal evidence with missing-source semantics.
+- [`api/admin_records.py`](../../api/admin_records.py) — Prepare additive trace journal alongside existing admin evidence schema.
+- [`api/agent_platform/artifacts.py`](../../api/agent_platform/artifacts.py) — Trace create, read, describe and delete boundaries without content or authority changes.
+- [`api/agent_platform/computer.py`](../../api/agent_platform/computer.py) — Measure readiness and MCP calls; admit remote runner receipt only after nonce-bound signature validation.
+- [`api/agent_platform/first_party_chat.py`](../../api/agent_platform/first_party_chat.py) — Trace conversation DB scope and exact committed request admission; preserve root correlation.
+- [`api/agent_platform/hatchet_cron.py`](../../api/agent_platform/hatchet_cron.py) — Observe background cron wake and propagate trusted worker trace.
+- [`api/agent_platform/hatchet_library_events.py`](../../api/agent_platform/hatchet_library_events.py) — Observe event dispatch and propagate trusted worker trace.
+- [`api/agent_platform/jobs.py`](../../api/agent_platform/jobs.py) — Observe background gateway job dispatch.
+- [`api/agent_platform/mcp_managed_catalog.py`](../../api/agent_platform/mcp_managed_catalog.py) — Trace existing catalog discovery, describe and invocation without arguments.
+- [`api/agent_platform/native_canary.py`](../../api/agent_platform/native_canary.py) — Trace existing native canary wake.
+- [`api/agent_platform/native_dag.py`](../../api/agent_platform/native_dag.py) — Mark caught DAG node failures as failed spans, preserving existing attempt fences.
+- [`api/agent_platform/native_workflows.py`](../../api/agent_platform/native_workflows.py) — Observe schedules, serial phases and worker maintenance/wake boundaries; retain scheduling links.
+- [`api/agent_platform/openrouter_voice.py`](../../api/agent_platform/openrouter_voice.py) — Link reviewed voice lifecycle checkpoints to canonical request identity.
+- [`api/agent_platform/operly_workflow_dispatch.py`](../../api/agent_platform/operly_workflow_dispatch.py) — Observe periodic Operly dispatch boundary, not external execution internals.
+- [`api/agent_platform/web_research.py`](../../api/agent_platform/web_research.py) — Observe external research search and fetch boundaries without query or URLs.
+- [`api/agent_platform/worker.py`](../../api/agent_platform/worker.py) — Start and stop independent background trace exporter.
+- [`api/identity/http_bridge.py`](../../api/identity/http_bridge.py) — Observe restricted identity DB scope without storing credentials or queries.
+- [`api/main.py`](../../api/main.py) — Install ASGI journal middleware, additive writer lifecycle, authenticated bounded producer ingestion and admin reads.
+- [`api/observability.py`](../../api/observability.py) — Reuse actual OTel IDs for reviewed spans, configurable journal sampling and safe async boundary instrumentation.
+- [`api/provider_gateway.py`](../../api/provider_gateway.py) — Use current trusted propagation context instead of arbitrary incoming parent headers.
+- [`apps/sandbox_runner/server.mjs`](../../apps/sandbox_runner/server.mjs) — Return nonce-bound signed metadata receipt for authenticated runner calls; record response readiness, not client delivery.
+- [`apps/sandbox_runner/trace_export.mjs`](../../apps/sandbox_runner/trace_export.mjs) — Include MCP runner operation in reviewed export categories.
+- [`web/frontend/src/admin.jsx`](../../web/frontend/src/admin.jsx) — Add trace search, exact trace navigation and request-linked service observations.
+- [`web/main.py`](../../web/main.py) — Install Web edge instrumentation, authenticated private propagation and independent exporter; reject forged parent headers.
+- [`web/backend/telemetry.py`](../../web/backend/telemetry.py) — Bounded Web-owned edge and proxy span observations, private HMAC propagation and independent batch exporter.
+- [`api/tests/test_service_telemetry.py`](../../api/tests/test_service_telemetry.py) — Synthetic tests of trace identity, metadata validation, parent proof, and ASGI streaming lifecycle.
+- [`web/tests/test_service_telemetry.py`](../../web/tests/test_service_telemetry.py) — Synthetic test of Web-generated trace, signed handoff, and streaming observations.
+
+## Foreground request lifecycle observation
+
+- [`api/main.py`](../../api/main.py) — At exact foreground Personal chat/stream API entry, initialize optional privacy-minimal in-memory trace before route parsing; no request data, new network write or unauthorized durable trace.
+- [`api/agent_platform/request_trace.py`](../../api/agent_platform/request_trace.py) — Add fixed lifecycle stages and fail-open duration recorder using existing monotonic collector and reviewed metadata projection; reuse existing event schema, limits and journal.
+- [`api/agent_platform/first_party_chat.py`](../../api/agent_platform/first_party_chat.py) — Transfer early collector through authentication and foreground admission into existing owner-bound journal; measure preflight, ledger reservation, journal initialization, persistence and server response readiness. Accept bounded ordered optional browser first-event/result-available metrics in existing authenticated idempotent delivery receipt.
+- [`api/admin_evidence.py`](../../api/admin_evidence.py) — Project two reviewed numeric client delivery checkpoints by existing exact unique request/owner scope; structured stages reuse shared allowlist. Older clients remain unknown.
+- [`api/tests/test_first_party_request_ledger.py`](../../api/tests/test_first_party_request_ledger.py) — Exercise early admitted trace order and durations, no replay, owner-scoped delivery and invalid timing order with synthetic fixtures.
+- [`api/tests/test_request_trace.py`](../../api/tests/test_request_trace.py) — Exercise monotonic lifecycle offsets, fixed stage privacy and fail-open recording without paid provider calls.
+- [`api/tests/test_admin_evidence.py`](../../api/tests/test_admin_evidence.py) — Extend disposable PostgreSQL client timing projection fixture to assert first event and result receipt; live DB verification pending.
+- [`web/frontend/src/workspace-controller.js`](../../web/frontend/src/workspace-controller.js) — Measure first adapter event and returned result on the same client monotonic clock as existing first delta and apply receipt; no extra network call or permission change.
+- [`web/frontend/src/admin.jsx`](../../web/frontend/src/admin.jsx) — Add explicit per-attempt lifecycle coverage and separately displayed client-relative events, unknown for missing coverage; do not infer delivery or causality from server response readiness.
+
 ## Optional frontend session diagnostics
 
 - [`api/agent_platform/frontend_diagnostics.py`](../../api/agent_platform/frontend_diagnostics.py) — Authenticate Personal owner and CSRF through existing resolver; default-off, server-issued sessions, typed metadata, bounded transactional admission and revocation, exact owner-linkage, existing worker retention.

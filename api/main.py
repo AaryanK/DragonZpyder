@@ -107,12 +107,15 @@ async def lifespan(app: FastAPI):
     await parent_budget.open()
     log.warning("Atomic parent-budget gateway status=%s",
                 "ready" if parent_budget.active else "disabled")
+    admin_trace_writer=None
     app.state.admin_records_ready=False
     if len(os.getenv("DRAGONZPYDER_ADMIN_TOKEN",""))>=40:
         try:
             from admin_records import prepare
             await prepare()
             app.state.admin_records_ready=True
+            from service_telemetry import drain,enabled as trace_enabled
+            if trace_enabled():admin_trace_writer=asyncio.create_task(drain())
         except Exception:
             log.warning("Admin records storage unavailable; ordinary API unaffected")
     agent_runtime = None
@@ -314,6 +317,9 @@ async def lifespan(app: FastAPI):
                 modular_cleanup.cancel()
                 await asyncio.gather(voice_cleanup, modular_cleanup, return_exceptions=True)
     finally:
+        if admin_trace_writer is not None:
+            admin_trace_writer.cancel()
+            await asyncio.gather(admin_trace_writer,return_exceptions=True)
         await native_api_events.close()
         if mcp_pool is not None:
             await mcp_pool.close()
@@ -362,6 +368,13 @@ app.include_router(mcp_connection_router)
 
 @app.middleware("http")
 async def headers(request: Request, call_next):
+    # Only fixed Personal chat routes; no untrusted header or body identity.
+    # This in-memory observation is persisted later only after owner admission.
+    if request.method=="POST" and request.url.path in ("/v2/personal/chat","/v2/personal/chat/stream"):
+        from agent_platform.request_trace import TraceEvents, enabled as structured_trace_enabled
+        if structured_trace_enabled():
+            request.state.dz_ingress_trace=TraceEvents()
+            request.state.dz_ingress_trace.lifecycle("api_ingress","attempted")
     # Direct native/bridge calls bypass the browser proxy. Bound the JSON body
     # before FastAPI parses base64; require length framing for audio turns.
     if request.method=="POST" and re.fullmatch(r"/v2/personal/voice/(?:sessions|openrouter)/[0-9a-f-]{36}/turn",request.url.path):
@@ -371,7 +384,7 @@ async def headers(request: Request, call_next):
         if int(length)>7_700_000:
             return JSONResponse({"detail":"Voice utterance exceeds bound"},status_code=413,headers={"cache-control":"no-store"})
     from admin_records import area_for,should_record,record,log_event
-    eligible=request.url.path!="/internal/admin/error-event"
+    eligible=request.url.path not in ("/internal/admin/error-event","/internal/admin/service-trace")
     async def observe_error(status,category):
         if not eligible or not should_record(status):
             return
@@ -397,6 +410,8 @@ async def headers(request: Request, call_next):
 
 
 app.add_middleware(native_api_events.NativeApiEventMiddleware)
+from service_telemetry import ServiceTraceMiddleware
+app.add_middleware(ServiceTraceMiddleware)
 
 def denied(status: int, message: str, *, code: str | None = None) -> JSONResponse:
     return JSONResponse({"error": {"message": message, "type": "dragonzpyder_inference_error", "code": code if code is not None else status}}, status_code=status)
@@ -840,6 +855,25 @@ async def _inference(prefix: str, request: Request, stream_sink=None):
         return JSONResponse({"status": "created", "job_id": item["job_id"],
                              "atomic_gateway_enforced": True})
 
+    if path == "/internal/admin/service-trace":
+        worker_token=os.getenv("DRAGONZPYDER_NATIVE_DURABLE_WORKER_TOKEN","")
+        worker=len(worker_token)>=40 and hmac.compare_digest(request.headers.get("authorization",""),"Bearer "+worker_token)
+        service="web" if admin_authorized(request) else "worker" if worker else None
+        if service is None:return denied(403,"Dedicated telemetry producer required")
+        if request.method!="POST":return denied(405,"POST required")
+        from service_telemetry import persist,enabled as trace_enabled
+        if not trace_enabled() or not getattr(request.app.state,"admin_records_ready",False):
+            return denied(503,"Service trace unavailable")
+        try:
+            raw=bytearray()
+            async for chunk in request.stream():
+                raw.extend(chunk)
+                if len(raw)>128000:return denied(413,"Trace batch too large")
+            await persist(json.loads(raw),service)
+        except (ValueError,TypeError,AttributeError,KeyError):
+            return denied(400,"Invalid trace batch")
+        except Exception:return denied(503,"Trace persistence unavailable")
+        return JSONResponse({"recorded":True})
     if path == "/internal/admin/error-event":
         if not admin_authorized(request):
             return denied(401,"Admin service authentication required")
@@ -960,7 +994,7 @@ async def _inference(prefix: str, request: Request, stream_sink=None):
         if request.method != "GET":
             return denied(405, "Method not allowed")
         view = request.query_params.get("view", "coverage")
-        if view not in {"catalog", "recent", "request", "conversation", "coverage", "tools", "workflows", "product", "incidents", "hatchet", "resources", "costs", "capabilities", "live", "delivery", "alerts", "invoices", "analytics", "errors", "error_group", "mcp", "owner_ops", "owner_requests", "frontend_sessions", "frontend_session"}:
+        if view not in {"catalog", "recent", "request", "conversation", "coverage", "tools", "workflows", "product", "incidents", "hatchet", "resources", "costs", "capabilities", "live", "delivery", "alerts", "invoices", "analytics", "errors", "error_group", "mcp", "owner_ops", "owner_requests", "frontend_sessions", "frontend_session", "service_traces", "service_trace"}:
             return denied(400, "Invalid evidence view")
         origin_id = None
         if view in {"request","frontend_session"}:
@@ -990,6 +1024,10 @@ async def _inference(prefix: str, request: Request, stream_sink=None):
                 options["filters"]=owner_operation_reference_filters(request.query_params)
             except (ValueError,TypeError):
                 return denied(400,"Invalid owner reference")
+        if view=="service_trace":
+            from service_telemetry import hex_id
+            if not (trace_ref:=hex_id(request.query_params.get("trace_id"),32)):return denied(400,"Invalid trace ID")
+            options["filters"]=trace_ref
         if view=="mcp": options["request"]=request
         return JSONResponse(await evidence(ledger, view, origin_id, **options),
                             headers={"cache-control": "no-store"})

@@ -152,3 +152,45 @@ still count. Start rechecks the same guard under its original locks and
 returns a fixed reason plus Retry-After on daily exhaustion. The surface
 checks admission before microphone acquisition and never automatically
 retries a session after denial.
+
+
+## Foreground end-to-end lifecycle increment
+
+The exact Personal chat and chat/stream API middleware records an in-memory
+ingress checkpoint before request parsing. Successful parsing and browser
+authentication, preflight, durable ledger reservation, journal initialization,
+existing execution stages, response ledger persistence and response readiness
+carry a single collector clock into the existing owner/request/attempt journal.
+No durable early record is produced for malformed, rejected, replayed, or
+non-ledger traffic; a crash before admission can lose early observations.
+Direct voice/recovery callers get preflight/reservation checkpoints when
+ledger-backed, not fake browser-auth or ingress checkpoints. No new storage
+table, exporter, model call or payload capture is introduced. Result readiness
+is before final journal flush/HTTP serialization and does not imply delivery.
+The existing authenticated delivery receipt now optionally reports first
+adapter event and result available, on the same monotonic clock as first
+content and state application; values are bounded and ordered. Polling
+recovery can contribute to result availability. Client timing cannot be
+used as server time or as proof of human perception. Admin separately
+displays per-attempt server checkpoint coverage and client-relative timings.
+
+### Next qualification increments (not implemented here)
+
+1. Correlate trusted edge/web proxy and API request identities, including
+   denied/malformed requests without exposing untrusted IDs as owner identity.
+   Record response-body completion/disconnect and proxy/network intervals.
+2. Propagate actual trace context across worker/Hatchet enqueue/lease/start,
+   DAG dependencies, retries, MCP discovery/auth/dispatch/readback, Computer
+   wake/allocate/execute/release, gateway provider connect/first byte/finish,
+   and artifact/stores with exact attempt and operation references.
+3. Trace voice admission, STT, canonical request, TTS, first audio, playback
+   completion and interruption across web/Android; preserve separate user
+   consent for optional client metadata. Never infer playback from TTS success.
+4. Expose capture health: per-producer coverage, truncation/drops,
+   persistence delay, retention, missing required checkpoints, and per-route
+   missing-evidence denominators. Add causal graphs and deployment comparisons
+   only from actual recorded links; protect payloads and avoid high-cardinality
+   metrics labels.
+5. Verify fixture and disposable DB end-to-end flows, real authorized
+   production canaries, and telemetry overhead/retention budgets before
+   enabling any new capture. Preserve current flags and privacy policies.

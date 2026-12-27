@@ -924,6 +924,8 @@ async def _run_node(goal, claim, app_state=None):
         except Exception:
             error="dag_node_failed" if pure_phase(phase) or execution_started_at is None else "dag_effect_outcome_unconfirmed"
         if error:
+            from opentelemetry.trace import Status, StatusCode
+            span.set_status(Status(StatusCode.ERROR))
             span.set_attribute("dragonzpyder.error_code",error)
         async with native._conversation_db() as db:
             async with db.transaction():

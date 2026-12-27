@@ -120,33 +120,41 @@ async def _restricted_identity_role(conn):
 
 @asynccontextmanager
 async def _identity_db():
-    dsn = os.getenv("DRAGONZPYDER_IDENTITY_DATABASE_URL", "")
-    if not dsn or not dsn.startswith(("postgresql://", "postgres://")):
-        raise HTTPException(503, "Identity database not configured")
-    # A Railway Postgres template initially exposes a superuser DATABASE_URL.
-    # It may install the schema, but it must NEVER become the live identity
-    # application's production credential. Separate roles and GRANTs are needed.
-    if os.getenv("RAILWAY_ENVIRONMENT_NAME", "").lower() == "production":
-        try:
-            user = urlsplit(dsn).username
-        except ValueError:
-            raise HTTPException(503, "Invalid identity database URL") from None
-        if user != "dz_identity_api":
-            raise HTTPException(503, "Restricted identity database role required")
-    # Dedicated identity DB role; never reuse the model gateway DB credentials.
+    # The standalone identity operator image has no OTel dependency.
     try:
-        conn = await asyncpg.connect(dsn=dsn, timeout=5, command_timeout=8)
-    except (OSError, asyncpg.PostgresError, TimeoutError):
-        raise HTTPException(503, "Identity database unavailable") from None
-    try:
+        from observability import active_operation
+        scope=active_operation("storage.identity")
+    except ImportError:
+        from contextlib import nullcontext
+        scope=nullcontext()
+    with scope:
+        dsn = os.getenv("DRAGONZPYDER_IDENTITY_DATABASE_URL", "")
+        if not dsn or not dsn.startswith(("postgresql://", "postgres://")):
+            raise HTTPException(503, "Identity database not configured")
+        # A Railway Postgres template initially exposes a superuser DATABASE_URL.
+        # It may install the schema, but it must NEVER become the live identity
+        # application's production credential. Separate roles and GRANTs are needed.
         if os.getenv("RAILWAY_ENVIRONMENT_NAME", "").lower() == "production":
             try:
-                await _restricted_identity_role(conn)
-            except (OSError, asyncpg.PostgresError, TimeoutError):
-                raise HTTPException(503, "Restricted identity database role required") from None
-        yield conn
-    finally:
-        await conn.close()
+                user = urlsplit(dsn).username
+            except ValueError:
+                raise HTTPException(503, "Invalid identity database URL") from None
+            if user != "dz_identity_api":
+                raise HTTPException(503, "Restricted identity database role required")
+        # Dedicated identity DB role; never reuse the model gateway DB credentials.
+        try:
+            conn = await asyncpg.connect(dsn=dsn, timeout=5, command_timeout=8)
+        except (OSError, asyncpg.PostgresError, TimeoutError):
+            raise HTTPException(503, "Identity database unavailable") from None
+        try:
+            if os.getenv("RAILWAY_ENVIRONMENT_NAME", "").lower() == "production":
+                try:
+                    await _restricted_identity_role(conn)
+                except (OSError, asyncpg.PostgresError, TimeoutError):
+                    raise HTTPException(503, "Restricted identity database role required") from None
+            yield conn
+        finally:
+            await conn.close()
 
 
 @router.post("/authorize", include_in_schema=False)

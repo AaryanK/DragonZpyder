@@ -907,16 +907,18 @@ async function sendMessage(message, { companion = false, fromComposer = false, w
 
   try {
     const deliveryStart=performance.now();
-    let firstDeltaMs=null;
+    let firstDeltaMs=null,firstEventMs=null;
     let preview="";
     const result = await submitViaClientAdapter(clean, requestId,{files:selectedFiles,allowComputer,allowMedia,allowDurable,workflowConfirmation,resumeRequestId,resumeIncompleteRequestId,session:requestSession,conversationId:requestConversation,executionStrategy,mcpPreference,onEvent:event=>{
       if(state.session!==requestSession)return;
+      if(firstEventMs===null)firstEventMs=Math.round(performance.now()-deliveryStart);
       if(event.type==="request_identity"&&event.request_id===requestId){bindRunConversation(run,event.conversation_id);return;}
       progress.event(event);
       if(event.type==="reset"){preview="";pending.update({content:""});}
       if(event.type==="delta"&&typeof event.text==="string"){if(firstDeltaMs===null&&event.text.length)firstDeltaMs=Math.round(performance.now()-deliveryStart);preview=(preview+event.text).slice(0,131072);pending.update({content:preview});}
       if(event.type==="phase"&&!preview&&typeof event.message==="string")pending.update({content:event.message.slice(0,300)});
     }});
+    const resultReceivedMs=Math.round(performance.now()-deliveryStart);
     if(state.session!==requestSession)return;
     if(result.conversation_id){
       if(run)bindRunConversation(run,String(result.conversation_id));
@@ -957,7 +959,7 @@ async function sendMessage(message, { companion = false, fromComposer = false, w
       clientActivity("response_applied");
       const appliedMs=Math.round(performance.now()-deliveryStart);
       diagnosticEvent("response_applied",{surface:"chat",outcome:"returned",request_id:requestId,duration_ms:appliedMs});
-      const metrics=appliedMs<=3600000?{first_delta_ms:firstDeltaMs,applied_ms:appliedMs,visible_at_apply:document.visibilityState==="visible"&&ownsView()}:{};
+      const metrics=appliedMs<=3600000?{first_event_ms:firstEventMs,first_delta_ms:firstDeltaMs,result_received_ms:resultReceivedMs,applied_ms:appliedMs,visible_at_apply:document.visibilityState==="visible"&&ownsView()}:{};
       void api("/dz/v2/personal/requests/"+encodeURIComponent(requestId)+"/delivery-receipt",{method:"POST",body:metrics}).catch(()=>{});
     }
     await Promise.all([loadConversations({ restoreLatest: !run }), refreshApprovals()]);

@@ -46,9 +46,12 @@ def main() -> None:
     worker = hatchet.worker("dragonzpyder-agent-worker", slots=2, workflows=workflows)
     from observability import setup_telemetry,shutdown_telemetry
     setup_telemetry(service_name="dragonzpyder-worker")
+    from service_telemetry import start_worker,stop_worker
+    start_worker()
     try:
         worker.start()
     finally:
+        stop_worker()
         shutdown_telemetry()
 
 

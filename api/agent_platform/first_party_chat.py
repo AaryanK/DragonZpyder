@@ -81,17 +81,19 @@ async def _owner(request: Request, *, changing: bool) -> str:
 
 @asynccontextmanager
 async def _conversation_db():
-    dsn = os.getenv("DRAGONZPYDER_AGENT_DATABASE_URL", "")
-    if not dsn.startswith(("postgres://", "postgresql://")):
-        raise HTTPException(503, "Conversation storage unavailable")
-    try:
-        conn = await asyncpg.connect(dsn=dsn, timeout=5, command_timeout=120)
-    except (OSError, asyncpg.PostgresError, TimeoutError):
-        raise HTTPException(503, "Conversation storage unavailable") from None
-    try:
-        yield conn
-    finally:
-        await conn.close()
+    from observability import active_operation
+    with active_operation("storage.conversation"):
+        dsn = os.getenv("DRAGONZPYDER_AGENT_DATABASE_URL", "")
+        if not dsn.startswith(("postgres://", "postgresql://")):
+            raise HTTPException(503, "Conversation storage unavailable")
+        try:
+            conn = await asyncpg.connect(dsn=dsn, timeout=5, command_timeout=120)
+        except (OSError, asyncpg.PostgresError, TimeoutError):
+            raise HTTPException(503, "Conversation storage unavailable") from None
+        try:
+            yield conn
+        finally:
+            await conn.close()
 
 
 async def _require_conversation(db, *, user: str, conversation_id: UUID):
@@ -3158,7 +3160,9 @@ async def client_activity(payload:ClientActivityInput,request:Request):
 
 class DeliveryMetrics(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    first_event_ms: int | None = Field(default=None, ge=0, le=3600000, strict=True)
     first_delta_ms: int | None = Field(default=None, ge=0, le=3600000, strict=True)
+    result_received_ms: int | None = Field(default=None, ge=0, le=3600000, strict=True)
     applied_ms: int | None = Field(default=None, ge=0, le=3600000, strict=True)
     visible_at_apply: bool | None = Field(default=None, strict=True)
 
@@ -3174,13 +3178,14 @@ async def acknowledge_delivery(request_id: UUID, request: Request, metrics: Deli
         async with asyncio.timeout(3):
             async with _conversation_db() as db:
                 if metrics is not None and metrics.applied_ms is not None:
-                    if metrics.first_delta_ms is not None and metrics.first_delta_ms>metrics.applied_ms:
+                    timings=[value for value in (metrics.first_event_ms,metrics.first_delta_ms,metrics.result_received_ms,metrics.applied_ms) if value is not None]
+                    if timings!=sorted(timings):
                         raise HTTPException(422,"Invalid delivery timing order")
                     received = await db.fetchval("""UPDATE dz_first_party_chat_requests
                         SET client_received_at=coalesce(client_received_at,now()),
                             client_delivery_metrics=coalesce(client_delivery_metrics,$3::jsonb)
                         WHERE owner_id=$1 AND request_id=$2 AND status='completed'
-                        RETURNING client_received_at""",user,request_id,json.dumps(metrics.model_dump()))
+                        RETURNING client_received_at""",user,request_id,json.dumps(metrics.model_dump(exclude_none=True)))
                 else:
                     received = await db.fetchval("""UPDATE dz_first_party_chat_requests
                         SET client_received_at=coalesce(client_received_at,now())
@@ -3220,15 +3225,29 @@ async def cancel_request(request_id: UUID, request: Request):
     return _ledger_response(row)
 
 
+async def _authenticated_chat_trace(request):
+    """Retain early checkpoints only on a newly admitted, owner-bound request."""
+    from .request_trace import TraceEvents
+    trace=getattr(getattr(request,"state",None),"dz_ingress_trace",None)
+    has_ingress=isinstance(trace,TraceEvents)
+    if not has_ingress:
+        trace=TraceEvents()
+    trace.lifecycle("request_parsed",started=trace.started if has_ingress else None)
+    started=trace.clock()
+    user=await _owner(request,changing=True)
+    trace.lifecycle("request_authentication",started=started,effect_certainty="not_dispatched")
+    return user,trace
+
+
 @router.post("/chat")
 async def chat(payload: ChatInput, request: Request):
-    user = await _owner(request, changing=True)
-    return await _chat_owned(payload, request, user)
+    user,trace=await _authenticated_chat_trace(request)
+    return await _chat_owned(payload, request, user,lifecycle_trace=trace)
 
 
 @router.post("/chat/stream")
 async def chat_stream(payload: ChatInput, request: Request):
-    user = await _owner(request, changing=True)
+    user,trace=await _authenticated_chat_trace(request)
     if (os.getenv("DRAGONZPYDER_FIRST_PARTY_STREAM_ENABLED") != "1"
             or os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED") != "1"):
         raise HTTPException(503, "Agent streaming unavailable")
@@ -3284,7 +3303,7 @@ async def chat_stream(payload: ChatInput, request: Request):
             await asyncio.sleep(2)
 
     async def events():
-        task = asyncio.create_task(_chat_owned(payload, request, user, emit))
+        task = asyncio.create_task(_chat_owned(payload, request, user, emit,lifecycle_trace=trace))
         observer = asyncio.create_task(observe_artifacts())
         tasks = getattr(request.app.state, "native_stream_tasks", None)
         if tasks is None:
@@ -3596,7 +3615,10 @@ async def _execute_native_admin_turn(payload, request, user, conversation_id, au
     return receipt,answer,live_authority
 
 
-async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None, *, authority=None, recovery_authority=None, voice_context=(), voice_readonly=False):
+async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None, *, authority=None, recovery_authority=None, voice_context=(), voice_readonly=False, lifecycle_trace=None):
+    from .request_trace import TraceEvents
+    lifecycle_trace=lifecycle_trace if isinstance(lifecycle_trace,TraceEvents) else TraceEvents()
+    preflight_started=lifecycle_trace.clock()
     if voice_readonly:
         from .fish_voice_policy import enhanced
         if not enhanced() or authority is None or recovery_authority is not None or payload.interaction_modality!="voice" or payload.mcp_connection_ids or payload.attachment_ids:
@@ -3703,6 +3725,8 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
         return await _execute_chat(payload, request, user, payload.conversation_id or uuid4())
     if os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED") != "1":
         raise HTTPException(503, "Request ledger is not enabled")
+    lifecycle_trace.lifecycle("request_preflight",started=preflight_started,effect_certainty="not_dispatched")
+    reservation_started=lifecycle_trace.clock()
     request_id = payload.request_id
     fingerprint = _fingerprint(submitted)
     conversation_id = payload.conversation_id or uuid4()
@@ -3778,6 +3802,9 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
             await db.execute("""UPDATE dz_first_party_chat_requests SET response=response || $4::jsonb
                 WHERE owner_id=$1 AND conversation_id=$2 AND request_id=$3 AND status='completed'""",
                 user,conversation_id,parent_request,json.dumps({"recovery_successor_request_id":str(request_id),"continuation_available":False}))
+    from service_telemetry import checkpoint
+    checkpoint("personal.request.execute","attempted",origin_request_id=request_id)
+    lifecycle_trace.lifecycle("request_ledger_reservation",started=reservation_started,effect_certainty="not_dispatched")
     progress = getattr(emit, "progress", None)
     if isinstance(progress, ExecutionProgress):
         progress.begin()
@@ -3795,11 +3822,14 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
     from .run_telemetry import RunTelemetry,safe_exception_code,safe_exception_kind
     from .request_trace import trace_context
     collector=RunTelemetry()
+    collector.trace=lifecycle_trace
     capture["collector"]=collector
     trace_token=trace_context.set(collector.trace if collector.trace.active else None)
     try:
         from .execution_journal import begin as begin_journal
+        journal_started=lifecycle_trace.clock()
         journal = await begin_journal(_conversation_db,owner=user,request_id=request_id)
+        lifecycle_trace.lifecycle("journal_initialization","returned" if journal is not None else "unavailable",started=journal_started,effect_certainty="not_applicable")
         capture["journal"] = journal
         if journal is not None:
             journal.collector=collector
@@ -3808,7 +3838,7 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
         from observability import operation_span
         private_admin_answer=None
         admin_live_authority=None
-        with operation_span("personal.request.execute",parent_headers={}) as span:
+        with operation_span("personal.request.execute") as span:
             span.set_attribute("dragonzpyder.origin_request_id",str(request_id))
             collector.trace_record("request_admission","returned",metadata={
                 "modality":payload.interaction_modality,"attachment_count":len(payload.attachment_ids),
@@ -3825,6 +3855,7 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
         collector.trace_record("objective_outcome","returned",metadata={
             "status":result.get("status"),"objective_verified":result.get("objective_verified") is True})
         capture["stage"] = "persistence"
+        persistence_started=lifecycle_trace.clock()
         if admission is not None:
             result["objective_admission"]={k:v for k,v in admission.items() if k!="recovery_session_hash"}
         result["request_id"] = str(request_id)
@@ -3865,7 +3896,7 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
                     user, request_id, json.dumps(result))
                 persisted=changed=="UPDATE 1"
         collector.trace_record("ledger_persistence","returned" if persisted else "unknown",
-                               metadata={"persisted":persisted})
+                               metadata={"persisted":persisted},duration_ms=(lifecycle_trace.clock()-persistence_started)/1_000_000)
         journal_outcome = "scope_returned"
         # The primary response is durably saved before any optional title
         # inference. Never await it or run it on a replay/continuation.
@@ -3878,6 +3909,7 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
                 pass  # Only the generic receipt is persisted and returned.
             else:
                 result={**result,"message":private_admin_answer}
+        lifecycle_trace.lifecycle("response_ready",effect_certainty="not_applicable")
         return {k:v for k,v in result.items() if k not in {"connection_resume","incomplete_resume","objective_admission","recovery_source_records"}}
     except BaseException as exc:
         journal_outcome = "scope_cancelled" if isinstance(exc,asyncio.CancelledError) else "scope_raised"

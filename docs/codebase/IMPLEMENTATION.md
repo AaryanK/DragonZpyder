@@ -1,5 +1,9 @@
 # Implementation and execution flows
 
+## Foreground request lifecycle telemetry
+
+The optional structured trace follows admitted foreground chat/stream from API ingress through parsing, authentication, preflight, ledger reservation, journal setup, execution, result persistence and response readiness; the existing browser delivery receipt adds first adapter event and result availability. Admin renders server attempt checkpoints and separately measured client timings. Unadmitted HTTP errors still use the existing error journal; no content capture, new permissions, or production activation. See [structured trace](../first-party-structured-trace.md).
+
 ## Production Personal voice synthesis
 
 An authenticated voice session fetches a committed answer segment through the existing speech endpoint. The API fences the attempt in PostgreSQL before invoking the provider gateway. When `DRAGONZPYDER_OPENROUTER_FISH_TTS=1` in production, the gateway maps the validated speech request to `fish-audio/s3-pro` with the Fish provider pinned; it returns bounded MP3-signature audio as `audio/mpeg` after writing the usage record, including valid generic binary responses. A rejected media payload is recorded as a failed generation, not a successful playback. The existing OpenRouter key, Whisper transcription, canonical agent execution, and voice clients are reused. See the [voice rollout and verification steps](../voice-conversational-rollout.md).
@@ -927,3 +931,7 @@ Personal Projects deletion is a reviewed two-step API: GET /v2/personal/projects
 ### Browser diagnostics preview
 
 The main app reports fixed boot/render/navigation, reviewed HTTP outcome and response observations to the authenticated server-issued browser diagnostic session after per-account consent. Existing request delivery receipt remains authoritative for client acknowledgment; no tool, model or workflow side effects derive from diagnostics. Admin browser evidence reads the optional conversation-store tables and checks exact owner-scoped request linkage. See [rollout and limits](../frontend-session-diagnostics.md).
+
+## Cross-service trace journal
+
+With the existing structured-trace flag explicitly enabled, Web assigns edge and proxy identities, signs the private API parent, and asynchronously batches metadata into the API-owned journal. API ASGI captures arrival, response headers, first body and terminal send/disconnect; reviewed OTel spans correlate admission, inference, voice, MCP, research, storage, durable worker wake/scheduling, DAG and Computer operations. Worker batches use existing private worker auth; Computer evidence is a verified nonce-bound response receipt. Admin can query exact trace IDs and request-linked workflow goals. The seven-day journal is bounded and best-effort, not an audit ledger: queue loss, reboot, external provider internals, pre-edge network, and unconsented client events remain unknown. Enabling the journal records reviewed OTel spans without sampling; configured external export also receives those spans. No payload capture or tool authorization expansion. CI/live verification pending.

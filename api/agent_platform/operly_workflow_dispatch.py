@@ -7,6 +7,7 @@ cron is provisioned by an explicitly authorized operator, not on import.
 """
 from __future__ import annotations
 
+from service_trace_hooks import traced_operation
 import asyncio
 from datetime import timedelta
 import os
@@ -52,6 +53,7 @@ def require_dispatch_gate() -> tuple[str, str]:
     return endpoint, secret
 
 
+@traced_operation("worker.operly")
 async def dispatch_pulse(*, client=None) -> dict:
     endpoint, secret = require_dispatch_gate()
     async def perform(transport):

@@ -354,3 +354,19 @@ def test_combined_platform_and_history_telemetry_remain_reviewed(monkeypatch):
         assert "'"+name+"'" in CALLBACK_EVENTS and "'"+name+"'" in CALLBACK_TOOL_FAILURES
     assert all("'"+stage+"'" in REQUEST_TRACE_EVENTS for stage in stages)
     assert fixed_tool("private-account-id-123") is None
+
+
+def test_lifecycle_timings_share_clock_and_observation_is_fail_open():
+    now=[1_000_000]
+    trace=TraceEvents(clock=lambda:now[0],active=True)
+    trace.lifecycle("api_ingress","attempted")
+    now[0]+=12_000_000
+    trace.lifecycle("request_parsed",started=trace.started)
+    rows=trace.rows()
+    assert rows[0]["offset_ms"]==0
+    assert rows[1]["offset_ms"]==rows[1]["duration_ms"]==12
+    assert all(row["operation_id"] is None for row in rows)
+    trace.lifecycle("arbitrary private stage",started=trace.started)
+    assert len(trace.rows())==2
+    trace.record=lambda *args,**kwargs: (_ for _ in ()).throw(RuntimeError("storage issue"))
+    trace.lifecycle("response_ready")

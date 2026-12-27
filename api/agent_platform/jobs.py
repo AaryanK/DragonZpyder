@@ -5,6 +5,7 @@ execution delegations. Do not connect user-facing schedule creation yet.
 """
 from __future__ import annotations
 
+from service_trace_hooks import traced_operation,outbound_trace_headers
 from datetime import timedelta
 import os
 from urllib.parse import urlsplit
@@ -44,6 +45,7 @@ def make_ping_task(hatchet):
 
 
 
+@traced_operation("worker.agent")
 async def delegate_agent_job_to_api(input: AgentJobInput, *, client=None) -> dict[str, str]:
     """Opt-in Hatchet -> private DragonZpyder agent API. Never falls back.
 
@@ -68,7 +70,7 @@ async def delegate_agent_job_to_api(input: AgentJobInput, *, client=None) -> dic
         try:
             response = await transport.post(
                 endpoint, json=request,
-                headers={"Authorization": "Bearer " + token},
+                headers={"Authorization": "Bearer " + token,**outbound_trace_headers()},
                 timeout=90.0, follow_redirects=False,
             )
         except httpx.HTTPError as error:

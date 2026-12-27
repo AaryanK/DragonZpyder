@@ -1,5 +1,7 @@
 # api/tests
 
+Lifecycle tests cover ordered admitted trace checkpoints and bounded browser delivery timing, including invalid order, replay and privacy. PostgreSQL projection requires disposable database CI.
+
 - [test_mcp_primitive.py](test_mcp_primitive.py): Offline unified MCP schema, read routing, action redirects, approval and connection receipts. [test_harness_tool_acceptance.py](test_harness_tool_acceptance.py) verifies one MCP tool coexists with independently gated web primitives.
 
 - [test_identity_request_dependencies.py](test_identity_request_dependencies.py): Browser principal, Origin/CSRF, session denial and readiness regressions.
@@ -164,3 +166,7 @@ V4 secondary pages: Memory, Approvals and Customize use existing authorized oper
 
 
 [test_frontend_diagnostics.py](test_frontend_diagnostics.py) verifies privacy validation and authorized route fences plus a disposable PostgreSQL lifecycle test.
+
+## Cross-service trace journal
+
+With the existing structured-trace flag explicitly enabled, Web assigns edge and proxy identities, signs the private API parent, and asynchronously batches metadata into the API-owned journal. API ASGI captures arrival, response headers, first body and terminal send/disconnect; reviewed OTel spans correlate admission, inference, voice, MCP, research, storage, durable worker wake/scheduling, DAG and Computer operations. Worker batches use existing private worker auth; Computer evidence is a verified nonce-bound response receipt. Admin can query exact trace IDs and request-linked workflow goals. The seven-day journal is bounded and best-effort, not an audit ledger: queue loss, reboot, external provider internals, pre-edge network, and unconsented client events remain unknown. Enabling the journal records reviewed OTel spans without sampling; configured external export also receives those spans. No payload capture or tool authorization expansion. CI/live verification pending.

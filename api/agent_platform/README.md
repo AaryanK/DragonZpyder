@@ -1,5 +1,7 @@
 # DragonZpyder agent platform — universal harness
 
+Foreground chat reuses the optional ingress collector through ledger reservation, journal initialization, execution and response readiness; rejected and replayed requests do not append a new owner-bound execution attempt.
+
 > **Canonical direction:** Read [Universal Harness V4](../../docs/universal-harness-v4.md) and [repository instructions](../../AGENTS.md) before implementing or modifying the harness. The following staged-integration notes preserve historical setup and test evidence; they are not a current deployment inventory. The V4 plan owns the target architecture and acceptance sequence.
 
 DragonZpyder owns the shared inference, agent harness, durable jobs, personal
@@ -308,3 +310,7 @@ Projects deletion uses owner-scoped advisory locking in personal_projects.py. Th
 Standalone questions such as “What all can you do?” use the existing empty-argument personal platform read and canonical checkpoint/ledger path, without unrelated Computer allocation, remote MCP discovery or provider inference on a quiescent graph. The owner-specific inventory reports feature configuration, surface availability, memory/history consent, and known connected account readiness only. It does not expose aliases, labels, tokens, provider payloads, tool schemas, underlying configuration secrets or another owner's records. Each future task independently binds and revalidates relevant capabilities, approval, and actual outcome; configuration is not verified execution. Mixed requests keep the normal authorization path. No new routes, grants, schema or production flags.
 
 Optional consented [browser session diagnostics](frontend_diagnostics.py) records fixed-category, owner-scoped frontend observations independently of execution receipts; no automatic DDL.
+
+## Cross-service trace journal
+
+With the existing structured-trace flag explicitly enabled, Web assigns edge and proxy identities, signs the private API parent, and asynchronously batches metadata into the API-owned journal. API ASGI captures arrival, response headers, first body and terminal send/disconnect; reviewed OTel spans correlate admission, inference, voice, MCP, research, storage, durable worker wake/scheduling, DAG and Computer operations. Worker batches use existing private worker auth; Computer evidence is a verified nonce-bound response receipt. Admin can query exact trace IDs and request-linked workflow goals. The seven-day journal is bounded and best-effort, not an audit ledger: queue loss, reboot, external provider internals, pre-edge network, and unconsented client events remain unknown. Enabling the journal records reviewed OTel spans without sampling; configured external export also receives those spans. No payload capture or tool authorization expansion. CI/live verification pending.

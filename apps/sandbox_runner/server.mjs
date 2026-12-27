@@ -190,6 +190,18 @@ function sendJson(res, status, value, { signed = true } = {}) {
     const signedBody = Buffer.concat([Buffer.from(res.dzNonce + "\n" + status + "\n"), body]);
     res.setHeader("X-Operly-Signature", hmac(signedBody));
   }
+  // Separate nonce/status/parent-bound metadata receipt. It proves only that
+  // the authenticated runner prepared this response; actual socket finish is
+  // observed independently by the trace exporter below.
+  if(signed && res.dzNonce && res.dzTrace){
+    const t=res.dzTrace;
+    const elapsed=Math.round(Number(process.hrtime.bigint()-t.started)/1e6);
+    const sha=/^[0-9a-f]{40}$/.test(process.env.RAILWAY_GIT_COMMIT_SHA||"")?process.env.RAILWAY_GIT_COMMIT_SHA:"";
+    const deployment=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(process.env.RAILWAY_DEPLOYMENT_ID||"")?process.env.RAILWAY_DEPLOYMENT_ID:"";
+    const receipt=[t.traceId,t.parentSpanId,t.spanId,t.kind,String(elapsed),sha,deployment].join(".");
+    res.setHeader("X-DZ-Runner-Trace",receipt);
+    res.setHeader("X-DZ-Runner-Trace-Proof",hmac(Buffer.from("dz-runner-trace-v1\n"+res.dzNonce+"\n"+status+"\n"+receipt)));
+  }
   res.end(body);
 }
 
@@ -519,6 +531,7 @@ function parseJson(raw) {
 }
 
 const server = http.createServer(async (req, res) => {
+  const received=process.hrtime.bigint();
   let pathname = "/";
   try { pathname = new URL(req.url || "/", "http://runner.invalid").pathname; } catch {}
   if (pathname === "/health" && req.method === "GET") {
@@ -561,9 +574,10 @@ const server = http.createServer(async (req, res) => {
       const spanId=crypto.randomBytes(8).toString("hex");
       const started=process.hrtime.bigint();
       const startNs=BigInt(Date.now())*1000000n;
-      const kind=pathname==="/v2/computer/sessions"?"allocation":
+      const kind=mcpRoute?"mcp":pathname==="/v2/computer/process"?"operation":pathname==="/v2/computer/sessions"?"allocation":
         pathname.endsWith("/destroy")?"cleanup":pathname.endsWith("/status")?"status":
         pathname.includes("/tools/")?"operation":"reconciliation";
+      res.dzTrace={traceId,parentSpanId,spanId,kind,started:received};
       let emitted=false;
       const observe=outcome=>{
         if(emitted)return;emitted=true;

@@ -300,6 +300,8 @@ def _voice_checkpoint(request_id,stage,outcome,started=None):
     if not isinstance(request_id,UUID):return
     if stage not in {"transcription","canonical_chat","speech","speech_stream","playback"}:return
     if outcome not in {"attempted","returned","rejected","unconfirmed","no_speech","recorded"}:return
+    from service_telemetry import checkpoint
+    checkpoint("voice."+stage,outcome,duration_ms=(monotonic()-started)*1000 if started is not None else None,origin_request_id=request_id)
     log.info("DZ_VOICE_CHECKPOINT request_id=%s stage=%s outcome=%s duration_ms=%s",
         request_id,stage,outcome,round((monotonic()-started)*1000) if started is not None else "unrecorded")
 
