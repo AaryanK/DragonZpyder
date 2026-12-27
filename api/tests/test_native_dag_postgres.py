@@ -251,6 +251,21 @@ def test_dag_native_routes_parallel_recovery_and_cancel(monkeypatch):
                 attempts_out={a["phase_id"]:a for a in done["node_attempts"]}
                 assert len(attempts_out)==4 and len({a["attempt_ref"] for a in attempts_out.values()})==4
                 assert all("attempt_id" not in a and "lease_until" not in a for a in done["node_attempts"])
+                # Verify the actual persisted phase/attempt projection, including
+                # parallel intervals and dependency sequence edges, not a mock.
+                import service_telemetry as st
+                trace_id=uuid4().hex
+                async with db_factory() as db:
+                    await db.execute(st.SCHEMA)
+                    row=st.event("api",trace_id,uuid4().hex[:16],None,"api.workflow.dag.wave","finished",goal_id=UUID(goal))
+                    await db.execute(st.INSERT,*st.normalize(row,"api"))
+                    projected=await db.fetch(st.DAG_ATTEMPTS,trace_id)
+                assert len(projected)==6
+                assert projected[3]["dependency_sequences"]=="1,2"
+                assert projected[3]["attempt_ref"]==attempts_out["join"]["attempt_ref"]
+                assert projected[4]["state"]=="skipped" and projected[5]["state"]=="skipped"
+                assert max(projected[i]["execution_started_at"] for i in (1,2))<min(projected[i]["execution_finished_at"] for i in (1,2))
+                assert all("attempt_id" not in row for row in projected)
                 intervals=[attempts_out[p] for p in ("left","right")]
                 assert max(datetime.fromisoformat(a["execution_started_at"]) for a in intervals)<min(datetime.fromisoformat(a["execution_finished_at"]) for a in intervals)
                 assert datetime.fromisoformat(attempts_out["join"]["execution_started_at"])>=max(datetime.fromisoformat(a["execution_finished_at"]) for a in intervals)

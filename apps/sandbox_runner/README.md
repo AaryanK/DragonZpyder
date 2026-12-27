@@ -1,5 +1,7 @@
 # DragonZpyder isolated computer execution plane
 
+Operational resource telemetry samples the running process, visible child process families, cgroup RAM/cache, sessions and existing startup phases. Cached numeric snapshots travel only on existing authenticated replies, with a separate nonce-bound signature. No external health probe or wake is added. RSS may double count shared pages; this is not invoice attribution.
+
 ## CAD and browser runtime qualification candidate
 
 - Both computer execution interfaces use the shared application Python. The namespace image exposes Debian FreeCAD modules from the immutable `/usr/lib/freecad-python3/lib` directory and defaults Qt to offscreen. Use separate processes for FreeCAD and Python OCP-based engines.

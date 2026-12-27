@@ -461,6 +461,11 @@ export async function connectOpenRouterVoice({stream,sessionId,csrf,onData,onSta
             streamNodes.add(entry);node.onended=entry.finish;
             previewNext=Math.max(previewNext,ctx.currentTime+.015);
             reportSpeaking(true);onState("Speaking…","speaking");node.start(previewNext);previewNext+=buffer.duration;
+            // Server-issued one-time observation acknowledges scheduling, not
+            // audible playback. Older servers do not attach this field.
+            if(typeof event.audio_receipt==="string"&&/^[a-f0-9]{32}$/.test(event.audio_receipt)&&recognition.readyState===1){
+              try{recognition.send(JSON.stringify({audio_receipt:event.audio_receipt}));}catch{}
+            }
           }else if(event.kind==="discussion_done"||event.kind==="discussion_reset"){
             if(discussionId!==event.event_id)return;
             onDiscussion({id:discussionId,state:event.kind==="discussion_done"?"done":"interrupted",text:typeof event.text==="string"?event.text.slice(0,1200):undefined,spoken:event.spoken===true});

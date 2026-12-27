@@ -7,7 +7,7 @@ import json
 import time
 from contextlib import AsyncExitStack
 from decimal import Decimal, ROUND_UP
-from uuid import uuid5
+from uuid import uuid4, uuid5
 
 import anyio
 from fastapi import HTTPException, Request
@@ -24,6 +24,7 @@ from .fish_key_budget import verify_fish_budget
 from . import fish_voice_policy as policy
 from .fish_voice_discussion import SpokenPhrases, canonical_readonly_request, semantic_candidate, semantic_route
 from usage_ledger import ledger
+from service_trace_hooks import traced_operation
 
 
 ASR_MARKER=hashlib.sha256(b"fish-asr-stream-v1").hexdigest()
@@ -91,6 +92,7 @@ async def reserve_discussion(owner,session_id,event_id,*,routing=False):
     return rid
 
 
+@traced_operation("voice.canonical_chat")
 async def final_turn(owner,session_id,event,transcript,request,progress=None,readonly=False):
     """Only called with a committed, non-degraded provider user turn."""
     rid=uuid5(session_id,str(event))
@@ -151,6 +153,7 @@ async def run(ws,session_id):
     context_epoch=None
     lock=asyncio.Lock();speech_lock=asyncio.Lock()
     resources=AsyncExitStack()
+    audio_receipts={} # Bounded one-time client scheduling observations, not audible playback.
     async def publish(event):
         async with lock:
             await asyncio.wait_for(ws.send_json(event),3)
@@ -241,6 +244,11 @@ async def run(ws,session_id):
                                 if status_speech:status_speech.cancel()
                                 if discussion_speech:discussion_speech.cancel()
                                 if discussion_task and not discussion_task.done():discussion_task.cancel()
+                            elif set(control)=={"audio_receipt"} and isinstance(control["audio_receipt"],str):
+                                sent=audio_receipts.pop(control["audio_receipt"],None)
+                                if sent is not None and time.monotonic()-sent<=120:
+                                    from service_telemetry import measurement
+                                    measurement("voice.audio_client_scheduled","recorded",duration_ms=(time.monotonic()-sent)*1000)
                             elif set(control)=={"speaking"} and type(control["speaking"]) is bool:
                                 speaking=control["speaking"]
                                 last_activity=time.monotonic()
@@ -248,7 +256,7 @@ async def run(ws,session_id):
                             else:raise ValueError("Invalid voice control")
                 async def recognize():
                     nonlocal open_turn,discard_through,last_activity,speech_open,audio_lag_ms,status_speech,status_task,status_count,last_status,discussion_task,discussion_speech,discussion_eid,status_eid,resumed_count,last_pause_update,context_epoch
-                    last_check=0.0
+                    last_check=0.0;turn_started=None
                     async for raw in provider:
                         if time.monotonic()>=last_check:
                             await voice.authority(owner,session_id);last_check=time.monotonic()+1
@@ -280,7 +288,15 @@ async def run(ws,session_id):
                             if status_speech:status_speech.cancel()
                             if discussion_speech:discussion_speech.cancel()
                             if discussion_task and not discussion_task.done():discussion_task.cancel()
+                        if event["kind"]=="speech_start":turn_started=(event.get("turn"),time.monotonic())
                         if event["kind"]=="final":
+                            from service_telemetry import measurement
+                            elapsed=(time.monotonic()-turn_started[1])*1000 if turn_started and turn_started[0]==event.get("turn") else None
+                            measurement("voice.asr_turn","returned",duration_ms=elapsed)
+                            turn_started=None
+                            # Fish reports language at final recognition. This is
+                            # availability latency, not internal detection compute.
+                            measurement("voice.language_observed","recorded" if event.get("language_code") else "unconfirmed",duration_ms=elapsed if event.get("language_code") else None)
                             eid=uuid5(reserved,"fish-turn:"+str(event["turn"]))
                             if enhanced:
                                 latest_epoch=await policy.context_epoch(voice._conversation_db,owner,session_id)
@@ -367,12 +383,13 @@ async def run(ws,session_id):
                         requested_model="fish-audio/s3-pro-free",served_model=None,generation_id=None,status="reserved",duration_ms=0,
                         response=None,request_payload={"model":"s3-pro-free","max_chars":3000 if channel=="canonical" else 1200 if channel=="discussion" or getattr(preview,"general",False) else 240},**preview_corr):
                         return False
-                    start=time.monotonic();total=0;success=False;first_audio=None
+                    start=time.monotonic();total=0;success=False;first_audio=None;send_ms=0.0
+                    from service_telemetry import measurement,enabled as trace_enabled
                     async def phrases():
                         async for phrase in preview.input():
                             yield policy.pronunciation(phrase) if enhanced else phrase
                     async def relay():
-                        nonlocal total,first_audio
+                        nonlocal total,first_audio,send_ms
                         next_admin_check=0.0
                         if admin_guard is not None:await admin_guard()
                         async for audio in stream_tts(phrases(),configuration=config):
@@ -383,14 +400,27 @@ async def run(ws,session_id):
                             for offset in range(0,len(audio),4800):
                                 if preview.invalid:return False
                                 chunk=audio[offset:offset+4800]
-                                if first_audio is None:first_audio=time.monotonic()
+                                if first_audio is None:
+                                    first_audio=time.monotonic()
+                                    measurement("voice.audio_first","returned",duration_ms=(first_audio-start)*1000)
                                 # Keep at most one second of synthesized PCM ahead of
                                 # playback, rather than overflowing browser buffers.
                                 ahead=total/48000-(time.monotonic()-first_audio)-1
                                 if ahead>0:await asyncio.sleep(ahead)
                                 if preview.invalid:return False
+                                first_chunk=total==0
                                 total+=len(chunk)
-                                await publish({"kind":channel+"_pcm","event_id":str(eid),"data":base64.b64encode(chunk).decode("ascii")})
+                                send_started=time.monotonic()
+                                frame={"kind":channel+"_pcm","event_id":str(eid),"data":base64.b64encode(chunk).decode("ascii")}
+                                if first_chunk and trace_enabled():
+                                    for key,stamp in list(audio_receipts.items()):
+                                        if send_started-stamp>120:audio_receipts.pop(key,None)
+                                    if len(audio_receipts)<64:
+                                        receipt=uuid4().hex
+                                        audio_receipts[receipt]=send_started
+                                        frame["audio_receipt"]=receipt
+                                await publish(frame)
+                                send_ms+=(time.monotonic()-send_started)*1000
                         return not preview.invalid and total>=16
                     player=asyncio.create_task(relay());cancel=asyncio.create_task(preview.cancelled.wait())
                     try:
@@ -411,6 +441,8 @@ async def run(ws,session_id):
                                         failure_code=None if success else "preview_interrupted",**preview_corr)
                                 success=bool(success and not audit_scope.cancel_called and recorded)
                             except Exception:success=False
+                    measurement("voice.speech_stream","returned" if success else "unconfirmed",duration_ms=(time.monotonic()-start)*1000)
+                    if total:measurement("voice.audio_send","returned" if success else "unconfirmed",duration_ms=send_ms)
                     return success
 
                 async def discuss(eid,topic,utterance,language=None):

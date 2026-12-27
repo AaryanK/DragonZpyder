@@ -2050,11 +2050,18 @@ async def evidence(ledger, view, request_id=None, *, filters=None, request=None)
         if view=="service_trace":
             result["trace_id"]=filters
             result["sources"]["service_trace_events"]=await _read(_conversation_db,SERVICE_TRACE,filters,limit=1024)
+            from service_telemetry import DAG_ATTEMPTS
+            result["sources"]["service_trace_dag_attempts"]=await _read(_conversation_db,DAG_ATTEMPTS,filters)
         else:
             result["sources"]["service_trace_events"]=await _read(_conversation_db,SERVICE_RECENT)
             result["sources"]["service_trace_groups"]=await _read(_conversation_db,GROUPS,limit=240)
+            from service_telemetry import HEALTH_ROWS,HEALTH_SUMMARY,GAPS,INCIDENTS
+            result["sources"]["service_trace_producer_summary"]=await _read(_conversation_db,HEALTH_SUMMARY)
+            result["sources"]["service_trace_producers"]=await _read(_conversation_db,HEALTH_ROWS)
+            result["sources"]["service_trace_incidents"]=await _read(_conversation_db,INCIDENTS,limit=30)
+            result["sources"]["service_trace_possible_gaps"]=await _read(_conversation_db,GAPS)
         result["sources"]["service_trace_writer"]=_safe([health()],1)
-        result["note"]="Bounded service observations; start, response and terminal records are not distinct operations. Missing observations, including uninstrumented providers, do not imply success."
+        result["note"]="Bounded service observations; start, response and terminal records are not distinct operations. Fresh reporter counters are per recent process epoch, not total service history; Computer samples are returned only on actual signed calls and may be stale while asleep. Incident groups are candidates, not causal diagnoses. Missing observations, including uninstrumented providers, do not imply success."
     elif view == "request":
         requests = await _read(_conversation_db, REQUEST, request_id, limit=20)
         result["sources"]["requests"] = requests

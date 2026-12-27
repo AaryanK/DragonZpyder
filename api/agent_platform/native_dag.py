@@ -876,7 +876,7 @@ async def _run_node(goal, claim, app_state=None):
     with operation_span("api.workflow.dag.node") as span:
         span.set_attribute("dragonzpyder.goal_id",str(goal))
         span.set_attribute("dragonzpyder.request_id",str(request_id))
-        span.set_attribute("dragonzpyder.workflow.phase_id",phase.id)
+        span.set_attribute("dragonzpyder.workflow.phase_sequence",sequence)
         span.set_attribute("dragonzpyder.workflow.attempt_ref",attempt_reference(token))
         try:
             row=await authorize()
@@ -964,10 +964,15 @@ async def _run_node(goal, claim, app_state=None):
 
 async def execute_wave(goal, app_state=None):
     """Hatchet-authenticated wake: bounded overlapping node executions."""
-    outcome,claims=await claim_wave(goal)
-    if not claims:
-        return outcome
-    results=await asyncio.gather(*(_run_node(goal,claim,app_state) for claim in claims),return_exceptions=True)
+    from observability import operation_span
+    with operation_span("api.workflow.dag.wave") as wave:
+        wave.set_attribute("dragonzpyder.goal_id",str(goal))
+        with operation_span("api.workflow.dag.claim") as claim_span:
+            claim_span.set_attribute("dragonzpyder.goal_id",str(goal))
+            outcome,claims=await claim_wave(goal)
+        if not claims:
+            return outcome
+        results=await asyncio.gather(*(_run_node(goal,claim,app_state) for claim in claims),return_exceptions=True)
     if any(isinstance(r,BaseException) for r in results):
         # Storage/transport failure retains the attempt lease, not a success.
         log.warning("DZ_DAG_NODE_COMMIT_UNCONFIRMED goal=%s",goal)

@@ -1,3 +1,4 @@
+import { startupObservation } from "./resource_telemetry.mjs";
 // Railway-native namespace executor. No Docker socket/daemon, no nested VM,
 // no writable host bind mounts. Bounded independent invocations per service replica.
 // Personal processes bind only the authenticated owner's durable disk. Legacy snapshot mode is rollback-only.
@@ -108,7 +109,7 @@ export async function qualifyStage(stage, check){
   const started=performance.now();
   let outcome="failed";
   try{const result=await check();outcome="pass";return result;}
-  finally{console.info("DZ_COMPUTER_STARTUP_STAGE "+JSON.stringify({stage,outcome,duration_ms:Math.round(performance.now()-started)}));}
+  finally{startupObservation(stage,outcome,performance.now()-started);console.info("DZ_COMPUTER_STARTUP_STAGE "+JSON.stringify({stage,outcome,duration_ms:Math.round(performance.now()-started)}));}
 }
 export async function qualifyNamespace(execute=runNamespace){
   // These synthetic inputs are fixed by source, not supplied by users.

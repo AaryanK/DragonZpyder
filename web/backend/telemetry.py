@@ -22,6 +22,7 @@ _context=ContextVar("dz_web_trace",default=None)
 _queue=deque()
 _counts={"observed":0,"dropped":0,"failed":0,"accepted":0}
 LIMIT=4096
+_epoch=str(uuid4())
 
 def enabled():return os.getenv("DRAGONZPYDER_STRUCTURED_TRACE_ENABLED")=="1"
 
@@ -78,8 +79,18 @@ def proxy_trace(fn):
 async def drain(http,api):
     secret=os.getenv("DRAGONZPYDER_ADMIN_TOKEN","")
     if len(secret)<40:return
+    last_health=0.0
     while True:
         await asyncio.sleep(.5)
+        if monotonic()-last_health>=30:
+            last_health=monotonic()
+            try:
+                await http.post(api+"/internal/admin/service-trace",json={"health":{
+                    "epoch":_epoch,"observed_at":datetime.now(timezone.utc).isoformat(),
+                    "metrics":{"enabled":enabled(),"pending":len(_queue),"observed":_counts["observed"],
+                    "persisted":_counts["accepted"],"dropped":_counts["dropped"],"write_failed":_counts["failed"]}}},
+                    headers={"authorization":"Bearer "+secret,"cookie":""},timeout=3,follow_redirects=False)
+            except Exception:pass
         if not _queue:continue
         batch=[_queue.popleft() for _ in range(min(len(_queue),128))]
         try:

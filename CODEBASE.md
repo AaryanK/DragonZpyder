@@ -1,5 +1,7 @@
 # DragonZpyder — codebase navigation
 
+See [operational telemetry and incident evidence](docs/codebase/IMPLEMENTATION.md#operational-telemetry-and-incident-evidence) for resource snapshots, writer health, DAG attempts and voice checkpoint limitations.
+
 The [foreground lifecycle](docs/codebase/IMPLEMENTATION.md#foreground-request-lifecycle-telemetry) adds early API and browser delivery checkpoints to the existing structured request inspector without another logging system.
 
 ## Personal Computer harness

@@ -76,7 +76,7 @@ def test_asgi_stream_observations(monkeypatch):
     async def send(message):pass
     async def receive():return {"type":"http.request"}
     asyncio.run(st.ServiceTraceMiddleware(app)({"type":"http","path":"/v2/personal/chat","method":"POST","headers":[]},receive,send))
-    assert [r["stage"] for r in rows]==["started","headers","first_body","finished","finished"]
+    assert [r["stage"] for r in rows]==["started","headers","first_body","body_finished","finished"]
     assert len({r["trace_id"] for r in rows})==1
     assert "private" not in str(rows)
     provider.shutdown()
@@ -108,6 +108,14 @@ def test_postgres_journal_goal_link_and_deduplication():
             assert len(await db.fetch(st.TRACE,trace2))==2
             assert {x["trace_id"] for x in await db.fetch(st.REQUEST,req)}=={trace1,trace2}
             assert len(await db.fetch(st.GROUPS))==3
+            snapshot=st.health_snapshot()
+            await db.execute("INSERT INTO dz_service_trace_health(service,epoch,observed_at,metrics) VALUES($1,$2,$3,$4::jsonb)",*st.normalize_health(snapshot,"worker"))
+            summary={row["service"]:row for row in await db.fetch(st.HEALTH_SUMMARY)}
+            assert summary["worker"]["fresh_reporters"]==1
+            assert summary["computer"]["fresh_reporters"]==0 and summary["computer"]["observed"] is None
+            assert len(await db.fetch(st.HEALTH_ROWS))==1
+            assert len(await db.fetch(st.INCIDENTS))==2
+            assert not await db.fetch(st.GAPS)
             await db.execute("INSERT INTO dz_first_party_chat_requests VALUES('different-owner',$1)",req)
             assert not await db.fetch(st.REQUEST,req)
         finally:await db.close()
@@ -123,3 +131,48 @@ def test_optional_hooks_allow_sdk_free_runtime(monkeypatch):
         return "unchanged"
     assert asyncio.run(execute())=="unchanged"
     assert outbound_trace_headers()=={}
+
+
+def test_producer_health_is_bounded_and_typed():
+    h=st.health_snapshot()
+    assert st.normalize_health(h,"worker")[0]=="worker"
+    with pytest.raises(ValueError):
+        st.normalize_health({**h,"metrics":{**h["metrics"],"password":"secret"}},"web")
+    with pytest.raises(ValueError):
+        st.normalize_health({**h,"metrics":{**h["metrics"],"pending":True}},"api")
+    with pytest.raises(ValueError):st.normalize_health(h,"computer")
+
+
+def test_dag_trace_attempt_projection_requires_trusted_goal_and_fixed_reference():
+    item=st.event("api",uuid4().hex,uuid4().hex[:16],None,"api.workflow.dag.node","finished",
+        goal_id=uuid4(),attempt_ref="att_"+uuid4().hex,phase_sequence=1)
+    assert st.normalize(item,"api")[-2:]==(item["attempt_ref"],1)
+    with pytest.raises(ValueError):st.normalize({**item,"goal_id":None},"api")
+    with pytest.raises(ValueError):st.normalize({**item,"attempt_ref":str(uuid4())},"api")
+    legacy={k:v for k,v in item.items() if k not in ("attempt_ref","phase_sequence")}
+    assert st.normalize(legacy,"api")[-2:]==(None,None)
+
+
+def test_computer_health_does_not_admit_arbitrary_process_names():
+    metrics={key:None for key in st.RESOURCE_KEYS}
+    metrics["process_scan_complete"]=False
+    metrics["startup"]={"namespace_network":{"ms":10,"ok":True}}
+    metrics["external_export"]={"configured":False,"inflight":False,"queued":0,"accepted":0,"failed":0,"dropped":0,"pending":0}
+    metrics["largest_visible_processes"]=[{"family":"python3","rss":12345,"descendant":True}]
+    item={**st.health_snapshot(),"metrics":metrics}
+    assert st.normalize_health(item,"computer")[0]=="computer"
+    metrics["largest_visible_processes"]=[{"family":"user command","rss":12345,"descendant":True}]
+    with pytest.raises(ValueError):st.normalize_health(item,"computer")
+
+def test_repeated_voice_measurements_use_distinct_span_ids(monkeypatch):
+    monkeypatch.setenv("DRAGONZPYDER_STRUCTURED_TRACE_ENABLED","1")
+    rows=[]
+    monkeypatch.setattr(st,"enqueue",rows.append)
+    provider=TracerProvider(sampler=ALWAYS_ON)
+    with provider.get_tracer("test").start_as_current_span("http.voice") as parent:
+        st.measurement("voice.audio_client_scheduled","recorded",duration_ms=5)
+        st.measurement("voice.audio_client_scheduled","recorded",duration_ms=12)
+        assert {r["parent_span_id"] for r in rows}=={f"{parent.get_span_context().span_id:016x}"}
+    assert len({r["span_id"] for r in rows})==2
+    for row in rows:st.normalize(row,"api")
+    provider.shutdown()
