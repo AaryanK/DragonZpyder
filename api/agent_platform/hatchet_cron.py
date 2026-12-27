@@ -16,7 +16,7 @@ import re
 from uuid import UUID, uuid5
 
 import httpx
-from observability import traced_operation,outbound_trace_headers
+from service_trace_hooks import traced_operation,outbound_trace_headers
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict
 

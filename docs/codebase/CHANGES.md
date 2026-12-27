@@ -1,5 +1,20 @@
 # Codebase change records
 
+## Optional telemetry dependency boundary
+
+- `api/agent_platform/artifacts.py`: Keep telemetry optional in SDK-only runtimes; retain async call semantics and trusted propagation.
+- `api/agent_platform/computer.py`: Keep telemetry optional in SDK-only runtimes; retain async call semantics and trusted propagation.
+- `api/agent_platform/hatchet_cron.py`: Keep telemetry optional in SDK-only runtimes; retain async call semantics and trusted propagation.
+- `api/agent_platform/hatchet_library_events.py`: Keep telemetry optional in SDK-only runtimes; retain async call semantics and trusted propagation.
+- `api/agent_platform/jobs.py`: Keep telemetry optional in SDK-only runtimes; retain async call semantics and trusted propagation.
+- `api/agent_platform/mcp_managed_catalog.py`: Keep telemetry optional in SDK-only runtimes; retain async call semantics and trusted propagation.
+- `api/agent_platform/native_canary.py`: Keep telemetry optional in SDK-only runtimes; retain async call semantics and trusted propagation.
+- `api/agent_platform/native_workflows.py`: Keep telemetry optional in SDK-only runtimes; retain async call semantics and trusted propagation.
+- `api/agent_platform/operly_workflow_dispatch.py`: Keep telemetry optional in SDK-only runtimes; retain async call semantics and trusted propagation.
+- `api/agent_platform/web_research.py`: Keep telemetry optional in SDK-only runtimes; retain async call semantics and trusted propagation.
+- `api/tests/test_service_telemetry.py`: Keep telemetry optional in SDK-only runtimes; retain async call semantics and trusted propagation.
+- `api/service_trace_hooks.py`: Keep telemetry optional in SDK-only runtimes; retain async call semantics and trusted propagation.
+
 ## W3C random ID propagation
 
 - `api/service_telemetry.py`: Verify signed trace flags including W3C random ID flag; constrain worker token to native private endpoints and agent token to private agent execution.

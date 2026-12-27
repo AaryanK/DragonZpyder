@@ -1,5 +1,7 @@
 # Tracked file inventory
 
+- [`api/service_trace_hooks.py`](../../api/service_trace_hooks.py) — Lazy optional instrumentation for modules reused in SDK-only test/operator runtimes.
+
 ## Cross-service qualification follow-up
 
 - [`.github/workflows/dragonzpyder-api.yml`](../../.github/workflows/dragonzpyder-api.yml) — Run service-journal regressions in regular and disposable PostgreSQL CI.

@@ -6,7 +6,7 @@ untrusted data and may appear in its conversation checkpoints.
 """
 from __future__ import annotations
 
-from observability import traced_operation
+from service_trace_hooks import traced_operation
 import base64
 import hashlib
 import json

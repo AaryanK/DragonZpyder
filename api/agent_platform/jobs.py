@@ -5,7 +5,7 @@ execution delegations. Do not connect user-facing schedule creation yet.
 """
 from __future__ import annotations
 
-from observability import traced_operation,outbound_trace_headers
+from service_trace_hooks import traced_operation,outbound_trace_headers
 from datetime import timedelta
 import os
 from urllib.parse import urlsplit

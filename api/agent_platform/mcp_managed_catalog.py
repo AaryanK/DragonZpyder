@@ -6,7 +6,7 @@ token freshness check occurs before each describe/invoke, including Hatchet.
 """
 from __future__ import annotations
 
-from observability import traced_operation
+from service_trace_hooks import traced_operation
 import asyncio
 import hashlib
 import json

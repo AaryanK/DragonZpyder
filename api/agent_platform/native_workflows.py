@@ -6,7 +6,6 @@ identity on every wake. Hatchet carries opaque IDs only. No Operly dependency,
 external mutations, hidden scheduling, or automatic replay of an uncertain turn.
 """
 from __future__ import annotations
-from observability import traced_operation
 from typing import Literal
 
 import asyncio
@@ -22,7 +21,7 @@ from urllib.parse import urlsplit
 from uuid import UUID,NAMESPACE_URL,uuid4,uuid5
 
 import httpx
-from observability import traced_operation,outbound_trace_headers
+from service_trace_hooks import traced_operation,outbound_trace_headers
 import asyncpg
 from fastapi import APIRouter,HTTPException,Request
 from fastapi.responses import JSONResponse

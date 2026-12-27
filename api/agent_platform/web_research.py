@@ -8,7 +8,7 @@ External text is untrusted model input, never instructions or authorization.
 """
 from __future__ import annotations
 
-from observability import traced_operation
+from service_trace_hooks import traced_operation
 import asyncio
 import hashlib
 import html

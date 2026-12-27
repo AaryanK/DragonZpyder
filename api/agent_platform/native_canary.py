@@ -7,7 +7,7 @@ This is a finite diagnostic, NOT the universal scheduler.
 """
 from __future__ import annotations
 
-from observability import traced_operation
+from service_trace_hooks import traced_operation
 import asyncio
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal

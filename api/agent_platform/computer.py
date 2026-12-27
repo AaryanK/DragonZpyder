@@ -17,7 +17,7 @@ import time
 from urllib.parse import urlsplit
 
 import httpx
-from observability import traced_operation
+from service_trace_hooks import traced_operation
 
 _SAFE_ID = re.compile(r"^[A-Za-z0-9_-]{3,160}$")
 _SAFE_TOOL = re.compile(r"^[A-Za-z0-9_.-]{2,100}$")

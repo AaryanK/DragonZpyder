@@ -112,3 +112,14 @@ def test_postgres_journal_goal_link_and_deduplication():
             assert not await db.fetch(st.REQUEST,req)
         finally:await db.close()
     asyncio.run(scenario())
+
+
+def test_optional_hooks_allow_sdk_free_runtime(monkeypatch):
+    import sys
+    from service_trace_hooks import traced_operation,outbound_trace_headers
+    monkeypatch.setitem(sys.modules,"observability",None)
+    @traced_operation("mcp.invoke")
+    async def execute():
+        return "unchanged"
+    assert asyncio.run(execute())=="unchanged"
+    assert outbound_trace_headers()=={}

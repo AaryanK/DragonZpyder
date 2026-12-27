@@ -7,7 +7,7 @@ cron is provisioned by an explicitly authorized operator, not on import.
 """
 from __future__ import annotations
 
-from observability import traced_operation
+from service_trace_hooks import traced_operation
 import asyncio
 from datetime import timedelta
 import os
