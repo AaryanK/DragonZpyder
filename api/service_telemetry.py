@@ -231,17 +231,22 @@ def stop_worker():
 def verified_parent(headers,method,path):
     """Accept an exact Web-issued HMAC or already authenticated private worker/gateway parent."""
     parent=headers.get("traceparent","")
-    if not re.fullmatch(r"00-[0-9a-f]{32}-[0-9a-f]{16}-01",parent) or not hex_id(parent[3:35],32) or not hex_id(parent[36:52],16):
+    if not re.fullmatch(r"00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}",parent) or not hex_id(parent[3:35],32) or not hex_id(parent[36:52],16):
         return None
     token=os.getenv("DRAGONZPYDER_ADMIN_TOKEN","")
     stamp=headers.get("x-dz-trace-time",""); sig=headers.get("x-dz-trace-proof","")
     if len(token)>=40 and re.fullmatch(r"[0-9]{10}",stamp) and abs(time()-int(stamp))<=120 and re.fullmatch(r"[0-9a-f]{64}",sig):
         expected=hmac.new(token.encode(),f"dz-edge-v1\n{stamp}\n{method}\n{path}\n{parent}".encode(),hashlib.sha256).hexdigest()
         if hmac.compare_digest(sig,expected):return parent
-    for prefix,key in (("/internal/agent/v1/","DRAGONZPYDER_AGENT_GATEWAY_SERVICE_TOKEN"),("/internal/agents/","DRAGONZPYDER_NATIVE_DURABLE_WORKER_TOKEN")):
-        secret=os.getenv(key,"")
-        if path.startswith(prefix) and len(secret)>=40 and hmac.compare_digest(headers.get("authorization",""),"Bearer "+secret):
-            return parent
+    worker_paths={"/internal/agents/native-workflow/wake","/internal/agents/native-event/wake",
+                  "/internal/agents/native-cron/wake","/internal/agents/sandbox-maintenance",
+                  "/internal/agents/foreground-recovery"}
+    key=("DRAGONZPYDER_AGENT_GATEWAY_SERVICE_TOKEN" if path.startswith("/internal/agent/v1/")
+         else "DRAGONZPYDER_NATIVE_DURABLE_WORKER_TOKEN" if path in worker_paths
+         else "DRAGONZPYDER_AGENT_SERVICE_TOKEN" if path=="/internal/agents/run" else None)
+    secret=os.getenv(key,"") if key else ""
+    if len(secret)>=40 and hmac.compare_digest(headers.get("authorization",""),"Bearer "+secret):
+        return parent
     return None
 
 def checkpoint(operation,stage,*,duration_ms=None,status=None,origin_request_id=None):

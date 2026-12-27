@@ -1,5 +1,11 @@
 # Codebase change records
 
+## W3C random ID propagation
+
+- `api/service_telemetry.py`: Verify signed trace flags including W3C random ID flag; constrain worker token to native private endpoints and agent token to private agent execution.
+- `api/agent_platform/jobs.py`: Propagate current trace to the already authenticated private agent job endpoint.
+- `api/tests/test_service_telemetry.py`: Regression for W3C sampled/random worker parent and public route denial.
+
 ## Cross-service qualification follow-up
 
 - `.github/workflows/dragonzpyder-api.yml`: Run service-journal regressions in regular and disposable PostgreSQL CI.

@@ -5,7 +5,7 @@ execution delegations. Do not connect user-facing schedule creation yet.
 """
 from __future__ import annotations
 
-from observability import traced_operation
+from observability import traced_operation,outbound_trace_headers
 from datetime import timedelta
 import os
 from urllib.parse import urlsplit
@@ -70,7 +70,7 @@ async def delegate_agent_job_to_api(input: AgentJobInput, *, client=None) -> dic
         try:
             response = await transport.post(
                 endpoint, json=request,
-                headers={"Authorization": "Bearer " + token},
+                headers={"Authorization": "Bearer " + token,**outbound_trace_headers()},
                 timeout=90.0, follow_redirects=False,
             )
         except httpx.HTTPError as error:

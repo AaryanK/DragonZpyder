@@ -24,6 +24,12 @@ def test_verified_parent_bound_to_exact_path_and_secret(monkeypatch):
     assert st.verified_parent(headers,"GET",path) is None
     assert st.verified_parent(headers,"POST",path+"/other") is None
     assert st.verified_parent({"traceparent":parent},"POST",path) is None
+    # W3C newer SDKs set the random-trace-ID bit together with sampled (03).
+    monkeypatch.setenv("DRAGONZPYDER_NATIVE_DURABLE_WORKER_TOKEN",secret)
+    worker_parent=parent[:-2]+"03"
+    worker_headers={"traceparent":worker_parent,"authorization":"Bearer "+secret}
+    assert st.verified_parent(worker_headers,"POST","/internal/agents/native-workflow/wake")==worker_parent
+    assert st.verified_parent(worker_headers,"POST",path) is None
 
 
 def test_metadata_only_and_service_auth_boundaries():
