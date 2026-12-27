@@ -133,3 +133,22 @@ Voice logs link fixed transcription, canonical chat, speech and playback
 observations to the canonical request UUID. Speech-stream admission is not a
 confirmed terminal accounting receipt, and playback registration is not proof
 the user heard audio.
+
+
+OpenRouter documents a terminal Chat Completions accounting chunk at
+[Streaming](https://openrouter.ai/docs/api_reference/streaming):
+the usage-bearing chunk repeats the normalized and native finish reasons,
+with an empty content delta and assistant role. The gateway normalizes this
+specific shape only with matching first terminal reasons and bounded numeric
+usage; nonempty output/reasoning/tool fragments, unknown keys and conflicts
+remain rejected. Only fixed allowlisted key-type labels and unknown-field
+counts appear in rejection logs. Native reason values, content, reasoning,
+provider frame or arbitrary keys are not persisted. [DONE] remains mandatory.
+
+Voice admission availability is an authenticated owner-scoped local snapshot,
+not a provider health check or new session. Existing daily and simultaneous
+caps remain; daily resets at UTC midnight and closed/failed-turn sessions
+still count. Start rechecks the same guard under its original locks and
+returns a fixed reason plus Retry-After on daily exhaustion. The surface
+checks admission before microphone acquisition and never automatically
+retries a session after denial.

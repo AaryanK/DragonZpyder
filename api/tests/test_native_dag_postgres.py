@@ -710,7 +710,7 @@ def test_numeric_join_and_json_handoff():
 def test_mixed_computer_join_and_exact_action_fixture(monkeypatch):
     """Real ComputerRun and action/broker binding; isolated synthetic transports only."""
     import json
-    from agent_platform import computer, computer_admission, mcp_actions
+    from agent_platform import computer, computer_admission, mcp_actions, mcp_connections, google_workspace_mcp
     from agent_platform.mcp_broker import McpGrant,tool_alias
     monkeypatch.setenv("DRAGONZPYDER_NATIVE_DAG_ENABLED","1")
     monkeypatch.setenv("DRAGONZPYDER_NATIVE_MIXED_DAG_ENABLED","1")
@@ -764,7 +764,7 @@ def test_mixed_computer_join_and_exact_action_fixture(monkeypatch):
             calls.append(args)
             return {"id":"private-fixture-doc","title":args["title"]}
     docs=Docs()
-    record={"connection_id":alias,"provider_id":"fixture_docs","label":"Private fixture","scopes":["docs.write"]}
+    record={"connection_id":alias,"provider_id":"fixture_docs","label":"Private fixture","scopes":["docs.write"],"status":"active"}
     policy={"provider":"fixture_docs","tool":name,"required_scopes":["docs.write"]}
     identity=mcp_actions.workflow_action_identity(record,policy,docs)
     grant=McpGrant(alias,"https://example.com/mcp",frozenset({"example.com"}),{},
@@ -773,6 +773,14 @@ def test_mixed_computer_join_and_exact_action_fixture(monkeypatch):
         assert owner=="owner-one" and account==alias and tool==name and dynamic is False
         return record,policy,grant,docs
     monkeypatch.setattr(mcp_actions,"resolve",resolve)
+    providers={"fixture_docs":SimpleNamespace(provider_id="fixture_docs",
+        issuer="https://example.com",mcp_url="https://example.com/mcp",scheduled_tools=frozenset())}
+    monkeypatch.setattr(mcp_connections,"reviewed_providers",lambda:providers)
+    class Manager:
+        current=record
+        async def list_connections(self,owner):
+            assert owner=="owner-one"
+            return [self.current]
     def ref(source,path):return {"source":source,"path":path}
     a=phase("left",args={"value":"gmail"})
     b=phase("right",args={"value":"calendar"})
@@ -799,7 +807,7 @@ def test_mixed_computer_join_and_exact_action_fixture(monkeypatch):
     async def authorize():pass
     async def run():
         row={"owner_id":"owner-one"}
-        app=SimpleNamespace(mcp_connections=object())
+        app=SimpleNamespace(mcp_connections=Manager())
         outputs=[]
         for left,right in [("gmail","calendar"),("different mail","different calendar")]:
             token=uuid4()
@@ -820,6 +828,20 @@ def test_mixed_computer_join_and_exact_action_fixture(monkeypatch):
         altered.tool_chain.steps[0].arguments["schema_sha256"]="0"*64
         with pytest.raises(d.ChainOutcomeUnconfirmed):
             await d.execute_mixed_chain(p,row,altered,uuid4(),uuid4(),
+                {"analyse":{"output":outputs[-1]}},authorize,app)
+        assert len(calls)==1
+        # Exact Google alias must be denied before the existing action resolver
+        # or provider can dispatch; neither a frozen action nor a new grant
+        # silently qualifies provider-private Docs writes.
+        providers["googledocs"]=SimpleNamespace(provider_id="googledocs",
+            issuer=google_workspace_mcp.ISSUER,mcp_url=google_workspace_mcp.endpoint("docs"))
+        app.mcp_connections.current=dict(record,provider_id="googledocs")
+        with pytest.raises(PermissionError,match="private effect contract"):
+            await d.execute_mixed_chain(p,row,p.phases[3],uuid4(),uuid4(),
+                {"analyse":{"output":outputs[-1]}},authorize,app)
+        app.mcp_connections.current=dict(record,status="revoked")
+        with pytest.raises(PermissionError,match="unavailable or revoked"):
+            await d.execute_mixed_chain(p,row,p.phases[3],uuid4(),uuid4(),
                 {"analyse":{"output":outputs[-1]}},authorize,app)
         assert len(calls)==1
     asyncio.run(run())

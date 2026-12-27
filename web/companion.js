@@ -311,6 +311,18 @@ async function resumeNative(automatic=false){
     if(automatic&&!microphoneFailure(error)&&saved.attempts<3)queueVoiceResume(saved);
   }
 }
+function voiceAdmissionMessage(detail,status=0){
+  const code=typeof detail?.code==="string"?detail.code:"";
+  const wait=detail?.retry_after_seconds;
+  const resets=Number.isInteger(wait)&&wait>0&&wait<=86400?
+    " Try again after "+new Date(Date.now()+wait*1000).toLocaleString(undefined,{dateStyle:"medium",timeStyle:"short"})+".":"";
+  if(code==="voice_owner_daily_limit")return "Your daily voice-session limit is reached. Ending a session does not reset the allowance."+resets+" You can keep using text chat.";
+  if(code==="voice_service_daily_limit")return "Voice is temporarily at its daily service limit."+resets+" You can keep using text chat.";
+  if(code==="voice_owner_session_active")return "Another voice session is still active. End that session or let it expire before starting a new one.";
+  if(code==="voice_service_busy")return "Voice is busy right now. Try again later or keep using text chat.";
+  if(status===429)return "Voice session allowance reached. No new session was started; continue in text or try later.";
+  return "Voice availability could not be confirmed. No new session was started; continue in text chat.";
+}
 async function start(preference="auto"){
   preference=preference==="buffered"?"buffered":"auto";
   if(preference==="buffered"&&!fallbackOffered)return;
@@ -330,8 +342,17 @@ async function start(preference="auto"){
     if(native||!beginBrowserFallback())setStatus("This browser cannot stream live audio. Use chat dictation instead.","error");
     return;
   }
-  const v=++version;starting=true;controller=new AbortController();calls.clear();setStatus("Requesting microphone…","connecting");
+  const v=++version;starting=true;controller=new AbortController();calls.clear();
   try{
+    if(native){
+      setStatus("Checking voice availability…","connecting");
+      const check=await fetch("/dz/v2/personal/voice/availability",{credentials:"same-origin",cache:"no-store",
+        redirect:"error",signal:controller.signal});
+      const availability=await check.json().catch(()=>null);
+      if(v!==version)return;
+      if(!check.ok||availability?.available!==true)throw Error(voiceAdmissionMessage(availability?.detail||availability,check.status));
+    }
+    setStatus("Requesting microphone…","connecting");
     const acquired=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}});
     if(v!==version){ acquired.getTracks().forEach(track=>track.stop()); return; }
     mic=acquired;
@@ -362,7 +383,9 @@ async function start(preference="auto"){
           fallbackOffered=true;browserEvent("voice-fallback",{available:true});
           setStatus("Fish recognition is unavailable. You can explicitly choose metered buffered voice, or retry.","error",true);return;
         }
-        if(response.status<500)nativeCall=null;throw Error("Voice unavailable ("+response.status+").");
+        if(response.status<500)nativeCall=null;
+        if(response.status===429)throw Error(voiceAdmissionMessage(failure?.detail,response.status));
+        throw Error("Voice unavailable ("+response.status+").");
       }
       const grant=await response.json(),expiry=Date.parse(grant.expires_at);
       if(grant.session_id!==call.id||grant.transport!=="openrouter"||!Number.isFinite(expiry)||expiry<=Date.now()||

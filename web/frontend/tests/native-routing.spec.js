@@ -259,6 +259,7 @@ test("canonical native voice uses owner-scoped session start and hangup without 
   await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Test User"}}));
   await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
   await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/v2/personal/voice/availability",r=>r.fulfill({json:{available:true,code:"voice_admission_available"}}));
   await page.route("**/dz/v2/personal/voice/sessions",r=>{
     expect(r.request().headers()["x-dz-csrf"]).toBe("native-voice-csrf");
     expect(r.request().headers()["x-csrf-token"]).toBeUndefined();
@@ -1845,6 +1846,8 @@ test("Recurring and event trigger management uses reviewed owner records and exp
 test("Native approvals inbox and originating receipt share the exact-action reviewer",async({page})=>{
   const cid="00000000-0000-4000-8000-000000000151",aid="00000000-0000-4000-8000-000000000152",other="00000000-0000-4000-8000-000000000153";
   const action=id=>({action_id:id,approval_digest:"a".repeat(64),provider_id:"fixture",tool_name:"write_record",account_label:"Test account",connection_id:"c"+"a".repeat(30),state:"pending",expires_at:"2027-01-01T00:00:00Z",arguments:{value:id===aid?"origin argument":"other argument"},required_scopes:["write:record"],question:null});
+  const sent={...action("00000000-0000-4000-8000-000000000154"),provider_id:"googlegmail",tool_name:"send_message",state:"completed",arguments:{to:["fixture@example.test"],body:"Synthetic sent fixture"},
+    receipt:{sent_readback:{status:"sent_metadata_verified",recipient_delivery_verified:false,attachment_bytes_verified:false}}};
   let reads=0,posts=0;
   await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
   await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{}}));
@@ -1853,7 +1856,7 @@ test("Native approvals inbox and originating receipt share the exact-action revi
   await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id:cid,title:"Origin review"}]}}));
   await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
   await page.route("**/dz/v2/personal/conversations/"+cid+"/messages",r=>r.fulfill({json:{messages:[{role:"user",content:"Review my action"}],workflow_results:[],mcp_action_updates:[{action_id:aid,conversation_id:cid,state:"pending"}]}}));
-  await page.route("**/dz/internal/mcp/actions",r=>{reads++;return r.fulfill({json:{enabled:true,actions:[action(aid),action(other)]}});});
+  await page.route("**/dz/internal/mcp/actions",r=>{reads++;return r.fulfill({json:{enabled:true,actions:[action(aid),action(other),sent]}});});
   await page.route("**/dz/internal/mcp/actions/**",r=>{posts++;return r.fulfill({status:500,json:{}});});
   await page.goto("/app");
   await page.locator("#sidebar").getByRole("button",{name:"Origin review",exact:true}).click();
@@ -1868,6 +1871,9 @@ test("Native approvals inbox and originating receipt share the exact-action revi
   const inbox=page.getByRole("region",{name:"Pending approvals",exact:true});
   await expect(inbox.getByText(/origin argument/)).toBeVisible();
   await expect(inbox.getByText(/other argument/)).toBeVisible();
+  await inbox.getByText("Recent action history (1)").click();
+  await inbox.getByText(/googlegmail · send_message/).click();
+  await expect(inbox.getByText("Gmail Sent metadata verified for the exact returned message. Body, attachment bytes and recipient delivery are not independently verified.")).toBeVisible();
   expect(posts).toBe(0);
 });
 
@@ -3217,6 +3223,7 @@ test("FE15 responsive visual review matrix",async({page},testInfo)=>{
   await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
   await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
   await page.route("**/dz/v2/personal/projects",r=>r.fulfill({json:{projects:[]}}));
+  await page.route("**/dz/v2/personal/frontend-diagnostics/consent",r=>r.fulfill({json:{available:false,enabled:false}}));
   await page.route("**/dz/v2/personal/appearance",r=>r.fulfill({json:{revision:1,preferences:{theme:"light",accent:"#ed7a3c"}}}));
   await page.route("**/dz/internal/mcp/providers",r=>r.fulfill({json:{providers:[{provider_id:"googlegmail",description:"Email",requested_scopes:["read"]},{provider_id:"github",description:"Repositories",requested_scopes:[]}]}}));
   await page.route("**/dz/internal/mcp/connections",r=>r.fulfill({json:{connections:[{connection_id:alias,provider_id:"googlegmail",label:"Work email",status:"active",automatic_chat:true,automatic_actions:false,scopes:["read"]}]}}));
@@ -3264,6 +3271,8 @@ test("FE15 responsive visual review matrix",async({page},testInfo)=>{
     }
     await page.goto("/account");
     await expect(page.getByRole("heading",{name:"Settings",exact:true})).toBeVisible();
+    await expect(page.getByLabel("Browser diagnostics availability")).toContainText("Diagnostics N/A");
+ await expect(page.getByLabel("Browser diagnostics availability")).toHaveAttribute("title","Diagnostics unavailable");
     await capture("settings",viewport.width);
   }
 });
@@ -5001,8 +5010,9 @@ test("owner-authorized history link opens exact chat and highlights unique match
   await expect(match).toBeFocused();
   expect(calls).toEqual(["/dz/v2/personal/conversations/"+cid+"/messages"]);
   const absent="00000000-0000-4000-8000-000000000074";
+  await page.route("**/dz/v2/personal/conversations/"+absent+"/locator",r=>r.fulfill({status:404,json:{detail:"Conversation not found"}}));
   await page.goto("/app?conversation="+absent+"&message="+mid);
-  await expect(page.getByText("This conversation is not available in your current chat list. Search your chats again.")).toBeVisible();
+  await expect(page.getByText("This conversation is not available to your current account. Search your chats again.")).toBeVisible();
   expect(calls).not.toContain("/dz/v2/personal/conversations/"+absent+"/messages");
 });
 
@@ -5464,3 +5474,187 @@ test("native budget workbench edits categories and scenarios, previews atomic sa
  await expect(inline.getByLabel("Plan amount 4",{exact:true})).toHaveValue("65");
  expect(foreignReads).toBe(0);expect(modelCalls).toBe(0);expect(writes).toHaveLength(2);
 });
+
+test("history locator opens exact owned chat outside recent list, never another owner's chat",async({page})=>{
+ const cid="00000000-0000-4000-8000-000000000071",recent="00000000-0000-4000-8000-000000000072",mid="00000000-0000-4000-8000-000000000073";
+ const foreign="00000000-0000-4000-8000-000000000074",calls=[];
+ await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+ await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+ await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{id:"fixture",display_name:"Ada"}}));
+ await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id:recent,title:"Recent chat"}]}}));
+ await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+ await page.route("**/dz/v2/personal/conversations/*/locator",r=>{
+  const path=new URL(r.request().url()).pathname;
+  return path.includes(cid)?r.fulfill({json:{id:cid,title:"Planetary gearbox",updated_at:"2026-12-20T10:00:00Z"}}):r.fulfill({status:404,json:{detail:"Conversation not found"}});
+ });
+ await page.route("**/dz/v2/personal/conversations/*/messages",r=>{
+  const path=new URL(r.request().url()).pathname;calls.push(path);
+  return r.fulfill({json:{messages:[{role:"user",content:"Planetary gearbox exact source",message_id:mid},{role:"assistant",content:"Verified existing answer"}]}});
+ });
+ await page.addInitScript(()=>{Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:async value=>{window.__copiedChatLink=value;}}});});
+ await page.goto("/app?conversation="+cid+"&message="+mid);
+ await expect(page.locator('[data-history-match="true"]')).toContainText("Planetary gearbox exact source");
+ expect(calls).toEqual(["/dz/v2/personal/conversations/"+cid+"/messages"]);
+ const copy=page.getByRole("button",{name:"Copy chat link",exact:true});
+ await expect(copy).toBeVisible();await copy.click();
+ await expect(copy.getByRole("status")).toHaveText("Chat link copied");
+ const copied=await page.evaluate(()=>window.__copiedChatLink);
+ expect(new URL(copied).pathname).toBe("/app");expect(new URL(copied).search).toBe("?conversation="+cid);
+ await page.goto(copied);await expect(page.getByText("Planetary gearbox exact source")).toBeVisible();
+ await page.setViewportSize({width:390,height:844});await expect(copy).toBeVisible();
+ await page.goto("/app?conversation="+foreign+"&message="+mid);
+ await expect(page.getByText("This conversation is not available to your current account. Search your chats again.").first()).toBeVisible();
+ await expect(copy).toHaveCount(0);
+ expect(calls).not.toContain("/dz/v2/personal/conversations/"+foreign+"/messages");
+});
+
+test("native chat project deletion review requires exact current impact and explicit confirmation",async({page})=>{
+ const cid="00000000-0000-4000-8000-000000000071",project="00000000-0000-4000-8000-000000000081";
+ const preview={id:project,name:"TEST_3",preview_digest:"a".repeat(64),can_delete:true,detached_membership_count:2,preserved_conversation_count:2,removed_layout:false,removed_plan:true,dependent_projects:[]};
+ let deletes=[];
+ await page.context().addCookies([{name:"__Host-dz_csrf",value:"test-csrf",url:"https://127.0.0.1:5189",secure:true,sameSite:"Lax"}]);
+ await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+ await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{native_chat_enabled:true,request_ledger_enabled:true}}));
+ await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+ await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Ada",id:"fixture-owner"}}));
+ await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
+ await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+ await page.route("**/dz/v2/personal/workflows",r=>r.fulfill({json:{workflows:[]}}));
+ await page.route("**/dz/v2/personal/goals",r=>r.fulfill({json:{goals:[]}}));
+ await page.route("**/dz/v2/personal/projects",r=>r.fulfill({json:{projects:[],project_deletion_preview_enabled:true}}));
+ await page.route("**/dz/v2/personal/projects/"+project+"/deletion-preview",r=>r.fulfill({json:preview}));
+ await page.route("**/dz/v2/personal/projects/"+project,r=>{expect(r.request().method()).toBe("DELETE");deletes.push(r.request().postDataJSON());return r.fulfill({json:{...preview,deleted:true,conversations_preserved:true}});});
+ await page.route("**/dz/v2/personal/chat",r=>{
+   const b=r.request().postDataJSON();expect(b.message).toBe("delete project test three");
+   return r.fulfill({json:{request_id:b.request_id,conversation_id:cid,dispatch:"dragonzpyder_first_party",status:"completed",message:"Review deletion; nothing was deleted.",platform_receipts:[{capability:"personal.projects.deletion_preview",request_id:b.request_id,status:"review_available",effect_certainty:"not_applicable",project:{id:project,name:"TEST_3"}}]}});
+ });
+ await page.goto("/app");await expect(page.locator("#message-input")).toBeEditable();
+ await page.locator("#message-input").fill("delete project test three");await page.locator("#composer").evaluate(f=>f.requestSubmit());
+ const review=page.getByRole("region",{name:"Delete project review"});
+ await expect(review.getByText("Review deletion: TEST_3")).toBeVisible();
+ await expect(review.getByText(/Scheduled tasks and triggers are not cancelled/)).toBeVisible();
+ expect(deletes).toHaveLength(0);
+ await review.getByRole("button",{name:"Confirm delete folder"}).click();
+ await expect(page.getByText("Folder deleted. 2 conversations kept.")).toBeVisible();
+ expect(deletes).toEqual([{confirm:true,expected_digest:preview.preview_digest}]);
+});
+
+test("review file and connected-account lifecycle only changes exact explicitly confirmed selection",async({page})=>{
+ const cid="00000000-0000-4000-8000-000000000071",file="00000000-0000-4000-8000-000000000081",another="00000000-0000-4000-8000-000000000082",digest="a".repeat(64),alias="c"+"a".repeat(30),other="c"+"b".repeat(30);
+ const usage={files:2,bytes:2048,file_limit:100,byte_limit:1048576};
+ let writes=[];
+ await page.context().addCookies([{name:"__Host-dz_csrf",value:"test-csrf",url:"https://127.0.0.1:5189",secure:true,sameSite:"Lax"}]);
+ await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+ await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{native_chat_enabled:true,request_ledger_enabled:true,artifacts_enabled:true}}));
+ await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+ await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Ada",id:"fixture-owner"}}));
+ await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
+ await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+ await page.route("**/dz/v2/personal/workflows",r=>r.fulfill({json:{workflows:[]}}));
+ await page.route("**/dz/v2/personal/goals",r=>r.fulfill({json:{goals:[]}}));
+ await page.route("**/dz/v2/personal/projects",r=>r.fulfill({json:{projects:[]}}));
+ await page.route("**/dz/v2/personal/files/*?*",r=>{const u=new URL(r.request().url()); expect(r.request().method()).toBe("DELETE");expect(u.pathname.endsWith(file)).toBe(true);expect(u.searchParams.get("confirm")).toBe("true");expect(u.searchParams.get("expected_sha256")).toBe(digest);writes.push(file);return r.fulfill({json:{deleted:file,integrity_verified:true,usage:{...usage,files:1,bytes:1024}}});});
+ await page.route("**/dz/internal/mcp/connections/*?*",r=>{const u=new URL(r.request().url());expect(r.request().method()).toBe("DELETE");expect(u.pathname.endsWith(alias)).toBe(true);expect(u.searchParams.get("expected_digest")).toBe(digest);writes.push(alias);return r.fulfill({json:{disconnected:true}});});
+ await page.route("**/dz/v2/personal/chat",r=>{
+  const b=r.request().postDataJSON(), cleanup=b.message.includes("files");
+  const receipt=cleanup?{capability:"personal.files.cleanup_review",files:[{id:file,filename:"old file.txt",size:1024,sha256:digest,direction:"upload"},{id:another,filename:"keep.txt",size:1024,sha256:digest,direction:"upload"}],usage,more_available:false}:{capability:"personal.connections.review",action:"disconnect",provider:"googlepeople",accounts:[{connection_id:alias,provider_id:"googlepeople",label:"Home",status:"active",scopes:["contacts.read"],review_digest:digest},{connection_id:other,provider_id:"googlepeople",label:"Work",status:"active",scopes:["contacts.read"],review_digest:digest}]};
+  return r.fulfill({json:{request_id:b.request_id,conversation_id:cid,dispatch:"dragonzpyder_first_party",status:"completed",message:"Nothing changed. Review exact selection.",platform_receipts:[{request_id:b.request_id,status:"review_available",effect_certainty:"not_applicable",...receipt}]}});
+ });
+ await page.goto("/app");await expect(page.locator("#message-input")).toBeEditable();
+ await page.locator("#message-input").fill("can you clear the unwanted files please?");await page.locator("#composer").evaluate(f=>f.requestSubmit());
+ const review=page.getByRole("region",{name:"Review Library cleanup"});
+ await expect(review.getByText(/2 of 100 files/)).toBeVisible();
+ await expect(review.getByRole("button",{name:"Review selected files"})).toBeDisabled();
+ await review.getByRole("checkbox",{name:/old file.txt/}).check(); await review.getByRole("button",{name:"Review selected files"}).click();expect(writes).toHaveLength(0);
+ await review.getByRole("button",{name:"Confirm selected file deletion"}).click();
+ await expect(review.getByText("1 selected files deleted and verified.")).toBeVisible();expect(writes).toEqual([file]);
+ await page.locator("#message-input").fill("Please disconnect my Google Contacts");await page.locator("#composer").evaluate(f=>f.requestSubmit());
+ const cr=page.getByRole("region",{name:"Review account disconnection"});
+ await expect(cr.getByText("Home (aaaaaa)")).toBeVisible();
+ await cr.getByRole("radio",{name:/Home/}).check();await cr.getByRole("button",{name:"Review disconnection"}).click();expect(writes).toEqual([file]);
+ await cr.getByRole("button",{name:"Confirm disconnect"}).click();
+ await expect(cr.getByText(/Local connection revoked and verified/)).toBeVisible();expect(writes).toEqual([file,alias]);
+});
+
+for(const preset of ["developer","developer_light"]){
+ test(`developer appearance recipe ${preset}: real preview before explicit revision-checked Save`,async({page})=>{
+  const cid="00000000-0000-4000-8000-000000000231",rid="00000000-0000-4000-8000-000000000232";
+  const dark=preset==="developer",theme=dark?"dark":"light",initial=dark?"light":"dark",accent=dark?"#59d8c6":"#08766b",ambient=dark?"#173e45":"#add9d2";
+  const fence=d=>["\x60\x60\x60dz-ui",JSON.stringify(d),"\x60\x60\x60"].join("\n");
+  let snapshot={revision:3,preferences:{theme:initial,accent:"#ed7a3c",ambient:null,font:"system",fontScale:100,density:"comfortable",glow:100,cornerRadius:24,glassBlur:12,navPosition:"top",locale:"ne",adaptiveSuggestions:false,adaptiveLearning:false,adaptiveTaskDiscovery:false,workspacePreset:"chat"}},writes=[];
+  await page.context().addCookies([{name:"__Host-dz_csrf",value:"test",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{request_ledger_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{id:"appearance-preset-owner",display_name:"Appearance fixture"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[{id:cid,title:"Developer aesthetic"}]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/v2/personal/conversations/"+cid+"/messages",r=>r.fulfill({json:{messages:[{role:"assistant",widget_request_id:rid,content:fence({version:7,type:"appearance_editor",title:"Appearance preview",preset})}]}}));
+  await page.route("**/dz/v2/personal/appearance",r=>{if(r.request().method()==="PATCH"){const b=r.request().postDataJSON();writes.push(b);expect(b.expected_revision).toBe(snapshot.revision);snapshot={revision:snapshot.revision+1,preferences:{...snapshot.preferences,...b.patch}};}return r.fulfill({json:snapshot});});
+  await page.goto("/app");
+  const widget=page.getByRole("region",{name:"Appearance preview",exact:true}).first(), sample=widget.locator(".dz-appearance-sample");
+  await expect(widget.getByText("Developer workbench preview",{exact:true})).toBeVisible();
+  await expect(sample).toHaveAttribute("data-preview-theme",theme);
+  await expect(sample).toHaveCSS("--sample-accent",accent);
+  await expect(sample).toHaveCSS("--sample-ambient",ambient);
+  await expect(widget.getByRole("combobox",{name:"Typography",exact:true})).toHaveValue("google_jetbrainsmono");
+  await expect(widget.getByRole("combobox",{name:"Density",exact:true})).toHaveValue("compact");
+  await expect(widget.getByRole("slider",{name:/Font size/})).toHaveValue("115");
+  const contrast=await sample.evaluate(el=>{
+   const rgb=rgba=>rgba.match(/\d+/g).slice(0,3).map(Number),lum=a=>a.map(v=>v/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4).reduce((acc,v,i)=>acc+v*[.2126,.7152,.0722][i],0);
+   const style=getComputedStyle(el),bg=lum(rgb(style.backgroundColor)),fg=lum(rgb(style.color)),hex=style.getPropertyValue("--sample-accent").trim(),icon=lum([1,3,5].map(i=>parseInt(hex.slice(i,i+2),16)));
+   const ratio=(a,b)=>(Math.max(a,b)+.05)/(Math.min(a,b)+.05);return {text:ratio(fg,bg),accent:ratio(icon,bg)};
+  });
+  expect(contrast.text).toBeGreaterThan(4.5);expect(contrast.accent).toBeGreaterThan(4.5);
+  expect(writes).toHaveLength(0);
+  await expect(page.locator("html")).toHaveAttribute("data-workspace-theme",initial);
+  await expect(page.locator("html")).toHaveAttribute("data-v4-font","system");
+  await expect.poll(()=>page.locator("html").evaluate(el=>el.style.getPropertyValue("--v4-pref-accent"))).toBe("#ed7a3c");
+  await widget.getByRole("button",{name:"Save appearance"}).click();
+  await expect.poll(()=>writes.length).toBe(1);
+  expect(writes[0]).toEqual({expected_revision:3,patch:{theme,accent,ambient,font:"google_jetbrainsmono",fontScale:115,density:"compact",glow:22,cornerRadius:12,glassBlur:0}});
+  await expect(page.locator("html")).toHaveAttribute("data-workspace-theme",theme);
+  await expect(page.locator("html")).toHaveAttribute("data-v4-font","google_jetbrainsmono");
+  expect(snapshot.preferences.locale).toBe("ne");expect(snapshot.preferences.navPosition).toBe("top");expect(snapshot.preferences.workspacePreset).toBe("chat");expect(snapshot.preferences.adaptiveLearning).toBe(false);
+ });
+}
+
+
+for(const preflightBlocked of [true,false]){
+ test("native voice daily admission is explicit without retry: "+(preflightBlocked?"preflight":"race"),async({page})=>{
+  await page.context().addCookies([{name:"__Host-dz_csrf",value:"native-voice-csrf",url:"https://127.0.0.1:5189",secure:true,sameSite:"Lax"}]);
+  await page.addInitScript(()=>{
+    window.__voiceAdmissionFixture={mic:0,stopped:0};
+    const track={enabled:true,stop(){window.__voiceAdmissionFixture.stopped++;}};
+    Object.defineProperty(navigator,"mediaDevices",{configurable:true,value:{getUserMedia:async()=>{
+      window.__voiceAdmissionFixture.mic++;
+      return {getTracks:()=>[track],getAudioTracks:()=>[track]};
+    }}});
+    Object.defineProperty(window,"AudioContext",{configurable:true,value:class {}});
+    Object.defineProperty(window,"AudioWorkletNode",{configurable:true,value:class {}});
+  });
+  let starts=0,availability=0,ends=0;const denied={available:false,code:"voice_owner_daily_limit",outcome:"not_submitted",retry_after_seconds:3600};
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{openrouter_voice_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true,voice_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Test User"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/v2/personal/voice/availability",r=>{availability++;return r.fulfill({json:preflightBlocked?denied:{available:true,code:"voice_admission_available"}})});
+  await page.route("**/dz/v2/personal/voice/sessions",r=>{starts++;return r.fulfill({status:429,headers:{"Retry-After":"3600"},json:{detail:denied}})});
+  await page.route("**/dz/v2/personal/voice/sessions/*/end",r=>{ends++;return r.fulfill({status:404})});
+  await page.goto("/app");
+  await page.locator("#companion-open").click();
+  const panel=page.getByRole("dialog",{name:"Live companion"});
+  await expect(panel.getByRole("alert")).toContainText("Your daily voice-session limit is reached.");
+  await expect(panel.getByRole("alert")).toContainText("Try again after");
+  await expect(panel.getByRole("alert")).toContainText("You can keep using text chat.");
+  await expect(panel.getByRole("button",{name:"Back to chat"})).toBeVisible();
+  expect(availability).toBe(1);expect(starts).toBe(preflightBlocked?0:1);expect(ends).toBe(0);
+  const fixture=await page.evaluate(()=>window.__voiceAdmissionFixture);
+  expect(fixture.mic).toBe(preflightBlocked?0:1);
+  expect(fixture.stopped).toBe(preflightBlocked?0:1);
+  await panel.getByRole("button",{name:"Back to chat"}).click();
+  await expect(panel).toBeHidden();
+ });
+}

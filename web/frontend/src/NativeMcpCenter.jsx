@@ -215,7 +215,7 @@ function GitHubSetup({accountId,session,onReady}){
 }
 
 // Inline control receives only a server-projected connector requirement.
-export function McpConnectionInline({request,origin,parentRequestId}){
+export function McpConnectionInline({request,origin,parentRequestId,additional=false}){
   const s=useWorkspaceState();
   const [busy,setBusy]=useState(false),[note,setNote]=useState(""),[githubAlias,setGithubAlias]=useState(null);
   const [googleDraft,setGoogleDraft]=useState(null),[googleDraftMode,setGoogleDraftMode]=useState("read"),[googleDraftScopes,setGoogleDraftScopes]=useState([]);
@@ -238,7 +238,7 @@ export function McpConnectionInline({request,origin,parentRequestId}){
       if(controller.signal.aborted||!current())return;
       const safe=cleanCatalog(p,c),entry=safe.providers.find(x=>x.provider_id===provider);
       if(!entry||!readGoogleScopes(entry).length)throw Error("Read access to this app is not currently available.");
-      if(safe.connections.some(a=>a.provider_id===provider&&a.status==="active"))throw Error("An account is already connected. Review access in Connected Apps.");
+      if(!additional&&safe.connections.some(a=>a.provider_id===provider&&a.status==="active"))throw Error("An account is already connected. Review access in Connected Apps.");
       setGoogleDraft(entry);setGoogleDraftMode("read");setGoogleDraftScopes(readGoogleScopes(entry));
     }catch(e){if(!controller.signal.aborted&&current())setNote(e.message||"Could not load app permissions.");}
     finally{if(guard.current===controller){guard.current=null;if(current())setBusy(false);}}
@@ -264,13 +264,14 @@ export function McpConnectionInline({request,origin,parentRequestId}){
         const result=await nativeRequest("/dz/internal/mcp/connections/"+encodeURIComponent(alias)+"/automatic-chat",{method:"POST",body:{enabled:true,actions:true},signal});
         if(result.automatic_chat!==true||result.automatic_actions!==true)throw Error("Account access was not confirmed.");
       }else{
-        if(googleConnect&&accounts.length)throw Error("An account is already connected. Review access in Connected Apps.");
-        if(accounts.length===1&&accounts[0].automatic_chat&&accounts[0].automatic_actions){
+        const extra=additional&&googleConnect,existingAliases=new Set(accounts.map(a=>a.connection_id));
+        if(!extra&&googleConnect&&accounts.length)throw Error("An account is already connected. Review access in Connected Apps.");
+        if(!extra&&accounts.length===1&&accounts[0].automatic_chat&&accounts[0].automatic_actions){
           if(provider==="github"){setGithubAlias(accounts[0].connection_id);setNote("Verify repository access before continuing.");return;}
           if(!resume())setNote("Account already authorized. The original request cannot be resumed here.");
           return;
         }
-        if(accounts.length)throw Error("An active account already exists. Use Connected Apps to select or enable it.");
+        if(!extra&&accounts.length)throw Error("An active account already exists. Use Connected Apps to select or enable it.");
         if(googleConnect&&!inlineScopes.every(scope=>knownGoogleScopes(catalog.providers.find(x=>x.provider_id===provider)).includes(scope)))throw Error("App permissions changed. Review the current catalog before continuing.");
         const start=await nativeRequest("/dz/internal/mcp/connections/"+encodeURIComponent(provider)+"/start",{method:"POST",body:{label:"",automatic_chat:true,automatic_actions:actions,...(googleConnect?{requested_scopes:inlineScopes}:{})},signal});
         if(!live())return;
@@ -283,7 +284,7 @@ export function McpConnectionInline({request,origin,parentRequestId}){
           await new Promise(resolve=>setTimeout(resolve,2500));
           if(!live())return;
           const result=await nativeRequest("/dz/internal/mcp/connections",{signal});
-          accounts=cleanCatalog(p,result).connections.filter(x=>x.provider_id===provider&&x.status==="active");
+          accounts=cleanCatalog(p,result).connections.filter(x=>x.provider_id===provider&&x.status==="active"&&(!extra||!existingAliases.has(x.connection_id)));
           if(accounts.length===1&&accounts[0].automatic_chat&&accounts[0].automatic_actions===actions&&(!googleConnect||Array.isArray(accounts[0].scopes)&&accounts[0].scopes.length&&accounts[0].scopes.every(scope=>inlineScopes.includes(scope)))){connected=true;break;}
           if(accounts.length>1)throw Error("Multiple accounts connected. Select the intended one in Connected Apps.");
         }
@@ -300,6 +301,7 @@ export function McpConnectionInline({request,origin,parentRequestId}){
       // The original objective and previous receipts remain in the same
       // conversation. Start a fresh authorized turn; do not replay the old request.
       if(popup)try{popup.close();}catch{}
+      if(additional&&googleConnect){setNote("New authorization recorded. Review the intended account in Connected Apps.");return;}
       setNote("Access confirmed. Continuing in this conversation.");
       if(!resume())setNote("Access confirmed. The original request cannot be resumed here; send a new task explicitly.");
     }catch(error){
@@ -311,7 +313,7 @@ export function McpConnectionInline({request,origin,parentRequestId}){
   }
   if(!valid||!origin)return null;
   return <section className="approval-inline" aria-label="Connect app to continue">
-    <b>{mode==="connect"?"Connect ":"Enable access to "}{providerName(provider)}</b>
+    <b>{mode==="connect"?(additional?"Connect another ":"Connect "):"Enable access to "}{providerName(provider)}</b>
     {googleConnect?<><p>Choose what DragonZpyder can access. No additional changes are enabled unless you select them. Google confirms the permissions separately.</p>
       {googleDraft?<div className="dz-google-setup"><GooglePermissionChoice provider={googleDraft} selected={true} mode={googleDraftMode} scopes={inlineScopes}
         disabled={busy||s.sending||s.recoveryLocked} onSelect={()=>{setGoogleDraft(null);setGoogleDraftScopes([]);setGoogleDraftMode("read");}}

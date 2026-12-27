@@ -144,6 +144,7 @@ def approval_view(manager,owner,row):
             "effect_verified":False,
             "interactive_form":payload["policy"].get("interactive_form") is True,
             **({"routine_request_id":payload["routine_request_id"]} if "routine_request_id" in payload else {}),
+            **({"explicit_attachment_review":True} if payload.get("explicit_attachment_review") is True else {}),
             "question":payload["continuation"]["question"] if state=="pending" and payload.get("continuation") else None}
 
 
@@ -154,7 +155,14 @@ def _approval_arguments(payload):
     return preview_arguments(payload["arguments"],payload["artifact_binding"])
 
 
-async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=None,automatic_chat=False,routine_request=None,dynamic=False,app_view=None,provider_read=False,origin_request_id=None,operation_key=None,workspace_plan_digest=None,workspace_read_context=None,workspace_preview_run_id=None,artifact_ids=None,artifact_context=None,artifact_bindings=None,recovery_scope=None,expected_schema_sha256=None,source_selection_key=None):
+def gmail_attachment_review_required(policy,binding):
+    from .google_workspace_mcp import endpoint,ISSUER
+    return (binding is not None and policy.get("provider")=="googlegmail"
+        and policy.get("endpoint")==endpoint("gmail") and policy.get("issuer")==ISSUER
+        and policy.get("tool")=="send_message")
+
+
+async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=None,automatic_chat=False,routine_request=None,dynamic=False,app_view=None,provider_read=False,origin_request_id=None,operation_key=None,workspace_plan_digest=None,workspace_read_context=None,workspace_preview_run_id=None,artifact_ids=None,artifact_context=None,artifact_bindings=None,recovery_scope=None,expected_schema_sha256=None,source_selection_key=None,described_schema_sha256=None):
     require_action_gate()
     if type(arguments) is not dict or len(canonical(arguments))>16000:
         raise ConnectionDenied("Action arguments exceed bound")
@@ -183,6 +191,8 @@ async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=Non
         raise ConnectionDenied("Action schema exceeds bound")
     if expected_schema_sha256 is not None and (not grant.isolated or schema_digest(schema)!=expected_schema_sha256):
         raise ConnectionDenied("Action transport or schema changed; inspect the current native form")
+    if described_schema_sha256 is not None and schema_digest(schema)!=described_schema_sha256:
+        raise ConnectionDenied("Action schema changed after description; inspect the exact current action",code="mcp_schema_rejected")
     binding=None
     if artifact_ids is not None and artifact_bindings is not None:
         raise ConnectionDenied("Choose one artifact binding form")
@@ -234,7 +244,17 @@ async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=Non
         payload["conversation_id"]=str(UUID(str(conversation_id)))
     if origin_request_id is not None or routine_request is not None:
         payload["origin_request_id"]=str(UUID(str(origin_request_id or routine_request[0])))
-    if routine_request is not None and routine_request_matches(policy,arguments,routine_request[1]):
+    attachment_review=gmail_attachment_review_required(policy,binding)
+    if attachment_review:
+        if not payload.get("origin_request_id") or not payload.get("conversation_id"):
+            raise ConnectionDenied("Gmail attachment requires an exact foreground request and conversation")
+        payload["explicit_attachment_review"]=True
+        payload["routine_automatic_chat"]=bool(automatic_chat)
+        # One immutable attachment approval per origin, even if the model
+        # repeats preparation with altered recipient/body/files. Only the
+        # user's separate approval endpoint may dispatch it.
+        aid=uuid5(NAMESPACE_URL,digest({"owner":owner,"request":payload["origin_request_id"],"stage":"gmail-attachment-review"}))
+    elif routine_request is not None and routine_request_matches(policy,arguments,routine_request[1]):
         if not provider_read and record.get("automatic_actions") is not True:
             return {"state":"connection_authorization_required","status":"connection_required",
                     "provider_id":policy["provider"],"tool_name":capability,
@@ -307,10 +327,16 @@ async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=Non
                     if any(prior.get(k)!=payload.get(k) for k in ("connection_id","policy","arguments","schema_sha256","description_sha256","conversation_id","origin_request_id","source_selection_key")):
                         raise ConnectionDenied("Card action changed; inspect original approval")
                     return approval_view(manager,owner,existing)
-            if "routine_request_id" in payload:
+            if "routine_request_id" in payload or attachment_review:
                 existing=await db.fetchrow("SELECT * FROM dz_mcp_action_approvals WHERE owner_id=$1 AND id=$2",owner,aid)
                 if existing is not None:
-                    if operation_key is not None:
+                    if attachment_review:
+                        prior=manager.cipher.open(owner,"action:"+str(aid),existing["encrypted_payload"])
+                        if digest(prior)!=existing["approval_digest"] or any(prior.get(k)!=payload.get(k) for k in (
+                            "connection_id","account_label","policy","arguments","schema_sha256","description_sha256",
+                            "artifact_binding","conversation_id","origin_request_id","explicit_attachment_review","routine_automatic_chat")):
+                            raise ConnectionDenied("Attachment approval changed; review the original request before preparing another")
+                    elif operation_key is not None:
                         prior=manager.cipher.open(owner,"action:"+str(aid),existing["encrypted_payload"])
                         if any(prior.get(k)!=payload.get(k) for k in ("connection_id","policy","arguments","schema_sha256","description_sha256","conversation_id","operation_key","workspace_plan_digest")):
                             raise ConnectionDenied("Workspace continuation arguments changed; inspect original action")
@@ -491,15 +517,20 @@ async def cancel(manager,owner,aid):
 
 
 async def _verify_sent_attachment_metadata(manager,*,owner,payload,sent,arguments,authorize):
-    """One authorized read of the exact returned message; never resend."""
+    """One authorized read of the exact returned Gmail message; never resend.
+    Includes ordinary sends and artifact-bound sends, matching Sent metadata
+    only. This does not prove body/attachment bytes or recipient delivery.
+    """
     from .google_workspace_mcp import endpoint,ISSUER
     from .workspace_results import result_object,gmail_sent_metadata
     from .mcp_network_boundary import child_failure
     policy=payload["policy"]
     if (policy.get("provider")!="googlegmail" or policy.get("endpoint")!=endpoint("gmail")
-            or policy.get("issuer")!=ISSUER or policy.get("tool")!="send_message"
-            or not payload.get("artifact_binding")):
+            or policy.get("issuer")!=ISSUER or policy.get("tool")!="send_message"):
         return None
+    # Only exact positively addressed send_message calls can earn sent metadata.
+    if not isinstance(arguments.get("to"),list) or not arguments["to"] or not all(isinstance(v,str) and v for v in arguments["to"]):
+        return {"status":"unconfirmed","reason":"recipient_identity_missing","attachment_bytes_verified":False,"recipient_delivery_verified":False}
     data=result_object(sent)
     message_id=data.get("id") if isinstance(data,dict) else None
     evidence={"status":"unconfirmed","attachment_bytes_verified":False,"recipient_delivery_verified":False}
@@ -548,7 +579,8 @@ async def approve(manager,*,owner,aid,approval_digest,authorize,answers=None,rou
             view=approval_view(manager,owner,row)
             payload=manager.cipher.open(owner,"action:"+str(aid),row["encrypted_payload"])
             if routine_request is not None:
-                if (payload.get("routine_request_id")!=str(UUID(str(routine_request[0])))
+                if (gmail_attachment_review_required(payload["policy"],payload.get("artifact_binding"))
+                        or payload.get("routine_request_id")!=str(UUID(str(routine_request[0])))
                         or not routine_request_matches(payload["policy"],payload["arguments"],routine_request[1])
                         or answers is not None or payload.get("continuation")):
                     raise ConnectionDenied("Routine action requires explicit user approval")
@@ -722,7 +754,7 @@ async def approve(manager,*,owner,aid,approval_digest,authorize,answers=None,rou
         raise ConnectionDenied("Action completion unconfirmed")
     # Persist the send receipt first. Verification is read-only; a failed
     # readback cannot erase a confirmed provider response or authorize replay.
-    if state=="completed" and send_result is not None and payload.get("artifact_binding"):
+    if state=="completed" and send_result is not None and payload["policy"].get("provider")=="googlegmail" and payload["policy"].get("tool")=="send_message":
         try:
             evidence=await _verify_sent_attachment_metadata(manager,owner=owner,payload=payload,
                 sent=send_result,arguments=dispatch_arguments,authorize=authorize)

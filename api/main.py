@@ -37,6 +37,7 @@ from identity.active_recovery_http import router as active_recovery_router
 from identity.relying_party_status import router as relying_party_status_router
 from agent_platform.personal_bridge import router as operly_personal_bridge_router
 from agent_platform.first_party_chat import router as first_party_chat_router
+from agent_platform.frontend_diagnostics import router as frontend_diagnostics_router
 from agent_platform.personal_history_http import router as personal_history_router
 from agent_platform.first_party_voice import router as first_party_voice_router, cleanup_expired_voice
 from agent_platform.modular_voice import router as modular_voice_router, cleanup_expired_modular
@@ -341,6 +342,7 @@ from agent_platform.external_workflows import router as external_workflow_router
 app.include_router(external_workflow_router)
 app.include_router(operly_personal_bridge_router)
 app.include_router(first_party_chat_router)
+app.include_router(frontend_diagnostics_router)
 from agent_platform.artifact_http import router as artifact_router
 app.include_router(artifact_router)
 app.include_router(personal_history_router)
@@ -958,12 +960,12 @@ async def _inference(prefix: str, request: Request, stream_sink=None):
         if request.method != "GET":
             return denied(405, "Method not allowed")
         view = request.query_params.get("view", "coverage")
-        if view not in {"catalog", "recent", "request", "conversation", "coverage", "tools", "workflows", "product", "incidents", "hatchet", "resources", "costs", "capabilities", "live", "delivery", "alerts", "invoices", "analytics", "errors", "error_group", "mcp", "owner_ops", "owner_requests"}:
+        if view not in {"catalog", "recent", "request", "conversation", "coverage", "tools", "workflows", "product", "incidents", "hatchet", "resources", "costs", "capabilities", "live", "delivery", "alerts", "invoices", "analytics", "errors", "error_group", "mcp", "owner_ops", "owner_requests", "frontend_sessions", "frontend_session"}:
             return denied(400, "Invalid evidence view")
         origin_id = None
-        if view == "request":
+        if view in {"request","frontend_session"}:
             try:
-                origin_id = UUID(request.query_params.get("request_id", ""))
+                origin_id = UUID(request.query_params.get("request_id" if view=="request" else "session_id", ""))
             except ValueError:
                 return denied(400, "Invalid request UUID")
         from admin_evidence import evidence, recent_filters, conversation_filters, callback_group_filters, owner_operation_reference_filters
@@ -1305,8 +1307,8 @@ async def _inference(prefix: str, request: Request, stream_sink=None):
                                         stream_diagnostics={}
                                         streamed_response=await read_completion_stream(upstream,on_text=stream_sink,diagnostics=stream_diagnostics)
                                         if stream_diagnostics["duplicate_finishes"]:
-                                            log.info("Voice provider stream terminal normalized reason=agent_stream_duplicate_finish_normalized frames=%d duplicate_finishes=%d request_id=%s origin_request_id=%s",
-                                                stream_diagnostics["frames"],stream_diagnostics["duplicate_finishes"],request_id,
+                                            log.info("Voice provider stream terminal normalized reason=agent_stream_duplicate_finish_normalized frames=%d duplicate_finishes=%d documented_usage_tails=%d request_id=%s origin_request_id=%s",
+                                                stream_diagnostics["frames"],stream_diagnostics["duplicate_finishes"],stream_diagnostics["documented_usage_tails"],request_id,
                                                 correlation.get("origin_request_id") or "unrecorded")
                                     except StreamProtocolError as stream_error:
                                         # Preserve known usage/IDs only; never log the rejected frame,
@@ -1315,9 +1317,9 @@ async def _inference(prefix: str, request: Request, stream_sink=None):
                                         provider_response=stream_error.accounting or None
                                         generation_id=stream_error.accounting.get("id")
                                         served_model=stream_error.accounting.get("model")
-                                        log.warning("Voice provider stream rejected reason=%s frames=%d finish_seen=%s tool_fragments_seen=%s request_id=%s origin_request_id=%s",
+                                        log.warning("Voice provider stream rejected reason=%s frames=%d finish_seen=%s tool_fragments_seen=%s tail_shape=%s request_id=%s origin_request_id=%s",
                                             stream_error.code,stream_error.frames,stream_error.finish_seen,stream_error.tool_fragments_seen,
-                                            request_id,correlation.get("origin_request_id") or "unrecorded")
+                                            stream_error.tail_shape,request_id,correlation.get("origin_request_id") or "unrecorded")
                                         raise GatewayError(502,"Provider stream rejected before completion",code=stream_error.code) from None
                         else:
                             upstream = await request.app.state.http.post(

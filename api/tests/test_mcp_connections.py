@@ -1726,3 +1726,45 @@ def test_observed_read_failure_recovery_requires_exact_current_owner_scope(manag
         await service.set_automatic_chat("owner-one",alias,False)
         assert not await observed()
     asyncio.run(run())
+
+def test_google_finite_dag_grant_rechecks_exact_scope_and_denies_foreign_or_revoked(manager,monkeypatch):
+    from agent_platform import google_workspace_mcp as google
+    obj,pool=manager
+    monkeypatch.setenv(google.ENABLE_ENV,"1")
+    monkeypatch.setenv(google.CLIENT_ID_ENV,"test.apps.googleusercontent.com")
+    monkeypatch.setenv(google.SECRET_ENV,"test-secret")
+    monkeypatch.setenv(google.FINITE_DAG_READ_ENV,"1")
+    owner="owner-one"
+    alias="c"+"a"*30
+    scope=google.SCOPE_PREFIX+"gmail.readonly"
+    tokens={"access_token":"secret-test-access","refresh_token":"secret-test-refresh",
+            "scope":[scope],"automatic_chat":True}
+    row={"owner_id":owner,"public_alias":alias,"provider_id":"googlegmail",
+        "issuer":google.ISSUER,"resource":google.endpoint("gmail"),"status":"active",
+        "granted_scopes":[scope],"access_expires_at":m._NOW()+timedelta(hours=1),
+        "encrypted_tokens":obj.cipher.seal(owner,alias,tokens)}
+    pool.connections[alias]=row
+    async def grant(name="get_message",who=owner):
+        return await obj.grant(owner=who,alias=alias,capability=name,authorized=True,finite_dag_read=True)
+    assert asyncio.run(grant()).capability_ids=={"get_message"}
+    with pytest.raises(m.ConnectionDenied):
+        asyncio.run(grant("list_drafts"))
+    with pytest.raises(m.ConnectionDenied):
+        asyncio.run(grant(who="owner-two"))
+    row["granted_scopes"]=[google.SCOPE_PREFIX+"gmail.compose"]
+    with pytest.raises(m.ConnectionDenied):
+        asyncio.run(grant())
+    row["granted_scopes"]=[scope]
+    row["access_expires_at"]=m._NOW()-timedelta(seconds=10)
+    calls=[]
+    async def reduced_refresh(*args):
+        calls.append(1)
+        return dict(tokens,scope=[google.SCOPE_PREFIX+"gmail.compose"])
+    monkeypatch.setattr(obj,"_refresh_locked",reduced_refresh)
+    with pytest.raises(m.ConnectionDenied):
+        asyncio.run(grant())
+    assert len(calls)==1
+    row["status"]="revoked"
+    with pytest.raises(m.ConnectionDenied):
+        asyncio.run(grant())
+    assert len(calls)==1

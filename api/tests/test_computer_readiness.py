@@ -263,6 +263,10 @@ def test_artifact_export_failure_retains_reason_but_only_exact_readback_can_pass
             "name":"computer_publish_file","args":{"path":"/workspace/work/nested/report.txt","filename":"report.txt","content_type":"text/plain"}})
         assert response.status=="error"
         assert safe_tool_error_code(response)=="filesystem_not_found"
+        import json
+        missing=json.loads(response.content)
+        assert missing["artifact_published"] is False
+        assert "Do not repeat the same missing export" in missing["message"]
         assert "sensitive" not in response.content
         assert runner.calls == [("artifact.export",{"path":"nested/report.txt","max_bytes":MAX_BYTES})]
         assert await run.close()

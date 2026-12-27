@@ -275,6 +275,13 @@ def mcp_accounts(phases):
     return accounts
 
 
+class ProposalMcpInventory(dict):
+    """Proposal-only read inventory and provider action exclusions."""
+    def __init__(self, *args, google_aliases=(), **kwargs):
+        super().__init__(*args, **kwargs)
+        self.google_aliases=frozenset(google_aliases)
+
+
 def proposal_mcp_inventory(rows,selected,automatic,reviewed):
     """Read-only discovery ceiling from this owner's current authenticated inventory.
 
@@ -284,9 +291,13 @@ def proposal_mcp_inventory(rows,selected,automatic,reviewed):
     current scheduled provider policy are still mandatory.
     """
     allowed=set(selected) if selected else set(automatic)
-    return {r["connection_id"]:frozenset(reviewed[r["provider_id"]].scheduled_tools)
-            for r in rows if r["connection_id"] in allowed and r["status"]=="active"
-            and r["provider_id"] in reviewed}
+    from .google_workspace_mcp import scheduled_read_names,provider_is_google
+    active=[r for r in rows if r["connection_id"] in allowed and r["status"]=="active"
+            and r["provider_id"] in reviewed]
+    return ProposalMcpInventory({
+        r["connection_id"]:scheduled_read_names(reviewed[r["provider_id"]],r.get("scopes",()),finite_dag=True)
+        for r in active},google_aliases=(r["connection_id"] for r in active
+            if provider_is_google(reviewed[r["provider_id"]])))
 
 
 def workflow_mcp_schema_candidates(tools):
@@ -305,11 +316,27 @@ def reviewed_proposal_accounts(phases,selected,inventory=None):
     if not aliases<=allowed or inventory is not None and not aliases<=set(inventory):
         raise WorkflowPlanRejected("dag_mcp_exact_account_selection_required")
     if inventory is not None:
+        from .native_workflows import workflow_action_keys
+        if any(key[0] in getattr(inventory,"google_aliases",()) for key in workflow_action_keys(phases)):
+            raise WorkflowPlanRejected("dag_google_private_effect_not_qualified")
         for phase in phases:
             for step in phase.tool_chain.steps if phase.tool_chain else ():
                 if step.tool in {"describe_tool","invoke_tool"} and step.arguments["tool_name"] not in inventory[step.arguments["provider_id"]]:
                     raise WorkflowPlanRejected("dag_mcp_tool_not_scheduled")
     return sorted(aliases)
+
+
+async def preflight_mcp_plan(plan, manager, owner):
+    """Recheck exact aliases and policies before dispatch; no provider I/O."""
+    if plan.execution_mode!="dag_v1" or not plan.mcp_connection_ids:
+        return
+    from .native_workflows import WorkflowPlanRejected
+    from .mcp_connections import reviewed_providers
+    if manager is None:
+        raise WorkflowPlanRejected("dag_mcp_inventory_unavailable")
+    inventory=proposal_mcp_inventory(await manager.list_connections(owner),
+        plan.mcp_connection_ids,(),reviewed_providers())
+    reviewed_proposal_accounts(plan.phases,plan.mcp_connection_ids,inventory)
 
 
 def validate_mixed(plan, contracts, deny):
@@ -444,6 +471,20 @@ async def execute_mixed_chain(plan,row,phase,token,goal,dependencies,authorize,a
             raise PermissionError("MCP runtime unavailable")
         grant=checked_grant(row,owner,goal)
         action_keys=native.workflow_action_keys([phase])
+        if action_keys:
+            from .google_workspace_mcp import provider_is_google
+            from .mcp_connections import reviewed_providers
+            providers=reviewed_providers()
+            action_aliases={key[0] for key in action_keys}
+            records={record["connection_id"]:record for record in await manager.list_connections(owner)
+                     if record["status"]=="active"}
+            for alias in action_aliases:
+                record=records.get(alias)
+                provider=providers.get(record["provider_id"]) if record else None
+                if not provider:
+                    raise PermissionError("DAG action account unavailable or revoked")
+                if provider_is_google(provider):
+                    raise PermissionError("Google DAG writes require a separately reviewed private effect contract")
         if action_keys and grant is not None:
             raise PermissionError("Read-only grant cannot authorize action")
         # Existing durable grant validates the entire selected account set.
@@ -452,7 +493,7 @@ async def execute_mixed_chain(plan,row,phase,token,goal,dependencies,authorize,a
             selected=list(plan.mcp_connection_ids) if grant else sorted(phase_accounts)
             action_accounts={key[0] for key in action_keys}
             delegated=await managed_catalog_tools(manager=manager,owner=owner,
-                selected_account_ids=selected,scheduled=True,authorize=authorize,telemetry=telemetry,
+                selected_account_ids=selected,scheduled=True,authorize=authorize,telemetry=telemetry,finite_dag=True,
                 **({"durable_grant":grant} if grant else {}),
                 **({"action_only_account_ids":action_accounts & set(selected)} if action_accounts & set(selected) else {}))
             tools.extend(t for t in delegated if t.name in names)

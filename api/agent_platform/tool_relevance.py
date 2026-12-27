@@ -140,6 +140,8 @@ def workspace_read_intent(query):
         return ()
     q=terms(query)
     lower=query.casefold()
+    if contact_email_query(query) is not None:
+        return (("googlepeople","search_contacts"),)
     wanted=[]
     if q & {"gmail","email","mail","inbox"} and q & {"latest","recent","inbox","read","show","list","find","search"}:
         wanted.append(("googlegmail","search_threads"))
@@ -180,3 +182,69 @@ def primary_calendar_day(query,client_timezone,*,now=None):
     local=(now.astimezone(zone) if now is not None else datetime.now(zone)).date()
     day=local+timedelta(days=match[1]=="tomorrow")
     return {"startTime":day.isoformat()+"T00:00:00","endTime":(day+timedelta(days=1)).isoformat()+"T00:00:00","timeZone":client_timezone}
+
+
+def contact_email_query(query):
+    """Exact owner-relative email lookup; no inference of a person's identity.
+
+    Google Contacts searches saved names, not a genealogy. Use the user's
+    literal label as a query, present candidates, and require confirmation
+    before using any returned address in another operation.
+    """
+    if not isinstance(query,str) or len(query)>300 or has_mutation_intent(query):
+        return None
+    text=query.casefold().replace("’","'").strip()
+    if re.search(r"\b(?:not|never|don't|dont|your|their|his|her)\b",text):return None
+    match=re.fullmatch(r"(?:please )?(?:can you |could you )?(?:tell me )?(?:what(?:'s| is)|find|show(?: me)?|look up|check) my (dad|father|mom|mum|mother|brother|sister|grandma|grandmother|grandpa|grandfather|wife|husband)(?:'s|s)? (?:e-?mail)(?: address)?[?.! ]*",text)
+    if not match:return None
+    return {"query":match[1],"maxResults":5}
+
+
+# Narrow foreground send-with-file hint. Never authorizes an external action:
+# exact owned artifact, destination account, recipient and review are separate.
+_ATTACHMENT_SEND = re.compile(r"\b(?:send|e-?mail|mail)\b",re.I)
+_ATTACHMENT_OBJECT = re.compile(r"\b(?:attach(?:ment|ments|ed|ing)?|(?:send|e-?mail|mail)\s+(?:me\s+)?(?:it|this|that|the\s+(?:file|audio|wav|document|spreadsheet|report)|(?:this|that)\s+(?:file|audio|wav|document|spreadsheet|report)))\b",re.I)
+_ATTACHMENT_DENY = re.compile(r"\b(?:do not|don't|dont|never|without|hypothetically|suppose|example|what if|can you explain)\b",re.I)
+_ATTACHMENT_MIXED = re.compile(r"\b(?:analy[sz]e|summari[sz]e|read|inspect|open|edit|convert|generate|create|make|compress|zip|transcribe|calculate|plot|write|render)\b",re.I)
+_RELATIVE_TARGET = re.compile(r"\bto\s+(?:my\s+)?(dad|father|mom|mum|mother|brother|sister|grandma|grandmother|grandpa|grandfather|wife|husband)\b",re.I)
+_ADDRESS = re.compile(r"(?<![\w.+-])[A-Za-z0-9][A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]{0,63}@[A-Za-z0-9](?:[A-Za-z0-9.-]{0,187}[A-Za-z0-9])?\.[A-Za-z]{2,30}(?![\w-])")
+def gmail_attachment_intent(query, *, has_candidates=False):
+    """Return a narrow hint, not file selection or recipient authority."""
+    if not isinstance(query,str) or len(query)>1400:
+        return None
+    text=_ADDRESS.sub(" recipient ",query)
+    if _ATTACHMENT_DENY.search(text) or _ATTACHMENT_MIXED.search(re.sub(r"\.(?:zip|txt|pdf|wav|mp3|docx|xlsx|pptx|png|jpg|csv|json|html)\b","",text,flags=re.I)) or not _ATTACHMENT_SEND.search(text):
+        return None
+    named=bool(re.search(r"\b(?:send|e-?mail|mail)\s+[A-Za-z0-9 _().-]{1,180}\.(?:pdf|docx|xlsx|pptx|wav|mp3|zip|png|jpg|txt|csv|json|html)\s+to\b",query,re.I))
+    if not re.search(r"\bto\b",query,re.I) or not (_ATTACHMENT_OBJECT.search(query) or re.search(r"\battach\b",query,re.I) or named):
+        return None
+    # A pronoun alone is only a file request when the server has a current
+    # selected/published candidate. Explicit attachment language may report
+    # that no verified file is available rather than silently send plain mail.
+    if not has_candidates and not named and not re.search(r"\b(?:attach\w*|file|audio|wav|document|spreadsheet|report)\b",query,re.I):
+        return None
+    addresses=tuple(dict.fromkeys(m.group(0).casefold() for m in _ADDRESS.finditer(query)
+        if re.search(r"\bto\s+(?:(?:my\s+)?(?:dad|father|mom|mum|mother|brother|sister|grandma|grandmother|grandpa|grandfather|wife|husband)\s*\(?\s*)?$",query[max(0,m.start()-70):m.start()],re.I)))
+    relative=_RELATIVE_TARGET.search(query)
+    return {"addresses":addresses,"contact_label":relative[1].casefold() if relative and not addresses else None}
+
+
+def attachment_candidate_ids(query, *, selected=(), published=()):
+    """Only exact user-selected IDs or one unambiguous published candidate.
+    The storage adapter still independently validates owner, run and digest.
+    """
+    rows=selected or published
+    if not isinstance(rows,(list,tuple)) or not rows:return ()
+    safe=[]
+    for row in rows[:20]:
+        if not isinstance(row,dict):continue
+        ident=row.get("id")
+        if isinstance(ident,str) and re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",ident):
+            safe.append(row)
+    if len(safe)==1:return (safe[0]["id"],)
+    if not isinstance(query,str):return ()
+    named=[r["id"] for r in safe if isinstance(r.get("filename"),str) and r["filename"] and r["filename"].casefold() in query.casefold()]
+    if len(named)==1:return tuple(named)
+    if selected and re.search(r"\b(?:these files|the selected files|all (?:these|selected) files)\b",query,re.I):
+        return tuple(dict.fromkeys(r["id"] for r in safe))
+    return ()

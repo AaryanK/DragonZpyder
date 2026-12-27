@@ -459,6 +459,39 @@ def adaptive_output_schedule(request):
     return initial,ceiling,settings
 
 
+def compact_foreground_action_step(request):
+    """Only a short foreground turn with a trusted, just-described action.
+
+    This is inference economy guidance, not authorization or tool forcing.
+    The description's exact schema is still supplied and validated at prepare.
+    Large artifacts, multi-step work and unrelated messages keep their budgets.
+    """
+    import json,re
+    from .progress_guard import current_turn_messages
+    from .mcp_primitive import mcp_operation
+    messages=current_turn_messages(list(getattr(request,"messages",[]) or []))
+    if not messages or getattr(messages[-1],"type",None)!="tool":
+        return False
+    prompt=next((m.content for m in messages if getattr(m,"type",None)=="human" and isinstance(m.content,str)),"")
+    if not 1<=len(prompt)<=1200 or re.search(r"\b(?:attachment|file|document|spreadsheet|presentation|workflow|research|implement|report|code|multiple)\b",prompt,re.I):
+        return False
+    msg=messages[-1]
+    if mcp_operation(msg) not in {"describe_mcp_action","describe_tool"} or getattr(msg,"status",None)=="error":
+        return False
+    try:
+        if not isinstance(msg.content,str) or len(msg.content)>20000:return False
+        row=json.loads(msg.content)
+        schema=row.get("input_schema")
+        props=schema.get("properties") if isinstance(schema,dict) else None
+        if not (row.get("permission") in {"routine_if_explicit_else_approval","account_write_consent_required","exact_user_approval_required"}
+                and isinstance(row.get("schema_sha256"),str) and re.fullmatch(r"[a-f0-9]{64}",row["schema_sha256"])
+                and schema.get("type")=="object" and isinstance(props,dict) and len(props)<=16):
+            return False
+        return True
+    except (ValueError,TypeError,AttributeError):
+        return False
+
+
 def bounded_inference_recovery(telemetry=None):
     """Repair rejected inference steps within a bounded graph-wide allowance.
 
@@ -483,11 +516,23 @@ def bounded_inference_recovery(telemetry=None):
         if schedule and next_output_budget is not None:
             output_limit=min(schedule[1], max(output_limit, next_output_budget))
         next_output_budget = None
+        compact_action=compact_foreground_action_step(request)
+        if compact_action and output_limit is not None:
+            output_limit=min(output_limit,3072)
         def with_budget(candidate):
             if schedule is None:
                 return candidate
             return candidate.override(model_settings={**schedule[2],"max_tokens":output_limit})
-        attempt = with_budget(request)
+        prepared=request
+        if compact_action:
+            from langchain_core.messages import SystemMessage
+            guidance=SystemMessage(content=("For this short foreground action step, use the already described exact tool and schema. "
+                "Emit at most one compact complete prepare_mcp_action call containing only necessary arguments, "
+                "or ask one targeted question if recipient, objective, permission or other required data is ambiguous. "
+                "Do not reproduce the schema, invent fields, repeat discovery, include long reasoning, or self-approve. "
+                "Only act if the current user explicitly requested the effect. Report the actual returned approval or provider receipt."))
+            prepared=request.override(messages=[guidance,*request.messages])
+        attempt = with_budget(prepared)
         repairs = 0
         retrying = False
         from uuid import uuid4
@@ -518,7 +563,7 @@ def bounded_inference_recovery(telemetry=None):
                     telemetry.record_boundary("model_provider_retry",settlement,operation_id=operation,effect_certainty=effect)
                     telemetry.record_retry(operation,retry_number,settlement,retry_reason,effect)
                 if repair:
-                    if remaining_repairs <= 0 or repairs >= 2:
+                    if remaining_repairs <= 0 or repairs >= (1 if compact_action else 2):
                         raise
                     remaining_repairs -= 1
                     repairs += 1
@@ -534,12 +579,12 @@ def bounded_inference_recovery(telemetry=None):
                         "Do not regenerate completed work or retry an uncertain external mutation."
                         + (" This is the final repair for this step; use only compact arguments." if repairs == 2 else "")
                     ))
-                    if schedule and code=="INFERENCE_OUTPUT_LIMIT_REACHED":
+                    if schedule and code=="INFERENCE_OUTPUT_LIMIT_REACHED" and not compact_action:
                         output_limit=min(schedule[1],max(output_limit*2,output_limit+1024))
                         next_output_budget = output_limit
                     # Repair within the same model request, retaining all earlier
                     # successful tool receipts. Never reconstruct a failed mutation.
-                    attempt = with_budget(request.override(messages=[instruction, *request.messages]))
+                    attempt = with_budget(prepared.override(messages=[instruction, *prepared.messages]))
                     if code == "INFERENCE_TOOL_BATCH_REJECTED":
                         # The rejected batch was never dispatched. Request serial
                         # calls, preserving the original model and authorized tools.
@@ -799,7 +844,11 @@ def build_computer_harness(model, checkpointer, *, computer_run=None, computer_a
             "If an earlier file is gone, regenerate independent local outputs in the fresh workspace when authorized. "
             "The Computer workspace is isolated and offline. Import authorized attachments by exact "
             "file ID, inspect the actual results, and publish requested deliverables using their "
-            "workspace-relative paths. A local file becomes downloadable after publication."
+            "workspace-relative paths. At the end of the file-producing command, print each exact "
+            "existing nonempty file's relative path and byte size (not its contents). "
+            "Publish each confirmed file once. On filesystem_not_found, inspect the exact "
+            "containing directory once, correct the path or the producer, and never simply "
+            "repeat the failed export. A local file becomes downloadable only after verified publication."
         )
         if computer_run.persistent_files_enabled:
             prompt += " Files may persist across conversations. Inspect paths before modifying existing user files."
@@ -953,6 +1002,7 @@ def build_frontier_agent(model, checkpointer, *, specialist_models=None, synthet
                 "using the requested duration and event intervals, including all-day and overlapping busy events; "
                 "do not label a whole date range as one available slot. For Contacts, match the actual "
                 "requested sender/address or person, not unrelated names mentioned in email bodies. "
+                "A contact lookup returns candidates, not relationship confirmation; present names/address and ask the user to verify the intended person before using any returned address in a further tool, even if only one result. "
                 "A transient failed read may be retried with current authorization; never replay an "
                 "uncertain mutation. Provider-required approval must use the native approval control; "
                 "never supply approval answers on the user's behalf. These hints are not grants."

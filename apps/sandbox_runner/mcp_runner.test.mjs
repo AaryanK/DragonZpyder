@@ -11,7 +11,9 @@ test("MCP operation contract excludes arbitrary commands and limits input",()=>{
 });
 test("MCP response requires bounded successful receipt",()=>{
   assert.deepEqual(decodeMcpReceipt(Buffer.from('{"ok":true,"value":{"ready":true}}')),{ok:true,value:{ready:true}});
-  for(const raw of ['{"ok":false,"value":1}','{"ok":true}',"x".repeat(256001)])
+  assert.deepEqual(decodeMcpReceipt(Buffer.from('{"ok":false,"error_code":"calendar_events_not_returned"}')),
+    {ok:false,error_code:"calendar_events_not_returned"});
+  for(const raw of ['{"ok":false,"error_code":"provider private message"}','{"ok":false,"error_code":"calendar_events_not_returned","detail":"private"}','{"ok":false,"value":1}','{"ok":true}',"x".repeat(256001)])
     assert.throws(()=>decodeMcpReceipt(Buffer.from(raw)));
 });
 
