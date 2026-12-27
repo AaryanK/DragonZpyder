@@ -46,6 +46,8 @@ async def prepare():
     async with asyncio.timeout(10):
         async with _conversation_db() as db:
             await db.execute(SCHEMA)
+            from service_telemetry import SCHEMA as TRACE_SCHEMA
+            await db.execute(TRACE_SCHEMA)
 
 def log_event(service,area,method,status,category):
     """Emit only the allowlisted error projection, independent of database availability."""

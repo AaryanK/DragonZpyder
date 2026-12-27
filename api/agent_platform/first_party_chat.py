@@ -81,17 +81,19 @@ async def _owner(request: Request, *, changing: bool) -> str:
 
 @asynccontextmanager
 async def _conversation_db():
-    dsn = os.getenv("DRAGONZPYDER_AGENT_DATABASE_URL", "")
-    if not dsn.startswith(("postgres://", "postgresql://")):
-        raise HTTPException(503, "Conversation storage unavailable")
-    try:
-        conn = await asyncpg.connect(dsn=dsn, timeout=5, command_timeout=120)
-    except (OSError, asyncpg.PostgresError, TimeoutError):
-        raise HTTPException(503, "Conversation storage unavailable") from None
-    try:
-        yield conn
-    finally:
-        await conn.close()
+    from observability import active_operation
+    with active_operation("storage.conversation"):
+        dsn = os.getenv("DRAGONZPYDER_AGENT_DATABASE_URL", "")
+        if not dsn.startswith(("postgres://", "postgresql://")):
+            raise HTTPException(503, "Conversation storage unavailable")
+        try:
+            conn = await asyncpg.connect(dsn=dsn, timeout=5, command_timeout=120)
+        except (OSError, asyncpg.PostgresError, TimeoutError):
+            raise HTTPException(503, "Conversation storage unavailable") from None
+        try:
+            yield conn
+        finally:
+            await conn.close()
 
 
 async def _require_conversation(db, *, user: str, conversation_id: UUID):
@@ -3800,6 +3802,8 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
             await db.execute("""UPDATE dz_first_party_chat_requests SET response=response || $4::jsonb
                 WHERE owner_id=$1 AND conversation_id=$2 AND request_id=$3 AND status='completed'""",
                 user,conversation_id,parent_request,json.dumps({"recovery_successor_request_id":str(request_id),"continuation_available":False}))
+    from service_telemetry import checkpoint
+    checkpoint("personal.request.execute","attempted",origin_request_id=request_id)
     lifecycle_trace.lifecycle("request_ledger_reservation",started=reservation_started,effect_certainty="not_dispatched")
     progress = getattr(emit, "progress", None)
     if isinstance(progress, ExecutionProgress):
@@ -3834,7 +3838,7 @@ async def _chat_owned(payload: ChatInput, request: Request, user: str, emit=None
         from observability import operation_span
         private_admin_answer=None
         admin_live_authority=None
-        with operation_span("personal.request.execute",parent_headers={}) as span:
+        with operation_span("personal.request.execute") as span:
             span.set_attribute("dragonzpyder.origin_request_id",str(request_id))
             collector.trace_record("request_admission","returned",metadata={
                 "modality":payload.interaction_modality,"attachment_count":len(payload.attachment_ids),

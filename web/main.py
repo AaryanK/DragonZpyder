@@ -1,5 +1,6 @@
 """Python FastAPI gateway serving compiled, React-owned pages and API routes."""
 import os
+import asyncio
 import re
 from contextlib import asynccontextmanager
 from http.cookiejar import CookieJar, DefaultCookiePolicy
@@ -9,6 +10,7 @@ import httpx
 from fastapi import FastAPI, Request, WebSocket
 from fastapi.responses import FileResponse, JSONResponse, Response, RedirectResponse, HTMLResponse, StreamingResponse
 
+from backend.telemetry import EdgeTraceMiddleware,proxy_trace,signed_headers,drain as trace_drain,enabled as trace_enabled
 from backend.voice import realtime
 from backend.mesh import mesh
 from backend.security import OPERLY
@@ -61,7 +63,12 @@ async def lifespan(app: FastAPI):
     jar = CookieJar(policy=_RejectUpstreamCookies())
     async with httpx.AsyncClient(follow_redirects=False, timeout=120.0, cookies=jar) as http:
         app.state.http = http
-        yield
+        writer=asyncio.create_task(trace_drain(http,API)) if trace_enabled() else None
+        try:yield
+        finally:
+            if writer is not None:
+                writer.cancel()
+                await asyncio.gather(writer,return_exceptions=True)
 
 
 app = FastAPI(title="DragonZpyder Web", docs_url=None, redoc_url=None,
@@ -138,9 +145,13 @@ async def secure_headers(request: Request, call_next):
     return response
 
 
+app.add_middleware(EdgeTraceMiddleware)
+
+
+@proxy_trace
 async def proxy(request: Request, destination: str, rewrite_origin=False, upstream_path=None, *, proof_only=False):
     # Fixed trusted service origins; never proxy to a host provided by the browser.
-    headers = {k: v for k, v in request.headers.items() if k.lower() not in HOP_HEADERS}
+    headers = {k: v for k, v in request.headers.items() if k.lower() not in HOP_HEADERS|{"traceparent","tracestate","baggage","x-dz-trace-time","x-dz-trace-proof","x-dz-trace-signature"}}
     # Android also uses this proxy. Forward only explicit recognized
     # presentation context on chat routes; never infer Web from the route.
     # This marker is not authentication or a permission grant.
@@ -183,6 +194,8 @@ async def proxy(request: Request, destination: str, rewrite_origin=False, upstre
         origin = IDENTITY_PUBLIC_ORIGIN if upstream_path and destination == API else destination
         headers["origin"] = origin
         headers["referer"] = origin + "/"
+    if destination==API:
+        headers.update(signed_headers(request.method,upstream_path or request.url.path))
     if upstream_path and re.fullmatch(r"/v2/personal/voice/(?:sessions|openrouter)/[0-9a-f-]{36}/turn",upstream_path) and request.method=="POST":
         data=bytearray()
         async for chunk in request.stream():
@@ -289,7 +302,7 @@ async def recognition_proxy(ws:WebSocket,session_id:str):
     await ws.accept()
     try:
         async with asyncio.timeout(310):
-            async with connect(target,additional_headers={"cookie":cookie},
+            async with connect(target,additional_headers={"cookie":cookie,**signed_headers("GET","/v2/personal/voice/sessions/"+session_id+"/recognition")},
                 origin=IDENTITY_PUBLIC_ORIGIN,open_timeout=5,close_timeout=2,
                 max_size=1024*1024,max_queue=8,compression=None,proxy=None) as upstream:
                 async def upload():
@@ -1248,7 +1261,7 @@ async def admin_route(request: Request):
             return JSONResponse({"detail": "Native administrator session required"}, status_code=403,
                                 headers={"cache-control": "no-store"})
         view = params.get("view", "coverage")
-        if view not in {"catalog", "recent", "request", "conversation", "coverage", "tools", "workflows", "product", "incidents", "hatchet", "resources", "costs", "capabilities", "live", "delivery", "alerts", "invoices", "analytics", "errors", "error_group", "mcp", "owner_ops", "owner_requests", "frontend_sessions", "frontend_session"}:
+        if view not in {"catalog", "recent", "request", "conversation", "coverage", "tools", "workflows", "product", "incidents", "hatchet", "resources", "costs", "capabilities", "live", "delivery", "alerts", "invoices", "analytics", "errors", "error_group", "mcp", "owner_ops", "owner_requests", "frontend_sessions", "frontend_session", "service_traces", "service_trace"}:
             return JSONResponse({"detail": "Invalid evidence view"}, status_code=400)
         forwarded = {"view": view}
         if view in {"request","frontend_session"}:
@@ -1257,6 +1270,10 @@ async def admin_route(request: Request):
                 forwarded[key] = str(UUID(params.get(key, "")))
             except ValueError:
                 return JSONResponse({"detail": "Invalid request UUID"}, status_code=400)
+        if view=="service_trace":
+            value=params.get("trace_id","")
+            if not re.fullmatch("[0-9a-f]{32}",value):return JSONResponse({"detail":"Invalid trace ID"},status_code=400)
+            forwarded["trace_id"]=value
         if view == "conversation":
             try:
                 forwarded["conversation_id"]=str(UUID(params.get("conversation_id","")))

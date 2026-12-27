@@ -2045,6 +2045,16 @@ async def evidence(ledger, view, request_id=None, *, filters=None, request=None)
         result["note"]=("Exact conversation request inventory across retained history; no inference. "
             "Read each request by its UUID for detailed diagnostics. The cutoff excludes later creations; "
             "updates and retention may change between reads. Missing sources are unknown.")
+    elif view in {"service_traces","service_trace"}:
+        from service_telemetry import RECENT as SERVICE_RECENT,TRACE as SERVICE_TRACE,GROUPS,health
+        if view=="service_trace":
+            result["trace_id"]=filters
+            result["sources"]["service_trace_events"]=await _read(_conversation_db,SERVICE_TRACE,filters,limit=1024)
+        else:
+            result["sources"]["service_trace_events"]=await _read(_conversation_db,SERVICE_RECENT)
+            result["sources"]["service_trace_groups"]=await _read(_conversation_db,GROUPS,limit=240)
+        result["sources"]["service_trace_writer"]=_safe([health()],1)
+        result["note"]="Bounded service observations; start, response and terminal records are not distinct operations. Missing observations, including uninstrumented providers, do not imply success."
     elif view == "request":
         requests = await _read(_conversation_db, REQUEST, request_id, limit=20)
         result["sources"]["requests"] = requests
@@ -2079,6 +2089,8 @@ async def evidence(ledger, view, request_id=None, *, filters=None, request=None)
             result["sources"]["frontend_request_events"]=await _read(_conversation_db,REQUEST_EVENTS,request_id,limit=240)
             result["sources"]["structured_request_trace"]=await _read(
                 _conversation_db,REQUEST_TRACE_EVENTS,request_id,limit=1024)
+            from service_telemetry import REQUEST as SERVICE_REQUEST
+            result["sources"]["cross_service_trace"]=await _read(_conversation_db,SERVICE_REQUEST,request_id,limit=1024)
             diagnostic_names = ("tool_failure_details","context_attribution","retry_history",
                                 "deployed_revisions","termination_details","diagnostic_coverage","callback_tool_failures","configured_scoped_limits","observed_invocation_limits","native_capability_admission")
             diagnostic_reports = await asyncio.gather(*(

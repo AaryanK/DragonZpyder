@@ -7,6 +7,7 @@ This is a finite diagnostic, NOT the universal scheduler.
 """
 from __future__ import annotations
 
+from observability import traced_operation
 import asyncio
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -86,6 +87,7 @@ async def _pool():
     )
 
 
+@traced_operation("worker.canary")
 async def execute_native_canary_wake(wake: NativeCanaryWake) -> dict:
     """Use the SAME registered mathematical tool as interactive chat.
 

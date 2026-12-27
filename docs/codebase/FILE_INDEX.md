@@ -1,5 +1,36 @@
 # Tracked file inventory
 
+## Cross-service trace journal
+
+- [`api/service_telemetry.py`](../../api/service_telemetry.py) — Metadata-only bounded trace queue, authenticated producer validation, seven-day indexed journal and ASGI checkpoints; no payload or authorization changes.
+- [`api/admin_evidence.py`](../../api/admin_evidence.py) — Expose bounded exact trace, group and unique owner-linked request/goal evidence with missing-source semantics.
+- [`api/admin_records.py`](../../api/admin_records.py) — Prepare additive trace journal alongside existing admin evidence schema.
+- [`api/agent_platform/artifacts.py`](../../api/agent_platform/artifacts.py) — Trace create, read, describe and delete boundaries without content or authority changes.
+- [`api/agent_platform/computer.py`](../../api/agent_platform/computer.py) — Measure readiness and MCP calls; admit remote runner receipt only after nonce-bound signature validation.
+- [`api/agent_platform/first_party_chat.py`](../../api/agent_platform/first_party_chat.py) — Trace conversation DB scope and exact committed request admission; preserve root correlation.
+- [`api/agent_platform/hatchet_cron.py`](../../api/agent_platform/hatchet_cron.py) — Observe background cron wake and propagate trusted worker trace.
+- [`api/agent_platform/hatchet_library_events.py`](../../api/agent_platform/hatchet_library_events.py) — Observe event dispatch and propagate trusted worker trace.
+- [`api/agent_platform/jobs.py`](../../api/agent_platform/jobs.py) — Observe background gateway job dispatch.
+- [`api/agent_platform/mcp_managed_catalog.py`](../../api/agent_platform/mcp_managed_catalog.py) — Trace existing catalog discovery, describe and invocation without arguments.
+- [`api/agent_platform/native_canary.py`](../../api/agent_platform/native_canary.py) — Trace existing native canary wake.
+- [`api/agent_platform/native_dag.py`](../../api/agent_platform/native_dag.py) — Mark caught DAG node failures as failed spans, preserving existing attempt fences.
+- [`api/agent_platform/native_workflows.py`](../../api/agent_platform/native_workflows.py) — Observe schedules, serial phases and worker maintenance/wake boundaries; retain scheduling links.
+- [`api/agent_platform/openrouter_voice.py`](../../api/agent_platform/openrouter_voice.py) — Link reviewed voice lifecycle checkpoints to canonical request identity.
+- [`api/agent_platform/operly_workflow_dispatch.py`](../../api/agent_platform/operly_workflow_dispatch.py) — Observe periodic Operly dispatch boundary, not external execution internals.
+- [`api/agent_platform/web_research.py`](../../api/agent_platform/web_research.py) — Observe external research search and fetch boundaries without query or URLs.
+- [`api/agent_platform/worker.py`](../../api/agent_platform/worker.py) — Start and stop independent background trace exporter.
+- [`api/identity/http_bridge.py`](../../api/identity/http_bridge.py) — Observe restricted identity DB scope without storing credentials or queries.
+- [`api/main.py`](../../api/main.py) — Install ASGI journal middleware, additive writer lifecycle, authenticated bounded producer ingestion and admin reads.
+- [`api/observability.py`](../../api/observability.py) — Reuse actual OTel IDs for reviewed spans, configurable journal sampling and safe async boundary instrumentation.
+- [`api/provider_gateway.py`](../../api/provider_gateway.py) — Use current trusted propagation context instead of arbitrary incoming parent headers.
+- [`apps/sandbox_runner/server.mjs`](../../apps/sandbox_runner/server.mjs) — Return nonce-bound signed metadata receipt for authenticated runner calls; record response readiness, not client delivery.
+- [`apps/sandbox_runner/trace_export.mjs`](../../apps/sandbox_runner/trace_export.mjs) — Include MCP runner operation in reviewed export categories.
+- [`web/frontend/src/admin.jsx`](../../web/frontend/src/admin.jsx) — Add trace search, exact trace navigation and request-linked service observations.
+- [`web/main.py`](../../web/main.py) — Install Web edge instrumentation, authenticated private propagation and independent exporter; reject forged parent headers.
+- [`web/backend/telemetry.py`](../../web/backend/telemetry.py) — Bounded Web-owned edge and proxy span observations, private HMAC propagation and independent batch exporter.
+- [`api/tests/test_service_telemetry.py`](../../api/tests/test_service_telemetry.py) — Synthetic tests of trace identity, metadata validation, parent proof, and ASGI streaming lifecycle.
+- [`web/tests/test_service_telemetry.py`](../../web/tests/test_service_telemetry.py) — Synthetic test of Web-generated trace, signed handoff, and streaming observations.
+
 ## Foreground request lifecycle observation
 
 - [`api/main.py`](../../api/main.py) — At exact foreground Personal chat/stream API entry, initialize optional privacy-minimal in-memory trace before route parsing; no request data, new network write or unauthorized durable trace.

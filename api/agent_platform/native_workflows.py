@@ -6,6 +6,7 @@ identity on every wake. Hatchet carries opaque IDs only. No Operly dependency,
 external mutations, hidden scheduling, or automatic replay of an uncertain turn.
 """
 from __future__ import annotations
+from observability import traced_operation
 from typing import Literal
 
 import asyncio
@@ -21,6 +22,7 @@ from urllib.parse import urlsplit
 from uuid import UUID,NAMESPACE_URL,uuid4,uuid5
 
 import httpx
+from observability import traced_operation,outbound_trace_headers
 import asyncpg
 from fastapi import APIRouter,HTTPException,Request
 from fastapi.responses import JSONResponse
@@ -703,6 +705,7 @@ async def create_budget(goal_id,ceiling,http):
         raise RuntimeError("Parent budget evidence missing")
 
 
+@traced_operation("api.workflow.schedule")
 async def schedule(*,owner,session_hash,plan,http,origin_budget=None,trigger_fired=False,recovery_started_at=None,trigger_grant_kind=None,event_lineage=(),trigger_occurred_at=None):
     """Admit a durable goal, then dispatch its first wake.
 
@@ -1462,11 +1465,12 @@ def make_sandbox_maintenance_task(hatchet):
                   input_validator=SandboxMaintenanceInput,
                   on_crons=["*/2 * * * *"],concurrency=1,retries=0,
                   execution_timeout=timedelta(minutes=2))
+    @traced_operation("worker.maintenance")
     async def run(input:SandboxMaintenanceInput,ctx)->dict:
         endpoint,token=_worker_endpoint()
         endpoint=endpoint.removesuffix("/native-workflow/wake")+"/sandbox-maintenance"
         async with httpx.AsyncClient(trust_env=False,follow_redirects=False) as http:
-            response=await http.post(endpoint,json={},headers={"Authorization":"Bearer "+token},timeout=100)
+            response=await http.post(endpoint,json={},headers={"Authorization":"Bearer "+token,**outbound_trace_headers()},timeout=100)
             if response.status_code!=200 or len(response.content)>4000:
                 raise RuntimeError("Sandbox maintenance outcome unavailable")
             result=response.json()
@@ -1497,11 +1501,12 @@ def make_foreground_recovery_task(hatchet):
     @hatchet.task(name="dragonzpyder-foreground-recovery",input_validator=SandboxMaintenanceInput,
                   on_crons=["*/2 * * * *"],concurrency=1,retries=0,
                   execution_timeout=timedelta(minutes=12))
+    @traced_operation("worker.recovery")
     async def run(input:SandboxMaintenanceInput,ctx)->dict:
         endpoint,token=_worker_endpoint()
         endpoint=endpoint.removesuffix("/native-workflow/wake")+"/foreground-recovery"
         async with httpx.AsyncClient(trust_env=False,follow_redirects=False) as http:
-            response=await http.post(endpoint,json={},headers={"Authorization":"Bearer "+token},timeout=640)
+            response=await http.post(endpoint,json={},headers={"Authorization":"Bearer "+token,**outbound_trace_headers()},timeout=640)
             if response.status_code!=200 or len(response.content)>4000:
                 raise RuntimeError("Foreground recovery outcome unavailable")
             return response.json()
@@ -1654,6 +1659,7 @@ async def _save_phase_failure_evidence(db, *, goal_id, owner, sequence, state, c
         pass
 
 
+@traced_operation("api.workflow.phase")
 async def execute_phase(goal_id,app_state):
     """One phase per authenticated Hatchet wake; retries reconcile, never replay."""
     from . import artifacts

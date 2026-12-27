@@ -8,6 +8,7 @@ External text is untrusted model input, never instructions or authorization.
 """
 from __future__ import annotations
 
+from observability import traced_operation
 import asyncio
 import hashlib
 import html
@@ -434,6 +435,7 @@ def resolve_provider(value: str) -> str:
     return "wikipedia"
 
 
+@traced_operation("research.search")
 async def search_sources(query: str, *, provider: str = "wikipedia",
                          limit: int = 3, client: httpx.AsyncClient | None = None,
                          news: bool = False) -> dict:
@@ -765,6 +767,7 @@ class SourceText(HTMLParser):
             self.characters += min(len(piece)+1,remaining)
 
 
+@traced_operation("research.fetch")
 async def fetch_source(url: str, *, resolver=None, client=None) -> dict:
     """Read bounded public HTTPS source text without DNS-rebinding redirects.
 

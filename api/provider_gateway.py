@@ -116,7 +116,7 @@ def _metadata(response, binary: bool = False):
 def _start_span(request, app_id, path, request_id, model):
     tracer = trace.get_tracer("dragonzpyder.provider.gateway", "1.0")
     span = tracer.start_span("openrouter." + path.strip("/").replace("/", "."),
-                             context=extract(dict(request.headers)))
+                             context=None)
     span.set_attribute("gen_ai.system", "openrouter")
     span.set_attribute("gen_ai.operation.name", path.strip("/"))
     span.set_attribute("gen_ai.request.model", model)

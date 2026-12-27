@@ -15,6 +15,7 @@ import re
 from uuid import UUID, uuid5, NAMESPACE_URL
 
 import httpx
+from observability import traced_operation,outbound_trace_headers
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict
 
@@ -183,12 +184,13 @@ class EventWake(BaseModel):
 def make_event_task(hatchet):
     @hatchet.task(name="dragonzpyder-native-event",on_events=[EVENT_KEY],
                   input_validator=EventWake,concurrency=2,retries=2,execution_timeout=timedelta(minutes=3))
+    @traced_operation("worker.event.wake")
     async def run(input:EventWake,ctx):
         endpoint,token=native._worker_endpoint()
         endpoint=endpoint.removesuffix("/native-workflow/wake")+"/native-event/wake"
         async with httpx.AsyncClient(trust_env=False,follow_redirects=False) as http:
             response=await http.post(endpoint,json={"event_id":str(input.event_id)},
-                headers={"Authorization":"Bearer "+token},timeout=120)
+                headers={"Authorization":"Bearer "+token,**outbound_trace_headers()},timeout=120)
             if response.status_code!=200 or len(response.content)>8000:
                 log.warning("Native event wake response unconfirmed event_id=%s status=%d",
                             input.event_id,response.status_code)

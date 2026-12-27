@@ -17,6 +17,7 @@ import time
 from urllib.parse import urlsplit
 
 import httpx
+from observability import traced_operation
 
 _SAFE_ID = re.compile(r"^[A-Za-z0-9_-]{3,160}$")
 _SAFE_TOOL = re.compile(r"^[A-Za-z0-9_.-]{2,100}$")
@@ -101,6 +102,22 @@ class ComputerTransport:
         actual = response.headers.get("X-Operly-Signature", "")
         if not hmac.compare_digest(expected, actual):
             raise RuntimeError("Runner response failed signature verification")
+        # The optional receipt is independent of execution truth; invalid or
+        # missing telemetry never changes signed response handling.
+        try:
+            from service_telemetry import event,enqueue
+            receipt=response.headers.get("X-DZ-Runner-Trace","")
+            proof=response.headers.get("X-DZ-Runner-Trace-Proof","")
+            if parent and len(receipt)<=256 and hmac.compare_digest(proof,self._signature(
+                    ("dz-runner-trace-v1\n"+nonce+"\n"+str(response.status_code)+"\n"+receipt).encode())):
+                tid,pid,sid,kind,elapsed,sha,deploy=receipt.split(".")
+                if parent[3:35]==tid and parent[36:52]==pid and kind in {"allocation","cleanup","status","operation","reconciliation","mcp"}:
+                    item=event("computer",tid,sid,pid,"computer."+kind,"returned",
+                               duration_ms=int(elapsed),status=response.status_code)
+                    item.update(deployed_sha=sha or None,deployment_id=deploy or None)
+                    enqueue(item)
+        except (ValueError,TypeError,AttributeError):
+            pass
         if method == "POST" and path == "/v2/computer/sessions" and response.status_code == 503:
             try:
                 failure = response.json()
@@ -250,6 +267,7 @@ class ScopedComputerTransport(ComputerTransport):
         # provider/host, even during rollout or rollback.
         return self if backend == self.backend else self.from_backend(backend)
 
+    @traced_operation("computer.readiness")
     async def wait_until_ready(self, *, timeout: float) -> None:
         """Wake the pinned namespace runner with read-only probes before dispatch.
 
@@ -287,6 +305,7 @@ class ScopedComputerTransport(ComputerTransport):
                 await asyncio.sleep(max(0, min(1, end - time.monotonic())))
         raise TimeoutError("Computer runner readiness not confirmed before dispatch")
 
+    @traced_operation("computer.mcp")
     async def mcp_operation(self, operation: dict) -> dict:
         """Internal fixed MCP dispatch, never an agent Computer tool.
 

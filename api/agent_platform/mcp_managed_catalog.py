@@ -6,6 +6,7 @@ token freshness check occurs before each describe/invoke, including Hatchet.
 """
 from __future__ import annotations
 
+from observability import traced_operation
 import asyncio
 import hashlib
 import json
@@ -315,6 +316,7 @@ class ManagedMcpRunCatalog(McpRunCatalog):
                         _SCHEMA_CACHE.popitem(last=False)
         return grant, tool
 
+    @traced_operation("mcp.describe")
     async def describe(self, provider_id: str, tool_name: str, *, cached_only=False) -> dict:
         async with self._operation("describe",provider_id):
             return await self._describe(provider_id, tool_name, cached_only=cached_only)
@@ -338,6 +340,7 @@ class ManagedMcpRunCatalog(McpRunCatalog):
             "permission": "reviewed_read_only",
         }
 
+    @traced_operation("mcp.invoke")
     async def invoke(self, provider_id: str, tool_name: str, arguments: dict,
                      schema_sha256: str, *, workspace_read_context=None, workspace_preview_run_id=None) -> dict:
         async with self._operation("invoke",provider_id):
@@ -1255,6 +1258,7 @@ MCP_READ_WORKFLOW_CONTRACTS = {
 }
 
 
+@traced_operation("mcp.catalog")
 async def managed_catalog_tools(
     *, manager: OAuthConnectionManager, owner: str,
     selected_account_ids: list[str], scheduled: bool = False,

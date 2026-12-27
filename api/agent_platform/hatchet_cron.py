@@ -16,6 +16,7 @@ import re
 from uuid import UUID, uuid5
 
 import httpx
+from observability import traced_operation,outbound_trace_headers
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict
 
@@ -104,13 +105,14 @@ def occurrence_request_id(cron_id, run_id):
 def make_cron_task(hatchet):
     @hatchet.task(name="dragonzpyder-native-cron", input_validator=CronInput,
                   concurrency=2, retries=2, execution_timeout=timedelta(minutes=2))
+    @traced_operation("worker.cron.wake")
     async def run(input: CronInput, ctx):
         endpoint, token = native._worker_endpoint()
         endpoint = endpoint.removesuffix("/native-workflow/wake") + "/native-cron/wake"
         run_id = UUID(str(ctx.workflow_run_id))
         async with httpx.AsyncClient(trust_env=False, follow_redirects=False) as http:
             response = await http.post(endpoint, json={"cron_id":str(input.cron_id), "run_id":str(run_id)},
-                headers={"Authorization":"Bearer "+token}, timeout=90)
+                headers={"Authorization":"Bearer "+token,**outbound_trace_headers()}, timeout=90)
             if response.status_code != 200 or len(response.content)>8000:
                 raise RuntimeError("Cron occurrence outcome unavailable")
             return response.json()
