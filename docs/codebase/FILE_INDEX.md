@@ -1,5 +1,12 @@
 # Tracked file inventory
 
+## Cross-service qualification follow-up
+
+- [`.github/workflows/dragonzpyder-api.yml`](../../.github/workflows/dragonzpyder-api.yml) — Run service-journal regressions in regular and disposable PostgreSQL CI.
+- [`.github/workflows/web.yml`](../../.github/workflows/web.yml) — Run Web edge trace regressions in Web CI.
+- [`api/identity/http_bridge.py`](../../api/identity/http_bridge.py) — Allow isolated identity operator runtime without optional OTel installed.
+- [`api/tests/test_service_telemetry.py`](../../api/tests/test_service_telemetry.py) — Verify journal SQL in temporary PostgreSQL schema, deduplication, exact goal link and ambiguous owner denial.
+
 ## Cross-service trace journal
 
 - [`api/service_telemetry.py`](../../api/service_telemetry.py) — Metadata-only bounded trace queue, authenticated producer validation, seven-day indexed journal and ASGI checkpoints; no payload or authorization changes.

@@ -74,3 +74,35 @@ def test_asgi_stream_observations(monkeypatch):
     assert len({r["trace_id"] for r in rows})==1
     assert "private" not in str(rows)
     provider.shutdown()
+
+def test_postgres_journal_goal_link_and_deduplication():
+    import os
+    import asyncpg
+    dsn=os.getenv("DRAGONZPYDER_BUDGET_TEST_DSN")
+    if not dsn:pytest.skip("Requires disposable CI PostgreSQL")
+    async def scenario():
+        db=await asyncpg.connect(dsn)
+        try:
+            await db.execute("CREATE TEMP TABLE dz_first_party_chat_requests(owner_id text, request_id uuid)")
+            await db.execute("CREATE TEMP TABLE dz_native_workflows(owner_id text, request_id uuid, goal_id uuid)")
+            # Isolate all journal DDL and records to this connection.
+            await db.execute(st.SCHEMA.replace("CREATE TABLE IF NOT EXISTS","CREATE TEMP TABLE IF NOT EXISTS"))
+            req,goal=uuid4(),uuid4()
+            await db.execute("INSERT INTO dz_first_party_chat_requests VALUES('fixture',$1)",req)
+            await db.execute("INSERT INTO dz_native_workflows VALUES('fixture',$1,$2)",req,goal)
+            trace1,trace2,foreign=uuid4().hex,uuid4().hex,uuid4().hex
+            events=[
+              st.event("api",trace1,uuid4().hex[:16],None,"personal.request.execute","attempted",origin_request_id=req),
+              st.event("worker",trace2,uuid4().hex[:16],None,"worker.workflow.wake","finished",goal_id=goal),
+              st.event("api",trace2,uuid4().hex[:16],None,"api.workflow.dag.node","finished",goal_id=goal),
+              st.event("worker",foreign,uuid4().hex[:16],None,"worker.workflow.wake","finished",goal_id=uuid4()),
+            ]
+            values=[st.normalize(x,x["service"]) for x in events]
+            await db.executemany(st.INSERT,values+values)
+            assert len(await db.fetch(st.TRACE,trace2))==2
+            assert {x["trace_id"] for x in await db.fetch(st.REQUEST,req)}=={trace1,trace2}
+            assert len(await db.fetch(st.GROUPS))==3
+            await db.execute("INSERT INTO dz_first_party_chat_requests VALUES('different-owner',$1)",req)
+            assert not await db.fetch(st.REQUEST,req)
+        finally:await db.close()
+    asyncio.run(scenario())

@@ -120,8 +120,14 @@ async def _restricted_identity_role(conn):
 
 @asynccontextmanager
 async def _identity_db():
-    from observability import active_operation
-    with active_operation("storage.identity"):
+    # The standalone identity operator image has no OTel dependency.
+    try:
+        from observability import active_operation
+        scope=active_operation("storage.identity")
+    except ImportError:
+        from contextlib import nullcontext
+        scope=nullcontext()
+    with scope:
         dsn = os.getenv("DRAGONZPYDER_IDENTITY_DATABASE_URL", "")
         if not dsn or not dsn.startswith(("postgresql://", "postgres://")):
             raise HTTPException(503, "Identity database not configured")
