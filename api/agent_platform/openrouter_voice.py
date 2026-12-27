@@ -345,9 +345,28 @@ async def authority(owner,session_id):
     except Exception:raise HTTPException(403,"Voice authority revoked") from None
     return row
 
+def session_daily_limits():
+    """Operator policy independent of provider billing and active-session fences.
+
+    Production daily starts are uncapped by default. A positive override restores
+    a bounded cap; zero is accepted only in production. Invalid values retain
+    the former conservative limit rather than silently widening authority.
+    """
+    def limit(key, fallback):
+        raw=os.getenv(key)
+        if raw is None:
+            return 0 if production_voice() else fallback
+        try:
+            n=int(raw)
+        except (ValueError,TypeError):
+            return fallback
+        return n if (0<n<=10000 or n==0 and production_voice()) else fallback
+    return (limit("DRAGONZPYDER_VOICE_OWNER_DAILY_SESSIONS",3),
+            limit("DRAGONZPYDER_VOICE_SERVICE_DAILY_SESSIONS",12))
+
+
 async def _session_availability(db,owner):
-    """Owner-scoped admission snapshot. Limits unchanged; no account counts
-    or provider budget/provider calls in this public projection."""
+    """Owner-scoped admission snapshot; never expose account counts or provider data."""
     counts=await db.fetchrow("""SELECT
        count(*) FILTER(WHERE state IN ('starting','active','unknown') AND owner_id=$1
           AND NOT (transport='openrouter' AND state='active' AND expires_at<=now())) AS active,
@@ -358,8 +377,9 @@ async def _session_availability(db,owner):
        FROM dz_native_voice_sessions""",owner)
     # Closed/failed-turn sessions still count toward daily admission limits.
     # A daily limit outranks temporary active contention.
-    if counts["daily"]>=3:code="voice_owner_daily_limit"
-    elif counts["global_daily"]>=12:code="voice_service_daily_limit"
+    owner_daily,service_daily=session_daily_limits()
+    if owner_daily and counts["daily"]>=owner_daily:code="voice_owner_daily_limit"
+    elif service_daily and counts["global_daily"]>=service_daily:code="voice_service_daily_limit"
     elif counts["active"]:code="voice_owner_session_active"
     elif counts["global_active"]>=2:code="voice_service_busy"
     else:return {"available":True,"code":"voice_admission_available"}

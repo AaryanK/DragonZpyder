@@ -125,7 +125,7 @@ def exact_turn_state(values: Any, *, turn_id: str, prompt: str,
 
 # Conservative explicit output guard, not a universal intent classifier.
 _ARTIFACT_FORMATS = r"pdf|docx|xlsx|pptx|csv|json|png|jpe?g|webp|gif|py|txt|md|html|zip|wav|mp3|mp4"
-_FORMAT_ALIASES = {"word document":"docx", "excel workbook":"xlsx", "powerpoint presentation":"pptx"}
+_FORMAT_ALIASES = {"word document":"docx", "excel workbook":"xlsx", "powerpoint presentation":"pptx", "text file":"txt", "plain text file":"txt"}
 _CREATE = r"(?:create|generate|make|produce|export|convert|turn|deliver|publish|provide|save)"
 _PREFIX = r"^\s*(?:(?:please|can you|could you|would you|i need you to)\s+)?"
 _REQUEST_START = re.compile(_PREFIX + _CREATE + r"\b", re.I)
@@ -135,7 +135,7 @@ _FILE_LIST_ENTRY = re.compile(
     r"^\s*(?:\d+[.)]\s+|[-*]\s+)(?:\*\*|\x60)?"
     r"([A-Za-z0-9][A-Za-z0-9_. -]{0,168}\.(?:" + _ARTIFACT_FORMATS
     + r"))(?=\*\*|\x60|\s*(?:—|–|:|$))", re.I)
-_FORMAT_WORD = r"(?:" + _ARTIFACT_FORMATS + r"|word document|excel workbook|powerpoint presentation|video)"
+_FORMAT_WORD = r"(?:" + _ARTIFACT_FORMATS + r"|word document|excel workbook|powerpoint presentation|plain text file|text file|video)"
 _MODIFIERS = r"(?:(?:a|an|me|the|new|actual|real|professional|professionally|well|well-formatted|formatted|downloadable|editable|interactive|animated|animative|narrated|captioned|educational|instructional|short)\s+){0,6}"
 _DIRECT_FORMAT = re.compile(_PREFIX + _CREATE + r"(?:\s+and\s+" + _CREATE + r")?\s+" + _MODIFIERS + r"(" + _FORMAT_WORD + r")\b", re.I)
 _CONVERSION_FORMAT = re.compile(r"\b(?:into|as|to|in)\s+" + _MODIFIERS + r"(" + _FORMAT_WORD + r")\b", re.I)
@@ -196,6 +196,8 @@ def explicit_artifact_requirements(prompt: str) -> list[dict[str, str]]:
         return [{"filename": name} for name in dict.fromkeys(named[:30])]
     match = _DIRECT_FORMAT.match(clause) or _CONVERSION_FORMAT.search(clause)
     if not match:
+        if re.match(_PREFIX+r"(?:create|generate|make|produce|provide|save)\s+(?:a\s+|me\s+|simple\s+|downloadable\s+){0,4}file\s+(?:containing|with the text)\b",clause,re.I):
+            return [{"format":"txt"}]
         return numbered_deliverable_requirements(prompt)
     kind = match.group(1).lower()
     # Explicit subsequent format overrides the generic video category.
@@ -212,6 +214,17 @@ def explicit_artifact_requirements(prompt: str) -> list[dict[str, str]]:
         if fmt not in kinds:
             kinds.append(fmt)
     return [{"format":fmt} for fmt in kinds[:30]]
+
+
+def native_text_output_requested(prompt: str) -> bool:
+    """Recognize an explicit downloadable text deliverable, not a workspace edit.
+
+    This is relevance only; caller must bind the existing authorized publication
+    tool and the artifact service enforces filename, size and storage bounds.
+    """
+    kinds={r.get("format") or r.get("filename", "").rsplit(".",1)[-1].lower()
+           for r in explicit_artifact_requirements(prompt)}
+    return bool(kinds & {"txt","md","csv","json","html","py"})
 
 
 def artifact_matches(requirement: dict[str, str], file: dict) -> bool:

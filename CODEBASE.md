@@ -1,5 +1,7 @@
 # DragonZpyder — codebase navigation
 
+The [low-cost publication and voice admission policy](docs/codebase/IMPLEMENTATION.md#low-cost-text-publication-and-voice-admission) routes explicit standalone UTF-8 file requests to the existing native artifact service without requiring a cold Computer; production voice daily starts are uncapped by default while concurrency and provider accounting remain.
+
 See [operational telemetry and incident evidence](docs/codebase/IMPLEMENTATION.md#operational-telemetry-and-incident-evidence) for resource snapshots, writer health, DAG attempts and voice checkpoint limitations.
 
 The [foreground lifecycle](docs/codebase/IMPLEMENTATION.md#foreground-request-lifecycle-telemetry) adds early API and browser delivery checkpoints to the existing structured request inspector without another logging system.

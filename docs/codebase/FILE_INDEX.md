@@ -1,5 +1,16 @@
 # Tracked file inventory
 
+## Low-cost text publication and voice admission
+
+- [`api/agent_platform/execution_contract.py`](../../api/agent_platform/execution_contract.py) — Recognize explicit natural text-file deliverables and expose a scoped relevance predicate for native UTF-8 publication, not workspace edits.
+- [`api/agent_platform/first_party_chat.py`](../../api/agent_platform/first_party_chat.py) — Bind the existing authorized native text publication tool for explicit ledger-backed foreground text deliverables; recheck current browser owner, retain ordinary computer and artifact grants.
+- [`api/agent_platform/harness.py`](../../api/agent_platform/harness.py) — Admit only the existing create_text_artifact output binding in the reduced profile; instruct direct publication for standalone text and preserve Computer for real workspace work.
+- [`api/agent_platform/openrouter_voice.py`](../../api/agent_platform/openrouter_voice.py) — Remove production daily voice-session-start caps by default, preserve staging 3/12 and configurable bounded overrides, active-session concurrency, expiry, authority and accounting.
+- [`api/tests/test_authoring_skills.py`](../../api/tests/test_authoring_skills.py) — Cover natural explicit text-file relevance and exclusion of external repository and binary format tasks.
+- [`api/tests/test_harness_tool_acceptance.py`](../../api/tests/test_harness_tool_acceptance.py) — Execute real reduced harness graph with synthetic native text publication and no Computer instance.
+- [`api/tests/test_openrouter_voice.py`](../../api/tests/test_openrouter_voice.py) — Exercise uncapped production daily admission, positive caps, invalid overrides, staging protection, concurrent-session bounds and persistent closed-session readback in disposable PostgreSQL.
+
+
 ## Operational telemetry and incident evidence — 2026-12-27
 
 - [`api/admin_evidence.py`](../../api/admin_evidence.py) — Expose cross-service producer health, incident candidates, checkpoint gaps and durable exact-trace DAG attempt evidence.

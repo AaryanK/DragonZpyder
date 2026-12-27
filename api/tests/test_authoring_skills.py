@@ -37,3 +37,12 @@ def test_inline_multi_document_obligations_and_missing_native_structure():
     quality["3"]["slides"]=2
     assert native_structure_evidence(prompt,reqs,files,quality)["missing"]==[]
     assert explicit_artifact_requirements("Read the file named existing.pdf.")==[]
+
+
+def test_native_text_output_relevance_is_scope_conservative():
+    from agent_platform.execution_contract import explicit_artifact_requirements,native_text_output_requested
+    for prompt in ("Create a text file containing hello", "Create a plain text file with hello", "Create a file named hello.txt", "Make a CSV file", "Make a simple file containing hello"):
+        assert native_text_output_requested(prompt)
+    assert explicit_artifact_requirements("Create a text file containing hello")==[{"format":"txt"}]
+    for prompt in ("Hi", "Read an existing file named hello.txt", "Create a PDF", "Create a file in the repo named hello.txt", "Create no text file"):
+        assert not native_text_output_requested(prompt)
