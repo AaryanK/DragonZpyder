@@ -12,6 +12,25 @@ import namespace_guest as guest
 
 
 class RuntimeExpansionTests(unittest.TestCase):
+    def test_startup_core_probe_exercises_shell_and_interpreters_without_heavy_imports(self):
+        receipts=[Mock(returncode=0),Mock(returncode=0,stdout=b"DZ_APPLICATION_PROBE_PASS\n"),Mock(returncode=0,stdout=b"DZ_SHELL_PROBE_PASS")]
+        for full in (False,True):
+            with patch.object(tool,"namespace_local_network",return_value=True), patch.object(tool,"session_meta",return_value={"isolation":"railway_linux_namespace_v1"}), patch.object(tool,"clean_env",return_value={}), patch.object(tool,"exec",create=True), patch.object(tool.subprocess,"run",side_effect=receipts) as run:
+                tool.offline_probe(full_packages=full)
+                self.assertEqual(run.call_count,3)
+                app=str(run.call_args_list[1].args[0])
+                shell=str(run.call_args_list[2].args[0])
+                self.assertIn("socket",app)
+                self.assertIn("socket",shell)
+                self.assertEqual("import numpy, openpyxl, requests" in app,full)
+                self.assertEqual("import numpy, trimesh, manim" in shell,full)
+        for index in range(3):
+            invalid=list(receipts)
+            invalid[index]=Mock(returncode=1,stdout=b"",stderr=b"")
+            with patch.object(tool,"namespace_local_network",return_value=True), patch.object(tool,"session_meta",return_value={"isolation":"railway_linux_namespace_v1"}), patch.object(tool,"clean_env",return_value={}), patch.object(tool,"exec",create=True), patch.object(tool.subprocess,"run",side_effect=invalid):
+                with self.assertRaises(RuntimeError):
+                    tool.offline_probe(full_packages=False)
+
     def test_shared_path_and_python(self):
         with tempfile.TemporaryDirectory() as tmp:
             with patch.object(tool, "STATE", Path(tmp)), patch.object(tool, "session_meta", return_value={"isolation":"railway_linux_namespace_v1"}):

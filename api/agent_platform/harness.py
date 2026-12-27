@@ -663,8 +663,8 @@ def build_computer_harness(model, checkpointer, *, computer_run=None, computer_a
     if len(attachment_tools)>1 or any(t.name!="inspect_attachment" for t in attachment_tools):
         raise ValueError("Trusted selected text attachment reader required")
     native_output_tools = list(native_output_tools or [])
-    if len(native_output_tools)>1 or any(t.name!="create_text_artifact" for t in native_output_tools):
-        raise ValueError("Trusted native text publication required")
+    if (len(native_output_tools)>2 or any(t.name not in {"create_text_artifact","create_document_artifact"} for t in native_output_tools)):
+        raise ValueError("Trusted bounded native publication required")
     native_tools = [*memory_tools, *product_tools, *native_media_tools, *surface_binding.tools, *attachment_tools, *native_output_tools]
     native_names = {t.name for t in native_tools}
     if len(native_names) != len(native_tools) or native_names & {t.name for t in tools}:
@@ -779,11 +779,16 @@ def build_computer_harness(model, checkpointer, *, computer_run=None, computer_a
                    "For account UI customization invoke personal.appearance.preview; it does not persist changes. For an explicit read of current preferences use personal.appearance.get. "
                    "Do not guess a scheduler ID, infer unavailable "
                    "sources are empty, or treat file metadata as content.")
-    if native_output_tools:
+    if "create_text_artifact" in native_names:
         prompt += ("\nFor a requested standalone UTF-8 downloadable file whose content can be written directly, "
                    "use create_text_artifact. It publishes and verifies the actual bytes without starting Computer. "
                    "Do not execute code or substitute a publication for an explicitly requested workspace edit or computation. "
                    "Use a Computer only when actual execution, workspace modification or unsupported formats require it.")
+    if "create_document_artifact" in native_names:
+        prompt += ("\nFor a straightforward downloadable PDF, DOCX, XLSX or PPTX, use create_document_artifact "
+                   "with its bounded structured specification; it renders and verifies bytes without waking Computer. "
+                   "Use Computer for genuine computation, requested workspace edits, unsupported layouts or required visual rendering. "
+                   "Structural checks are not visual or semantic validation; never claim checks that did not run.")
     if attachment_tools:
         prompt += ("\nFor selected text/CSV/TSV/JSON/Markdown attachments, use the complete direct text "
                    "if supplied in the current input. Otherwise use inspect_attachment, which does not "

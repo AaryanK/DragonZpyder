@@ -1541,3 +1541,28 @@ def test_reduced_native_text_publication_does_not_require_computer(monkeypatch):
         assert called==[("hello.txt","hello")]
         assert "create_text_artifact" in summarize_agent_result(result)["successful_tools"]
     asyncio.run(run())
+
+
+def test_reduced_native_document_publication_does_not_require_computer(monkeypatch):
+    from langchain_core.tools import tool
+    from agent_platform.harness import build_computer_harness
+    from agent_platform.artifact_formats import render_document_with_repair,native_quality_evidence
+    import json
+    monkeypatch.delenv("DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED",raising=False)
+    calls=[]
+    @tool
+    async def create_document_artifact(name:str,kind:str,specification:dict)->str:
+        """Render and structurally check an actual document."""
+        data,_=await asyncio.to_thread(render_document_with_repair,kind,specification)
+        quality=await asyncio.to_thread(native_quality_evidence,kind,data,specification)
+        assert not quality["requirements_missing"]
+        calls.append((name,data))
+        return json.dumps({"id":str(uuid4()),"filename":name,"verified":True})
+    async def run():
+        args={"name":"report.docx","kind":"docx","specification":{"title":"Report","paragraphs":["Verified content."]}}
+        model=ToolScript(responses=[scripted_call("create_document_artifact",args),AIMessage(content="Published.")])
+        graph=build_computer_harness(model,MemorySaver(),native_output_tools=[create_document_artifact])
+        result=await graph.ainvoke({"messages":[("user","Create a Word document containing verified content.")]},config={"configurable":{"thread_id":"native-doc-no-computer"}})
+        assert calls and calls[0][0]=="report.docx" and calls[0][1].startswith(b"PK")
+        assert "create_document_artifact" in summarize_agent_result(result)["successful_tools"]
+    asyncio.run(run())

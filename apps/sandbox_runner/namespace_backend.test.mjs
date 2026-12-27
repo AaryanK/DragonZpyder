@@ -261,7 +261,7 @@ test("read-only reaper polling does not lock a live session against publication"
 
 // Synthetic receipts exercise the whole startup workflow, not the live kernel.
 // The real namespace image CI still executes these exact guest probes.
-function qualificationFixture(failedStage=-1){
+function qualificationFixture(failedStage=-1,fullPackages=true){
   const aSnapshot=[{path:"user-a.txt",kind:"file",data:Buffer.from("synthetic A").toString("base64"),executable:false}];
   let calls=0;
   const run=async (input,options)=>{
@@ -270,7 +270,7 @@ function qualificationFixture(failedStage=-1){
     const ok=(stdout,workspace)=>({cleanup:true,workspace,packet:{ok:true,result:{stdout,exit_code:0}}});
     switch(index){
       case 0:
-        assert.deepEqual(input,{probe:true});
+        assert.deepEqual(input,{probe:fullPackages?true:"core"});
         result={probe:true,pid:1,uid:10001,cleanup:true,namespaces:Object.fromEntries(["pid","mnt","net","ipc","user","uts"].map(n=>[n,"synthetic-"+n]))};break;
       case 1:
         assert.match(input.arguments.code,/user-a.txt/);
@@ -322,5 +322,16 @@ test("a fresh guest cannot be accepted on a browser-only or cross-user-only rece
       return r;
     }),/cross-user filesystem or Chromium/);
     assert.equal(fixture.calls(),3);
+  }
+});
+
+test("core startup keeps every live namespace and browser gate without full package probe",async()=>{
+  const fixture=qualificationFixture(-1,false);
+  await qualifyNamespace(fixture.run,{fullPackages:false});
+  assert.equal(fixture.calls(),6);
+  for(let stage=0;stage<6;stage++){
+    const failing=qualificationFixture(stage,false);
+    await assert.rejects(qualifyNamespace(failing.run,{fullPackages:false}),/qualification failed/);
+    assert.equal(failing.calls(),stage+1);
   }
 });

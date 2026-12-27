@@ -1,5 +1,22 @@
 # Codebase change records
 
+## Lean Computer startup and bounded native document dispatch
+
+- `.github/workflows/cpu-workstation.yml`: Run the full image qualification and an independent fresh container with the exact core startup profile; retain existing extended and persistent qualification.
+- `api/agent_platform/artifacts.py`: Revalidate the bound owner before resource-consuming document render, as well as publication authorization and byte readback.
+- `api/agent_platform/execution_contract.py`: Derive the requested native text and bounded document tool names from explicit artifact requirements; no workspace mutation authority.
+- `api/agent_platform/first_party_chat.py`: Bind only requested native publication tools on ordinary authenticated reduced foreground requests, preserving artifact quota, quality evidence, recovery and attachment-send exclusions.
+- `api/agent_platform/harness.py`: Admit two trusted native publication families and give precise use guidance; preserve Computer for actual execution, workspace changes and unsupported specifications.
+- `api/tests/test_authoring_skills.py`: Verify explicit PDF/DOCX/XLSX/PPTX relevance, mixed deliverables, and unrelated or repository requests.
+- `api/tests/test_harness_tool_acceptance.py`: Run a real reduced graph using a local actual DOCX renderer without a Computer and verify structural evidence.
+- `apps/sandbox_runner/computer_tool.py`: Separate costly scientific package smoke imports from core offline qualification while checking system/application Python and shell-descendant network policy; retain full image probe and fail-closed interpreter checks.
+- `apps/sandbox_runner/namespace_backend.mjs`: Select core probe at normal boot and full in dedicated qualification, record profile, preserve all namespace, browser, persistent disk, cleanup and rollback gates.
+- `apps/sandbox_runner/namespace_backend.test.mjs`: Exercise both startup modes and confirm every mandatory stage fails closed on unconfirmed cleanup.
+- `apps/sandbox_runner/namespace_guest.py`: Dispatch tightly bounded fixed core or full probe; preserve the verified PID, UID, namespace and cleanup receipt.
+- `apps/sandbox_runner/test_runtime_expansion.py`: Check core probe executes all three interpreter paths without scientific package smoke, full retains imports, and each subprocess failure denies readiness.
+
+Local regression checks passed for the API/renderer/harness and runner unit suites. Exact image CI and production latency/cost verification remain pending. No new replicas, permission widening or sleep-mode changes.
+
 ## Low-cost text publication and voice admission
 
 - `api/agent_platform/execution_contract.py`: Recognize explicit natural text-file deliverables and expose a scoped relevance predicate for native UTF-8 publication, not workspace edits.

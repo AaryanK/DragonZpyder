@@ -46,3 +46,12 @@ def test_native_text_output_relevance_is_scope_conservative():
     assert explicit_artifact_requirements("Create a text file containing hello")==[{"format":"txt"}]
     for prompt in ("Hi", "Read an existing file named hello.txt", "Create a PDF", "Create a file in the repo named hello.txt", "Create no text file"):
         assert not native_text_output_requested(prompt)
+
+
+def test_native_output_tool_relevance_is_bounded():
+    from agent_platform.execution_contract import native_output_tool_names
+    for prompt in ("Create a PDF", "Make a Word document", "Create an Excel workbook", "Make a PowerPoint presentation"):
+        assert native_output_tool_names(prompt)=={"create_document_artifact"}
+    assert native_output_tool_names("Create a CSV file and also create a PDF")=={"create_text_artifact","create_document_artifact"}
+    for prompt in ("Hi","Read an existing file named report.pdf","Create a file in the repo named report.pdf","Create a ZIP"):
+        assert not native_output_tool_names(prompt)

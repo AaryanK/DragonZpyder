@@ -82,6 +82,8 @@ jobs:
           docker run "${flags[@]}" --entrypoint /bin/sh dz-workstation-ci -c 'runuser -u operly -- unshare --user --map-root-user --mount --pid --fork --mount-proc /bin/true'
           echo DZ_CI_PRIVATE_PROC_PREFLIGHT_PASSED
           docker run "${flags[@]}" -e DRAGONZPYDER_NAMESPACE_QUALIFY_ONLY=1 dz-workstation-ci
+          # Repeat the exact runtime core profile in a credential-free fresh container.
+          docker run "${flags[@]}" --entrypoint node dz-workstation-ci --input-type=module -e 'import {NamespaceComputerBackend} from "./namespace_backend.mjs"; await new NamespaceComputerBackend({host:"0".repeat(32),coordination:{}}).init();'
           docker run "${flags[@]}" -e DRAGONZPYDER_NAMESPACE_QUALIFY_ONLY=1 --entrypoint node dz-workstation-ci workstation_qualification.mjs
           docker run "${flags[@]}" --memory 2g --memory-swap 2g --cpus 2 -e DRAGONZPYDER_NAMESPACE_QUALIFY_ONLY=1 --entrypoint node dz-workstation-ci workstation_extended_qualification.mjs
       - name: Qualify persistent recovery across container restart

@@ -10,6 +10,7 @@ import json
 import os
 import shutil
 import selectors
+import shlex
 import signal
 import socket
 import subprocess
@@ -916,7 +917,8 @@ def install_offline_filter() -> None:
         raise RuntimeError("No-new-privileges verification failed")
 
 
-def offline_probe() -> None:
+def offline_probe(*, full_packages: bool = True) -> None:
+    """Verify inherited network policy in every interpreter; package smoke is image qualification."""
     # Test direct socket creation and an exec'ed descendant. No traffic is sent.
     snippet = """import errno,socket
 for family in (socket.AF_INET, socket.AF_INET6, socket.AF_UNIX):
@@ -961,7 +963,7 @@ for family in (getattr(socket, 'AF_PACKET', 17), getattr(socket, 'AF_NETLINK', 1
                             stderr=subprocess.DEVNULL,timeout=5,check=False)
     if system.returncode != 0:
         raise RuntimeError("Descendant offline policy failed")
-    application = subprocess.run(application_argv(snippet + """
+    package_check = """
 import importlib.util
 for name in ('numpy','openpyxl','requests'):
     if importlib.util.find_spec(name) is None:
@@ -969,8 +971,8 @@ for name in ('numpy','openpyxl','requests'):
 import numpy, openpyxl, requests
 assert int(numpy.array([2,3]).sum()) == 5
 assert openpyxl.Workbook().active is not None
-print('DZ_APPLICATION_PROBE_PASS')
-"""),stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
+""" if full_packages else ""
+    application = subprocess.run(application_argv(snippet + package_check + "\nprint('DZ_APPLICATION_PROBE_PASS')\n"),stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
         timeout=7,check=False)
     if application.returncode==102:
         raise RuntimeError("Application package directory invalid")
@@ -984,7 +986,9 @@ print('DZ_APPLICATION_PROBE_PASS')
         raise RuntimeError("Application interpreter offline policy failed")
     shell_command = "printf DZ_SHELL_PROBE_PASS"
     if session_meta().get("isolation") == "railway_linux_namespace_v1":
-        shell_command = "python -c 'import numpy, trimesh, manim; print(\"DZ_SHELL_PROBE_PASS\", end=\"\")'"
+        # Exercise the real shell-descendant socket policy even in the core probe.
+        shell_code = snippet + ("\nimport numpy, trimesh, manim\n" if full_packages else "") + "\nprint('DZ_SHELL_PROBE_PASS', end='')"
+        shell_command = "python -c " + shlex.quote(shell_code)
     shell = subprocess.run(["/bin/bash","--noprofile","--norc","-c",shell_command], env=clean_env(),
                            stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=12,check=False)
     if shell.returncode != 0 or shell.stdout!=b"DZ_SHELL_PROBE_PASS":
@@ -998,8 +1002,8 @@ def main() -> int:
         if network_policy() != "off":
             raise RuntimeError("Offline policy required")
         install_offline_filter()
-        if sys.argv[1:] == ["--offline-probe"]:
-            offline_probe()
+        if sys.argv[1:] in (["--offline-probe"], ["--offline-probe-core"]):
+            offline_probe(full_packages=sys.argv[1:]==["--offline-probe"])
             print("DZ_OFFLINE_KERNEL_PROBE_PASS")
             return 0
     except Exception as error:
