@@ -1521,3 +1521,23 @@ def test_reduced_graph_exact_five_node_dag_proposal_only(monkeypatch):
         snapshot=telemetry.snapshot(status="incomplete")
         assert any(e.get("stage")=="tool_dispatch" and e.get("outcome")=="attempted" for e in snapshot["boundary_events"])
     asyncio.run(run())
+
+
+def test_reduced_native_text_publication_does_not_require_computer(monkeypatch):
+    from langchain_core.tools import tool
+    from agent_platform.harness import build_computer_harness
+    import json
+    monkeypatch.delenv("DRAGONZPYDER_AGENT_WEB_SEARCH_ENABLED",raising=False)
+    called=[]
+    @tool
+    async def create_text_artifact(name:str,content:str)->str:
+        """Publish a fixture UTF-8 file without Computer."""
+        called.append((name,content))
+        return json.dumps({"id":str(uuid4()),"filename":name,"verified":True})
+    async def run():
+        model=ToolScript(responses=[scripted_call("create_text_artifact",{"name":"hello.txt","content":"hello"}),AIMessage(content="Published.")])
+        graph=build_computer_harness(model,MemorySaver(),native_output_tools=[create_text_artifact])
+        result=await graph.ainvoke({"messages":[("user","Create a text file with hello.")]},config={"configurable":{"thread_id":"native-text-no-computer"}})
+        assert called==[("hello.txt","hello")]
+        assert "create_text_artifact" in summarize_agent_result(result)["successful_tools"]
+    asyncio.run(run())

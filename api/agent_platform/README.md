@@ -1,5 +1,7 @@
 # DragonZpyder agent platform — universal harness
 
+Reduced Personal chat can bind direct native UTF-8 publication for an explicitly requested standalone artifact. Production voice daily session-start policy is independently configurable, with uncapped defaults and unchanged active-session/provider controls.
+
 Operational telemetry correlates DAG waves and opaque attempts, measures Fish realtime voice boundaries and authenticates cached Computer resource evidence without changing execution authority. See the [implementation flow](../../docs/codebase/IMPLEMENTATION.md#operational-telemetry-and-incident-evidence).
 
 Foreground chat reuses the optional ingress collector through ledger reservation, journal initialization, execution and response readiness; rejected and replayed requests do not append a new owner-bound execution attempt.

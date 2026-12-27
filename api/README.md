@@ -1,5 +1,7 @@
 # api
 
+Production voice daily session starts are uncapped by default; positive `DRAGONZPYDER_VOICE_OWNER_DAILY_SESSIONS` and `DRAGONZPYDER_VOICE_SERVICE_DAILY_SESSIONS` restore the operator-selected cap. Staging defaults remain 3/12; active-session limits, duration/turn bounds and provider accounting are unchanged. Explicit reduced text-file publication uses the existing artifact service without requiring Computer.
+
 Service telemetry now exposes bounded producer health, unique terminal incident candidates and exact goal-linked DAG attempt evidence in the existing admin evidence surface. See the [implementation flow](../docs/codebase/IMPLEMENTATION.md#operational-telemetry-and-incident-evidence) for coverage and qualification limits.
 
 The fixed Personal chat/stream entrypoints create an optional early semantic collector in memory, reused only after authenticated ledger admission; see the structured trace rollout document.

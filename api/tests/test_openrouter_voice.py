@@ -236,6 +236,14 @@ def test_postgres_voice_turn_and_speech_replay_fences(monkeypatch):
                     await db.execute("""INSERT INTO dz_native_voice_sessions
                         (owner_id,session_id,state,expires_at,transport,agent_mode,conversation_id,session_reference)
                         VALUES($1,$2,'closed',now()+interval '5 minutes','openrouter',TRUE,$3,'test-session-ref')""",owner,uuid4(),cid)
+            # Production has no daily start cap; the same persisted closed
+            # sessions still trigger the staging cap and override policy.
+            with monkeypatch.context() as production:
+                production.setenv("RAILWAY_ENVIRONMENT_NAME","production")
+                production.setenv("DRAGONZPYDER_VOICE_OWNER_DAILY_SESSIONS","0")
+                production.setenv("DRAGONZPYDER_VOICE_SERVICE_DAILY_SESSIONS","0")
+                async with db_factory() as db:
+                    assert (await voice._session_availability(db,owner))["available"] is True
             availability=json.loads((await voice.availability(request)).body)
             assert availability["available"] is False and availability["code"]=="voice_owner_daily_limit"
             assert 1<=availability["retry_after_seconds"]<=86400 and set(availability)=={"available","code","outcome","retry_after_seconds"}
@@ -628,3 +636,26 @@ def test_voice_session_availability_safe_typed_reason(counts,expected):
     if expected.endswith("daily_limit"):
         with pytest.raises(HTTPException) as denied:voice._deny_session_admission(result,uuid4())
         assert denied.value.headers=={"Retry-After":"3600"} and denied.value.status_code==429
+
+
+@pytest.mark.parametrize("environment,owner_override,service_override,expected",[
+    ("production",None,None,"voice_admission_available"),
+    ("production","6","24","voice_owner_daily_limit"),
+    ("production","0","24","voice_service_daily_limit"),
+    ("production","bad","-1","voice_owner_daily_limit"),
+    ("staging","0","0","voice_owner_daily_limit"),
+])
+def test_daily_voice_starts_are_operator_policy(monkeypatch,environment,owner_override,service_override,expected):
+    from unittest.mock import AsyncMock
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME",environment)
+    for key,val in [("DRAGONZPYDER_VOICE_OWNER_DAILY_SESSIONS",owner_override),("DRAGONZPYDER_VOICE_SERVICE_DAILY_SESSIONS",service_override)]:
+        if val is None:monkeypatch.delenv(key,raising=False)
+        else:monkeypatch.setenv(key,val)
+    counts={"daily":7,"global_daily":30,"active":0,"global_active":0,"retry_after":42}
+    db=SimpleNamespace(fetchrow=AsyncMock(return_value=counts))
+    assert asyncio.run(voice._session_availability(db,"owner-fixture"))["code"]==expected
+    if expected=="voice_admission_available":
+        counts["active"]=1
+        assert asyncio.run(voice._session_availability(db,"owner-fixture"))["code"]=="voice_owner_session_active"
+        counts.update(active=0,global_active=2)
+        assert asyncio.run(voice._session_availability(db,"owner-fixture"))["code"]=="voice_service_busy"

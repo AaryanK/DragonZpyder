@@ -1,5 +1,11 @@
 # Implementation and execution flows
 
+## Low-cost text publication and voice admission
+
+Ledger-backed authenticated reduced text chat may expose the existing `create_text_artifact` binding only for explicit UTF-8 output obligations. It rechecks browser authority and uses the existing artifact storage quota, immutable IDs and byte readback. It is publication, not Computer workspace mutation or execution. Explicit Computer requests and binary document work retain their existing execution paths. This removes the cold Computer dependency for applicable text/CSV/JSON/Markdown/HTML/source deliverables; no measured production model choice or latency is implied. The existing same-conversation 60-second warm allocation lease is unchanged; an always-on Railway host or extra replica would increase cost and is not introduced. Mandatory startup isolation and browser qualification remain intact.
+
+Production voice daily session starts are uncapped by default. `DRAGONZPYDER_VOICE_OWNER_DAILY_SESSIONS` and `DRAGONZPYDER_VOICE_SERVICE_DAILY_SESSIONS` accept positive caps up to 10000 or zero for production uncapped. Staging retains 3 and 12 defaults, invalid overrides fail to prior conservative limits. Owner-scoped availability and locked session admission share the same policy. Existing active-session fences, session duration, per-session turns, provider authorization and usage accounting remain. Provider quotas and discussion/turn limits are not disabled. Local synthetic and real graph tests are not paid production voice verification.
+
 ## Operational telemetry and incident evidence
 
 The existing seven-day service journal is still the canonical cross-service observation store. API, Web and worker export bounded epoch counters; Computer samples `/proc` and cgroup v2 locally every 30 seconds while its process runs. It logs numeric snapshots and attaches cached resource health to existing signed authenticated replies; no new polling or wake calls. A stale Computer snapshot means no recent authenticated exchange, not a diagnosis that it is down. Memory counters are cgroup/accounting observations, not per-user billing; summed process RSS may count shared pages repeatedly. Startup stages measure existing namespace qualification only, not Railway scheduling before process entry. External exporter counters are distinct from API journal counters.

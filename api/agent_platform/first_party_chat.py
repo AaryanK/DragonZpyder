@@ -4523,6 +4523,16 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         attachment_send_only=bool(authority is None and recovery_authority is None and payload.request_id is not None
             and payload.interaction_modality=="text" and not (payload.allow_computer or payload.allow_media or payload.allow_durable)
             and gmail_attachment_intent(objective_message,has_candidates=bool(attachments or prior_artifacts)))
+        from .execution_contract import native_text_output_requested
+        if (computer_only and not attachment_send_only and recovery_authority is None
+                and _server_automatic_tools(payload,authority) and not payload.allow_computer
+                and native_text_output_requested(objective_message)):
+            async def authorize_native_output():
+                if await _owner(request,changing=True)!=user:
+                    raise PermissionError("Native artifact authority revoked")
+            artifact_tools=[t for t in artifacts.native_tools(_conversation_db,owner=user,
+                allowed_ids=payload.attachment_ids,run_id=artifact_run,authorize=authorize_native_output,
+                **conversation_artifact_scope) if t.name=="create_text_artifact"]
         if not computer_only and not attachment_send_only:
             artifact_tools = artifacts.native_tools(_conversation_db,owner=user,allowed_ids=payload.attachment_ids,run_id=artifact_run,quality_receipts=quality_receipts,
                 **({"delivery_roles":True,"review_objective":objective_message,"research_source_records":research_source_records} if authority is None and payload.interaction_modality=="text" else {}),
@@ -5365,6 +5375,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                     memory_tools=memory_tools, product_tools=product_tools, media_run=media_run,
                     client_surface=surface if SURFACES.recognizes("dragonzpyder",surface) else None,
                     native_admission=native_admission, attachment_tools=attachment_tools,
+                    **({"native_output_tools":artifact_tools} if artifact_tools else {}),
                     **({"native_presentation_only":True} if inline_requested and native_direct_only else {}))
             else:agent = build_agent(
                 selected_model, runtime._checkpointer, telemetry=run_telemetry,
@@ -5675,8 +5686,8 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     generated = []
     intermediate_artifacts=[]
     preferred_ids=set()
-    # The reduced profile does not bind general native artifact tools.
-    # Both Computer and metered native media can independently publish files.
+    # Reduced text chat may bind direct native text publication; Computer and
+    # metered native media can independently publish files.
     if artifact_tools or computer_artifacts is not None or media_run is not None:
         async with _conversation_db() as db:
             # to_jsonb permits older deployments without the additive role column.

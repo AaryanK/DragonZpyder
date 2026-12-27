@@ -613,7 +613,7 @@ def bounded_inference_recovery(telemetry=None):
 from .mcp_primitive import MCP_PRIMITIVE_NAMES, unified_mcp_tool
 
 
-def build_computer_harness(model, checkpointer, *, computer_run=None, computer_artifacts=None, telemetry=None, delegated_tools=None, workflow_tools=None, workflow_observe=None, workflow_discover=None, research_source_records=None, research_source_persist=None, memory_tools=None, product_tools=None, media_run=None, client_surface=None, native_admission=None, attachment_tools=None, native_presentation_only=False):
+def build_computer_harness(model, checkpointer, *, computer_run=None, computer_artifacts=None, telemetry=None, delegated_tools=None, workflow_tools=None, workflow_observe=None, workflow_discover=None, research_source_records=None, research_source_persist=None, memory_tools=None, product_tools=None, media_run=None, client_surface=None, native_admission=None, attachment_tools=None, native_output_tools=None, native_presentation_only=False):
     """Compose the single-agent Personal profile over an admitted workspace."""
     from langchain.agents.middleware import wrap_model_call, wrap_tool_call
     from langchain_core.messages import ToolMessage
@@ -662,7 +662,10 @@ def build_computer_harness(model, checkpointer, *, computer_run=None, computer_a
     attachment_tools = list(attachment_tools or [])
     if len(attachment_tools)>1 or any(t.name!="inspect_attachment" for t in attachment_tools):
         raise ValueError("Trusted selected text attachment reader required")
-    native_tools = [*memory_tools, *product_tools, *native_media_tools, *surface_binding.tools, *attachment_tools]
+    native_output_tools = list(native_output_tools or [])
+    if len(native_output_tools)>1 or any(t.name!="create_text_artifact" for t in native_output_tools):
+        raise ValueError("Trusted native text publication required")
+    native_tools = [*memory_tools, *product_tools, *native_media_tools, *surface_binding.tools, *attachment_tools, *native_output_tools]
     native_names = {t.name for t in native_tools}
     if len(native_names) != len(native_tools) or native_names & {t.name for t in tools}:
         raise ValueError("Duplicate native capability")
@@ -776,6 +779,11 @@ def build_computer_harness(model, checkpointer, *, computer_run=None, computer_a
                    "For account UI customization invoke personal.appearance.preview; it does not persist changes. For an explicit read of current preferences use personal.appearance.get. "
                    "Do not guess a scheduler ID, infer unavailable "
                    "sources are empty, or treat file metadata as content.")
+    if native_output_tools:
+        prompt += ("\nFor a requested standalone UTF-8 downloadable file whose content can be written directly, "
+                   "use create_text_artifact. It publishes and verifies the actual bytes without starting Computer. "
+                   "Do not execute code or substitute a publication for an explicitly requested workspace edit or computation. "
+                   "Use a Computer only when actual execution, workspace modification or unsupported formats require it.")
     if attachment_tools:
         prompt += ("\nFor selected text/CSV/TSV/JSON/Markdown attachments, use the complete direct text "
                    "if supplied in the current input. Otherwise use inspect_attachment, which does not "
