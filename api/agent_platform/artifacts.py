@@ -587,6 +587,8 @@ def native_tools(db_factory, *, owner, allowed_ids, run_id, authorize=None, qual
         from .artifact_formats import MIME, render_document_with_repair, PdfGlyphUnsupported, native_quality_evidence
         if kind not in MIME or not name.lower().endswith("."+kind):
             raise ToolException("Filename must match the supported format (pdf/docx/xlsx/pptx).")
+        # Revalidate before expensive rendering as well as before publication.
+        await check_authority()
         # Scope renderer repair attempts to this filename and this bound run.
         # A failed workbook must not consume attempts for independent files.
         key=name.casefold()

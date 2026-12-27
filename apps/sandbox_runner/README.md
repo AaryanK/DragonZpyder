@@ -1,5 +1,7 @@
 # DragonZpyder isolated computer execution plane
 
+Normal Computer boot runs core interpreter and shell-descendant offline qualification without heavyweight package smoke imports. The full exact image qualification still tests these imports, and CI exercises both modes. All runtime namespace, Chromium, persistence, process cleanup and rollback gates remain mandatory. The startup profile is logged separately; cold wake performance and idle memory require live measurement.
+
 Operational resource telemetry samples the running process, visible child process families, cgroup RAM/cache, sessions and existing startup phases. Cached numeric snapshots travel only on existing authenticated replies, with a separate nonce-bound signature. No external health probe or wake is added. RSS may double count shared pages; this is not invoice attribution.
 
 ## CAD and browser runtime qualification candidate

@@ -111,10 +111,11 @@ export async function qualifyStage(stage, check){
   try{const result=await check();outcome="pass";return result;}
   finally{startupObservation(stage,outcome,performance.now()-started);console.info("DZ_COMPUTER_STARTUP_STAGE "+JSON.stringify({stage,outcome,duration_ms:Math.round(performance.now()-started)}));}
 }
-export async function qualifyNamespace(execute=runNamespace){
+export async function qualifyNamespace(execute=runNamespace,{fullPackages=true}={}){
   // These synthetic inputs are fixed by source, not supplied by users.
+  console.info("DZ_COMPUTER_QUALIFICATION_PROFILE "+(fullPackages?"full_image":"runtime_core"));
   await qualifyStage("namespace_network",async()=>{
-    const probe=await execute({probe:true},{timeoutSeconds:40});
+    const probe=await execute({probe:fullPackages?true:"core"},{timeoutSeconds:40});
     if(probe?.probe!==true||probe.pid!==1||probe.uid!==10001||probe.cleanup!==true)throw fail("Namespace isolation qualification failed");
     for(const name of ["pid","mnt","net","ipc","user","uts"]){
       if(typeof probe.namespaces?.[name]!=="string"||probe.namespaces[name]===await fs.readlink("/proc/self/ns/"+name))throw fail("Namespace boundary readback failed");
@@ -245,10 +246,13 @@ export class NamespaceComputerBackend{
   identity(id,rawScope){const scope=parseScope(rawScope);if(id!==this.expected(scope))throw fail("Namespace scope rejected",403);return coordinationScopeHash(scope);}
   receipt(id,row,state){return {id,session_id:id,state,expired:new Date(row.expires_at).getTime()<=Date.now(),expires_at:new Date(row.expires_at).toISOString(),
     isolation:"railway_linux_namespace_v1",provider:"railway-service",profile:row.profile,network_policy:"off",private_network:false,personal_files:!!this.sessions.get(id)?.ownerKey,long_commands:this.sessions.get(id)?.longCommands===true,tools:SCOPED_TOOLS};}
-  async init(){
+  async init({fullPackages=process.env.DRAGONZPYDER_NAMESPACE_QUALIFY_ONLY==="1"}={}){
     const bwrap=await fs.stat("/usr/bin/bwrap");
     if(process.getuid?.()!==0||!bwrap.isFile()||bwrap.uid!==0||(bwrap.mode&0o6022))throw fail("Unprivileged namespace launcher policy unavailable");
-    await qualifyNamespace(this.executeNamespace);
+    // The exact image still receives full package qualification in CI.
+    // Every real boot runs the same namespace, interpreter, browser and cleanup
+    // gates; only redundant scientific-library imports are omitted.
+    await qualifyNamespace(this.executeNamespace,{fullPackages});
     if(this.personalFilesKey)await qualifyStage("personal_disk",async()=>{
       await qualifyPersonalDisk(this.personalFilesKey);
       // Fixed synthetic qualification, not a user workload. Never inspect

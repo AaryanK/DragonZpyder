@@ -1,5 +1,11 @@
 # Implementation and execution flows
 
+## Lean Computer startup and bounded native document dispatch
+
+Explicit authenticated reduced foreground output obligations can expose `create_text_artifact`, `create_document_artifact`, or both according to requested formats. The existing bounded renderer supports PDF, DOCX, XLSX and PPTX and rechecks the owner before render and publication; readback and structural quality evidence remain authoritative. Computer stays lazy and available for real execution, unsupported formats/layouts and workspace changes. This is not a universal classifier or proof of production model choice.
+
+Live startup uses the fixed core offline probe without scientific package imports. It retains runtime namespace identity, inherited socket policy in the real interpreters and shell descendant, cross-user and Chromium/localhost execution, descendant cleanup, snapshot handoff/rollback, personal disk and concurrent guest gates. Dedicated exact-image CI still runs full package smoke and also the core profile in a fresh container. Existing startup stage timing is unchanged in wire shape; profile is separately logged. No preemptive paid warm calls, extra services, resource limit or sleep policy changes. Production latency and cost comparison remain unverified.
+
 ## Low-cost text publication and voice admission
 
 Ledger-backed authenticated reduced text chat may expose the existing `create_text_artifact` binding only for explicit UTF-8 output obligations. It rechecks browser authority and uses the existing artifact storage quota, immutable IDs and byte readback. It is publication, not Computer workspace mutation or execution. Explicit Computer requests and binary document work retain their existing execution paths. This removes the cold Computer dependency for applicable text/CSV/JSON/Markdown/HTML/source deliverables; no measured production model choice or latency is implied. The existing same-conversation 60-second warm allocation lease is unchanged; an always-on Railway host or extra replica would increase cost and is not introduced. Mandatory startup isolation and browser qualification remain intact.

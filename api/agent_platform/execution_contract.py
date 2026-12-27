@@ -222,9 +222,19 @@ def native_text_output_requested(prompt: str) -> bool:
     This is relevance only; caller must bind the existing authorized publication
     tool and the artifact service enforces filename, size and storage bounds.
     """
+    return "create_text_artifact" in native_output_tool_names(prompt)
+
+
+def native_output_tool_names(prompt: str) -> frozenset[str]:
+    """Expose only bounded native publication families requested by the user."""
     kinds={r.get("format") or r.get("filename", "").rsplit(".",1)[-1].lower()
            for r in explicit_artifact_requirements(prompt)}
-    return bool(kinds & {"txt","md","csv","json","html","py"})
+    tools=set()
+    if kinds & {"txt","md","csv","json","html","py"}:
+        tools.add("create_text_artifact")
+    if kinds & {"pdf","docx","xlsx","pptx","document"}:
+        tools.add("create_document_artifact")
+    return frozenset(tools)
 
 
 def artifact_matches(requirement: dict[str, str], file: dict) -> bool:

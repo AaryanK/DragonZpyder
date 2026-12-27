@@ -185,8 +185,8 @@ def main():
     if len(raw) > MAX_PACKET:
         raise ValueError("Namespace request exceeds bound")
     packet = json.loads(raw)
-    if packet == {"probe": True}:
-        code, data = call_helper(["--offline-probe"], 32)
+    if packet in ({"probe": True}, {"probe": "core"}):
+        code, data = call_helper(["--offline-probe" if packet["probe"] is True else "--offline-probe-core"], 32)
         if code or data.strip() != b"DZ_OFFLINE_KERNEL_PROBE_PASS":
             raise RuntimeError("Offline helper qualification failed")
         print(json.dumps({"probe": True, "pid": 1, "uid": os.getuid(), "cleanup": True,
