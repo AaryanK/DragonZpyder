@@ -1,5 +1,7 @@
 # web/backend
 
+The existing authenticated service trace exporter reports per-process epoch health with bounded counters. Health does not poll or wake Computer.
+
 Web backend handlers for mesh, voice, chat demo and security.
 
 Read [repository instructions](../../AGENTS.md) and [codebase navigation](../../CODEBASE.md). See the [implementation guide](../../docs/codebase/IMPLEMENTATION.md) and [complete baseline file inventory](../../docs/codebase/FILE_INDEX.md). This is a navigation note, not proof that a feature is enabled or deployed.

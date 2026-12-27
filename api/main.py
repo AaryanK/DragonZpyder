@@ -861,7 +861,7 @@ async def _inference(prefix: str, request: Request, stream_sink=None):
         service="web" if admin_authorized(request) else "worker" if worker else None
         if service is None:return denied(403,"Dedicated telemetry producer required")
         if request.method!="POST":return denied(405,"POST required")
-        from service_telemetry import persist,enabled as trace_enabled
+        from service_telemetry import persist,persist_health,enabled as trace_enabled
         if not trace_enabled() or not getattr(request.app.state,"admin_records_ready",False):
             return denied(503,"Service trace unavailable")
         try:
@@ -869,7 +869,9 @@ async def _inference(prefix: str, request: Request, stream_sink=None):
             async for chunk in request.stream():
                 raw.extend(chunk)
                 if len(raw)>128000:return denied(413,"Trace batch too large")
-            await persist(json.loads(raw),service)
+            item=json.loads(raw)
+            if isinstance(item,dict) and set(item)=={"health"}:await persist_health(item["health"],service)
+            else:await persist(item,service)
         except (ValueError,TypeError,AttributeError,KeyError):
             return denied(400,"Invalid trace batch")
         except Exception:return denied(503,"Trace persistence unavailable")

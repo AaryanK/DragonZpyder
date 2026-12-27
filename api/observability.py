@@ -61,6 +61,8 @@ class ServiceJournalProcessor(SpanProcessor):
                 duration_ms=duration,status=attrs.get("http.response.status_code"),
                 origin_request_id=attrs.get("dragonzpyder.origin_request_id") if span.name=="personal.request.execute" else None,
                 goal_id=attrs.get("dragonzpyder.goal_id"),
+                attempt_ref=attrs.get("dragonzpyder.workflow.attempt_ref") if span.name=="api.workflow.dag.node" else None,
+                phase_sequence=attrs.get("dragonzpyder.workflow.phase_sequence") if span.name=="api.workflow.dag.node" else None,
                 linked_trace_id=f"{links[0].context.trace_id:032x}" if links and links[0].context.is_valid else None))
         except Exception:pass
     def on_start(self,span,parent_context=None):self._record(span,"started")

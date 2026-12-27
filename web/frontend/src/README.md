@@ -1,5 +1,7 @@
 # web/frontend/src
 
+Fish realtime voice optionally acknowledges a server-issued audio receipt after browser Web Audio scheduling. This confirms scheduling, not audible playback, and adds no new HTTP request.
+
 ## Frontier observability and saved-memory probe
 
 The coverage table maps reported boolean runtime flags to fixture families; unmapped flags are explicitly shown, and no flag or mapping proves execution. The opt-in saved-memory probe seeds a synthetic random secret, submits a new chat with only the lookup topic, verifies a memory_search receipt and the returned secret, and attempts deletion in finally. Failed cleanup is visible and the exported memory ID can be used for reconciliation. The All selection excludes hour/day deferred fixtures; select frontier-deferred explicitly for these. Server-observed UTC progress timestamps, terminal queue-loss metadata and client capture timestamps are public root projections, not exhaustive tool execution traces. Build and live checks pending.

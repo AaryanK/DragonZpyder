@@ -1,4 +1,6 @@
 import crypto from "node:crypto";
+import { sampleResources } from "./resource_telemetry.mjs";
+let resourceSnapshot=null, resourceSampling=false;
 import { makeTraceExporter } from "./trace_export.mjs";
 const traceExporter=makeTraceExporter();
 import fs from "node:fs/promises";
@@ -201,6 +203,13 @@ function sendJson(res, status, value, { signed = true } = {}) {
     const receipt=[t.traceId,t.parentSpanId,t.spanId,t.kind,String(elapsed),sha,deployment].join(".");
     res.setHeader("X-DZ-Runner-Trace",receipt);
     res.setHeader("X-DZ-Runner-Trace-Proof",hmac(Buffer.from("dz-runner-trace-v1\n"+res.dzNonce+"\n"+status+"\n"+receipt)));
+    if(resourceSnapshot){
+      const encoded=Buffer.from(JSON.stringify(resourceSnapshot)).toString("base64url");
+      if(encoded.length<=4096){
+        res.setHeader("X-DZ-Runner-Resources",encoded);
+        res.setHeader("X-DZ-Runner-Resources-Proof",hmac(Buffer.from("dz-runner-resources-v1\n"+res.dzNonce+"\n"+status+"\n"+receipt+"\n"+encoded)));
+      }
+    }
   }
   res.end(body);
 }
@@ -667,7 +676,15 @@ if(namespaceRuntime){
   if(process.env.DRAGONZPYDER_MCP_EXECUTION_HOST_ENABLED==="1")mcpStartup.start();
   setInterval(()=>void namespaceRuntime.reap().catch(()=>console.warn("DZ_NAMESPACE_REAPER_UNAVAILABLE")),15000).unref();
 }
+async function sampleLocalResources(){
+  if(resourceSampling)return;resourceSampling=true;
+  try{resourceSnapshot=await sampleResources(namespaceRuntime,traceExporter);
+    console.info("DZ_COMPUTER_RESOURCE_SAMPLE "+JSON.stringify(resourceSnapshot));
+  }catch{}finally{resourceSampling=false;}
+}
 server.listen(PORT, "0.0.0.0", () => {
+  void sampleLocalResources();
+  setInterval(()=>void sampleLocalResources(),30000).unref();
   console.log(`DragonZpyder Sandbox Runner listening on :${PORT}`);
   if (!namespaceRuntime && process.env.DRAGONZPYDER_RUNNER_VM_CREATE_ENABLED === "1") void ensureComputerTemplateWarm().catch(() => {});
 });

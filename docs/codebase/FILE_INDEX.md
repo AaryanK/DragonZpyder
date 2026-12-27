@@ -1,5 +1,27 @@
 # Tracked file inventory
 
+## Operational telemetry and incident evidence — 2026-12-27
+
+- [`api/admin_evidence.py`](../../api/admin_evidence.py) — Expose cross-service producer health, incident candidates, checkpoint gaps and durable exact-trace DAG attempt evidence.
+- [`api/agent_platform/computer.py`](../../api/agent_platform/computer.py) — Verify nonce-bound resource snapshot signature against the authenticated Computer receipt and enqueue its health independently.
+- [`api/agent_platform/fish_voice_session.py`](../../api/agent_platform/fish_voice_session.py) — Measure ASR turn, observed language metadata, canonical inference, synthesis relay, socket delivery and client scheduling without speech content.
+- [`api/agent_platform/native_dag.py`](../../api/agent_platform/native_dag.py) — Correlate DAG waves, claims and exact opaque node-attempt identifiers to the goal without changing scheduling or retries.
+- [`api/agent_platform/surfaces/admin.py`](../../api/agent_platform/surfaces/admin.py) — Expose bounded incident and exact trace evidence through existing authorized admin tool; require evidence and qualify unknowns.
+- [`api/main.py`](../../api/main.py) — Accept version-compatible authenticated producer health envelopes in the existing internal service trace ingress.
+- [`api/observability.py`](../../api/observability.py) — Project reviewed DAG attempt reference and phase sequence onto the canonical service journal.
+- [`api/service_telemetry.py`](../../api/service_telemetry.py) — Persist bounded producer epoch health; aggregate unique terminal spans, candidate missing terminals, and durable DAG dependencies and attempt intervals.
+- [`api/tests/test_computer_readiness.py`](../../api/tests/test_computer_readiness.py) — Test nonce-bound signed Computer resource snapshot and reject tampering with synthetic receipts.
+- [`api/tests/test_native_dag_postgres.py`](../../api/tests/test_native_dag_postgres.py) — Check actual durable DAG attempt projection and dependencies in the disposable PostgreSQL workflow fixture.
+- [`api/tests/test_service_telemetry.py`](../../api/tests/test_service_telemetry.py) — Test bounded health metadata, unique measurement IDs, compatible event wire shape and PostgreSQL journal projections.
+- [`apps/sandbox_runner/namespace_backend.mjs`](../../apps/sandbox_runner/namespace_backend.mjs) — Record existing namespace startup qualification stages and elapsed time without additional startup work.
+- [`apps/sandbox_runner/package.json`](../../apps/sandbox_runner/package.json) — Include process resource telemetry tests in the existing Computer runner unit script.
+- [`apps/sandbox_runner/server.mjs`](../../apps/sandbox_runner/server.mjs) — Sample running Computer resources locally and attach independently signed cached snapshot to genuine authenticated responses only.
+- [`apps/sandbox_runner/resource_telemetry.mjs`](../../apps/sandbox_runner/resource_telemetry.mjs) — Read bounded proc and cgroup observations, safe process families, idle allocation counts and startup phase diagnostics.
+- [`apps/sandbox_runner/resource_telemetry.test.mjs`](../../apps/sandbox_runner/resource_telemetry.test.mjs) — Exercise bounded process family aggregation, cgroup memory breakdown and startup records in synthetic fixtures.
+- [`web/backend/telemetry.py`](../../web/backend/telemetry.py) — Publish Web exporter epoch health through existing bounded authenticated ingestion without extra Computer traffic.
+- [`web/frontend/src/openrouter-voice.js`](../../web/frontend/src/openrouter-voice.js) — Acknowledge one server-issued audio receipt after Web Audio scheduling, not after confirmed audible playback.
+
+
 - [`api/service_trace_hooks.py`](../../api/service_trace_hooks.py) — Lazy optional instrumentation for modules reused in SDK-only test/operator runtimes.
 
 ## Cross-service qualification follow-up

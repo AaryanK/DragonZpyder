@@ -369,3 +369,38 @@ def test_progress_deduplicates_warm_checks_per_request():
     # Another request uses an independent reporter.
     readiness_progress_reporter(events.append)("checking")
     assert events[-1] == {"type": "phase", "message": "Starting Computer…"}
+
+@pytest.mark.parametrize("tamper",[False,True])
+def test_resource_snapshot_requires_nonce_bound_receipt(monkeypatch,tamper):
+    from uuid import uuid4
+    import base64,json
+    from opentelemetry import trace
+    from opentelemetry.sdk.trace import TracerProvider
+    import service_telemetry as st
+    import observability
+    t=transport()
+    provider=TracerProvider()
+    monkeypatch.setattr(trace,"get_tracer",provider.get_tracer)
+    rows=[];snapshots=[]
+    monkeypatch.setattr(st,"enqueue",rows.append)
+    monkeypatch.setattr(st,"enqueue_computer_health",snapshots.append)
+    def handler(request):
+        nonce=request.headers["x-operly-nonce"]
+        parent=request.headers["traceparent"]
+        body=b'{"ok":true}'
+        receipt=".".join([parent[3:35],parent[36:52],uuid4().hex[:16],"operation","10","",""])
+        encoded=base64.urlsafe_b64encode(json.dumps({"synthetic":True}).encode()).decode().rstrip("=")
+        proof=t._signature(("dz-runner-resources-v1\n"+nonce+"\n200\n"+receipt+"\n"+encoded).encode())
+        return httpx.Response(200,content=body,headers={
+            "X-Operly-Signature":t._signature((nonce+"\n200\n").encode()+body),
+            "X-DZ-Runner-Trace":receipt,"X-DZ-Runner-Trace-Proof":t._signature(("dz-runner-trace-v1\n"+nonce+"\n200\n"+receipt).encode()),
+            "X-DZ-Runner-Resources":encoded,"X-DZ-Runner-Resources-Proof":"0"*64 if tamper else proof})
+    original=httpx.AsyncClient
+    monkeypatch.setattr(httpx,"AsyncClient",lambda **kw:original(transport=httpx.MockTransport(handler),**kw))
+    async def run():
+        with observability.operation_span("personal.request.execute"):
+            assert await t._call("POST","/v2/computer/process",{})=={"ok":True}
+    asyncio.run(run())
+    assert len(rows)==1 and rows[0]["service"]=="computer"
+    assert snapshots==([] if tamper else [{"synthetic":True}])
+    provider.shutdown()

@@ -6,6 +6,7 @@ delegate, current principal authorization, budget and approval enforcement.
 from __future__ import annotations
 
 import asyncio
+import base64
 from dataclasses import dataclass
 import hashlib
 import hmac
@@ -116,7 +117,13 @@ class ComputerTransport:
                                duration_ms=int(elapsed),status=response.status_code)
                     item.update(deployed_sha=sha or None,deployment_id=deploy or None)
                     enqueue(item)
-        except (ValueError,TypeError,AttributeError):
+                    encoded=response.headers.get("X-DZ-Runner-Resources","")
+                    rproof=response.headers.get("X-DZ-Runner-Resources-Proof","")
+                    if 0<len(encoded)<=4096 and hmac.compare_digest(rproof,self._signature(
+                        ("dz-runner-resources-v1\n"+nonce+"\n"+str(response.status_code)+"\n"+receipt+"\n"+encoded).encode())):
+                        from service_telemetry import enqueue_computer_health
+                        enqueue_computer_health(json.loads(base64.urlsafe_b64decode(encoded+"="*(-len(encoded)%4))))
+        except (ValueError,TypeError,AttributeError,KeyError,OverflowError):
             pass
         if method == "POST" and path == "/v2/computer/sessions" and response.status_code == 503:
             try:

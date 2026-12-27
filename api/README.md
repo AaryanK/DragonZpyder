@@ -1,5 +1,7 @@
 # api
 
+Service telemetry now exposes bounded producer health, unique terminal incident candidates and exact goal-linked DAG attempt evidence in the existing admin evidence surface. See the [implementation flow](../docs/codebase/IMPLEMENTATION.md#operational-telemetry-and-incident-evidence) for coverage and qualification limits.
+
 The fixed Personal chat/stream entrypoints create an optional early semantic collector in memory, reused only after authenticated ledger admission; see the structured trace rollout document.
 
 Browser authentication uses the shared [auth dependency](auth/README.md); identity remains authoritative for sessions.
