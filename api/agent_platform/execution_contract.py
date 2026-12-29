@@ -105,22 +105,21 @@ def exact_turn_state(values: Any, *, turn_id: str, prompt: str,
     if not isinstance(messages, list):
         raise ValueError("Current turn missing")
     positions = [i for i, m in enumerate(messages)
-                 if getattr(m, "type", None) == "human"
-                 and getattr(m, "id", None) == turn_id
+                 if getattr(m, "id", None) == turn_id
+                 and getattr(m, "type", None) == "human"
                  and getattr(m, "content", None) == prompt]
     if len(positions) != 1:
         raise ValueError("Current turn not uniquely persisted")
-    tail = messages[positions[0]:]
-    if any(getattr(m, "type", None) == "human" for m in tail[1:]):
+    if any(getattr(messages[i], "type", None) == "human" for i in range(positions[0]+1, len(messages))):
         raise ValueError("Current turn superseded")
     if require_answer:
-        last = tail[-1]
+        last = messages[-1]
         if (getattr(last, "type", None) != "ai"
                 or getattr(last, "tool_calls", None)
                 or getattr(last, "invalid_tool_calls", None)
                 or not getattr(last, "content", None)):
             raise ValueError("No final assistant answer")
-    return {**values, "messages": tail}
+    return {**values, "messages": messages[positions[0]:]}
 
 
 # Conservative explicit output guard, not a universal intent classifier.

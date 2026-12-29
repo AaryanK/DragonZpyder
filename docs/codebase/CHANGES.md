@@ -1,5 +1,18 @@
 # Codebase change records
 
+## Repository minimal architecture: bounded checkpoint projection and MCP discovery
+
+- `api/agent_platform/first_party_chat.py`: Keep the initial owner check separate from checkpoint graph hydration; restore ready artifacts, exact ledger receipts and workflow results through one subsequent conversation connection (four acquisitions to two on the ledger-enabled history path, excluding unrelated identity/MCP operations). Preserve separate legacy-schema exception boundaries. Use the shared graph superstep limit.
+- `api/agent_platform/chat_history_projection.py`: Group at most 100 artifact references per receipt in one pass rather than scan the same list for each artifact ID. Preserve insertion order, exact digest/unique delivery-state evidence, duplicate-request ambiguity and owner-scoped ready metadata.
+- `api/agent_platform/execution_contract.py`: Check exact message identity before message type/content; avoid copying an extra current-turn suffix. Supersession, ambiguous IDs, unfinished tool calls and final checkpoint readback still fail closed.
+- `api/agent_platform/mcp_broker.py`: Share bounded query validation without ranking.
+- `api/agent_platform/mcp_managed_catalog.py`: Avoid executing and discarding generic ranking on managed foreground searches. Return exact workspace routes when they fill the limit; derive contact/calendar hints only when needed and in one route pass. Public-only catalog setup does not read private account inventory; selected/automatic accounts still refresh owner inventory and current consent, and live describe/invoke and approved actions retain independent current grants.
+- `api/tests/test_first_party_chat.py`: Exact connection acquisition count; digest mismatch, duplicate matching evidence and artifact ordering.
+- `api/tests/test_universal_mcp_catalog.py`: Public-only private-inventory exclusion, no discarded rank, invalid-query and limit fences.
+- `api/tests/test_google_workspace_mcp.py`: Exact workspace routes short-circuit without ranking and preserve compound objective order.
+
+Verification: 3 net production API Python lines removed (60 added, 63 deleted; whole cleanup branch net −28 versus develop e5a7d48). Provider-free 90-file regression: parent 1,493 passed / candidate 1,495 passed; both 22 skipped and 10 subtests passed. Local synthetic in-process median per call (seven batches per revision, no external I/O): exact turn selection (5,002 messages) 0.6071 → 0.5440 ms; artifact projection (200 receipts × 100 references) 144.5986 → 10.4275 ms; managed search (100 accounts × 20 reviewed names) 30.8508 → 16.5308 ms. These are stress-fixture measurements, not production end-to-end latency. Full graph snapshot hydration remains necessary for live pending writes and delta channels; no raw-checkpoint shortcut or new read-only graph introduced. No production deployment or inference.
+
 ## Repository minimal architecture: reuse final evidence and build only admitted account schemas
 
 - `api/agent_platform/first_party_chat.py`: Derive the objective acceptance contract once and reuse its artifact requirements/structure in final acceptance. Use a single settled request-local research index across claim coverage, artifact and answer reviews, and aggregate disposition. Share the failure reconciliation/reset path; keep independent terminal conditions and notices. Recovery removes an overwritten pre-restoration structure calculation and reuses the same original objective criteria. Reduced account/shared-table tools are selected at construction; readiness, history consent, owner checks and full-profile order are preserved.

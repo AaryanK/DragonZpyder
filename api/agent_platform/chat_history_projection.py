@@ -8,6 +8,7 @@ exact-match and ambiguity/privacy fences when restoring visible history.
 from __future__ import annotations
 
 import json
+from collections import Counter
 from uuid import UUID
 
 from .gateway_protocol import MAX_AGENT_RESPONSE_TEXT
@@ -19,7 +20,6 @@ def _restore_ledger_answers(rows, evidence_rows):
     Older receipts without turn identity may be displayed as separately
     recovered incomplete answers, never attributed to a guessed user turn.
     """
-    from collections import Counter
     by_turn={}
     counts=Counter(row.get("history_turn_id") for row in evidence_rows if row.get("history_turn_id"))
     for receipt in evidence_rows:
@@ -106,7 +106,6 @@ def _restore_ledger_answers(rows, evidence_rows):
 
 def _attach_history_progress(rows, evidence_rows):
     """Restore bounded server-recorded lifecycle metadata, not raw tool I/O."""
-    from collections import Counter
     import math
     import re
     def decode(value):
@@ -177,7 +176,6 @@ def _attach_history_progress(rows, evidence_rows):
 
 def _attach_history_artifacts(rows, evidence_rows, outputs):
     """Attach ready owner-scoped artifacts only to an exact committed request."""
-    from collections import Counter
     allowed = {str(item["id"]):item for item in outputs}
     counts = Counter(str(row.get("request_id")) for row in evidence_rows)
     by_request = {}
@@ -193,14 +191,19 @@ def _attach_history_artifacts(rows, evidence_rows, outputs):
                 continue
         if not isinstance(values,list):
             continue
-        ids = dict.fromkeys(str(item.get("id")) for item in values[:100] if isinstance(item,dict))
+        matches = {}
+        for item in values[:100]:
+            if not isinstance(item,dict):
+                continue
+            aid = str(item.get("id"))
+            if aid in allowed:
+                exact = matches.setdefault(aid, [])
+                if item.get("sha256") == allowed[aid].get("sha256"):
+                    exact.append(item)
         by_request[rid] = []
-        for aid in ids:
-            if aid not in allowed:continue
-            output=allowed[aid]
-            exact=[item for item in values[:100] if isinstance(item,dict) and str(item.get("id"))==aid and item.get("sha256")==output.get("sha256")]
+        for aid,exact in matches.items():
             state=exact[0].get("delivery_state") if len(exact)==1 else None
-            by_request[rid].append({**output,**({"delivery_state":state} if state in ("verified_revision","draft_or_unconfirmed") else {})})
+            by_request[rid].append({**allowed[aid],**({"delivery_state":state} if state in ("verified_revision","draft_or_unconfirmed") else {})})
     row_counts = Counter(row.get("widget_request_id") for row in rows if row["role"]=="assistant")
     for row in rows:
         rid = row.get("widget_request_id")
@@ -209,7 +212,6 @@ def _attach_history_artifacts(rows, evidence_rows, outputs):
 
 
 def _attach_history_source_evidence(rows, evidence_rows):
-    from collections import Counter
     import re
     counts = Counter(row["content"] for row in rows if row["role"] == "assistant")
     receipt_counts = Counter(row["message"] for row in evidence_rows)

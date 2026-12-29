@@ -71,6 +71,20 @@ def test_bounded_search_of_thousand_connections_does_not_discover_every_server(s
     ]
 
 
+def test_foreground_search_does_not_rank_discarded_generic_candidates(monkeypatch):
+    from agent_platform.mcp_managed_catalog import ManagedMcpRunCatalog
+    from agent_platform import tool_relevance
+    catalog=ManagedMcpRunCatalog([entry("archive")],owner="test",manager=object(),scheduled=False)
+    def unnecessary(*args,**kwargs):
+        raise AssertionError("Foreground search must not run discarded generic ranking")
+    monkeypatch.setattr(tool_relevance,"rank_candidates",unnecessary)
+    assert catalog.search("lookup")[0]["provider_id"]=="archive"
+    with pytest.raises(ValueError,match="bounded MCP search query"):
+        catalog.search(" ")
+    with pytest.raises(ValueError,match="Invalid MCP search limit"):
+        catalog.search("lookup",limit=True)
+
+
 def test_shared_template_two_independent_providers_and_same_tool_name(sdk):
     discoveries, calls, _ = sdk
     catalog = McpRunCatalog([entry("archive"), entry("library")])
@@ -267,7 +281,10 @@ def test_kiwi_public_foreground_grant_uses_no_oauth_and_revokes(monkeypatch):
     async def authorize():
         calls.append("authorized")
     async def run():
-        tools = await managed_catalog_tools(manager=Manager(), owner="test",
+        class PublicOnlyManager(Manager):
+            async def list_connections(self, owner):
+                raise AssertionError("Public-only setup must not read private inventory")
+        tools = await managed_catalog_tools(manager=PublicOnlyManager(), owner="test",
             selected_account_ids=[], authorize=authorize, public_entries=entries)
         assert [t.name for t in tools] == ["search_tools", "describe_tool", "invoke_tool"]
         assert tools[0].invoke({"query": "flight"}) == [{"provider_id": "kiwi", "tool_name": "search-flight"}]

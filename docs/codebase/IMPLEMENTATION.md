@@ -1,5 +1,7 @@
 # Implementation and execution flows
 
+Checkpoint and managed MCP simplification: history keeps full graph hydration rather than substituting raw saver tuples; the ledger and workflow projections share one subsequent owner-scoped database connection. Artifact delivery-state metadata is selected in one bounded grouping pass with the existing digest/ambiguity rules. Managed foreground search avoids discarded generic ranking, skips ranking when exact workspace routes fill the limit, and skips private inventory only for exclusively public setup. All authority and final checkpoint readback gates remain.
+
 ## Lean Computer startup and bounded native document dispatch
 
 The shared [Computer contract](../../api/agent_platform/computer_contract.py) normalizes physical workspace paths and classifies authenticated runner receipts, separate from [run admission/dispatch](../../api/agent_platform/computer_run.py). Artifact, filesystem, media and recovery callers consume it directly. Compatibility imports remain in the run module; neither this contract nor its use widens scope, grants local access, or retries uncertain effects.

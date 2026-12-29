@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi import HTTPException
@@ -120,9 +120,11 @@ def test_history_filters_internal_messages_and_restores_owner_outputs(monkeypatc
             assert "a.owner_id=r.owner_id" in query and "a.storage_state='ready'" in query
             return [dict(id=aid,filename="report.pdf",content_type="application/pdf",
                          byte_count=1234,sha256="a"*64,direction="generated")]
+    opened=[]
     @asynccontextmanager
     async def db():
-        yield DB()
+        opened.append(DB())
+        yield opened[-1]
     monkeypatch.setattr(native,"_conversation_db",db)
     monkeypatch.setattr(native,"_owner",AsyncMock(return_value="owner-a"))
     monkeypatch.setattr(native,"_require_conversation",AsyncMock())
@@ -140,6 +142,7 @@ def test_history_filters_internal_messages_and_restores_owner_outputs(monkeypatc
     assert result["artifacts_available"] is True
     assert result["artifacts"][0]["id"]==str(aid)
     assert result["workflow_results"] == []
+    assert len(opened)==2  # ownership, then ledger and workflow projections
 
 
 def test_history_projection_retains_first_party_compatibility_names():
@@ -222,6 +225,23 @@ def test_history_artifacts_require_exact_committed_request_and_ready_owner_outpu
     duplicate=[{"role":"assistant","widget_request_id":str(rid)},{"role":"assistant","widget_request_id":str(rid)}]
     native._attach_history_artifacts(duplicate,evidence,[output])
     assert all("artifacts" not in row for row in duplicate)
+
+
+def test_history_artifact_projection_preserves_order_and_exact_digest_ambiguity():
+    rid,first,second,third=map(str,(uuid4(),uuid4(),uuid4(),uuid4()))
+    outputs=[{"id":aid,"sha256":"digest"} for aid in (first,second,third)]
+    rows=[{"role":"assistant","widget_request_id":rid}]
+    evidence=[{"request_id":UUID(rid),"response_artifacts":[
+        {"id":second,"sha256":"wrong","delivery_state":"draft_or_unconfirmed"},
+        {"id":first,"sha256":"digest","delivery_state":"verified_revision"},
+        {"id":second,"sha256":"digest","delivery_state":"verified_revision"},
+        {"id":third,"sha256":"wrong","delivery_state":"verified_revision"},
+        {"id":first,"sha256":"digest","delivery_state":"verified_revision"},
+    ]}]
+    native._attach_history_artifacts(rows,evidence,outputs)
+    assert rows[0]["artifacts"]==[
+        {**outputs[1],"delivery_state":"verified_revision"},outputs[0],outputs[2],
+    ]
 
 
 def test_history_progress_is_exact_request_bound_and_does_not_expose_raw_events():

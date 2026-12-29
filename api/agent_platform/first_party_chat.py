@@ -444,8 +444,7 @@ async def messages(conversation_id: UUID, request: Request):
     if runtime is None or runtime._checkpointer is None:
         raise HTTPException(503, "Agent checkpoints unavailable")
     from .execution_contract import personal_thread
-    from .runtime import build_agent
-    from .runtime import model_client
+    from .runtime import build_agent, model_client
     agent = build_agent(model_client(), runtime._checkpointer)
     config = {"configurable": {"thread_id": personal_thread(user, str(conversation_id))}}
     try:
@@ -488,9 +487,10 @@ async def messages(conversation_id: UUID, request: Request):
     # never model-written URLs or arbitrary checkpoint data.
     outputs = []
     outputs_available = False
-    if os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED") == "1":
-        try:
-            async with _conversation_db() as db:
+    from .workflow_conversation import results as workflow_results
+    async with _conversation_db() as db:
+        if os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED") == "1":
+            try:
                 saved = await db.fetch("""SELECT DISTINCT ON (a.id)
                     a.id,a.filename,a.content_type,a.byte_count,a.sha256,a.direction,
                     (to_jsonb(a)->>\'editor_source\') IS NOT NULL AS editable_source
@@ -503,18 +503,16 @@ async def messages(conversation_id: UUID, request: Request):
                       AND a.direction='generated'
                     WHERE r.owner_id=$1 AND r.conversation_id=$2 AND r.status='completed'
                     ORDER BY a.id LIMIT 100""", user, conversation_id)
-            from .artifacts import metadata
-            outputs = [{**metadata(a),"editable_source":bool(a.get("editable_source"))} for a in saved]
-            outputs_available = True
-        except (asyncpg.UndefinedTableError, asyncpg.UndefinedColumnError):
-            # Older schemas can still restore text history.
-            pass
-    # Restore evidence only when an exact answer identifies a single ledger
-    # receipt and a single visible assistant row. Repeated/ambiguous answers
-    # remain unlabelled, never inherit another turn's source evidence.
-    if os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED") == "1":
-        try:
-            async with _conversation_db() as db:
+                from .artifacts import metadata
+                outputs = [{**metadata(a),"editable_source":bool(a.get("editable_source"))} for a in saved]
+                outputs_available = True
+            except (asyncpg.UndefinedTableError, asyncpg.UndefinedColumnError):
+                # Older schemas can still restore text history.
+                pass
+            # Restore evidence only when an exact answer identifies a single ledger
+            # receipt and a single visible assistant row. Repeated/ambiguous answers
+            # remain unlabelled, never inherit another turn's source evidence.
+            try:
                 evidence_rows = await db.fetch("""SELECT request_id,response->>'message' AS message,
                         response->'research_evidence'->'answer_source_hashes' AS source_hashes,
                         response->'execution_receipts' AS execution_receipts,
@@ -536,12 +534,13 @@ async def messages(conversation_id: UUID, request: Request):
                     FROM dz_first_party_chat_requests
                     WHERE owner_id=$1 AND conversation_id=$2 AND status='completed'
                     ORDER BY updated_at DESC LIMIT 200""", user, conversation_id)
-            rows = _restore_ledger_answers(rows, evidence_rows)
-            _attach_history_source_evidence(rows, evidence_rows)
-            _attach_history_artifacts(rows, evidence_rows, outputs)
-            _attach_history_progress(rows, evidence_rows)
-        except (asyncpg.UndefinedTableError, asyncpg.UndefinedColumnError):
-            pass
+                rows = _restore_ledger_answers(rows, evidence_rows)
+                _attach_history_source_evidence(rows, evidence_rows)
+                _attach_history_artifacts(rows, evidence_rows, outputs)
+                _attach_history_progress(rows, evidence_rows)
+            except (asyncpg.UndefinedTableError, asyncpg.UndefinedColumnError):
+                pass
+        background = await workflow_results(db, user, conversation_id)
     for row in rows:
         turn_id=row.pop("_history_turn_id",None)
         # Owner-scoped native transcript locator; do not expose tool,
@@ -549,9 +548,6 @@ async def messages(conversation_id: UUID, request: Request):
         if row.get("role")=="user":
             try:row["message_id"]=str(UUID(str(turn_id)))
             except (ValueError,TypeError,AttributeError):pass
-    from .workflow_conversation import results as workflow_results
-    async with _conversation_db() as db:
-        background = await workflow_results(db, user, conversation_id)
     return {"messages": rows, "artifacts": outputs,
             "artifacts_available": outputs_available, "workflow_results": background,
             "mcp_action_updates":await _conversation_mcp_updates(request,user,conversation_id)}
@@ -2039,11 +2035,6 @@ async def _invoke_cancellable(agent, inputs, config, db, user, request_id, emit)
     )
 
 
-# Graph supersteps include middleware overhead, not just model calls.
-# Match the workspace repair while retaining model/tool/time/spend limits.
-NATIVE_RECURSION_LIMIT = 128
-
-
 def _exact_turn_state(values, turn_id, prompt, *, require_answer):
     from .execution_contract import exact_turn_state
     try:
@@ -3291,7 +3282,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 "configurable": {
                     "thread_id": personal_thread(user, str(conversation_id)),
                 },
-                "recursion_limit": graph_superstep_limit(default=NATIVE_RECURSION_LIMIT),
+                "recursion_limit": graph_superstep_limit(),
                 "callbacks":[run_telemetry],
                 "metadata": {"native_computer":computer_run is not None, "computer_only":computer_only,
                              "model_route": model_route,
