@@ -358,7 +358,7 @@ Shared harness, runtime, capabilities, MCP, bridges, scheduling, budgets, memory
 | [`monitor.py`](../../api/agent_platform/monitor.py) | Deterministic staging web monitor: normalize snapshots, compare sources, fingerprint and persist state across wakes. | Reviewed |
 | [`native_canary.py`](../../api/agent_platform/native_canary.py) | Finite native-only scheduled LangChain tool canary with signed Personal scope and persisted receipts. | Reviewed |
 | [`openrouter_spend_guard.py`](../../api/agent_platform/openrouter_spend_guard.py) | Strict provider cap preflight, rejecting missing, reset or excessive limits before model dispatch. | Reviewed |
-| [`operly_broker.py`](../../api/agent_platform/operly_broker.py) | Verifies Operly wrapper context and uses short-lived opaque leases for remote read-only tools. | Reviewed |
+| [`operly_broker.py`](../../api/agent_platform/operly_broker.py) | Uses short-lived opaque Operly leases for bounded remote read-only discovery and execution; Operly independently rechecks authority. | Reviewed |
 | [`operly_mcp_client.py`](../../api/agent_platform/operly_mcp_client.py) | Upstream LangChain MCP adapter loads authorized Operly tools from validated URL, token and exact allowlist. | Reviewed |
 | [`operly_readonly_tools.py`](../../api/agent_platform/operly_readonly_tools.py) | Scoped LangChain adapter for Operly Kernel search/execute broker; broker rechecks live authority. | Reviewed |
 | [`operly_workflow_dispatch.py`](../../api/agent_platform/operly_workflow_dispatch.py) | Shared Hatchet pulse dispatch to governed Operly business executor; explicit cron provisioning and dispatch gate. | Reviewed |

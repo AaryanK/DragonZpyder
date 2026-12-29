@@ -1,5 +1,15 @@
 # Codebase change records
 
+## Repository simplification: obsolete broker, speech and Web wrappers
+
+- `api/agent_platform/operly_broker.py`: Remove unreferenced verified_operly_wrapper_context (42 lines including separators). No route, call site, CLI or test imports it; the actual canary uses readonly_tools with its original trusted URL/lease validation, bounded discovery/invocation, provider-side live reauthorization and fail-closed result handling. No Operly authority or executable operation removed.
+- `api/agent_platform/voice_presentation.py`: Remove unused speech_input and its only callee speech_phrases (21 lines). Preserve spoken_text, PhraseBuffer and the tested conservative provisional speech policy; actual provider and preview bindings unchanged.
+- `web/backend/security.py`: Remove unused message_error wrapper and json import (5 lines). Shared actual same-origin, CSRF, Personal session and existing HTTPException responses unchanged.
+- `web/tests/test_mesh_image_generation.py`: Isolate the mock provider's model catalogue cache with monkeypatch. Repository-order pytest previously failed because a prior mock populated the production-shaped module cache; CI's explicit order already passed. No production cache change.
+
+Verification: repository-wide exact-name scan shows no remaining executable references to deleted helpers. All retained function/class ASTs in the three source modules identical. Ruff F401/F841 clean. API voice/Operly/harness regressions: 102 passed and one disposable-PostgreSQL case skipped both before and after. Web Python suite: original default discovery order 54 passed/1 failed (image catalogue); individual image test and CI order passed. After fixture isolation, 55/55 pass in both default discovery and exact CI order. No paid calls or production change. Explicit workflow registry compatibility projection reviewed_registry remains pending dependent-client retirement evidence.
+
+
 ## Repository simplification: unreachable Android compatibility UI
 
 - `android/app/src/main/java/xyz/dragonzpyder/android/MainActivity.java`: Delete five unreferenced or transitively unreachable methods: startDiscordSignIn, startBrowserProvider, startLegacyDiscordSignIn, navRow and showHistory (56 lines). The current login/signup tests intentionally expose only Google; active conversation navigation uses NativeChatView/DragonNavigationRow and open. No manifest, OAuth intent entry, state/PKCE callback validation, redemption, account isolation, or navigation action changed.
