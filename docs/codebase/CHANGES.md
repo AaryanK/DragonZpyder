@@ -1,5 +1,14 @@
 # Codebase change records
 
+## Repository simplification: private gateway service authentication boundary
+
+- `api/auth/service.py`: Move exact caller_identity and admin_authorized implementations out of the composition root. Preserve route restriction and feature gate for the dedicated agent token, legacy and configured app resolution, length and constant-time checks, and independent admin secret. No browser, OIDC or delegated authority is inferred.
+- `api/main.py`: Import the existing names for gateway routes and compatibility; delete the unused authorized(request) boolean wrapper, with no tracked executable references, registered route or import. Keep worker-specific checks, route gates, inference, admin API and error behavior unchanged.
+- `api/tests/test_fastapi_gateway.py`: Add direct compatibility and trust-domain separation regression for spoofed client header/cookie, app and legacy bearers vs admin, dedicated agent route scope, separate admin bearer and malformed app configuration.
+
+Verification: the two moved functions and every remaining main.py function/class/route AST are identical; the standalone service module imports without the gateway or browser identity resolver. Parent 134 passed/10 disposable-PostgreSQL skips; after 135 passed/same 10 skipped across eight gateway, identity/session, usage and admin suites. CI-required pytest-asyncio installed in disposable local test environment only. Ruff F401/F841 clean in new module. No credential, gate, endpoint, database, deployment or production setting changed; official CI pending.
+
+
 ## Repository simplification: shared Computer path and receipt contract
 
 - `api/agent_platform/computer_contract.py`: Relocate exact physical workspace path normalization, fixed receipt error/hint classifications and the transfer failure exception. Canonical workspace_path replaces the private spelling while preserving return/error behavior; the module neither allocates nor accesses files.

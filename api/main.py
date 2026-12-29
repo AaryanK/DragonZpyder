@@ -20,6 +20,8 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from observability import setup_telemetry, shutdown_telemetry, inference_span, span_trace_id
 from usage_ledger import ledger, token_usage
+# Existing in-process gateway import names remain available.
+from auth.service import caller_identity, admin_authorized
 from provider_gateway import provider_request
 from agent_platform.gateway_protocol import (validate_agent_body, validate_agent_response, AgentProtocolError,
                                             MAX_AGENT_TOOLS, REQUEST_SHAPE_CODE, MAX_AGENT_REQUEST_BYTES)
@@ -420,48 +422,6 @@ def denied(status: int, message: str, *, code: str | None = None) -> JSONRespons
 def models() -> list[str]:
     raw = os.getenv("DRAGONZPYDER_RUNTIME_ALLOWED_MODELS", "openai/gpt-oss-120b")
     return list(dict.fromkeys(x for item in raw.split(",") if (x := item.strip()) and MODEL_PATTERN.fullmatch(x)))[:20]
-
-
-def caller_identity(request: Request) -> str | None:
-    """Derive the app ID from an operator-issued secret, never a browser header."""
-    header = request.headers.get("authorization", "")
-    if not header.startswith("Bearer "):
-        return None
-    bearer = header[7:]
-    # A separately rotated token authenticates only the private agent
-    # inference protocol. Do not grant provider, admin or legacy API access.
-    dedicated_agent = os.getenv("DRAGONZPYDER_AGENT_GATEWAY_SERVICE_TOKEN", "")
-    if (request.url.path.startswith("/internal/agent/v1/")
-            and os.getenv("DRAGONZPYDER_AGENT_TOOL_CALLS_ENABLED") == "1"
-            and len(dedicated_agent) >= 40
-            and hmac.compare_digest(bearer, dedicated_agent)):
-        return "agent-runtime"
-    legacy = os.getenv("DRAGONZPYDER_RUNTIME_TOKEN", "")
-    if len(legacy) >= 32 and hmac.compare_digest(bearer, legacy):
-        return "legacy"
-    try:
-        keys = json.loads(os.getenv("DRAGONZPYDER_APP_KEYS_JSON", "{}"))
-    except ValueError:
-        return None
-    if not isinstance(keys, dict):
-        return None
-    for app_id, token in keys.items():
-        if (isinstance(app_id, str) and re.fullmatch(r"[a-z0-9_-]{2,60}", app_id)
-                and isinstance(token, str) and len(token) >= 32
-                and hmac.compare_digest(bearer, token)):
-            return app_id
-    return None
-
-
-def authorized(request: Request) -> bool:
-    return caller_identity(request) is not None
-
-
-def admin_authorized(request: Request) -> bool:
-    secret = os.getenv("DRAGONZPYDER_ADMIN_TOKEN", "")
-    header = request.headers.get("authorization", "")
-    return (len(secret) >= 40 and header.startswith("Bearer ") and
-            hmac.compare_digest(header[7:], secret))
 
 
 def valid_body(value: Any) -> dict:

@@ -704,6 +704,8 @@ Remove the Personal wake/controller module and legacy schedule/execute functions
 
 ## Canonical request authentication extraction (ported from #300)
 
+Operator-issued app, legacy, route-scoped agent and separate admin bearer checks live in [auth/service.py](../../api/auth/service.py). The gateway imports the exact existing checks; caller-specific route policies, admin routes, delegated grants, service-specific worker checks and browser principal resolution remain separate. The unused generic boolean gateway authorization wrapper is removed.
+
 Browser request authentication now shares auth.dependencies.resolve_browser_principal and immutable UserPrincipal. Existing _owner retains surface gates, response codes, trusted adapter seams and existing resource authorization. New browser endpoints may use CurrentUser with method-aware mutation protection; safe methods must not mutate. Service bearer, OIDC, delegated grants and the authoritative identity session store remain separate. No schema, cookie or endpoint change. Other independent identity HTTP routes are not migrated by this increment. The existing identity-contracts CI glob already includes the new regression. CI and rollout review pending.
 
 ## Shared capability schema exposure (reconcile #246)

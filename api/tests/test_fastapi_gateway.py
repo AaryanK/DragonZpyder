@@ -135,6 +135,46 @@ def test_parallel_inference_parent_is_reserved_and_settled_at_real_gateway_route
     assert calls[1][1]["actual_usd"]=="0.0000030000"
 
 
+def test_service_auth_contract_keeps_browser_app_admin_and_agent_authority_separate(monkeypatch):
+    import json
+    import main
+    from auth import service
+    from starlette.requests import Request
+
+    assert main.caller_identity is service.caller_identity
+    assert main.admin_authorized is service.admin_authorized
+    app_token, admin_token, agent_token, legacy_token = ("p" * 44, "a" * 44, "g" * 44, "l" * 44)
+    monkeypatch.setenv("DRAGONZPYDER_APP_KEYS_JSON", json.dumps({"ai-mesh": app_token}))
+    monkeypatch.setenv("DRAGONZPYDER_ADMIN_TOKEN", admin_token)
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_GATEWAY_SERVICE_TOKEN", agent_token)
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_TOOL_CALLS_ENABLED", "1")
+    monkeypatch.setenv("DRAGONZPYDER_RUNTIME_TOKEN", legacy_token)
+
+    def req(path, bearer=None):
+        headers = [(b"cookie", b"__Host-dz_identity=browser-session"),
+                   (b"x-app-id", b"ai-mesh")]
+        if bearer is not None:
+            headers.append((b"authorization", ("Bearer " + bearer).encode()))
+        return Request({"type": "http", "method": "POST", "scheme": "http",
+                        "path": path, "server": ("localhost", 8080), "headers": headers})
+
+    generic = "/internal/provider/chat/completions"
+    private = "/internal/agent/v1/chat/completions"
+    assert service.caller_identity(req(generic)) is None
+    assert not service.admin_authorized(req(generic))
+    assert service.caller_identity(req(generic, app_token)) == "ai-mesh"
+    assert not service.admin_authorized(req(generic, app_token))
+    assert service.caller_identity(req(generic, legacy_token)) == "legacy"
+    assert not service.admin_authorized(req(generic, legacy_token))
+    assert service.caller_identity(req(private, agent_token)) == "agent-runtime"
+    assert service.caller_identity(req(generic, agent_token)) is None
+    assert not service.admin_authorized(req(private, agent_token))
+    assert service.caller_identity(req(generic, admin_token)) is None
+    assert service.admin_authorized(req(generic, admin_token))
+    monkeypatch.setenv("DRAGONZPYDER_APP_KEYS_JSON", "invalid-json")
+    assert service.caller_identity(req(generic, app_token)) is None
+
+
 def test_dedicated_agent_gateway_service_principal_is_route_scoped(monkeypatch):
     """Production agent identity must never authorize generic provider routes."""
     from starlette.requests import Request
