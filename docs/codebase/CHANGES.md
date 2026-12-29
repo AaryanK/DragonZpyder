@@ -1,5 +1,20 @@
 # Codebase change records
 
+## Repository minimal architecture: construct only selected tools and reuse foreground controls
+
+- `api/agent_platform/computer_run.py`: Construct only selected Computer tool schemas for reduced chat; keep the full default, dynamic parallel shell/cancel pair, per-call admission and execution receipts. Snapshot the trusted profile once.
+- `api/agent_platform/computer_artifacts.py`: Reduced chat binds only import/publication, not the unused inspector, PDF or office tool schemas. Preserve the same scoped artifact implementation and errors.
+- `api/agent_platform/web_research.py`: Select the ordered visible research tool prefix before schema construction; reuse exact source/excerpt digest matching under the existing lock and evidence grant. Preserve both permissions and shared quotas.
+- `api/agent_platform/artifacts.py`: Bind only requested reduced native output types, with the same schemas, renderers and validation/error handlers; reject unsupported selection and delivery-role combinations.
+- `api/agent_platform/harness.py`: Use the selected factories while keeping full-profile schemas and tool order; reuse specialist middleware, trusted owner-pair checks and the supervisor/specialist limit map for enforcement and reporting.
+- `api/agent_platform/runtime.py`: Avoid constructing specialist model clients when the existing single-agent, read-only voice or admin graph excludes them. Other profiles retain existing model configuration and validation.
+- `api/agent_platform/first_party_chat.py`: Unify normal foreground predicates, live owner/authority binding, workflow readiness, exact workflow argument binding and cancellation polling. Skip artifact metadata connection only for a new conversation with no selected files; reuse one metadata connection otherwise. Evaluate explicit artifact intent and scheduling consent once. Preserve separate workflow admission, recovery boundaries, durable results, revalidation and error messages.
+- `api/tests/test_harness_tool_acceptance.py`: Verify exact selected-versus-full tool schemas, descriptions, error flags and actual construction counts, including the parallel shell pair.
+- `api/tests/test_first_party_chat.py`: Four metadata lookup cases distinguish new/existing conversations and selected/no selected files; assert exact read sets and database acquisition counts.
+- `api/tests/test_agent_stack_integration.py`: Verify unused specialist clients are not constructed for admin, read-only voice or single-agent profiles.
+
+Verification: 97 net production Python lines removed in this increment (203 added, 300 deleted). Foreground chat file 4,057 to 3,983 lines; harness 1,219 to 1,208. Full normalized application OpenAPI (103 paths) identical to the prior checkout. Provider-free regression: 1,135 passed, 73 skipped, nine disposable PostgreSQL cases deselected, 10 subtests passed; unused/undefined-name lint passed on the seven production files. Local alternating-process benchmark using the actual tool factories and reduced graph builder, synthetic model and transport, and memory checkpointer: median of two run medians for tool setup 41.77 to 12.75 ms (35 repetitions per process); graph construction 53.00 to 36.39 ms (25 per process). Representative setup builds seven visible schemas instead of 21 then discards none; all seven exposed schema/description snapshots matched. These are setup measurements, not provider inference, real database latency or production throughput. Prior head a93d3ea had nine successful workflows and a cancelled scoped-sandbox workflow; this increment needs fresh exact-head CI. No production merge, paid provider run, or deployment.
+
 ## Repository minimal architecture: separate Computer console and readiness from chat
 
 - `api/agent_platform/computer_http.py`: Relocate six explicit Personal Computer HTTP handlers and request models. Shell and offline browser preview share one existing identity-bound scope, admission grant, one-dispatch settlement and cleanup implementation; preserve operation-specific deadlines, denial/uncertainty, namespace-only preview gate, digest and artifact publication readback.

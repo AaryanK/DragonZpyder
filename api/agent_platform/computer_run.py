@@ -625,8 +625,8 @@ class ComputerRun:
             return confirmed
 
 
-def computer_tools(run: ComputerRun) -> list:
-    """Native LangChain tools; scope and VM identifiers are captured server-side."""
+def computer_tools(run: ComputerRun, *, reduced=False) -> list:
+    """Bind only the selected server-owned profile; scope and VM IDs stay server-side."""
     from langchain_core.tools import tool, ToolException
     max_deadline = getattr(run, 'command_deadline_limit', 60)
     if max_deadline not in (60,120,480):
@@ -694,17 +694,14 @@ def computer_tools(run: ComputerRun) -> list:
                                                 **({"shell_id":shell_id} if shell_id is not None else {})})
 
     if getattr(run, "parallel_personal_shells", False):
-        @tool
         async def computer_shell(command: str, cwd: str = ".", timeout_seconds: int = 30, shell_id: str | None = None) -> dict:
             """Run a bounded shell command in the isolated computer, optionally in a named independent foreground shell."""
             return await shell_impl(command,cwd,timeout_seconds,shell_id)
     else:
-        @tool
         async def computer_shell(command: str, cwd: str = ".", timeout_seconds: int = 30) -> dict:
             """Run a bounded shell command in the isolated computer. Use workspace-relative cwd (default .), python/python3 from the shared application environment, and installed utilities. External network is off."""
             return await shell_impl(command,cwd,timeout_seconds)
 
-    @tool
     async def computer_python(code: str, cwd: str = ".", timeout_seconds: int = 30) -> dict:
         """Execute Python in the isolated computer using the shared application packages. Use workspace-relative cwd (default .); inspect importlib.metadata for installed versions."""
         if not isinstance(code, str) or not 1 <= len(code) <= 32000 or not 1 <= timeout_seconds <= max_deadline:
@@ -712,24 +709,20 @@ def computer_tools(run: ComputerRun) -> list:
         return await execute("python.exec", {"code":code, "cwd":command_cwd(cwd),
                                               "timeout_seconds":timeout_seconds})
 
-    @tool
     async def computer_read_file(path: str) -> dict:
         """Read a workspace-relative file in the task VM; output is bounded."""
         return await execute("files.read", {"path":_path(path), "max_bytes":24000})
 
-    @tool
     async def computer_write_file(path: str, content: str) -> dict:
         """Write text into the task VM workspace. This does not publish a user artifact."""
         if not isinstance(content, str) or len(content.encode()) > 200000:
             raise ToolException("Computer text file exceeds bound")
         return await execute("files.write", {"path":_path(path), "content":content})
 
-    @tool
     async def computer_list_files(path: str = ".") -> dict:
         """List files in a workspace-relative directory of the task VM."""
         return await execute("files.list", {"path":_path(path), "max_entries":200})
 
-    @tool
     async def computer_search_files(query: str, path: str = ".") -> dict:
         """Search text inside the task VM workspace, with bounded results."""
         if not isinstance(query, str) or not 1 <= len(query) <= 500:
@@ -737,10 +730,10 @@ def computer_tools(run: ComputerRun) -> list:
         return await execute("files.search", {"path":_path(path), "query":query,
                                                "max_matches":100})
 
-    bound = [computer_shell, computer_python, computer_read_file, computer_write_file,
-             computer_list_files, computer_search_files]
+    bound = [computer_shell, computer_python]
+    if not reduced:
+        bound.extend((computer_read_file, computer_write_file, computer_list_files, computer_search_files))
     if getattr(run,"parallel_personal_shells",False):
-        @tool
         async def computer_cancel_shell(shell_id: str) -> dict:
             """Cancel an active named shell in this authorized run; never delete its workspace. A cancellation is not a rollback."""
             try:
@@ -753,8 +746,10 @@ def computer_tools(run: ComputerRun) -> list:
             return {**receipt,"ok":True}
         bound.append(computer_cancel_shell)
     from .computer_capabilities import enabled, TOOL_DESCRIPTIONS
+    bound = [tool(fn) for fn in bound]
+    rich = enabled()
     for item in bound:
-        if enabled():
+        if rich:
             item.description = TOOL_DESCRIPTIONS.get(item.name,item.description)
         if max_deadline > 60 and item.name in ('computer_shell','computer_python'):
             item.description += f' Extended namespace commands: up to {max_deadline} seconds, subject to remaining run budget. No detached background process.'

@@ -97,12 +97,14 @@ def build_agent(model, checkpointer, *, parent_job_id: str | None = None, comput
     from .harness import build_computer_harness, build_frontier_agent
     if computer_only:
         return build_computer_harness(model, checkpointer, **capabilities)
-    if single_agent:
-        return build_frontier_agent(model, checkpointer, specialist_models=None, single_agent=True, **capabilities)
+    if single_agent or capabilities.get("voice_readonly") or capabilities.get("product_surface")=="admin":
+        # These profiles never bind a specialist; do not instantiate unused clients.
+        return build_frontier_agent(model, checkpointer, specialist_models=None,
+            **({"single_agent":True} if single_agent else {}),**capabilities)
+    from .inference_telemetry import role_context,origin_context
     models = {}
     for role in ("analyst", "verifier", "researcher", "builder"):
         configured = os.getenv("DRAGONZPYDER_AGENT_" + role.upper() + "_MODEL_ID", "").strip()
-        from .inference_telemetry import role_context,origin_context
         if not configured and origin_context.get() is not None:
             configured=getattr(model,"model_name","") or ""
         if configured:

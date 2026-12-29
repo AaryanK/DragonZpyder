@@ -1130,3 +1130,64 @@ def test_reviewed_developer_appearance_and_delegated_design_presets():
     for prompt in ["Don't modify my appearance to a developer theme","Modify my website appearance with dark developer look","Modify my appearance in a photo to developer style","Modify my appearance and write a developer guide"]:
         assert p.appearance_preset(prompt) is None
     assert p.appearance_preset("Modify my chat theme to dark mode or light theme in a developer style") is None
+
+
+@pytest.mark.parametrize("existing,selected,expected_connections", [
+    (False, False, 1), (True, False, 2), (False, True, 2), (True, True, 2),
+])
+def test_chat_artifact_preflight_opens_storage_only_when_metadata_needed(monkeypatch, existing, selected, expected_connections):
+    from agent_platform import artifacts, foreground_recovery, native_workflows, media_tools, runtime
+    owner = "synthetic-owner"
+    cid = uuid4()
+    fid = uuid4()
+    connections = []
+    metadata = []
+
+    class DB:
+        async def execute(self, query, *args):
+            return "OK"
+        async def fetchval(self, query, *args):
+            return True
+        async def fetchrow(self, query, *args):
+            return {"id": cid}
+
+    @asynccontextmanager
+    async def db_factory():
+        connections.append("open")
+        yield DB()
+
+    async def describe(db, *, owner, ids):
+        metadata.append(("selected", ids))
+        return []
+
+    async def published(db, *, owner, run_id, conversation_id):
+        metadata.append(("published", conversation_id))
+        return []
+
+    class BeforeInference(Exception):
+        pass
+
+    def stop(*args, **kwargs):
+        raise BeforeInference
+
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME", "production")
+    monkeypatch.setenv("DRAGONZPYDER_FIRST_PARTY_COMPUTER_HARNESS", "1")
+    monkeypatch.delenv("DRAGONZPYDER_FIRST_PARTY_COMPUTER_ENABLED", raising=False)
+    monkeypatch.setattr(native, "_conversation_db", db_factory)
+    monkeypatch.setattr(artifacts, "enabled", lambda: True)
+    monkeypatch.setattr(artifacts, "cipher", lambda: None)
+    monkeypatch.setattr(artifacts, "describe", describe)
+    monkeypatch.setattr(artifacts, "published_conversation_artifacts", published)
+    monkeypatch.setattr(foreground_recovery, "enabled", lambda: False)
+    monkeypatch.setattr(native_workflows, "enabled", lambda: False)
+    monkeypatch.setattr(media_tools, "enabled", lambda: False)
+    monkeypatch.setattr(runtime, "model_client", lambda: object())
+    monkeypatch.setattr(runtime, "build_agent", stop)
+    request = SimpleNamespace(headers={}, app=SimpleNamespace(state=SimpleNamespace(
+        agent_runtime=SimpleNamespace(_checkpointer=object()))))
+    with pytest.raises(BeforeInference):
+        asyncio.run(native._execute_chat(native.ChatInput(message="Hello", request_id=uuid4(),
+            conversation_id=cid if existing else None, attachment_ids=[fid] if selected else []),
+            request, owner, cid))
+    assert len(connections) == expected_connections
+    assert metadata == ([("selected", [fid])] if selected else []) + ([("published", cid)] if existing else [])

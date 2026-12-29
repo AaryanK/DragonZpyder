@@ -4,6 +4,8 @@ Personal inbound dependencies live in [personal_dependencies.py](personal_depend
 
 The [graph builders](harness.py) construct the canonical Deep Agents graph. [Run-local middleware](harness_middleware.py) owns discovery caching, inference-only compaction, dispatch tracing and bounded recovery; the builders retain existing ordering and authorization.
 
+Reduced graph bindings construct only the selected Computer, publication, research and native-output tool schemas rather than constructing and discarding full sets. The graph builder chooses the trusted profile; factories preserve the existing schemas, tool order, scope and error handling. Admin, read-only voice and single-agent graph construction also skip unused specialist clients. Foreground chat shares live authority revalidation and workflow dispatch inputs without combining distinct admission policies. An attachment-free new conversation does not open an artifact metadata database connection; existing conversations and explicitly selected files retain their owner-bound metadata checks.
+
 Reduced chat may bind the existing native document renderer for explicit PDF/DOCX/XLSX/PPTX deliverables, in addition to text. Use Computer for actual execution, workspace operations and unsupported requirements; native structural evidence is not visual acceptance.
 
 Reduced Personal chat can bind direct native UTF-8 publication for an explicitly requested standalone artifact. Production voice daily session-start policy is independently configurable, with uncapped defaults and unchanged active-session/provider controls.

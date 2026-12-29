@@ -1662,3 +1662,58 @@ def test_selected_staging_digest_bound_lazy_and_before_python(monkeypatch):
         assert not operations
         assert any(m.status=="error" for m in result["messages"] if isinstance(m,ToolMessage))
     asyncio.run(scenario())
+
+
+def test_reduced_tool_factories_construct_only_visible_schemas(monkeypatch):
+    """Restricted profiles avoid building discarded schemas, with exact full-profile parity."""
+    import langchain_core.tools as lc_tools
+    from agent_platform import artifacts, web_research
+    from agent_platform.computer import ComputerScope
+    from agent_platform.computer_run import ComputerRun, ComputerRunGrant, computer_tools
+    from agent_platform.computer_artifacts import ComputerArtifacts, computer_artifact_tools
+
+    calls = []
+    original = lc_tools.tool
+
+    def record(arg, *args, **kwargs):
+        if callable(arg):
+            calls.append(arg.__name__)
+            return original(arg, *args, **kwargs)
+        def decorate(fn):
+            calls.append(arg)
+            return original(arg, *args, **kwargs)(fn)
+        return decorate
+
+    monkeypatch.setattr(lc_tools, "tool", record)
+    monkeypatch.setattr(web_research, "tool", record)
+    from types import SimpleNamespace
+    async def authorize():
+        return None
+    run = ComputerRun(SimpleNamespace(personal_files=True), ComputerRunGrant(ComputerScope("personal", "synthetic-owner", "schema-test")),
+                      authorize=authorize, parallel_personal_shells=2, operation_admission_factory=lambda: None)
+    binding = ComputerArtifacts(run=run, db_factory=lambda: None, owner="synthetic-owner", run_id=uuid4(), allowed_ids=())
+    artifact_args = dict(owner="synthetic-owner", run_id=uuid4(), allowed_ids=())
+
+    def verify(full, reduced, names):
+        expected = {t.name: t for t in full() if t.name in names}
+        calls.clear()
+        actual = reduced()
+        assert calls == [t.name for t in actual]
+        assert set(calls) == names
+        for t in actual:
+            prior = expected[t.name]
+            assert t.description == prior.description
+            assert t.args_schema.model_json_schema() == prior.args_schema.model_json_schema()
+            assert t.handle_tool_error == prior.handle_tool_error
+            assert t.handle_validation_error == prior.handle_validation_error
+
+    verify(lambda: computer_tools(run), lambda: computer_tools(run, reduced=True),
+           {"computer_shell", "computer_python", "computer_cancel_shell"})
+    verify(lambda: computer_artifact_tools(binding), lambda: computer_artifact_tools(binding, reduced=True),
+           {"computer_import_attachment", "computer_publish_file"})
+    for limit in (1, 2):
+        verify(web_research.scoped_research_tools, lambda: web_research.scoped_research_tools(tool_limit=limit),
+               {"web_search", "web_fetch"} if limit == 2 else {"web_search"})
+    for names in ({"create_text_artifact"}, {"create_document_artifact"}, {"create_text_artifact", "create_document_artifact"}):
+        verify(lambda: artifacts.native_tools(lambda: None, **artifact_args),
+               lambda: artifacts.native_tools(lambda: None, output_names=names, **artifact_args), names)
