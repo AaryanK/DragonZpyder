@@ -30,7 +30,7 @@ Read [repository instructions](../AGENTS.md) and [codebase navigation](../CODEBA
 | [`main.py`](main.py) | FastAPI gateway composition root, lifespan, router registration, caller auth and catch-all inference dispatch. | Reviewed |
 | [`observability.py`](observability.py) | Configures OpenTelemetry/Langfuse OTLP export and redacted inference spans; full encrypted payload storage is separate. | Reviewed |
 | [`provider_gateway.py`](provider_gateway.py) | Scoped OpenRouter transport, operation classification, provider-key selection, metering and tracing. | Reviewed |
-| [`requirements-agent.txt`](requirements-agent.txt) | Navigation hint: requirements agent; source behavior not independently reviewed. | Indexed |
+| [`requirements-agent.txt`](requirements-agent.txt) | Extends requirements.txt with the stronger Deep Agents version floor and optional Mem0 dependency; runtime gates remain independent. | Reviewed |
 | [`requirements.txt`](requirements.txt) | Navigation hint: requirements; source behavior not independently reviewed. | Indexed |
 | [`staging.css`](staging.css) | Stylesheet: staging; inspect selectors and importing page. | Indexed |
 | [`staging.js`](staging.js) | Navigation hint: staging; source behavior not independently reviewed. | Indexed |

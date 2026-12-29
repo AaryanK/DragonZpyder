@@ -1,5 +1,13 @@
 # Codebase change records
 
+## Repository simplification: dependency overlay and generated directories
+
+- `.gitignore`: Ignore generated node_modules directories in all Node packages, including the 323 MB local frontend install. No tracked source or lockfile removed; dist and build remain ignored.
+- `api/requirements-agent.txt`: Remove 14 exact duplicate package declarations already inherited through -r requirements.txt. Preserve the stricter Deep Agents floor and optional Mem0 declaration, all base constraints and feature gates. The unique expanded requirement set is identical before and after; no package is removed from the effective install.
+
+Verification: normalized expanded declarations 47 to 33 with the exact same 33 unique constraints; pip dry-run resolves the overlay; git check-ignore confirms generated dependencies for frontend, web and sandbox runner. Web production build and 66 static/unit tests passed on the unchanged Web source before the ignore change (local Node 24; official CI uses its configured version).
+
+
 ## Repository simplification: unused execution-local bindings
 
 - `api/agent_platform/computer_artifacts.py`: Remove five unused function-local imported names from selected-document qualification and durable repair. Keep the same module imports, renderer/repair dispatch, readbacks, authorization, storage and quality gates.

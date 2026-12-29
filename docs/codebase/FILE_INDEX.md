@@ -243,7 +243,7 @@ Root product contracts, environment example, packaging and operational documenta
 | File | Purpose / navigation | Evidence |
 | --- | --- | --- |
 | [`.env.example`](../../.env.example) | Navigation hint: .env; source behavior not independently reviewed. | Indexed |
-| [`.gitignore`](../../.gitignore) | Navigation hint: ; source behavior not independently reviewed. | Indexed |
+| [`.gitignore`](../../.gitignore) | Excludes generated Python/Node dependencies and build output, local environment files and credential artifacts. | Reviewed |
 | [`AGENTS.md`](../../AGENTS.md) | Documentation: AGENTS; check date and canonical status. | Indexed |
 | [`OBSERVABILITY.md`](../../OBSERVABILITY.md) | Documentation: OBSERVABILITY; check date and canonical status. | Indexed |
 | [`PYTHON_MIGRATION.md`](../../PYTHON_MIGRATION.md) | Documentation: PYTHON MIGRATION; check date and canonical status. | Indexed |
@@ -280,7 +280,7 @@ FastAPI inference/API composition, provider transport, ledgers, service images, 
 | [`main.py`](../../api/main.py) | FastAPI gateway composition root, lifespan, caller auth, inference dispatch and bounded admin native activity aggregates. Retired decision endpoint rejects authenticated calls. | Reviewed |
 | [`observability.py`](../../api/observability.py) | Configures OpenTelemetry/Langfuse OTLP export and redacted inference spans; full encrypted payload storage is separate. | Reviewed |
 | [`provider_gateway.py`](../../api/provider_gateway.py) | Scoped OpenRouter transport, operation classification, provider-key selection, metering and tracing, including opt-in production Fish S3 Pro synthesis. | Reviewed |
-| [`requirements-agent.txt`](../../api/requirements-agent.txt) | Navigation hint: requirements agent; source behavior not independently reviewed. | Indexed |
+| [`requirements-agent.txt`](../../api/requirements-agent.txt) | API dependency overlay for staging/worker and agent CI: stricter Deep Agents floor and optional memory integration; shared dependencies inherited from requirements.txt. | Reviewed |
 | [`requirements.txt`](../../api/requirements.txt) | Navigation hint: requirements; source behavior not independently reviewed. | Indexed |
 | [`staging.css`](../../api/staging.css) | Stylesheet: staging; inspect selectors and importing page. | Indexed |
 | [`staging.js`](../../api/staging.js) | Navigation hint: staging; source behavior not independently reviewed. | Indexed |
