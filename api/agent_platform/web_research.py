@@ -1082,7 +1082,9 @@ def research_claim_index(records):
                     if observed_authority_binding(records,record,item):row["authority"].add(host)
     parents={key:key for key in claims}
     def root(key):
-        while parents[key]!=key:key=parents[key]
+        while parents[key]!=key:
+            parents[key]=parents[parents[key]]
+            key=parents[key]
         return key
     for left,right,relation in relations:
         if right not in claims:
@@ -1110,9 +1112,9 @@ def research_claim_index(records):
     return claims
 
 
-def research_claim_coverage(records, answer=""):
-    claims=research_claim_index(records)
-    normalized=" ".join(answer.split()) if isinstance(answer,str) else ""
+def research_claim_coverage(records, answer="", *, claim_index=None):
+    claims=research_claim_index(records) if claim_index is None else claim_index
+    normalized=" ".join(answer.split()) if claims and isinstance(answer,str) else ""
     groups={r["group_id"]:r for r in claims.values()}
     covered=[r for r in groups.values() if r["support"] and not r["contradiction"] and not r["unreviewed"]]
     return {"observed_claim_count":len(groups),"reviewed_supported_claim_count":len(covered),

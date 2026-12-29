@@ -899,10 +899,9 @@ async def recover_interrupted_request(db, *, owner, request_id, row, runtime):
         from .execution_contract import (explicit_artifact_requirements,artifact_delivery_evidence,native_structure_evidence,objective_checks,
             objective_acceptance_contract,objective_acceptance_progress,authoritative_artifact_selection,interactive_scenario_evidence,numeric_consistency_requirement)
         original=fields.get("incomplete_resume",{}).get("message","")
-        requirements=explicit_artifact_requirements(original)
+        contract=objective_acceptance_contract(original) if isinstance(original,str) and original.strip() else None
+        requirements=contract["artifacts"] if contract is not None else explicit_artifact_requirements(original)
         delivery=artifact_delivery_evidence(requirements,verified)
-        delivery["structure"]=native_structure_evidence(original,requirements,verified,
-            {q["id"]:q for q in quality})
         quality_map={q["id"]:q for q in quality}
         from .workspace_document_review import restore_generated_document_quality
         try:
@@ -913,17 +912,14 @@ async def recover_interrupted_request(db, *, owner, request_id, row, runtime):
         from .artifact_content_review import restore_content_reviews,required_content_review
         await restore_content_reviews(db,owner=owner,run_id=request_id,objective=original,verified=verified,quality_receipts=quality_map)
         quality=list(quality_map.values())
-        delivery["structure"]=native_structure_evidence(original,requirements,verified,quality_map)
-        delivery["authoritative_revisions"]=authoritative_artifact_selection(original,requirements,verified,quality_map)
+        delivery["structure"]=native_structure_evidence(original,requirements,verified,quality_map,expected=contract["structure"] if contract is not None else None)
+        delivery["authoritative_revisions"]=authoritative_artifact_selection(original,requirements,verified,quality_map,expected=delivery["structure"]["expected"])
         delivery["content_review"]=required_content_review(original,delivery["authoritative_revisions"],quality_map)
         delivery["numeric_consistency"]=numeric_consistency_requirement(original,requirements,delivery["authoritative_revisions"],quality_map)
         delivery["interactive_scenario"]=interactive_scenario_evidence(original,"")
         report["objective_checks"]=objective_checks(delivery,{})
-        acceptance=None
-        if isinstance(original,str) and original.strip():
-            contract=objective_acceptance_contract(original)
-            acceptance=objective_acceptance_progress(contract,delivery,{},execution_status="incomplete",
-                termination_reason="interrupted_execution_recovered")
+        acceptance=objective_acceptance_progress(contract,delivery,{},execution_status="incomplete",
+            termination_reason="interrupted_execution_recovered") if contract is not None else None
         controls={}
         blocked=current is None and not pre_dispatch
         if current is not None:
@@ -2486,8 +2482,9 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     if attachment_send_only:
         message += "\n\nThis requested email attachment must use an exact authorized Personal file reference. Do not open, read, import, regenerate or inspect the file contents; do not send a plain-email substitute. Confirm the recipient and prepare an exact reviewed attachment action."
     from .research_claim_review import research_requirements
-    from .execution_contract import explicit_artifact_requirements
-    objective_requirements=explicit_artifact_requirements(objective_message)
+    from .execution_contract import objective_acceptance_contract,explicit_artifact_requirements
+    acceptance_contract=objective_acceptance_contract(objective_message) if isinstance(objective_message,str) and 1<=len(objective_message.strip())<=12000 else None
+    objective_requirements=acceptance_contract["artifacts"] if acceptance_contract is not None else explicit_artifact_requirements(objective_message)
     answer_primary,answer_factual=research_requirements(objective_message,True)
     research_answer_review=({"primary_required":answer_primary} if (answer_primary or answer_factual)
         and not objective_requirements else None)
@@ -3106,20 +3103,19 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                         names={"user_history_search"} if history_opted_in else set()
                         if "history_navigation" in native_intents:
                             names.add("user_chats_search")
-                        product_tools.extend(t for t in user_context_tools(user_context) if t.name in names)
+                        product_tools.extend(user_context_tools(user_context,names=names))
                     if any(t.name == "user_history_search" for t in product_tools):
                         native_admission["history"] = ("admitted", "explicit_request")
-                    if "shared" in native_intents and getattr(request.app.state,"personal_shared_applications_ready",False):
-                        product_tools.extend(t for t in shared_application_tools(owner=user,db_factory=_conversation_db,authorize=authorize_product_context)
-                                             if t.name != "shared_application_update" or "shared_write" in native_intents)
-                        if {"shared_applications_list", "shared_application_get"} <= {t.name for t in product_tools}:
-                            native_admission["shared_app"] = ("admitted", "explicit_request")
                 else:
                     product_tools=user_context_tools(user_context)
                     if user_context.appearance_ready:
                         product_tools.extend(appearance_tools(owner=user,db_factory=_conversation_db,authorize=authorize_product_context,foreground_message=payload.message))
-                    if getattr(request.app.state,"personal_shared_applications_ready",False):
-                        product_tools.extend(shared_application_tools(owner=user,db_factory=_conversation_db,authorize=authorize_product_context))
+                if getattr(request.app.state,"personal_shared_applications_ready",False) and (not computer_only or "shared" in native_intents):
+                    product_tools.extend(shared_application_tools(owner=user,db_factory=_conversation_db,authorize=authorize_product_context,
+                        read_only=computer_only and "shared_write" not in native_intents))
+                    if computer_only and {"shared_applications_list", "shared_application_get"} <= {t.name for t in product_tools}:
+                        native_admission["shared_app"] = ("admitted", "explicit_request")
+                if not computer_only:
                     if getattr(request.app.state,"personal_workspace_values_ready",False):
                         product_tools.extend(workspace_value_tools(owner=user,conversation_id=conversation_id,db_factory=_conversation_db,authorize=authorize_product_context))
                     if getattr(request.app.state,"personal_conversation_layouts_ready",False):
@@ -3537,15 +3533,16 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             workflow_projected=False
     if workflow_projected and emit is not None:
         emit({"type":"reset"})
+    from .runtime import reconcile_failure_response
+    def reconcile(reason,notice):
+        reconcile_failure_response(report,reason,notice)
+        if emit is not None:emit({"type":"reset"})
     if computer_run is not None and computer_run.failure_code and workflow_draft is None and not (workflow or cron or event_subscription):
-        from .runtime import reconcile_failure_response
         notice="Native computer execution was blocked or could not be confirmed ("+computer_run.failure_code+"). Any completed output is listed separately; do not treat this as successful execution."
         if getattr(computer_run,"readiness_timed_out",False):
             notice=("Computer did not become ready within this request's allowed wait. No allocation or command "
                     "was dispatched for that attempt. Any separately completed output is listed independently.")
-        reconcile_failure_response(report, "computer_execution_unconfirmed", notice)
-        if emit is not None:
-            emit({"type":"reset"})
+        reconcile("computer_execution_unconfirmed", notice)
     from .execution_contract import (
         artifact_matches, artifact_delivery_evidence, native_structure_evidence, objective_checks, authoritative_artifact_selection, numeric_consistency_requirement, interactive_scenario_evidence,
     )
@@ -3614,8 +3611,9 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 except Exception:
                     pass
     delivery = artifact_delivery_evidence(requirements, verified_outputs)
-    delivery["structure"] = native_structure_evidence(objective_message, requirements, verified_outputs, quality_receipts)
-    revisions=authoritative_artifact_selection(objective_message,requirements,verified_outputs,quality_receipts,preferred_ids)
+    delivery["structure"] = native_structure_evidence(objective_message, requirements, verified_outputs, quality_receipts,
+        expected={} if deferred_request else acceptance_contract["structure"] if acceptance_contract is not None else None)
+    revisions=authoritative_artifact_selection(objective_message,requirements,verified_outputs,quality_receipts,preferred_ids,expected=delivery["structure"]["expected"])
     delivery["authoritative_revisions"]=revisions
     numeric_consistency=numeric_consistency_requirement(objective_message,requirements,revisions,quality_receipts)
     delivery["numeric_consistency"]=numeric_consistency
@@ -3627,7 +3625,6 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         if any(artifact_matches(req,info) for req in requirements):
             info["delivery_state"]="verified_revision" if info["id"] in authoritative_ids and info["id"] not in numeric_consistency["missing"] and info["id"] not in content_review["missing"] else "draft_or_unconfirmed"
     if delivery["missing"] or delivery["structure"]["missing"] or revisions["pending"] or numeric_consistency["missing"] or content_review["missing"]:
-        from .runtime import reconcile_failure_response
         missing = ", ".join(req.get("filename", req.get("format", "file"))
                             for req in delivery["missing"])
         structure = ", ".join(f"{item['output']}: {item['metric']} {'<=' if item['metric']=='max_duration_ms' else '>='} {item['minimum']}" for item in delivery["structure"]["missing"])
@@ -3635,11 +3632,9 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         numeric_missing="Cross-artifact numeric consistency unconfirmed" if numeric_consistency["missing"] else ""
         review_missing="Independent artifact content review unconfirmed" if content_review["missing"] else ""
         missing = "; ".join(part for part in (missing, structure, revision_missing,numeric_missing,review_missing) if part)
-        reconcile_failure_response(report, report.get("termination_reason") or "artifact_requirements_unmet",
+        reconcile(report.get("termination_reason") or "artifact_requirements_unmet",
                                    "Requested downloadable output was not fully verified. Missing or unconfirmed: " + missing +
                                    ". Any published files are listed separately.")
-        if emit is not None:
-            emit({"type":"reset"})
     research = run_telemetry.research_evidence()
     research["requested_direct_source_hashes"] = run_telemetry.requested_source_evidence(payload.message)
     research["retained_direct_sources"]=len(research_source_records)
@@ -3662,16 +3657,17 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     research["independent_support_observations"]=sum(item["review"]["verdict"]=="supported" for item in reviewed)
     research["independent_primary_role_observations"]=sum(item["review"]["provenance_verdict"]=="primary_role_supported" and item["review"]["verdict"]=="supported" for item in reviewed)
     research["primary_source_status_verified"]=False
-    from .web_research import research_claim_coverage
-    coverage=research_claim_coverage(research_source_records,report.get("answer",""))
+    from .web_research import research_claim_coverage,research_claim_index
+    # The graph has settled; all synchronous final checks use this same evidence snapshot.
+    claim_index=research_claim_index(research_source_records)
+    coverage=research_claim_coverage(research_source_records,report.get("answer",""),claim_index=claim_index)
     research["claim_coverage"]=coverage
     methods = report.get("execution_methods", {})
-    from .research_claim_review import research_requirements
     from .artifact_content_review import required_artifact_research_review
     research_objective=bool(research_source_records or "web_retrieval" in methods.get("expected",[]))
-    primary_required,checks_required=research_requirements(objective_message,research_objective)
+    primary_required,checks_required=(answer_primary,answer_factual) if research_objective else (False,False)
     artifact_research=required_artifact_research_review(objective_message,revisions,quality_receipts,
-        research_source_records,primary_required,not deferred_request and (primary_required or checks_required))
+        research_source_records,primary_required,not deferred_request and (primary_required or checks_required),claim_index=claim_index)
     delivery["research_claim_review"]=artifact_research
     from .research_claim_review import inventory_disposition_coverage
     reviewed_inventories=[quality_receipts[fid]["content_review"]["research_review"] for fid in artifact_research["reviewed"]]
@@ -3683,23 +3679,19 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
         from .research_claim_review import validate_claim_inventory
         receipt=research_answer_review.get("receipt")
         normalized=" ".join(report.get("answer","").split())
-        answer_reviewed=(validate_claim_inventory(receipt,research_source_records,primary_required)
+        answer_reviewed=(validate_claim_inventory(receipt,research_source_records,primary_required,claim_index=claim_index)
             and receipt["text_sha256"]==_source_hash(normalized.encode()).hexdigest()
             and bool(receipt["claims"]))
         if answer_reviewed:reviewed_inventories.append(receipt)
         research["answer_claim_review"]={"observed":answer_reviewed,
             "claim_count":len(receipt["claims"]) if answer_reviewed else 0,"semantic_verified":False}
         if not answer_reviewed and report["status"]=="completed":
-            from .runtime import reconcile_failure_response
-            reconcile_failure_response(report,"research_evidence_missing",
+            reconcile("research_evidence_missing",
                 "The exact final answer has not received complete independent material-claim review.")
-            if emit is not None:emit({"type":"reset"})
     if artifact_research["missing"] and report["status"]=="completed":
-        from .runtime import reconcile_failure_response
-        reconcile_failure_response(report,"research_evidence_missing",
+        reconcile("research_evidence_missing",
             "Requested file claim review is incomplete; independent review of actual delivered content is missing or unsupported.")
-        if emit is not None:emit({"type":"reset"})
-    disposition=inventory_disposition_coverage(reviewed_inventories,research_source_records,primary_required)
+    disposition=inventory_disposition_coverage(reviewed_inventories,research_source_records,primary_required,claim_index=claim_index)
     research["claim_dispositions"]=disposition
     complete_inventory=bool(reviewed_inventories) and not artifact_research["missing"] and (
         research_answer_review is None or answer_reviewed)
@@ -3709,26 +3701,19 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                     or (primary_required and coverage["primary_authority_evidenced_claim_count"]!=coverage["observed_claim_count"])))
                  or (complete_inventory and (disposition["unaccounted_unresolved_groups"] or disposition["unreviewed_groups"]
                     or (primary_required and not disposition["supported_delivered_groups"]))))):
-        from .runtime import reconcile_failure_response
-        reconcile_failure_response(report,"research_evidence_missing",
+        reconcile("research_evidence_missing",
             "Requested factual or primary-source review remains incomplete: source-role evidence or claim review is missing, contradictory, or unresolved.")
-        if emit is not None:emit({"type":"reset"})
     if (not deferred_request and "web_retrieval" in methods.get("expected",[]) and research["unique_sources"]==0
             and not research_source_records
             and not any(report.get("research_evidence",{}).get(k,0) for k in ("snippet_sources","direct_sources"))
             and report["status"]=="completed"):
-        from .runtime import reconcile_failure_response
-        reconcile_failure_response(report, "research_evidence_missing",
+        reconcile("research_evidence_missing",
                                    "No usable source evidence was observed for the requested web retrieval. The requested research is not verified.")
-        if emit is not None:
-            emit({"type":"reset"})
     scenario=interactive_scenario_evidence(objective_message,report.get("answer","")) if not deferred_request else {"required":False,"observed":False}
     delivery["interactive_scenario"]=scenario
     if scenario["required"] and not scenario["observed"] and report["status"]=="completed":
-        from .runtime import reconcile_failure_response
-        reconcile_failure_response(report,"execution_requirements_unmet",
+        reconcile("execution_requirements_unmet",
             "The requested interactive scenario was not observed: editable assumptions, linked projections, and conditional recommendations are required.")
-        if emit is not None:emit({"type":"reset"})
     report["objective_checks"]=objective_checks(delivery,methods)
     if recovery_authority is not None:
         await recovery_authority()
@@ -3747,9 +3732,9 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             else:
                 report["answer"]=("Automatic recovery execution returned. Verified artifact requirements and provider receipts are listed separately; "
                     "semantic correctness and arbitrary external effects are not independently verified.\n\n"+report["answer"])
-    from .execution_contract import objective_acceptance_contract,objective_acceptance_progress
-    acceptance=objective_acceptance_progress(objective_acceptance_contract(objective_message),delivery,methods,
-        execution_status=report["status"],termination_reason=report.get("termination_reason"),deferred=deferred_request) if isinstance(objective_message,str) and 1<=len(objective_message.strip())<=12000 else None
+    from .execution_contract import objective_acceptance_progress
+    acceptance=objective_acceptance_progress(acceptance_contract,delivery,methods,
+        execution_status=report["status"],termination_reason=report.get("termination_reason"),deferred=deferred_request) if acceptance_contract is not None else None
     research["answer_source_hashes"] = run_telemetry.answer_source_evidence(report["answer"][:MAX_AGENT_RESPONSE_TEXT])
     if title_candidate and capture is not None and model_route!="native_direct":
         authorize_title=bind_owner_authority("Conversation title authority revoked")

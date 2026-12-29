@@ -253,28 +253,31 @@ def artifact_matches(requirement: dict[str, str], file: dict) -> bool:
 
 def artifact_delivery_evidence(requirements: list[dict], verified_files: list[dict]) -> dict:
     """Compare explicit obligations with independently verified current-run files."""
-    verified = [req for req in requirements if any(artifact_matches(req, file) for file in verified_files)]
-    bindings=[]
-    for req in verified:
+    verified,missing,bindings=[],[],[]
+    for req in requirements:
+        matches=[file for file in verified_files if artifact_matches(req,file)]
+        if not matches:
+            missing.append(req)
+            continue
+        verified.append(req)
         candidates=[]
-        for file in verified_files:
-            if (artifact_matches(req,file) and isinstance(file.get("id"),str)
-                    and isinstance(file.get("sha256"),str) and re.fullmatch(r"[0-9a-f]{64}",file["sha256"])):
+        for file in matches:
+            if (isinstance(file.get("id"),str) and isinstance(file.get("sha256"),str)
+                    and re.fullmatch(r"[0-9a-f]{64}",file["sha256"])):
                 candidate={"id":file["id"],"sha256":file["sha256"]}
                 if candidate not in candidates:
                     candidates.append(candidate)
         if candidates:
             bindings.append({"requirement":req,"artifacts":candidates})
-    return {"expected": requirements, "verified": verified,
-            "missing": [req for req in requirements if req not in verified],"bindings":bindings}
+    return {"expected":requirements,"verified":verified,"missing":missing,"bindings":bindings}
+
 
 
 def explicit_native_structure(prompt: str, requirements: list[dict]) -> dict:
     """Bounded explicit native structural requirements, not visual validation."""
     if not requirements or not isinstance(prompt, str):
         return {}
-    kinds = {req.get("format") or req.get("filename", "").rsplit(".", 1)[-1].lower()
-             for req in requirements}
+    kinds = {_artifact_kind(req) for req in requirements}
     text = prompt[:16000]
     exclude_document_structure=bool(re.search(r"\b(?:no|without|exclude|do not include)\s+(?:a\s+|any\s+)?(?:tables?|charts?|slides?)\b",text,re.I))
     result = {}
@@ -337,49 +340,58 @@ def explicit_native_structure(prompt: str, requirements: list[dict]) -> dict:
     return result
 
 
-def native_structure_evidence(prompt, requirements, verified_files, quality_receipts):
-    expected=explicit_native_structure(prompt,requirements)
+def _artifact_kind(requirement):
+    return requirement.get("format") or requirement.get("filename", "").rsplit(".", 1)[-1].lower()
+
+
+def _meets_structure(file, kind, metrics, quality_receipts):
+    """All requirements must be observed on one exact artifact revision."""
+    if not metrics:
+        return True
+    q=quality_receipts.get(file.get("id"),{})
+    if q.get("structural_readback") is not True:
+        return False
+    if (kind in {"video","mp4","webm","mov","mkv","avi","m4v","xlsx"} or file.get("sha256")) and (
+            not isinstance(file.get("sha256"),str) or q.get("sha256")!=file["sha256"]):
+        return False
+    for metric,target in metrics.items():
+        observed=q.get("duration_ms" if metric in ("min_duration_ms","max_duration_ms") else metric)
+        if target is True:
+            if observed is not True:return False
+        elif type(observed) is not int or not (observed<=target if metric=="max_duration_ms" else observed>=target):
+            return False
+    return True
+
+
+def native_structure_evidence(prompt, requirements, verified_files, quality_receipts, *, expected=None):
+    expected=explicit_native_structure(prompt,requirements) if expected is None else expected
     missing=[]
     verified=[]
     for req in requirements:
-        kind=req.get("format") or req.get("filename","").rsplit(".",1)[-1].lower()
+        kind=_artifact_kind(req)
         metrics=expected.get(kind,{})
         if not metrics: continue
-        matches=[f for f in verified_files if artifact_matches(req,f)]
-        def meets(f,metric,target):
-            q=quality_receipts.get(f.get("id"),{})
-            if q.get("structural_readback") is not True:
-                return False
-            video=kind in {"video","mp4","webm","mov","mkv","avi","m4v"}
-            if (video or kind=="xlsx" or f.get("sha256")) and (not isinstance(f.get("sha256"),str) or q.get("sha256")!=f["sha256"]):
-                return False
-            observed=q.get("duration_ms" if metric in ("min_duration_ms","max_duration_ms") else metric)
-            if target is True:
-                return observed is True
-            return type(observed) is int and (observed<=target if metric=="max_duration_ms" else observed>=target)
-        # Never assemble a passing deliverable from separate drafts.
-        matches=[f for f in matches if all(meets(f,m,t) for m,t in metrics.items())]
-        for metric,target in metrics.items():
-            matching_ids=[f["id"] for f in matches if isinstance(f.get("id"),str) and meets(f,metric,target)]
-            if matching_ids:
-                verified.append({"output":req.get("filename",kind),"metric":metric,"minimum":target})
-            else:
-                missing.append({"output":req.get("filename",kind),"metric":metric,"minimum":target})
+        destination=verified if any(isinstance(f.get("id"),str) and artifact_matches(req,f)
+            and _meets_structure(f,kind,metrics,quality_receipts) for f in verified_files) else missing
+        destination.extend({"output":req.get("filename",kind),"metric":metric,"minimum":target}
+                           for metric,target in metrics.items())
     return {"expected":expected,"missing":missing,"verified":verified}
 
 
-def authoritative_artifact_selection(prompt, requirements, verified_files, quality_receipts, preferred_ids=()):
+def authoritative_artifact_selection(prompt, requirements, verified_files, quality_receipts, preferred_ids=(), *, expected=None):
     """Choose one exact revision per obligation only when the evidence is unambiguous."""
     selected=[]
     pending=[]
     preferred=set(preferred_ids)
+    expected=explicit_native_structure(prompt,requirements) if expected is None else expected
     for req in requirements:
+        kind=_artifact_kind(req)
         candidates={}
         for file in verified_files:
             fid=file.get("id")
             if not isinstance(fid,str) or not isinstance(file.get("sha256"),str) or not artifact_matches(req,file):
                 continue
-            if native_structure_evidence(prompt,[req],[file],quality_receipts)["missing"]:
+            if not _meets_structure(file,kind,expected.get(kind,{}),quality_receipts):
                 continue
             candidates[fid]=file
         # Only digest-bound and fully reviewed repairs can retire a parent.
@@ -425,14 +437,13 @@ def authoritative_artifact_selection(prompt, requirements, verified_files, quali
 
 def numeric_consistency_requirement(prompt,requirements,revisions,quality_receipts):
     """Require observed numeric consistency checks when explicitly requested."""
-    kinds={req.get("format") or req.get("filename","").rsplit(".",1)[-1].lower() for req in requirements}
+    kinds={_artifact_kind(req) for req in requirements}
     requested=("xlsx" in kinds and bool(kinds & {"document","docx","pptx","pdf"}) and isinstance(prompt,str)
         and bool(re.search(r"\b(?:cross[- ]artifact|inconsisten\w*\s+across|consisten\w*\s+across|reconcile\s+all)\b",prompt,re.I)))
     if not requested:return {"required":False,"missing":[],"verified":[]}
     selected=revisions.get("selected",[])
     def kind(item):
-        req=item["requirement"]
-        return req.get("format") or req.get("filename","").rsplit(".",1)[-1].lower()
+        return _artifact_kind(item["requirement"])
     workbooks=[item for item in selected if kind(item)=="xlsx"]
     missing=[]; verified=[]
     for target in (item for item in selected if kind(item) in ("docx","pptx","pdf","document")):

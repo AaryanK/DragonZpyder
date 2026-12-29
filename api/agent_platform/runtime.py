@@ -212,6 +212,34 @@ def model_client(*, model_override: str | None = None,
     )
 
 
+def _tool_receipt_names(messages):
+    """Classify current-turn receipts without arguments or provider output."""
+    from .tool_outcomes import tool_outcome
+    successful, failed, approvals = [], [], []
+    for message in messages:
+        if getattr(message, "type", None) != "tool":
+            continue
+        outcome = tool_outcome(message)
+        name = getattr(message, "name", None)
+        if outcome == "approval_required":
+            approvals.append(name or "unknown")
+        elif outcome != "returned":
+            failed.append(name or "unknown")
+        elif isinstance(name, str) and name:
+            successful.append(name)
+    return successful, failed, approvals
+
+
+def _receipt_counts(successful, failed, approvals):
+    return {
+        "successful_tools": successful[:80],
+        "failed_tool_count": len(failed),
+        "failed_tool_names": failed[:80],
+        "pending_approval_tool_count": len(approvals),
+        "pending_approval_tool_names": approvals[:80],
+    }
+
+
 def summarize_checkpoint_evidence(values: Any, *, termination_reason: str) -> dict:
     """Recover observable tool receipts from LangGraph's last checkpoint.
 
@@ -229,24 +257,7 @@ def summarize_checkpoint_evidence(values: Any, *, termination_reason: str) -> di
     # stopped run must not claim those earlier operations as fresh receipts.
     from .progress_guard import current_turn_messages
     messages = current_turn_messages(messages)
-    successful: list[str] = []
-    failed_names = []
-    pending_approval_names = []
-    failed = 0
-    from .tool_outcomes import tool_outcome
-    for msg in messages:
-        if getattr(msg, "type", None) != "tool":
-            continue
-        outcome=tool_outcome(msg)
-        if outcome=="approval_required":
-            pending_approval_names.append(getattr(msg,"name","") or "unknown")
-        elif outcome != "returned":
-            failed += 1
-            failed_names.append(getattr(msg,"name","") or "unknown")
-        else:
-            name = getattr(msg, "name", "")
-            if isinstance(name, str) and name:
-                successful.append(name)
+    successful, failed_names, pending_approval_names = _tool_receipt_names(messages)
     try:
         readbacks = artifact_readback_paths(messages, files)
     except (ValueError, TypeError, KeyError):
@@ -271,11 +282,7 @@ def summarize_checkpoint_evidence(values: Any, *, termination_reason: str) -> di
         "pre_dispatch_rejected": rejected_before_dispatch,
         "status": "incomplete",
         "termination_reason": termination_reason,
-        "successful_tools": successful[:80],
-        "failed_tool_count": failed,
-        "failed_tool_names": failed_names[:80],
-        "pending_approval_tool_count":len(pending_approval_names),
-        "pending_approval_tool_names":pending_approval_names[:80],
+        **_receipt_counts(successful, failed_names, pending_approval_names),
         "virtual_artifact_paths": list(files.keys())[:30],
         "artifact_readback_paths": readbacks,
         "objective_verified": False,
@@ -502,11 +509,7 @@ def summarize_agent_result(result: dict) -> dict:
     # tool-free response appear to have executed a fresh capability.
     from .progress_guard import current_turn_messages
     turn_messages = current_turn_messages(messages)
-    successful = []
-    failed_names = []
-    pending_approval_names = []
-    failures = 0
-    from .tool_outcomes import tool_outcome, unresolved_external_control, mcp_connection_request, mcp_approval_request
+    from .tool_outcomes import unresolved_external_control, mcp_connection_request, mcp_approval_request
     external_blocker = unresolved_external_control(turn_messages)
     connection_request = mcp_connection_request(turn_messages) if external_blocker=="external_connection_required" else None
     incomplete = incomplete or external_blocker is not None
@@ -521,22 +524,7 @@ def summarize_agent_result(result: dict) -> dict:
         notice = content
         content = preserve_independent_presentation(original_content, notice)
         independent_content_retained = content != notice
-    for message in turn_messages:
-        if getattr(message, "type", None) != "tool":
-            continue
-        outcome = tool_outcome(message)
-        if outcome == "approval_required":
-            # Draft/consent is a control disposition, not a failed tool call.
-            # Never credit as successful or let an unrelated return bypass approval.
-            pending_approval_names.append(getattr(message,"name","") or "unknown")
-            continue
-        if outcome != "returned":
-            failures += 1
-            failed_names.append(getattr(message,"name","") or "unknown")
-            continue
-        name = getattr(message, "name", "")
-        if isinstance(name, str) and name:
-            successful.append(name)
+    successful, failed_names, pending_approval_names = _tool_receipt_names(turn_messages)
     # Failed delivery or scheduling is not a successful final answer. Use
     # current-turn tool evidence, not the model's confident language.
     delivery_tools={"create_text_artifact","create_document_artifact","create_document_from_workspace","create_spreadsheet_artifact","computer_publish_file"}
@@ -599,11 +587,7 @@ def summarize_agent_result(result: dict) -> dict:
         ),
         "mcp_connection_request": connection_request,
         "mcp_approval_request": mcp_approval_request(turn_messages) if external_blocker=="external_approval_required" else None,
-        "successful_tools": successful[:80],
-        "failed_tool_count": failures,
-        "failed_tool_names": failed_names[:80],
-        "pending_approval_tool_count":len(pending_approval_names),
-        "pending_approval_tool_names":pending_approval_names[:80],
+        **_receipt_counts(successful, failed_names, pending_approval_names),
         "virtual_artifact_paths": artifacts,
         "artifact_readback_paths": readback_paths,
         "todos": todos,

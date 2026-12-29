@@ -499,21 +499,19 @@ async def _shared_app_join(db,principal,payload):
         return await _shared_app_read(db,principal,app_id)
 
 
-def shared_application_tools(*,owner,db_factory,authorize,durable=False):
+def shared_application_tools(*,owner,db_factory,authorize,durable=False,read_only=False):
+    """Bind selected shared-table schemas without constructing a discarded write."""
     from langchain_core.tools import tool, ToolException
-    @tool
     async def shared_applications_list()->dict:
         """List independent shared data applications that the current principal may access."""
         await authorize()
         async with db_factory() as db:
             return await _shared_app_list(db,owner)
-    @tool
     async def shared_application_get(app_id:UUID)->dict:
         """Read a shared application and its current revision. Discover ids through the list tool."""
         await authorize()
         async with db_factory() as db:
             return await _shared_app_read(db,owner,app_id)
-    @tool
     async def shared_application_update(app_id:UUID,expected_revision:int,data:SharedTable)->dict:
         """Update the independent shared table only when requested by the user and their role permits editing. Use the exact current revision; never retry a conflict without review."""
         await authorize()
@@ -524,8 +522,9 @@ def shared_application_tools(*,owner,db_factory,authorize,durable=False):
                 raise ToolException('Application write outcome unconfirmed; do not replay')
         from .effect_reconciliation import record_observation
         return await record_observation(checked,source='shared_application_readback',verified=True)
-    bound=[with_workflow_contract(t,SHARED_APPLICATION_CONTRACTS[t.name]) for t in (shared_application_get,shared_application_update)]
-    return bound if durable else [shared_applications_list,*bound]
+    functions=[shared_application_get] if read_only else [shared_application_get,shared_application_update]
+    bound=[with_workflow_contract(tool(fn),SHARED_APPLICATION_CONTRACTS[fn.__name__]) for fn in functions]
+    return bound if durable else [tool(shared_applications_list),*bound]
 
 
 class ExtensionManifest(BaseModel):

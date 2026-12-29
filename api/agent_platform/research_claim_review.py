@@ -66,7 +66,8 @@ def make_claim_inventory(text,assessments,material_claims_complete,no_external_c
         "all_material_claims_enumerated":True,"no_external_claims":no_external_claims,
         "primary_required":primary,"reviewer":"verifier_specialist","semantic_verified":False}
 
-def validate_claim_inventory(receipt,records,primary):
+def validate_claim_inventory(receipt,records,primary,*,claim_index=None):
+    """Validate against current evidence; a trusted synchronous caller may reuse its index."""
     if (not isinstance(receipt,dict) or receipt.get("reviewer")!="verifier_specialist"
             or receipt.get("all_material_claims_enumerated") is not True
             or receipt.get("semantic_verified") is not False or not _hash(receipt.get("text_sha256"))
@@ -76,7 +77,7 @@ def validate_claim_inventory(receipt,records,primary):
     refs=receipt.get("claims")
     if not isinstance(refs,list) or len(refs)>128 or receipt["no_external_claims"]!=(len(refs)==0):
         return False
-    index=research_claim_index(records)
+    index=research_claim_index(records) if claim_index is None else claim_index
     excluded=receipt.get("excluded_claims",[])
     if not isinstance(excluded,list) or len(excluded)>128 or any(not _hash(key) or key not in index or index[key]["unreviewed"] for key in excluded) or len(set(excluded))!=len(excluded):
         return False
@@ -94,14 +95,14 @@ def validate_claim_inventory(receipt,records,primary):
     return True
 
 
-def inventory_disposition_coverage(receipts,records,primary):
+def inventory_disposition_coverage(receipts,records,primary,*,claim_index=None):
     """Combine independently reviewed outputs. Unreviewed observations and
     unsupported factual assertions never become a supported claim."""
-    index=research_claim_index(records)
+    index=research_claim_index(records) if claim_index is None else claim_index
     groups={row["group_id"]:row for row in index.values()}
     supported=set();disclosed=set();excluded=set()
     for receipt in receipts:
-        if not validate_claim_inventory(receipt,records,primary):continue
+        if not validate_claim_inventory(receipt,records,primary,claim_index=index):continue
         for ref in receipt["claims"]:
             group=index[ref["claim_sha256"]]["group_id"]
             if ref.get("mapping")=="disclosed_unresolved":disclosed.add(group)

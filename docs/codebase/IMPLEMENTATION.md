@@ -281,6 +281,8 @@ Before building the graph, chat skips empty artifact metadata reads for a new co
 
 The harness selects allowed tool profiles before constructing the Computer, publication, research and native-output schemas. Reduced and full profiles retain their existing tool schemas and order. Runtime avoids specialist model construction for profiles that never bind them. These remove setup work, not authorization, storage or tool execution boundaries. See the current [change records](CHANGES.md) for local measured setup cost and test limits.
 
+Final foreground acceptance and interrupted-request recovery reuse the original objective contract's existing artifact criteria. The structure projection and revision selector share one same-file, digest-bound predicate, not a union of partial drafts. After graph settlement the synchronous research coverage, artifact/answer review and aggregate disposition checks use the same current claim index; no cross-turn or global caching. The account/shared-table binders similarly build only the authorized selected tool schemas. See the [change records](CHANGES.md) for controlled before/after processing benchmarks and limitations.
+
 ## Native renderer reliability
 
 PDF embeds DejaVu where installed and explicitly rejects uncovered glyphs;

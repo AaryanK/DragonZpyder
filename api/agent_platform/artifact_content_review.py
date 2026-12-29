@@ -382,7 +382,7 @@ def required_content_review(prompt,revisions,quality_receipts):
     return {"required":True,"missing":missing,"reviewed":reviewed,"semantic_verified":False}
 
 
-def required_artifact_research_review(prompt,revisions,quality_receipts,records,primary,required):
+def required_artifact_research_review(prompt,revisions,quality_receipts,records,primary,required,*,claim_index=None):
     from .research_claim_review import validate_claim_inventory
     result={"required":bool(required),"missing":[],"reviewed":[],"claim_count":0,"semantic_verified":False}
     if not required:return result
@@ -394,7 +394,7 @@ def required_artifact_research_review(prompt,revisions,quality_receipts,records,
         quality=quality_receipts.get(fid,{})
         inventory=quality.get("content_review",{}).get("research_review")
         if (qualified_review(quality,fid,item.get("sha256"),prompt)
-                and validate_claim_inventory(inventory,records,primary)):
+                and validate_claim_inventory(inventory,records,primary,claim_index=claim_index)):
             result["reviewed"].append(fid)
             result["claim_count"]+=len(inventory["claims"])
         else:result["missing"].append(fid)

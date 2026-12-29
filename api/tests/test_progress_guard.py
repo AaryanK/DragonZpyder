@@ -539,3 +539,23 @@ def test_production_graph_budget_accounts_for_middleware_and_keeps_model_bound(m
     assert stop_reason(state,stress_mode=False,production=True)=="step_budget_exhausted"
     monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME","staging")
     assert graph_superstep_limit()==128
+
+
+def test_completed_and_interrupted_reports_share_exact_current_turn_receipt_counts():
+    from langchain_core.messages import HumanMessage,AIMessage,ToolMessage
+    from agent_platform.runtime import summarize_agent_result,summarize_checkpoint_evidence
+    messages=[HumanMessage(content="old"),ToolMessage(name="write_file",content="old",tool_call_id="old"),
+              HumanMessage(content="new"),
+              ToolMessage(name="inspect_workflow",content='{"status":"approval_required"}',tool_call_id="review")]
+    messages.extend(ToolMessage(name="ls",content="test",tool_call_id=f"ok{i}") for i in range(85))
+    messages.extend(ToolMessage(name="read_file",content="Permission denied",tool_call_id=f"bad{i}") for i in range(83))
+    messages.append(AIMessage(content="Current answer"))
+    state={"messages":messages,"files":{}}
+    completed=summarize_agent_result(state)
+    partial=summarize_checkpoint_evidence(state,termination_reason="execution_deadline")
+    for key in ("successful_tools","failed_tool_count","failed_tool_names","pending_approval_tool_count","pending_approval_tool_names"):
+        assert completed[key]==partial[key]
+    assert partial["successful_tools"]==["ls"]*80
+    assert partial["failed_tool_count"]==83 and partial["failed_tool_names"]==["read_file"]*80
+    assert partial["pending_approval_tool_names"]==["inspect_workflow"]
+    assert partial["status"]==completed["status"]=="incomplete"

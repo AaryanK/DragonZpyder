@@ -696,3 +696,34 @@ def test_professional_visual_gate_requires_exact_complete_revision():
     assert not native_structure_evidence(prompt,req,[file],q)["missing"]
     q["artifact"]["sha256"]="b"*64
     assert native_structure_evidence(prompt,req,[file],q)["missing"]
+
+
+def test_structure_selection_reuses_requirements_and_never_combines_drafts(monkeypatch):
+    from agent_platform import execution_contract as e
+    prompt="Create an XLSX financial model with 36 months and formulas, and a 10-slide widescreen PPTX with native charts."
+    requirements=[{"format":"xlsx"},{"format":"pptx"}]
+    files=[{"filename":"model.xlsx","id":"a","sha256":"a"*64},
+           {"filename":"model.xlsx","id":"b","sha256":"b"*64},
+           {"filename":"deck.pptx","id":"c","sha256":"c"*64}]
+    quality={"a":{"structural_readback":True,"sha256":"a"*64,"populated_months":36,"monthly_formula_periods":36},
+             "b":{"structural_readback":True,"sha256":"b"*64,"formulas":100,"all_formula_results_calculated":True},
+             "c":{"structural_readback":True,"sha256":"c"*64,"slides":10,"widescreen":True,"charts":1}}
+    expected=e.explicit_native_structure(prompt,requirements)
+    assert expected=={k:v for req in requirements for k,v in e.explicit_native_structure(prompt,[req]).items()}
+    original=e.explicit_native_structure
+    calls=[]
+    def counted(*args):
+        calls.append(args)
+        return original(*args)
+    monkeypatch.setattr(e,"explicit_native_structure",counted)
+    result=e.native_structure_evidence(prompt,requirements,files,quality,expected=expected)
+    revisions=e.authoritative_artifact_selection(prompt,requirements,files,quality,expected=expected)
+    assert not calls
+    assert revisions["selected"]==[{"requirement":requirements[1],"id":"c","sha256":"c"*64}]
+    assert revisions["pending"]==[{"requirement":requirements[0],"reason":"unverified_revision"}]
+    assert {x["output"] for x in result["missing"]}=={"xlsx"}
+    quality["a"].update(formulas=1,all_formula_results_calculated=True)
+    assert not e.native_structure_evidence(prompt,requirements,files,quality,expected=expected)["missing"]
+    quality["a"]["sha256"]="d"*64
+    assert e.authoritative_artifact_selection(prompt,requirements,files,quality)==revisions
+    assert len(calls)==1

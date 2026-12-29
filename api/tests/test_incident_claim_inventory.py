@@ -51,3 +51,30 @@ def test_observed_limit_names_preserve_checkpoint_identity():
     from agent_platform.observed_limits import ObservedModelCallLimitMiddleware,ObservedToolCallLimitMiddleware
     assert ObservedModelCallLimitMiddleware(None,"supervisor",run_limit=4).name=="ModelCallLimitMiddleware"
     assert ObservedToolCallLimitMiddleware(None,"supervisor",tool_name="task",run_limit=4).name=="ToolCallLimitMiddleware[task]"
+
+
+def test_final_claim_index_reused_without_relaxing_current_evidence(monkeypatch):
+    from agent_platform import research_claim_review as review, web_research
+    claim,key,source=records()
+    inventory=review.make_claim_inventory(claim,[{"claim_sha256":key,"excerpt":claim}],True,False,source,False)
+    expected=review.inventory_disposition_coverage([inventory]*4,source,False)
+    coverage=web_research.research_claim_coverage(source,claim)
+    original=web_research.research_claim_index
+    calls=[]
+    def counted(records):
+        calls.append(records)
+        return original(records)
+    monkeypatch.setattr(review,"research_claim_index",counted)
+    monkeypatch.setattr(web_research,"research_claim_index",counted)
+    assert review.inventory_disposition_coverage([inventory]*4,source,False)==expected
+    assert len(calls)==1
+    calls.clear()
+    index=counted(source)
+    assert review.validate_claim_inventory(inventory,source,False,claim_index=index)
+    assert web_research.research_claim_coverage(source,claim,claim_index=index)==coverage
+    assert review.inventory_disposition_coverage([inventory]*4,source,False,claim_index=index)==expected
+    assert len(calls)==1
+    # Recompute on the next snapshot; there is no process/user-level cache.
+    next(iter(source.values()))["claim_observations"][0]["review"]["verdict"]="contradicted"
+    assert not review.validate_claim_inventory(inventory,source,False)
+    assert review.inventory_disposition_coverage([inventory],source,False)["supported_delivered_groups"]==0
