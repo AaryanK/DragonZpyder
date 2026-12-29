@@ -1111,7 +1111,6 @@ These entries reconcile paths added after the documented baseline; Indexed descr
 | --- | --- | --- |
 | [`api/agent_platform/modular_voice.py`](../../api/agent_platform/modular_voice.py) | Historical LiveKit room end and expiry cleanup only. | Reviewed |
 | [`api/agent_platform/migrations/20261126_modular_voice.sql`](../../api/agent_platform/migrations/20261126_modular_voice.sql) | Extend native voice session ledger for modular transport, hashed room nonce and original session authority. | Reviewed |
-| [`web/frontend/src/modular-voice.js`](../../web/frontend/src/modular-voice.js) | Connect and publish microphone, attach remote audio, receive room-scoped result events. | Reviewed |
 | [`api/tests/test_modular_voice.py`](../../api/tests/test_modular_voice.py) | Historical LiveKit room end and expiry cleanup only. | Reviewed |
 
 ## OpenRouter-only voice additions

@@ -1,5 +1,14 @@
 # Codebase change records
 
+## Repository simplification: retire unused modular browser voice adapter
+
+- `web/frontend/src/modular-voice.js`: Delete the unused 25-line LiveKit browser adapter. No tracked executable consumers, glob discovery, explicit build input or asset-copy path exists. Keep all canonical voice client paths and historical API teardown/expiry paths.
+- `web/frontend/package.json`: Remove the direct livekit-client dependency; no remaining source imports it.
+- `web/frontend/package-lock.json`: Regenerate the lock after removal; 209 to 195 package entries, removing the 14 orphaned entries, including livekit-client. No additions, retained package version, resolution or integrity changes; only the retained jose peer marker changes.
+
+Verification: fresh npm ci, production build and 66/66 frontend tests pass; all 68 generated files have byte-identical SHA-256 manifests on the same local Node toolchain. npm ls confirms livekit-client is absent. Backend room reconciliation, historical schema/migrations and Python livekit-api remain untouched. Official browser CI and live device tests remain pending.
+
+
 ## Repository simplification: shared foreground request contract
 
 - `api/agent_platform/foreground_request_contract.py`: Extract seven unchanged helpers for server-owned objective lineage, exact checkpoint turn identity, committed receipt projection and recovery quality evidence. No storage, authority or dispatch function moved; all existing validation and bounds remain.

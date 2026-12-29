@@ -457,7 +457,7 @@ Once `/dz/status` establishes routing, signed-out `/app` goes directly to `/logi
 
 ## Modular streaming voice
 
-Historical modular LiveKit/Deepgram voice is retired in this review branch. Existing provider-room teardown and expiry reconciliation remain; no new modular admission or transcript dispatch. OpenRouter is the only native session path.
+Historical modular LiveKit/Deepgram voice is retired. The unused browser adapter and its npm dependency have been removed. Existing provider-room teardown, expiry reconciliation, API dependency and historical migrations remain; no new modular admission or transcript dispatch. The browser uses the canonical session contract.
 
 ## OpenRouter-only voice (preferred gated transport)
 
