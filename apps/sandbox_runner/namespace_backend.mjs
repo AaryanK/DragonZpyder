@@ -12,6 +12,19 @@ import {coordinationScopeHash} from "./coordination.mjs";
 
 const MAX_PACKET=80*1024*1024, MAX_WORKSPACE=32_000_000, MAX_FILE=20_000_000, MAX_ENTRIES=1024;
 const HOST=/^[0-9a-f]{32}$/;
+export const OWNER_UID_MIN=2000000000, OWNER_UID_MAX=2000999999;
+export function validPhysicalUid(uid){return Number.isInteger(uid)&&(uid===10001||uid>=OWNER_UID_MIN&&uid<=OWNER_UID_MAX);}
+export async function qualifyOwnerUidRange(){
+  // The image operator reserves this range for Computer owner identities.
+  // Reject accidental host account collisions; do not modify OS accounts.
+  for(const file of ["/etc/passwd","/etc/group"]){
+    const raw=await fs.readFile(file,"utf8");
+    for(const line of raw.split("\n")){
+      const uid=Number(line.split(":")[2]);
+      if(uid>=OWNER_UID_MIN&&uid<=OWNER_UID_MAX)throw fail("Reserved Computer UID range overlaps a host account");
+    }
+  }
+}
 const fail=(message,statusCode=503)=>Object.assign(new Error(message),{statusCode});
 export function namespaceId(host,rawScope){
   if(!HOST.test(host||""))throw fail("Invalid namespace service identity");
@@ -69,16 +82,17 @@ export function validateSnapshot(entries){
   }
   return entries;
 }
-export async function runNamespace(input,{timeoutSeconds=90,ownerDisk=null,onStart=null}={}){
+export async function runNamespace(input,{timeoutSeconds=90,ownerDisk=null,physicalUid=10001,onStart=null}={}){
   if(Boolean(ownerDisk)!==(input?.persistent===true))throw fail("Namespace disk mode mismatch");
+  if(!validPhysicalUid(physicalUid)||physicalUid!==10001&&!ownerDisk)throw fail("Invalid physical namespace identity");
   const raw=Buffer.from(JSON.stringify(input));
   if(raw.length>MAX_PACKET)throw fail("Namespace request exceeds bound");
   if(!Number.isInteger(timeoutSeconds)||timeoutSeconds<10||timeoutSeconds>515)throw fail("Invalid namespace deadline");
   return new Promise((resolve,reject)=>{
     // GNU timeout is a separate watchdog. bwrap ties guest PID 1 to its
     // parent's lifetime. Closing the PID namespace kills all descendants.
-    const child=spawn("/usr/bin/python3",["-I","-B","-S","/opt/dz-namespace-launch.py",String(process.pid),String(timeoutSeconds),...namespaceArgs(ownerDisk)],
-      {uid:10001,gid:10001,detached:true,shell:false,stdio:["pipe","pipe","pipe"],
+    const child=spawn("/usr/bin/python3",["-I","-B","-S","/opt/dz-namespace-launch.py",String(process.pid),String(timeoutSeconds),String(physicalUid),...namespaceArgs(ownerDisk)],
+      {uid:physicalUid,gid:physicalUid,detached:true,shell:false,stdio:["pipe","pipe","pipe"],
        env:{PATH:"/usr/bin:/bin",LANG:"C.UTF-8"}});
     if(typeof onStart==="function"&&child.pid){
       try{const info=parseProcessStat(readFileSync("/proc/"+child.pid+"/stat","utf8"));if(info)onStart({pid:child.pid,start:info.start});}catch{}
@@ -217,7 +231,8 @@ export async function qualifyPersonalDisk(key){
   if(!info.isFile()||info.isSymbolicLink()||info.uid!==0||(info.mode&0o077)||info.nlink!==1||info.size!==64||
       await fs.readFile(marker,"utf8")!==fingerprint)throw fail("Personal disk identity key mismatch");
 }
-export async function preparePersonalDisk(ownerKey){
+export async function preparePersonalDisk(ownerKey,physicalUid=10001){
+  if(!validPhysicalUid(physicalUid))throw fail("Invalid owner physical identity");
   if(!/^[0-9a-f]{64}$/.test(ownerKey))throw fail("Invalid personal disk identity");
   const parent=path.join(OWNERS,ownerKey),work=path.join(parent,"work");
   await trustedDirectory(parent,{create:true});
@@ -230,18 +245,21 @@ export async function preparePersonalDisk(ownerKey){
   // Concurrent first-use calls can safely finish the same directory setup.
   const before=await fs.lstat(work);
   if(!before.isDirectory()||before.isSymbolicLink())throw fail("Personal disk mount source invalid");
-  if(before.uid===0&&before.gid===0)await fs.chown(work,10001,10001);
+  if(before.uid===0&&before.gid===0)await fs.chown(work,physicalUid,physicalUid);
   const info=await fs.lstat(work);
-  if(!info.isDirectory()||info.isSymbolicLink()||info.uid!==10001||info.gid!==10001)throw fail("Personal disk mount source invalid");
+  if(!info.isDirectory()||info.isSymbolicLink()||info.uid!==physicalUid||info.gid!==physicalUid||
+      physicalUid!==10001&&(info.mode&0o077))throw fail("Personal disk owner mismatch; migration required");
   return work;
 }
 
 export class NamespaceComputerBackend{
-  constructor({host,coordination,execute=runNamespace,maxSessions=1,personalFilesKey=null,prepareDisk=preparePersonalDisk}={}){
+  constructor({host,coordination,execute=runNamespace,maxSessions=1,personalFilesKey=null,prepareDisk=preparePersonalDisk,ownerUids=false}={}){
     if(!HOST.test(host||"")||!coordination||!Number.isInteger(maxSessions)||maxSessions<1||maxSessions>8)throw fail("Namespace service configuration unavailable");
     this.host=host;this.db=coordination;this.executeNamespace=execute;this.boot=crypto.randomUUID();
     if(personalFilesKey!==null&&(!Buffer.isBuffer(personalFilesKey)||personalFilesKey.length!==32))throw fail("Personal filesystem key unavailable");
     this.personalFilesKey=personalFilesKey;this.prepareDisk=prepareDisk;
+    if(typeof ownerUids!=="boolean"||ownerUids&&(!personalFilesKey||typeof coordination.ownerIdentity!=="function"))throw fail("Owner UID policy unavailable");
+    this.ownerUids=ownerUids;
     this.longCommandsEnabled=process.env.DRAGONZPYDER_COMPUTER_DURABLE_LONG_COMMANDS_ENABLED==="1";
     this.maxDeadline=process.env.DRAGONZPYDER_COMPUTER_EXTENDED_COMMANDS_ENABLED==="1"?120:60;
     this.maxSessions=maxSessions;this.sessions=new Map();this.busy=new Set();this.creating=new Set();this.activeRoots=new Map();
@@ -257,13 +275,21 @@ export class NamespaceComputerBackend{
     // Every real boot runs the same namespace, interpreter, browser and cleanup
     // gates; only redundant scientific-library imports are omitted.
     await qualifyNamespace(this.executeNamespace,{fullPackages});
+    if(this.ownerUids){
+      await qualifyOwnerUidRange();
+      await this.db.initOwnerIdentities();
+    }
     if(this.personalFilesKey)await qualifyStage("personal_disk",async()=>{
       await qualifyPersonalDisk(this.personalFilesKey);
       // Fixed synthetic qualification, not a user workload. Never inspect
       // guest files on the host. Test direct sharing and owner separation.
       const ids=[crypto.randomBytes(32).toString("hex"),crypto.randomBytes(32).toString("hex")];
-      const disks=await Promise.all(ids.map(id=>this.prepareDisk(id)));
-      const run=(disk,code)=>this.executeNamespace({tool:"python.exec",arguments:{code,timeout_seconds:15},persistent:true},{ownerDisk:disk,timeoutSeconds:40});
+      // Synthetic random owner directories share the allocator, but never
+      // reuse an identity that could still have accessible files.
+      const uids=await Promise.all(ids.map(id=>this.ownerUids?this.db.ownerIdentity(id):10001));
+      if(this.ownerUids&&uids[0]===uids[1])throw fail("Distinct physical identities required");
+      const disks=await Promise.all(ids.map((id,index)=>this.prepareDisk(id,uids[index])));
+      const run=(disk,code)=>this.executeNamespace({tool:"python.exec",arguments:{code,timeout_seconds:15},persistent:true},{ownerDisk:disk,physicalUid:uids[disks.indexOf(disk)],timeoutSeconds:40});
       const verifyOutput=(result,expected)=>{
         if(result?.persistent!==true||result.cleanup!==true||result.packet?.ok!==true||
            result.packet.result?.exit_code!==0||result.packet.result.stdout.trim()!==expected)
@@ -367,16 +393,20 @@ export class NamespaceComputerBackend{
     const execution = ["terminal.exec","python.exec"].includes(tool)?{execution_id:crypto.randomUUID(),
       ...(args.shell_id?{shell_id:args.shell_id}:{})}:{};
     try{
+      let ownerDisk=null,physicalUid=10001;
+      if(session.ownerKey){
+        physicalUid=this.ownerUids?await this.db.ownerIdentity(session.ownerKey):10001;
+        ownerDisk=await this.prepareDisk(session.ownerKey,physicalUid);
+      }
       try{token=await this.db.beginNamespaceTool(id,hash,this.boot);}
       catch(error){if(error?.statusCode===409)console.warn("DZ_NAMESPACE_CONFLICT stage=coordination_begin");throw error;}
       const started=performance.now();
       let result;
       const timeoutSeconds=Math.max(90,(args.timeout_seconds??30)+30);
       if(session.ownerKey){
-        const ownerDisk=await this.prepareDisk(session.ownerKey);
         // No owner-wide lock, filesystem snapshot, or restore/capture cycle.
         // Each invocation has its own PID namespace and private temporary state.
-        result=await this.executeNamespace({tool,arguments:args,persistent:true},{ownerDisk,timeoutSeconds,
+        result=await this.executeNamespace({tool,arguments:args,persistent:true},{ownerDisk,physicalUid,timeoutSeconds,
           onStart:root=>this.activeRoots.set(id,{...root,owner:session.ownerKey})});
       }else{
         result=await this.executeNamespace({tool,arguments:args,workspace:session.workspace},{timeoutSeconds});

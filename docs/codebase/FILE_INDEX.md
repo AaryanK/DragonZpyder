@@ -1089,6 +1089,8 @@ These entries reconcile paths added after the documented baseline; Indexed descr
 | [`apps/sandbox_runner/mcp_runner.mjs`](../../apps/sandbox_runner/mcp_runner.mjs) | Fixed private signed MCP host dispatch with distinct UID, limits and no user Computer session. | CI/live pending |
 | [`apps/sandbox_runner/mcp_runner.test.mjs`](../../apps/sandbox_runner/mcp_runner.test.mjs) | Fixed-operation and bounded receipt regression tests. | CI pending |
 | [`apps/sandbox_runner/namespace_entry.mjs`](../../apps/sandbox_runner/namespace_entry.mjs) | Fail-closed qualification and namespace-only entrypoint | Source; live qualification pending |
+| [`apps/sandbox_runner/COMPUTER_RUNTIME_REFACTOR.md`](../../apps/sandbox_runner/COMPUTER_RUNTIME_REFACTOR.md) | Development refactor security, benchmark and acceptance matrix | Draft qualification |
+| [`apps/sandbox_runner/multishell_qualification.mjs`](../../apps/sandbox_runner/multishell_qualification.mjs) | Exact-image ten-command, two-owner Linux namespace qualification | Credential-free CI |
 | [`apps/sandbox_runner/namespace_backend.mjs`](../../apps/sandbox_runner/namespace_backend.mjs) | Bounded native Linux namespace execution and qualification | Source; live qualification pending |
 | [`apps/sandbox_runner/namespace_guest.py`](../../apps/sandbox_runner/namespace_guest.py) | Private PID-1 guest supervisor and snapshot handling | Source; live qualification pending |
 | [`apps/sandbox_runner/namespace_launch.py`](../../apps/sandbox_runner/namespace_launch.py) | Fixed parent-death watchdog launcher | Source; live qualification pending |

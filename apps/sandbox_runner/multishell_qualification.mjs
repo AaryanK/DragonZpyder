@@ -3,15 +3,19 @@
 // not a mocked namespace or a shared persistent PID supervisor.
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
-import {qualifyPersonalDisk,preparePersonalDisk,personalFilesIdentity,runNamespace} from "./namespace_backend.mjs";
+import fs from "node:fs/promises";
+import {qualifyPersonalDisk,preparePersonalDisk,personalFilesIdentity,runNamespace,OWNER_UID_MIN,qualifyOwnerUidRange} from "./namespace_backend.mjs";
 if(process.env.DRAGONZPYDER_NAMESPACE_QUALIFY_ONLY!=="1")throw new Error("Dedicated qualification only");
 const key=Buffer.alloc(32,0x42);
 await qualifyPersonalDisk(key);
 const scope={scopeKind:"personal",principalId:"multishell-alice",clientSessionId:"qualification-one"};
-const owners=await Promise.all([scope,{...scope,principalId:"multishell-bob"}].map(s=>preparePersonalDisk(personalFilesIdentity(s,key))));
+await qualifyOwnerUidRange();
+const physicalUids=[OWNER_UID_MIN,OWNER_UID_MIN+1];
+const owners=await Promise.all([scope,{...scope,principalId:"multishell-bob"}].map((s,i)=>preparePersonalDisk(personalFilesIdentity(s,key),physicalUids[i])));
+for(let owner=0;owner<2;owner++)assert.equal((await fs.stat(owners[owner])).uid,physicalUids[owner]);
 const run=async (owner,tool,args)=>{
   const begin=performance.now();
-  const receipt=await runNamespace({tool,arguments:args,persistent:true},{ownerDisk:owners[owner],timeoutSeconds:60});
+  const receipt=await runNamespace({tool,arguments:args,persistent:true},{ownerDisk:owners[owner],physicalUid:physicalUids[owner],timeoutSeconds:60});
   assert.equal(receipt.cleanup,true);
   assert.equal(receipt.persistent,true);
   assert.equal(receipt.packet.ok,true);
@@ -34,7 +38,7 @@ for i in $(seq 1 120); do
   sleep .1
 done
 test "$(find dz-multishell -maxdepth 1 -name 'ready-*' -type f | wc -l)" -eq 5
-/usr/bin/python3 -c "from pathlib import Path; import os; assert all(Path('dz-multishell/ready-'+str(i)).read_text().startswith('${owner}-') for i in range(5)); print(os.readlink('/proc/self/ns/pid')); print(os.readlink('/proc/self/ns/mnt')); print(os.readlink('/proc/self/ns/net')); argv=Path('/proc/1/cmdline'); assert b'/dz-computer-data/owners/' not in argv.read_bytes() if os.access(argv,os.R_OK) else True"
+/usr/bin/python3 -c "from pathlib import Path; import os; assert os.getuid()==10001 and os.getgid()==10001; assert all(Path('dz-multishell/ready-'+str(i)).read_text().startswith('${owner}-') for i in range(5)); print(os.readlink('/proc/self/ns/pid')); print(os.readlink('/proc/self/ns/mnt')); print(os.readlink('/proc/self/ns/net')); argv=Path('/proc/1/cmdline'); assert b'/dz-computer-data/owners/' not in argv.read_bytes() if os.access(argv,os.R_OK) else True"
 node -e "console.log('node-ok')"
 printf '%s' "${owner}-${shell}" >&2`;
   return run(owner,"terminal.exec",{command,timeout_seconds:22,shell_id:crypto.randomUUID()}).then(({result,ms})=>({owner,shell,result,ms}));
@@ -50,6 +54,11 @@ for(const {owner,shell,result} of settled){
 }
 for(const ids of namespaces)assert.equal(ids.size,10);
 const duration=performance.now()-start;
+// The trusted qualification process reads only synthetic fixture ownership.
+for(let owner=0;owner<2;owner++)for(let shell=0;shell<5;shell++){
+  const info=await fs.stat(owners[owner]+"/dz-multishell/ready-"+shell);
+  assert.equal(info.uid,physicalUids[owner]);assert.equal(info.gid,physicalUids[owner]);
+}
 const [timed,peer]=await Promise.all([
   run(0,"terminal.exec",{command:"sleep 5",timeout_seconds:1}),
   run(1,"terminal.exec",{command:"sleep 2; printf peer-finished",timeout_seconds:8})
@@ -65,4 +74,4 @@ for(let owner=0;owner<2;owner++){
 const times=settled.map(x=>x.ms).sort((a,b)=>a-b);
 console.log(JSON.stringify({qualification:"ten-independent-namespace-shells",count:10,owners:2,
   wall_ms:Math.round(duration),median_ms:Math.round((times[4]+times[5])/2),p95_ms:Math.round(times[9]),
-  private_pid_namespaces:10,private_mount_namespaces:10,private_network_namespaces:10,selective_timeout:true}));
+  private_pid_namespaces:10,private_mount_namespaces:10,private_network_namespaces:10,distinct_physical_uids:2,consistent_virtual_uid:true,selective_timeout:true}));

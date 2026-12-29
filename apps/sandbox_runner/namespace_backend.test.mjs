@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
-import {namespaceArgs,namespaceId,validateSnapshot,NamespaceComputerBackend,personalFilesIdentity,qualifyNamespace} from "./namespace_backend.mjs";
+import {namespaceArgs,namespaceId,validateSnapshot,NamespaceComputerBackend,personalFilesIdentity,qualifyNamespace,validPhysicalUid,OWNER_UID_MIN,OWNER_UID_MAX} from "./namespace_backend.mjs";
 import {openCoordination,coordinationScopeHash} from "./coordination.mjs";
 import {parseScope} from "./scope.mjs";
 const host="0123456789abcdef0123456789abcdef";
@@ -334,4 +334,22 @@ test("core startup keeps every live namespace and browser gate without full pack
     await assert.rejects(qualifyNamespace(failing.run,{fullPackages:false}),/qualification failed/);
     assert.equal(failing.calls(),stage+1);
   }
+});
+
+test("owner identity range is dedicated and rejects arbitrary host IDs",()=>{
+  for(const uid of [10001,OWNER_UID_MIN,OWNER_UID_MAX])assert.equal(validPhysicalUid(uid),true);
+  for(const uid of [0,10000,10002,OWNER_UID_MIN-1,OWNER_UID_MAX+1,"2000000000"])assert.equal(validPhysicalUid(uid),false);
+  assert.throws(()=>new NamespaceComputerBackend({host,coordination:{},ownerUids:true}));
+});
+
+test("durable owner UIDs are stable across connections and distinct under concurrent allocation",{skip:!process.env.DZ_RUNNER_TEST_DSN},async()=>{
+  const one=openCoordination(process.env.DZ_RUNNER_TEST_DSN),two=openCoordination(process.env.DZ_RUNNER_TEST_DSN);
+  const a=crypto.randomBytes(32).toString("hex"),b=crypto.randomBytes(32).toString("hex");
+  try{
+    await Promise.all([one.initOwnerIdentities(),two.initOwnerIdentities()]);
+    const [x,y,z]=await Promise.all([one.ownerIdentity(a),two.ownerIdentity(a),two.ownerIdentity(b)]);
+    assert.equal(x,y);assert.notEqual(x,z);assert.ok(validPhysicalUid(x)&&validPhysicalUid(z));
+    assert.equal(await one.ownerIdentity(b),z);
+    await assert.rejects(two.ownerIdentity("other"),{statusCode:503});
+  }finally{await Promise.all([one.close(),two.close()]);}
 });

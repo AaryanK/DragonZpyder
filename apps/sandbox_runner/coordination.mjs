@@ -37,6 +37,30 @@ export function openCoordination(dsn) {
           updated_at timestamptz NOT NULL DEFAULT clock_timestamp())`;
       });
     },
+    async initOwnerIdentities() {
+      // Optional v2 identity allocator. Never recycle an assigned UID: a
+      // dormant owner disk still contains files with that physical identity.
+      await sql.begin(async tx=>{
+        await tx`SELECT pg_advisory_xact_lock(739184524::bigint)`;
+        await tx`CREATE SEQUENCE IF NOT EXISTS dz_computer_owner_uid_seq
+          AS integer START 2000000000 MINVALUE 2000000000 MAXVALUE 2000999999 NO CYCLE`;
+        await tx`CREATE TABLE IF NOT EXISTS dz_computer_owner_uid (
+          owner_key text PRIMARY KEY CHECK(owner_key ~ '^[0-9a-f]{64}$'),
+          physical_uid integer UNIQUE NOT NULL CHECK(physical_uid BETWEEN 2000000000 AND 2000999999))`;
+      });
+    },
+    async ownerIdentity(ownerKey) {
+      if(typeof ownerKey!=="string"||!(/^[0-9a-f]{64}$/).test(ownerKey))throw unavailable();
+      return sql.begin(async tx=>{
+        await tx`SELECT pg_advisory_xact_lock(hashtextextended(${ownerKey},739184524))`;
+        const [existing]=await tx`SELECT physical_uid FROM dz_computer_owner_uid WHERE owner_key=${ownerKey}`;
+        if(existing)return existing.physical_uid;
+        const [allocated]=await tx`INSERT INTO dz_computer_owner_uid(owner_key,physical_uid)
+          VALUES(${ownerKey},nextval('dz_computer_owner_uid_seq')::int) RETURNING physical_uid`;
+        if(!allocated)throw unavailable();
+        return allocated.physical_uid;
+      });
+    },
     async createNamespace(id,scopeHash,boot,profile,ttl,maxSessions=1) {
       // Shared host capacity across overlapping boots. Idle expired sessions
       // have no guest processes. Never reclaim running or uncertain work.

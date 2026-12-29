@@ -1,5 +1,27 @@
 # Codebase change records
 
+## 2026-12-29 — Computer runtime consolidation (development qualification)
+
+- `.github/workflows/cpu-workstation.yml`: Add the exact-image credential-free ten-shell two-owner qualification without widening runtime or production limits.
+- `api/agent_platform/computer_admission.py`: Derive opt-in parallel shell admission from existing owner and global budgets; normalize presentation labels out of replay identity.
+- `api/agent_platform/computer_run.py`: Admit independent named foreground shell operations, fence duplicates, preserve existing default tool schema and wait for signed child cleanup.
+- `api/agent_platform/run_telemetry.py`: Record fixed output-budget and launch failure categories without retaining user payloads.
+- `api/tests/test_computer_readiness.py`: Exercise five independent admitted child leases, duplicate label rejection, cleanup waiting and structured failure classification.
+- `apps/sandbox_runner/computer_tool.py`: Enforce namespace Landlock, protect helper receipts, bound both output pipes, and report advisory changed-source syntax diagnostics.
+- `apps/sandbox_runner/coordination.mjs`: Add optional durable non-recycled owner UID mapping under transaction locks, with a reserved bounded sequence.
+- `apps/sandbox_runner/namespace_backend.mjs`: Keep exact owner disk binding, stage opt-in physical identity allocation, generate command IDs and correlate process roots with resource samples.
+- `apps/sandbox_runner/namespace_backend.test.mjs`: Check reserved UID range, fail-closed owner mode, and durable distinct owner UID allocation across PostgreSQL connections.
+- `apps/sandbox_runner/namespace_guest.py`: Prepare a synthetic protected canary, verify it after all descendants exit and preserve typed pre-dispatch policy failure.
+- `apps/sandbox_runner/namespace_launch.py`: Validate trusted physical identity, seal mount arguments in a memfd, and maintain fixed UID drop and parent-death watchdog.
+- `apps/sandbox_runner/resource_telemetry.mjs`: Aggregate trusted allocation-root process RSS and CPU ticks with PID reuse checks and no owner or command disclosure.
+- `apps/sandbox_runner/resource_telemetry.test.mjs`: Exercise anonymous grouped resource accounting and stale PID identity rejection.
+- `apps/sandbox_runner/scope.mjs`: Accept only canonical UUID presentation labels on scoped foreground shell commands; retain authority and deadline validation.
+- `apps/sandbox_runner/scope.test.mjs`: Reject invalid shell labels, other tool labels and unauthorized background activity.
+- `apps/sandbox_runner/server.mjs`: Keep new physical UID policy operator opt-in and fail closed without owner disk support.
+- `apps/sandbox_runner/test_runtime_expansion.py`: Test exact small output, bounded output flood, launch errno, sealed descriptors, syntax diagnostics and Landlock failure behavior.
+- `apps/sandbox_runner/multishell_qualification.mjs`: Qualify ten concurrent independent namespaces, two physical UIDs, shared authorized workspaces, virtual UID, and selective timeout in disposable image CI.
+
+
 ## Lean Computer startup and bounded native document dispatch
 
 - `.github/workflows/cpu-workstation.yml`: Run the full image qualification and an independent fresh container with the exact core startup profile; retain existing extended and persistent qualification.

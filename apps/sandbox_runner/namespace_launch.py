@@ -36,10 +36,14 @@ def sealed_bwrap_arguments(options):
 
 
 def main():
-    if os.getuid() != 10001 or len(sys.argv) < 4:
+    if len(sys.argv) < 5:
         raise SystemExit(70)
     parent = int(sys.argv[1])
     seconds = int(sys.argv[2])
+    physical_uid = int(sys.argv[3])
+    if (physical_uid != 10001 and not 2000000000 <= physical_uid <= 2000999999
+            or os.getuid() != physical_uid or os.getgid() != physical_uid):
+        raise SystemExit(70)
     if not 10 <= seconds <= 515 or os.getppid() != parent:
         raise SystemExit(71)
     libc = ctypes.CDLL(None, use_errno=True)
@@ -49,7 +53,7 @@ def main():
     # again to close the race where it dies before PR_SET_PDEATHSIG is installed.
     if libc.prctl(1, signal.SIGKILL, 0, 0, 0) or os.getppid() != parent:
         raise SystemExit(72)
-    args = sys.argv[3:]
+    args = sys.argv[4:]
     boundary = args.index("--")
     options, command = args[:boundary], args[boundary+1:]
     if command != ["/usr/bin/python3", "-I", "-B", "-S", "/opt/dz-namespace-guest.py"]:

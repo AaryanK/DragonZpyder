@@ -44,7 +44,8 @@ const personalFilesEnabled=process.env.DRAGONZPYDER_COMPUTER_PERSISTENT_FILES_EN
 const personalFilesKey=process.env.DRAGONZPYDER_COMPUTER_WORKSPACE_KEY||"";
 if(personalFilesEnabled&&(runnerMode!=="namespace"||!/^[0-9a-fA-F]{64}$/.test(personalFilesKey)))throw new Error("Personal filesystem configuration invalid");
 const namespaceRuntime=runnerMode==="namespace"?new NamespaceComputerBackend({
-  host:process.env.DRAGONZPYDER_NAMESPACE_HOST_ID,coordination,maxSessions:Number(process.env.DRAGONZPYDER_NAMESPACE_MAX_SESSIONS??"1"),personalFilesKey:personalFilesEnabled?Buffer.from(personalFilesKey,"hex"):null}):null;
+  host:process.env.DRAGONZPYDER_NAMESPACE_HOST_ID,coordination,maxSessions:Number(process.env.DRAGONZPYDER_NAMESPACE_MAX_SESSIONS??"1"),personalFilesKey:personalFilesEnabled?Buffer.from(personalFilesKey,"hex"):null,
+  ownerUids:process.env.DRAGONZPYDER_COMPUTER_OWNER_UIDS_ENABLED==="1"}):null;
 
 let cachedTemplate = null;
 let templateWarmPromise = null;
