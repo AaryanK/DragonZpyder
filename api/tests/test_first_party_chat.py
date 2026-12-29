@@ -142,6 +142,14 @@ def test_history_filters_internal_messages_and_restores_owner_outputs(monkeypatc
     assert result["workflow_results"] == []
 
 
+def test_history_projection_retains_first_party_compatibility_names():
+    from agent_platform import chat_history_projection
+
+    for name in ("_restore_ledger_answers", "_attach_history_progress",
+                 "_attach_history_artifacts", "_attach_history_source_evidence"):
+        assert getattr(native, name) is getattr(chat_history_projection, name)
+
+
 def test_source_evidence_history_requires_unique_answer_and_receipt():
     hash_value = "a"*64
     rows = [{"role":"assistant","content":"unique"},{"role":"assistant","content":"repeat"},{"role":"assistant","content":"repeat"},{"role":"assistant","content":"ambiguous"},{"role":"user","content":"unique"}]

@@ -1,5 +1,14 @@
 # Codebase change records
 
+## Repository simplification: committed chat history projection
+
+- `api/agent_platform/chat_history_projection.py`: Extract the four unchanged history projection helpers from first-party chat; preserve exact committed-request and answer ambiguity handling, bounded user-visible receipt data, ready-artifact allowlist and privacy filters. Inputs must already be owner-scoped; no authentication, DB access, inference, tool execution or authority added.
+- `api/agent_platform/first_party_chat.py`: Keep the same native HTTP route, owner checks, ledger queries, calls and private compatibility names while delegating projection to the dedicated module.
+- `api/tests/test_first_party_chat.py`: Assert the old module names are aliases of the new projection functions; retain existing exact-match, privacy, ready-file, progression and recovery fixtures.
+
+Verification: 10 selected history cases passed on the parent checkout; AST equality of all four moved definitions and all other router nodes; 198 tests passed and one PostgreSQL-dependent case skipped across first-party chat, ledger, authentication dependencies and titles after the move. Full official CI and deployed qualification remain pending. No provider calls or production changes.
+
+
 
 ## Repository simplification: retired title-matching helpers
 

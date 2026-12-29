@@ -6,6 +6,8 @@ Reduced Personal chat can bind direct native UTF-8 publication for an explicitly
 
 Operational telemetry correlates DAG waves and opaque attempts, measures Fish realtime voice boundaries and authenticates cached Computer resource evidence without changing execution authority. See the [implementation flow](../../docs/codebase/IMPLEMENTATION.md#operational-telemetry-and-incident-evidence).
 
+Committed conversation history projection lives in [chat_history_projection.py](chat_history_projection.py). The first-party HTTP router retains owner validation and storage queries; the projection restores exact committed answers and bounded evidence without executing tools or granting access.
+
 Foreground chat reuses the optional ingress collector through ledger reservation, journal initialization, execution and response readiness; rejected and replayed requests do not append a new owner-bound execution attempt.
 
 > **Canonical direction:** Read [Universal Harness V4](../../docs/universal-harness-v4.md) and [repository instructions](../../AGENTS.md) before implementing or modifying the harness. The following staged-integration notes preserve historical setup and test evidence; they are not a current deployment inventory. The V4 plan owns the target architecture and acceptance sequence.
