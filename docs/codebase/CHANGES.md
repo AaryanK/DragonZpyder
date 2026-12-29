@@ -1,5 +1,11 @@
 # Codebase change records
 
+
+## Repository simplification: retired title-matching helpers
+
+- `api/agent_platform/conversation_titles.py`: Remove the unreferenced private `_lexically_grounded` and its sole dependency `_topic_words`. Current title review uses the existing shape, length, normalization and privacy checks, not lexical overlap. Exact tracked-repository search found no outside callers (including tests, docs and configuration). No change to the active validation, ownership, metering or persistence fences.
+- Verification: static AST equivalence after excluding the two removed definitions; focused provider-free title behavior and syntax checks; maintained documentation gate. Full API and PostgreSQL CI remain required before merge.
+
 ## Lean Computer startup and bounded native document dispatch
 
 - `.github/workflows/cpu-workstation.yml`: Run the full image qualification and an independent fresh container with the exact core startup profile; retain existing extended and persistent qualification.

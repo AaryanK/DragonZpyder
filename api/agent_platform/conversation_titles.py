@@ -265,20 +265,6 @@ def seed_title(message: str) -> TitleSeed:
     return TitleSeed(fallback,semantic_input=semantic,refinable=_ambiguous(semantic))
 
 
-def _topic_words(value):
-    return {w.rstrip("s") for w in _normalized_words(value) if len(w)>=4 and w not in {"what","which","please","would","could","should","about","with","from","help","question","want","need","know","this","that","your","have"}}
-
-
-def _lexically_grounded(title,source):
-    left,right=_topic_words(title),_topic_words(source)
-    if left&right or any(len(a)>=5 and len(b)>=5 and a[:4]==b[:4] for a in left for b in right):return True
-    if _language(source)=="zh":
-        bigrams=lambda text:{text[i:i+2] for i in range(len(text)-1) if all("\u3400"<=c<="\u9fff" for c in text[i:i+2])}
-        return bool(bigrams(title)&bigrams(source))
-    if _language(source) in {"ar","ne"}:return bool({w for w in _normalized_words(title)&_normalized_words(source) if len(w)>=2})
-    return False
-
-
 def _review_generated_title(value: object,seed: TitleSeed) -> tuple[str|None,str]:
     if not isinstance(value,str):return None,"nontext"
     title=unicodedata.normalize("NFKC",value).strip()
