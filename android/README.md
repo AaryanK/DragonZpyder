@@ -14,7 +14,7 @@ The GitHub Actions Android APK workflow checks the cookie and route contracts, b
 
 ## Runtime capability boundaries
 - First-party: password login, Google login/signup, user-scoped encrypted session, profile, Personal Agent and its conversation history, explicit selection of existing authorized MCP accounts.
-- Compatibility: legacy email signup/verification/reset, Discord device ticket flow (only if advertised by backend), AI Mesh chat and supported media, account/session/workspace views, legacy/Kernel approvals and workflow listing.
+- Compatibility: legacy email signup/verification/reset, historical Discord device ticket redemption (callback only; no Android UI launcher), AI Mesh chat and supported media, account/session/workspace views, legacy/Kernel approvals and workflow listing.
 - First-party voice, Mesh, email recovery, Discord mobile handoff, and task/approval management are **not** exposed by the current server contract. Never send legacy credentials or call legacy routes in first-party mode. Use the website to authorize new MCP accounts; native selection uses only opaque connection aliases.
 - Camera capture uses a dedicated non-exported FileProvider, sampled decoding, and bounded upload. Prior attachment payloads are not resent automatically; context omission is disclosed.
 

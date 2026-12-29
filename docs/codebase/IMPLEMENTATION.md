@@ -702,6 +702,10 @@ Operator-supplied Hatchet inspection reports 19 successful and 6 failed legacy r
 
 Remove the Personal wake/controller module and legacy schedule/execute functions from graph and goal modules. Preserve schema definitions for isolated fixture setup and existing records; status/cancellation no longer execute schema DDL or depend on retired scheduling flags. Both legacy binding modes expose only historical tools. Historical graph integrity, signed account validation and cross-owner isolation retain regression coverage. Native workflow authority and existing historical record states are unchanged. No deployment or live migration; recheck scheduler immediately before coordinated rollout.
 
+## Android compatibility cleanup
+
+The Android sign-in/signup UI exposes Google, not Discord. The unused outgoing Discord launcher chain and readiness APIs are removed; the manifest callback, single-use state/PKCE verification, ticket redemption methods and server endpoints remain for historical compatibility. Conversation browsing continues through the Compose drawer and existing open/read flow, not the former dialog or TextView navigation row.
+
 ## Canonical request authentication extraction (ported from #300)
 
 Operator-issued app, legacy, route-scoped agent and separate admin bearer checks live in [auth/service.py](../../api/auth/service.py). The gateway imports the exact existing checks; caller-specific route policies, admin routes, delegated grants, service-specific worker checks and browser principal resolution remain separate. The unused generic boolean gateway authorization wrapper is removed.

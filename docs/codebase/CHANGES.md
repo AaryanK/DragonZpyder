@@ -1,5 +1,13 @@
 # Codebase change records
 
+## Repository simplification: unreachable Android compatibility UI
+
+- `android/app/src/main/java/xyz/dragonzpyder/android/MainActivity.java`: Delete five unreferenced or transitively unreachable methods: startDiscordSignIn, startBrowserProvider, startLegacyDiscordSignIn, navRow and showHistory (56 lines). The current login/signup tests intentionally expose only Google; active conversation navigation uses NativeChatView/DragonNavigationRow and open. No manifest, OAuth intent entry, state/PKCE callback validation, redemption, account isolation, or navigation action changed.
+- `android/app/src/main/java/xyz/dragonzpyder/android/DragonApi.java`: Remove the two package-private readiness probes browserProviderAvailable and discordMobileAvailable (13 lines) whose only callers were the deleted launch paths. Keep both first-party and legacy ticket redemption and all other route/authentication behavior.
+
+Verification: repository-wide exact-name and reflection/XML callback search found no remaining executable references. Tree-sitter Java parses all tracked Android Java files; both edited classes parse before/after and every retained method/constructor/field declaration is byte-identical. Existing instrumented ProviderSignInUiTest asserts only Google visible on login/signup and only Discord callback registered; NativeNavigationDrawerTest covers the active drawer and conversation navigation. Existing two Python APK alignment fixture tests pass (not an APK build). Android SDK/Gradle and javac unavailable locally; exact-commit APK, lint, unit and both API 36/API 26 emulator tests must qualify in the existing Android APK PR workflow. No Android release, production flags or deployment.
+
+
 ## Repository simplification: private gateway service authentication boundary
 
 - `api/auth/service.py`: Move exact caller_identity and admin_authorized implementations out of the composition root. Preserve route restriction and feature gate for the dedicated agent token, legacy and configured app resolution, length and constant-time checks, and independent admin secret. No browser, OIDC or delegated authority is inferred.
