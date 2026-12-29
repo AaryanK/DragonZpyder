@@ -390,6 +390,8 @@ reports the observed gateway subtotal and missing costs, not a settled total.
 
 ## Inference failure recovery
 
+[harness_middleware.py](../../api/agent_platform/harness_middleware.py) owns the run-local middleware factories for discovery caching, context compaction, correlated tool dispatch, output sizing and bounded provider recovery. [harness.py](../../api/agent_platform/harness.py) retains graph construction, capability gates and exact middleware ordering. Existing import names are compatibility exports.
+
 The supervisor middleware may retry a classified transient provider invocation
 once under the same gateway identity and deadline, without replaying tools.
 Exhausted first-party provider failures use exact-turn checkpoint recovery,

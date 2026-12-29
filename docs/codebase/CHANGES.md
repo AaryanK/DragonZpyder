@@ -1,5 +1,14 @@
 # Codebase change records
 
+## Repository simplification: graph middleware ownership
+
+- `api/agent_platform/harness_middleware.py`: Relocate seven unchanged factories for the run-local pure discovery cache, inference-only compaction, early gateway summary, correlated dispatch, adaptive output schedule, compact action step and bounded inference recovery. The module has no graph builder, checkpoint ownership or independent capability grants.
+- `api/agent_platform/harness.py`: Keep the previous import names as compatibility exports; both graph builders, specialist middleware order, capability gates, configured budgets, retry and no-replay behavior are unchanged.
+- `api/tests/test_harness_v2.py`: Verify all seven compatibility names resolve to their single implementation.
+
+Verification: all seven moved function ASTs, both graph builders and all other existing definitions remain identical. The new module imports without loading the graph builder or Deep Agents. Ruff F401/F841 clean. Parent six provider-free suites: 150 passed; after relocation, 151 passed including the new compatibility test. Two additional parent PostgreSQL restart cases could not run without DRAGONZPYDER_BUDGET_TEST_DSN; exact-commit CI qualification pending. Harness builder 1,522 to 1,206 lines; moved code is not counted as deleted.
+
+
 ## Repository simplification: retire unused modular browser voice adapter
 
 - `web/frontend/src/modular-voice.js`: Delete the unused 25-line LiveKit browser adapter. No tracked executable consumers, glob discovery, explicit build input or asset-copy path exists. Keep all canonical voice client paths and historical API teardown/expiry paths.

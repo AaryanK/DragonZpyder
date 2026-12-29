@@ -344,6 +344,17 @@ def test_parallel_guard_cannot_be_bypassed_by_a_budget_claim_env(monkeypatch):
         ))
 
 
+def test_harness_middleware_has_one_implementation_for_existing_imports():
+    from agent_platform import harness, harness_middleware
+
+    for name in (
+        "reuse_pure_discovery", "compact_duplicate_research", "early_gateway_compaction",
+        "correlated_tool_dispatch", "adaptive_output_schedule",
+        "compact_foreground_action_step", "bounded_inference_recovery",
+    ):
+        assert getattr(harness, name) is getattr(harness_middleware, name)
+
+
 def test_workflow_engine_guide_reports_only_bound_names_and_never_grants():
     import asyncio
     from types import SimpleNamespace

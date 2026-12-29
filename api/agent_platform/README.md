@@ -1,5 +1,7 @@
 # DragonZpyder agent platform — universal harness
 
+The [graph builders](harness.py) construct the canonical Deep Agents graph. [Run-local middleware](harness_middleware.py) owns discovery caching, inference-only compaction, dispatch tracing and bounded recovery; the builders retain existing ordering and authorization.
+
 Reduced chat may bind the existing native document renderer for explicit PDF/DOCX/XLSX/PPTX deliverables, in addition to text. Use Computer for actual execution, workspace operations and unsupported requirements; native structural evidence is not visual acceptance.
 
 Reduced Personal chat can bind direct native UTF-8 publication for an explicitly requested standalone artifact. Production voice daily session-start policy is independently configurable, with uncapped defaults and unchanged active-session/provider controls.
