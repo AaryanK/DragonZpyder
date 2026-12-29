@@ -295,7 +295,7 @@ WORKFLOW_READS=frozenset({"discover_events","discover_workflow_tools","inspect_w
 
 def personal_process_identity(name,args):
     """Match only directly mapped computer operations, not composite tool guesses."""
-    from .computer_run import _path
+    from .computer_contract import workspace_path as _path
     try:
         if name=="computer_shell":
             tool="terminal.exec"; value={"command":args["command"],"cwd":_path(args.get("cwd",".")),
@@ -329,7 +329,7 @@ def personal_process_state(rows,backend):
 async def reconcile_personal_write(db,*,owner,parent,row,args,authorize,transport):
     """Read exactly the previously requested file; never replay its mutation."""
     import hashlib
-    from .computer_run import _path
+    from .computer_contract import workspace_path as _path
     from .computer_admission import admitted_run,ComputerAdmissionPolicy
     from .computer_artifacts import verify_bytes
     from .first_party_chat import _conversation_db

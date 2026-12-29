@@ -160,6 +160,7 @@ Reviewed entries are source-inspected summaries; indexed entries are navigation 
 - [computer_admission.py](computer_admission.py): Transactional per-owner/global VM exposure holds and unresolved cleanup fences.
 - [computer_artifacts.py](computer_artifacts.py): Import selected authorized files, publish verified VM exports and inspect same-run rendered images through authorized media.
 - [computer_run.py](computer_run.py): Lazy scoped VM allocation, bounded pre-dispatch capacity wait, per-call authority, deadlines, serialization and cleanup receipts.
+- [computer_contract.py](computer_contract.py): Shared path and receipt validators for run lifecycle, filesystem, artifact/media transfer and recovery; no filesystem access or capability grant.
 - Reviewed authoring procedures now live in [file_skills.py](file_skills.py); the experimental shadow classifier and provider transport are retired.
 - [execution_contract.py](execution_contract.py): Shared bounded execution and exact current-turn checkpoint identification.
 - [first_party_chat.py](first_party_chat.py): Bind native chat request ledger to selected MCP, artifact, computer, media and workflow capabilities, configured model and exact recovery while preserving login independence.

@@ -13,7 +13,8 @@ import json
 from uuid import UUID, uuid5
 
 from . import artifacts
-from .computer_run import ComputerRun, ComputerReceiptFailure, computer_receipt_error_code, _path
+from .computer_run import ComputerRun
+from .computer_contract import ComputerReceiptFailure, computer_receipt_error_code, workspace_path as _path
 
 
 def verify_bytes(packet, *, path, maximum=artifacts.MAX_BYTES):

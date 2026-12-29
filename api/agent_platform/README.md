@@ -8,6 +8,8 @@ Reduced Personal chat can bind direct native UTF-8 publication for an explicitly
 
 Operational telemetry correlates DAG waves and opaque attempts, measures Fish realtime voice boundaries and authenticates cached Computer resource evidence without changing execution authority. See the [implementation flow](../../docs/codebase/IMPLEMENTATION.md#operational-telemetry-and-incident-evidence).
 
+The [Computer contract](computer_contract.py) owns path normalization and authenticated runner receipt interpretation independently of allocation. The [run lifecycle](computer_run.py) retains trusted scope, per-call authorization, budget, dispatch and cleanup.
+
 The [foreground request contract](foreground_request_contract.py) owns objective lineage, stable server-derived turn identity and exact checkpoint/ledger projections, including recovered artifact evidence. The router and foreground recovery worker use the same functions; storage, authority verification and dispatch remain with those callers.
 
 Committed conversation history projection lives in [chat_history_projection.py](chat_history_projection.py). The first-party HTTP router retains owner validation and storage queries; the projection restores exact committed answers and bounded evidence without executing tools or granting access.

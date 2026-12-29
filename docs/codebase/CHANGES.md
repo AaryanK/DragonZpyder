@@ -1,5 +1,20 @@
 # Codebase change records
 
+## Repository simplification: shared Computer path and receipt contract
+
+- `api/agent_platform/computer_contract.py`: Relocate exact physical workspace path normalization, fixed receipt error/hint classifications and the transfer failure exception. Canonical workspace_path replaces the private spelling while preserving return/error behavior; the module neither allocates nor accesses files.
+- `api/agent_platform/computer_run.py`: Re-export old _path, receipt classification and failure class names, retain unchanged run/dispatch/tool definitions and diagnostic logger. Remove unused typing.Any import (no tracked consumers).
+- `api/agent_platform/computer_artifacts.py`: Import receipt and path helpers directly; ComputerRun remains the authorized transport.
+- `api/agent_platform/computer_filesystem.py`: Import receipt classifier directly; retain the admitted filesystem backend.
+- `api/agent_platform/effect_reconciliation.py`: Import the path validator directly for reconciliation; no changed effect evidence or retry.
+- `api/agent_platform/foreground_recovery.py`: Use the same validator directly in both recovery paths; owner, checkpoint and dispatch fencing remain unchanged.
+- `api/agent_platform/media_composition.py`: Import the same validator without importing the run lifecycle; sandbox media program and bounds unchanged.
+- `api/tests/test_computer_readiness.py`: Verify old imports and direct consumers share the same exact implementation/class identity.
+- `.github/workflows/scoped-sandbox-runner.yml`: Include the new Computer contract path in the existing PR runner qualification filter; no change to isolation checks or deploy behavior.
+
+Verification: parent 403 passed/12 disposable-PostgreSQL skipped; after move 404 passed/same 12 skipped (one new compatibility test), across ten Computer, artifact, media, workflow, gateway, ledger and harness suites. Three relocated definitions are AST-identical except the canonical path name; fixed maps and all other run definitions unchanged. Contract import loads neither lifecycle nor transport. Ruff F401/F841 clean in contract and run. Existing sandbox runner npm test: 32 passed/3 PostgreSQL-only skipped; Python runtime expansion: 8 passed. Preserve both configured namespace snapshot rollback and Railway-VM compatibility paths, which remain referenced and qualified by tests. No live allocation, deploy, or provider spend authorized. Exact-commit CI pending.
+
+
 ## Repository simplification: graph middleware ownership
 
 - `api/agent_platform/harness_middleware.py`: Relocate seven unchanged factories for the run-local pure discovery cache, inference-only compaction, early gateway summary, correlated dispatch, adaptive output schedule, compact action step and bounded inference recovery. The module has no graph builder, checkpoint ownership or independent capability grants.

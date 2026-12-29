@@ -189,7 +189,7 @@ def native_reconcilers(db,*,workspace=None):
         import io,zipfile
         from . import artifacts
         from .computer_workspace_recovery import validate_archive
-        from .computer_run import _path
+        from .computer_contract import workspace_path as _path
         validate_archive(workspace)
         args=attempt.args
         with zipfile.ZipFile(io.BytesIO(workspace)) as archive:

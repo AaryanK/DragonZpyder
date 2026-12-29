@@ -5,6 +5,7 @@ on:
       - 'apps/sandbox_runner/**'
       - 'api/agent_platform/computer.py'
       - 'api/agent_platform/computer_run.py'
+      - 'api/agent_platform/computer_contract.py'
       - 'api/agent_platform/computer_artifacts.py'
       - 'api/agent_platform/office_visual_render.py'
       - 'api/tests/test_office_visual_render.py'

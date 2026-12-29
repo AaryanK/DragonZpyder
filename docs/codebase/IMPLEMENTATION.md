@@ -2,6 +2,8 @@
 
 ## Lean Computer startup and bounded native document dispatch
 
+The shared [Computer contract](../../api/agent_platform/computer_contract.py) normalizes physical workspace paths and classifies authenticated runner receipts, separate from [run admission/dispatch](../../api/agent_platform/computer_run.py). Artifact, filesystem, media and recovery callers consume it directly. Compatibility imports remain in the run module; neither this contract nor its use widens scope, grants local access, or retries uncertain effects.
+
 Explicit authenticated reduced foreground output obligations can expose `create_text_artifact`, `create_document_artifact`, or both according to requested formats. The existing bounded renderer supports PDF, DOCX, XLSX and PPTX and rechecks the owner before render and publication; readback and structural quality evidence remain authoritative. Computer stays lazy and available for real execution, unsupported formats/layouts and workspace changes. This is not a universal classifier or proof of production model choice.
 
 Live startup uses the fixed core offline probe without scientific package imports. It retains runtime namespace identity, inherited socket policy in the real interpreters and shell descendant, cross-user and Chromium/localhost execution, descendant cleanup, snapshot handoff/rollback, personal disk and concurrent guest gates. Dedicated exact-image CI still runs full package smoke and also the core profile in a fresh container. Existing startup stage timing is unchanged in wire shape; profile is separately logged. No preemptive paid warm calls, extra services, resource limit or sleep policy changes. Production latency and cost comparison remain unverified.
