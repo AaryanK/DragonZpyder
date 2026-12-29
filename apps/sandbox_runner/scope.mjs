@@ -51,6 +51,9 @@ export function parseToolArguments(tool, value, maxDeadline=60) {
   if ("timeout_seconds" in value &&
       (!Number.isInteger(value.timeout_seconds) || value.timeout_seconds < 1 || value.timeout_seconds > maxDeadline))
     fail("Invalid tool deadline");
+  if ("shell_id" in value && (tool !== "terminal.exec" || typeof value.shell_id !== "string" ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value.shell_id)))
+    fail("Invalid shell identifier");
   const result = {...value};
   if (["terminal.exec","python.exec"].includes(tool)) result.timeout_seconds = value.timeout_seconds ?? 30;
   if (Buffer.byteLength(JSON.stringify(result)) > 25*1024*1024) fail("Tool arguments exceed policy",413);

@@ -23,7 +23,7 @@ SAFE = frozenset({"ls","glob","grep","read_file","write_file","edit_file",
     "select_capabilities","read_execution_receipt","inspect_workspace_document","verify_artifact_consistency","load_file_skill","load_authoring_skill","surface_web_describe","describe_workflow_engine"})
 OUTPUTS = frozenset({"create_text_artifact","create_document_artifact","create_document_from_workspace",
     "create_spreadsheet_artifact","computer_publish_file","generate_image","generate_speech"})
-COMPUTER_LOCAL=frozenset({"computer_shell","computer_python","computer_read_file","computer_write_file",
+COMPUTER_LOCAL=frozenset({"computer_shell","computer_cancel_shell","computer_python","computer_read_file","computer_write_file",
     "computer_list_files","computer_search_files","computer_import_attachment","computer_inspect_attachment",
     "computer_read_pdf_page"})
 REMOTE_FILE_TOOLS=frozenset({"ls","glob","grep","read_file","write_file","edit_file"})

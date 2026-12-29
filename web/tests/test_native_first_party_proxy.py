@@ -235,6 +235,8 @@ def test_native_capability_proxy_methods_preserve_origin_and_route(monkeypatch):
         ("GET", "/v2/personal/computer/sessions"),
         ("POST", "/v2/personal/computer/reclaim"),
         ("POST", "/v2/personal/computer/command"),
+        ("POST", "/v2/personal/computer/command/cancel"),
+        ("POST", "/v2/personal/computer/browser-preview"),
         ("GET", "/internal/mcp/actions"),
         ("POST", "/internal/mcp/actions/" + identity + "/approve"),
     ]

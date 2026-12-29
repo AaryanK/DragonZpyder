@@ -331,6 +331,23 @@ def test_real_postgres_operational_projections():
             assert native[0]["validation_phase"]=="handler" and native[0]["error_code"]=="native_history_limit_invalid"
             assert native[1]["validation_field"] is None and native[1]["validation_rule"] is None and native[1]["validation_phase"] is None
             assert "private" not in str(native)
+            shell_rows={"status":"incomplete","execution_telemetry":{"boundary_events":[
+                {"stage":"computer_execute","outcome":"failed","sequence":1,"operation_id":"d"*32,
+                 "error_code":"computer_output_limit","stdout_bytes":65537,"exit_status":-1,
+                 "computer_execution_ref":"e"*32,"stderr":"PRIVATE","failure_evidence":"supervisor_output_budget"},
+                {"stage":"computer_cancel","outcome":"confirmed","sequence":2,"operation_id":"d"*32,
+                 "error_code":"computer_shell_cancelled","computer_execution_ref":"e"*32,
+                 "cancellation_state":"cancelled","cleanup_confirmed":True,"shell_id":"PRIVATE"},
+                {"stage":"memory_retrieval","outcome":"returned","sequence":3,"stdout_bytes":1,
+                 "failure_evidence":"output_hint","computer_execution_ref":"e"*32}]}}
+            await db.execute("UPDATE dz_first_party_chat_requests SET response=$2::jsonb WHERE request_id=$1",rid,json.dumps(shell_rows))
+            shell=await db.fetch(BOUNDARY_EVENTS,rid)
+            assert shell[0]["error_code"]=="computer_output_limit" and shell[0]["stdout_bytes"]==65537
+            assert shell[0]["exit_status"] is None and shell[0]["failure_evidence"]=="supervisor_output_budget"
+            assert shell[1]["error_code"]=="computer_shell_cancelled" and shell[1]["cleanup_confirmed"] is True
+            assert shell[1]["cancellation_state"]=="cancelled" and shell[1]["computer_execution_ref"]=="e"*32
+            assert shell[2]["stdout_bytes"] is None and shell[2]["computer_execution_ref"] is None
+            assert "PRIVATE" not in str(shell)
             await db.execute("UPDATE dz_first_party_chat_requests SET response=$2::jsonb WHERE request_id=$1",rid,response)
             scoped=await db.fetch(SCOPED_EXECUTION_LIMITS,rid)
             assert len(scoped)==2 and all(r["configured"]==12 and r["observed_consumed"]==3 for r in scoped)

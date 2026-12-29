@@ -617,6 +617,7 @@ class AgentRuntime:
     def __init__(self) -> None:
         self._stack = AsyncExitStack()
         self._checkpointer = None
+        self._personal_store = None
 
     async def start(self) -> None:
         if os.getenv("DRAGONZPYDER_AGENTS_ENABLED") != "1":
@@ -648,6 +649,10 @@ class AgentRuntime:
                 AsyncPostgresSaver.from_conn_string(dsn)
             )
             await self._checkpointer.setup()
+            if os.getenv("DRAGONZPYDER_HARNESS_STORE_ENABLED") == "1":
+                from langgraph.store.postgres.aio import AsyncPostgresStore
+                self._personal_store = await self._stack.enter_async_context(AsyncPostgresStore.from_conn_string(dsn))
+                await self._personal_store.setup()
         except BaseException:
             # Setup failure or cancellation must not strand an opened DB pool.
             # Keep the original failure, even if cleanup itself fails.
@@ -660,6 +665,7 @@ class AgentRuntime:
     async def close(self) -> None:
         await self._stack.aclose()
         self._checkpointer = None
+        self._personal_store = None
 
     async def run_report(self, *, service_id: str, thread_id: str, prompt: str,
                          recover_partial_on_failure: bool = False,

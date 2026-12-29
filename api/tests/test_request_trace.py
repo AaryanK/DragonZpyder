@@ -237,6 +237,15 @@ def test_trace_manual_migration_owner_projection_and_retention(monkeypatch):
                 rows=await scoped.fetch(REQUEST_TRACE_EVENTS,rid)
                 assert rows[0]["tool_name"] is None and rows[0]["operation_id"] is None
                 assert "secret" not in str(rows[0])
+                # Verify computer-only numeric/enum projection and cross-stage rejection.
+                await scoped.execute("""UPDATE dz_request_trace_events SET stage='computer_cancel',
+                    metadata='{"cancellation_state":"cancelled","cleanup_confirmed":true,"computer_execution_ref":"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee","stdout_bytes":65537,"launch_errno":999999999999,"shell_id":"PRIVATE"}'::jsonb""")
+                shell=await scoped.fetch(REQUEST_TRACE_EVENTS,rid)
+                assert json.loads(shell[0]["metadata_json"])=={
+                    "cancellation_state":"cancelled","cleanup_confirmed":True,
+                    "computer_execution_ref":"e"*32,"stdout_bytes":65537}
+                await scoped.execute("UPDATE dz_request_trace_events SET stage='tool_dispatch'")
+                assert json.loads((await scoped.fetch(REQUEST_TRACE_EVENTS,rid))[0]["metadata_json"])=={}
                 # Title observation is supplementary, request-fenced and never stores arbitrary title text.
                 await scoped.execute("UPDATE dz_first_party_chat_requests SET status='completed',response='{}'::jsonb WHERE owner_id=$1 AND request_id=$2",owner,rid)
                 monkeypatch.setenv("DRAGONZPYDER_TITLE_TRACE_CANDIDATE_ENABLED","1")
@@ -370,3 +379,41 @@ def test_lifecycle_timings_share_clock_and_observation_is_fail_open():
     assert len(trace.rows())==2
     trace.record=lambda *args,**kwargs: (_ for _ in ()).throw(RuntimeError("storage issue"))
     trace.lifecycle("response_ready")
+
+
+def test_computer_execution_and_cancellation_receipts_are_distinct_private_evidence(monkeypatch):
+    monkeypatch.setenv("DRAGONZPYDER_STRUCTURED_TRACE_ENABLED","1")
+    telemetry=RunTelemetry()
+    execution=str(uuid4())
+    operation=uuid4().hex
+    private="PRIVATE-SHELL-LABEL-COMMAND-FILE"
+    telemetry.record_boundary("computer_execute","failed",operation_id=operation,
+        error_code="computer_output_limit",computer_receipt={
+            "execution_id":execution,"shell_id":private,"stderr":private,"command":private,
+            "stdout_bytes":65537,"stderr_bytes":0,"duration_ms":12.4,
+            "output_limit_exceeded":True,"output_budget_bytes":65536,
+            "failure_evidence":"supervisor_output_budget","launch_errno":-1,
+            "diagnostic_files_checked":False})
+    telemetry.record_computer_receipt("computer_cancel","confirmed",
+        {"state":"cancelled","cancelled":True,"cleanup_confirmed":True,"execution_id":execution,
+         "shell_id":private},operation_id=operation,error_code="computer_shell_cancelled")
+    snapshot=telemetry.snapshot(status="incomplete")
+    boundaries=snapshot["boundary_events"]
+    assert [row["stage"] for row in boundaries]==["computer_execute","computer_cancel"]
+    first,last=boundaries
+    assert first["stdout_bytes"]==65537 and first["process_duration_ms"]==12
+    assert first["failure_evidence"]=="supervisor_output_budget"
+    assert last["cancellation_state"]=="cancelled" and last["cleanup_confirmed"] is True
+    assert first["computer_execution_ref"]==last["computer_execution_ref"]==execution.replace("-","")
+    assert first["operation_id"]==last["operation_id"]==operation
+    assert private not in str(boundaries) and "launch_errno" not in first and "diagnostic_files_checked" not in first
+    trace=telemetry.trace.rows()
+    assert [r["stage"] for r in trace if r["stage"] in {"computer_execute","computer_cancel"}]==["computer_execute","computer_cancel"]
+    assert private not in str(trace)
+    assert trace[-1]["metadata"]["cleanup_confirmed"] is True
+
+    # An arbitrary other stage cannot introduce the computer-specific fields.
+    telemetry.record_boundary("model_context","returned",computer_receipt={"stdout_bytes":1})
+    # A direct trace call must also enforce the stage-specific metadata policy.
+    telemetry.trace.record("model_context","returned",metadata={"stdout_bytes":1,"computer_execution_ref":execution.replace("-","")})
+    assert not telemetry.trace.rows()[-1]["metadata"]

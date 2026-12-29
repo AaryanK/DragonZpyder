@@ -16,6 +16,7 @@ import re
 import secrets
 import time
 from urllib.parse import urlsplit
+from uuid import UUID
 
 import httpx
 from service_trace_hooks import traced_operation
@@ -112,7 +113,7 @@ class ComputerTransport:
             if parent and len(receipt)<=256 and hmac.compare_digest(proof,self._signature(
                     ("dz-runner-trace-v1\n"+nonce+"\n"+str(response.status_code)+"\n"+receipt).encode())):
                 tid,pid,sid,kind,elapsed,sha,deploy=receipt.split(".")
-                if parent[3:35]==tid and parent[36:52]==pid and kind in {"allocation","cleanup","status","operation","reconciliation","mcp"}:
+                if parent[3:35]==tid and parent[36:52]==pid and kind in {"allocation","cleanup","cancel","status","operation","reconciliation","mcp"}:
                     item=event("computer",tid,sid,pid,"computer."+kind,"returned",
                                duration_ms=int(elapsed),status=response.status_code)
                     item.update(deployed_sha=sha or None,deployment_id=deploy or None)
@@ -421,6 +422,37 @@ class ScopedComputerTransport(ComputerTransport):
                 or not isinstance(result.get("output"),dict)):
             raise RuntimeError("Personal process receipt unconfirmed")
         return result["output"]
+
+    @traced_operation("computer.cancel")
+    async def cancel_personal_shell(self, *, scope: ComputerScope, shell_id: str) -> dict:
+        """Cancel only an exact signed, owner-scoped foreground execution."""
+        if (not self.personal_files or not self.backend.startswith("namespace:")
+                or not isinstance(scope, ComputerScope) or scope.kind != "personal"):
+            raise ValueError("Personal shell cancellation not authorized")
+        if not isinstance(shell_id, str) or str(UUID(shell_id)) != shell_id:
+            raise ValueError("Invalid shell identifier")
+        allocation_id = namespace_allocation_id(scope,self.backend)
+        result=await self._call("POST",f"/v2/computer/sessions/{allocation_id}/cancel-shell",
+                                {"scope":scope.wire(),"shell_id":shell_id},timeout=17)
+        if not isinstance(result,dict) or set(result)-{"state","cancelled","cleanup_confirmed","execution_id"}:
+            raise RuntimeError("Shell cancellation receipt invalid")
+        state=result.get("state")
+        if (state not in {"cancelled","already_completed","not_active","unconfirmed"}
+                or type(result.get("cancelled")) is not bool or type(result.get("cleanup_confirmed")) is not bool
+                or result["cancelled"] != (state=="cancelled")
+                or result["cleanup_confirmed"] != (state in {"cancelled","already_completed"})):
+            raise RuntimeError("Shell cancellation receipt inconsistent")
+        execution_id=result.get("execution_id")
+        if state in {"cancelled","already_completed"} or execution_id is not None:
+            if not isinstance(execution_id,str) or str(UUID(execution_id))!=execution_id:
+                raise RuntimeError("Shell cancellation execution identity unconfirmed")
+        try:
+            from service_telemetry import checkpoint
+            checkpoint("computer.cancel","cancelled" if result["cancelled"] else "returned" if result["cleanup_confirmed"] else "unconfirmed")
+        except Exception:
+            # Optional tracing must not alter a verified cancellation receipt.
+            pass
+        return result
 
     async def destroy_authorized(self, sandbox_id: str, *, scope: ComputerScope) -> dict:
         self._session(sandbox_id, scope)

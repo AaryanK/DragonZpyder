@@ -613,13 +613,12 @@ def bounded_inference_recovery(telemetry=None):
 from .mcp_primitive import MCP_PRIMITIVE_NAMES, unified_mcp_tool
 
 
-def build_computer_harness(model, checkpointer, *, computer_run=None, computer_artifacts=None, telemetry=None, delegated_tools=None, workflow_tools=None, workflow_observe=None, workflow_discover=None, research_source_records=None, research_source_persist=None, memory_tools=None, product_tools=None, media_run=None, client_surface=None, native_admission=None, attachment_tools=None, native_output_tools=None, native_presentation_only=False):
+def build_computer_harness(model, checkpointer, *, computer_run=None, computer_artifacts=None, telemetry=None, delegated_tools=None, workflow_tools=None, workflow_observe=None, workflow_discover=None, research_source_records=None, research_source_persist=None, memory_tools=None, product_tools=None, media_run=None, client_surface=None, native_admission=None, attachment_tools=None, native_output_tools=None, native_presentation_only=False, personal_store=None, storage_authorize=None):
     """Compose the single-agent Personal profile over an admitted workspace."""
     from langchain.agents.middleware import wrap_model_call, wrap_tool_call
     from langchain_core.messages import ToolMessage
     from .computer_run import ComputerRun, computer_tools
     from .computer_artifacts import ComputerArtifacts, computer_artifact_tools
-    from .computer_filesystem import ComputerFilesystem
 
     if computer_run is not None and not isinstance(computer_run, ComputerRun):
         raise ValueError("Trusted computer run required")
@@ -629,7 +628,7 @@ def build_computer_harness(model, checkpointer, *, computer_run=None, computer_a
         raise ValueError("Artifact binding must belong to the authorized computer run")
 
     tools = [item for item in computer_tools(computer_run)
-             if item.name in {"computer_python", "computer_shell"}] if computer_run is not None else []
+             if item.name in {"computer_python", "computer_shell", "computer_cancel_shell"}] if computer_run is not None else []
     if computer_artifacts is not None:
         tools.extend(item for item in computer_artifact_tools(computer_artifacts)
                      if item.name in {"computer_import_attachment", "computer_publish_file"})
@@ -732,9 +731,22 @@ def build_computer_harness(model, checkpointer, *, computer_run=None, computer_a
         if name not in allowed or name in media_denials() or (name not in independent_names and (computer_run is None or computer_run.failure_code)):
             return ToolMessage(content="This tool is unavailable for this request.",
                                name=name, tool_call_id=request.tool_call["id"], status="error")
+        if computer_artifacts is not None:
+            args=request.tool_call.get("args") or {}
+            path=args.get("file_path",args.get("path"))
+            if name in {"computer_python","computer_shell"} or (
+                    name in VIRTUAL_TOOLS and isinstance(path,str)
+                    and ".." not in path.split("/") and (path=="/workspace" or path.startswith("/workspace/"))):
+                try:
+                    await computer_artifacts.stage_inputs()
+                except Exception:
+                    return ToolMessage(content="Selected input staging unconfirmed. Workspace operation was not dispatched; inspect the failure before retrying.",
+                        name=name,tool_call_id=request.tool_call["id"],status="error")
         return await handler(request)
 
     checkpoint_state = StateBackend()
+    from .harness_storage import PersonalFilesystem
+    filesystem=PersonalFilesystem(computer_run, state=checkpoint_state, store=personal_store, authorize=storage_authorize)
     limit = PRODUCTION_MODEL_TURNS if os.getenv("RAILWAY_ENVIRONMENT_NAME") == "production" else 16
     if telemetry is not None and hasattr(telemetry, "record_scoped_limits"):
         native_limits = {name + "_calls": 3 for name in {"memory_search", "user_history_search", "user_chats_search"} & native_names}
@@ -836,6 +848,7 @@ def build_computer_harness(model, checkpointer, *, computer_run=None, computer_a
         if len(research_tools) == 2:
             prompt += " web_search may automatically read sources. Use web_fetch only for exact search-returned or retained URLs; distinguish successfully read, cached and unread evidence. Never bypass source grants via Computer."
     if computer_run is not None:
+        prompt += "\n/scratch is checkpoint-local text, not a shell directory. " + (" /notes is explicitly authorized durable owner-scoped text, not a shell directory or saved-memory record. Save notes only at the user’s request; use new filenames." if personal_store is not None else "")
         prompt += (
             "\nUse built-in file tools under /workspace. A file there is the same file "
             "at the corresponding relative path in computer_python or computer_shell. "
@@ -871,12 +884,12 @@ def build_computer_harness(model, checkpointer, *, computer_run=None, computer_a
         system_prompt=prompt, subagents=[],
         permissions=[
             FilesystemPermission(operations=["read"], paths=["/"], mode="allow"),
-            FilesystemPermission(operations=["read", "write"], paths=["/workspace", "/workspace/**"], mode="allow"),
+            FilesystemPermission(operations=["read", "write"], paths=["/workspace", "/workspace/**", "/scratch", "/scratch/**", *(["/notes", "/notes/**"] if personal_store is not None else [])], mode="allow"),
             FilesystemPermission(operations=["read", "write"], paths=["/**"], mode="deny"),
         ],
         middleware=[
             *early_gateway_compaction(model, checkpoint_state),
-            FilesystemMiddleware(backend=ComputerFilesystem(computer_run), tools=list(VIRTUAL_TOOLS),
+            FilesystemMiddleware(backend=filesystem, tools=list(VIRTUAL_TOOLS),
                                  tool_token_limit_before_evict=None, offload_binary_content=False),
             single_agent_tools, allow_workspace_dispatch, correlated_tool_dispatch(telemetry),
             failure_aware_tool_strategy(), stop_repeating_agent,

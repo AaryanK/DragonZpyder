@@ -71,3 +71,17 @@ if (receipt?.cleanup !== true || result?.exit_code !== 0 ||
   console.log(result.stdout);
   console.log("DZ_WORKSTATION_QUALIFIED imports=pass manim_cairo=pass tex=pass decode=pass");
 }
+
+// Exact API-generated synthetic static Chromium program, passed only by the
+// credential-free CI workflow. No user input or URL is read by this probe.
+if(process.env.DZ_STATIC_BROWSER_PREVIEW_FIXTURE){
+  const preview=await runNamespace({tool:"python.exec",arguments:{
+    code:process.env.DZ_STATIC_BROWSER_PREVIEW_FIXTURE,timeout_seconds:30},workspace:[]},{timeoutSeconds:55});
+  const result=preview?.packet?.result;
+  const bytes=Buffer.from(result?.stdout?.trim()||"","base64");
+  if(preview?.cleanup!==true||result?.exit_code!==0||result?.stdout_truncated||
+     bytes.length<33||bytes.length>1048576||bytes.subarray(0,8).toString("hex")!=="89504e470d0a1a0a"||
+     bytes.readUInt32BE(16)!==960||bytes.readUInt32BE(20)!==640)
+    throw new Error("Static Chromium snapshot qualification failed");
+  console.log("DZ_STATIC_BROWSER_PREVIEW_QUALIFIED 960x640");
+}

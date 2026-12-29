@@ -822,12 +822,77 @@ function ApprovalDrawer({embedded=false,onClose}={}){
 }
 
 // A real availability projection, not an emulated terminal or invented VM metrics.
-function ComputerCommandPanel({session,available}){
+function ComputerCommandPanel({session,available,cancellationEnabled}){
  const [command,setCommand]=React.useState(""),[busy,setBusy]=React.useState(false),[receipt,setReceipt]=React.useState(null),[error,setError]=React.useState("");
+ const [stopping,setStopping]=React.useState(false),[stopNotice,setStopNotice]=React.useState(""),[stopConfirmed,setStopConfirmed]=React.useState(false);
  const inflight=React.useRef(null);
- React.useEffect(()=>{setCommand("");setReceipt(null);setError("");setBusy(false);return()=>{inflight.current?.abort();inflight.current=null;};},[session]);
- const execute=async e=>{e.preventDefault();if(inflight.current||!available||!command.trim()||!window.crypto?.randomUUID)return;const c=new AbortController(),id=window.crypto.randomUUID();inflight.current=c;setBusy(true);setReceipt(null);setError("");try{const r=await requestJson("/dz/v2/personal/computer/command",{method:"POST",body:{command_id:id,command,timeout_seconds:30},signal:c.signal});if(r.command_id!==id||typeof r.cleanup_confirmed!=="boolean"||!["returned","duplicate_or_capacity_rejected","execution_unconfirmed"].includes(r.outcome))throw Error("Unconfirmed command");if(!c.signal.aborted&&workspaceState.session===session)setReceipt(r);}catch(e){if(!c.signal.aborted&&workspaceState.session===session)setError("Command outcome is unknown. Check computer status before retrying; it may already have executed.");}finally{if(inflight.current===c){inflight.current=null;if(!c.signal.aborted)setBusy(false);}}};
- return <section className="v4-product-card fe15-terminal" aria-label="Isolated command console"><h3>Command console</h3><p>Run a shell command directly in isolated compute, with existing capacity and budget controls. Each command is bounded to 30 seconds. No interactive PTY or host access; files persist only when the configured runtime supports it.</p><form onSubmit={execute}><label>Shell command<textarea spellCheck={false} maxLength={16000} value={command} onChange={e=>setCommand(e.target.value)} placeholder="printf 'Hello from DragonZpyder\\n'"/></label><button type="submit" disabled={!available||busy||!command.trim()}>{busy?"Running…":"Run command"}</button></form>{error&&<p role="alert">{error}</p>}{receipt&&<section aria-label="Command result"><p>{receipt.outcome==="returned"?"Command returned":receipt.outcome==="duplicate_or_capacity_rejected"?"Admission rejected":"Execution unconfirmed"}{Number.isInteger(receipt.exit_code)?" · Exit "+receipt.exit_code:""} · {receipt.cleanup_confirmed?"Cleanup confirmed":"Cleanup not confirmed"}</p>{receipt.timed_out&&<p>Command timed out.</p>}{["stdout","stderr","output"].filter(k=>typeof receipt[k]==="string"&&receipt[k]).map(k=><div key={k}><strong>{k}</strong><pre>{receipt[k]}</pre></div>)}</section>}</section>;
+ // A navigation or a Stop action must not abort the command HTTP request or imply that its process stopped.
+ React.useEffect(()=>{setCommand("");setReceipt(null);setError("");setBusy(false);setStopping(false);setStopNotice("");setStopConfirmed(false);return()=>{inflight.current=null;};},[session]);
+ const active=o=>inflight.current===o&&workspaceState.session===session;
+ const release=o=>{if(active(o)&&o.terminal&&!o.stopping)inflight.current=null;};
+ const execute=async e=>{
+   e.preventDefault();if(inflight.current||!available||!command.trim()||!window.crypto?.randomUUID)return;
+   const o={id:window.crypto.randomUUID(),terminal:false,stopping:false,cancelled:false};inflight.current=o;
+   setBusy(true);setReceipt(null);setError("");setStopNotice("");setStopConfirmed(false);
+   try{
+     const r=await requestJson("/dz/v2/personal/computer/command",{method:"POST",body:{command_id:o.id,command,timeout_seconds:30}});
+     if(r.command_id!==o.id||typeof r.cleanup_confirmed!=="boolean"||!["returned","duplicate_or_capacity_rejected","execution_unconfirmed"].includes(r.outcome))throw Error("Unconfirmed command");
+     if(active(o))setReceipt(r);
+   }catch(e){if(active(o))setError("Command outcome is unknown. Check computer status before retrying; it may already have executed.");}
+   finally{if(active(o)){o.terminal=true;setBusy(false);release(o);}}
+ };
+ const stop=async()=>{
+   const o=inflight.current;
+   if(!o||!active(o)||!available||!cancellationEnabled||o.terminal||o.stopping||o.cancelled)return;
+   o.stopping=true;setStopping(true);setStopNotice("Requesting stop… completed effects may persist.");
+   try{
+     const r=await requestJson("/dz/v2/personal/computer/command/cancel",{method:"POST",body:{command_id:o.id}});
+     if(r.command_id!==o.id||!["cancelled","already_completed","not_active","unconfirmed"].includes(r.state)||typeof r.cleanup_confirmed!=="boolean"||typeof r.cancelled!=="boolean"||r.cancelled!==(r.state==="cancelled")||r.cleanup_confirmed!==["cancelled","already_completed"].includes(r.state))throw Error("Unconfirmed stop");
+     if(!active(o))return;
+     if(r.state==="cancelled"){o.cancelled=true;setStopConfirmed(true);setStopNotice("Stop confirmed; process cleanup confirmed. Completed effects may persist.");}
+     else if(r.state==="already_completed"){o.cancelled=true;setStopConfirmed(true);setStopNotice("Command already completed before the stop; process cleanup confirmed. Completed effects may persist.");}
+     else if(r.state==="not_active")setStopNotice("No active command was confirmed for this stop request. This is not proof that it stopped; check the command result.");
+     else setStopNotice("Stop outcome unconfirmed. The command may still be running; check the command result.");
+   }catch(e){if(active(o))setStopNotice("Stop outcome unconfirmed. The command may still be running; check the command result.");}
+   finally{if(active(o)){o.stopping=false;setStopping(false);release(o);}}
+ };
+ return <section className="v4-product-card fe15-terminal" aria-label="Isolated command console"><h3>Command console</h3><p>Run a shell command directly in isolated compute, with existing capacity and budget controls. Each command is bounded to 30 seconds. No interactive PTY or host access; files persist only when the configured runtime supports it.</p><form onSubmit={execute}><label>Shell command<textarea spellCheck={false} maxLength={16000} value={command} onChange={e=>setCommand(e.target.value)} placeholder="printf 'Hello from DragonZpyder\n'"/></label><button type="submit" disabled={!available||busy||stopping||!command.trim()}>{busy?"Running…":"Run command"}</button>{busy&&cancellationEnabled&&<button type="button" disabled={!available||stopping||stopConfirmed} onClick={()=>void stop()}>{stopping?"Stopping…":"Stop command"}</button>}</form>{stopNotice&&<p role="status">{stopNotice}{busy&&stopConfirmed?" Waiting for the command result.":""}</p>}{error&&<p role="alert">{error}</p>}{receipt&&<section aria-label="Command result"><p>{receipt.outcome==="returned"?"Command returned":receipt.outcome==="duplicate_or_capacity_rejected"?"Admission rejected":"Execution unconfirmed"}{Number.isInteger(receipt.exit_code)?" · Exit "+receipt.exit_code:""} · {receipt.cleanup_confirmed?"Cleanup confirmed":"Cleanup not confirmed"}</p>{receipt.cancelled===true&&receipt.cleanup_confirmed===true&&<p>Command cancellation and cleanup confirmed. Completed effects may persist.</p>}{receipt.timed_out&&<p>Command timed out.</p>}{["stdout","stderr","output"].filter(k=>typeof receipt[k]==="string"&&receipt[k]).map(k=><div key={k}><strong>{k}</strong><pre>{receipt[k]}</pre></div>)}</section>}</section>;
+}
+// Static raster only; no browser transport, embedded HTML, remote URL or CDP.
+function ComputerBrowserPreview({session,available}){
+ const [files,setFiles]=React.useState([]),[selected,setSelected]=React.useState(""),[busy,setBusy]=React.useState(false),[receipt,setReceipt]=React.useState(null),[notice,setNotice]=React.useState("");
+ const request=React.useRef(null);
+ React.useEffect(()=>{setFiles([]);setSelected("");setReceipt(null);setNotice("");setBusy(false);return()=>{request.current?.abort();request.current=null;};},[session]);
+ const perform=async(render)=>{
+   if(request.current||!available)return;
+   const file=files.find(f=>f.id===selected);
+   if(render&&(!file||!window.crypto?.randomUUID))return;
+   const c=new AbortController();request.current=c;setBusy(true);setNotice("");setReceipt(null);
+   const active=()=>!c.signal.aborted&&workspaceState.session===session;
+   try{
+     if(!render){
+       const r=await requestJson("/dz/v2/personal/files?offset=0&limit=100",{signal:c.signal});
+       if(!Array.isArray(r.files)||r.files.length>100)throw Error("Invalid file list");
+       if(active()){setFiles(r.files.filter(f=>validArtifact(f)&&/^[a-f0-9]{64}$/.test(f.sha256)&&Number.isSafeInteger(f.size)&&f.size>0&&f.size<=65536&&["text/html","application/xhtml+xml"].includes(f.content_type)&&/\.(html?|xhtml)$/i.test(f.filename)));setSelected("");setNotice("Showing eligible HTML files from the latest 100 files.");}
+     }else{
+       const id=window.crypto.randomUUID();
+       const r=await requestJson("/dz/v2/personal/computer/browser-preview",{method:"POST",body:{command_id:id,artifact_id:file.id,expected_sha256:file.sha256},signal:c.signal});
+       if(!active())return;
+       if(r.command_id!==id||r.source_id!==file.id||r.source_sha256!==file.sha256)throw Error("Unconfirmed receipt");
+       if(r.outcome!=="rendered"||r.cleanup_confirmed!==true){setNotice(r.outcome==="render_failed"&&r.cleanup_confirmed===true?"Render failed; no screenshot published.":r.outcome==="duplicate_or_capacity_rejected"&&r.cleanup_confirmed===true?"Computer admission rejected.":"Render or cleanup unconfirmed. Check computer status and Files before retrying.");return;}
+       const a=r.artifact;
+       if(r.render_mode!=="static_offline"||r.javascript_enabled!==false||r.width!==960||r.height!==640||!validArtifact(a)||a.content_type!=="image/png"||!/\.png$/i.test(a.filename)||!/^[a-f0-9]{64}$/.test(a.sha256)||!Number.isSafeInteger(a.size)||a.size<=0||a.size>1048576)throw Error("Unconfirmed screenshot");
+       setReceipt(a);
+     }
+   }catch(e){if(active())setNotice(render?"Preview outcome unconfirmed. Check computer status and Files before retrying.":"Unable to read your HTML files.");}
+   finally{if(request.current===c){request.current=null;if(active())setBusy(false);}}
+ };
+ return <section className="v4-product-card" aria-label="Offline Chromium preview"><h3>Chromium snapshot</h3><p>Render one of your published HTML files into a 960 × 640 PNG using isolated Chromium. JavaScript and network requests are disabled. This is a static screenshot, not a remote desktop or an interactive browser. Rendering uses Computer capacity and saves a PNG to Files.</p>
+ <button type="button" disabled={!available||busy} onClick={()=>void perform(false)}>Find HTML files</button>
+ <label>HTML file<select aria-label="HTML file" disabled={!available||busy||!files.length} value={selected} onChange={e=>{setSelected(e.target.value);setReceipt(null);}}><option value="">Choose a file</option>{files.map(f=><option key={f.id} value={f.id}>{f.filename}</option>)}</select></label>
+ <button type="button" disabled={!available||busy||!selected} onClick={()=>void perform(true)}>{busy?"Working…":"Render and save PNG"}</button>
+ {notice&&<p role="status">{notice}</p>}{receipt&&<div className="dz-artifact-preview" aria-label="Rendered Chromium screenshot"><p>Static screenshot saved to Files.</p><ReadOnlyArtifactPreview file={receipt}/><a href={"/dz/v2/personal/files/"+encodeURIComponent(receipt.id)} download={receipt.filename}>Download PNG</a></div>}
+ </section>;
 }
 function V4ComputerSurface({state,onClose,openFiles}){
  const signedIn=Boolean(state.firstParty&&state.session);
@@ -859,7 +924,7 @@ function V4ComputerSurface({state,onClose,openFiles}){
    <header className="v4-page-heading"><div><h2>Computer</h2><p>Run code, analyze information and work with generated files.</p></div><button type="button" onClick={onClose}>Return to chat</button></header>
    <div className="v4-computer-hero"><div className="v4-computer-symbol"><UiIcon name="computer" size={38}/></div><div><h3>DragonZpyder Computer</h3><p>{available?"Use isolated compute for supported tasks. Availability is checked when work starts.":"Computer tool availability is not confirmed for this session."}</p></div></div>
    <h3 className="v4-section-title">Execution workspace</h3><div className="v4-product-grid"><article className="v4-product-card"><UiIcon name="computer"/><h3>Run code</h3><p>Ask DragonZpyder to run Python, analyze data or execute a supported shell task.</p><button type="button" onClick={onClose}>Open chat</button></article><article className="v4-product-card"><UiIcon name="folder"/><h3>Your files</h3><p>Browse, preview and reuse uploaded and generated files.</p><button type="button" onClick={openFiles}>Open files</button></article></div>
-   {signedIn&&<ComputerCommandPanel session={currentSession} available={available}/>}
+   {signedIn&&<><ComputerCommandPanel session={currentSession} available={available} cancellationEnabled={state.nativeCapabilities.computer_shell_cancellation_enabled===true}/><ComputerBrowserPreview session={currentSession} available={available}/></>}
    {ledger&&ledger.uncertain>0&&<p role="status" className="fe15-computer-notice">{ledger.uncertain} computer cleanup {ledger.uncertain===1?"record needs":"records need"} reconciliation. This is a recorded status, not live telemetry.</p>}
    {signedIn&&<section className="v4-product-card" aria-label="Live computer sessions"><h3>Computer sessions</h3><p>Check signed runtime status for recent recorded allocations. Unknown status does not prove a computer has stopped.</p><div className="dz-center-row-actions"><button type="button" disabled={liveBusy} onClick={()=>void checkLive()}>Check live sessions</button><button type="button" disabled={liveBusy} onClick={()=>void checkLive(true)}>Reconcile idle or stale computer</button></div>{liveBusy&&<p role="status">Checking computer…</p>}{liveError&&<p role="status">{liveError}</p>}{live&&<><small>Checked {new Date(live.observed_at).toLocaleString()}</small>{live.sessions.length===0?<p>No recorded active or uncertain allocations with a known runtime ID.</p>:<ul>{live.sessions.map(x=><li key={x.run_id}>{x.live_verified?"Runtime: "+x.live_state:"Runtime status unconfirmed"} · Record: {x.recorded_state}{x.expires_at?" · Expires "+new Date(x.expires_at).toLocaleString():""}{x.can_request_stop===true&&<button type="button" disabled={liveBusy} onClick={()=>void checkLive(false,x.run_id)}>Request stop</button>}</li>)}</ul>}{live.truncated&&<small>Showing up to four recent records.</small>}</>}</section>}
    <details className="fe15-diagnostics fe15-computer-details"><summary>Execution status and technical details</summary>

@@ -1220,12 +1220,107 @@ test("V4 Computer reads real owner allocation counts without promising live exec
   expect(commands).toBe(0);
   await terminal.getByRole("button",{name:"Run command",exact:true}).click();
   await expect(terminal.getByRole("region",{name:"Command result"})).toContainText("Cleanup confirmed");
+  await expect(terminal.getByRole("button",{name:"Stop command",exact:true})).toHaveCount(0);
   expect(commands).toBe(1);
   await expect(computer.getByText(/not live machine or process telemetry/)).toBeVisible();
   await computer.getByRole("button",{name:"Refresh computer status"}).click();
   await expect.poll(()=>reads).toBeGreaterThanOrEqual(2);
   await computer.getByRole("button",{name:"Open chat",exact:true}).click();
   await expect(page.getByRole("textbox",{name:"Message DragonZpyder"})).toBeVisible();
+});
+
+for(const testCase of [
+  {state:"cancelled",cancelled:true,cleanup_confirmed:true,expected:"Stop confirmed; process cleanup confirmed.",terminalCancelled:true},
+  {state:"already_completed",cancelled:false,cleanup_confirmed:true,expected:"Command already completed before the stop; process cleanup confirmed."},
+  {state:"not_active",cancelled:false,cleanup_confirmed:false,expected:"No active command was confirmed"},
+  {state:"unconfirmed",cancelled:false,cleanup_confirmed:false,expected:"Stop outcome unconfirmed."},
+  {state:"cancelled",cancelled:true,cleanup_confirmed:false,expected:"Stop outcome unconfirmed.",invalid:true}
+]){
+ test("Computer command Stop requires server receipt: "+testCase.state+(testCase.invalid?" (inconsistent)":"") ,async({page})=>{
+  await page.context().addCookies([{name:"__Host-dz_csrf",value:"fixture",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{computer_enabled:true,computer_shell_cancellation_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Computer stop fixture"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/v2/personal/computer/allocations",r=>r.fulfill({json:{source:"owner_allocation_ledger",reserved:0,active:0,uncertain:0,retained:0,observed_at:"2026-12-05T20:00:00Z",live_runtime_verified:false}}));
+  let commandId,stopRequests=0,commandRequestFailed=false,releaseCommand,releaseStop;
+  const commandGate=new Promise(resolve=>releaseCommand=resolve);
+  const stopGate=new Promise(resolve=>releaseStop=resolve);
+  page.on("requestfailed",req=>{if(req.url().endsWith("/computer/command"))commandRequestFailed=true;});
+  await page.route("**/dz/v2/personal/computer/command",async r=>{
+    expect(r.request().headers()["x-dz-csrf"]).toBe("fixture");
+    commandId=r.request().postDataJSON().command_id;
+    await commandGate;
+    return r.fulfill({json:{command_id:commandId,outcome:"returned",exit_code:0,stdout:"fixture terminal receipt",cleanup_confirmed:true,cancelled:testCase.terminalCancelled===true}});
+  });
+  await page.route("**/dz/v2/personal/computer/command/cancel",async r=>{
+    stopRequests++;
+    expect(r.request().method()).toBe("POST");
+    expect(r.request().headers()["x-dz-csrf"]).toBe("fixture");
+    expect(r.request().postDataJSON()).toEqual({command_id:commandId});
+    await stopGate;
+    return r.fulfill({json:{command_id:commandId,state:testCase.state,cancelled:testCase.cancelled,cleanup_confirmed:testCase.cleanup_confirmed}});
+  });
+  await page.goto("/app");await showAdvancedRail(page);
+  await page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Computer",exact:true}).click();
+  const terminal=page.getByRole("region",{name:"Isolated command console"});
+  await terminal.getByLabel("Shell command").fill("printf fixture");
+  await expect(terminal.getByRole("button",{name:"Stop command",exact:true})).toHaveCount(0);
+  await terminal.getByRole("button",{name:"Run command",exact:true}).click();
+  await expect.poll(()=>commandId).toMatch(/^[a-f0-9-]{36}$/);
+  await terminal.getByRole("button",{name:"Stop command",exact:true}).click();
+  await expect(terminal.getByRole("button",{name:"Stopping…",exact:true})).toBeDisabled();
+  await expect(terminal.getByRole("status")).toContainText("Requesting stop");
+  await expect(terminal.getByText("Stop confirmed; process cleanup confirmed.",{exact:false})).toHaveCount(0);
+  releaseStop();
+  await expect(terminal.getByRole("status")).toContainText(testCase.expected);
+  await expect(terminal.getByRole("button",{name:"Running…",exact:true})).toBeDisabled();
+  await expect(terminal.getByRole("region",{name:"Command result"})).toHaveCount(0);
+  releaseCommand();
+  await expect(terminal.getByRole("region",{name:"Command result"})).toContainText("fixture terminal receipt");
+  await expect(terminal.getByRole("button",{name:"Run command",exact:true})).toBeEnabled();
+  await expect(terminal.getByRole("button",{name:"Stop command",exact:true})).toHaveCount(0);
+  expect(stopRequests).toBe(1);expect(commandRequestFailed).toBe(false);
+ });
+}
+
+test("Computer Chromium snapshot uses selected file digest and verified PNG only",async({page})=>{
+  const {createHash}=await import("node:crypto");
+  const id="00000000-0000-4000-8000-000000000081", outputId="00000000-0000-4000-8000-000000000082";
+  const sourceHash="a".repeat(64);
+  const png=Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+kvioAAAAASUVORK5CYII=","base64");
+  const digest=createHash("sha256").update(png).digest("hex");
+  await page.context().addCookies([{name:"__Host-dz_csrf",value:"fixture",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
+  await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+  await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{computer_enabled:true}}));
+  await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+  await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Computer preview fixture"}}));
+  await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
+  await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+  await page.route("**/dz/v2/personal/computer/allocations",r=>r.fulfill({json:{source:"owner_allocation_ledger",reserved:0,active:0,uncertain:0,retained:0,observed_at:"2026-12-05T20:00:00Z",live_runtime_verified:false}}));
+  let scans=0,renders=0,reads=0;
+  await page.route("**/dz/v2/personal/files?offset=0&limit=100",r=>{
+    scans++;expect(r.request().method()).toBe("GET");
+    return r.fulfill({json:{files:[{id,filename:"page.html",sha256:sourceHash,size:200,content_type:"text/html"},{id:outputId,filename:"no.png",sha256:digest,size:200,content_type:"image/png"}]}});
+  });
+  await page.route("**/dz/v2/personal/computer/browser-preview",r=>{
+    renders++;const b=r.request().postDataJSON();
+    expect(b.artifact_id).toBe(id);expect(b.expected_sha256).toBe(sourceHash);expect(Object.keys(b).sort()).toEqual(["artifact_id","command_id","expected_sha256"]);expect(r.request().headers()["x-dz-csrf"]).toBe("fixture");
+    return r.fulfill({json:{command_id:b.command_id,source_id:id,source_sha256:sourceHash,outcome:"rendered",cleanup_confirmed:true,render_mode:"static_offline",javascript_enabled:false,width:960,height:640,artifact:{id:outputId,filename:"browser-preview.png",content_type:"image/png",sha256:digest,size:png.length}}});
+  });
+  await page.route("**/dz/v2/personal/files/"+outputId,r=>{reads++;return r.fulfill({body:png,contentType:"application/octet-stream"});});
+  await page.goto("/app");await showAdvancedRail(page);
+  await page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Computer",exact:true}).click();
+  const panel=page.getByRole("region",{name:"Offline Chromium preview"});
+  await expect(panel).toBeVisible();expect(renders).toBe(0);expect(scans).toBe(0);
+  await panel.getByRole("button",{name:"Find HTML files"}).click();
+  await panel.getByLabel("HTML file").selectOption(id);expect(scans).toBe(1);expect(renders).toBe(0);
+  await panel.getByRole("button",{name:"Render and save PNG"}).click();
+  await expect(panel.locator('[aria-label="Rendered Chromium screenshot"]')).toContainText("Static screenshot saved to Files.");
+  await expect(panel.locator("img")).toBeVisible();expect(reads).toBe(1);expect(renders).toBe(1);
+  await expect(panel.locator("iframe")).toHaveCount(0);
 });
 
 test("V4 declarative response widgets are bounded, local and safely fall back",async({page})=>{
