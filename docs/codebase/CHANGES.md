@@ -1,5 +1,17 @@
 # Codebase change records
 
+## Repository minimal architecture: foreground admission and receipt reconciliation
+
+- `api/agent_platform/first_party_chat.py`: Share native relevance, readiness checks and owner/receipt binding arguments; construct common trusted graph arguments once while keeping voice read-only and distinct profile gates. Reuse exact recurring intent; keep separate workflow activation, original proposal, recovery claims and live owner/connector checks. Reconcile native responses with the first server-issued receipt per capability, common deterministic renderer and one native stream reset. Share durable status lookup and incomplete response transition; only finite 404 is definitive absence, not cron or event 404. Match required generated file metadata once without altering bounded owner-scoped readback and digest/revision checks.
+- `api/tests/test_first_party_chat.py`: Five foreground projection regressions for missing native receipts and finite/cron/event owner-scoped status failures; verify the incomplete response and a single native/workflow reset instead of crediting model assertions.
+- `api/tests/test_personal_knowledge.py`: Correct the real PostgreSQL history regression to use the reopened saver, not the closed original connection. Compare native hydrated messages to the actual graph snapshot and reject graph/model construction for settled history.
+- `api/agent_platform/README.md`: Describe shared graph admission and status/receipt boundaries.
+- `api/tests/README.md`: Describe the reopened delta checkpoint regression.
+- `docs/codebase/IMPLEMENTATION.md`: Record the foreground flow and retained authorization fences.
+- `docs/codebase/FILE_INDEX.md`: Update the existing foreground and history test inventory.
+
+Verification: 1,523 offline regressions passed (22 skipped; 10 subtests passed), five added projection cases passed, and all 253 PostgreSQL CI-suite tests passed on fresh disposable PostgreSQL 16. OpenAPI serialization matches the parent exactly; Ruff selected checks and documentation tests passed. `_execute_chat` shrank from 1,451 to 1,419 lines, its module from 3,953 to 3,921; cumulative branch production API Python delta is −93 lines vs develop. No paid inference, production latency measurement, merge or deployment.
+
 ## Repository minimal architecture: model-free checkpoint reads and bounded context work
 
 - `api/agent_platform/runtime.py`: Add one owner-thread-derived, read-only checkpoint projection. Use the installed Deep Agents state schemas and the same LangGraph asynchronous channel hydration primitive as graph snapshots, but hydrate only messages and, for interrupted artifact evidence, files. No graph compilation, model clients or tool construction for a stable snapshot. Never substitute raw saver channel values or implement a custom delta reducer. Live snapshots with pending writes retain existing full graph task-aware readback (reuse an already-bound graph when available); committed recovery deliberately does not apply pending task writes. If the dependency layout cannot provide the native primitive, retain graph-aware readback or fail closed for a committed recovery with pending writes. This relies on LangGraph's internal hydration API; its import/layout compatibility is guarded, and upgrades require the real checkpoint parity regressions.

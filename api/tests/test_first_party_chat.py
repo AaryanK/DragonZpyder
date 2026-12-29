@@ -1224,3 +1224,59 @@ def test_chat_artifact_preflight_opens_storage_only_when_metadata_needed(monkeyp
     assert calls==([] if existing else ["Hello"])
     assert len(connections) == expected_connections
     assert metadata == ([("selected", [fid])] if selected else []) + ([("published", cid)] if existing else [])
+
+
+@pytest.mark.parametrize("tool,status_fn,response_key,code,state,reason",[
+    ("schedule_workflow","workflow_status","workflow",404,"not_scheduled","workflow_not_scheduled"),
+    ("schedule_workflow","workflow_status","workflow",503,"unconfirmed","workflow_outcome_unconfirmed"),
+    ("schedule_cron_workflow","status","cron",404,"unconfirmed","cron_outcome_unconfirmed"),
+    ("confirm_event_workflow","status","event_subscription",404,"unconfirmed","event_subscription_unconfirmed"),
+    (None,None,None,None,None,"execution_requirements_unmet"),
+])
+def test_foreground_projection_requires_owner_scoped_receipt(monkeypatch,tool,status_fn,response_key,code,state,reason):
+    """A successful-looking model report cannot replace native persisted evidence."""
+    from agent_platform import artifacts, media_tools, native_workflows, runtime, foreground_recovery
+    from agent_platform import hatchet_cron, hatchet_library_events
+
+    owner,rid,cid="receipt-owner",uuid4(),uuid4()
+    class DB:
+        async def execute(self,*args):return "OK"
+        async def fetchval(self,query,*args):
+            assert "pg_try_advisory_lock" in query
+            return True
+    @asynccontextmanager
+    async def db_factory():yield DB()
+
+    async def turn(*args,**kwargs):
+        return {"status":"completed","answer":"Everything was successfully activated.",
+                "successful_tools":[tool] if tool else [],"objective_verified":True}
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME","production")
+    monkeypatch.setenv("DRAGONZPYDER_FIRST_PARTY_COMPUTER_HARNESS","1")
+    monkeypatch.delenv("DRAGONZPYDER_FIRST_PARTY_COMPUTER_ENABLED",raising=False)
+    monkeypatch.setattr(native,"_conversation_db",db_factory)
+    monkeypatch.setattr(native,"_owner",AsyncMock(return_value=owner))
+    monkeypatch.setattr(native,"_run_checkpointed_turn",turn)
+    # Force the fallback path; no server receipt is produced by the scripted model.
+    monkeypatch.setattr(native,"_direct_checkpointed_platform_turn",AsyncMock(return_value=None))
+    for module in (artifacts,media_tools,native_workflows,foreground_recovery):
+        monkeypatch.setattr(module,"enabled",lambda:False)
+    monkeypatch.setattr(runtime,"build_agent",lambda *args,**kwargs:object())
+    monkeypatch.setattr(runtime,"model_client",lambda:object())
+    read=AsyncMock(side_effect=HTTPException(code,"fixture")) if tool else None
+    if tool:
+        module={"workflow":native_workflows,"cron":hatchet_cron,"event_subscription":hatchet_library_events}[response_key]
+        monkeypatch.setattr(module,status_fn,read)
+    request=SimpleNamespace(headers={"x-dz-client-surface":"web"},app=SimpleNamespace(
+        state=SimpleNamespace(agent_runtime=SimpleNamespace(_checkpointer=object()),http=None)))
+    events=[]
+    result=asyncio.run(native._execute_chat(native.ChatInput(
+        message="Check status" if tool else "Take me to my settings",request_id=rid),request,owner,cid,events.append))
+    assert result["status"]=="incomplete" and result["termination_reason"]==reason
+    assert result["objective_verified"] is False
+    assert "Everything was successfully activated" not in result["message"]
+    assert events.count({"type":"reset"})==1
+    if tool:
+        read.assert_awaited_once_with(owner,native_workflows.objective_id(owner,rid))
+        assert result[response_key]=={"state":state}
+    else:
+        assert "platform_receipts" not in result

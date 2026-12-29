@@ -2488,7 +2488,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     from .personal_inventory import inventory_intent,InventoryIntent
     native_inventory_intent=(inventory_intent(payload.message)
         if foreground_text else InventoryIntent())
-    from .platform_capabilities import surface_target,appearance_intent,recall_only_intent,file_content_intent,inline_presentation_intent,direct_read_capability,appearance_preset,project_deletion_subject,surface_label,file_cleanup_intent,connection_lifecycle_intent,appearance_preview_text
+    from .platform_capabilities import surface_target,appearance_intent,recall_only_intent,file_content_intent,inline_presentation_intent,direct_read_capability,project_deletion_subject,file_cleanup_intent,connection_lifecycle_intent
     native_surface_target=surface_target(payload.message) if foreground_text else None
     appearance_requested=appearance_intent(payload.message) if foreground_text else False
     web_native_surface=(request.headers.get("x-dz-client-surface")=="web" and payload.interaction_modality=="text")
@@ -2499,8 +2499,10 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     inline_requested=inline_presentation_intent(payload.message) if foreground_text and web_native_surface else False
     from .capability_overview import self_description_intent
     overview_requested=bool(foreground_text and self_description_intent(payload.message))
-    platform_relevant=overview_requested or cleanup_requested or bool(connection_requested) or bool(deletion_subject) or bool(file_content_requested) or platform_intent.relevant or native_inventory_intent.relevant or bool(native_surface_target) or appearance_requested
-    platform_native_only=overview_requested or cleanup_requested or bool(connection_requested) or bool(deletion_subject) or inline_requested or bool(file_content_requested) or platform_intent.native_only or native_inventory_intent.native_only or bool(native_surface_target) or appearance_requested
+    native_request=any((overview_requested,cleanup_requested,connection_requested,deletion_subject,
+                        file_content_requested,native_surface_target,appearance_requested))
+    platform_relevant=native_request or platform_intent.relevant or native_inventory_intent.relevant
+    platform_native_only=native_request or inline_requested or platform_intent.native_only or native_inventory_intent.native_only
     native_direct_only=(foreground_text
         and not payload.attachment_ids and not payload.mcp_connection_ids and not payload.allow_durable
         and (platform_native_only or recall_only_intent(payload.message)))
@@ -2535,11 +2537,11 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     event_confirmation_id=parse_event_confirmation(payload.message) if workflow_eligible else None
     media_run=None
     from .media_tools import enabled as automatic_media_enabled
-    if requested_media and not automatic_media_enabled():
+    media_enabled=bool((requested_media or (not attachment_send_only and not computer_only and automatic_foreground and not payload.allow_media)) and automatic_media_enabled())
+    if requested_media and not media_enabled:
         for kind in requested_media:
             native_admission[native_families[kind]] = ("unavailable", "feature_disabled")
-    if not attachment_send_only and ((not computer_only and (payload.allow_media or (automatic_foreground and automatic_media_enabled())))
-            or (computer_only and requested_media and automatic_media_enabled())):
+    if not attachment_send_only and (media_enabled or (not computer_only and payload.allow_media)):
         from .media_tools import MediaRun
         authorize_media=bind_owner_authority("Media authority revoked",recoverable=True)
         try:
@@ -2564,11 +2566,11 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             media_run=None
     computer_run = None
     computer_artifacts = None
-    if payload.allow_computer or (automatic_foreground and not native_direct_only and not attachment_send_only and artifacts.enabled() and os.getenv("DRAGONZPYDER_FIRST_PARTY_COMPUTER_ENABLED")=="1"):
+    computer_enabled=os.getenv("DRAGONZPYDER_FIRST_PARTY_COMPUTER_ENABLED")=="1"
+    if payload.allow_computer or (automatic_foreground and not native_direct_only and not attachment_send_only and artifact_enabled and computer_enabled):
         # Operator-controlled rollout; a user or model cannot supply a VM ID,
         # service credentials, resource ceiling, or principal.
-        if (os.getenv("DRAGONZPYDER_FIRST_PARTY_COMPUTER_ENABLED") != "1"
-                or payload.request_id is None or not artifacts.enabled()):
+        if not (computer_enabled and payload.request_id is not None and artifact_enabled):
             raise HTTPException(503,"Authorized isolated computer unavailable")
         from .computer import ScopedComputerTransport
         from .computer_admission import admitted_run, ComputerAdmissionPolicy, WarmComputerPool
@@ -2783,7 +2785,8 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             from .execution_contract import explicit_cron_intent, explicit_cron_grant, explicit_library_event_intent
             event_requested=not computer_only and workflow_eligible and explicit_library_event_intent(payload.message)
             direct_consent=_automatic_durable_requested(payload,authority)
-            recurring_consent=explicit_cron_intent(payload.message) if direct_consent and not computer_only else False
+            cron_requested=direct_consent and explicit_cron_intent(payload.message)
+            recurring_consent=cron_requested and not computer_only
             # Candidate construction depends on trusted identity/readiness, not
             # whether an English phrase matches a pattern. No parent budget is
             # reserved just for discovery or foreground model planning.
@@ -2929,11 +2932,13 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                     confirm_workflow.handle_tool_error=True
                     workflow_tools=[confirm_workflow]
                 from .hatchet_library_events import ready as event_ready, tools as event_tools
-                if not prior_workflow_settled and confirmation_id is None and event_ready() and not payload.attachment_ids:
+                new_workflow_turn=not prior_workflow_settled and confirmation_id is None
+                events_available=new_workflow_turn and event_ready()
+                if events_available and not payload.attachment_ids:
                     bound_events=event_tools(**workflow_binding,message=payload.message,computer_allowed=computer_run is not None)
                     workflow_tools=bound_events if event_confirmation_id else [*workflow_tools,*bound_events]
-                if computer_only and not prior_workflow_settled and confirmation_id is None and event_confirmation_id is None:
-                    if event_ready():
+                if computer_only and new_workflow_turn and event_confirmation_id is None:
+                    if events_available:
                         from .hatchet_library_events import status as subscription_status,cancel_owned
                         @tool
                         async def inspect_event_workflow(subscription_id:str)->dict:
@@ -3110,6 +3115,9 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                     personal_surface_bindings,personal_appearance_bindings,personal_file_content_bindings,personal_project_deletion_bindings,personal_file_cleanup_bindings,personal_connection_review_bindings,PlatformBinding,EmptyArguments)
                 authorize_platform=bind_owner_authority("Native platform authority revoked")
                 bindings=[]
+                receipt_scope=dict(authorize=authorize_platform,receipts=platform_receipts,
+                    request_id=payload.request_id,web_surface=web_native_surface)
+                owned_scope=dict(owner=user,db_factory=_conversation_db,**receipt_scope)
                 if overview_requested:
                     from .capability_overview import read_overview
                     async def overview(_):
@@ -3122,32 +3130,28 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                         "read",EmptyArguments,overview))
                     message += "\n\nFor this capabilities overview, use the verified current personal capability inventory. Do not infer that configured actions already succeeded or expose tool schemas or credentials."
                 if native_surface_target:
-                    bindings.extend(personal_surface_bindings(target=native_surface_target,web_surface=web_native_surface,
-                        authorize=authorize_platform,receipts=platform_receipts,request_id=payload.request_id))
+                    bindings.extend(personal_surface_bindings(target=native_surface_target,**receipt_scope))
                     if not web_native_surface:
                         native_admission["platform"]=("unavailable","surface_unsupported")
                         message += "\n\nThis client cannot apply a native browser navigation receipt. Do not claim it opened."
                 if appearance_requested:
                     if getattr(request.app.state,"personal_appearance_ready",False):
-                        bindings.extend(personal_appearance_bindings(owner=user,db_factory=_conversation_db,
-                            authorize=authorize_platform,receipts=platform_receipts,request_id=payload.request_id,
-                            web_surface=web_native_surface))
+                        bindings.extend(personal_appearance_bindings(**owned_scope))
                         native_admission["appearance"]=("admitted","explicit_request")
                     else:
                         native_admission["appearance"]=("unavailable","not_ready")
                         message += "\n\nPersonal appearance is unavailable. Do not suggest editing website files."
-                if cleanup_requested and artifacts.enabled():
-                    bindings.extend(personal_file_cleanup_bindings(owner=user,db_factory=_conversation_db,authorize=authorize_platform,
-                        receipts=platform_receipts,request_id=payload.request_id,web_surface=web_native_surface))
+                if cleanup_requested and artifact_enabled:
+                    bindings.extend(personal_file_cleanup_bindings(**owned_scope))
                 if connection_requested:
-                    bindings.extend(personal_connection_review_bindings(owner=user,intent=connection_requested,manager=getattr(request.app.state,"mcp_connections",None),
-                        authorize=authorize_platform,receipts=platform_receipts,request_id=payload.request_id,web_surface=web_native_surface))
+                    bindings.extend(personal_connection_review_bindings(owner=user,intent=connection_requested,
+                        manager=getattr(request.app.state,"mcp_connections",None),**receipt_scope))
                 async def authorize_projects(changing):
                     await authorize_platform(changing)
                     _projects_ready(request)
                 if deletion_subject and getattr(request.app.state,"personal_projects_ready",False):
-                    bindings.extend(personal_project_deletion_bindings(owner=user,subject=deletion_subject,db_factory=_conversation_db,
-                        authorize=authorize_projects,receipts=platform_receipts,request_id=payload.request_id,web_surface=web_native_surface))
+                    bindings.extend(personal_project_deletion_bindings(subject=deletion_subject,
+                        **{**owned_scope,"authorize":authorize_projects}))
                 if platform_intent.relevant:
                     if getattr(request.app.state,"personal_projects_ready",False):
                         bindings.extend(personal_project_bindings(owner=user,request_id=payload.request_id,
@@ -3155,13 +3159,12 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                             receipts=platform_receipts))
                     else:
                         message += "\n\nNative Personal Projects are unavailable on this request. Do not suggest connecting an external app as a substitute."
-                if file_content_requested and artifacts.enabled():
-                    bindings.extend(personal_file_content_bindings(owner=user,db_factory=_conversation_db,authorize=authorize_platform,
-                        intent=file_content_requested,receipts=platform_receipts,request_id=payload.request_id,web_surface=web_native_surface))
+                if file_content_requested and artifact_enabled:
+                    bindings.extend(personal_file_content_bindings(intent=file_content_requested,**owned_scope))
                 if native_inventory_intent.relevant:
                     bindings.extend(personal_inventory_bindings(owner=user,db_factory=_conversation_db,
-                        authorize=authorize_platform,intent=native_inventory_intent,files_ready=artifacts.enabled()))
-                    if native_inventory_intent.files and not artifacts.enabled():
+                        authorize=authorize_platform,intent=native_inventory_intent,files_ready=artifact_enabled))
+                    if native_inventory_intent.files and not artifact_enabled:
                         message += "\n\nNative Personal Library is unavailable on this request. Do not query an external Drive as a substitute."
                 if bindings:
                     direct_bound=direct_capability if direct_capability in {b.capability_id for b in bindings} else None
@@ -3205,8 +3208,17 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                         user,payload.request_id,json.dumps({"recovery_scope":frozen}))
             if voice_readonly:
                 # Never attach artifact helpers or other capabilities to this turn.
-                agent=build_agent(selected_model,runtime._checkpointer,interaction_modality='voice',voice_readonly=True,voice_context=voice_context)
-            elif computer_only:
+                agent_bindings=dict(interaction_modality="voice",voice_readonly=True,voice_context=voice_context)
+            else:
+                # Only already-authorized capabilities shared by both profiles.
+                agent_bindings=dict(telemetry=run_telemetry,research_source_records=research_source_records,
+                    research_source_persist=research_source_persist,delegated_tools=tools if computer_only or tools else None)
+                for key,value in (("memory_tools",memory_tools),("product_tools",product_tools),
+                                  ("media_run",media_run),("workflow_tools",workflow_tools),
+                                  ("computer_run",computer_run),("computer_artifacts",computer_artifacts)):
+                    if computer_only or value:
+                        agent_bindings[key]=value
+            if not voice_readonly and computer_only:
                 async def discover_workflow_candidates():
                     # Only schema discovery; each scheduled occurrence rebinds
                     # under the immutable approved plan and live owner authority.
@@ -3238,12 +3250,8 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                         candidates.extend(artifacts.native_tools(_conversation_db,owner=user,
                             allowed_ids=payload.attachment_ids,run_id=artifact_run,authorize=authorize_workflow_session))
                     return candidates
-                agent = build_agent(selected_model, runtime._checkpointer, computer_only=True,
-                    computer_run=computer_run, computer_artifacts=computer_artifacts, telemetry=run_telemetry, delegated_tools=tools,
-                    workflow_tools=workflow_tools, workflow_discover=discover_workflow_candidates,
+                agent_bindings.update(computer_only=True,workflow_discover=discover_workflow_candidates,
                     workflow_observe=lambda operation,kind:workflow_choice.update(attempted_kind=kind),
-                    research_source_records=research_source_records, research_source_persist=research_source_persist,
-                    memory_tools=memory_tools, product_tools=product_tools, media_run=media_run,
                     client_surface=surface if SURFACES.recognizes("dragonzpyder",surface) else None,
                     native_admission=native_admission, attachment_tools=attachment_tools,
                     **({"personal_store":runtime._personal_store,"storage_authorize":authorize_computer}
@@ -3251,24 +3259,15 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                        and computer_run.persistent_files_enabled and getattr(runtime,"_personal_store",None) is not None else {}),
                     **({"native_output_tools":artifact_tools} if artifact_tools else {}),
                     **({"native_presentation_only":True} if inline_requested and native_direct_only else {}))
-            else:agent = build_agent(
-                selected_model, runtime._checkpointer, telemetry=run_telemetry,
-                research_source_records=research_source_records,
-                research_source_persist=research_source_persist,
-                research_answer_review=research_answer_review,
+            elif not voice_readonly:
+                agent_bindings.update(research_answer_review=research_answer_review,
                 **({"client_timezone":client_timezone} if client_timezone else {}),
-                **({"memory_tools":memory_tools} if memory_tools else {}),
-                **({"product_tools":product_tools} if product_tools else {}),
                 # Presentation context is not an authorization or capability grant.
                 **({"client_surface":request.headers.get("x-dz-client-surface")} if authority is None and SURFACES.recognizes("dragonzpyder", request.headers.get("x-dz-client-surface")) else {}),
-                delegated_tools=tools if tools else None,
                 **({"voice_context":voice_context} if voice_context else {}),
                 **({"interaction_modality":"voice"} if payload.interaction_modality == "voice" else {}),
-                **({"artifact_tools":artifact_tools} if artifact_tools else {}),
-                **({"media_run":media_run} if media_run else {}),
-                **({"workflow_tools":workflow_tools} if workflow_tools else {}),
-                **({"computer_run":computer_run,"computer_artifacts":computer_artifacts} if computer_run else {}),
-            )
+                **({"artifact_tools":artifact_tools} if artifact_tools else {}))
+            agent=build_agent(selected_model,runtime._checkpointer,**agent_bindings)
             run_telemetry.trace_record("representation_prepared","returned",metadata={
                 "message_bytes":len(message.encode("utf-8","replace")),"attachment_count":len(attachments),
                 "modality":payload.interaction_modality},effect_certainty="not_dispatched")
@@ -3349,63 +3348,55 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                         await computer_run.close()
             finally:
                 await db.execute("SELECT pg_advisory_unlock(hashtextextended($1, 0))", lock_key)
-    # A native project action is credited only by its committed readback.
-    # In a single native-create request, suppress any unsupported model claim.
+    # Only server-issued receipts can establish a native outcome. Preserve the
+    # first committed receipt per capability, and reuse the direct renderer.
+    receipts={}
+    for receipt in platform_receipts:
+        receipts.setdefault(receipt.get("capability"),receipt)
+    def incomplete(reason=None,answer=None):
+        report["status"]="incomplete"
+        if reason is not None: report["termination_reason"]=reason
+        if answer is not None: report["answer"]=answer
+
+    def native_projection(answer=None,failed=False,reason="execution_requirements_unmet"):
+        nonlocal native_projected
+        native_projected=True
+        if answer is not None: report["answer"]=answer
+        report["objective_verified"]=False
+        if failed: incomplete(reason)
+
+    native_projected=False
     if platform_intent.requested_create and platform_intent.native_only:
-        project=next((r for r in platform_receipts if r.get("capability")=="personal.projects.create"),None)
-        if project:
+        native_projected=True
+        if project:=receipts.get("personal.projects.create"):
             report["answer"]=("Added " if project["created"] else "Verified ")+project["name"]+" in your Personal Projects."
         elif not platform_intent.can_create:
-            report["answer"]=("I can add a project directly to your Personal Projects. What should I name it? You can also ask me to choose a name."
+            native_projection("I can add a project directly to your Personal Projects. What should I name it? You can also ask me to choose a name."
                 if getattr(request.app.state,"personal_projects_ready",False)
-                else "Native Personal Projects are unavailable in this request. No external app connection is required.")
-            report["status"]="incomplete"
-            report["termination_reason"]="execution_requirements_unmet"
-            report["objective_verified"]=False
+                else "Native Personal Projects are unavailable in this request. No external app connection is required.",failed=True)
         else:
-            report["answer"]="No project creation was verified in your Personal Projects. Please inspect the project list before retrying."
-            report["status"]="incomplete"
-            if report.get("termination_reason")!="external_outcome_unconfirmed":
-                report["termination_reason"]="execution_requirements_unmet"
-            report["objective_verified"]=False
-        if emit is not None:
-            emit({"type":"reset"})
-    if native_surface_target and native_direct_only:
-        navigation=next((r for r in platform_receipts if r.get("capability")=="personal.surface.open"),None)
-        report["answer"]=("Your Personal navigation is ready: "+surface_label(native_surface_target)+"."
-            if navigation else "I could not prepare that native navigation. You can still use the signed-in navigation menu.")
-        # Browser navigation is not independently verified by server dispatch.
-        report["objective_verified"]=False
-        if not navigation:
-            report["status"]="incomplete"
-            report["termination_reason"]="execution_requirements_unmet"
-        if emit is not None: emit({"type":"reset"})
-    if appearance_requested and native_direct_only and any(r.get("capability")=="personal.appearance.preview" for r in platform_receipts):
-        # A fixed validated native UI component, never model-generated settings
-        # or claims of a saved preference. The user explicitly saves a revision.
-        preset=appearance_preset(payload.message)
-        report["answer"]=(appearance_preview_text(preset)+" "+"Nothing is saved until you confirm the change.\n\n```dz-ui\n"+json.dumps({"version":7,"type":"appearance_editor","title":"Appearance preview",**({"preset":preset} if preset else {})})+"\n```")
-        report["objective_verified"]=False
-        if emit is not None: emit({"type":"reset"})
-    if (cleanup_requested or connection_requested) and native_direct_only and not any(r.get("capability") in {"personal.files.cleanup_review","personal.connections.review"} for r in platform_receipts):
-        report["answer"]="The native review could not be prepared. Nothing was changed. Check the Personal Library or Connected Apps."
-        report["status"]="incomplete";report["termination_reason"]="execution_requirements_unmet";report["objective_verified"]=False
-        if emit is not None:emit({"type":"reset"})
-    if deletion_subject and native_direct_only and not any(r.get("capability")=="personal.projects.deletion_preview" for r in platform_receipts):
-        if model_route!="native_direct":report["answer"]="No unique authorized project deletion review was prepared. Open Projects and select the exact folder. Nothing was deleted."
-        report["status"]="incomplete";report["termination_reason"]="execution_requirements_unmet";report["objective_verified"]=False
-        if emit is not None:emit({"type":"reset"})
-    if file_content_requested and native_direct_only:
-        file_receipt=next((r for r in platform_receipts if r.get("capability")=="personal.files.open"),None)
-        if not file_receipt:
-            if model_route!="native_direct":report["answer"]="No exact, supported Personal file read was verified. Check the filename in your Library; duplicate names need clarification."
-            report["status"]="incomplete"
-            report["objective_verified"]=False
-            if emit is not None:emit({"type":"reset"})
-        elif file_content_requested[0] in {"open","preview","edit"}:
-            report["answer"]="Verified your file. Use its native Preview or Edit control; edits save a separate copy and keep the original."
-            report["objective_verified"]=False
-            if emit is not None:emit({"type":"reset"})
+            native_projection("No project creation was verified in your Personal Projects. Please inspect the project list before retrying.",
+                failed=True,reason=report.get("termination_reason") if report.get("termination_reason")=="external_outcome_unconfirmed" else "execution_requirements_unmet")
+    if native_direct_only:
+        if native_surface_target:
+            if navigation:=receipts.get("personal.surface.open"):
+                native_projection(_direct_platform_answer("personal.surface.open",{"receipt":navigation,"target":native_surface_target},payload.message))
+            else:
+                native_projection("I could not prepare that native navigation. You can still use the signed-in navigation menu.",failed=True)
+        if appearance_requested and (preview:=receipts.get("personal.appearance.preview")):
+            native_projection(_direct_platform_answer("personal.appearance.preview",{"receipt":preview},payload.message))
+        if (cleanup_requested or connection_requested) and not receipts.keys() & {"personal.files.cleanup_review","personal.connections.review"}:
+            native_projection("The native review could not be prepared. Nothing was changed. Check the Personal Library or Connected Apps.",failed=True)
+        if deletion_subject and "personal.projects.deletion_preview" not in receipts:
+            native_projection("No unique authorized project deletion review was prepared. Open Projects and select the exact folder. Nothing was deleted."
+                if model_route!="native_direct" else None,failed=True)
+        if file_content_requested:
+            if "personal.files.open" not in receipts:
+                native_projection("No exact, supported Personal file read was verified. Check the filename in your Library; duplicate names need clarification."
+                    if model_route!="native_direct" else None,failed=True,reason=None)
+            elif file_content_requested[0] in {"open","preview","edit"}:
+                native_projection(_direct_platform_answer("personal.files.open",{"status":"read_verified"},payload.message))
+    if native_projected and emit is not None: emit({"type":"reset"})
     # For a dispatched scheduling request, only persisted owner-scoped state can
     # establish whether a goal was scheduled. Never echo model assertions in lieu
     # of a receipt. Ordinary chat and workflow inspections remain unchanged.
@@ -3413,72 +3404,53 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     workflow=None
     event_subscription=None
     workflow_draft=workflow_choice["draft"]
-    workflow_tool_names=(report.get("successful_tools",[])+report.get("failed_tool_names",[])
-                         +report.get("pending_approval_tool_names",[]))
+    workflow_tool_names=set(report.get("successful_tools",[])+report.get("failed_tool_names",[])
+                            +report.get("pending_approval_tool_names",[]))
     outcome_request_id=workflow_choice["confirmed_id"] or workflow_origin
     def attempted_workflow(kind,*names):
         return workflow_choice["kind"]==kind or (workflow_choice["kind"] is None and (
             workflow_choice["attempted_kind"]==kind or any(name in workflow_tool_names for name in names)))
 
+    async def persisted_workflow(read_status,request_id,*,exact_id=None,missing="unconfirmed"):
+        try:
+            return await read_status(user,exact_id or native.objective_id(user,request_id))
+        except HTTPException as exc:
+            return {"state":missing if exc.status_code==404 else "unconfirmed"}
+        except Exception:
+            return {"state":"unconfirmed"}
+
     workflow_projected=True
     if attempted_workflow("event","prepare_event_workflow","confirm_event_workflow") or (
             workflow_choice["kind"] is None and event_confirmation_id is not None
             and _native_library_events_ready() and not report.get("pre_dispatch_rejected")):
-        from .native_workflows import objective_id
         from .hatchet_library_events import status as event_status
-        try:
-            event_subscription=await event_status(user,event_confirmation_id or objective_id(user,workflow_origin))
-        except Exception:
-            event_subscription={"state":"unconfirmed"}
+        event_subscription=await persisted_workflow(event_status,workflow_origin,exact_id=event_confirmation_id)
         if event_subscription["state"]=="draft":
             sid=event_subscription["subscription_id"]
             summary={k:event_subscription[k] for k in ("event_type","filters","objective","phases","include_event_file","authorization","max_runs","duration_days")}
-            report["status"]="incomplete"
-            report["termination_reason"]="event_confirmation_required"
-            report["answer"]="Event workflow draft (not active): "+sid+"\n\n"+json.dumps(summary,ensure_ascii=False,indent=2)+"\n\nTo activate this exact event draft, send: confirm event workflow "+sid
+            incomplete("event_confirmation_required","Event workflow draft (not active): "+sid+"\n\n"+json.dumps(summary,ensure_ascii=False,indent=2)+"\n\nTo activate this exact event draft, send: confirm event workflow "+sid)
         elif (event_confirmation_id or prior_workflow_settled) and event_subscription["state"] in ("active","claimed","scheduled"):
             report["answer"]="Event subscription confirmed. ID: "+event_subscription["subscription_id"]+". State: "+event_subscription["state"]+". Expires: "+(event_subscription["expires_at"] or "No fixed expiry; stops on cancellation or authority revocation")+". Execution is not yet confirmed."
         else:
-            report["status"]="incomplete"
-            report["termination_reason"]="event_subscription_unconfirmed"
-            report["answer"]="No event subscription activation is confirmed. Inspect the persisted subscription before retrying."
+            incomplete("event_subscription_unconfirmed","No event subscription activation is confirmed. Inspect the persisted subscription before retrying.")
     elif workflow_draft is not None:
-        report["status"]="incomplete"
-        report["termination_reason"]="workflow_confirmation_required"
-        report["answer"]=_workflow_draft_message(workflow_draft)
+        incomplete("workflow_confirmation_required",_workflow_draft_message(workflow_draft))
     elif attempted_workflow("cron","schedule_cron_workflow"):
-        from .native_workflows import objective_id
         from .hatchet_cron import status as cron_status
-        try:
-            cron=await cron_status(user,objective_id(user,outcome_request_id))
-        except Exception:
-            cron={"state":"unconfirmed"}
+        cron=await persisted_workflow(cron_status,outcome_request_id)
         if cron["state"] in ("active","exhausted"):
             report["answer"]="Hatchet cron registered. Cron ID: "+cron["cron_id"]+". UTC expression: "+cron["expression_utc"]+". Maximum occurrences: "+str(cron["max_runs"] if cron["max_runs"] is not None else "unlimited")+". Expires: "+(cron["expires_at"] or "No fixed expiry; stops on cancellation or authority revocation")+". Execution is not yet confirmed."
         else:
-            report["status"]="incomplete"
-            report["termination_reason"]="cron_outcome_unconfirmed"
-            report["answer"]="Cron registration is not confirmed. Inspect persisted status before retrying."
+            incomplete("cron_outcome_unconfirmed","Cron registration is not confirmed. Inspect persisted status before retrying.")
     elif attempted_workflow("finite","schedule_workflow"):
-        from .native_workflows import objective_id,workflow_status
-        try:
-            workflow=await workflow_status(user,objective_id(user,outcome_request_id))
-        except HTTPException as exc:
-            if exc.status_code!=404:
-                state="unconfirmed"
-            else:
-                state="not_scheduled"
-            workflow={"state":state}
-        except Exception:
-            workflow={"state":"unconfirmed"}
+        workflow=await persisted_workflow(native.workflow_status,outcome_request_id,missing="not_scheduled")
         state=workflow["state"]
         if state in ("active","inflight","completed"):
             report["answer"]="Workflow "+("completed" if state=="completed" else "scheduled")+". Goal ID: "+workflow["goal_id"]+". Persisted state: "+state+"."
             if workflow.get("scheduled_wake_at"):
                 report["answer"]+=" Scheduled execution (UTC): "+str(workflow["scheduled_wake_at"])+"."
         else:
-            report["status"]="incomplete"
-            report["termination_reason"]="workflow_not_scheduled" if state in ("not_scheduled","blocked") else "workflow_outcome_unconfirmed"
+            incomplete("workflow_not_scheduled" if state in ("not_scheduled","blocked") else "workflow_outcome_unconfirmed")
             if state=="blocked":
                 report["answer"]="Workflow blocked: "+str(workflow.get("blocked_reason") or "reason unavailable")+". No successful completion confirmed."
             else:
@@ -3488,17 +3460,12 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             # Preserve a definite current-turn rejection; earlier turns are separate.
             pass
         elif confirmation_id is not None:
-            report["status"]="incomplete"
-            report["termination_reason"]="workflow_confirmation_unconfirmed"
-            report["answer"]="No workflow confirmation receipt was recorded. Inspect the original proposal before retrying."
+            incomplete("workflow_confirmation_unconfirmed","No workflow confirmation receipt was recorded. Inspect the original proposal before retrying.")
         elif event_requested or event_confirmation_id is not None:
-            report["status"]="incomplete"
-            report["termination_reason"]="event_not_registered"
-            report["answer"]="No event workflow draft or registration was recorded. Inspect event availability before retrying."
+            incomplete("event_not_registered","No event workflow draft or registration was recorded. Inspect event availability before retrying.")
         elif direct_consent:
-            if explicit_cron_intent(payload.message):
-                report["status"]="incomplete"
-                report["termination_reason"]="cron_not_scheduled"
+            if cron_requested:
+                incomplete("cron_not_scheduled")
                 if not _native_cron_ready():
                     report["answer"]="Native Hatchet cron is not enabled or ready. No recurring schedule was created."
                 elif payload.attachment_ids or payload.mcp_connection_ids:
@@ -3508,8 +3475,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 else:
                     report["answer"]="No persisted cron registration was recorded. No schedule is confirmed."
             elif report.get("status") == "completed":
-                report["status"]="incomplete"
-                report["termination_reason"]="workflow_not_scheduled"
+                incomplete("workflow_not_scheduled")
                 # Preserve useful date/timezone clarifications; no success without a receipt.
                 report["answer"]=report["answer"]+"\n\nNo workflow scheduling receipt was recorded. No schedule is confirmed."
             else:
@@ -3539,6 +3505,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     generated = []
     intermediate_artifacts=[]
     preferred_ids=set()
+    required_generated_ids=set()
     # Reduced text chat may bind bounded native publication; Computer and
     # metered native media can independently publish files.
     if artifact_tools or computer_artifacts is not None or media_run is not None:
@@ -3553,12 +3520,13 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
             generated = [{**artifacts.metadata(row),"editable_source":bool(row.get("editable_source"))} for row in files if row["delivery_role"]!="intermediate"]
             intermediate_artifacts=[{**artifacts.metadata(row),"delivery_role":"intermediate"}
                                     for row in files if row["delivery_role"]=="intermediate"]
+            required_generated_ids={info["id"] for info in generated if any(artifact_matches(req,info) for req in requirements)}
             if (requirements or emit is not None) and generated:
                 # Shared readback for the delivery contract and public events.
                 try:
                     async with asyncio.timeout(10):
                         for info in generated[:100]:
-                            required = any(artifact_matches(req, info) for req in requirements)
+                            required = info["id"] in required_generated_ids
                             if not required and emit is None:
                                 continue
                             try:
@@ -3607,7 +3575,7 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
     delivery["content_review"]=content_review
     authoritative_ids={entry["id"] for entry in revisions["selected"]}
     for info in generated:
-        if any(artifact_matches(req,info) for req in requirements):
+        if info["id"] in required_generated_ids:
             info["delivery_state"]="verified_revision" if info["id"] in authoritative_ids and info["id"] not in numeric_consistency["missing"] and info["id"] not in content_review["missing"] else "draft_or_unconfirmed"
     if delivery["missing"] or delivery["structure"]["missing"] or revisions["pending"] or numeric_consistency["missing"] or content_review["missing"]:
         missing = ", ".join(req.get("filename", req.get("format", "file"))

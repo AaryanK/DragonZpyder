@@ -1,6 +1,6 @@
 # api/tests
 
-Lifecycle tests cover ordered admitted trace checkpoints and bounded browser delivery timing, including invalid order, replay and privacy. PostgreSQL projection requires disposable database CI.
+Lifecycle tests cover ordered admitted trace checkpoints and bounded browser delivery timing, including invalid order, replay and privacy. PostgreSQL projection requires disposable database CI. Foreground unit tests cover missing native receipts, finite not-found vs uncertain status, and cron/event status failures without requesting inference. The real PostgreSQL history test reopens its saver before retrieving delta-channel history, compares with the native graph snapshot, and refuses unexpected model/graph construction for a quiescent checkpoint.
 
 - [test_mcp_primitive.py](test_mcp_primitive.py): Offline unified MCP schema, read routing, action redirects, approval and connection receipts. [test_harness_tool_acceptance.py](test_harness_tool_acceptance.py) verifies one MCP tool coexists with independently gated web primitives.
 

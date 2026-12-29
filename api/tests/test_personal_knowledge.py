@@ -749,9 +749,15 @@ def test_real_postgres_delta_history_recent_and_older_title_candidate(monkeypatc
             # No original graph object survived; reconstruct against the actual database.
             async with AsyncPostgresSaver.from_conn_string(saver_dsn) as saver2:
                 graph=build_computer_harness(Script(responses=[AIMessage(content="Unused")]),saver2)
+                from agent_platform import runtime
+                def unexpected_graph(*args,**kwargs):
+                    pytest.fail("Quiescent PostgreSQL checkpoint read constructed an inference graph")
+                monkeypatch.setattr(runtime,"build_agent",unexpected_graph)
+                monkeypatch.setattr(runtime,"model_client",unexpected_graph)
                 async def reader(cid):
                     assert cid!=other and cid!=current
-                    return (await read_personal_checkpoint(saver,owner="owner-a",conversation_id=cid,live=True,graph=graph))["messages"]
+                    return (await read_personal_checkpoint(saver2,owner="owner-a",conversation_id=cid,live=True))["messages"]
+                assert await reader(seed)==(await graph.aget_state(cfg("owner-a",seed))).values["messages"]
                 ctx=UserContext(owner="owner-a",authorize=auth,identity_db=None,conversation_db=factory,
                                 memory_recall_ready=True,history_reader=reader,conversation_id=str(current),surface_name="web")
                 result=await ctx.search_history("Violet Cormorant lighthouse inventory label lamp color; DragonZpyder")
