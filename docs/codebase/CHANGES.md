@@ -1,5 +1,14 @@
 # Codebase change records
 
+## Repository simplification: unused execution-local bindings
+
+- `api/agent_platform/computer_artifacts.py`: Remove five unused function-local imported names from selected-document qualification and durable repair. Keep the same module imports, renderer/repair dispatch, readbacks, authorization, storage and quality gates.
+- `api/agent_platform/harness.py`: Remove the unused local stress-mode calculation in specialist_specs and redundant web_search import (scoped_research_tools remains). The actual supervisor stress-mode flag checks, model/tool budgets, research gate and specialist limits are unchanged.
+- `api/agent_platform/mcp_managed_catalog.py`: Remove unused local UUID, IDS and result_object imports without changing the same-module imports, reviewed action schemas, approval, live account or result verification.
+
+Verification: Ruff F401/F841 clean in all three touched files; identical 251 passed / 8 PostgreSQL-only skipped across seven harness, MCP and artifact regression suites before and after. No inference spend, production flag or deployment; official integrated CI and the skipped PostgreSQL cases remain pending.
+
+
 ## Repository simplification: duplicate retired goal documentation
 
 - `api/agent_platform/GOAL_CONTROLLER.md`: Remove the byte-identical duplicate of `api/agent_platform/PERSONAL_GOALS.md`, which retains all five lines of historical compatibility guidance. Update both maintained navigation lists; keep prior dated change records intact. Exact tracked search found only inventory and historical-record references. No scheduling, goal, graph, migration or runtime code removed.

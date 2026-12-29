@@ -615,7 +615,6 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
     """Route reviewed actions through the common risk/approval service."""
     from langchain_core.tools import tool,ToolException
     from . import mcp_actions
-    from uuid import UUID
     if catalog.scheduled or (not entries and not live_aliases) or not mcp_actions.action_enabled():
         return []
 
@@ -1030,9 +1029,9 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
             This never mutates a resource. Use the exact connected account and resource ID.
             Reports structural checks and optional numeric expected-cell assertions, not visual approval.
             """
-            from .workspace_quality import IDS, inspect, requirements, read_arguments, resource
+            from .workspace_quality import inspect, requirements, read_arguments, resource
             from .workspace_cell_checks import validate_checks, compare_checks
-            from .workspace_results import result_object, failure
+            from .workspace_results import failure
             from .google_workspace_mcp import endpoint
             names={"docs":"read_doc","sheets":"get_spreadsheet","slides":"read_presentation"}
             try:
