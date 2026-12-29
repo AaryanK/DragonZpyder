@@ -1,9 +1,10 @@
-import { startupObservation } from "./resource_telemetry.mjs";
+import { startupObservation, parseProcessStat } from "./resource_telemetry.mjs";
 // Railway-native namespace executor. No Docker socket/daemon, no nested VM,
 // no writable host bind mounts. Bounded independent invocations per service replica.
 // Personal processes bind only the authenticated owner's durable disk. Legacy snapshot mode is rollback-only.
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
+import {readFileSync} from "node:fs";
 import path from "node:path";
 import {spawn} from "node:child_process";
 import {parseCreate,parseScope,parseToolArguments,SCOPED_TOOLS} from "./scope.mjs";
@@ -21,7 +22,7 @@ export function namespaceArgs(ownerDisk=null){
   // Only image-owned application paths are visible. Never bind /, /app,
   // /run, host /proc, the service environment, sockets or secret directories.
   return ["--unshare-user","--unshare-pid","--unshare-net","--unshare-ipc","--unshare-uts",
-    "--disable-userns","--as-pid-1","--die-with-parent","--new-session",
+    "--disable-userns","--assert-userns-disabled","--as-pid-1","--die-with-parent","--new-session",
     "--uid","10001","--gid","10001","--cap-drop","ALL","--clearenv",
     "--ro-bind","/usr","/usr","--symlink","usr/bin","/bin","--symlink","usr/sbin","/sbin",
     "--symlink","usr/lib","/lib","--symlink","usr/lib64","/lib64",
@@ -68,7 +69,7 @@ export function validateSnapshot(entries){
   }
   return entries;
 }
-export async function runNamespace(input,{timeoutSeconds=90,ownerDisk=null}={}){
+export async function runNamespace(input,{timeoutSeconds=90,ownerDisk=null,onStart=null}={}){
   if(Boolean(ownerDisk)!==(input?.persistent===true))throw fail("Namespace disk mode mismatch");
   const raw=Buffer.from(JSON.stringify(input));
   if(raw.length>MAX_PACKET)throw fail("Namespace request exceeds bound");
@@ -79,6 +80,9 @@ export async function runNamespace(input,{timeoutSeconds=90,ownerDisk=null}={}){
     const child=spawn("/usr/bin/python3",["-I","-B","-S","/opt/dz-namespace-launch.py",String(process.pid),String(timeoutSeconds),...namespaceArgs(ownerDisk)],
       {uid:10001,gid:10001,detached:true,shell:false,stdio:["pipe","pipe","pipe"],
        env:{PATH:"/usr/bin:/bin",LANG:"C.UTF-8"}});
+    if(typeof onStart==="function"&&child.pid){
+      try{const info=parseProcessStat(readFileSync("/proc/"+child.pid+"/stat","utf8"));if(info)onStart({pid:child.pid,start:info.start});}catch{}
+    }
     let chunks=[],bytes=0,stderr=0,overflow=false,watchdog=false;
     // Only the fixed, credential-free startup probe may report launch diagnostics.
     const diagnostic=process.env.DRAGONZPYDER_NAMESPACE_QUALIFY_ONLY==="1"&&input?.probe===true&&Object.keys(input).length===1;
@@ -240,7 +244,7 @@ export class NamespaceComputerBackend{
     this.personalFilesKey=personalFilesKey;this.prepareDisk=prepareDisk;
     this.longCommandsEnabled=process.env.DRAGONZPYDER_COMPUTER_DURABLE_LONG_COMMANDS_ENABLED==="1";
     this.maxDeadline=process.env.DRAGONZPYDER_COMPUTER_EXTENDED_COMMANDS_ENABLED==="1"?120:60;
-    this.maxSessions=maxSessions;this.sessions=new Map();this.busy=new Set();this.creating=new Set();
+    this.maxSessions=maxSessions;this.sessions=new Map();this.busy=new Set();this.creating=new Set();this.activeRoots=new Map();
   }
   expected(scope){return namespaceId(this.host,scope);}
   identity(id,rawScope){const scope=parseScope(rawScope);if(id!==this.expected(scope))throw fail("Namespace scope rejected",403);return coordinationScopeHash(scope);}
@@ -360,6 +364,8 @@ export class NamespaceComputerBackend{
     if(this.busy.has(id)){console.warn("DZ_NAMESPACE_CONFLICT stage=local_busy");throw fail("Namespace operation unavailable",409);}
     if(!session||session.hash!==hash){console.warn("DZ_NAMESPACE_CONFLICT stage=local_session_unavailable");throw fail("Namespace operation unavailable",409);}
     this.busy.add(id);let token=null,exited=false;
+    const execution = ["terminal.exec","python.exec"].includes(tool)?{execution_id:crypto.randomUUID(),
+      ...(args.shell_id?{shell_id:args.shell_id}:{})}:{};
     try{
       try{token=await this.db.beginNamespaceTool(id,hash,this.boot);}
       catch(error){if(error?.statusCode===409)console.warn("DZ_NAMESPACE_CONFLICT stage=coordination_begin");throw error;}
@@ -370,7 +376,8 @@ export class NamespaceComputerBackend{
         const ownerDisk=await this.prepareDisk(session.ownerKey);
         // No owner-wide lock, filesystem snapshot, or restore/capture cycle.
         // Each invocation has its own PID namespace and private temporary state.
-        result=await this.executeNamespace({tool,arguments:args,persistent:true},{ownerDisk,timeoutSeconds});
+        result=await this.executeNamespace({tool,arguments:args,persistent:true},{ownerDisk,timeoutSeconds,
+          onStart:root=>this.activeRoots.set(id,{...root,owner:session.ownerKey})});
       }else{
         result=await this.executeNamespace({tool,arguments:args,workspace:session.workspace},{timeoutSeconds});
       }
@@ -400,24 +407,25 @@ export class NamespaceComputerBackend{
       console.info("DZ_COMPUTER_OPERATION_MS="+Math.round(performance.now()-started)+" persistent="+Boolean(session.ownerKey));
       if(["python.exec","terminal.exec"].includes(tool)&&packet.ok&&packet.result?.failure_reason){
         const r=packet.result;
-        const reasons=new Set(["deadline","file_size_limit","cpu_limit","process_killed","process_signal","nonzero_exit"]);
-        const categories=new Set(["deadline","file_size_limit","cpu_limit","process_killed","process_signal","browser_binary_missing","headless_display","python_module_missing","native_library_error","workspace_capacity","offline_network","browser_launch_failed","permission_or_policy","memory_allocation","syntax_error","python_import_error","path_missing","command_missing","command_not_executable","unclassified_nonzero"]);
-        console.warn("DZ_COMPUTER_PROCESS_FAILURE "+JSON.stringify({operation:tool,reason:reasons.has(r.failure_reason)?r.failure_reason:"other",category:categories.has(r.failure_category)?r.failure_category:"unknown",classification:"output_hint",
+        const reasons=new Set(["deadline","file_size_limit","cpu_limit","process_killed","process_signal","nonzero_exit","output_limit","launch_failed"]);
+        const categories=new Set(["deadline","file_size_limit","cpu_limit","process_killed","process_signal","browser_binary_missing","headless_display","python_module_missing","native_library_error","workspace_capacity","offline_network","browser_launch_failed","permission_or_policy","memory_allocation","syntax_error","python_import_error","path_missing","command_missing","command_not_executable","unclassified_nonzero","output_limit","launch_failed","descriptor_limit","resource_unavailable"]);
+        console.warn("DZ_COMPUTER_PROCESS_FAILURE "+JSON.stringify({operation:tool,reason:reasons.has(r.failure_reason)?r.failure_reason:"other",category:categories.has(r.failure_category)?r.failure_category:"unknown",classification:new Set(["supervisor_output_budget","supervisor_deadline","observed_signal","shell_signal_hint","output_hint","launch_errno"]).has(r.failure_evidence)?r.failure_evidence:"output_hint",
           exitCode:Number.isInteger(r.process_returncode)?r.process_returncode:null,signal:Number.isInteger(r.termination_signal)?r.termination_signal:null,
           shellSignalHint:Number.isInteger(r.shell_signal_hint)?r.shell_signal_hint:null}));
       }
       if(!packet.ok){
         const known=new Set(["WorkspaceSnapshotRejected","HelperDeadline","HelperReceiptUnavailable","FileNotFoundError","PermissionError","ValueError","TimeoutError","MemoryError","IsolationError"]);
         console.warn("DZ_COMPUTER_TOOL_FAILURE "+JSON.stringify({operation:tool,errorType:known.has(packet.error_type)?packet.error_type:"ToolError"}));
-        return {...(capabilities?{capabilities}:{}),runtime_state:"active",ok:false,error:String(packet.error||"Computer tool failed").slice(0,2000),error_type:String(packet.error_type||"ToolError").slice(0,100)};
+        return {...execution,...(capabilities?{capabilities}:{}),runtime_state:"active",ok:false,error:String(packet.error||"Computer tool failed").slice(0,2000),error_type:String(packet.error_type||"ToolError").slice(0,100)};
       }
       if(!packet.result||typeof packet.result!=="object"||Array.isArray(packet.result))throw fail("Invalid tool result");
-      return {...packet.result,...(capabilities?{capabilities}:{}),runtime_state:"active",ok:true};
+      return {...packet.result,...(capabilities?{capabilities}:{}),
+        ...execution,runtime_state:"active",ok:true};
     }catch(error){
       if(token&&(exited||error?.exited===true)){try{await this.db.finishNamespaceTool(id,hash,this.boot,token,false);}catch{}}
       this.sessions.delete(id);
       throw error;
-    }finally{this.busy.delete(id);}
+    }finally{this.activeRoots.delete(id);this.busy.delete(id);}
   }
   async reap(){
     for(const [id,session] of this.sessions){

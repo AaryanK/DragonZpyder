@@ -404,3 +404,55 @@ def test_resource_snapshot_requires_nonce_bound_receipt(monkeypatch,tamper):
     assert len(rows)==1 and rows[0]["service"]=="computer"
     assert snapshots==([] if tamper else [{"synthetic":True}])
     provider.shutdown()
+
+
+def test_parallel_personal_shells_keep_independent_leases_and_wait_for_cleanup():
+    from uuid import uuid4
+    async def scenario():
+        started, leases, released = [], [], []
+        unblock = asyncio.Event()
+        all_started = asyncio.Event()
+        class Transport:
+            personal_files = True
+            backend = "namespace:" + HOST
+            async def run_personal_process(self, *, scope, tool_id, args):
+                started.append((scope.principal_id, scope.client_session_id, args["shell_id"]))
+                if len(started) == 5:
+                    all_started.set()
+                await unblock.wait()
+                return {"ok": True, "exit_code": 0, "shell_id": args["shell_id"], "stdout": "done"}
+        class Admission:
+            def __init__(self, scope): self.scope = scope
+            async def reserve(self): leases.append(self.scope.client_session_id)
+            async def finish(self, **kwargs):
+                assert kwargs["confirmed"]
+                released.append(self.scope.client_session_id)
+        async def authorize(): pass
+        run = ComputerRun(Transport(), ComputerRunGrant(ComputerScope("personal","owner-fixture","run-fixture"), max_calls=6),
+                          authorize=authorize, operation_admission_factory=lambda scope, _: Admission(scope), parallel_personal_shells=5)
+        ids = [str(uuid4()) for _ in range(5)]
+        jobs = [asyncio.create_task(run.execute("terminal.exec", {"command":"printf okay", "shell_id": sid})) for sid in ids]
+        await asyncio.wait_for(all_started.wait(), 2)
+        assert len(set(leases)) == 5 and not released
+        assert {x[0] for x in started} == {"owner-fixture"}
+        assert {x[2] for x in started} == set(ids)
+        with pytest.raises(RuntimeError, match="capacity"):
+            await run.execute("terminal.exec", {"command":"printf duplicate", "shell_id": ids[0]})
+        with pytest.raises(RuntimeError, match="Wait"):
+            await run.execute("files.write", {"path":"x", "content":"x"})
+        closing = asyncio.create_task(run.close())
+        await asyncio.sleep(0)
+        assert not closing.done()
+        unblock.set()
+        results = await asyncio.gather(*jobs)
+        assert [item["shell_id"] for item in results] == ids
+        assert await closing
+        assert set(released) == set(leases)
+    asyncio.run(scenario())
+
+
+def test_output_and_launch_failures_are_not_successful_or_missing_receipts():
+    from agent_platform.computer_run import computer_receipt_error_code
+    assert computer_receipt_error_code({"ok":True,"exit_code":None,"failure_reason":"output_limit"},operation="terminal.exec") == "computer_output_limit"
+    assert computer_receipt_error_code({"ok":True,"exit_code":None,"failure_reason":"launch_failed"},operation="terminal.exec") == "computer_launch_failed"
+    assert computer_receipt_error_code({"ok":True,"exit_code":0,"stdout":"output_limit"},operation="terminal.exec") is None

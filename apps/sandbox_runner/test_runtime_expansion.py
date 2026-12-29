@@ -1,4 +1,7 @@
 """Credential-free unit tests. Actual namespace/browser tests use the startup gate."""
+import errno
+import fcntl
+import os
 import signal
 import sys
 import tempfile
@@ -9,6 +12,7 @@ import dz_runtime
 
 import computer_tool as tool
 import namespace_guest as guest
+import namespace_launch as launcher
 
 
 class RuntimeExpansionTests(unittest.TestCase):
@@ -80,6 +84,76 @@ class RuntimeExpansionTests(unittest.TestCase):
                 self.assertEqual(r["failure_category"],"python_module_missing")
                 self.assertLessEqual(len(r["stderr_tail"]),8192)
                 self.assertIn("ModuleNotFoundError",r["stderr_tail"])
+
+    def test_output_head_tail_and_exact_small_output(self):
+        out = tool.BoundedOutput(12)
+        out.append(b"abcdef")
+        out.append(b"ghijkl")
+        self.assertEqual(out.result(), ("abcdefghijkl", False, 0))
+        out.append(b"mnop")
+        text, truncated, omitted = out.result()
+        self.assertTrue(truncated)
+        self.assertEqual(omitted, 4)
+        self.assertTrue(text.startswith("abcdef"))
+        self.assertTrue(text.endswith("klmnop"))
+        self.assertEqual(len(out.head) + len(out.tail), 12)
+
+    def test_combined_output_budget_stops_on_one_excess_byte(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(tool, "MAX_PROCESS_OUTPUT", 65536), patch.object(tool, "MAX_STDIO", 16384):
+            result = tool.run_process([sys.executable, "-c", "import os; [(os.write(1,b'x'*4096),os.write(2,b'y'*4096)) for _ in range(1000)]"],
+                                      cwd=Path(tmp), timeout=4, env={"PATH": "/usr/bin:/bin"})
+            self.assertTrue(result["output_limit_exceeded"])
+            self.assertEqual(result["failure_reason"], "output_limit")
+            self.assertEqual(result["failure_evidence"], "supervisor_output_budget")
+            self.assertIsNone(result["exit_code"])
+            self.assertEqual(result["stdout_bytes"] + result["stderr_bytes"], 65537)
+            self.assertLess(len(result["stdout"]) + len(result["stderr"]), 33000)
+
+    def test_missing_executable_has_launch_errno_not_a_forged_exit_code(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result = tool.run_process(["/definitely-nonexistent-dz-fixture"], cwd=Path(tmp), timeout=2, env={"PATH": "/usr/bin:/bin"})
+            self.assertEqual(result["failure_reason"], "launch_failed")
+            self.assertEqual(result["failure_evidence"], "launch_errno")
+            self.assertEqual(result["launch_errno"], errno.ENOENT)
+            self.assertEqual(result["failure_category"], "command_missing")
+            self.assertIsNone(result["process_returncode"])
+
+    def test_memfd_has_exact_nul_args_seals_and_close_on_exec(self):
+        fd = launcher.sealed_bwrap_arguments(["--bind", "/synthetic/fixture/with spaces", "/workspace/work"])
+        try:
+            self.assertFalse(os.get_inheritable(fd))
+            self.assertEqual(os.read(fd, 65536), b"--bind\0/synthetic/fixture/with spaces\0/workspace/work\0")
+            seals = fcntl.fcntl(fd, launcher.F_GET_SEALS)
+            self.assertTrue(seals & launcher.F_SEAL_WRITE)
+            with self.assertRaises(OSError):
+                os.write(fd, b"no")
+        finally:
+            os.close(fd)
+        with self.assertRaises(ValueError):
+            launcher.sealed_bwrap_arguments(["bad\0argument"])
+
+    def test_syntax_diagnostics_are_bounded_advisory_and_do_not_rewrite(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(tool, "ROOT", Path(tmp)):
+            root = Path(tmp)
+            before = tool.diagnostic_snapshot()
+            cases = {"bad.py": b"print(\n", "bad.json": b'{"a":}', "bad.sh": b"if true; then\n", "good.py": b"x = 1\n"}
+            for name, data in cases.items():
+                (root / name).write_bytes(data)
+            result = tool.changed_file_diagnostics(before)
+            self.assertEqual({d["path"] for d in result["diagnostics"]}, {"/workspace/work/bad.py", "/workspace/work/bad.json", "/workspace/work/bad.sh"})
+            self.assertEqual(result["diagnostic_files_checked"], 4)
+            self.assertTrue(result["diagnostics_complete"])
+            for name, data in cases.items():
+                self.assertEqual((root / name).read_bytes(), data)
+            (root / "link.py").symlink_to("/etc/passwd")
+            with self.assertRaises(OSError):
+                tool.diagnostic_source("link.py")
+
+    def test_landlock_unavailable_fails_closed(self):
+        with patch.object(tool.ctypes,"CDLL") as library:
+            library.return_value.syscall.return_value = -1
+            with self.assertRaises(OSError):
+                tool.install_namespace_landlock()
 
     def test_system_chromium_launcher(self):
         browser = Mock()

@@ -152,3 +152,11 @@ test("long compute allocation is explicit, personal, and disabled by default",()
   assert.equal(parseCreate(request,true).longCommands,true);
   assert.equal(parseCreate({scope:alice},true).longCommands,undefined);
 });
+
+test("shell label is a UUID, never scope authority or a background process",()=>{
+  const shell_id="00000000-0000-4000-8000-000000000001";
+  assert.equal(parseToolArguments("terminal.exec",{command:"printf ok",shell_id}).shell_id,shell_id);
+  assert.throws(()=>parseToolArguments("terminal.exec",{command:"printf ok",shell_id:"alice"}));
+  assert.throws(()=>parseToolArguments("files.read",{path:"x",shell_id}));
+  assert.throws(()=>parseToolArguments("terminal.exec",{command:"printf ok",shell_id,background:true}));
+});

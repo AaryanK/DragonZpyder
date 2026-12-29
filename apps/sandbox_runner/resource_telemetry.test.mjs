@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {parseMemoryStat,sampleResources,startupObservation} from "./resource_telemetry.mjs";
+import {parseMemoryStat,sampleResources,startupObservation,ownerProcessGroups,parseProcessStat} from "./resource_telemetry.mjs";
 test("cgroup cache vs anonymous bytes remain distinct; missing metrics remain unknown",()=>{
   assert.deepEqual(parseMemoryStat("anon 10\nfile 20\ninactive_file 15\n"),{
     anon:10,file:20,inactive_file:15,slab:null,kernel:null,shmem:null
@@ -17,4 +17,12 @@ test("bounded safe process snapshot and fixed startup stage",async()=>{
   assert.ok(row.metrics.runner_rss>0);
   assert.ok(row.metrics.largest_visible_processes.length<=8);
   assert.ok(!JSON.stringify(row).includes("secret-id"));
+});
+
+test("grouped owner RSS is advisory and fences PID reuse without exposing identities",()=>{
+  const processes=[{pid:10,start:100,parent:1,cpu:5,rss:10},{pid:11,start:101,parent:10,cpu:6,rss:20},{pid:12,start:200,parent:1,cpu:7,rss:50}];
+  const roots=[{pid:10,start:100,owner:"private-a"},{pid:12,start:199,owner:"stale-owner"}];
+  assert.deepEqual(ownerProcessGroups(processes,roots),{active_roots_observed:1,owner_groups_observed:1,largest_owner_rss_sum:30,largest_owner_process_count:2,largest_owner_cpu_ticks:11});
+  const fields=["S","1",...Array(9).fill("0"),"5","6",...Array(6).fill("0"),"100"];
+  assert.deepEqual(parseProcessStat("10 (shell with ) paren) "+fields.join(" ")),{parent:1,cpu:11,start:100});
 });

@@ -54,6 +54,8 @@ def initialize_workspace():
     if not stat.S_ISDIR(ROOT.lstat().st_mode):
         raise RuntimeError("Invalid workspace mount")
     STATE.mkdir(parents=True, mode=0o700)
+    (STATE / "tmp").mkdir(mode=0o700)
+    (STATE / "landlock-canary").write_bytes(b"synthetic-supervisor-canary")
 
 
 def safe_relative(value):
@@ -172,6 +174,8 @@ def call_helper(argv, timeout, cpu_seconds=75, persistent=False):
             code = child.wait(timeout=timeout)
         finally:
             drain_children()
+        if (STATE / "landlock-canary").read_bytes() != b"synthetic-supervisor-canary":
+            raise RuntimeError("Supervisor canary changed")
         out.seek(0)
         data = out.read(25 * 1024**2 + 1)
         if len(data) > 25 * 1024**2:
@@ -216,6 +220,10 @@ def main():
             result = json.loads(data)
         except (ValueError, UnicodeError):
             result = None
+        if code in range(91,108) and result == {"ok":False,"error":"Offline isolation not established","error_type":"IsolationError"}:
+            # The fixed helper returned before dispatch. Preserve a typed
+            # policy failure rather than treating it as an unknown operation.
+            code = 1
         if (code not in (0, 1) or not isinstance(result, dict) or
                 type(result.get("ok")) is not bool or (code == 0) != result["ok"]):
             # call_helper returned only after confirmed descendant cleanup.
