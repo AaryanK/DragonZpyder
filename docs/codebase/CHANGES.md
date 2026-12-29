@@ -1,5 +1,15 @@
 # Codebase change records
 
+## Repository simplification: shared foreground request contract
+
+- `api/agent_platform/foreground_request_contract.py`: Extract seven unchanged helpers for server-owned objective lineage, exact checkpoint turn identity, committed receipt projection and recovery quality evidence. No storage, authority or dispatch function moved; all existing validation and bounds remain.
+- `api/agent_platform/first_party_chat.py`: Import the same helpers under their prior in-process names; preserve router paths, ledger SQL, checkpoint-derived recovery and response behavior.
+- `api/agent_platform/foreground_recovery.py`: Import the shared objective/checkpoint validators directly rather than through the HTTP router. Existing advisory locking, owner checks, session revalidation, recovery proof and successor dispatch are unchanged.
+- `api/tests/test_first_party_request_ledger.py`: Verify that compatibility aliases and foreground worker imports resolve to the single implementation while preserving all existing exact-request and recovery tests.
+
+Verification: parent 187 passed / 21 disposable-PostgreSQL skipped; after relocation 188 passed / the same 21 skipped (one new alias test). All seven function ASTs are identical, and all other router nodes differ only by the shared import. The new contract imports without loading the HTTP router or recovery worker. Official exact-tree CI and PostgreSQL qualification pending.
+
+
 ## Repository simplification: dependency overlay and generated directories
 
 - `.gitignore`: Ignore generated node_modules directories in all Node packages, including the 323 MB local frontend install. No tracked source or lockfile removed; dist and build remain ignored.

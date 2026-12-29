@@ -45,6 +45,7 @@ See [2026-12-03 findings and capability-layer roadmap](docs/codebase/LATEST_FIND
 | Task | Entry point | Tests |
 | --- | --- | --- |
 | Personal chat, streaming, cancellation | [first_party_chat.py](api/agent_platform/first_party_chat.py) | [chat](api/tests/test_first_party_chat.py), [stream](api/tests/test_first_party_agent_stream.py), [request ledger](api/tests/test_first_party_request_ledger.py) |
+| Foreground request lineage and exact checkpoints | [foreground_request_contract.py](api/agent_platform/foreground_request_contract.py), [foreground_recovery.py](api/agent_platform/foreground_recovery.py) | [request ledger](api/tests/test_first_party_request_ledger.py), [PostgreSQL ledger](api/tests/test_first_party_request_ledger_postgres.py) |
 | Committed chat history / receipt projection | [chat_history_projection.py](api/agent_platform/chat_history_projection.py), authenticated messages route in [first_party_chat.py](api/agent_platform/first_party_chat.py) | [chat history](api/tests/test_first_party_chat.py), [ledger](api/tests/test_first_party_request_ledger.py) |
 | Core agent and specialists | [harness.py](api/agent_platform/harness.py), [runtime.py](api/agent_platform/runtime.py) | [harness](api/tests/test_harness_v2.py), [tool acceptance](api/tests/test_harness_tool_acceptance.py) |
 | MCP and authorization | [mcp_broker.py](api/agent_platform/mcp_broker.py), [mcp_connections.py](api/agent_platform/mcp_connections.py) | [broker](api/tests/test_mcp_broker.py), [connections](api/tests/test_mcp_connections.py) |

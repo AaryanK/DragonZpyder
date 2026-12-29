@@ -92,7 +92,8 @@ The reduced Personal text profile binds [workflow_primitive.py](workflow_primiti
 | [`delegation_trace.py`](delegation_trace.py) | Privacy-minimal LangChain callback measuring task invocation and overlap without prompts or outputs. | Reviewed |
 | [`eval_runner.py`](eval_runner.py) | Navigation hint: eval runner; source behavior not independently reviewed. | Indexed |
 | [`evaluation.py`](evaluation.py) | Navigation hint: evaluation; source behavior not independently reviewed. | Indexed |
-| [`first_party_chat.py`](first_party_chat.py) | First-party Personal HTTP session, conversations, chat, streaming, request ledger, goal lookup and cancellation; resolves owner before execution and binds managed MCP tools. Delegates history evidence projection to chat_history_projection.py. | Reviewed |
+| [`first_party_chat.py`](first_party_chat.py) | First-party Personal HTTP session, conversations, chat, streaming, request ledger, goal lookup and cancellation; resolves owner before execution and binds managed MCP tools. Delegates history evidence projection to chat_history_projection.py and exact request/checkpoint semantics to foreground_request_contract.py. | Reviewed |
+| [`foreground_request_contract.py`](foreground_request_contract.py) | Server-owned original-objective, exact checkpoint/ledger identity and recovered artifact projections shared by router and recovery worker. | Reviewed |
 | [`first_party_voice.py`](first_party_voice.py) | Historical realtime end and expiry cleanup only. | Reviewed |
 | [`frontier_batch.py`](frontier_batch.py) | Navigation hint: frontier batch; source behavior not independently reviewed. | Indexed |
 | [`frontier_stress.py`](frontier_stress.py) | Navigation hint: frontier stress; source behavior not independently reviewed. | Indexed |
