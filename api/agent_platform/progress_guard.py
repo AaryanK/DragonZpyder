@@ -35,26 +35,38 @@ def current_turn_messages(messages: list) -> list:
     return messages
 
 
-def action_fingerprints(messages: list) -> list[str]:
-    observed: list[str] = []
-    for message in messages[-80:]:
-        if getattr(message, "type", None) != "ai":
+def action_fingerprints(messages: list, *, observations=False) -> list[str]:
+    """Fingerprint only the suffix used by cycle detection, never log digests.
+
+    Supervisor observations distinguish changing reads from stagnant cycles;
+    specialists retain action-only comparison. A missing receipt is not proof
+    of progress. The longest detector needs nine valid calls.
+    """
+    window=messages[-80:]
+    receipts={m.tool_call_id:m for m in window if getattr(m,"type",None)=="tool"
+              and isinstance(getattr(m,"tool_call_id",None),str)} if observations else {}
+    observed=[]
+    for message in reversed(window):
+        if getattr(message,"type",None)!="ai":
             continue
-        for call in getattr(message, "tool_calls", []) or []:
-            if not isinstance(call, dict):
+        for call in reversed(getattr(message,"tool_calls",[]) or []):
+            if not isinstance(call,dict) or not isinstance(call.get("name"),str) or (not observations and not call["name"]):
                 continue
-            name = call.get("name")
-            if not isinstance(name, str) or not name:
-                continue
-            # All hashes remain local to this decision; never log/hash back
-            # out or use them as user-independent replay identifiers.
-            arguments = call.get("args", {})
+            value={"name":call["name"],"args":call.get("args",{})}
+            response=receipts.get(call.get("id")) if observations else None
+            if response is not None:
+                content=getattr(response,"content",None)
+                if isinstance(content,str) and len(content)>65536:
+                    content=content[:32768]+content[-32768:]
+                value["observation"]={"status":getattr(response,"status",None),"content":content}
             try:
-                packed = json.dumps(arguments, sort_keys=True, separators=(",", ":"), default=str)
-            except (TypeError, ValueError):
+                packed=json.dumps(value,sort_keys=True,separators=(",",":"),default=str)
+                observed.append(hashlib.sha256(packed.encode()).hexdigest())
+            except (ValueError,TypeError,RecursionError):
                 continue
-            observed.append(hashlib.sha256((name + "\0" + packed).encode()).hexdigest())
-    return observed[-24:]
+            if len(observed)==9:
+                return observed[::-1]
+    return observed[::-1]
 
 
 def repeated_action_cycle(actions: list[str]) -> bool:
@@ -70,53 +82,13 @@ def repeated_action_cycle(actions: list[str]) -> bool:
     return False
 
 
-def stagnant_action_fingerprints(messages: list) -> list[str]:
-    """Include observable tool results when detecting repeated cycles.
-
-    Repeated reads whose outputs actually change may be legitimate progress.
-    Missing receipts still count as the original action; do not use timestamps
-    or callback IDs as evidence of progress. Digests never leave this hook.
-    """
-    observed = []
-    receipts = {
-        getattr(message, "tool_call_id", None): message
-        for message in messages[-80:]
-        if getattr(message, "type", None) == "tool"
-        and isinstance(getattr(message, "tool_call_id", None), str)
-    }
-    for message in messages[-80:]:
-        if getattr(message, "type", None) != "ai":
-            continue
-        for call in getattr(message, "tool_calls", []) or []:
-            if not isinstance(call, dict) or not isinstance(call.get("name"), str):
-                continue
-            response = receipts.get(call.get("id"))
-            value = {"name": call["name"], "args": call.get("args", {})}
-            if response is not None:
-                # Compare only content, not per-call metadata or volatile
-                # artifact handles. All computation is local and bounded.
-                content = getattr(response, "content", None)
-                if isinstance(content, str) and len(content) > 65536:
-                    content = content[:32768] + content[-32768:]
-                value["observation"] = {
-                    "status": getattr(response, "status", None),
-                    "content": content,
-                }
-            try:
-                packed = json.dumps(value, sort_keys=True, separators=(",", ":"), default=str)
-                observed.append(hashlib.sha256(packed.encode()).hexdigest())
-            except (ValueError, TypeError, RecursionError):
-                continue
-    return observed[-24:]
-
-
 def stop_reason(messages: list, *, stress_mode: bool, production: bool=False) -> str | None:
     messages = current_turn_messages(messages)
     from .tool_outcomes import unresolved_external_control
     blocker = unresolved_external_control(messages)
     if blocker:
         return blocker
-    actions = stagnant_action_fingerprints(messages)
+    actions = action_fingerprints(messages, observations=True)
     if repeated_action_cycle(actions):
         return "repeated_tool_cycle"
     turns = sum(getattr(msg, "type", None) == "ai" for msg in messages)
@@ -225,8 +197,8 @@ def compact_research_messages(messages):
     messages, tool actions, or different evidence are removed. No paid summary.
     """
     seen=set()
-    result=[]
-    for message in messages:
+    result=messages
+    for i,message in enumerate(messages):
         content=getattr(message,"content",None)
         name=getattr(message,"name",None)
         if (getattr(message,"type",None)=="tool" and name in {"web_search","web_fetch"}
@@ -234,11 +206,12 @@ def compact_research_messages(messages):
                 and isinstance(content,str) and len(content)>2000):
             key=(name,hashlib.sha256(content.encode()).hexdigest())
             if key in seen:
-                message=message.model_copy(update={"content":
+                if result is messages:
+                    result=list(messages)
+                result[i]=message.model_copy(update={"content":
                     "Identical web result already present in an earlier tool message in this model context. Reuse that complete result; no new evidence."})
             else:
                 seen.add(key)
-        result.append(message)
     return result
 
 
@@ -310,26 +283,23 @@ def compact_model_history(messages, *, target_count=160, target_chars=85000):
         return messages
     prefix=list(messages[:starts[0]])
     current=list(messages[starts[-1]:])
-    older=[]
-    for left,right in zip(starts[:-1],starts[1:]):
-        group=list(messages[left:right])
-        last=group[-1]
-        if (getattr(last,"type",None)=="ai"
-                and not getattr(last,"tool_calls",None)
-                and getattr(last,"content",None)):
-            older.append([group[0],last])
-        else:
-            # An incomplete previous turn is not a completed answer.
-            # Do not summarize or remove its potentially unresolved tools.
-            older.append(group)
-    retained=list(current)
-    for group in reversed(older):
-        candidate=prefix+group+retained
-        if len(candidate)>target_count or cost(candidate)>target_chars:
+    count=len(prefix)+len(current)
+    chars=cost(prefix)+cost(current)
+    retained=[]
+    for i in range(len(starts)-2,-1,-1):
+        left,right=starts[i],starts[i+1]
+        last=messages[right-1]
+        # Incomplete older turns must retain their unresolved tool groups.
+        group=([messages[left],last] if getattr(last,"type",None)=="ai"
+               and not getattr(last,"tool_calls",None) and getattr(last,"content",None) else messages[left:right])
+        count+=len(group)
+        if count>target_count:
             break
-        retained=group+retained
-    return prefix+retained
-
+        chars+=cost(group)
+        if chars>target_chars:
+            break
+        retained.append(group)
+    return prefix+[message for group in reversed(retained) for message in group]+current
 
 
 def compact_active_receipts(messages, cache, *, trigger_chars=80000, receipt_chars=4000,
@@ -348,12 +318,11 @@ def compact_active_receipts(messages, cache, *, trigger_chars=80000, receipt_cha
         return messages
     offset=len(messages)-len(active)
     eligible=[i for i,msg in enumerate(active) if getattr(msg,"type",None)=="tool"
-              and getattr(msg,"status",None)=="success" and tool_outcome(msg)=="returned"
+              and getattr(msg,"status",None)=="success"
               and isinstance(getattr(msg,"content",None),str)
               and len(msg.content)>receipt_chars
-              and isinstance(getattr(msg,"tool_call_id",None),str)]
-    recent=set(i for i,msg in enumerate(active) if getattr(msg,"type",None)=="tool")
-    recent=set(sorted(recent)[-keep_recent:]) if keep_recent else set()
+              and isinstance(getattr(msg,"tool_call_id",None),str) and tool_outcome(msg)=="returned"]
+    recent=set([i for i,msg in enumerate(active) if getattr(msg,"type",None)=="tool"][-keep_recent:]) if keep_recent else set()
     result=list(messages)
     used=sum(len(value) for value in cache.values())
     for i in eligible:

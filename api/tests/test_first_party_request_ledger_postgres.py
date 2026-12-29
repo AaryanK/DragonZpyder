@@ -94,7 +94,10 @@ def test_authenticated_recovery_worker_reserves_exactly_one_successor(monkeypatc
         messages=[HumanMessage(content=admission["message"],id=native.checkpoint_turn_id(root),
             response_metadata={"dz_recovery_objective":{k:admission[k] for k in ("root_request_id","parent_request_id","message")}}),
             AIMessage(content="Partial")]
-        checkpoint=SimpleNamespace(checkpoint={"channel_values":{"messages":messages}})
+        from langgraph.checkpoint.base import empty_checkpoint
+        from agent_platform.execution_contract import personal_thread
+        checkpoint=SimpleNamespace(checkpoint={**empty_checkpoint(),"channel_values":{"messages":messages}},
+            pending_writes=[],config={"configurable":{"thread_id":personal_thread(owner,str(cid))}})
         req=SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(agent_runtime=SimpleNamespace(
             _checkpointer=SimpleNamespace(aget_tuple=AsyncMock(return_value=checkpoint))))))
         verify=AsyncMock(); monkeypatch.setattr(native_workflows,"verify_authority",verify)

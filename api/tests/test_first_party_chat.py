@@ -133,9 +133,8 @@ def test_history_filters_internal_messages_and_restores_owner_outputs(monkeypatc
           SimpleNamespace(type="ai",content="Working",tool_calls=[{"name":"create_document_artifact"}]),
           SimpleNamespace(type="ai",content=""),
           SimpleNamespace(type="ai",content="Report created.")]
-    agent=SimpleNamespace(aget_state=AsyncMock(return_value=SimpleNamespace(values={"messages":rows})))
-    monkeypatch.setattr(runtime,"build_agent",lambda *args:agent)
-    monkeypatch.setattr(runtime,"model_client",lambda:object())
+    checkpoint=AsyncMock(return_value={"messages":rows})
+    monkeypatch.setattr(runtime,"read_personal_checkpoint",checkpoint)
     request=SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(agent_runtime=SimpleNamespace(_checkpointer=object()))))
     result=asyncio.run(native.messages(cid,request))
     assert result["messages"]==[{"role":"user","content":"Create report"},{"role":"assistant","content":"Report created."}]
@@ -143,6 +142,7 @@ def test_history_filters_internal_messages_and_restores_owner_outputs(monkeypatc
     assert result["artifacts"][0]["id"]==str(aid)
     assert result["workflow_results"] == []
     assert len(opened)==2  # ownership, then ledger and workflow projections
+    checkpoint.assert_awaited_once_with(request.app.state.agent_runtime._checkpointer,owner="owner-a",conversation_id=cid,live=True)
 
 
 def test_history_projection_retains_first_party_compatibility_names():
@@ -764,7 +764,6 @@ def test_native_surface_appearance_and_quota_bindings_preserve_scope(monkeypatch
     from agent_platform import platform_capabilities as p, product_appearance, artifacts
     from agent_platform.personal_inventory import inventory_intent
     from langchain_core.tools import ToolException
-    from pydantic import ValidationError
 
     assert p.surface_target("Take me to my settings")=="settings"
     assert p.surface_target("Please open my connected apps.")=="connections"
@@ -1156,7 +1155,7 @@ def test_reviewed_developer_appearance_and_delegated_design_presets():
     (False, False, 1), (True, False, 2), (False, True, 2), (True, True, 2),
 ])
 def test_chat_artifact_preflight_opens_storage_only_when_metadata_needed(monkeypatch, existing, selected, expected_connections):
-    from agent_platform import artifacts, foreground_recovery, native_workflows, media_tools, runtime
+    from agent_platform import artifacts, foreground_recovery, native_workflows, media_tools, runtime, execution_contract
     owner = "synthetic-owner"
     cid = uuid4()
     fid = uuid4()
@@ -1205,9 +1204,23 @@ def test_chat_artifact_preflight_opens_storage_only_when_metadata_needed(monkeyp
     monkeypatch.setattr(runtime, "build_agent", stop)
     request = SimpleNamespace(headers={}, app=SimpleNamespace(state=SimpleNamespace(
         agent_runtime=SimpleNamespace(_checkpointer=object()))))
-    with pytest.raises(BeforeInference):
-        asyncio.run(native._execute_chat(native.ChatInput(message="Hello", request_id=uuid4(),
-            conversation_id=cid if existing else None, attachment_ids=[fid] if selected else []),
-            request, owner, cid))
+    derive=execution_contract.objective_acceptance_contract
+    calls=[]
+    def derive_once(prompt):
+        calls.append(prompt)
+        return derive(prompt)
+    # The admission contract is server-local, and cannot be reused for a
+    # different restored objective.
+    admitted="Hello" if existing else "Other objective"
+    token=native._failure_capture.set({"acceptance":(admitted,derive(admitted))})
+    monkeypatch.setattr(execution_contract,"objective_acceptance_contract",derive_once)
+    try:
+        with pytest.raises(BeforeInference):
+            asyncio.run(native._execute_chat(native.ChatInput(message="Hello", request_id=uuid4(),
+                conversation_id=cid if existing else None, attachment_ids=[fid] if selected else []),
+                request, owner, cid))
+    finally:
+        native._failure_capture.reset(token)
+    assert calls==([] if existing else ["Hello"])
     assert len(connections) == expected_connections
     assert metadata == ([("selected", [fid])] if selected else []) + ([("published", cid)] if existing else [])

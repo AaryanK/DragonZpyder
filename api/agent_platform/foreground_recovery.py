@@ -664,7 +664,7 @@ async def resume_one(request, *, db_factory=None):
         return {"state":"disabled"}
     from . import first_party_chat as chat
     from .native_workflows import verify_authority
-    from .execution_contract import personal_thread
+    from .runtime import read_personal_checkpoint
     if db_factory is None:
         db_factory=chat._conversation_db
     runtime=getattr(request.app.state,"agent_runtime",None)
@@ -734,9 +734,8 @@ async def resume_one(request, *, db_factory=None):
                 await db.execute("""UPDATE dz_first_party_chat_requests SET recovery_operations=$3::jsonb
                     WHERE owner_id=$1 AND request_id=$2""",owner,parent,json.dumps({"state":"blocked","reason":"authority_revoked"}))
                 return {"state":"blocked"}
-            saved=await asyncio.wait_for(runtime._checkpointer.aget_tuple({"configurable":{
-                "thread_id":personal_thread(owner,str(cid))}}),timeout=5)
-            current=recoverable_checkpoint_turn(saved.checkpoint.get("channel_values"),parent) if saved is not None else None
+            values=await asyncio.wait_for(read_personal_checkpoint(runtime._checkpointer,owner=owner,conversation_id=cid),timeout=5)
+            current=recoverable_checkpoint_turn(values,parent)
             response=decoded(row["response"]) or {}
             if scope.get("durable"):
                 scope["workflow_state"]=await workflow_recovery_state(db,owner=owner,cid=cid,root=root,origins=origins)

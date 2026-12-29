@@ -70,19 +70,18 @@ def checkpoint_turn_id(request_id):
 
 
 def recoverable_checkpoint_turn(values,request_id):
-    from .execution_contract import exact_turn_state
     turn_id=checkpoint_turn_id(request_id)
     messages=values.get("messages") if isinstance(values,dict) else None
     if not isinstance(messages,list):
         return None
-    matching=[m for m in messages if getattr(m,"type",None)=="human"
-              and getattr(m,"id",None) in (turn_id,"connection-resume:"+turn_id)]
-    if len(matching)!=1 or not isinstance(matching[0].content,str):
+    aliases=(turn_id,"connection-resume:"+turn_id)
+    matching=[i for i,m in enumerate(messages) if getattr(m,"id",None) in aliases and getattr(m,"type",None)=="human"]
+    if len(matching)!=1 or not isinstance(messages[matching[0]].content,str):
         return None
-    try:
-        return exact_turn_state(values,turn_id=matching[0].id,prompt=matching[0].content,require_answer=False)
-    except ValueError:
+    # Unique server-generated identity must also be the latest human turn.
+    if any(getattr(messages[i],"type",None)=="human" for i in range(matching[0]+1,len(messages))):
         return None
+    return {**values,"messages":messages[matching[0]:]}
 
 
 def checkpoint_recovery_objective(current, request_id):

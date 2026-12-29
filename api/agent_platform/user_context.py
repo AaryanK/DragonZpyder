@@ -52,27 +52,6 @@ async def rename_conversation(db, *, owner, conversation_id, title):
     return {"id":str(row["id"]),"title":row["title"]}
 
 
-async def materialize_history_messages(graph, *, owner: str, conversation_id: UUID):
-    """Read an existing graph snapshot; do not execute inference or reconstruct deltas manually.
-
-    Callers must first authorize owner and consent, and recheck both before
-    releasing results. Raw saver tuples can omit entire DeltaChannel values
-    between snapshots (including a fresh chat's messages).
-    """
-    from .execution_contract import personal_thread
-    snapshot = await graph.aget_state({"configurable": {
-        "thread_id": personal_thread(owner,str(conversation_id))}})
-    values=getattr(snapshot,"values",None)
-    if not isinstance(values,dict):
-        raise ValueError("History checkpoint unavailable")
-    if "messages" not in values:
-        raise ValueError("History messages unavailable")
-    messages=values["messages"]
-    if not isinstance(messages,list):
-        raise ValueError("History messages unavailable")
-    return messages
-
-
 @dataclass(frozen=True)
 class UserContext:
     owner: str = field(repr=False)

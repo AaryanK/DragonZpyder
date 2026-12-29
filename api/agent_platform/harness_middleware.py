@@ -54,11 +54,12 @@ def compact_duplicate_research(receipt_cache=None):
     from .progress_guard import compact_research_messages, compact_model_history
     @wrap_model_call
     async def compact(request, handler):
-        messages = compact_model_history(compact_research_messages(request.messages))
+        original=request.messages
+        messages = compact_model_history(compact_research_messages(original))
         if receipt_cache is not None:
             from .progress_guard import compact_active_receipts
             messages=compact_active_receipts(messages,receipt_cache)
-        return await handler(request.override(messages=messages))
+        return await handler(request if messages is original else request.override(messages=messages))
     return compact
 
 
@@ -160,7 +161,8 @@ def adaptive_output_schedule(request):
     # every inference. All chosen budgets remain within the same provider cap.
     import re
     from .progress_guard import current_turn_messages
-    messages=current_turn_messages(list(getattr(request,"messages",[]) or []))
+    history=getattr(request,"messages",[]) or []
+    messages=current_turn_messages(history if isinstance(history,list) else list(history))
     prompt=next((m.content for m in messages if getattr(m,"type",None)=="human" and isinstance(m.content,str)),"")
     latest=next((m for m in reversed(messages) if getattr(m,"type",None)=="ai"),None)
     pending=getattr(latest,"tool_calls",None) or []
@@ -195,9 +197,10 @@ def compact_foreground_action_step(request):
     import json,re
     from .progress_guard import current_turn_messages
     from .mcp_primitive import mcp_operation
-    messages=current_turn_messages(list(getattr(request,"messages",[]) or []))
-    if not messages or getattr(messages[-1],"type",None)!="tool":
+    history=getattr(request,"messages",[]) or []
+    if not history or getattr(history[-1],"type",None)!="tool":
         return False
+    messages=current_turn_messages(history if isinstance(history,list) else list(history))
     prompt=next((m.content for m in messages if getattr(m,"type",None)=="human" and isinstance(m.content,str)),"")
     if not 1<=len(prompt)<=1200 or re.search(r"\b(?:attachment|file|document|spreadsheet|presentation|workflow|research|implement|report|code|multiple)\b",prompt,re.I):
         return False

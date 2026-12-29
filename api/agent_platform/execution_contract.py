@@ -215,19 +215,9 @@ def explicit_artifact_requirements(prompt: str) -> list[dict[str, str]]:
     return [{"format":fmt} for fmt in kinds[:30]]
 
 
-def native_text_output_requested(prompt: str) -> bool:
-    """Recognize an explicit downloadable text deliverable, not a workspace edit.
-
-    This is relevance only; caller must bind the existing authorized publication
-    tool and the artifact service enforces filename, size and storage bounds.
-    """
-    return "create_text_artifact" in native_output_tool_names(prompt)
-
-
-def native_output_tool_names(prompt: str) -> frozenset[str]:
-    """Expose only bounded native publication families requested by the user."""
-    kinds={r.get("format") or r.get("filename", "").rsplit(".",1)[-1].lower()
-           for r in explicit_artifact_requirements(prompt)}
+def native_output_tool_names(requirements: list[dict[str,str]]) -> frozenset[str]:
+    """Bind only bounded native publication families in the derived requirements."""
+    kinds={r.get("format") or r.get("filename", "").rsplit(".",1)[-1].lower() for r in requirements}
     tools=set()
     if kinds & {"txt","md","csv","json","html","py"}:
         tools.add("create_text_artifact")

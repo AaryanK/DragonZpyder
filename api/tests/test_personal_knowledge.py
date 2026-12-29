@@ -555,7 +555,8 @@ def test_real_delta_checkpoint_history_recalls_composite_natural_question(monkey
     from langgraph.checkpoint.memory import MemorySaver
     from agent_platform.execution_contract import personal_thread
     from agent_platform.harness import build_computer_harness
-    from agent_platform.user_context import materialize_history_messages,user_context_tools
+    from agent_platform.user_context import user_context_tools
+    from agent_platform.runtime import read_personal_checkpoint
     from agent_platform.run_telemetry import RunTelemetry
     from agent_platform import semantic_memory
 
@@ -582,7 +583,7 @@ def test_real_delta_checkpoint_history_recalls_composite_natural_question(monkey
         raw=await saver.aget_tuple(config("a",seed))
         # The regression is specifically the real delta representation used by Deep Agents.
         assert "messages" not in raw.checkpoint.get("channel_values",{}), raw.checkpoint.keys()
-        hydrated=await materialize_history_messages(seed_graph,owner="a",conversation_id=seed)
+        hydrated=(await read_personal_checkpoint(saver,owner="a",conversation_id=seed,live=True,graph=seed_graph))["messages"]
         assert [m.content for m in hydrated if m.type=="human"]==[fact]
         async def fetch(sql,*args):
             assert args[0]=="a" and "owner_id=$1" in sql
@@ -603,7 +604,7 @@ def test_real_delta_checkpoint_history_recalls_composite_natural_question(monkey
             assert cid in (seed,older)
             reads.append(cid)
             # The same graph-state hydration helper reached by native foreground.
-            return await materialize_history_messages(graph,owner="a",conversation_id=cid)
+            return (await read_personal_checkpoint(saver,owner="a",conversation_id=cid,live=True,graph=graph))["messages"]
         telemetry=RunTelemetry()
         ctx=UserContext(owner="a",authorize=auth,identity_db=None,conversation_db=factory,memory_recall_ready=True,
                         history_reader=reader,conversation_id=str(current),surface_name="web",telemetry=telemetry)
@@ -630,6 +631,66 @@ def test_real_delta_checkpoint_history_recalls_composite_natural_question(monkey
     asyncio.run(run())
 
 
+def test_model_free_checkpoint_hydration_matches_real_graph_and_pending_writes(monkeypatch):
+    from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
+    from langchain_core.messages import AIMessage,HumanMessage
+    from langgraph.checkpoint.memory import MemorySaver
+    from langgraph.constants import NULL_TASK_ID
+    from langgraph.graph import StateGraph, START, END, MessagesState
+    from agent_platform import runtime
+    from agent_platform.execution_contract import personal_thread
+    from agent_platform.harness import build_computer_harness
+    from agent_platform.foreground_request_contract import checkpoint_turn_id,recoverable_checkpoint_turn
+
+    class Script(FakeMessagesListChatModel):
+        def bind_tools(self,*args,**kwargs):return self
+    async def run():
+        saver=MemorySaver()
+        graph=build_computer_harness(Script(responses=[AIMessage(content="answer")]),saver)
+        cid,rid=uuid4(),uuid4()
+        config={"configurable":{"thread_id":personal_thread("a",str(cid))}}
+        # Multiple turns use real delta storage and exact overwrite/reducer semantics.
+        for req in (uuid4(),rid):
+            await graph.ainvoke({"messages":[HumanMessage(content="question",id=checkpoint_turn_id(req))]},config)
+        await graph.aupdate_state(config,{"files":{"/scratch/test.txt":{"content":["draft"],"created_at":"2026-12-29T00:00:00Z","modified_at":"2026-12-29T00:00:00Z"}}})
+        saved=await saver.aget_tuple(config)
+        assert "messages" not in saved.checkpoint["channel_values"] and not saved.pending_writes
+        expected=(await graph.aget_state(config)).values["messages"]
+        def no_model(*args,**kwargs):
+            raise AssertionError("Stable checkpoint reads cannot build a model or full graph")
+        monkeypatch.setattr(runtime,"model_client",no_model)
+        monkeypatch.setattr(runtime,"build_agent",no_model)
+        for live in (False,True):
+            values=await runtime.read_personal_checkpoint(saver,owner="a",conversation_id=cid,live=live)
+            assert values["messages"]==expected
+            assert recoverable_checkpoint_turn(values,rid)["messages"][0].id==checkpoint_turn_id(rid)
+        files=await runtime.read_personal_checkpoint(saver,owner="a",conversation_id=cid,include_files=True)
+        assert files["files"]==(await graph.aget_state(config)).values["files"]
+        assert files["files"]["/scratch/test.txt"]["content"]==["draft"]
+        assert await runtime.read_personal_checkpoint(saver,owner="other",conversation_id=cid,live=True)=={}
+        # A legacy add_messages state stores the full list, not a delta.
+        legacy_id=uuid4()
+        legacy_config={"configurable":{"thread_id":personal_thread("a",str(legacy_id))}}
+        legacy=StateGraph(MessagesState).add_node("echo",lambda state:{"messages":[AIMessage(content="legacy")]}).add_edge(START,"echo").add_edge("echo",END).compile(checkpointer=saver)
+        await legacy.ainvoke({"messages":[HumanMessage(content="old",id="legacy-human")]},legacy_config)
+        assert (await runtime.read_personal_checkpoint(saver,owner="a",conversation_id=legacy_id,live=True))["messages"]==(await legacy.aget_state(legacy_config)).values["messages"]
+        # Null-task writes are applied by upstream live snapshots. Recovery
+        # must still use only the committed checkpoint, not those writes.
+        pending=HumanMessage(content="pending",id="pending-human")
+        await saver.aput_writes(saved.config,[("messages",[pending])],NULL_TASK_ID)
+        assert (await runtime.read_personal_checkpoint(saver,owner="a",conversation_id=cid))["messages"]==expected
+        builds=[]
+        monkeypatch.setattr(runtime,"model_client",lambda:object())
+        def fallback(*args):
+            builds.append(args)
+            return graph
+        monkeypatch.setattr(runtime,"build_agent",fallback)
+        live=await runtime.read_personal_checkpoint(saver,owner="a",conversation_id=cid,live=True)
+        assert live["messages"]==(await graph.aget_state(config)).values["messages"]
+        assert live["messages"][-1]==pending and len(builds)==1
+    asyncio.run(run())
+
+
 @pytest.mark.skipif(not __import__("os").getenv("DRAGONZPYDER_BUDGET_TEST_DSN"),reason="Disposable PostgreSQL fixture required")
 def test_real_postgres_delta_history_recent_and_older_title_candidate(monkeypatch):
     """Real metadata SQL, consent and DeltaChannel saver across independent chat runs."""
@@ -641,7 +702,7 @@ def test_real_postgres_delta_history_recent_and_older_title_candidate(monkeypatc
     from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
     from agent_platform.execution_contract import personal_thread
     from agent_platform.harness import build_computer_harness
-    from agent_platform.user_context import materialize_history_messages
+    from agent_platform.runtime import read_personal_checkpoint
     from agent_platform.memory import prepare_native_memory
     from agent_platform import semantic_memory
 
@@ -690,7 +751,7 @@ def test_real_postgres_delta_history_recent_and_older_title_candidate(monkeypatc
                 graph=build_computer_harness(Script(responses=[AIMessage(content="Unused")]),saver2)
                 async def reader(cid):
                     assert cid!=other and cid!=current
-                    return await materialize_history_messages(graph,owner="owner-a",conversation_id=cid)
+                    return (await read_personal_checkpoint(saver,owner="owner-a",conversation_id=cid,live=True,graph=graph))["messages"]
                 ctx=UserContext(owner="owner-a",authorize=auth,identity_db=None,conversation_db=factory,
                                 memory_recall_ready=True,history_reader=reader,conversation_id=str(current),surface_name="web")
                 result=await ctx.search_history("Violet Cormorant lighthouse inventory label lamp color; DragonZpyder")

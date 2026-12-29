@@ -120,6 +120,40 @@ def build_agent(model, checkpointer, *, parent_job_id: str | None = None, comput
         **capabilities)
 
 
+async def read_personal_checkpoint(checkpointer, *, owner, conversation_id, live=False, include_files=False, graph=None):
+    """Read an owner-bound checkpoint without constructing an inference graph.
+
+    Use Deep Agents' own state schema and LangGraph's native channel hydration
+    (including delta/snapshot and legacy values). Live pending writes depend on
+    actual graph task topology, so defer those reads to the existing graph.
+    Recovery reads only committed channels and never applies pending writes.
+    Callers must independently authorize the owner and conversation.
+    """
+    from .execution_contract import personal_thread
+    config={"configurable":{"thread_id":personal_thread(owner,str(conversation_id))}}
+    saved=await checkpointer.aget_tuple(config)
+    if saved is None:
+        return {}
+    if live and saved.pending_writes:
+        return (await (graph or build_agent(model_client(),checkpointer)).aget_state(config)).values
+    try:
+        from deepagents.graph import DeepAgentState
+        from langgraph.graph import StateGraph
+        from langgraph.pregel._checkpoint import achannels_from_checkpoint
+        specs={"messages":StateGraph(DeepAgentState).channels["messages"]}
+        if include_files:
+            from deepagents.middleware.filesystem import FilesystemState
+            specs["files"]=StateGraph(FilesystemState).channels["files"]
+    except (ImportError,AttributeError,KeyError):
+        # A dependency layout change cannot justify reading incomplete raw
+        # deltas. Only use the full graph if its snapshot is safe for this read.
+        if not live and saved.pending_writes:
+            raise RuntimeError("Committed checkpoint hydration unavailable") from None
+        return (await (graph or build_agent(model_client(),checkpointer)).aget_state(config if live else saved.config)).values
+    channels,_=await achannels_from_checkpoint(specs,saved.checkpoint,saver=checkpointer,config=saved.config)
+    return {name:channel.get() for name,channel in channels.items() if channel.is_available()}
+
+
 def model_client(*, model_override: str | None = None,
                  parent_job_id: str | None = None):
     """Agent inference is metered by DragonZpyder when gateway mode is enabled."""
