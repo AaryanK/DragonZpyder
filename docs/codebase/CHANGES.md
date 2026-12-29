@@ -1,5 +1,10 @@
 # Codebase change records
 
+## 2026-12-29 — Exact harness to namespace qualification
+
+- `.github/workflows/cpu-workstation.yml`: Run a test-only actual signed Computer HTTP service and disposable PostgreSQL on an internal Docker network, retaining existing guest kernel and image qualification.
+- `api/tests/test_harness_namespace_e2e.py`: Exercise real Deep Agents graph, HMAC transport, encrypted selected artifact staging, real shell and filesystem, independent published digest, fresh owner/foreign isolation and cleanup telemetry.
+
 ## 2026-12-29 — Computer harness, receipts, cancellation and graphical preview
 
 - `.github/workflows/cpu-workstation.yml`: Exercise the exact bounded static Chromium program inside the credential-free workstation image and existing real namespace isolation workflow.

@@ -1,5 +1,9 @@
 # Tracked file inventory
 
+## Exact harness-to-Computer qualification
+
+- [`api/tests/test_harness_namespace_e2e.py`](../../api/tests/test_harness_namespace_e2e.py) — Credential-free actual graph, signed transport, namespace and PostgreSQL fixture qualification.
+
 ## Computer harness and graphical integration
 
 - [`api/agent_platform/harness_storage.py`](../../api/agent_platform/harness_storage.py) — Separate conversation-local StateBackend, authorized owner-scoped StoreBackend and actual ComputerFilesystem with authenticated async routing.
