@@ -18,7 +18,39 @@ from langchain_core.callbacks import BaseCallbackHandler
 from .tool_outcomes import tool_outcome
 from .inference_telemetry import current_operation_id, tool_operation_id
 from .request_trace import (TraceEvents, fixed_tool, valid_operation, NativeArgumentError,
-    native_validation_details,_NATIVE_ARGUMENT_CODES,_NATIVE_STATE_CODES,_FIXED_FIELDS)
+    native_validation_details,_NATIVE_ARGUMENT_CODES,_NATIVE_STATE_CODES,_FIXED_FIELDS,
+    _COMPUTER_NUMBERS,_COMPUTER_BOOLEANS,_COMPUTER_EVIDENCE,_COMPUTER_CANCEL_STATES,COMPUTER_RECEIPT_STAGES)
+
+def computer_receipt_metadata(receipt):
+    """Only authenticated runner receipts supplied by the Computer transport.
+    Never accept commands, stderr, user-selected shell labels or file names.
+    Missing/invalid fields stay absent rather than becoming fabricated zeros."""
+    from uuid import UUID
+    import math
+    if not isinstance(receipt,dict):
+        return {}
+    safe={}
+    for key in _COMPUTER_NUMBERS:
+        raw=receipt.get({"process_duration_ms":"duration_ms","exit_status":"exit_code"}.get(key,key))
+        if key=="process_duration_ms" and type(raw) in (int,float) and math.isfinite(raw) and 0<=raw<=1_000_000_000:
+            safe[key]=round(raw)
+        elif type(raw) is int and 0<=raw<=1_000_000_000:
+            safe[key]=raw
+    for key in _COMPUTER_BOOLEANS:
+        if type(receipt.get(key)) is bool:
+            safe[key]=receipt[key]
+    if isinstance(receipt.get("failure_evidence"),str) and receipt["failure_evidence"] in _COMPUTER_EVIDENCE:
+        safe["failure_evidence"]=receipt["failure_evidence"]
+    if isinstance(receipt.get("state"),str) and receipt["state"] in _COMPUTER_CANCEL_STATES:
+        safe["cancellation_state"]=receipt["state"]
+    ref=receipt.get("execution_id")
+    try:
+        if isinstance(ref,str) and str(UUID(ref))==ref:
+            safe["computer_execution_ref"]=UUID(ref).hex
+    except ValueError:
+        pass
+    return safe
+
 
 _MAX_ACTIVE = 256
 _MAX_OBSERVATIONS = 256
@@ -37,7 +69,7 @@ _REASONS = frozenset({"graph_recursion_limit","model_call_limit","tool_call_limi
 
 _DIAGNOSTIC_CODES=frozenset(["mcp_action_not_advertised","action_policy_denied","local_permission_denied","invalid_arguments","http_auth_denied","http_not_found","http_rate_limited","http_client_error","http_server_error","http_redirect","transport_connect","transport_timeout","transport_protocol","provider_timeout","sdk_validation","sdk_protocol","tool_unavailable","endpoint_rejected","child_rejected","schema_changed","output_schema","calendar_events_not_returned","contact_confirmation_required","connection_failure","approval_required","source_url_not_granted","source_read_quota_exhausted","research_search_quota_exhausted","source_read_denied","research_provider_unavailable","agent_tool_batch_rejected","filesystem_namespace_mismatch","filesystem_not_found","strategy_change_required","source_excerpt_not_observed","artifact_quality_requirements_unmet"])
 _DIAGNOSTIC_CODES=_DIAGNOSTIC_CODES | frozenset(["source_read_failed","source_evidence_unavailable","source_authority_unconfirmed","artifact_correction_unconfirmed","artifact_render_rejected","artifact_storage_quota","artifact_glyph_unsupported","artifact_publication_unconfirmed","database_error","database_timeout","storage_unavailable","computer_cleanup_unconfirmed","computer_operation_unconfirmed","owner_concurrency_exhausted","global_concurrency_exhausted","owner_spend_reservation_exhausted","global_spend_reservation_exhausted","graph_recursion_limit","model_call_limit","tool_call_limit","tool_exposure_limit","cancelled","deadline_exceeded","permission_denied","internal_error","output_limit","provider_unavailable","rate_limited","provider_rejected","authorization_required","effect_unconfirmed","missing_receipt","resource_exhausted","connection_required","retry_exhausted","policy_denied"])
-_DIAGNOSTIC_CODES = _DIAGNOSTIC_CODES | frozenset({"computer_deadline","computer_output_limit","computer_launch_failed","computer_file_size_limit","computer_cpu_limit","computer_process_killed","computer_process_signal","computer_nonzero_exit","computer_helper_deadline","computer_helper_receipt_unavailable","computer_snapshot_rejected"})
+_DIAGNOSTIC_CODES = _DIAGNOSTIC_CODES | frozenset({"computer_deadline","computer_output_limit","computer_launch_failed","computer_shell_cancelled","computer_file_size_limit","computer_cpu_limit","computer_process_killed","computer_process_signal","computer_nonzero_exit","computer_helper_deadline","computer_helper_receipt_unavailable","computer_snapshot_rejected"})
 # MCP local admission codes are producer-owned and contain no provider text.
 _DIAGNOSTIC_CODES = _DIAGNOSTIC_CODES | frozenset({"mcp_account_unavailable","mcp_connection_revoked","mcp_policy_denied","mcp_consent_denied","mcp_scope_mismatch","mcp_token_refresh_failed","mcp_reconnect_required","mcp_schema_rejected","mcp_catalog_denied","mcp_operation_quota_exhausted"})
 # Child-output classification is advisory. Only fixed categories from an error
@@ -91,10 +123,10 @@ def safe_tool_error_code(output):
     if name.startswith("computer_"):
         process_codes = {"deadline": "computer_deadline", "file_size_limit": "computer_file_size_limit",
                          "cpu_limit": "computer_cpu_limit", "process_killed": "computer_process_killed",
-                         "output_limit": "computer_output_limit", "launch_failed": "computer_launch_failed",
+                         "output_limit": "computer_output_limit", "launch_failed": "computer_launch_failed", "cancelled":"computer_shell_cancelled",
                          "process_signal": "computer_process_signal", "nonzero_exit": "computer_nonzero_exit"}
         helper_codes = {"HelperDeadline": "computer_helper_deadline",
-                        "HelperReceiptUnavailable": "computer_helper_receipt_unavailable",
+                        "HelperReceiptUnavailable": "computer_helper_receipt_unavailable", "HelperCancelled":"computer_shell_cancelled",
                         "WorkspaceSnapshotRejected": "computer_snapshot_rejected"}
         if getattr(output,"status",None) == "error":
             reason = value.get("failure_reason")
@@ -411,14 +443,14 @@ class RunTelemetry(BaseCallbackHandler):
         if outcome!="not_requested":
             self.trace_record("capability_admission",outcome,metadata={"family":family,"admission_reason":reason})
 
-    def record_boundary(self,stage,outcome,*,duration_ms=None,result_count=None,connection_key=None,score_count=None,mean_score=None,resource_id=None,error_code=None,operation_id=None,trace_tool=None,trace_parent=None,exception_kind=None,effect_certainty="unknown",validation_metadata=None):
+    def record_boundary(self,stage,outcome,*,duration_ms=None,result_count=None,connection_key=None,score_count=None,mean_score=None,resource_id=None,error_code=None,operation_id=None,trace_tool=None,trace_parent=None,exception_kind=None,effect_certainty="unknown",validation_metadata=None,computer_receipt=None):
         # Fixed operational codes only. No raw errors, content, account IDs,
         # connector aliases, computer commands, or model-generated labels.
         if stage not in {"model_escalation","model_provider_fallback","model_provider_retry","pure_discovery_cache",
                          "memory_retrieval","history_retrieval","history_candidates_scanned","history_candidates_unavailable",
                          "native_input_validation","native_context_read","native_chats_search",
                          "history_coverage_truncated","history_context_exposure","mcp_describe","mcp_invoke","mcp_discovery",
-                         "computer_admission","computer_readiness","computer_allocate","computer_execute","computer_cleanup",
+                         "computer_admission","computer_readiness","computer_allocate","computer_execute","computer_cleanup","computer_cancel",
                          "computer_warm_claim","memory_context_exposure","attachment_context_exposure","semantic_memory_retrieval","tool_dispatch",
                          "research_search","research_source_read","research_evidence_persist","research_answer_review_persist","graph_node","retrieval"}:
             return
@@ -435,6 +467,7 @@ class RunTelemetry(BaseCallbackHandler):
             if stage in {"native_input_validation","native_context_read","native_chats_search","history_retrieval"}
             and key in {"validation_field","validation_rule","validation_phase","context_section"}
             and isinstance(value,str) and value in _FIXED_FIELDS[key]}
+        safe_computer=computer_receipt_metadata(computer_receipt) if stage in COMPUTER_RECEIPT_STAGES else {}
         with self._lock:
             self._boundary_sequence+=1
             if len(self._boundaries)>=128:
@@ -450,13 +483,16 @@ class RunTelemetry(BaseCallbackHandler):
                 "operation_id":valid_operation(operation_id) or current_operation_id(),
                 "error_code":error_code if isinstance(error_code,str) and error_code in _DIAGNOSTIC_CODES else None,
                 "resource_id":resource_id if isinstance(resource_id,str) and re.fullmatch(r"[0-9a-f]{32}",resource_id) else None,
-                **safe_native})
+                **safe_native,**safe_computer})
         if stage=="computer_readiness" or (stage=="computer_admission" and outcome=="denied"):
             effect_certainty="not_dispatched"
         self.trace_record(stage,outcome,operation_id=operation_id,parent_operation_id=trace_parent,
                           tool_name=trace_tool,duration_ms=duration,
                           reason_code=error_code,exception_kind=exception_kind,
-                          effect_certainty=effect_certainty,metadata={"result_count":count,**safe_native})
+                          effect_certainty=effect_certainty,metadata={"result_count":count,**safe_native,**safe_computer})
+
+    def record_computer_receipt(self,stage,outcome,receipt,**kwargs):
+        self.record_boundary(stage,outcome,computer_receipt=receipt,**kwargs)
 
     def record_retry(self,operation_id,attempt,outcome,reason_code,effect_certainty):
         import re
@@ -799,7 +835,7 @@ class RunTelemetry(BaseCallbackHandler):
                 family="computer" if stage.startswith("computer_") else "mcp" if stage.startswith("mcp_") else "native" if stage.startswith(("research_","history_","native_")) or stage in {"memory_retrieval","semantic_memory_retrieval"} else "other"
                 details.append({"sequence":len(details)+1,"call_sequence":None,
                     "operation_id":boundary.get("operation_id"),"tool_family":family,
-                    "stage":"admission" if stage in {"computer_admission","computer_readiness","native_input_validation"} else "cleanup" if stage=="computer_cleanup" else "execution",
+                    "stage":"admission" if stage in {"computer_admission","computer_readiness","native_input_validation"} else "cleanup" if stage in {"computer_cleanup","computer_cancel"} else "execution",
                     "reason_code":boundary.get("error_code") or "other",
                     "effect_certainty":"not_dispatched" if stage in {"computer_readiness","native_input_validation"} or (stage=="computer_admission" and boundary["outcome"]=="denied") else "unknown"})
             diagnostics={}

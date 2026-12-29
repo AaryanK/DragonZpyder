@@ -89,6 +89,7 @@ _RECEIPT_ERRORS = {
     "TimeoutError": "computer_deadline",
     "MemoryError": "resource_exhausted",
     "HelperDeadline": "computer_helper_deadline",
+    "HelperCancelled": "computer_shell_cancelled",
     "HelperReceiptUnavailable": "computer_helper_receipt_unavailable",
     "WorkspaceSnapshotRejected": "computer_snapshot_rejected",
     "IsolationError": "policy_denied",
@@ -101,6 +102,8 @@ def computer_receipt_error_code(receipt, *, operation):
         return "missing_receipt"
     if receipt.get("ok") is not True:
         kind = receipt.get("error_type")
+        if kind=="HelperCancelled" and (receipt.get("cancelled") is not True or receipt.get("cleanup_confirmed") is not True):
+            return "computer_operation_unconfirmed"
         return _RECEIPT_ERRORS.get(kind, "computer_operation_unconfirmed") if isinstance(kind,str) else "computer_operation_unconfirmed"
     if operation in {"python.exec", "terminal.exec"}:
         reason = receipt.get("failure_reason")
@@ -197,6 +200,8 @@ class ComputerRun:
             raise ValueError("Parallel shells require independent Personal admission")
         self._parallel_personal_shells = parallel_personal_shells
         self._active_shells = {}
+        self._active_shell_children = {}
+        self._shell_cancel_tasks = {}
         self._direct_process=direct_process
         self._operation_admission_factory = operation_admission_factory
         self._operation_cleanup_confirmed = True
@@ -266,13 +271,14 @@ class ComputerRun:
         start=monotonic()
         outcome="unknown"
         error_code=None
+        result=None
         try:
             result=await operation
             outcome=classify(result) if classify is not None else "returned"
             if receipt_code is not None:
                 error_code = receipt_code(result)
                 if error_code:
-                    outcome = "failed"
+                    outcome = "cancelled" if error_code=="computer_shell_cancelled" else "failed"
                     if failure_log is not None:
                         failure_log(error_code, result)
             return result
@@ -294,7 +300,12 @@ class ComputerRun:
         finally:
             if self.telemetry is not None:
                 resource=getattr(self._admission,"run_id",None)
-                self.telemetry.record_boundary(stage,outcome,duration_ms=(monotonic()-start)*1000,resource_id=getattr(resource,"hex",None),**({"error_code":error_code} if error_code else {}))
+                # Only signed child receipts carry numeric execution evidence.
+                # The parent aggregate boundary must not duplicate the child.
+                receipt = ({"computer_receipt":result} if isinstance(result,dict)
+                           and hasattr(self.telemetry,"record_computer_receipt")
+                           and (stage=="computer_cancel" or stage=="computer_execute" and self._operation_admission_factory is None) else {})
+                self.telemetry.record_boundary(stage,outcome,duration_ms=(monotonic()-start)*1000,resource_id=getattr(resource,"hex",None),**({"error_code":error_code} if error_code else {}),**receipt)
 
     async def _claim_warm(self):
         if self._warm_pool is None:
@@ -423,6 +434,9 @@ class ComputerRun:
         child.readiness_progress=self.readiness_progress
         # The parent already consumed this logical operation's grant.
         child._report_grant_consumption=False
+        shell_id=args.get("shell_id")
+        if shell_id in self._active_shells:
+            self._active_shell_children[shell_id]=child
         try:
             output=await asyncio.wait_for(child.execute(tool_id,args),timeout=self._time_left())
             if hasattr(admission,"record_foreground_return"):
@@ -435,6 +449,8 @@ class ComputerRun:
             raise
         finally:
             confirmed=await child.close()
+            if shell_id is not None and self._active_shell_children.get(shell_id) is child:
+                self._active_shell_children.pop(shell_id,None)
             self._operation_cleanup_confirmed &= confirmed
             if not confirmed:
                 self.failure_code=self.failure_code or 'computer_cleanup_unconfirmed'
@@ -478,6 +494,8 @@ class ComputerRun:
                 return await self._execute_personal_operation(tool_id, args)
             finally:
                 self._active_shells.pop(shell_id, None)
+                self._active_shell_children.pop(shell_id,None)
+                self._shell_cancel_tasks.pop(shell_id,None)
                 if not finished.done():
                     finished.set_result(None)
         async with self._lock:
@@ -593,6 +611,33 @@ class ComputerRun:
                 self._blocked = True
                 raise
 
+    async def cancel_shell(self, shell_id: str) -> dict:
+        """Stop a named foreground shell in this run; never remove its files."""
+        if not self.parallel_personal_shells or not isinstance(shell_id,str) or str(UUID(shell_id))!=shell_id:
+            raise ValueError("Named shell cancellation unavailable")
+        await asyncio.wait_for(self._authorize(),timeout=min(5,self._time_left()))
+        async with self._lock:
+            child=self._active_shell_children.get(shell_id)
+            if child is None or child._sandbox_id is None or not child._allocation_attempted:
+                return {"state":"not_active","cancelled":False,"cleanup_confirmed":False}
+            existing=self._shell_cancel_tasks.get(shell_id)
+            if existing is None:
+                # Capture the exact operation scope, not the mutable label.
+                # An unknown result is never retried with a different target.
+                async def request():
+                    return await self._transport.cancel_personal_shell(scope=child.scope,shell_id=shell_id)
+                async def observed_request():
+                    try:
+                        return await self._observe("computer_cancel",request(),
+                            classify=lambda r:"confirmed" if r.get("cleanup_confirmed") is True else "unconfirmed")
+                    except Exception:
+                        # No signed response: don't synthesize trusted receipt
+                        # metadata in telemetry.
+                        return {"state":"unconfirmed","cancelled":False,"cleanup_confirmed":False}
+                existing=asyncio.create_task(observed_request())
+                self._shell_cancel_tasks[shell_id]=existing
+        return await asyncio.shield(existing)
+
     async def close(self, *, keep_warm=False) -> bool:
         if self._closed:
             return await self._close(keep_warm=keep_warm)
@@ -689,7 +734,7 @@ def computer_tools(run: ComputerRun) -> list:
         if len(packed) > 32000:
             safe = {"preview": packed[:26000], "truncated": True,
                     "ok": output.get("ok") is True,
-                    **{k: output[k] for k in ("exit_code","process_returncode","termination_signal","shell_signal_hint","failure_reason","failure_category","failure_hint","timed_out","failure_evidence","duration_ms","stdout_bytes","stderr_bytes","stdout_omitted_bytes","stderr_omitted_bytes","stdout_truncated","stderr_truncated","output_limit_exceeded","output_budget_bytes","launch_errno","execution_id","shell_id","diagnostics_complete","diagnostic_files_checked","diagnostic_files_skipped") if k in output}}
+                    **{k: output[k] for k in ("exit_code","process_returncode","termination_signal","shell_signal_hint","failure_reason","failure_category","failure_hint","timed_out","failure_evidence","cancelled","cleanup_confirmed","duration_ms","stdout_bytes","stderr_bytes","stdout_omitted_bytes","stderr_omitted_bytes","stdout_truncated","stderr_truncated","output_limit_exceeded","output_budget_bytes","launch_errno","execution_id","shell_id","diagnostics_complete","diagnostic_files_checked","diagnostic_files_skipped") if k in output}}
             # Large stdout must not hide the error at the end of stderr.
             if isinstance(output.get("stderr_tail"), str) or isinstance(output.get("stderr"), str):
                 safe["stderr_tail"] = str(output.get("stderr_tail") or output.get("stderr") or "")[-8000:]
@@ -768,10 +813,23 @@ def computer_tools(run: ComputerRun) -> list:
 
     bound = [computer_shell, computer_python, computer_read_file, computer_write_file,
              computer_list_files, computer_search_files]
+    if getattr(run,"parallel_personal_shells",False):
+        @tool
+        async def computer_cancel_shell(shell_id: str) -> dict:
+            """Cancel an active named shell in this authorized run; never delete its workspace. A cancellation is not a rollback."""
+            try:
+                receipt=await run.cancel_shell(shell_id)
+            except Exception:
+                raise ToolException("Shell cancellation unavailable or unconfirmed; do not blindly retry.") from None
+            if receipt.get("cleanup_confirmed") is not True:
+                raise ToolException(json.dumps({**receipt,"ok":False,"error_code":"computer_operation_unconfirmed",
+                    "message":"No verified cancellation receipt. Do not claim the shell stopped or replay the command."}))
+            return {**receipt,"ok":True}
+        bound.append(computer_cancel_shell)
     from .computer_capabilities import enabled, TOOL_DESCRIPTIONS
     for item in bound:
         if enabled():
-            item.description = TOOL_DESCRIPTIONS[item.name]
+            item.description = TOOL_DESCRIPTIONS.get(item.name,item.description)
         if max_deadline > 60 and item.name in ('computer_shell','computer_python'):
             item.description += f' Extended namespace commands: up to {max_deadline} seconds, subject to remaining run budget. No detached background process.'
         if run is not None and run.persistent_files_enabled:

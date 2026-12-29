@@ -585,7 +585,7 @@ const server = http.createServer(async (req, res) => {
       const started=process.hrtime.bigint();
       const startNs=BigInt(Date.now())*1000000n;
       const kind=mcpRoute?"mcp":pathname==="/v2/computer/process"?"operation":pathname==="/v2/computer/sessions"?"allocation":
-        pathname.endsWith("/destroy")?"cleanup":pathname.endsWith("/status")?"status":
+        pathname.endsWith("/cancel-shell")?"cancel":pathname.endsWith("/destroy")?"cleanup":pathname.endsWith("/status")?"status":
         pathname.includes("/tools/")?"operation":"reconciliation";
       res.dzTrace={traceId,parentSpanId,spanId,kind,started:received};
       let emitted=false;
@@ -642,6 +642,12 @@ const server = http.createServer(async (req, res) => {
     if (pathname === "/v2/computer/reconcile" && req.method === "POST") return sendJson(res,200,await (namespaceRuntime?namespaceRuntime.find(payload.scope):findScopedAllocation(payload.scope)));
     const statusMatch = pathname.match(/^\/v2\/computer\/sessions\/([^/]+)\/status$/);
     if (statusMatch && req.method === "POST") return sendJson(res, 200, await (namespaceRuntime?namespaceRuntime.status(statusMatch[1],payload.scope):statusSession(statusMatch[1], payload.scope)));
+    const cancelMatch = pathname.match(/^\/v2\/computer\/sessions\/([^/]+)\/cancel-shell$/);
+    if(cancelMatch&&req.method==="POST"){
+      if(!namespaceRuntime||!personalFilesEnabled)return sendJson(res,503,{detail:"Scoped shell cancellation unavailable"});
+      if(Object.keys(payload).some(k=>!["scope","shell_id"].includes(k)))return sendJson(res,422,{detail:"Invalid shell cancellation"});
+      return sendJson(res,200,await namespaceRuntime.cancelShell(cleanId(cancelMatch[1]),payload.scope,payload.shell_id));
+    }
     const destroyMatch = pathname.match(/^\/v2\/computer\/sessions\/([^/]+)\/destroy$/);
     if (destroyMatch && req.method === "POST") return sendJson(res, 200, await (namespaceRuntime?namespaceRuntime.destroy(destroyMatch[1],payload.scope):coordinatedSession(destroyMatch[1], payload.scope, "destroy", () => destroySession(destroyMatch[1], payload.scope))));
     const toolMatch = pathname.match(/^\/v2\/computer\/sessions\/([^/]+)\/tools\/([^/]+)$/);

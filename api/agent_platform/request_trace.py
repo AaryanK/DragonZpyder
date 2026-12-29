@@ -28,7 +28,7 @@ _STAGES = frozenset({
     "memory_retrieval","history_retrieval","history_candidates_scanned","history_candidates_unavailable",
     "native_input_validation","native_context_read","native_chats_search",
     "history_coverage_truncated","history_context_exposure","mcp_describe","mcp_invoke","mcp_discovery","computer_admission",
-    "computer_readiness","computer_allocate","computer_execute","computer_cleanup",
+    "computer_readiness","computer_allocate","computer_execute","computer_cleanup","computer_cancel",
     "computer_warm_claim","memory_context_exposure","attachment_context_exposure",
     "semantic_memory_retrieval","research_search","research_source_read","research_evidence_persist",
     "research_answer_review_persist","graph_node","retrieval",
@@ -52,7 +52,7 @@ _FIXED_TOOLS = frozenset({
     "stop_cron_workflow","run_cron_workflow","inspect_event_workflow","stop_event_workflow",
     "search_apps","search_tools","describe_tool","invoke_tool","describe_mcp_action","prepare_mcp_action",
     "discover_mcp_actions","get_mcp_action_status","invoke_workflow_mcp_action",
-    "invoke_workflow_mcp_artifact_action","computer_python","computer_shell","computer_read_file",
+    "invoke_workflow_mcp_artifact_action","computer_python","computer_shell","computer_cancel_shell","computer_read_file",
     "computer_write_file","computer_list_files","computer_search_files","computer_import_attachment",
     "computer_publish_file","computer_inspect_attachment","computer_read_pdf_page","computer_probe_media",
     "computer_mux_media","computer_compose_storyboard","computer_render_office_page",
@@ -71,6 +71,11 @@ _NUMERIC_FIELDS = frozenset({"message_bytes","attachment_count","model_call_sequ
     "available","requested","exposed","capacity","result_count","omitted","system_bytes",
     "developer_bytes","history_bytes","memory_bytes","current_request_bytes","multimodal_bytes",
     "tool_results_bytes","tool_definitions_bytes"})
+_COMPUTER_NUMBERS = frozenset({"stdout_bytes","stderr_bytes","stdout_omitted_bytes","stderr_omitted_bytes","output_budget_bytes","process_duration_ms","exit_status","termination_signal","launch_errno","diagnostic_files_checked","diagnostic_files_skipped"})
+_COMPUTER_BOOLEANS = frozenset({"stdout_truncated","stderr_truncated","output_limit_exceeded","timed_out","diagnostics_complete","cancel_requested","cancel_confirmed","cancelled","cleanup_confirmed"})
+_COMPUTER_EVIDENCE = frozenset({"supervisor_output_budget","supervisor_deadline","observed_signal","shell_signal_hint","output_hint","launch_errno","supervisor_cancel"})
+_COMPUTER_CANCEL_STATES = frozenset({"cancelled","already_completed","not_active","unconfirmed"})
+COMPUTER_RECEIPT_STAGES = frozenset({"computer_execute","computer_cancel"})
 _BOOLEAN_FIELDS = frozenset({"objective_verified","persisted","schema_fingerprint_available"})
 _FIXED_FIELDS = {
     "validation_field": {"query","limit","section","operation","capability","arguments","unknown"},
@@ -232,6 +237,16 @@ class TraceEvents:
                 elif key in _BOOLEAN_FIELDS and type(value) is bool:
                     safe[key]=value
                 elif key in _FIXED_FIELDS and isinstance(value,str) and value in _FIXED_FIELDS[key]:
+                    safe[key]=value
+                elif stage in COMPUTER_RECEIPT_STAGES and key in _COMPUTER_NUMBERS and type(value) is int and 0<=value<=1_000_000_000:
+                    safe[key]=value
+                elif stage in COMPUTER_RECEIPT_STAGES and key in _COMPUTER_BOOLEANS and type(value) is bool:
+                    safe[key]=value
+                elif stage=="computer_cancel" and key=="cancellation_state" and isinstance(value,str) and value in _COMPUTER_CANCEL_STATES:
+                    safe[key]=value
+                elif stage in COMPUTER_RECEIPT_STAGES and key=="failure_evidence" and isinstance(value,str) and value in _COMPUTER_EVIDENCE:
+                    safe[key]=value
+                elif stage in COMPUTER_RECEIPT_STAGES and key=="computer_execution_ref" and isinstance(value,str) and _HEX.fullmatch(value):
                     safe[key]=value
                 elif key=="schema_shape_sha256" and isinstance(value,str) and _DIGEST.fullmatch(value):
                     safe[key]=value

@@ -11,6 +11,8 @@ import ctypes
 import json
 import os
 import resource
+import select
+import struct
 import signal
 import stat
 import subprocess
@@ -165,17 +167,67 @@ def drain_children():
     raise RuntimeError("Namespace descendant cleanup unconfirmed")
 
 
+class GuestCancelled(Exception):
+    """Private supervisor control channel requested cancellation."""
+
+
+def read_exact(fd, length):
+    chunks = bytearray()
+    while len(chunks) < length:
+        part = os.read(fd, min(65536, length-len(chunks)))
+        if not part:
+            raise ValueError("Incomplete framed namespace request")
+        chunks.extend(part)
+    return bytes(chunks)
+
+
+def wait_for_helper(child, timeout, control_fd=0):
+    """The host writes a single cancellation byte only after the request frame.
+    No caller-controlled program receives this pipe or a supervisor descriptor.
+    """
+    deadline = time.monotonic() + timeout
+    try:
+        pidfd = os.pidfd_open(child.pid)
+    except (AttributeError, OSError):
+        pidfd = None
+    try:
+        while True:
+            code = child.poll()
+            if code is not None:
+                return code
+            remaining = deadline-time.monotonic()
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired(child.args, timeout)
+            # A pidfd makes normal short commands event-driven rather than
+            # imposing a polling interval on every invocation.
+            watched = [control_fd] + ([pidfd] if pidfd is not None else [])
+            ready, _, _ = select.select(watched, [], [], remaining if pidfd is not None else min(.025, remaining))
+            code = child.poll()
+            if code is not None:
+                return code
+            if control_fd in ready:
+                control = os.read(control_fd, 16)
+                if control not in (b"\x01", b""):
+                    raise ValueError("Invalid supervisor control frame")
+                # EOF from a broken host pipe is also safe to stop, but cannot
+                # produce a verified host receipt if the host has disappeared.
+                raise GuestCancelled()
+    finally:
+        if pidfd is not None:
+            os.close(pidfd)
+
+
 def call_helper(argv, timeout, cpu_seconds=75, persistent=False):
     with tempfile.TemporaryFile(dir=STATE) as out, tempfile.TemporaryFile(dir=STATE) as err:
         try:
             child = subprocess.Popen(["/usr/bin/python3", "-I", "-B", "-S", HELPER, *argv],
                                      stdin=subprocess.DEVNULL, stdout=out, stderr=err,
-                                     cwd=ROOT, preexec_fn=lambda: resource_limits(cpu_seconds, persistent))
-            code = child.wait(timeout=timeout)
+                                     cwd=ROOT, close_fds=True, preexec_fn=lambda: resource_limits(cpu_seconds, persistent))
+            code = wait_for_helper(child, timeout)
         finally:
             drain_children()
-        if (STATE / "landlock-canary").read_bytes() != b"synthetic-supervisor-canary":
-            raise RuntimeError("Supervisor canary changed")
+            if (STATE / "landlock-canary").read_bytes() != b"synthetic-supervisor-canary":
+                raise RuntimeError("Supervisor canary changed")
         out.seek(0)
         data = out.read(25 * 1024**2 + 1)
         if len(data) > 25 * 1024**2:
@@ -185,9 +237,12 @@ def call_helper(argv, timeout, cpu_seconds=75, persistent=False):
 
 def main():
     enforce_namespace()
-    raw = sys.stdin.buffer.read(MAX_PACKET + 1)
-    if len(raw) > MAX_PACKET:
+    # Read exactly one bounded frame without buffered read-ahead. The pipe
+    # remains private and open for a cancellation byte while execution runs.
+    length = struct.unpack(">I", read_exact(0, 4))[0]
+    if not 0 < length <= MAX_PACKET:
         raise ValueError("Namespace request exceeds bound")
+    raw = read_exact(0, length)
     packet = json.loads(raw)
     if packet in ({"probe": True}, {"probe": "core"}):
         code, data = call_helper(["--offline-probe" if packet["probe"] is True else "--offline-probe-core"], 32)
@@ -230,6 +285,12 @@ def main():
             # Preserve actual files; never imply the interrupted command had no effects.
             result = {"ok": False, "error_type": "HelperReceiptUnavailable",
                       "error": f"Computer helper ended with code {code}; descendants stopped. Inspect files before retrying."}
+    except GuestCancelled:
+        # The trusted PID 1 has already reaped all descendants. Disk writes
+        # may have occurred; do not treat cancellation as rollback.
+        result = {"ok": False, "error_type": "HelperCancelled",
+                  "error": "Shell cancelled; descendants stopped. Inspect existing files before retrying.",
+                  "cancelled": True, "failure_reason": "cancelled", "failure_evidence": "supervisor_cancel"}
     except subprocess.TimeoutExpired:
         # The finally block in call_helper already verified descendants were gone.
         result = {"ok": False, "error_type": "HelperDeadline",

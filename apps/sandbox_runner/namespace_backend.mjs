@@ -82,7 +82,7 @@ export function validateSnapshot(entries){
   }
   return entries;
 }
-export async function runNamespace(input,{timeoutSeconds=90,ownerDisk=null,physicalUid=10001,onStart=null}={}){
+export async function runNamespace(input,{timeoutSeconds=90,ownerDisk=null,physicalUid=10001,onStart=null,onCancelReady=null}={}){
   if(Boolean(ownerDisk)!==(input?.persistent===true))throw fail("Namespace disk mode mismatch");
   if(!validPhysicalUid(physicalUid)||physicalUid!==10001&&!ownerDisk)throw fail("Invalid physical namespace identity");
   const raw=Buffer.from(JSON.stringify(input));
@@ -106,6 +106,7 @@ export async function runNamespace(input,{timeoutSeconds=90,ownerDisk=null,physi
     child.stdout.on("data",chunk=>{bytes+=chunk.length;if(bytes>MAX_PACKET){overflow=true;kill();return;}chunks.push(chunk);});
     child.stderr.on("data",chunk=>{stderr+=chunk.length;if(stderr>16384){overflow=true;kill();}else if(diagnostic){diagnosticChunks.push(chunk);}});
     child.stdin.on("error",()=>{});
+    child.on("exit",()=>child.stdin.destroy());
     child.on("error",()=>{clearTimeout(timer);reject(fail("Namespace launch unavailable"));});
     child.on("close",(code,signal)=>{
       clearTimeout(timer);
@@ -118,7 +119,16 @@ export async function runNamespace(input,{timeoutSeconds=90,ownerDisk=null,physi
       try{const result=JSON.parse(Buffer.concat(chunks).toString("utf8"));if(result?.cleanup!==true)throw fail("Missing namespace cleanup receipt");resolve(result);}
       catch{const error=fail("Namespace receipt invalid");error.exited=true;reject(error);}
     });
-    child.stdin.end(raw);
+    // Private length-prefixed request and one-byte cancellation signal.
+    // The guest never passes this control fd to user code.
+    const header=Buffer.alloc(4);header.writeUInt32BE(raw.length);
+    child.stdin.write(header);child.stdin.write(raw);
+    let requested=false;
+    if(typeof onCancelReady==="function")onCancelReady(()=>{
+      if(requested)return true;
+      if(child.exitCode!==null||child.signalCode!==null||!child.stdin.writable||child.stdin.destroyed)return false;
+      requested=true;child.stdin.write(Buffer.from([1]));return true;
+    });
   });
 }
 // Fixed startup stages only: no provider data, exception strings, user paths,
@@ -262,7 +272,7 @@ export class NamespaceComputerBackend{
     this.ownerUids=ownerUids;
     this.longCommandsEnabled=process.env.DRAGONZPYDER_COMPUTER_DURABLE_LONG_COMMANDS_ENABLED==="1";
     this.maxDeadline=process.env.DRAGONZPYDER_COMPUTER_EXTENDED_COMMANDS_ENABLED==="1"?120:60;
-    this.maxSessions=maxSessions;this.sessions=new Map();this.busy=new Set();this.creating=new Set();this.activeRoots=new Map();
+    this.maxSessions=maxSessions;this.sessions=new Map();this.busy=new Set();this.creating=new Set();this.activeRoots=new Map();this.activeCommands=new Map();
   }
   expected(scope){return namespaceId(this.host,scope);}
   identity(id,rawScope){const scope=parseScope(rawScope);if(id!==this.expected(scope))throw fail("Namespace scope rejected",403);return coordinationScopeHash(scope);}
@@ -384,6 +394,25 @@ export class NamespaceComputerBackend{
       return {id,state:"stopped",destroyed:true};
     }finally{this.busy.delete(id);}
   }
+  async cancelShell(id,rawScope,shellId){
+    const hash=this.identity(id,rawScope);
+    if(typeof shellId!=="string"||!(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/).test(shellId))
+      throw fail("Invalid shell identifier",422);
+    const active=this.activeCommands.get(id);
+    // Never cancel across owners, replica boots, or execution leases. A
+    // miss is not evidence that a previously dispatched command has stopped.
+    if(!active)return {state:"not_active",cancelled:false,cleanup_confirmed:false};
+    if(active.hash!==hash||active.shellId!==shellId)throw fail("Shell scope rejected",403);
+    active.requested=true;
+    if(active.requestCancel)active.requestCancel();
+    let timer;
+    try{
+      return await Promise.race([active.settled,new Promise(resolve=>{
+        timer=setTimeout(()=>resolve({state:"unconfirmed",cancelled:false,cleanup_confirmed:false,execution_id:active.executionId}),12000);
+        timer.unref();
+      })]);
+    }finally{clearTimeout(timer);}
+  }
   async execute(id,scope,tool,rawArgs){
     const hash=this.identity(id,scope),session=this.sessions.get(id);
     const args=parseToolArguments(tool,rawArgs,session?.longCommands===true&&this.longCommandsEnabled?480:this.maxDeadline);
@@ -392,6 +421,8 @@ export class NamespaceComputerBackend{
     this.busy.add(id);let token=null,exited=false;
     const execution = ["terminal.exec","python.exec"].includes(tool)?{execution_id:crypto.randomUUID(),
       ...(args.shell_id?{shell_id:args.shell_id}:{})}:{};
+    let commandState=null,settlement=null;
+
     try{
       let ownerDisk=null,physicalUid=10001;
       if(session.ownerKey){
@@ -400,6 +431,12 @@ export class NamespaceComputerBackend{
       }
       try{token=await this.db.beginNamespaceTool(id,hash,this.boot);}
       catch(error){if(error?.statusCode===409)console.warn("DZ_NAMESPACE_CONFLICT stage=coordination_begin");throw error;}
+      if(tool==="terminal.exec"&&session.ownerKey&&args.shell_id){
+        let resolve;
+        const settled=new Promise(r=>{resolve=r;});
+        commandState={hash,shellId:args.shell_id,executionId:execution.execution_id,requested:false,requestCancel:null,settled,resolve};
+        this.activeCommands.set(id,commandState);
+      }
       const started=performance.now();
       let result;
       const timeoutSeconds=Math.max(90,(args.timeout_seconds??30)+30);
@@ -407,7 +444,10 @@ export class NamespaceComputerBackend{
         // No owner-wide lock, filesystem snapshot, or restore/capture cycle.
         // Each invocation has its own PID namespace and private temporary state.
         result=await this.executeNamespace({tool,arguments:args,persistent:true},{ownerDisk,physicalUid,timeoutSeconds,
-          onStart:root=>this.activeRoots.set(id,{...root,owner:session.ownerKey})});
+          onStart:root=>this.activeRoots.set(id,{...root,owner:session.ownerKey}),
+          onCancelReady:requestCancel=>{
+            if(commandState){commandState.requestCancel=requestCancel;if(commandState.requested)requestCancel();}
+          }});
       }else{
         result=await this.executeNamespace({tool,arguments:args,workspace:session.workspace},{timeoutSeconds});
       }
@@ -434,6 +474,10 @@ export class NamespaceComputerBackend{
       }
       await this.db.finishNamespaceTool(id,hash,this.boot,token,true);
       token=null;
+      if(commandState){
+        const cancelled=packet.ok===false&&packet.error_type==="HelperCancelled"&&packet.cancelled===true&&packet.failure_evidence==="supervisor_cancel";
+        settlement={state:cancelled?"cancelled":"already_completed",cancelled,cleanup_confirmed:true,execution_id:execution.execution_id};
+      }
       console.info("DZ_COMPUTER_OPERATION_MS="+Math.round(performance.now()-started)+" persistent="+Boolean(session.ownerKey));
       if(["python.exec","terminal.exec"].includes(tool)&&packet.ok&&packet.result?.failure_reason){
         const r=packet.result;
@@ -444,9 +488,10 @@ export class NamespaceComputerBackend{
           shellSignalHint:Number.isInteger(r.shell_signal_hint)?r.shell_signal_hint:null}));
       }
       if(!packet.ok){
-        const known=new Set(["WorkspaceSnapshotRejected","HelperDeadline","HelperReceiptUnavailable","FileNotFoundError","PermissionError","ValueError","TimeoutError","MemoryError","IsolationError"]);
+        const known=new Set(["WorkspaceSnapshotRejected","HelperDeadline","HelperReceiptUnavailable","HelperCancelled","FileNotFoundError","PermissionError","ValueError","TimeoutError","MemoryError","IsolationError"]);
         console.warn("DZ_COMPUTER_TOOL_FAILURE "+JSON.stringify({operation:tool,errorType:known.has(packet.error_type)?packet.error_type:"ToolError"}));
-        return {...execution,...(capabilities?{capabilities}:{}),runtime_state:"active",ok:false,error:String(packet.error||"Computer tool failed").slice(0,2000),error_type:String(packet.error_type||"ToolError").slice(0,100)};
+        return {...execution,...(capabilities?{capabilities}:{}),runtime_state:"active",ok:false,error:String(packet.error||"Computer tool failed").slice(0,2000),error_type:String(packet.error_type||"ToolError").slice(0,100),
+          ...(settlement?.cancelled?{cancelled:true,cleanup_confirmed:true,failure_reason:"cancelled",failure_evidence:"supervisor_cancel"}:{})};
       }
       if(!packet.result||typeof packet.result!=="object"||Array.isArray(packet.result))throw fail("Invalid tool result");
       return {...packet.result,...(capabilities?{capabilities}:{}),
@@ -455,7 +500,13 @@ export class NamespaceComputerBackend{
       if(token&&(exited||error?.exited===true)){try{await this.db.finishNamespaceTool(id,hash,this.boot,token,false);}catch{}}
       this.sessions.delete(id);
       throw error;
-    }finally{this.activeRoots.delete(id);this.busy.delete(id);}
+    }finally{
+      if(commandState){
+        this.activeCommands.delete(id);
+        commandState.resolve(settlement??{state:"unconfirmed",cancelled:false,cleanup_confirmed:false,execution_id:execution.execution_id});
+      }
+      this.activeRoots.delete(id);this.busy.delete(id);
+    }
   }
   async reap(){
     for(const [id,session] of this.sessions){

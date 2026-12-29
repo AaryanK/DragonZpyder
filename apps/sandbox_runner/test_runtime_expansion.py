@@ -3,6 +3,8 @@ import errno
 import fcntl
 import os
 import signal
+import subprocess
+import struct
 import sys
 import tempfile
 import unittest
@@ -118,6 +120,38 @@ class RuntimeExpansionTests(unittest.TestCase):
             self.assertEqual(result["failure_category"], "command_missing")
             self.assertIsNone(result["process_returncode"])
 
+    def test_framed_control_wait_observes_cancel_without_host_process_group_kill(self):
+        reader, writer = os.pipe()
+        child = subprocess.Popen([sys.executable,"-c","import time; time.sleep(5)"])
+        try:
+            os.write(writer, struct.pack(">I", 3) + b"abc" + b"\x01")
+            self.assertEqual(struct.unpack(">I", guest.read_exact(reader,4))[0],3)
+            self.assertEqual(guest.read_exact(reader,3),b"abc")
+            with self.assertRaises(guest.GuestCancelled):
+                guest.wait_for_helper(child, 2, control_fd=reader)
+        finally:
+            child.terminate()
+            child.wait(timeout=3)
+            os.close(reader)
+            os.close(writer)
+
+    def test_control_wait_normal_process_and_bad_frame(self):
+        reader, writer = os.pipe()
+        try:
+            child = subprocess.Popen([sys.executable,"-c","raise SystemExit(17)"])
+            self.assertEqual(guest.wait_for_helper(child,2,control_fd=reader),17)
+            child = subprocess.Popen([sys.executable,"-c","import time; time.sleep(5)"])
+            try:
+                os.write(writer,b"bad")
+                with self.assertRaises(ValueError):
+                    guest.wait_for_helper(child,2,control_fd=reader)
+            finally:
+                child.terminate()
+                child.wait(timeout=3)
+        finally:
+            os.close(reader)
+            os.close(writer)
+
     def test_memfd_has_exact_nul_args_seals_and_close_on_exec(self):
         fd = launcher.sealed_bwrap_arguments(["--bind", "/synthetic/fixture/with spaces", "/workspace/work"])
         try:
@@ -196,6 +230,24 @@ class RuntimeExpansionTests(unittest.TestCase):
     def test_local_network_legacy_denied(self):
         with patch.object(tool,"session_meta",return_value={"isolation":"legacy","localNetwork":True}):
             self.assertFalse(tool.namespace_local_network())
+
+
+class StagingImportTests(unittest.TestCase):
+    def test_create_only_staging_never_overwrites(self):
+        import base64, hashlib
+        with tempfile.TemporaryDirectory() as tmp, patch.object(tool,"ROOT",Path(tmp)):
+            root=Path(tmp)
+            payload={"path":"dz-input-fixture.txt","content_base64":base64.b64encode(b"verified").decode(),"create_only":True}
+            result=tool.artifact_import(payload)
+            self.assertEqual(result["sha256"],hashlib.sha256(b"verified").hexdigest())
+            with self.assertRaises(FileExistsError):
+                tool.artifact_import({**payload,"content_base64":base64.b64encode(b"changed").decode()})
+            self.assertEqual((root/payload["path"]).read_bytes(),b"verified")
+            (root/"dz-input-link.txt").symlink_to(root/payload["path"])
+            with self.assertRaises((OSError,ValueError)):
+                tool.artifact_import({**payload,"path":"dz-input-link.txt"})
+            with self.assertRaises(ValueError):
+                tool.artifact_import({**payload,"path":"nested/dz-input-file.txt"})
 
 
 if __name__ == "__main__":

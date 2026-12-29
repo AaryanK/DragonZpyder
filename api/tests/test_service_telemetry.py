@@ -176,3 +176,21 @@ def test_repeated_voice_measurements_use_distinct_span_ids(monkeypatch):
     assert len({r["span_id"] for r in rows})==2
     for row in rows:st.normalize(row,"api")
     provider.shutdown()
+
+
+def test_computer_owner_group_metrics_allow_exact_versioned_schema_only():
+    metrics={key:None for key in st.RESOURCE_KEYS}
+    metrics["process_scan_complete"]=False
+    metrics["startup"]={}
+    metrics["external_export"]={"configured":False,"inflight":False,"queued":0,"accepted":0,"failed":0,"dropped":0,"pending":0}
+    metrics["largest_visible_processes"]=[]
+    item={**st.health_snapshot(),"metrics":metrics}
+    # Preserve backward compatibility with an older runner's exact schema.
+    assert st.normalize_health(item,"computer")[0]=="computer"
+    fields={"active_roots_observed":2,"owner_groups_observed":1,"largest_owner_rss_sum":1234,
+            "largest_owner_process_count":3,"largest_owner_cpu_ticks":8}
+    assert st.normalize_health({**item,"metrics":{**metrics,**fields}},"computer")[0]=="computer"
+    for bad in [{"owner_groups_observed":1}, {**fields,"owner_id":"PRIVATE"},
+                {**fields,"largest_owner_rss_sum":-1},{**fields,"largest_owner_cpu_ticks":True}]:
+        with pytest.raises(ValueError):
+            st.normalize_health({**item,"metrics":{**metrics,**bad}},"computer")

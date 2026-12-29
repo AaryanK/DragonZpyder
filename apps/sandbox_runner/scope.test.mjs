@@ -105,6 +105,7 @@ test("runner trace export preserves authenticated ancestry, bounds and privacy",
   assert.equal(span.parentSpanId,event.parentSpanId);
   assert.equal(span.traceId,event.traceId);
   assert.equal(span.name,"runner.computer.operation");
+  assert.equal(spanEnvelope({...event,kind:"cancel"}).name,"runner.computer.cancel");
   assert(!JSON.stringify(span).includes("private"));
   assert.equal(spanEnvelope({...event,flags:"00"}),null);
   assert.equal(spanEnvelope({...event,kind:"arbitrary"}),null);

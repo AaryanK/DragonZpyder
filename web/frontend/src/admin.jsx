@@ -329,7 +329,8 @@ function EvidenceTable({title,report,onRequestInspect,onGroupInspect}) {
   if(!report)return null;
   const rows=Array.isArray(report.rows)?report.rows:[];
   const labels={request_id:"Request ID",conversation_id:"Conversation ID",status:"Ledger state",execution_status:"Reported execution status",response_stored:"Response stored",response_delivered:"Client delivery recorded",objective_completed:"Objective completion verified",task_state:"Recorded task disposition",objective_evidence_state:"Objective evidence state",created_at:"Created (UTC)",updated_at:"Last update (UTC)",ledger_elapsed_ms:"Record duration (ms)",progress_count:"Recorded progress events",cancel_requested:"Cancellation requested",tool:"Tool",elapsed_ms:"Observed duration (ms)",sequence:"Sequence",call_id:"Call ID",client_received_at:"Client acknowledgment (UTC)",failure_code:"Failure code"};
-  const columns=Object.keys(rows[0]||{}).map(k=>[k,labels[k]||k.replaceAll("_"," ").replace(/^./,s=>s.toUpperCase())]);
+  const computerFields=new Set(["stdout_bytes","stderr_bytes","stdout_omitted_bytes","stderr_omitted_bytes","output_budget_bytes","process_duration_ms","exit_status","termination_signal","launch_errno","diagnostic_files_checked","diagnostic_files_skipped","stdout_truncated","stderr_truncated","output_limit_exceeded","timed_out","diagnostics_complete","cancel_requested","cancel_confirmed","cancelled","cleanup_confirmed","failure_evidence","computer_execution_ref","cancellation_state"]);
+  const columns=Object.keys(rows[0]||{}).filter(k=>!computerFields.has(k)||rows.some(row=>row[k]!=null)).map(k=>[k,labels[k]||k.replaceAll("_"," ").replace(/^./,s=>s.toUpperCase())]);
   return <div><p className="data-note">{title}: {report.state} · {rows.length} returned records{report.truncated?" · truncated":""}{report.partial_sources?" · partial sources":""}{report.observed_at?" · observed "+report.observed_at:""}</p>
     {report.state==="available"&&columns.length>0?<OpsTable title={title} rows={rows} columns={columns} onRequestInspect={onRequestInspect} onGroupInspect={onGroupInspect}/>:null}
     {report.state==="available"&&rows.length===0?<p>No matching persisted records.</p>:null}
@@ -709,7 +710,7 @@ function RequestCheckpointTrace({data,requestId}){
   ["Tool boundaries",boundaries.filter(r=>["tool_dispatch","mcp_describe","mcp_invoke","mcp_discovery","computer_admission","computer_readiness","computer_allocate","computer_execute"].includes(r.stage)),null],
   ["Workflow phases",reports.workflows?.rows||[],reports.workflows],
   ["Artifact / verification",[...callbacks.filter(r=>r.family==="artifact_capability"),...failureDetails.filter(r=>r.stage==="verification"||r.reason_code==="artifact_publication_unconfirmed")],null],
-  ["Computer cleanup",boundaries.filter(r=>r.stage==="computer_cleanup"),null],
+  ["Computer cancellation / cleanup",boundaries.filter(r=>["computer_cancel","computer_cleanup"].includes(r.stage)),null],
   ["Client delivery",delivery,reports.browser_delivery],
  ];
  const context=reports.gateway_context_sizes?.rows||[];
@@ -723,7 +724,8 @@ function RequestCheckpointTrace({data,requestId}){
   note:"Recorded times and IDs for log investigation only; raw Railway logs have not been fetched. A time match alone is not trace correlation."};
  const stageState=rows=>{
   const denied=rows.some(r=>["denied","failed","blocked"].includes(r.outcome||r.status||r.state)),approval=rows.some(r=>["approval_required","awaiting_approval"].includes(r.outcome||r.status||r.state)||r.approval_observed===true),unknown=rows.some(r=>["unknown","unconfirmed","unfinished","uncertain"].includes(r.outcome||r.status||r.state)||r.effect_unconfirmed_observed===true);
-  return denied?["attention","Failure or denial observed"]:approval?["approval","Approval observed"]:unknown?["unverified","Unconfirmed observation"]:rows.length?["neutral",rows.length+" recorded"]:["neutral","No receipt"];
+  const cancelled=rows.some(r=>r.outcome==="cancelled"||r.cancellation_state==="cancelled");
+  return denied?["attention","Failure or denial observed"]:cancelled?["unverified","Cancellation observed (check cleanup)"]:approval?["approval","Approval observed"]:unknown?["unverified","Unconfirmed observation"]:rows.length?["neutral",rows.length+" recorded"]:["neutral","No receipt"];
  };
  const stageCount=stages.filter(([,rows])=>rows.length>0).length;
  if(!record)return null;
@@ -748,6 +750,9 @@ function RequestCheckpointTrace({data,requestId}){
  </section>;
 }
 const REASON_GUIDANCE={
+ computer_output_limit:["Computer output budget exceeded","The execution produced more output than the trusted supervisor permits. Inspect bounded counters and use scoped file outputs; do not replay uncertain writes."],
+ computer_launch_failed:["Computer process could not launch","Inspect the recorded launch errno and execution stage; no child exit is implied."],
+ computer_shell_cancelled:["Computer shell cancelled","The runner recorded cancellation. Cleanup confirmation and any earlier effects are separate observations."],
  agent_stream_post_finish_data:["Provider sent data after completion","The stream was rejected before admitting a model reply. Inspect the correlated provider-call receipt; do not automatically replay paid inference."],
  agent_stream_duplicate_finish:["Repeated provider completion marker","Duplicate finish frames are not accepted. No streamed tool payload was admitted."],
  agent_stream_choice_index:["Unexpected provider choice index","The single-choice model request returned an invalid index. Review provider compatibility using the exact correlated call."],

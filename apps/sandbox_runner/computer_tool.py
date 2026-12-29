@@ -901,6 +901,28 @@ def artifact_import(args: dict[str, Any]) -> dict[str, Any]:
     raw = base64.b64decode(str(args.get('content_base64') or ''), validate=True)
     if len(raw) > MAX_ARTIFACT_BYTES:
         raise ValueError('artifact exceeds Computer import limit')
+    if args.get('create_only') is True:
+        # Request-scoped staging only: descriptor-relative atomic creation at
+        # the workspace root. Existing files, symlinks and races fail closed.
+        path = args.get('path')
+        if not isinstance(path,str) or not path.startswith('dz-input-') or '/' in path or chr(92) in path:
+            raise ValueError('Invalid staging filename')
+        root_fd = os.open(ROOT, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        try:
+            fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=root_fd)
+            with os.fdopen(fd, 'w+b') as stream:
+                stream.write(raw)
+                stream.flush()
+                os.fsync(stream.fileno())
+                stream.seek(0)
+                observed=stream.read(len(raw)+1)
+                opened=os.fstat(stream.fileno())
+                named=os.stat(path,dir_fd=root_fd,follow_symlinks=False)
+                if (observed!=raw or (opened.st_dev,opened.st_ino)!=(named.st_dev,named.st_ino)):
+                    raise ValueError('Staged input readback mismatch')
+        finally:
+            os.close(root_fd)
+        return {'path': path, 'size_bytes': len(raw), 'sha256': hashlib.sha256(raw).hexdigest(), 'content_type': args.get('content_type')}
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_bytes(raw)
     return {'path': rel(target), 'size_bytes': len(raw), 'sha256': hashlib.sha256(raw).hexdigest(), 'content_type': args.get('content_type')}

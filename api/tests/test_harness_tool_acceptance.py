@@ -1566,3 +1566,99 @@ def test_reduced_native_document_publication_does_not_require_computer(monkeypat
         assert calls and calls[0][0]=="report.docx" and calls[0][1].startswith(b"PK")
         assert "create_document_artifact" in summarize_agent_result(result)["successful_tools"]
     asyncio.run(run())
+
+
+def test_personal_storage_routes_without_waking_and_owner_notes_isolation():
+    from types import SimpleNamespace
+    from langgraph.store.memory import InMemoryStore
+    from agent_platform.computer import ComputerScope
+    from agent_platform.computer_run import ComputerRun,ComputerRunGrant
+    from agent_platform.harness import build_computer_harness
+    from agent_platform.harness_storage import PersonalFilesystem
+    from langchain_core.messages import ToolMessage
+
+    async def scenario():
+        store=InMemoryStore()
+        touched=[]
+        class Run(ComputerRun):
+            async def execute(self,op,args):
+                touched.append(op)
+                raise AssertionError("Root listing, state and notes must not wake Computer")
+        def run(owner):
+            return Run(SimpleNamespace(personal_files=True),ComputerRunGrant(ComputerScope("personal",owner,"session-fixture")))
+        async def authorized(): pass
+        async def revoked(): raise PermissionError()
+        a=run("owner-a")
+        model=ToolScript(responses=[
+            scripted_call("ls",{"path":"/"}),
+            scripted_call("write_file",{"file_path":"/scratch/temporary.txt","content":"scratch-content"}),
+            scripted_call("write_file",{"file_path":"/notes/retained.txt","content":"owner-a-private-note"}),
+            scripted_call("read_file",{"file_path":"/notes/retained.txt"}),
+            AIMessage(content="Done")])
+        saver=MemorySaver()
+        graph=build_computer_harness(model,saver,computer_run=a,personal_store=store,storage_authorize=authorized)
+        result=await graph.ainvoke({"messages":[("user","Create a scratch file and save a note.")]},config={"configurable":{"thread_id":"owner-a-first"}})
+        receipts=[m for m in result["messages"] if isinstance(m,ToolMessage)]
+        assert all(m.status=="success" for m in receipts), receipts
+        assert "owner-a-private-note" in str(receipts[-1].content)
+        assert "/scratch/temporary.txt" in result["files"]
+        assert "/notes/retained.txt" not in result["files"]
+        assert not touched
+        same=PersonalFilesystem(run("owner-a"),store=store,authorize=authorized)
+        assert "owner-a-private-note" in (await same.aread("/notes/retained.txt")).file_data["content"]
+        other=PersonalFilesystem(run("owner-b"),store=store,authorize=authorized)
+        assert (await other.aread("/notes/retained.txt")).error
+        assert (await same.aread("/notes/../workspace/x")).error
+        assert (await same.agrep("private",path="/")).error
+        reject=PersonalFilesystem(run("owner-a"),store=store,authorize=revoked)
+        assert (await reject.aread("/notes/retained.txt")).error
+        assert not touched
+    asyncio.run(scenario())
+
+
+def test_selected_staging_digest_bound_lazy_and_before_python(monkeypatch):
+    import hashlib,base64
+    from contextlib import asynccontextmanager
+    from agent_platform import artifacts
+    from agent_platform.computer import ComputerScope
+    from agent_platform.computer_run import ComputerRun,ComputerRunGrant
+    from agent_platform.computer_artifacts import ComputerArtifacts
+    from agent_platform.harness import build_computer_harness
+    from langchain_core.messages import ToolMessage
+    async def scenario():
+        fid=uuid4();raw=b"selected synthetic data";digest=hashlib.sha256(raw).hexdigest()
+        metadata={"id":str(fid),"filename":"input.txt","size":len(raw),"sha256":digest,"content_type":"text/plain"}
+        operations=[]
+        @asynccontextmanager
+        async def db(): yield object()
+        async def selected(_,**kw):
+            assert kw["owner"]=="owner-a" and kw["file_id"]==fid and fid in kw["selected_ids"]
+            return metadata,raw
+        monkeypatch.setattr(artifacts,"get_for_run",selected)
+        class Run(ComputerRun):
+            async def execute(self,op,args):
+                operations.append(op)
+                if op=="artifact.import":
+                    assert args["create_only"] is True and base64.b64decode(args["content_base64"])==raw
+                    return {"ok":True,"path":args["path"],"size_bytes":len(raw),"sha256":digest}
+                assert op=="python.exec"
+                return {"ok":True,"exit_code":0,"stdout":"verified"}
+        r=Run(object(),ComputerRunGrant(ComputerScope("personal","owner-a","session-fixture")))
+        binding=ComputerArtifacts(run=r,db_factory=db,owner="owner-a",run_id=uuid4(),allowed_ids=[fid])
+        manifest=binding.bind_staged_inputs([metadata])
+        assert manifest[0]["planned_path"].startswith("dz-input-") and not operations
+        model=ToolScript(responses=[scripted_call("computer_python",{"code":"print(1)"}),
+                                    scripted_call("computer_python",{"code":"print(2)"}),
+                                    AIMessage(content="Done")])
+        result=await build_computer_harness(model,MemorySaver(),computer_run=r,computer_artifacts=binding).ainvoke(
+                {"messages":[("user","Compute on the selected attachment")]},config={"configurable":{"thread_id":"stage-test"}})
+        assert operations==["artifact.import","python.exec","python.exec"]
+        assert all(m.status=="success" for m in result["messages"] if isinstance(m,ToolMessage))
+        operations.clear()
+        binding.bind_staged_inputs([{**metadata,"sha256":"0"*64}])
+        model=ToolScript(responses=[scripted_call("computer_python",{"code":"print(3)"}),AIMessage(content="Blocked")])
+        result=await build_computer_harness(model,MemorySaver(),computer_run=r,computer_artifacts=binding).ainvoke(
+                {"messages":[("user","Compute")]},config={"configurable":{"thread_id":"stage-changed"}})
+        assert not operations
+        assert any(m.status=="error" for m in result["messages"] if isinstance(m,ToolMessage))
+    asyncio.run(scenario())

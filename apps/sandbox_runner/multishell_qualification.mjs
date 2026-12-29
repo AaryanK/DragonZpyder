@@ -67,6 +67,28 @@ assert.equal(timed.result.timed_out,true);
 assert.equal(timed.result.failure_reason,"deadline");
 assert.equal(peer.result.exit_code,0);
 assert.equal(peer.result.stdout,"peer-finished");
+// Real trusted supervisor cancellation (not just the outer deadline).
+// Wait for an actual partial workspace write before cancelling; ensure a
+// different owner can still complete and the affected file is preserved.
+let requestCancel;const controlReady=new Promise(resolve=>{requestCancel=resolve;});
+const cancelledRun=runNamespace({tool:"terminal.exec",arguments:{command:"printf partial > dz-multishell/cancelled-write; setsid /bin/bash -c 'sleep 30' </dev/null >/dev/null 2>&1 & sleep 30",timeout_seconds:40},persistent:true},
+  {ownerDisk:owners[0],physicalUid:physicalUids[0],timeoutSeconds:75,onCancelReady:requestCancel});
+const cancel=await controlReady;
+const otherRun=run(1,"terminal.exec",{command:"sleep 2; printf other-survived",timeout_seconds:8});
+const waitUntil=Date.now()+12000;
+let wrote=false;
+while(Date.now()<waitUntil){
+  try{await fs.stat(owners[0]+"/dz-multishell/cancelled-write");wrote=true;break;}catch{}
+  await new Promise(resolve=>setTimeout(resolve,25));
+}
+assert.equal(wrote,true);assert.equal(cancel(),true);
+const cancelled=await cancelledRun;
+assert.equal(cancelled.cleanup,true);assert.equal(cancelled.persistent,true);
+assert.equal(cancelled.packet.error_type,"HelperCancelled");
+assert.equal(cancelled.packet.cancelled,true);
+assert.equal(cancelled.packet.failure_evidence,"supervisor_cancel");
+assert.equal(await fs.readFile(owners[0]+"/dz-multishell/cancelled-write","utf8"),"partial");
+assert.equal((await otherRun).result.stdout,"other-survived");
 for(let owner=0;owner<2;owner++){
   const verify=await run(owner,"terminal.exec",{command:`test "$(cat dz-multishell/owner)" = "${owner}"; test "$(find dz-multishell -maxdepth 1 -name 'ready-*' -type f | wc -l)" = 5; rm -r dz-multishell; printf verified`,timeout_seconds:10});
   assert.equal(verify.result.exit_code,0);assert.equal(verify.result.stdout,"verified");
@@ -74,4 +96,4 @@ for(let owner=0;owner<2;owner++){
 const times=settled.map(x=>x.ms).sort((a,b)=>a-b);
 console.log(JSON.stringify({qualification:"ten-independent-namespace-shells",count:10,owners:2,
   wall_ms:Math.round(duration),median_ms:Math.round((times[4]+times[5])/2),p95_ms:Math.round(times[9]),
-  private_pid_namespaces:10,private_mount_namespaces:10,private_network_namespaces:10,distinct_physical_uids:2,consistent_virtual_uid:true,selective_timeout:true}));
+  private_pid_namespaces:10,private_mount_namespaces:10,private_network_namespaces:10,distinct_physical_uids:2,consistent_virtual_uid:true,selective_timeout:true,verified_supervisor_cancellation:true}));

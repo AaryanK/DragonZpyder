@@ -177,11 +177,27 @@
   },
   {
     "source": "api/agent_platform/first_party_chat.py",
+    "handler": "computer_browser_preview",
+    "method": "POST",
+    "path": "/v2/personal/computer/browser-preview",
+    "state": "partial",
+    "evidence": "Explicit owner-selected static offline Chromium PNG; no interactive browser or live desktop parity"
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
     "handler": "computer_command",
     "method": "POST",
     "path": "/v2/personal/computer/command",
     "state": "partial",
     "evidence": "Computer scoped execution available; owner session inspection/reclaim not equivalent"
+  },
+  {
+    "source": "api/agent_platform/first_party_chat.py",
+    "handler": "computer_command_cancel",
+    "method": "POST",
+    "path": "/v2/personal/computer/command/cancel",
+    "state": "partial",
+    "evidence": "Exact owner-scoped active console command cancellation, cleanup receipt required; no interactive PTY"
   },
   {
     "source": "api/agent_platform/first_party_chat.py",

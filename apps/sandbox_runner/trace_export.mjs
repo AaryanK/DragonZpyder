@@ -1,7 +1,7 @@
 // Optional bounded OTLP/HTTP JSON export. Only authenticated fixed-operation
 // metadata reaches this module. Export failures never affect runner authority.
 const hex=(v,n)=>typeof v==="string" && new RegExp("^[0-9a-f]{"+n+"}$").test(v) && !/^0+$/.test(v);
-const operations=new Set(["allocation","cleanup","status","operation","reconciliation","mcp"]);
+const operations=new Set(["allocation","cleanup","cancel","status","operation","reconciliation","mcp"]);
 const outcomes=new Set(["response_finished","connection_closed"]);
 const MAX_QUEUE=256, MAX_BATCH=32;
 export function spanEnvelope({traceId,parentSpanId,spanId,flags,kind,outcome,status,startNs,endNs}){

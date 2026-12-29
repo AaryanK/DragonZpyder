@@ -1,5 +1,44 @@
 # Codebase change records
 
+## 2026-12-29 — Computer harness, receipts, cancellation and graphical preview
+
+- `.github/workflows/cpu-workstation.yml`: Exercise the exact bounded static Chromium program inside the credential-free workstation image and existing real namespace isolation workflow.
+- `api/admin_evidence.py`: Project bounded stage-specific signed Computer error/cancellation evidence in owner-connected admin request views, without shell labels or content.
+- `api/agent_platform/computer.py`: Send exact signed owner-scoped shell stop requests and validate cancellation receipt consistency, with correlated fixed cancel trace kind.
+- `api/agent_platform/computer_artifacts.py`: Bind exact selected input digests and stage lazy per-run create-only workspace inputs; require byte readback.
+- `api/agent_platform/computer_browser_preview.py`: Render one bounded UTF-8 HTML source as fixed offline Chromium raster, reject navigation and malformed PNG.
+- `api/agent_platform/computer_run.py`: Constrain cancel authority to admitted child execution scope, wait on signed result, preserve typed evidence and existing shell budget.
+- `api/agent_platform/first_party_chat.py`: Bind selected digest manifests before model Computer use; expose explicit owner console stop and offline Chromium preview, with authorization and cleanup fences.
+- `api/agent_platform/foreground_recovery.py`: Classify shell cancellation in the existing Computer recovery boundary without speculative re-dispatch.
+- `api/agent_platform/harness.py`: Route disjoint Personal storage roots and stage selected inputs before actual workspace tools; include conditional cancellation capability.
+- `api/agent_platform/harness_storage.py`: Separate conversation-local StateBackend, authorized owner-scoped StoreBackend and actual ComputerFilesystem with authenticated async routing.
+- `api/agent_platform/request_trace.py`: Validate stage-specific bounded numeric and enum Computer receipt metadata and opaque execution reference.
+- `api/agent_platform/run_telemetry.py`: Normalize signed execution and cancellation diagnostics into correlated sanitized boundaries.
+- `api/agent_platform/runtime.py`: Initialize opt-in durable Personal StoreBackend separately using existing trusted Postgres authority.
+- `api/service_telemetry.py`: Validate previous and owner-group resource snapshot schemas; recognize signed fixed Computer cancel traces.
+- `api/tests/test_admin_evidence.py`: Verify bounded owner-joined Computer receipt projection and rejection of untrusted metadata in PostgreSQL fixtures.
+- `api/tests/test_computer_browser_preview.py`: Verify owner authority, source revision, cleanup, PNG structure and publication readback.
+- `api/tests/test_computer_readiness.py`: Test exact admitted named shell cancellation, signed adapter validation and sibling continuation.
+- `api/tests/test_fastapi_gateway.py`: Verify owner-scoped console cancel refuses undispatched commands without Computer wake and browser preview route registration.
+- `api/tests/test_harness_tool_acceptance.py`: Exercise real harness storage routing, owner/revocation gates and selected digest staging before actual file operations.
+- `api/tests/test_request_trace.py`: Test typed privacy-fenced Computer cancellation and error evidence.
+- `api/tests/test_service_telemetry.py`: Verify resource sample exact schemas and reject identity leakage from telemetry.
+- `apps/sandbox_runner/computer_tool.py`: Add descriptor-relative create-only staged attachment import with readback, refusing symlink and overwrite.
+- `apps/sandbox_runner/multishell_qualification.mjs`: Exercise trusted PID 1 cancellation after real partial file write, verify descendants stopped and independent peer succeeds.
+- `apps/sandbox_runner/namespace_backend.mjs`: Use private bounded framed supervisor control channel and exact scope-fenced named shell cancellation with terminal cleanup receipt.
+- `apps/sandbox_runner/namespace_backend.test.mjs`: Exercise cross-owner and mismatched-shell cancellation rejection, delayed confirmed cleanup and unaffected concurrent peer.
+- `apps/sandbox_runner/namespace_guest.py`: Read bounded length-prefixed request, monitor private cancel byte via pidfd or bounded fallback, reap descendants before typed receipt.
+- `apps/sandbox_runner/scope.test.mjs`: Verify fixed cancellation trace kind and privacy-preserving export.
+- `apps/sandbox_runner/server.mjs`: Expose signed exact-scope cancellation endpoint and correlate fixed runner cancellation operation.
+- `apps/sandbox_runner/test_runtime_expansion.py`: Test framed request parsing, cancellation control wait, malformed frame and create-only selected file import.
+- `apps/sandbox_runner/trace_export.mjs`: Allow fixed cancel operation in authenticated sanitized runner export.
+- `apps/sandbox_runner/workstation_qualification.mjs`: Verify actual PNG dimensions and cleanup from exact static browser snapshot program in image CI.
+- `docs/codebase/HUMAN_CAPABILITY_PARITY.json`: Record partial exact-owner console cancellation and offline static Chromium user capability parity.
+- `web/frontend/src/PersonalTemplate.jsx`: Display verified offline graphical PNG and exact receipt-bound Stop action without aborting original command request.
+- `web/frontend/src/admin.jsx`: Present typed shell cancellation separate from cleanup and display numeric diagnostics only when observed.
+- `web/frontend/tests/native-routing.spec.js`: Exercise real browser fixture preview, feature-gated Stop, exact ID, and contradictory/unconfirmed receipt handling.
+- `web/tests/test_native_first_party_proxy.py`: Verify narrow existing first-party proxy routes for owner Computer command stop and preview.
+
 ## 2026-12-29 — Computer runtime consolidation (development qualification)
 
 - `.github/workflows/cpu-workstation.yml`: Add the exact-image credential-free ten-shell two-owner qualification without widening runtime or production limits.

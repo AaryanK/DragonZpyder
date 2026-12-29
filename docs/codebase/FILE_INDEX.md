@@ -1,5 +1,11 @@
 # Tracked file inventory
 
+## Computer harness and graphical integration
+
+- [`api/agent_platform/harness_storage.py`](../../api/agent_platform/harness_storage.py) — Separate conversation-local StateBackend, authorized owner-scoped StoreBackend and actual ComputerFilesystem with authenticated async routing.
+- [`api/agent_platform/computer_browser_preview.py`](../../api/agent_platform/computer_browser_preview.py) — Render one bounded UTF-8 HTML source as fixed offline Chromium raster, reject navigation and malformed PNG.
+- [`api/tests/test_computer_browser_preview.py`](../../api/tests/test_computer_browser_preview.py) — Verify owner authority, source revision, cleanup, PNG structure and publication readback.
+
 ## Lean Computer startup and bounded native document dispatch
 
 - [`.github/workflows/cpu-workstation.yml`](../../.github/workflows/cpu-workstation.yml) — Run the full image qualification and an independent fresh container with the exact core startup profile; retain existing extended and persistent qualification.

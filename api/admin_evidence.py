@@ -336,7 +336,7 @@ FROM receipts ORDER BY recorded_at,source,goal_id,phase LIMIT 101
 # Operation/resource references are admitted only as exact 32-hex identifiers.
 # Exact reviewed callback error codes emitted by the objective reliability collector.
 # Keep in sync with its producer; never pass unknown strings through.
-CALLBACK_ERROR_CODES = "'mcp_action_not_advertised','action_policy_denied','local_permission_denied','invalid_arguments','http_auth_denied','http_not_found','http_rate_limited','http_client_error','http_server_error','http_redirect','transport_connect','transport_timeout','transport_protocol','provider_timeout','sdk_validation','sdk_protocol','tool_unavailable','endpoint_rejected','child_rejected','computer_deadline','computer_file_size_limit','computer_cpu_limit','computer_process_killed','computer_process_signal','computer_nonzero_exit','computer_browser_binary_missing','computer_headless_display','computer_python_module_missing','computer_native_library_error','computer_workspace_capacity','computer_offline_network','computer_browser_launch_failed','computer_permission_or_policy','computer_memory_allocation','computer_syntax_error','computer_python_import_error','computer_path_missing','computer_command_missing','computer_command_not_executable','computer_helper_deadline','computer_helper_receipt_unavailable','computer_snapshot_rejected','schema_changed','output_schema','connection_failure','approval_required','source_url_not_granted','source_read_quota_exhausted','research_search_quota_exhausted','source_read_denied','research_provider_unavailable','agent_tool_batch_rejected','filesystem_namespace_mismatch','filesystem_not_found','strategy_change_required','source_excerpt_not_observed','artifact_quality_requirements_unmet','source_read_failed','source_evidence_unavailable','source_authority_unconfirmed','artifact_correction_unconfirmed','artifact_render_rejected','artifact_storage_quota','artifact_glyph_unsupported','artifact_publication_unconfirmed','database_error','database_timeout','storage_unavailable','computer_cleanup_unconfirmed','computer_operation_unconfirmed','owner_concurrency_exhausted','global_concurrency_exhausted','owner_spend_reservation_exhausted','global_spend_reservation_exhausted','graph_recursion_limit','model_call_limit','tool_call_limit','tool_exposure_limit','cancelled','deadline_exceeded','permission_denied','internal_error','output_limit','provider_unavailable','rate_limited','provider_rejected','authorization_required','effect_unconfirmed','missing_receipt','resource_exhausted','connection_required','retry_exhausted','policy_denied'"
+CALLBACK_ERROR_CODES = "'mcp_action_not_advertised','action_policy_denied','local_permission_denied','invalid_arguments','http_auth_denied','http_not_found','http_rate_limited','http_client_error','http_server_error','http_redirect','transport_connect','transport_timeout','transport_protocol','provider_timeout','sdk_validation','sdk_protocol','tool_unavailable','endpoint_rejected','child_rejected','computer_deadline','computer_output_limit','computer_launch_failed','computer_shell_cancelled','computer_file_size_limit','computer_cpu_limit','computer_process_killed','computer_process_signal','computer_nonzero_exit','computer_browser_binary_missing','computer_headless_display','computer_python_module_missing','computer_native_library_error','computer_workspace_capacity','computer_offline_network','computer_browser_launch_failed','computer_permission_or_policy','computer_memory_allocation','computer_syntax_error','computer_python_import_error','computer_path_missing','computer_command_missing','computer_command_not_executable','computer_helper_deadline','computer_helper_receipt_unavailable','computer_snapshot_rejected','schema_changed','output_schema','connection_failure','approval_required','source_url_not_granted','source_read_quota_exhausted','research_search_quota_exhausted','source_read_denied','research_provider_unavailable','agent_tool_batch_rejected','filesystem_namespace_mismatch','filesystem_not_found','strategy_change_required','source_excerpt_not_observed','artifact_quality_requirements_unmet','source_read_failed','source_evidence_unavailable','source_authority_unconfirmed','artifact_correction_unconfirmed','artifact_render_rejected','artifact_storage_quota','artifact_glyph_unsupported','artifact_publication_unconfirmed','database_error','database_timeout','storage_unavailable','computer_cleanup_unconfirmed','computer_operation_unconfirmed','owner_concurrency_exhausted','global_concurrency_exhausted','owner_spend_reservation_exhausted','global_spend_reservation_exhausted','graph_recursion_limit','model_call_limit','tool_call_limit','tool_exposure_limit','cancelled','deadline_exceeded','permission_denied','internal_error','output_limit','provider_unavailable','rate_limited','provider_rejected','authorization_required','effect_unconfirmed','missing_receipt','resource_exhausted','connection_required','retry_exhausted','policy_denied'"
 CALLBACK_ERROR_CODES += ",'native_history_query_invalid','native_history_limit_invalid','native_chat_query_invalid','native_chat_limit_invalid','native_context_section_invalid','native_tool_schema_invalid','native_history_not_ready','native_history_consent_disabled','native_context_not_ready','native_history_no_matches'"
 CALLBACK_ERROR_CODES += ",'mcp_account_unavailable','mcp_connection_revoked','mcp_policy_denied','mcp_consent_denied','mcp_scope_mismatch','mcp_token_refresh_failed','mcp_reconnect_required','mcp_schema_rejected','mcp_catalog_denied','mcp_operation_quota_exhausted'"
 # Provider stream codes are fixed protocol labels, not arbitrary error text.
@@ -412,6 +412,18 @@ WHERE e.event->>'action' IN ('catalog','selection_accepted','selection_unknown',
 ORDER BY r.recorded_at,r.source,r.goal_id,r.phase,sequence LIMIT 257
 """
 
+from agent_platform.request_trace import (_COMPUTER_NUMBERS, _COMPUTER_BOOLEANS, _COMPUTER_EVIDENCE, _COMPUTER_CANCEL_STATES)
+
+_COMPUTER_BOUNDARY_COLUMNS = ",\n".join(
+    [f"CASE WHEN e.event->>'stage' IN ('computer_execute','computer_cancel') AND jsonb_typeof(e.event->'{key}')='number' AND e.event->>'{key}' ~ '^[0-9]{{1,9}}$|^1000000000$' THEN (e.event->>'{key}')::integer END AS {key}"
+     for key in sorted(_COMPUTER_NUMBERS)]
+    + [f"CASE WHEN e.event->>'stage' IN ('computer_execute','computer_cancel') AND jsonb_typeof(e.event->'{key}')='boolean' THEN (e.event->>'{key}')::boolean END AS {key}"
+       for key in sorted(_COMPUTER_BOOLEANS)]
+    + ["CASE WHEN e.event->>'stage' IN ('computer_execute','computer_cancel') AND e.event->>'computer_execution_ref' ~ '^[0-9a-f]{32}$' THEN e.event->>'computer_execution_ref' END AS computer_execution_ref",
+       "CASE WHEN e.event->>'stage' IN ('computer_execute','computer_cancel') AND e.event->>'failure_evidence' IN ("+",".join("'"+x+"'" for x in sorted(_COMPUTER_EVIDENCE))+") THEN e.event->>'failure_evidence' END AS failure_evidence",
+       "CASE WHEN e.event->>'stage'='computer_cancel' AND e.event->>'cancellation_state' IN ("+",".join("'"+x+"'" for x in sorted(_COMPUTER_CANCEL_STATES))+") THEN e.event->>'cancellation_state' END AS cancellation_state"]
+)
+
 BOUNDARY_EVENTS = RECEIPTS + """
 SELECT r.source,r.goal_id,r.phase,r.recorded_at,
        CASE WHEN e.event->>'sequence' ~ '^[0-9]{1,3}$'
@@ -437,7 +449,8 @@ SELECT r.source,r.goal_id,r.phase,r.recorded_at,
        CASE WHEN e.event->>'mean_backend_score' ~ '^-?[0-9]{1,7}([.][0-9]{1,6})?$'
             THEN (e.event->>'mean_backend_score')::double precision END AS mean_backend_score,
        CASE WHEN e.event->>'connection_key' ~ '^[0-9a-f]{64}$'
-            THEN left(e.event->>'connection_key',20) END AS connection_reference
+            THEN left(e.event->>'connection_key',20) END AS connection_reference,
+       """ + _COMPUTER_BOUNDARY_COLUMNS + """
 FROM receipts r CROSS JOIN LATERAL jsonb_array_elements(
     CASE WHEN jsonb_typeof(r.telemetry->'boundary_events')='array'
          THEN r.telemetry->'boundary_events' ELSE '[]'::jsonb END) AS e(event)
@@ -445,7 +458,7 @@ WHERE e.event->>'stage' IN ('model_escalation','model_provider_fallback','model_
     'memory_retrieval','history_retrieval','history_candidates_scanned','history_candidates_unavailable',
     'native_input_validation','native_context_read','native_chats_search',
     'history_coverage_truncated','history_context_exposure','mcp_describe','mcp_invoke','mcp_discovery','computer_admission',
-    'computer_readiness','computer_allocate','computer_execute','computer_cleanup','computer_warm_claim',
+    'computer_readiness','computer_allocate','computer_execute','computer_cleanup','computer_cancel','computer_warm_claim',
     'memory_context_exposure','attachment_context_exposure','semantic_memory_retrieval','pure_discovery_cache','tool_dispatch',
     'research_search','research_source_read','research_evidence_persist','research_answer_review_persist','graph_node','retrieval')
 AND e.event->>'outcome' IN ('attempted','returned','failed','cancelled','denied','unknown',
@@ -1534,6 +1547,13 @@ _TRACE_METADATA = ",".join(
     + _TITLE_TRACE_METADATA
     + ["'schema_shape_sha256',CASE WHEN e.metadata->>'schema_shape_sha256' ~ '^[0-9a-f]{64}$' THEN e.metadata->'schema_shape_sha256' END"]
 )
+_COMPUTER_TRACE_METADATA = ",".join(
+[f"'{key}',CASE WHEN e.stage IN ('computer_execute','computer_cancel') AND jsonb_typeof(e.metadata->'{key}')='number' AND e.metadata->>'{key}' ~ '^[0-9]{{1,9}}$|^1000000000$' THEN e.metadata->'{key}' END" for key in sorted(_COMPUTER_NUMBERS)]
+    + [f"'{key}',CASE WHEN e.stage IN ('computer_execute','computer_cancel') AND jsonb_typeof(e.metadata->'{key}')='boolean' THEN e.metadata->'{key}' END" for key in sorted(_COMPUTER_BOOLEANS)]
+    + ["'computer_execution_ref',CASE WHEN e.stage IN ('computer_execute','computer_cancel') AND e.metadata->>'computer_execution_ref' ~ '^[0-9a-f]{32}$' THEN e.metadata->'computer_execution_ref' END",
+       f"'failure_evidence',CASE WHEN e.stage IN ('computer_execute','computer_cancel') AND e.metadata->>'failure_evidence' IN ({_trace_literals(_COMPUTER_EVIDENCE)}) THEN e.metadata->'failure_evidence' END",
+       f"'cancellation_state',CASE WHEN e.stage='computer_cancel' AND e.metadata->>'cancellation_state' IN ({_trace_literals(_COMPUTER_CANCEL_STATES)}) THEN e.metadata->'cancellation_state' END"]
+)
 REQUEST_TRACE_EVENTS = f"""
 SELECT e.event_id,e.attempt_id,e.goal_id,e.phase,e.ordinal,e.stage,e.outcome,
        CASE WHEN e.operation_id ~ '^[0-9a-f]{{32}}$' THEN e.operation_id END AS operation_id,
@@ -1549,7 +1569,7 @@ SELECT e.event_id,e.attempt_id,e.goal_id,e.phase,e.ordinal,e.stage,e.outcome,
        CASE WHEN e.reason_code IN ({_trace_literals(_TRACE_CODES)}) THEN e.reason_code END AS reason_code,
        CASE WHEN e.exception_kind IN ({_trace_literals(_TRACE_EXCEPTION_KINDS.values())}) THEN e.exception_kind END AS exception_kind,
        CASE WHEN e.effect_certainty IN ({_trace_literals(_TRACE_CERTAINTY)}) THEN e.effect_certainty ELSE 'unknown' END AS effect_certainty,
-       jsonb_strip_nulls(jsonb_build_object({_TRACE_METADATA}))::text AS metadata_json,
+       jsonb_strip_nulls(jsonb_build_object({_TRACE_METADATA}) || jsonb_build_object({_COMPUTER_TRACE_METADATA}))::text AS metadata_json,
        e.observed_at,e.recorded_at
 FROM dz_request_trace_events e
 JOIN dz_first_party_chat_requests r ON r.owner_id=e.owner_id AND r.request_id=e.request_id
@@ -1849,7 +1869,7 @@ WITH sampled AS MATERIALIZED (
         THEN s.telemetry->'boundary_events' ELSE '[]'::jsonb END) WITH ORDINALITY AS e(item,n)
  WHERE e.n<=128 AND e.item->>'stage' IN
    ('tool_dispatch','mcp_describe','mcp_invoke','mcp_discovery','computer_admission','computer_readiness',
-    'computer_allocate','computer_execute','computer_cleanup','computer_warm_claim')
+    'computer_allocate','computer_execute','computer_cleanup','computer_cancel','computer_warm_claim')
    AND e.item->>'outcome' IN ('failed','denied')
 ), operation_issues AS (
  SELECT owner_id,request_id,operation_id FROM issue_rows
