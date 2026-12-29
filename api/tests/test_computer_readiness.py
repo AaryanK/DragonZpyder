@@ -14,6 +14,20 @@ def test_computer_contract_compatibility_and_direct_consumers():
     assert computer_run.computer_receipt_error_code is computer_artifacts.computer_receipt_error_code is computer_filesystem.computer_receipt_error_code is computer_contract.computer_receipt_error_code
     assert computer_run.ComputerReceiptFailure is computer_artifacts.ComputerReceiptFailure is computer_contract.ComputerReceiptFailure
 
+    # New signed runtime outcomes must reach every consumer through one contract.
+    for classify in (computer_run.computer_receipt_error_code,
+                     computer_artifacts.computer_receipt_error_code,
+                     computer_filesystem.computer_receipt_error_code):
+        for reason in ("output_limit", "launch_failed"):
+            assert classify({"ok": True, "exit_code": None, "failure_reason": reason},
+                            operation="terminal.exec") == "computer_" + reason
+        for cancelled, cleaned in ((True, True), (True, False), (False, True), (False, False)):
+            expected = "computer_shell_cancelled" if cancelled and cleaned else "computer_operation_unconfirmed"
+            assert classify({"ok": False, "error_type": "HelperCancelled", "cancelled": cancelled,
+                             "cleanup_confirmed": cleaned}, operation="terminal.exec") == expected
+        assert classify({"ok": False, "error_type": "HelperCancelled"},
+                        operation="terminal.exec") == "computer_operation_unconfirmed"
+
 
 HOST = "a" * 32
 
@@ -412,3 +426,125 @@ def test_resource_snapshot_requires_nonce_bound_receipt(monkeypatch,tamper):
     assert len(rows)==1 and rows[0]["service"]=="computer"
     assert snapshots==([] if tamper else [{"synthetic":True}])
     provider.shutdown()
+
+
+def test_parallel_personal_shells_keep_independent_leases_and_wait_for_cleanup():
+    from uuid import uuid4
+    async def scenario():
+        started, leases, released = [], [], []
+        unblock = asyncio.Event()
+        all_started = asyncio.Event()
+        class Transport:
+            personal_files = True
+            backend = "namespace:" + HOST
+            async def run_personal_process(self, *, scope, tool_id, args):
+                started.append((scope.principal_id, scope.client_session_id, args["shell_id"]))
+                if len(started) == 5:
+                    all_started.set()
+                await unblock.wait()
+                return {"ok": True, "exit_code": 0, "shell_id": args["shell_id"], "stdout": "done"}
+        class Admission:
+            def __init__(self, scope): self.scope = scope
+            async def reserve(self): leases.append(self.scope.client_session_id)
+            async def finish(self, **kwargs):
+                assert kwargs["confirmed"]
+                released.append(self.scope.client_session_id)
+        async def authorize(): pass
+        run = ComputerRun(Transport(), ComputerRunGrant(ComputerScope("personal","owner-fixture","run-fixture"), max_calls=6),
+                          authorize=authorize, operation_admission_factory=lambda scope, _: Admission(scope), parallel_personal_shells=5)
+        ids = [str(uuid4()) for _ in range(5)]
+        jobs = [asyncio.create_task(run.execute("terminal.exec", {"command":"printf okay", "shell_id": sid})) for sid in ids]
+        await asyncio.wait_for(all_started.wait(), 2)
+        assert len(set(leases)) == 5 and not released
+        assert {x[0] for x in started} == {"owner-fixture"}
+        assert {x[2] for x in started} == set(ids)
+        with pytest.raises(RuntimeError, match="capacity"):
+            await run.execute("terminal.exec", {"command":"printf duplicate", "shell_id": ids[0]})
+        with pytest.raises(RuntimeError, match="Wait"):
+            await run.execute("files.write", {"path":"x", "content":"x"})
+        closing = asyncio.create_task(run.close())
+        await asyncio.sleep(0)
+        assert not closing.done()
+        unblock.set()
+        results = await asyncio.gather(*jobs)
+        assert [item["shell_id"] for item in results] == ids
+        assert await closing
+        assert set(released) == set(leases)
+    asyncio.run(scenario())
+
+
+def test_output_and_launch_failures_are_not_successful_or_missing_receipts():
+    from agent_platform.computer_run import computer_receipt_error_code
+    assert computer_receipt_error_code({"ok":True,"exit_code":None,"failure_reason":"output_limit"},operation="terminal.exec") == "computer_output_limit"
+    assert computer_receipt_error_code({"ok":True,"exit_code":None,"failure_reason":"launch_failed"},operation="terminal.exec") == "computer_launch_failed"
+    assert computer_receipt_error_code({"ok":True,"exit_code":0,"stdout":"output_limit"},operation="terminal.exec") is None
+
+
+def test_named_shell_cancellation_only_targets_exact_admitted_child_scope():
+    from uuid import uuid4
+    async def scenario():
+        started, releases, cancel_calls={}, {}, []
+        class Transport:
+            personal_files=True
+            backend="namespace:"+HOST
+            async def run_personal_process(self,*,scope,tool_id,args):
+                started[args["shell_id"]]=scope
+                event=asyncio.Event();releases[args["shell_id"]]=event
+                await event.wait()
+                if cancel_calls and scope==cancel_calls[0][0]:
+                    return {"ok":False,"error_type":"HelperCancelled","cancelled":True,"cleanup_confirmed":True}
+                return {"ok":True,"exit_code":0,"stdout":"peer-finished"}
+            async def cancel_personal_shell(self,*,scope,shell_id):
+                assert started[shell_id]==scope
+                cancel_calls.append((scope,shell_id))
+                releases[shell_id].set()
+                return {"state":"cancelled","cancelled":True,"cleanup_confirmed":True,"execution_id":str(uuid4())}
+        class Admission:
+            async def reserve(self): pass
+            async def finish(self,**kwargs): assert kwargs["confirmed"]
+        async def authorize(): pass
+        run=ComputerRun(Transport(),ComputerRunGrant(ComputerScope("personal","owner-fixture","run-fixture"),max_calls=3),
+            authorize=authorize,operation_admission_factory=lambda *_: Admission(),parallel_personal_shells=2)
+        a,b,c=[str(uuid4()) for _ in range(3)]
+        first=asyncio.create_task(run.execute("terminal.exec",{"command":"sleep 30","shell_id":a}))
+        peer=asyncio.create_task(run.execute("terminal.exec",{"command":"printf okay","shell_id":b}))
+        for _ in range(100):
+            if len(started)==2: break
+            await asyncio.sleep(.001)
+        assert len(started)==2
+        assert (await run.cancel_shell(c))["state"]=="not_active"
+        assert not cancel_calls
+        assert (await run.cancel_shell(a))["state"]=="cancelled"
+        assert (await first)["error_type"]=="HelperCancelled"
+        assert len(cancel_calls)==1
+        assert cancel_calls[0][0].principal_id=="owner-fixture"
+        assert cancel_calls[0][0].client_session_id!=run.scope.client_session_id
+        assert not peer.done()
+        releases[b].set()
+        assert (await peer)["stdout"]=="peer-finished"
+        assert await run.close()
+    asyncio.run(scenario())
+
+
+def test_signed_shell_cancel_adapter_rejects_inconsistent_receipts(monkeypatch):
+    from uuid import uuid4
+    monkeypatch.setenv("DRAGONZPYDER_COMPUTER_PERSISTENT_FILES_ENABLED","1")
+    runner=transport()
+    scope=ComputerScope("personal","owner-fixture","execution-fixture")
+    shell_id=str(uuid4())
+    reply={"state":"cancelled","cancelled":True,"cleanup_confirmed":True,"execution_id":str(uuid4())}
+    calls=[]
+    async def call(method,path,payload,timeout):
+        from agent_platform.computer import namespace_allocation_id
+        assert method=="POST" and path==f"/v2/computer/sessions/{namespace_allocation_id(scope, runner.backend)}/cancel-shell"
+        assert payload=={"scope":scope.wire(),"shell_id":shell_id}
+        calls.append(path)
+        return dict(reply)
+    monkeypatch.setattr(runner,"_call",call)
+    assert asyncio.run(runner.cancel_personal_shell(scope=scope,shell_id=shell_id))["cancelled"]
+    reply["cleanup_confirmed"]=False
+    with pytest.raises(RuntimeError,match="inconsistent"):
+        asyncio.run(runner.cancel_personal_shell(scope=scope,shell_id=shell_id))
+    with pytest.raises(ValueError):
+        asyncio.run(runner.cancel_personal_shell(scope=scope,shell_id="other-scope"))
+    assert len(calls)==2

@@ -96,22 +96,62 @@ class ComputerArtifacts:
             raise ValueError("Office render identity mismatch")
         return parsed
 
-    async def import_selected(self, file_id, path):
+    async def import_selected(self, file_id, path, *, expected_sha256=None, create_only=False):
         path=_path(path)
         if path==".":
             raise PermissionError("File path required")
         async with self.db_factory() as db:
             info,data=await artifacts.get_for_run(db,owner=self.owner,file_id=file_id,
                 selected_ids=self.allowed_ids,run_id=self.run_id,**self.conversation_scope)
+        if expected_sha256 is not None and (info["sha256"]!=expected_sha256 or hashlib.sha256(data).hexdigest()!=expected_sha256):
+            raise ValueError("Selected artifact changed; review again")
         packet=await self.run.execute("artifact.import",{
             "path":path,"content_base64":base64.b64encode(data).decode("ascii"),
-            "content_type":info["content_type"]})
+            "content_type":info["content_type"], **({"create_only":True} if create_only else {})})
         if (not isinstance(packet,dict) or packet.get("ok") is not True
                 or packet.get("path")!=path or packet.get("size_bytes")!=len(data)
                 or packet.get("sha256")!=info["sha256"]):
             raise ValueError("VM import integrity mismatch")
         return {"path":path,"size_bytes":len(data),"sha256":info["sha256"],
                 "attachment_id":str(file_id)}
+
+    def bind_staged_inputs(self, metadata):
+        """Server-selected inputs only; reserve predictable per-request paths.
+
+        No bytes loaded and no Computer wake at binding time. Bounded larger
+        selections remain available through explicit existing import tools.
+        """
+        self._staging=[]
+        self._staging_lock=asyncio.Lock()
+        self._staging_state="pending"
+        remaining=min(20_000_000,artifacts.MAX_BYTES)
+        for row in metadata:
+            fid=UUID(row["id"])
+            size=row.get("size")
+            digest=row.get("sha256")
+            if (fid not in self.allowed_ids or type(size) is not int or not 0<size<=remaining
+                    or not isinstance(digest,str) or len(digest)!=64):
+                continue
+            suffix=row["filename"].rsplit(".",1)[-1].lower()
+            if not suffix.isascii() or not suffix.isalnum() or len(suffix)>12:
+                suffix="bin"
+            path=f"dz-input-{self.run_id}-{fid}.{suffix}"
+            self._staging.append((fid,digest,path))
+            remaining-=size
+        return [{"id":str(fid),"sha256":digest,"planned_path":path} for fid,digest,path in self._staging]
+
+    async def stage_inputs(self):
+        if not getattr(self,"_staging",None):
+            return
+        async with self._staging_lock:
+            if self._staging_state=="ready":
+                return
+            if self._staging_state!="pending":
+                raise ValueError("Attachment staging previously unconfirmed; inspect before retrying")
+            self._staging_state="started"
+            for fid,digest,path in self._staging:
+                await self.import_selected(fid,path,expected_sha256=digest,create_only=True)
+            self._staging_state="ready"
 
     async def publish(self, path, name, mime):
         path=_path(path)

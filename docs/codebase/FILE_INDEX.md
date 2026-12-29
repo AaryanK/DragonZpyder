@@ -1,5 +1,15 @@
 # Tracked file inventory
 
+## Exact harness-to-Computer qualification
+
+- [`api/tests/test_harness_namespace_e2e.py`](../../api/tests/test_harness_namespace_e2e.py) — Credential-free actual graph, signed transport, namespace and PostgreSQL fixture qualification.
+
+## Computer harness and graphical integration
+
+- [`api/agent_platform/harness_storage.py`](../../api/agent_platform/harness_storage.py) — Separate conversation-local StateBackend, authorized owner-scoped StoreBackend and actual ComputerFilesystem with authenticated async routing.
+- [`api/agent_platform/computer_browser_preview.py`](../../api/agent_platform/computer_browser_preview.py) — Render one bounded UTF-8 HTML source as fixed offline Chromium raster, reject navigation and malformed PNG.
+- [`api/tests/test_computer_browser_preview.py`](../../api/tests/test_computer_browser_preview.py) — Verify owner authority, source revision, cleanup, PNG structure and publication readback.
+
 ## Lean Computer startup and bounded native document dispatch
 
 - [`.github/workflows/cpu-workstation.yml`](../../.github/workflows/cpu-workstation.yml) — Run the full image qualification and an independent fresh container with the exact core startup profile; retain existing extended and persistent qualification.
@@ -1059,7 +1069,7 @@ These entries reconcile paths added after the documented baseline; Indexed descr
 | [`api/agent_platform/computer_capabilities.py`](../../api/agent_platform/computer_capabilities.py) | Model-facing computer tool descriptions and declared offline template inventory; operator A/B switch; no new authority. | Source reviewed; CI/live model experiment pending |
 | [`api/agent_platform/computer_filesystem.py`](../../api/agent_platform/computer_filesystem.py) | Async Deep Agents file backend over the admitted workspace shared with Python, shell, and artifact transfer. | Reviewed |
 | [`api/agent_platform/computer_run.py`](../../api/agent_platform/computer_run.py) | Lazy scoped VM allocation, per-call authority, deadlines, serialization and cleanup receipts. Separate undispatched reservations from remote allocation; bounded pre-dispatch capacity and namespace readiness waits. Select global or owner-specific stale VM reconciliation. Trusted pre-reservation and durable dispatch fence. Optional warm browser-conversation reuse preserves original lifetime and hold. | Reviewed source; pending integrated validation |
-| [`api/agent_platform/computer_contract.py`](../../api/agent_platform/computer_contract.py) | Shared workspace-relative path normalization, bounded authenticated runner receipt classification, transfer failure type; no dispatch or admission. | Reviewed |
+| [`api/agent_platform/computer_contract.py`](../../api/agent_platform/computer_contract.py) | Shared workspace-relative path normalization, authenticated runner receipt classification including output/launch failure and confirmed cancellation, transfer failure type; no dispatch or admission. | Reviewed |
 | [`api/agent_platform/execution_contract.py`](../../api/agent_platform/execution_contract.py) | Shared bounded execution and exact current-turn checkpoint identification. Explicit artifact requirements and delivery evidence; project unconfirmed publication separately from answer completion. Explicit method and source evidence. Production graph overhead budget. | Reviewed source; pending integrated validation |
 | [`api/agent_platform/media_policy.py`](../../api/agent_platform/media_policy.py) | Validate selected inline image/audio bytes and approved model/modality payloads without arbitrary remote URLs. | Reviewed source; pending integrated validation |
 | [`api/agent_platform/media_tools.py`](../../api/agent_platform/media_tools.py) | Bind scoped media tools to capped metered provider gateway, durable attempts and verified artifact publication. | Reviewed source; pending integrated validation |
@@ -1092,6 +1102,8 @@ These entries reconcile paths added after the documented baseline; Indexed descr
 | [`apps/sandbox_runner/mcp_runner.mjs`](../../apps/sandbox_runner/mcp_runner.mjs) | Fixed private signed MCP host dispatch with distinct UID, limits and no user Computer session. | CI/live pending |
 | [`apps/sandbox_runner/mcp_runner.test.mjs`](../../apps/sandbox_runner/mcp_runner.test.mjs) | Fixed-operation and bounded receipt regression tests. | CI pending |
 | [`apps/sandbox_runner/namespace_entry.mjs`](../../apps/sandbox_runner/namespace_entry.mjs) | Fail-closed qualification and namespace-only entrypoint | Source; live qualification pending |
+| [`apps/sandbox_runner/COMPUTER_RUNTIME_REFACTOR.md`](../../apps/sandbox_runner/COMPUTER_RUNTIME_REFACTOR.md) | Development refactor security, benchmark and acceptance matrix | Draft qualification |
+| [`apps/sandbox_runner/multishell_qualification.mjs`](../../apps/sandbox_runner/multishell_qualification.mjs) | Exact-image ten-command, two-owner Linux namespace qualification | Credential-free CI |
 | [`apps/sandbox_runner/namespace_backend.mjs`](../../apps/sandbox_runner/namespace_backend.mjs) | Bounded native Linux namespace execution and qualification | Source; live qualification pending |
 | [`apps/sandbox_runner/namespace_guest.py`](../../apps/sandbox_runner/namespace_guest.py) | Private PID-1 guest supervisor and snapshot handling | Source; live qualification pending |
 | [`apps/sandbox_runner/namespace_launch.py`](../../apps/sandbox_runner/namespace_launch.py) | Fixed parent-death watchdog launcher | Source; live qualification pending |

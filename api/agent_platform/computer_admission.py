@@ -251,7 +251,8 @@ class ComputerAdmission:
     def bind_foreground_operation(self, tool_id,args):
         if self.foreground_request_id is not None:
             from .effect_reconciliation import digest
-            self.foreground_operation=digest({"tool":tool_id,"arguments":args})
+            self.foreground_operation=digest({"tool":tool_id,"arguments":{k:v for k,v in args.items() if k != "shell_id"}})
+            # A presentation label cannot evade the existing replay fence.
             self.foreground_readonly=tool_id in ("files.read","files.list","files.search","artifact.export")
 
     async def record_foreground_return(self,output):
@@ -496,4 +497,6 @@ def admitted_run(*, db_factory, owner, run_id, policy, transport,
                 foreground_request_id=run_id if foreground_journal else None,recovery_origins=recovery_origins)
     return ComputerRun(transport,ComputerRunGrant(scope,max_calls=max_calls,
                        deadline_seconds=deadline_seconds),admission=admission,authorize=authorize,pre_reserved=pre_reserved,warm_pool=warm_pool,
-                       operation_admission_factory=operation_factory)
+                       operation_admission_factory=operation_factory,
+                       parallel_personal_shells=(min(5,policy.owner_active,policy.global_active)
+                           if operation_factory is not None and os.getenv("DRAGONZPYDER_COMPUTER_PARALLEL_SHELLS_ENABLED")=="1" else 1))

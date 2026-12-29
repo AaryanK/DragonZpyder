@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 import base64
 import ctypes
 import errno
@@ -13,6 +14,7 @@ import selectors
 import shlex
 import signal
 import socket
+import stat
 import subprocess
 import sys
 import time
@@ -77,6 +79,9 @@ exec(compile(code, '<string>', 'exec'), {'__name__':'__main__','__package__':Non
 def application_argv(code: str) -> list[str]:
     return [APP_PYTHON if session_meta().get('isolation') == 'railway_linux_namespace_v1' else PYTHON, '-I', '-B', '-S', '-c', APPLICATION_STARTUP, code]
 MAX_STDIO = 2_000_000
+# Keep the previous exact-output contract below the preview limit. Bound total
+# bytes independently so an output flood cannot monopolize the helper.
+MAX_PROCESS_OUTPUT = 16 * 1024 * 1024
 MAX_FILE_BYTES = 5_000_000
 MAX_ARTIFACT_BYTES = 20_000_000
 MAX_DOWNLOAD_BYTES = 50_000_000
@@ -221,90 +226,247 @@ def process_failure_hint(reason: str | None, exit_code: int | None, stderr: str)
     return "unclassified_nonzero", "Inspect the scoped stderr and correct the actual failure before retrying."
 
 
+class BoundedOutput:
+    """Keep exact small output; retain the head and tail of large output."""
+    def __init__(self, capacity: int):
+        if capacity < 2:
+            raise ValueError("Invalid output preview capacity")
+        self.capacity = capacity
+        self.head_capacity = capacity // 2
+        self.tail_capacity = capacity - self.head_capacity
+        self.head = bytearray()
+        self.tail = bytearray()
+        self.total = 0
+
+    def append(self, chunk: bytes) -> None:
+        self.total += len(chunk)
+        take = min(len(chunk), self.head_capacity - len(self.head))
+        self.head.extend(chunk[:take])
+        if take < len(chunk):
+            self.tail.extend(chunk[take:])
+            if len(self.tail) > self.tail_capacity:
+                del self.tail[:-self.tail_capacity]
+
+    def result(self) -> tuple[str, bool, int]:
+        omitted = self.total - len(self.head) - len(self.tail)
+        marker = f"\n[... {omitted} bytes omitted ...]\n".encode() if omitted else b""
+        return (bytes(self.head) + marker + bytes(self.tail)).decode("utf-8", "replace"), omitted > 0, omitted
+
+
 def run_process(argv: list[str], *, cwd: Path, timeout: int, env: dict[str, str] | None = None) -> dict[str, Any]:
-    # Never capture unbounded stdout/stderr in memory. Drain both pipes
-    # concurrently, keep only a fixed preview, and kill the process group
-    # on deadline (or after the leader exits with lingering child pipes).
-    process = subprocess.Popen(argv,cwd=str(cwd),env=env or clean_env(),
-        stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
-        start_new_session=True,bufsize=0)
-    selector=selectors.DefaultSelector()
-    captures={"stdout":bytearray(),"stderr":bytearray()}
-    stderr_tail=bytearray()
-    truncated={"stdout":False,"stderr":False}
-    limit = 480 if session_meta().get('isolation') == 'railway_linux_namespace_v1' else 60
-    deadline=time.monotonic()+max(1,min(timeout,limit))
-    timed_out=False
+    # A process group is an early stop, not the isolation boundary; PID 1
+    # still reaps all descendants before this invocation can settle.
+    started = time.monotonic()
     try:
-        for name,stream in (("stdout",process.stdout),("stderr",process.stderr)):
-            os.set_blocking(stream.fileno(),False)
-            selector.register(stream,selectors.EVENT_READ,name)
+        process = subprocess.Popen(argv, cwd=str(cwd), env=env or clean_env(),
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            start_new_session=True, bufsize=0, close_fds=True)
+    except OSError as error:
+        category = {errno.ENOENT: "command_missing", errno.EACCES: "command_not_executable",
+                    errno.EMFILE: "descriptor_limit", errno.ENFILE: "descriptor_limit",
+                    errno.EAGAIN: "resource_unavailable", errno.ENOMEM: "memory_allocation"}.get(error.errno, "launch_failed")
+        return {"exit_code": None, "process_returncode": None, "termination_signal": None,
+                "shell_signal_hint": None, "failure_reason": "launch_failed",
+                "failure_category": category, "failure_hint": "Inspect the command, working directory and available resources.",
+                "failure_evidence": "launch_errno", "launch_errno": error.errno,
+                "duration_ms": round((time.monotonic()-started)*1000, 3),
+                "timed_out": False, "stdout": "", "stderr": "", "stderr_tail": "",
+                "stdout_truncated": False, "stderr_truncated": False,
+                "stdout_bytes": 0, "stderr_bytes": 0, "output_limit_exceeded": False}
+    selector = selectors.DefaultSelector()
+    captures = {name: BoundedOutput(MAX_STDIO) for name in ("stdout", "stderr")}
+    stderr_tail = bytearray()
+    total = 0
+    limit = 480 if session_meta().get("isolation") == "railway_linux_namespace_v1" else 60
+    deadline = time.monotonic() + max(1, min(timeout, limit))
+    timed_out = output_limit = False
+    try:
+        for name, stream in (("stdout", process.stdout), ("stderr", process.stderr)):
+            os.set_blocking(stream.fileno(), False)
+            selector.register(stream, selectors.EVENT_READ, name)
         while selector.get_map() or process.poll() is None:
-            remaining=deadline-time.monotonic()
-            if remaining<=0:
-                timed_out=True
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                timed_out = True
                 break
             if not selector.get_map():
-                time.sleep(min(remaining,.02))
+                time.sleep(min(remaining, .02))
                 continue
-            for key,_ in selector.select(min(remaining,.1)):
+            for key, _ in selector.select(min(remaining, .1)):
+                # One excess byte is sufficient evidence. Never drain an
+                # unbounded queue during termination, even if both pipes flood.
                 try:
-                    chunk=os.read(key.fileobj.fileno(),65536)
+                    chunk = os.read(key.fileobj.fileno(), min(65536, MAX_PROCESS_OUTPUT-total+1))
                 except BlockingIOError:
                     continue
                 if not chunk:
                     selector.unregister(key.fileobj)
                     continue
-                if key.data == 'stderr':
+                total += len(chunk)
+                if key.data == "stderr":
                     stderr_tail.extend(chunk)
                     if len(stderr_tail) > 8192:
                         del stderr_tail[:-8192]
-                buf=captures[key.data]
-                available=MAX_STDIO-len(buf)
-                buf.extend(chunk[:available])
-                if len(chunk)>available:
-                    truncated[key.data]=True
+                captures[key.data].append(chunk)
+                if total > MAX_PROCESS_OUTPUT:
+                    output_limit = True
+                    break
+            if output_limit:
+                break
     finally:
-        # The root runner additionally terminates any agent-owned processes
-        # that escaped this process group before allowing another operation.
         try:
-            os.killpg(process.pid,signal.SIGKILL)
+            os.killpg(process.pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
         selector.close()
-        for stream in (process.stdout,process.stderr):
+        for stream in (process.stdout, process.stderr):
             stream.close()
         try:
             process.wait(timeout=2)
         except subprocess.TimeoutExpired:
-            timed_out=True
+            # Namespace PID 1 owns the final cleanup receipt.
+            timed_out = timed_out or not output_limit
     exit_code = process.returncode
     terminated_signal = -exit_code if exit_code is not None and exit_code < 0 else None
-    # Bash reports child signals as 128 + signum; label this as a hint only.
-    shell_signal_hint = exit_code - 128 if argv[0] == '/bin/bash' and exit_code is not None and 128 < exit_code < 193 else None
+    shell_signal_hint = exit_code - 128 if argv[0] == "/bin/bash" and exit_code is not None and 128 < exit_code < 193 else None
     signal_number = terminated_signal or shell_signal_hint
-    reason = ("deadline" if timed_out else "file_size_limit" if signal_number == signal.SIGXFSZ
-              else "cpu_limit" if signal_number == signal.SIGXCPU
-              else "process_killed" if signal_number == signal.SIGKILL
-              else "process_signal" if signal_number else "nonzero_exit" if exit_code else None)
-    stderr_text = captures['stderr'].decode('utf-8', 'replace')
-    tail_text = stderr_tail.decode('utf-8', 'replace')
-    category, hint = process_failure_hint(reason, exit_code, stderr_text + '\n' + tail_text)
+    reason = ("output_limit" if output_limit else "deadline" if timed_out else
+              "file_size_limit" if signal_number == signal.SIGXFSZ else
+              "cpu_limit" if signal_number == signal.SIGXCPU else
+              "process_killed" if signal_number == signal.SIGKILL else
+              "process_signal" if signal_number else "nonzero_exit" if exit_code else None)
+    stdout_text, stdout_truncated, stdout_omitted = captures["stdout"].result()
+    stderr_text, stderr_truncated, stderr_omitted = captures["stderr"].result()
+    tail_text = stderr_tail.decode("utf-8", "replace")
+    category, hint = process_failure_hint(reason, exit_code, stderr_text + "\n" + tail_text)
+    if output_limit:
+        category, hint = "output_limit", "Reduce output or write results to an authorized workspace file."
+    evidence = ("supervisor_output_budget" if output_limit else "supervisor_deadline" if timed_out else
+                "observed_signal" if terminated_signal else "shell_signal_hint" if shell_signal_hint else
+                "output_hint" if reason else None)
     return {
-        "exit_code":None if timed_out else exit_code,
-        "process_returncode":exit_code,
-        "termination_signal":terminated_signal,
-        "shell_signal_hint":shell_signal_hint,
-        "failure_reason":reason,
-        "failure_category":category,
-        "failure_hint":hint,
-        "stderr_tail":tail_text if reason else "",
-        "timed_out":timed_out,
-        "stdout":captures["stdout"].decode("utf-8","replace"),
-        "stderr":captures["stderr"].decode("utf-8","replace"),
-        "stdout_truncated":truncated["stdout"],
-        "stderr_truncated":truncated["stderr"],
+        "exit_code": None if timed_out or output_limit else exit_code,
+        "process_returncode": exit_code,
+        "termination_signal": terminated_signal,
+        "shell_signal_hint": shell_signal_hint,
+        "failure_reason": reason,
+        "failure_category": category,
+        "failure_hint": hint,
+        "failure_evidence": evidence,
+        "duration_ms": round((time.monotonic()-started)*1000, 3),
+        "stderr_tail": tail_text if reason else "",
+        "timed_out": timed_out,
+        "stdout": stdout_text, "stderr": stderr_text,
+        "stdout_truncated": stdout_truncated or output_limit,
+        "stderr_truncated": stderr_truncated or output_limit,
+        "stdout_bytes": captures["stdout"].total,
+        "stderr_bytes": captures["stderr"].total,
+        "stdout_omitted_bytes": stdout_omitted,
+        "stderr_omitted_bytes": stderr_omitted,
+        "output_limit_exceeded": output_limit,
+        "output_budget_bytes": MAX_PROCESS_OUTPUT,
     }
+
+
+# Advisory syntax checks on bounded changed source. Never execute the source,
+# run project-supplied configs, or rewrite files. Use descriptor-relative reads
+# because another authorized command may be writing the shared workspace.
+_DIAGNOSTIC_EXTENSIONS = {".py", ".js", ".mjs", ".cjs", ".sh", ".json"}
+_DIAGNOSTIC_IGNORE = {".git", "node_modules", ".venv", "__pycache__", "build", "dist"}
+
+
+def diagnostic_snapshot():
+    entries, scanned, complete = {}, 0, True
+    pending = [ROOT]
+    while pending and scanned < 256:
+        directory = pending.pop()
+        try:
+            with os.scandir(directory) as children:
+                for item in children:
+                    scanned += 1
+                    if scanned > 256:
+                        complete = False
+                        break
+                    if item.name in _DIAGNOSTIC_IGNORE or item.is_symlink():
+                        continue
+                    if item.is_dir(follow_symlinks=False):
+                        pending.append(Path(item.path))
+                    elif Path(item.name).suffix.lower() in _DIAGNOSTIC_EXTENSIONS and item.is_file(follow_symlinks=False):
+                        info = item.stat(follow_symlinks=False)
+                        entries[Path(item.path).relative_to(ROOT).as_posix()] = (info.st_ino, info.st_mtime_ns, info.st_ctime_ns, info.st_size)
+        except OSError:
+            complete = False
+    return entries, complete and not pending and scanned <= 256
+
+
+def diagnostic_source(relative):
+    parts = relative.split("/")
+    if not parts or any(p in ("", ".", "..") for p in parts):
+        raise ValueError("Invalid diagnostic path")
+    fd = os.open(ROOT, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    try:
+        for part in parts[:-1]:
+            nxt = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=fd)
+            os.close(fd)
+            fd = nxt
+        source = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=fd)
+        try:
+            info = os.fstat(source)
+            if not stat.S_ISREG(info.st_mode) or info.st_size > 131072:
+                raise ValueError("Diagnostic source exceeds policy")
+            with os.fdopen(os.dup(source), "rb") as stream:
+                data = stream.read(131073)
+            after = os.fstat(source)
+            if len(data) > 131072 or (info.st_size, info.st_mtime_ns, info.st_ctime_ns) != (after.st_size, after.st_mtime_ns, after.st_ctime_ns):
+                raise ValueError("Diagnostic source changed")
+            return data
+        finally:
+            os.close(source)
+    finally:
+        os.close(fd)
+
+
+def changed_file_diagnostics(before):
+    old, old_complete = before
+    new, complete = diagnostic_snapshot()
+    changed = sorted(name for name, stamp in new.items() if (old_complete or name in old) and old.get(name) != stamp)
+    diagnostics, checked, skipped = [], 0, 0
+    deadline = time.monotonic() + 2
+    for name in changed[:8]:
+        if time.monotonic() >= deadline:
+            break
+        suffix = Path(name).suffix.lower()
+        source, line, column = suffix[1:], None, None
+        try:
+            data = diagnostic_source(name)
+            if suffix == ".py":
+                source = "python-ast"
+                ast.parse(data, filename="/workspace/work/" + name)
+            elif suffix == ".json":
+                source = "json"
+                json.loads(data)
+            else:
+                source = "bash" if suffix == ".sh" else "node"
+                argv = ["/bin/bash", "--noprofile", "--norc", "-n"] if suffix == ".sh" else ["/usr/bin/node", "--check", *(["--input-type=module"] if suffix == ".mjs" else [])]
+                # Input is bounded and source is parsed, not executed.
+                parsed = subprocess.run(argv, input=data, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                        env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"}, cwd=ROOT,
+                                        timeout=max(.05, deadline-time.monotonic()), check=False)
+                if parsed.returncode:
+                    raise SyntaxError("Syntax check failed")
+            checked += 1
+        except (SyntaxError, json.JSONDecodeError) as error:
+            checked += 1
+            line = getattr(error, "lineno", None)
+            column = getattr(error, "offset", None) or getattr(error, "colno", None)
+            diagnostics.append({"path": "/workspace/work/" + name, "line": line, "column": column,
+                                "severity": "error", "source": source, "code": "SYNTAX_ERROR",
+                                "message": "Source did not pass the syntax check."})
+        except (OSError, ValueError, UnicodeError, subprocess.TimeoutExpired, RecursionError):
+            skipped += 1
+    return {"diagnostics": diagnostics, "diagnostic_files_checked": checked,
+            "diagnostic_files_skipped": max(skipped, len(changed)-checked),
+            "diagnostics_complete": old_complete and complete and checked == len(changed)}
 
 
 def terminal_exec(args: dict[str, Any]) -> dict[str, Any]:
@@ -739,6 +901,28 @@ def artifact_import(args: dict[str, Any]) -> dict[str, Any]:
     raw = base64.b64decode(str(args.get('content_base64') or ''), validate=True)
     if len(raw) > MAX_ARTIFACT_BYTES:
         raise ValueError('artifact exceeds Computer import limit')
+    if args.get('create_only') is True:
+        # Request-scoped staging only: descriptor-relative atomic creation at
+        # the workspace root. Existing files, symlinks and races fail closed.
+        path = args.get('path')
+        if not isinstance(path,str) or not path.startswith('dz-input-') or '/' in path or chr(92) in path:
+            raise ValueError('Invalid staging filename')
+        root_fd = os.open(ROOT, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        try:
+            fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=root_fd)
+            with os.fdopen(fd, 'w+b') as stream:
+                stream.write(raw)
+                stream.flush()
+                os.fsync(stream.fileno())
+                stream.seek(0)
+                observed=stream.read(len(raw)+1)
+                opened=os.fstat(stream.fileno())
+                named=os.stat(path,dir_fd=root_fd,follow_symlinks=False)
+                if (observed!=raw or (opened.st_dev,opened.st_ino)!=(named.st_dev,named.st_ino)):
+                    raise ValueError('Staged input readback mismatch')
+        finally:
+            os.close(root_fd)
+        return {'path': path, 'size_bytes': len(raw), 'sha256': hashlib.sha256(raw).hexdigest(), 'content_type': args.get('content_type')}
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_bytes(raw)
     return {'path': rel(target), 'size_bytes': len(raw), 'sha256': hashlib.sha256(raw).hexdigest(), 'content_type': args.get('content_type')}
@@ -917,6 +1101,69 @@ def install_offline_filter() -> None:
         raise RuntimeError("No-new-privileges verification failed")
 
 
+# Landlock ABI 3 is the minimum for this reviewed filesystem policy. Use
+# native x86_64/aarch64 syscall numbers only; unknown architectures fail closed.
+# Mount namespaces remain the primary authority; Landlock is additional
+# inherited protection against access even to a mistakenly mounted pathname.
+def install_namespace_landlock() -> int:
+    if os.uname().machine not in {"x86_64", "aarch64"}:
+        raise RuntimeError("Unsupported Landlock architecture")
+    libc = ctypes.CDLL(None, use_errno=True)
+    libc.syscall.restype = ctypes.c_long
+    def call(number, *args):
+        result = libc.syscall(ctypes.c_long(number), *args)
+        if result < 0:
+            raise OSError(ctypes.get_errno(), "Landlock policy syscall failed")
+        return result
+    abi = call(444, ctypes.c_void_p(), ctypes.c_size_t(0), ctypes.c_uint(1))
+    if abi < 3:
+        raise RuntimeError("Landlock ABI 3 required")
+    class Ruleset(ctypes.Structure):
+        _fields_ = [("handled_access_fs", ctypes.c_uint64)]
+    class Rule(ctypes.Structure):
+        _pack_ = 1
+        _fields_ = [("allowed_access", ctypes.c_uint64), ("parent_fd", ctypes.c_int32)]
+    execute, write, read, list_dir = (1 << n for n in range(4))
+    read_exec = execute | read | list_dir
+    # Regular files, dirs, sockets and private temporary state only; no new
+    # block/character devices. REFER and TRUNCATE are explicitly handled.
+    workspace_rights = read_exec | write | sum(1 << n for n in (4, 5, 7, 8, 9, 10, 12, 13, 14))
+    attr = Ruleset((1 << 15) - 1)
+    ruleset = call(444, ctypes.byref(attr), ctypes.c_size_t(ctypes.sizeof(attr)), ctypes.c_uint(0))
+    try:
+        def allow(path, rights, *, optional=False):
+            try:
+                fd = os.open(path, os.O_PATH | os.O_CLOEXEC)
+            except FileNotFoundError:
+                if optional:
+                    return
+                raise
+            try:
+                rule = Rule(rights, fd)
+                call(445, ctypes.c_int(ruleset), ctypes.c_int(1), ctypes.byref(rule), ctypes.c_uint(0))
+            finally:
+                os.close(fd)
+        allow("/usr", read_exec)
+        allow("/etc", read | list_dir)
+        allow("/proc", read | list_dir)
+        allow("/dev", read | write | list_dir)
+        allow("/dev/shm", workspace_rights)
+        allow("/tmp", workspace_rights)
+        allow(str(ROOT), workspace_rights)
+        allow(str(STATE / "tmp"), workspace_rights)
+        for path in ("/opt/operly-py", "/opt/dz-web", "/opt/dz-wheelhouse", "/var/lib/texmf"):
+            allow(path, read_exec, optional=True)
+        for path in ("/opt/dz-computer-public.json", "/opt/dz-python-packages.json",
+                     "/opt/operly-computer-tool.py", "/opt/dz-namespace-guest.py"):
+            allow(path, read, optional=True)
+        # Directory traversal and stat are still possible. Do not grant broad
+        # file reads to the synthetic root or the supervisor request area.
+        call(446, ctypes.c_int(ruleset), ctypes.c_uint(0))
+    finally:
+        os.close(ruleset)
+    return abi
+
+
 def offline_probe(*, full_packages: bool = True) -> None:
     """Verify inherited network policy in every interpreter; package smoke is image qualification."""
     # Test direct socket creation and an exec'ed descendant. No traffic is sent.
@@ -954,6 +1201,18 @@ for family in (getattr(socket, 'AF_PACKET', 17), getattr(socket, 'AF_NETLINK', 1
         assert e.errno == errno.EPERM
     else:
         raise RuntimeError('nonlocal socket unexpectedly allowed')
+"""
+    if session_meta().get("isolation") == "railway_linux_namespace_v1":
+        snippet += """
+from pathlib import Path
+canary = Path('/workspace/.operly/landlock-canary')
+for action in (lambda: canary.read_bytes(), lambda: canary.write_bytes(b'bad')):
+    try:
+        action()
+    except PermissionError:
+        pass
+    else:
+        raise RuntimeError("Landlock supervisor canary unexpectedly accessible")
 """
     exec(compile(snippet, "<offline-probe>", "exec"), {})
     # Exercise the exact application argv used by python_exec. No arbitrary
@@ -1002,7 +1261,23 @@ def main() -> int:
         if network_policy() != "off":
             raise RuntimeError("Offline policy required")
         install_offline_filter()
-        if sys.argv[1:] in (["--offline-probe"], ["--offline-probe-core"]):
+        namespace_mode = session_meta().get("isolation") == "railway_linux_namespace_v1"
+        probing = sys.argv[1:] in (["--offline-probe"], ["--offline-probe-core"])
+        args = None
+        if namespace_mode:
+            # The helper owns the trusted result pipe. Do not let a same-UID
+            # command access its memory or file descriptors through /proc.
+            libc = ctypes.CDLL(None, use_errno=True)
+            if libc.prctl(4, 0, 0, 0, 0) != 0:
+                raise RuntimeError("Cannot protect Computer helper")
+            # Load only the fixed supervisor-provided request, before removing
+            # access to its directory. No user code has run yet.
+            if not probing:
+                if len(sys.argv) != 3 or Path(sys.argv[2]) != STATE / "request.json":
+                    raise RuntimeError("Invalid namespace request source")
+                args = load_args(sys.argv[2])
+            install_namespace_landlock()
+        if probing:
             offline_probe(full_packages=sys.argv[1:]==["--offline-probe"])
             print("DZ_OFFLINE_KERNEL_PROBE_PASS")
             return 0
@@ -1012,7 +1287,8 @@ def main() -> int:
                  "Cannot enforce native syscall architecture": 93, "Offline syscall policy not supported": 94,
                  "Cannot add offline syscall rule": 95, "Cannot load offline syscall policy": 96,
                  "No-new-privileges verification failed": 97, "Descendant offline policy failed": 98, "Application interpreter offline policy failed": 100,
-                 "Shell offline policy failed":101, "Application package directory invalid":102,
+                 "Shell offline policy failed":101,"Cannot protect Computer helper":106,
+                 "Unsupported Landlock architecture":107,"Landlock ABI 3 required":107,"[Errno 38] Landlock policy syscall failed":107, "Application package directory invalid":102,
                  "Application packages missing":103, "Application socket verification failed":104,
                  "Application import failed":105}.get(str(error), 99)
         emit({"ok":False,"error":"Offline isolation not established","error_type":"IsolationError"})
@@ -1024,7 +1300,15 @@ def main() -> int:
     try:
         ROOT.mkdir(parents=True, exist_ok=True)
         STATE.mkdir(parents=True, exist_ok=True)
-        result = dispatch(tool, load_args(request_path))
+        before = diagnostic_snapshot() if namespace_mode and tool in {"terminal.exec", "python.exec", "files.write"} else None
+        result = dispatch(tool, args if args is not None else load_args(request_path))
+        if before is not None:
+            # Diagnostics are advisory; do not turn an executed user command
+            # into a retryable failure merely because a validator is unavailable.
+            try:
+                result.update(changed_file_diagnostics(before))
+            except Exception:
+                result["diagnostics_complete"] = False
         emit({'ok': True, 'result': result})
         return 0
     except Exception as error:

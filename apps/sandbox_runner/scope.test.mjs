@@ -105,6 +105,7 @@ test("runner trace export preserves authenticated ancestry, bounds and privacy",
   assert.equal(span.parentSpanId,event.parentSpanId);
   assert.equal(span.traceId,event.traceId);
   assert.equal(span.name,"runner.computer.operation");
+  assert.equal(spanEnvelope({...event,kind:"cancel"}).name,"runner.computer.cancel");
   assert(!JSON.stringify(span).includes("private"));
   assert.equal(spanEnvelope({...event,flags:"00"}),null);
   assert.equal(spanEnvelope({...event,kind:"arbitrary"}),null);
@@ -151,4 +152,12 @@ test("long compute allocation is explicit, personal, and disabled by default",()
   assert.throws(()=>parseCreate({...request,scope:{...alice,scopeKind:"workspace",workspaceId:"work-123"}},true));
   assert.equal(parseCreate(request,true).longCommands,true);
   assert.equal(parseCreate({scope:alice},true).longCommands,undefined);
+});
+
+test("shell label is a UUID, never scope authority or a background process",()=>{
+  const shell_id="00000000-0000-4000-8000-000000000001";
+  assert.equal(parseToolArguments("terminal.exec",{command:"printf ok",shell_id}).shell_id,shell_id);
+  assert.throws(()=>parseToolArguments("terminal.exec",{command:"printf ok",shell_id:"alice"}));
+  assert.throws(()=>parseToolArguments("files.read",{path:"x",shell_id}));
+  assert.throws(()=>parseToolArguments("terminal.exec",{command:"printf ok",shell_id,background:true}));
 });

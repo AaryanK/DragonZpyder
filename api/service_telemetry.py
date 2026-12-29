@@ -29,7 +29,7 @@ OPERATIONS = {
     "openrouter.embeddings","api.workflow.wake","api.workflow.dag.node","worker.workflow.wake",
     "worker.cron.wake","worker.event.wake","worker.maintenance","worker.recovery","worker.agent",
     "worker.canary","worker.operly","computer.runner.call","computer.readiness",
-    "computer.mcp","computer.allocation","computer.cleanup","computer.status",
+    "computer.mcp","computer.allocation","computer.cleanup","computer.cancel","computer.status",
     "computer.operation","computer.reconciliation","storage.conversation","storage.identity","artifact.put","artifact.read","artifact.delete","artifact.describe","research.search","research.fetch","mcp.catalog","mcp.describe","mcp.invoke","api.workflow.schedule","api.workflow.phase","voice.transcription","voice.canonical_chat",
     "voice.speech","voice.speech_stream","voice.playback","voice.asr_turn","voice.language_observed","voice.audio_first","voice.audio_send","voice.audio_client_scheduled","api.workflow.dag.wave","api.workflow.dag.claim","web.proxy",
     *("http."+area for area in AREAS),
@@ -190,6 +190,7 @@ COUNTER_KEYS={"enabled","observed","persisted","pending","dropped","write_failed
 RESOURCE_KEYS={"memory_current","memory_limit","anon","file","inactive_file","slab","kernel","shmem","pids_current",
  "runner_rss","runner_heap_used","other_visible_process_rss_sum","other_visible_processes","process_reads_missing",
  "process_scan_complete","descendant_rss_sum","descendant_processes","local_allocations","local_busy","local_creating","local_idle"}
+OWNER_GROUP_KEYS={"active_roots_observed","owner_groups_observed","largest_owner_rss_sum","largest_owner_process_count","largest_owner_cpu_ticks"}
 STARTUP_KEYS={"coordination","namespace_coordination","computer_qualification","namespace_network","python_workspace",
  "fresh_guest_browser","descendant_cleanup","workspace_handoff","snapshot_rollback","personal_disk","concurrent_guests"}
 EXPORT_KEYS={"configured","pending","inflight","queued","accepted","failed","dropped"}
@@ -209,9 +210,10 @@ def normalize_health(item,service):
         return type(n) is int and 0<=n<=2**53-1
     if not isinstance(metrics,dict):raise ValueError("Invalid metrics")
     if service=="computer":
-        if set(metrics)!=RESOURCE_KEYS|{"startup","external_export","largest_visible_processes"}:raise ValueError("Invalid Computer metrics")
+        base_keys=RESOURCE_KEYS|{"startup","external_export","largest_visible_processes"}
+        if set(metrics) not in (base_keys,base_keys|OWNER_GROUP_KEYS):raise ValueError("Invalid Computer metrics")
         if type(metrics["process_scan_complete"]) is not bool:raise ValueError("Invalid scan flag")
-        if any(v is not None and not nonnegative(v) for k,v in metrics.items() if k in RESOURCE_KEYS-{"process_scan_complete"}):
+        if any(v is not None and not nonnegative(v) for k,v in metrics.items() if k in (RESOURCE_KEYS|OWNER_GROUP_KEYS)-{"process_scan_complete"}):
             raise ValueError("Invalid resource counter")
         processes=metrics["largest_visible_processes"]
         if not isinstance(processes,list) or len(processes)>8 or any(not isinstance(v,dict) or set(v)!={"family","rss","descendant"} or type(v["descendant"]) is not bool or

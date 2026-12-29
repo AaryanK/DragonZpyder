@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
-import {namespaceArgs,namespaceId,validateSnapshot,NamespaceComputerBackend,personalFilesIdentity,qualifyNamespace} from "./namespace_backend.mjs";
+import {namespaceArgs,namespaceId,validateSnapshot,NamespaceComputerBackend,personalFilesIdentity,qualifyNamespace,validPhysicalUid,OWNER_UID_MIN,OWNER_UID_MAX} from "./namespace_backend.mjs";
 import {openCoordination,coordinationScopeHash} from "./coordination.mjs";
 import {parseScope} from "./scope.mjs";
 const host="0123456789abcdef0123456789abcdef";
@@ -334,4 +334,67 @@ test("core startup keeps every live namespace and browser gate without full pack
     await assert.rejects(qualifyNamespace(failing.run,{fullPackages:false}),/qualification failed/);
     assert.equal(failing.calls(),stage+1);
   }
+});
+
+test("owner identity range is dedicated and rejects arbitrary host IDs",()=>{
+  for(const uid of [10001,OWNER_UID_MIN,OWNER_UID_MAX])assert.equal(validPhysicalUid(uid),true);
+  for(const uid of [0,10000,10002,OWNER_UID_MIN-1,OWNER_UID_MAX+1,"2000000000"])assert.equal(validPhysicalUid(uid),false);
+  assert.throws(()=>new NamespaceComputerBackend({host,coordination:{},ownerUids:true}));
+});
+
+test("durable owner UIDs are stable across connections and distinct under concurrent allocation",{skip:!process.env.DZ_RUNNER_TEST_DSN},async()=>{
+  const one=openCoordination(process.env.DZ_RUNNER_TEST_DSN),two=openCoordination(process.env.DZ_RUNNER_TEST_DSN);
+  const a=crypto.randomBytes(32).toString("hex"),b=crypto.randomBytes(32).toString("hex");
+  try{
+    await Promise.all([one.initOwnerIdentities(),two.initOwnerIdentities()]);
+    const [x,y,z]=await Promise.all([one.ownerIdentity(a),two.ownerIdentity(a),two.ownerIdentity(b)]);
+    assert.equal(x,y);assert.notEqual(x,z);assert.ok(validPhysicalUid(x)&&validPhysicalUid(z));
+    assert.equal(await one.ownerIdentity(b),z);
+    await assert.rejects(two.ownerIdentity("other"),{statusCode:503});
+  }finally{await Promise.all([one.close(),two.close()]);}
+});
+
+
+test("scoped cancellation requires the exact owner execution and waits for trusted descendant cleanup",async()=>{
+  const rows=new Map(), started=new Map(), released=new Map();
+  const db={
+    async createNamespace(id,hash,boot,profile,ttl){const row={id,scope_hash:hash,boot_id:boot,profile,state:"idle",expires_at:new Date(Date.now()+ttl*1000)};rows.set(id,row);return row;},
+    async beginNamespaceTool(id,hash,boot){const row=rows.get(id);assert.equal(row.scope_hash,hash);assert.equal(row.state,"idle");row.state="running";return id;},
+    async finishNamespaceTool(id,hash,boot,token,reusable){assert.equal(token,id);rows.get(id).state=reusable?"idle":"destroyed";},
+    async destroyNamespace(id){assert.notEqual(rows.get(id).state,"running");rows.get(id).state="destroyed";return true;}
+  };
+  const execute=async (input,{onCancelReady})=>{
+    const shell=input.arguments.shell_id;
+    let cancelled=false;
+    onCancelReady(()=>{cancelled=true;started.get(shell).cancel();return true;});
+    let cancel;
+    const signalled=new Promise(resolve=>{cancel=resolve;});
+    let release;
+    const cleanup=new Promise(resolve=>{release=resolve;});
+    started.set(shell,{cancel,signalled});released.set(shell,release);
+    await cleanup;
+    return {persistent:true,cleanup:true,packet:cancelled?{ok:false,error_type:"HelperCancelled",error:"cancelled",cancelled:true,failure_evidence:"supervisor_cancel"}:{ok:true,result:{stdout:"peer-ok"}}};
+  };
+  const runtime=new NamespaceComputerBackend({host,coordination:db,execute,maxSessions:2,personalFilesKey:Buffer.alloc(32,1),prepareDisk:async key=>"/dz-computer-data/owners/"+key+"/work"});
+  const s1=crypto.randomUUID(),s2=crypto.randomUUID(),scope2={...a,clientSessionId:"run-cancel-peer"};
+  const first=runtime.runPersonalProcess({scope:a,tool:"terminal.exec",arguments:{command:"sleep 30",shell_id:s1}});
+  const peer=runtime.runPersonalProcess({scope:scope2,tool:"terminal.exec",arguments:{command:"printf peer",shell_id:s2}});
+  await new Promise(r=>setImmediate(r));
+  assert.equal(started.size,2);
+  const id=namespaceId(host,a);
+  await assert.rejects(runtime.cancelShell(id,b,s1),{statusCode:403});
+  await assert.rejects(runtime.cancelShell(id,a,s2),{statusCode:403});
+  let settled=false;
+  const cancellation=runtime.cancelShell(id,a,s1).then(r=>{settled=true;return r;});
+  await started.get(s1).signalled;assert.equal(settled,false);
+  released.get(s1)();
+  const receipt=await cancellation;
+  const operation=await first;
+  assert.equal(receipt.state,"cancelled");assert.equal(receipt.cleanup_confirmed,true);
+  assert.equal(operation.destroyed,true);assert.equal(operation.output.execution_id,receipt.execution_id);
+  assert.equal(operation.output.cancelled,true);assert.equal(operation.output.failure_reason,"cancelled");
+  assert.equal(rows.get(namespaceId(host,scope2)).state,"running");
+  released.get(s2)();
+  assert.equal((await peer).output.stdout,"peer-ok");
+  assert.deepEqual(await runtime.cancelShell(id,a,s1),{state:"not_active",cancelled:false,cleanup_confirmed:false});
 });

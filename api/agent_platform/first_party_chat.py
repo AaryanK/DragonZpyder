@@ -1735,6 +1735,8 @@ async def status():
                 "DRAGONZPYDER_COMPUTER_OWNER_DAILY_USD","DRAGONZPYDER_COMPUTER_GLOBAL_DAILY_USD",
                 "DRAGONZPYDER_COMPUTER_RUNNER_URL","DRAGONZPYDER_COMPUTER_RUNNER_TOKEN",
                 "DRAGONZPYDER_COMPUTER_RUNNER_SIGNING_KEY","DRAGONZPYDER_ARTIFACT_KEY_B64")),
+            "computer_shell_cancellation_enabled": enabled and all(os.getenv(flag)=="1" for flag in (
+                "DRAGONZPYDER_COMPUTER_PERSISTENT_FILES_ENABLED","DRAGONZPYDER_COMPUTER_PARALLEL_SHELLS_ENABLED")),
             "voice_enabled": False,  # Retired realtime transport.
             "durable_workflows_enabled": enabled and all(os.getenv(x)=="1" for x in ("DRAGONZPYDER_NATIVE_DURABLE_WORKFLOWS_ENABLED","DRAGONZPYDER_AGENT_USE_GATEWAY","DRAGONZPYDER_AGENT_PARALLEL_GATEWAY_ENABLED","DRAGONZPYDER_AGENT_ARTIFACTS_ENABLED","DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED")) and bool(os.getenv("DRAGONZPYDER_NATIVE_DURABLE_MAX_USD")),
             "media_enabled": enabled and media_ready() and os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED")=="1",
@@ -1893,7 +1895,9 @@ async def computer_command(payload: ComputerCommandInput, request: Request):
     output, failure = None, None
     try:
         output = await run.execute("terminal.exec", {"command":payload.command,"cwd":".",
-                                                      "timeout_seconds":payload.timeout_seconds})
+                                                      "timeout_seconds":payload.timeout_seconds,
+            **({"shell_id":str(payload.command_id)} if transport.personal_files is True and
+                os.getenv("DRAGONZPYDER_COMPUTER_PARALLEL_SHELLS_ENABLED")=="1" else {})})
     except ComputerAdmissionDenied as exc:
         failure = "duplicate_or_capacity_rejected"
     except Exception:
@@ -1914,10 +1918,134 @@ async def computer_command(payload: ComputerCommandInput, request: Request):
         for key in ("exit_code",):
             if type(output.get(key)) is int:
                 result[key] = output[key]
-        for key in ("ok","timed_out","truncated"):
+        for key in ("ok","timed_out","truncated","cancelled","output_limit_exceeded"):
             if type(output.get(key)) is bool:
                 result[key] = output[key]
     return result
+
+
+class ComputerCommandCancelInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    command_id: UUID
+
+
+@router.post("/computer/command/cancel")
+async def computer_command_cancel(payload: ComputerCommandCancelInput, request: Request):
+    """Explicit stop for the owner's exact already-dispatched console command."""
+    owner=await _owner(request,changing=True)
+    caps=await status()
+    if not caps.get("computer_enabled") or not caps.get("computer_shell_cancellation_enabled"):
+        raise HTTPException(503,"Scoped shell cancellation unavailable")
+    from .computer import ComputerScope, ScopedComputerTransport
+    async with _conversation_db() as db:
+        row=await db.fetchrow("""SELECT runtime_backend,client_session_id,state,dispatch_started
+            FROM dz_computer_allocations WHERE owner_id=$1 AND run_id=$2""",owner,payload.command_id)
+    result={"command_id":str(payload.command_id),"state":"not_active","cancelled":False,"cleanup_confirmed":False}
+    # Prevent a random UUID from waking an idle Computer. A stale ledger row
+    # is not proof the process remains active or that cancellation succeeded.
+    if (row is None or row["client_session_id"]!=str(payload.command_id)
+            or row["state"] not in {"reserved","active","uncertain"}
+            or row["dispatch_started"] is not True):
+        return result
+    try:
+        transport=ScopedComputerTransport.from_backend(row["runtime_backend"])
+        if not transport.personal_files:
+            raise ValueError("Personal disk required")
+        if await _owner(request,changing=True)!=owner:
+            raise PermissionError("Computer authority revoked")
+        receipt=await transport.cancel_personal_shell(scope=ComputerScope("personal",owner,str(payload.command_id)),
+                                                     shell_id=str(payload.command_id))
+    except PermissionError:
+        raise HTTPException(403,"Computer authority revoked") from None
+    except HTTPException:
+        raise
+    except Exception:
+        return {**result,"state":"unconfirmed"}
+    return {**result,**receipt}
+
+
+class ComputerBrowserPreviewInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    command_id: UUID
+    artifact_id: UUID
+    expected_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
+@router.post("/computer/browser-preview")
+async def computer_browser_preview(payload: ComputerBrowserPreviewInput, request: Request):
+    """Explicit offline static rendering of one exact selected owner HTML file."""
+    owner = await _owner(request, changing=True)
+    if not (await status()).get("computer_enabled"):
+        raise HTTPException(503, "Authorized isolated computer unavailable")
+    from . import artifacts
+    from .computer_browser_preview import MAX_HTML, WIDTH, HEIGHT, preview_program, verified_preview
+    from .computer import ComputerScope, ScopedComputerTransport
+    from .computer_admission import ComputerAdmission, ComputerAdmissionPolicy
+    from .computer_run import ComputerRun, ComputerRunGrant, ComputerAdmissionDenied
+    async with _conversation_db() as db:
+        source, html = await artifacts.get(db, owner=owner, file_id=payload.artifact_id)
+    if source["sha256"] != payload.expected_sha256:
+        raise HTTPException(409, "Select the current file revision")
+    if (source["content_type"] not in ("text/html", "application/xhtml+xml") or
+            not source["filename"].lower().endswith((".html", ".htm", ".xhtml")) or
+            not 0 < len(html) <= MAX_HTML):
+        raise HTTPException(422, "Select a UTF-8 HTML file no larger than 64 KiB")
+    try:
+        code = preview_program(html)
+    except (ValueError, UnicodeError):
+        raise HTTPException(422, "Invalid UTF-8 HTML file") from None
+    async def authorize():
+        if await _owner(request, changing=True) != owner:
+            raise PermissionError("Computer authority revoked")
+    try:
+        scope = ComputerScope("personal", owner, str(payload.command_id))
+        transport = ScopedComputerTransport.from_environment()
+        if not transport.backend.startswith("namespace:"):
+            raise ValueError("Isolated namespace required")
+        admission = ComputerAdmission(_conversation_db, scope=scope, run_id=payload.command_id,
+                                      policy=ComputerAdmissionPolicy.from_environment())
+        run = ComputerRun(transport, ComputerRunGrant(scope,max_calls=1,deadline_seconds=120),
+                          admission=admission, authorize=authorize,
+                          direct_process=transport.personal_files is True)
+    except (ValueError, RuntimeError, KeyError):
+        raise HTTPException(503, "Offline Chromium preview unavailable") from None
+    output, failure = None, None
+    try:
+        output = await run.execute("python.exec", {"code":code,"cwd":".","timeout_seconds":30})
+    except ComputerAdmissionDenied:
+        failure = "duplicate_or_capacity_rejected"
+    except Exception:
+        failure = "execution_unconfirmed"
+    finally:
+        try:
+            cleanup = await run.close()
+        except Exception:
+            cleanup = False
+    result = {"command_id":str(payload.command_id), "source_id":str(payload.artifact_id),
+              "source_sha256":payload.expected_sha256, "cleanup_confirmed":cleanup is True,
+              "outcome":failure or "execution_unconfirmed"}
+    if failure or cleanup is not True:
+        return result
+    try:
+        png, digest = verified_preview(output)
+    except (ValueError, TypeError):
+        return {**result, "outcome":"render_failed"}
+    await authorize()
+    # Recheck selected source after settlement and before publishing screenshot.
+    async with _conversation_db() as db:
+        current, _ = await artifacts.get(db, owner=owner, file_id=payload.artifact_id)
+        if current["sha256"] != payload.expected_sha256:
+            raise HTTPException(409, "Selected source changed during rendering")
+        fid = uuid5(payload.command_id, "offline-browser-preview:"+digest)
+        await artifacts.put(db, owner=owner, name=f"browser-preview-{payload.command_id.hex[:12]}.png",
+                            mime="image/png", data=png, direction="generated",
+                            run_id=payload.command_id, artifact_id=fid)
+    async with _conversation_db() as db:
+        info, readback = await artifacts.get(db, owner=owner, file_id=fid)
+    if readback != png or info["sha256"] != digest or info["id"] != str(fid):
+        raise HTTPException(503, "Preview publication unconfirmed")
+    return {**result, "outcome":"rendered", "artifact":info, "width":WIDTH, "height":HEIGHT,
+            "render_mode":"static_offline", "javascript_enabled":False}
 
 
 @router.get("/session")
@@ -4278,6 +4406,11 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                 computer_run.readiness_progress=readiness_progress_reporter(emit)
             computer_artifacts=ComputerArtifacts(run=computer_run,db_factory=_conversation_db,
                 owner=user,run_id=artifact_run,allowed_ids=payload.attachment_ids,quality_receipts=quality_receipts,**conversation_artifact_scope)
+            if computer_only and recovery_authority is None and attachments:
+                staged=computer_artifacts.bind_staged_inputs(attachments)
+                if staged:
+                    message += "\n\nSelected inputs have these planned workspace-relative paths. They are staged only before an actual workspace operation, with verified bytes; do not assume they exist before that operation: "+json.dumps(staged,ensure_ascii=False)
+
         except (KeyError,ValueError,RuntimeError):
             if payload.allow_computer:
                 raise HTTPException(503,"Computer admission not configured") from None
@@ -4954,6 +5087,9 @@ async def _execute_chat(payload: ChatInput, request: Request, user: str, convers
                     memory_tools=memory_tools, product_tools=product_tools, media_run=media_run,
                     client_surface=surface if SURFACES.recognizes("dragonzpyder",surface) else None,
                     native_admission=native_admission, attachment_tools=attachment_tools,
+                    **({"personal_store":runtime._personal_store,"storage_authorize":authorize_computer}
+                       if authority is None and recovery_authority is None and payload.allow_computer and computer_run is not None
+                       and computer_run.persistent_files_enabled and getattr(runtime,"_personal_store",None) is not None else {}),
                     **({"native_output_tools":artifact_tools} if artifact_tools else {}),
                     **({"native_presentation_only":True} if inline_requested and native_direct_only else {}))
             else:agent = build_agent(

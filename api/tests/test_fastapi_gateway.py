@@ -342,7 +342,7 @@ def test_native_browser_endpoint_contract_is_mounted():
             ("GET", "/archive/conversations"), ("GET", "/archive/conversations/{conversation_id}/messages"),
             ("POST", "/chat"), ("POST", "/chat/stream"), ("GET", "/requests/{request_id}"),
             ("POST", "/requests/{request_id}/cancel"), ("GET", "/computer/allocations"),
-            ("GET", "/computer/sessions"), ("POST", "/computer/reclaim"), ("POST", "/computer/command"),
+            ("GET", "/computer/sessions"), ("POST", "/computer/reclaim"), ("POST", "/computer/command"), ("POST", "/computer/browser-preview"),
             ("GET", "/memory"), ("POST", "/memory"), ("DELETE", "/memory/{memory_id}"),
             ("GET", "/appearance"), ("PATCH", "/appearance"),
             ("GET", "/projects"), ("POST", "/projects"), ("PATCH", "/projects/{project_id}"),
@@ -682,3 +682,49 @@ def test_voice_gateway_accepts_compatible_tail_and_records_malformed_no_replay(m
             assert "tail_shape=" in caplog.text and "PRIVATE MALFORMED TAIL" not in str(charges[-1]["response"])+caplog.text+bad.text
         finally:
             monkeypatch.setattr(main.ledger,"pool",None)
+
+
+def test_personal_console_cancel_exact_owned_dispatched_scope_and_no_cold_wake_for_unknown(monkeypatch):
+    import asyncio
+    from contextlib import asynccontextmanager
+    from types import SimpleNamespace
+    from uuid import uuid4
+    from agent_platform import first_party_chat, computer
+    command_id=uuid4()
+    calls=[]
+    async def auth(request,*,changing):
+        assert changing is True
+        return "owner-fixture"
+    async def status():
+        return {"computer_enabled":True,"computer_shell_cancellation_enabled":True}
+    class DB:
+        row=None
+        async def fetchrow(self,query,owner,rid):
+            assert "owner_id=$1" in query and owner=="owner-fixture" and rid==command_id
+            return self.row
+    db=DB()
+    @asynccontextmanager
+    async def connect(): yield db
+    class Transport:
+        personal_files=True
+        async def cancel_personal_shell(self,*,scope,shell_id):
+            calls.append((scope,shell_id))
+            assert scope.principal_id=="owner-fixture" and scope.client_session_id==str(command_id)
+            assert shell_id==str(command_id)
+            return {"state":"cancelled","cancelled":True,"cleanup_confirmed":True,"execution_id":str(uuid4())}
+    def from_backend(cls,backend):
+        assert backend=="namespace:"+"a"*32
+        return Transport()
+    monkeypatch.setattr(first_party_chat,"_owner",auth)
+    monkeypatch.setattr(first_party_chat,"status",status)
+    monkeypatch.setattr(first_party_chat,"_conversation_db",connect)
+    monkeypatch.setattr(computer.ScopedComputerTransport,"from_backend",classmethod(from_backend))
+    payload=first_party_chat.ComputerCommandCancelInput(command_id=command_id)
+    assert asyncio.run(first_party_chat.computer_command_cancel(payload,SimpleNamespace()))["state"]=="not_active"
+    assert not calls
+    db.row={"runtime_backend":"namespace:"+"a"*32,"client_session_id":str(command_id),"state":"reserved","dispatch_started":False}
+    assert asyncio.run(first_party_chat.computer_command_cancel(payload,SimpleNamespace()))["state"]=="not_active"
+    assert not calls
+    db.row["dispatch_started"]=True
+    assert asyncio.run(first_party_chat.computer_command_cancel(payload,SimpleNamespace()))["state"]=="cancelled"
+    assert len(calls)==1

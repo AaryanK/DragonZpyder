@@ -221,3 +221,5 @@ Personal Memory separates saved records and verified consent, while ProjectDelet
 
 
 [frontend-diagnostics.js](frontend-diagnostics.js) and [DiagnosticConsent.jsx](DiagnosticConsent.jsx) implement optional, server-consented browser diagnostics, independent of the request lifecycle; admin.jsx provides bounded session/request evidence.
+
+The signed-in V4 Computer surface includes an explicit offline Chromium snapshot panel. It lists eligible HTML files among the latest 100 authenticated file records, asks the user to select a revision, and runs the fixed isolated screenshot endpoint only after **Render and save PNG**. The resulting image is displayed using the existing digest-checked owner artifact reader. No iframe, interactive browser, external URL, CDP transport or live desktop is exposed.

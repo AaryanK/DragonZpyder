@@ -12,6 +12,7 @@ from pathlib import PurePosixPath
 _WORKSPACE_BASE = PurePosixPath("/workspace/work")
 _PROCESS_CODES = {
     "deadline": "computer_deadline", "file_size_limit": "computer_file_size_limit",
+    "output_limit": "computer_output_limit", "launch_failed": "computer_launch_failed",
     "cpu_limit": "computer_cpu_limit", "process_killed": "computer_process_killed",
     "process_signal": "computer_process_signal", "nonzero_exit": "computer_nonzero_exit",
 }
@@ -31,6 +32,7 @@ _RECEIPT_ERRORS = {
     "TimeoutError": "computer_deadline",
     "MemoryError": "resource_exhausted",
     "HelperDeadline": "computer_helper_deadline",
+    "HelperCancelled": "computer_shell_cancelled",
     "HelperReceiptUnavailable": "computer_helper_receipt_unavailable",
     "WorkspaceSnapshotRejected": "computer_snapshot_rejected",
     "IsolationError": "policy_denied",
@@ -43,11 +45,15 @@ def computer_receipt_error_code(receipt, *, operation):
         return "missing_receipt"
     if receipt.get("ok") is not True:
         kind = receipt.get("error_type")
+        if kind=="HelperCancelled" and (receipt.get("cancelled") is not True or receipt.get("cleanup_confirmed") is not True):
+            return "computer_operation_unconfirmed"
         return _RECEIPT_ERRORS.get(kind, "computer_operation_unconfirmed") if isinstance(kind,str) else "computer_operation_unconfirmed"
     if operation in {"python.exec", "terminal.exec"}:
         reason = receipt.get("failure_reason")
         if receipt.get("timed_out") is True:
             return "computer_deadline"
+        if reason in {"output_limit", "launch_failed"} and receipt.get("exit_code") is None:
+            return _PROCESS_CODES[reason]
         if type(receipt.get("exit_code", 0)) is not int:
             return "missing_receipt"
         if receipt.get("exit_code",0) != 0:
