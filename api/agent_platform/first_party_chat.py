@@ -1898,7 +1898,7 @@ async def computer_command(payload: ComputerCommandInput, request: Request):
                                                       "timeout_seconds":payload.timeout_seconds,
             **({"shell_id":str(payload.command_id)} if transport.personal_files is True and
                 os.getenv("DRAGONZPYDER_COMPUTER_PARALLEL_SHELLS_ENABLED")=="1" else {})})
-    except ComputerAdmissionDenied as exc:
+    except ComputerAdmissionDenied:
         failure = "duplicate_or_capacity_rejected"
     except Exception:
         failure = "execution_unconfirmed"

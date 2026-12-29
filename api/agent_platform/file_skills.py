@@ -6,7 +6,6 @@ extract archives automatically or parse untrusted binary documents in the API.
 """
 from __future__ import annotations
 
-import json
 from typing import Literal
 
 # Extension is a routing hint, not proof of format. Parsers must validate bytes.

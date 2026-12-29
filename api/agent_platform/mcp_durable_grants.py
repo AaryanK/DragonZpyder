@@ -12,7 +12,6 @@ import json
 import os
 from datetime import datetime,timezone
 from typing import Annotated
-from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
 
 from .mcp_connections import ConnectionDenied, reviewed_providers, require_gate

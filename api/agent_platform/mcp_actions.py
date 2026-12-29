@@ -576,7 +576,8 @@ async def approve(manager,*,owner,aid,approval_digest,authorize,answers=None,rou
                 WHERE owner_id=$1 AND id=$2 AND state='pending' AND expires_at>now() FOR UPDATE""",owner,aid)
             if row is None or not hmac.compare_digest(row["approval_digest"],approval_digest):
                 raise ConnectionDenied("Action approval missing, expired or already consumed")
-            view=approval_view(manager,owner,row)
+            # Validate the exact encrypted approval before dispatch; no view is returned here.
+            approval_view(manager,owner,row)
             payload=manager.cipher.open(owner,"action:"+str(aid),row["encrypted_payload"])
             if routine_request is not None:
                 if (gmail_attachment_review_required(payload["policy"],payload.get("artifact_binding"))

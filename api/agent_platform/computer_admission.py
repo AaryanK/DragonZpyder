@@ -11,13 +11,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 import re
-from decimal import Decimal
 import logging
 import os
 from uuid import UUID
 
 from .budget_reservations import amount
-from .computer import ComputerScope, ScopedComputerTransport, configured_computer_backend, namespace_allocation_id
+from .computer import ComputerScope, configured_computer_backend, namespace_allocation_id
 from .computer_run import ComputerRun, ComputerRunGrant, ComputerAdmissionDenied
 
 log = logging.getLogger(__name__)

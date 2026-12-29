@@ -1,5 +1,37 @@
 # Codebase change records
 
+## Repository simplification: unused production API imports and bindings
+
+- `api/admin_metrics.py`: Remove unused datetime/timezone imports; metric aggregation unchanged.
+- `api/agent_platform/artifact_http.py`: Remove unused uuid4 and asyncpg imports; owner-bound artifact routes and existing database factory unchanged.
+- `api/agent_platform/computer_admission.py`: Remove unused Decimal and ScopedComputerTransport imports; trusted grant, accounting and allocation checks unchanged.
+- `api/agent_platform/external_callers.py`: Remove two unused local _redact imports; active redact_delegation behavior remains.
+- `api/agent_platform/external_workflows.py`: Remove unused hmac, CallerProfile, ChainRejected, ChainOutcomeUnconfirmed and two local _redact imports; delegated authorization, failure handling, bearer redaction and workflow persistence unchanged.
+- `api/agent_platform/file_skills.py`: Remove unused host json import; embedded sandbox skill programs remain byte-identical.
+- `api/agent_platform/first_party_chat.py`: Discard unused ComputerAdmissionDenied exception binding; same duplicate/capacity rejection response.
+- `api/agent_platform/fish_realtime_transport.py`: Remove unused asr_audio import; active ASR/TTS transport and protocol framing unchanged.
+- `api/agent_platform/fish_voice_policy.py`: Remove unused sha256 and UUID imports; voice admission, limits and policy unchanged.
+- `api/agent_platform/gateway_protocol.py`: Discard unused image-validation exception binding; same rejected-invalid-image behavior.
+- `api/agent_platform/hatchet_library_events.py`: Remove unused datetime and timezone imports; event and outbox dispatch behavior unchanged.
+- `api/agent_platform/jobs.py`: Discard unused HTTPError binding; same private API failure response.
+- `api/agent_platform/local_monitor.py`: Remove unused timedelta import; monitor timestamps, polling and evidence unchanged.
+- `api/agent_platform/mcp_actions.py`: Discard unused approval_view result, explicitly retaining the entire integrity-validation call before dispatch, including all failure boundaries.
+- `api/agent_platform/mcp_connection_http.py`: Remove unused Header import; existing owner/session resolution, callback and HTTP routes unchanged.
+- `api/agent_platform/mcp_durable_grants.py`: Remove unused UUID import; durable grant checks and scope unchanged.
+- `api/agent_platform/media_tools.py`: Remove unused httpx import and publication-exception binding; same media admission, blocked state and publication receipt.
+- `api/agent_platform/native_workflows.py`: Remove unused local artifacts import; active capture_artifact_inputs, scope enforcement and plan validation retained.
+- `api/agent_platform/office_package_editor.py`: Remove unused BadZipFile import; existing package parsing and error handling retained.
+- `api/agent_platform/personal_bridge.py`: Remove unused hashlib import; existing digest, auth and execution bridge behavior unchanged.
+- `api/agent_platform/workspace_authoring.py`: Remove unused re import; authoring validation and output unchanged.
+- `api/agent_platform/workspace_quality.py`: Remove unused re import; structural/quality validation unchanged.
+- `api/identity/browser_authorize.py`: Remove unused urlencode import; identity authorization, PKCE and consent unchanged.
+- `api/identity/password_login.py`: Remove unused dataclass, datetime and timezone imports; password checking and session issuance unchanged.
+- `api/identity/passwords.py`: Remove unused os import; password hashing, validation and verification unchanged.
+- `api/identity/tokens.py`: Remove unused json import; signing, token validation and parsing unchanged.
+- `api/provider_gateway.py`: Remove unused OpenTelemetry extract import; active trace propagation and accounting unchanged.
+
+Verification: repository-wide static unused-binding scan, cross-module qualified and imported name scan, and exact AST comparison of all 27 edited modules after removing only the 36 identified unused import names and five unused bindings. The MCP approval validation call remains executed; no external route, schema, scope, dependency version or live workflow changes. Ruff F401/F841 production API, Web backend and sandbox runner clean. Identical provider-free 97-file API suite on baseline and candidate: 1,529 passed, 34 environment-dependent skips, 10 subtests passed each. The merged Web frontend production build and 66/66 unit tests passed; existing Vite chunk-size warning remains.
+
 ## Repository simplification: align Android navigation regression with existing review route
 
 - `android/app/src/androidTest/java/xyz/dragonzpyder/android/NativeNavigationDrawerTest.kt`: The old assertion expected Approvals to be absent whenever legacy actions were disabled, contradicting the existing native action review route added in 619b04b8 (December 15). Assert visibility and exactly one approval callback with no conversation selection, reopen the drawer, then retain independent Activity availability and selected-conversation search checks. No production UI, route, authorization or legacy action behavior changes.

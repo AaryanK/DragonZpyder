@@ -15,7 +15,7 @@ import time
 from uuid import UUID
 from typing import Literal
 from urllib.parse import parse_qs, urlsplit
-from fastapi import APIRouter, Header, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 

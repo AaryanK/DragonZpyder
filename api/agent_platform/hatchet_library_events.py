@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import asyncio
 from contextvars import ContextVar
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 import hmac
 import json
 import logging

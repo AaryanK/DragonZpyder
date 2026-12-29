@@ -10,7 +10,6 @@ from __future__ import annotations
 import asyncio
 from dataclasses import asdict
 from datetime import datetime,timedelta,timezone
-import hmac
 import json
 import os
 from urllib.parse import urlsplit
@@ -19,11 +18,10 @@ from uuid import UUID,uuid5,NAMESPACE_URL
 from fastapi import APIRouter,Header,HTTPException,Request
 from pydantic import BaseModel,ConfigDict,Field
 
-from .external_callers import (authenticate,profiles,database,digest,CallerProfile,
-                               delegation_headers,redact_delegation)
+from .external_callers import (authenticate,profiles,database,digest,delegation_headers,redact_delegation)
 from .capability_hub import WorkflowContract,with_workflow_contract
 from .workflow_chains import (ToolChain,validate_chain,execute_chain,legacy_workflow_contracts,
-                              ChainFailure,ChainRejected,ChainOutcomeUnconfirmed,packed)
+                              ChainFailure,packed)
 from .mcp_broker import (McpGrant,discover_granted_mcp_tools,input_schema,schema_digest,
                          invoke_granted_mcp_tool,tool_alias)
 
@@ -161,7 +159,6 @@ async def renew(profile,plan,plan_sha256):
 
 async def bind(profile,specs,contracts,token,authorize):
     from langchain_core.tools import StructuredTool,ToolException
-    from .mcp_managed_catalog import _redact
     names=frozenset(s.name for s in specs.values())
     headers=delegation_headers(profile,token)
     grant=McpGrant(profile.namespace,profile.endpoint,frozenset({urlsplit(profile.endpoint).hostname}),
@@ -358,7 +355,6 @@ async def execute_phase(goal_id,app_state):
                 data={"output":result["output"],"answer":result["answer"][:4000],
                       "successful_step_ids":result["successful_step_ids"],"provider_effect_verified":False}
                 # Never persist the renewed bearer even if an external result echoes it.
-                from .mcp_managed_catalog import _redact
                 data=redact_delegation(data,delegation_headers(profile,token))
                 packed(data)
                 prior.append({"phase_id":phase.id,"data":data,"sha256":digest(data)})

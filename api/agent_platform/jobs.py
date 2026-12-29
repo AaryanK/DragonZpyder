@@ -73,7 +73,7 @@ async def delegate_agent_job_to_api(input: AgentJobInput, *, client=None) -> dic
                 headers={"Authorization": "Bearer " + token,**outbound_trace_headers()},
                 timeout=90.0, follow_redirects=False,
             )
-        except httpx.HTTPError as error:
+        except httpx.HTTPError:
             raise RuntimeError("Private agent API unavailable") from None
         if response.status_code != 200 or len(response.content) > 20000:
             raise RuntimeError("Private agent API rejected execution")

@@ -7,7 +7,7 @@ import re
 import msgpack
 from websockets.asyncio.client import connect
 
-from .fish_realtime_protocol import ASR_URL, ASR_MODEL, TTS_URL, TTS_MODEL, AsrTurns, TtsInput, asr_config, asr_audio
+from .fish_realtime_protocol import ASR_URL, ASR_MODEL, TTS_URL, TTS_MODEL, AsrTurns, TtsInput, asr_config
 
 MAX_PACKET=256*1024
 MAX_SECONDS=60
