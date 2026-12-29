@@ -8,14 +8,14 @@ from uuid import uuid4
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 import pytest
-from agent_platform import first_party_chat as chat
+from agent_platform import workspace_http, workspace_state
 from agent_platform import personal_projects as projects
 
 
 def test_confirmation_endpoint_rejects_missing_and_unscoped_intent(monkeypatch):
     app=FastAPI()
-    app.add_api_route("/projects/{project_id}",chat.delete_project,methods=["DELETE"])
-    app.add_api_route("/projects/{project_id}/deletion-preview",chat.preview_project_deletion,methods=["GET"])
+    app.add_api_route("/projects/{project_id}",workspace_http.delete_project,methods=["DELETE"])
+    app.add_api_route("/projects/{project_id}/deletion-preview",workspace_http.preview_project_deletion,methods=["GET"])
     project_id=uuid4();digest="a"*64;calls=[]
     async def owner(request,changing):
         if request.headers.get("x-fixture-owner")!="a":
@@ -33,8 +33,8 @@ def test_confirmation_endpoint_rejects_missing_and_unscoped_intent(monkeypatch):
         await authorize()
         if expected_digest!=digest:raise HTTPException(409)
         return {"id":str(pid),"deleted":True,"conversations_preserved":True}
-    monkeypatch.setattr(chat,"_owner",owner);monkeypatch.setattr(chat,"_projects_ready",lambda r:None)
-    monkeypatch.setattr(chat,"_conversation_db",db)
+    monkeypatch.setattr(workspace_http,"_owner",owner);monkeypatch.setattr(workspace_state,"_projects_ready",lambda r:None)
+    monkeypatch.setattr(workspace_http,"_conversation_db",db)
     monkeypatch.setattr(projects,"preview_owned_project_deletion",preview)
     monkeypatch.setattr(projects,"delete_owned_project",delete)
     client=TestClient(app);url="/projects/"+str(project_id);auth={"x-fixture-owner":"a","x-fixture-csrf":"yes"}
@@ -65,7 +65,7 @@ def test_pg_preview_conflicts_dependencies_and_exact_preservation():
             await db.execute("CREATE SCHEMA "+schema)
             await db.execute("SET search_path TO "+schema)
             await db.execute("CREATE TABLE dz_first_party_conversations(owner_id text,id uuid,title text,PRIMARY KEY(owner_id,id))")
-            await chat.prepare_projects(db);await prepare_project_plans(db)
+            await workspace_state.prepare_projects(db);await prepare_project_plans(db)
             await projects.create_owned_project(db,"a",pid,"Research")
             await projects.create_owned_project(db,"b",pid,"Research")
             await projects.create_owned_project(db,"b",foreign,"Other owner's project")

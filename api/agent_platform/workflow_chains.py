@@ -199,7 +199,7 @@ def legacy_workflow_contracts():
 def validate_chain(chain: ToolChain, *, dependencies, allow_computer, available=None, contracts=None):
     if contracts is None:
         from .product_appearance import APPEARANCE_WORKFLOW_CONTRACTS
-        from .first_party_chat import WORKSPACE_VALUE_CONTRACTS,WORKSPACE_LAYOUT_CONTRACTS,SHARED_APPLICATION_CONTRACTS
+        from .workspace_state import WORKSPACE_VALUE_CONTRACTS, WORKSPACE_LAYOUT_CONTRACTS, SHARED_APPLICATION_CONTRACTS
         contracts = {**legacy_workflow_contracts(), **APPEARANCE_WORKFLOW_CONTRACTS, **WORKSPACE_VALUE_CONTRACTS, **WORKSPACE_LAYOUT_CONTRACTS, **SHARED_APPLICATION_CONTRACTS}
     seen={"origin",*("phase:"+name for name in dependencies)}
     previous_steps={}
@@ -246,7 +246,7 @@ def validate_chain(chain: ToolChain, *, dependencies, allow_computer, available=
             except (ValidationError,ValueError):
                 raise ChainRejected("chain_appearance_patch_invalid") from None
         if step.tool in {"workspace_layout_get","workspace_layout_update"}:
-            from .first_party_chat import ConversationLayoutPatch
+            from .workspace_state import ConversationLayoutPatch
             try:
                 if step.tool=="workspace_layout_get":
                     if step.arguments or step.bindings:
@@ -264,7 +264,7 @@ def validate_chain(chain: ToolChain, *, dependencies, allow_computer, available=
             except (ValueError,TypeError,KeyError):
                 raise ChainRejected("chain_workspace_layout_invalid") from None
         if step.tool in {"workspace_values_get","workspace_values_update"}:
-            from .first_party_chat import WorkspaceValuesPatch, _workspace_scalar_values
+            from .workspace_state import WorkspaceValuesPatch, _workspace_scalar_values
             from uuid import UUID
             import re
             try:
@@ -309,7 +309,7 @@ def validate_chain(chain: ToolChain, *, dependencies, allow_computer, available=
                 raise ChainRejected("chain_workspace_values_invalid") from None
         if step.tool in {"shared_application_get","shared_application_update"}:
             from uuid import UUID
-            from .first_party_chat import SharedApplicationPatch
+            from .workspace_state import SharedApplicationPatch
             try:
                 aid=step.arguments["app_id"]
                 if str(UUID(aid))!=aid:
@@ -379,7 +379,7 @@ def _validate_dataset_projection(labels,label_field,value_field,value_kind):
         raise ValueError("Invalid literal dataset projection")
 
 def _project_dataset_values(records,labels,label_field,value_field,value_kind):
-    from .first_party_chat import WorkspaceValuesPatch, _workspace_scalar_values
+    from .workspace_state import WorkspaceValuesPatch, _workspace_scalar_values
     _validate_dataset_projection(labels,label_field,value_field,value_kind)
     if not isinstance(records,list) or len(records)!=len(labels):
         raise ValueError("Source records must cover precisely the target labels")
@@ -470,7 +470,7 @@ def pure_tools():
     @tool
     def workflow_table(records:list[dict[str,Any]],columns:list[dict[str,str]])->dict:
         """Project exact top-level JSON record fields into a bounded shared table. Each literal column has field, label and kind (text or number). Missing fields fail; no inferred values, expressions, or executable mappings."""
-        from .first_party_chat import SharedTable
+        from .workspace_state import SharedTable
         if not 1<=len(columns)<=12 or len(records)>200 or any(set(c)!={"field","label","kind"} or not c["field"] or len(c["field"])>120 or c["kind"] not in ("text","number") for c in columns):
             raise ToolException("Invalid table projection schema")
         rows=[]

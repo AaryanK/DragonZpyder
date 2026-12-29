@@ -332,7 +332,7 @@ async def reconcile_personal_write(db,*,owner,parent,row,args,authorize,transpor
     from .computer_contract import workspace_path as _path
     from .computer_admission import admitted_run,ComputerAdmissionPolicy
     from .computer_artifacts import verify_bytes
-    from .first_party_chat import _conversation_db
+    from .personal_dependencies import _conversation_db
     try:
         raw=args["content"].encode("utf-8")
         if len(raw)>200000 or row["foreground_request_id"]!=parent or row["state"]!="destroyed":

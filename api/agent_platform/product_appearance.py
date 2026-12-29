@@ -72,7 +72,7 @@ class AppearancePatch(BaseModel):
             # Reuse the existing native presentation contract; never store a
             # response binding, saved object identifier or capability grant in
             # an account-wide template. No additional data store is needed.
-            from .first_party_chat import DeskLayout
+            from .workspace_state import DeskLayout
             normalized={}
             for task,raw in self.taskWorkspaceProfiles.items():
                 if not isinstance(raw,dict) or set(raw)-{"panels","columns","tree"} or len(json.dumps(raw,ensure_ascii=False))>8192:

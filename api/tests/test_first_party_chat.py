@@ -14,7 +14,7 @@ from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from agent_platform import first_party_chat as native
+from agent_platform import first_party_chat as native, personal_dependencies
 from main import app
 
 
@@ -64,8 +64,8 @@ def test_user_is_resolved_from_first_party_session_not_prompt(monkeypatch):
     async def identity_db():
         yield object()
     resolve = AsyncMock(return_value="identity-owned-subject")
-    monkeypatch.setattr(native, "_identity_db", identity_db)
-    monkeypatch.setattr(native, "resolve_browser_session", resolve)
+    monkeypatch.setattr(personal_dependencies, "_identity_db", identity_db)
+    monkeypatch.setattr(personal_dependencies, "resolve_browser_session", resolve)
     request = SimpleNamespace(
         headers={"origin": "https://api.dragonzpyder.xyz", "x-dz-csrf": "csrf"},
         cookies={"__Host-dz_identity": "opaque-session"},

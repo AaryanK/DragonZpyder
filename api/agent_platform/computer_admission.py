@@ -87,7 +87,7 @@ async def prepare_sandbox_capacity_schema():
     No identity, grants, or existing allocation states are changed.
     """
     import asyncio
-    from .first_party_chat import _conversation_db
+    from .personal_dependencies import _conversation_db
     try:
         async with asyncio.timeout(12):
             async with _conversation_db() as db:

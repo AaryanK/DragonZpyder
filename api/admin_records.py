@@ -42,7 +42,7 @@ def should_record(status):
     return type(status) is int and (500<=status<=599 or status in (408,409,422,429))
 
 async def prepare():
-    from agent_platform.first_party_chat import _conversation_db
+    from agent_platform.personal_dependencies import _conversation_db
     async with asyncio.timeout(10):
         async with _conversation_db() as db:
             await db.execute(SCHEMA)
@@ -69,7 +69,7 @@ async def record(service,area,method,status,category,*,deployed_sha=None,deploym
         log.warning("admin_http_error persistence_overloaded")
         return False
     try:
-        from agent_platform.first_party_chat import _conversation_db
+        from agent_platform.personal_dependencies import _conversation_db
         async with _write_slots, asyncio.timeout(1):
             async with _conversation_db() as db:
                 await db.execute("INSERT INTO dz_admin_error_events(id,service,area,method,status,category,deployed_sha,deployment_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8)",uuid4(),service,area,method,status,category,sha,ident)
@@ -79,7 +79,7 @@ async def record(service,area,method,status,category,*,deployed_sha=None,deploym
         return False
 
 async def archive(actor,question,report,*,checkpoint=False):
-    from agent_platform.first_party_chat import _conversation_db
+    from agent_platform.personal_dependencies import _conversation_db
     try:
         rid=UUID(report["request_id"])
         report={**report,"checkpoint_open":bool(checkpoint)}
@@ -106,7 +106,7 @@ async def archive(actor,question,report,*,checkpoint=False):
         return False
 
 async def investigations(actor,ident=None):
-    from agent_platform.first_party_chat import _conversation_db
+    from agent_platform.personal_dependencies import _conversation_db
     async with asyncio.timeout(5):
         async with _conversation_db() as db:
             async with db.transaction(readonly=True):

@@ -42,12 +42,12 @@ async def bind_appearance(plan,context,names):
 
 
 def workspace_value_contracts(plan):
-    from .first_party_chat import WORKSPACE_VALUE_CONTRACTS
+    from .workspace_state import WORKSPACE_VALUE_CONTRACTS
     return WORKSPACE_VALUE_CONTRACTS
 
 
 async def bind_workspace_values(plan,context,names):
-    from .first_party_chat import workspace_value_tools
+    from .workspace_state import workspace_value_tools
     if not getattr(context.app_state,"personal_workspace_values_ready",False):
         raise PermissionError("Workspace dataset capability unavailable")
     return workspace_value_tools(owner=context.owner,conversation_id=plan.conversation_id,
@@ -55,12 +55,12 @@ async def bind_workspace_values(plan,context,names):
 
 
 def workspace_layout_contracts(plan):
-    from .first_party_chat import WORKSPACE_LAYOUT_CONTRACTS
+    from .workspace_state import WORKSPACE_LAYOUT_CONTRACTS
     return WORKSPACE_LAYOUT_CONTRACTS
 
 
 async def bind_workspace_layout(plan,context,names):
-    from .first_party_chat import workspace_layout_tools
+    from .workspace_state import workspace_layout_tools
     if not getattr(context.app_state,"personal_conversation_layouts_ready",False):
         raise PermissionError("Workspace layout capability unavailable")
     return workspace_layout_tools(owner=context.owner,conversation_id=plan.conversation_id,
@@ -68,11 +68,11 @@ async def bind_workspace_layout(plan,context,names):
 
 
 def shared_application_contracts(plan):
-    from .first_party_chat import SHARED_APPLICATION_CONTRACTS
+    from .workspace_state import SHARED_APPLICATION_CONTRACTS
     return SHARED_APPLICATION_CONTRACTS
 
 async def bind_shared_application(plan,context,names):
-    from .first_party_chat import shared_application_tools
+    from .workspace_state import shared_application_tools
     if not getattr(context.app_state,'personal_shared_applications_ready',False):
         raise PermissionError('Shared application capability unavailable')
     return shared_application_tools(owner=context.owner,db_factory=context.db_factory,

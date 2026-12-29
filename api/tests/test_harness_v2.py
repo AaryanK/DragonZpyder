@@ -573,7 +573,7 @@ def test_authenticated_harness_accepts_actual_workspace_product_binding(monkeypa
     from unittest.mock import Mock
     from uuid import uuid4
     from agent_platform import harness
-    from agent_platform.first_party_chat import workspace_value_tools,workspace_layout_tools
+    from agent_platform.workspace_state import workspace_value_tools, workspace_layout_tools
     capture=Mock(return_value=object())
     monkeypatch.setattr(harness,"create_deep_agent",capture)
     async def authorize():
@@ -583,7 +583,7 @@ def test_authenticated_harness_accepts_actual_workspace_product_binding(monkeypa
     appearance=[SimpleNamespace(name=n) for n in ("appearance_get","appearance_update")]
     layout=workspace_layout_tools(owner="fixture",conversation_id=uuid4(),db_factory=None,authorize=authorize)
     history=[SimpleNamespace(name="user_history_search")]
-    from agent_platform.first_party_chat import shared_application_tools
+    from agent_platform.workspace_state import shared_application_tools
     shared=shared_application_tools(owner="fixture",db_factory=None,authorize=authorize)
     for base in (context,context+appearance,context+history,context+shared,context+appearance+history+shared):
         for extra in (workspace,layout,workspace+layout):

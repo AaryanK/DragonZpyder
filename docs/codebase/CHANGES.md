@@ -1,5 +1,45 @@
 # Codebase change records
 
+## Repository minimal architecture: Personal authority, workspace state and HTTP adapters
+
+- `api/agent_platform/personal_dependencies.py`: New canonical Personal surface gate, authenticated browser owner, conversation DB context and owner-qualified conversation lookup. All four relocated implementations are unchanged; separate service, delegated and browser trust domains are preserved.
+- `api/agent_platform/workspace_state.py`: Own workspace models, six schema/readiness bootstraps, projects/layouts, named configuration, shared data, extension manifests, revisioned dataset operations and tool factories. Collapse six identical privilege-check loops into one, preserving query order, fail-closed denial and advisory locks. No route registration.
+- `api/agent_platform/workspace_http.py`: Own 39 existing workspace/project/extension/application HTTP operations with their original auth and readiness checks, and delegate to state. Router mounted at the same position and existing prefix; no new API contract.
+- `api/agent_platform/first_party_chat.py`: Remove 1,429 lines of unrelated domain definitions from chat. Import canonical Personal dependencies and three tool factories, include workspace HTTP router at the former route position. Core chat, ledger, recovery and execution definitions unchanged.
+- `api/admin_evidence.py`: Import conversation DB context directly from Personal dependencies for admin evidence; existing admin gate unchanged.
+- `api/admin_records.py`: Use shared DB context for four existing bounded admin record operations, preserving retention/authorization.
+- `api/service_telemetry.py`: Use the shared DB boundary for service-journal ingestion and readback; no telemetry contract changes.
+- `api/main.py`: Lifespan calls workspace state bootstraps and canonical DB directly; keep all readiness flags, ordering, schema checks and route registration.
+- `api/agent_platform/artifact_http.py`: Import Personal owner and DB directly; artifact route access checks unchanged.
+- `api/agent_platform/computer_admission.py`: Use canonical conversation DB context for existing admission configuration; quota, scope and cleanup unchanged.
+- `api/agent_platform/first_party_voice.py`: Historical voice teardown imports the shared auth and storage boundary; no route or provider change.
+- `api/agent_platform/foreground_recovery.py`: Recovery imports storage directly; exact-turn reconciliation remains with the original owners.
+- `api/agent_platform/frontend_diagnostics.py`: Owner and storage lookups import their actual dependency instead of chat; request diagnostics and bounds unchanged.
+- `api/agent_platform/mcp_actions.py`: Four scoped approval/artifact lookups import shared DB directly; approval validation, identity, scopes and effect fencing unchanged.
+- `api/agent_platform/mcp_connection_http.py`: Import DB and conversation-owner verification directly, retaining connection and reviewed action ownership.
+- `api/agent_platform/modular_voice.py`: Historical voice lifecycle imports common Personal dependencies; no rollout or teardown change.
+- `api/agent_platform/native_workflows.py`: Import owner, DB and conversation verification from the canonical dependency module; workflow dispatch and authorization unchanged.
+- `api/agent_platform/openrouter_voice.py`: Use Personal dependencies for auth and storage; retain only genuine ChatInput/chat execution dependence on chat.
+- `api/agent_platform/personal_history_http.py`: Import DB and principal checks directly, preserving history scope.
+- `api/agent_platform/product_appearance.py`: Read canonical DeskLayout from workspace state without importing the HTTP chat router.
+- `api/agent_platform/workflow_chains.py`: Read workspace models and reviewed workflow contracts directly from workspace state, no chat router import. Preserve typed schema and effect checks.
+- `api/agent_platform/workflow_providers.py`: Directly bind six workspace contract/factory lookups to state; no HTTP registration or graph construction at import time.
+- `api/tests/test_admin_evidence.py`: Patch actual shared DB factory in the existing admin journal PostgreSQL test.
+- `api/tests/test_first_party_chat.py`: Patch the canonical dependency in owner-session regression; retain identity-only session and all chat assertions.
+- `api/tests/test_first_party_request_ledger_postgres.py`: Use workspace state schema and workspace HTTP endpoints for native project interop, including distinct owner fixtures and duplicate create.
+- `api/tests/test_harness_tool_acceptance.py`: Bind shared application tools and fixtures directly from state; existing graph tests unchanged.
+- `api/tests/test_harness_v2.py`: Import workspace tool factories at canonical owner module; preserve names and schemas.
+- `api/tests/test_identity_bootstrap_postgres.py`: Import conversation owner check at canonical location for actual PostgreSQL identity isolation.
+- `api/tests/test_mcp_actions.py`: Patch actual DB dependency for exact reviewed attachment action.
+- `api/tests/test_mcp_interactive.py`: Patch actual DB boundary for reviewed owner-bound card action source.
+- `api/tests/test_native_dag_postgres.py`: Use workspace state project schema initializer in DAG fixture.
+- `api/tests/test_native_workflows_postgres.py`: Reference canonical workspace state schemas, storage helpers, batches and tools for unchanged PostgreSQL concurrency/readback tests.
+- `api/tests/test_product_appearance.py`: Use workspace state models and services. Add six schema privilege-order/failure tests and one cold-import dependency regression that verifies workflow contract lookup loads neither route nor chat/harness module.
+- `api/tests/test_project_deletion.py`: Route through dedicated workspace HTTP endpoints and patch actual authority, state readiness and DB adapters; exact delete preview and ownership tests retained.
+- `api/tests/test_workflow_reference_contract.py`: Bind and patch real workspace state factories/readback helpers for exact durable values tests.
+
+Verification: All 208 original top-level function/class definitions exist exactly once; normalized ASTs unchanged except six schema bootstraps' shared privilege-check helper. Full app OpenAPI (103 paths, all methods and schema components) byte-equivalent after fixed Python hash seed JSON normalization. Import-only fresh-process experiment (same Python/dependencies, three runs each): workspace workflow contracts parent 617/465/539 ms vs candidate 425/416/461 ms; loaded modules 552 to 539, now neither chat router nor workspace HTTP nor harness imported. This is isolated import latency, not an end-to-end latency claim. Focused provider-free regression 164 passed, 1 skipped, 10 subtests; all six permission failure checks and import isolation verified. Identical 85-file broader offline suite: 1,109 parent vs 1,116 candidate passed (seven new cases); 73 skipped and nine unguarded disposable-PostgreSQL tests deselected on both. Those nine fail in both without DRAGONZPYDER_BUDGET_TEST_DSN and require the real database CI job. Previous exact PR #522 head 4646d16 passed all ten official workflows. Final exact-head CI and disposable PostgreSQL qualification required; no paid calls, deployed or production gate changes.
+
 ## Repository simplification: unused production API imports and bindings
 
 - `api/admin_metrics.py`: Remove unused datetime/timezone imports; metric aggregation unchanged.

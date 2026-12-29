@@ -7,7 +7,7 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException, Request, Response
 
 from identity.http_bridge import _enabled as _identity_enabled
-from .first_party_chat import _conversation_db, _owner
+from .personal_dependencies import _conversation_db, _owner
 
 router = APIRouter(prefix="/v2/personal/archive", tags=["personal-history"])
 

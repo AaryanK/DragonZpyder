@@ -286,7 +286,7 @@ def test_workspace_card_action_source_and_owner_boundary(monkeypatch):
     from unittest.mock import AsyncMock
     from contextlib import asynccontextmanager
     from fastapi import HTTPException
-    from agent_platform import workspace_card_actions as source, mcp_connection_http as http, first_party_chat as chat
+    from agent_platform import workspace_card_actions as source, mcp_connection_http as http, personal_dependencies as chat
     from agent_platform import mcp_actions, mcp_broker
     from agent_platform.google_workspace_mcp import endpoint
     from agent_platform.workspace_results import cards

@@ -184,7 +184,7 @@ async def lifespan(app: FastAPI):
         if (agent_runtime is not None and os.getenv("DRAGONZPYDER_FIRST_PARTY_CHAT_ENABLED")=="1"
                 and os.getenv("DRAGONZPYDER_IDENTITY_HTTP_ENABLED")=="1"):
             try:
-                from agent_platform.first_party_chat import _conversation_db
+                from agent_platform.personal_dependencies import _conversation_db
                 from agent_platform.memory import prepare_native_memory
                 async with asyncio.timeout(10):
                     async with _conversation_db() as db:
@@ -197,7 +197,7 @@ async def lifespan(app: FastAPI):
         if (agent_runtime is not None and os.getenv("DRAGONZPYDER_FIRST_PARTY_CHAT_ENABLED")=="1"
                 and os.getenv("DRAGONZPYDER_IDENTITY_HTTP_ENABLED")=="1"):
             try:
-                from agent_platform.first_party_chat import _conversation_db
+                from agent_platform.personal_dependencies import _conversation_db
                 from agent_platform.product_appearance import prepare_appearance
                 async with asyncio.timeout(10):
                     async with _conversation_db() as db:
@@ -209,7 +209,8 @@ async def lifespan(app: FastAPI):
         if (agent_runtime is not None and os.getenv("DRAGONZPYDER_FIRST_PARTY_CHAT_ENABLED")=="1"
                 and os.getenv("DRAGONZPYDER_IDENTITY_HTTP_ENABLED")=="1"):
             try:
-                from agent_platform.first_party_chat import _conversation_db, prepare_projects
+                from agent_platform.personal_dependencies import _conversation_db
+                from agent_platform.workspace_state import prepare_projects
                 async with asyncio.timeout(10):
                     async with _conversation_db() as db:
                         await prepare_projects(db)
@@ -219,7 +220,7 @@ async def lifespan(app: FastAPI):
         app.state.personal_project_plans_ready=False
         if app.state.personal_projects_ready:
             try:
-                from agent_platform.first_party_chat import _conversation_db
+                from agent_platform.personal_dependencies import _conversation_db
                 from agent_platform.project_planning import prepare_project_plans
                 async with asyncio.timeout(10):
                     async with _conversation_db() as db:
@@ -230,7 +231,8 @@ async def lifespan(app: FastAPI):
         app.state.personal_conversation_layouts_ready=False
         if app.state.personal_projects_ready:
             try:
-                from agent_platform.first_party_chat import _conversation_db, prepare_conversation_layouts
+                from agent_platform.personal_dependencies import _conversation_db
+                from agent_platform.workspace_state import prepare_conversation_layouts
                 async with asyncio.timeout(10):
                     async with _conversation_db() as db:
                         await prepare_conversation_layouts(db)
@@ -240,7 +242,8 @@ async def lifespan(app: FastAPI):
         app.state.personal_shared_applications_ready=False
         if app.state.personal_projects_ready:
             try:
-                from agent_platform.first_party_chat import _conversation_db, prepare_shared_applications
+                from agent_platform.personal_dependencies import _conversation_db
+                from agent_platform.workspace_state import prepare_shared_applications
                 async with asyncio.timeout(10):
                     async with _conversation_db() as db:
                         await prepare_shared_applications(db)
@@ -250,7 +253,8 @@ async def lifespan(app: FastAPI):
         app.state.personal_extensions_ready=False
         if app.state.personal_shared_applications_ready:
             try:
-                from agent_platform.first_party_chat import _conversation_db, prepare_personal_extensions
+                from agent_platform.personal_dependencies import _conversation_db
+                from agent_platform.workspace_state import prepare_personal_extensions
                 async with asyncio.timeout(10):
                     async with _conversation_db() as db:
                         await prepare_personal_extensions(db)
@@ -260,7 +264,8 @@ async def lifespan(app: FastAPI):
         app.state.personal_named_workspaces_ready=False
         if app.state.personal_conversation_layouts_ready and os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED")=="1":
             try:
-                from agent_platform.first_party_chat import _conversation_db, prepare_named_workspaces
+                from agent_platform.personal_dependencies import _conversation_db
+                from agent_platform.workspace_state import prepare_named_workspaces
                 async with asyncio.timeout(10):
                     async with _conversation_db() as db:
                         await prepare_named_workspaces(db)
@@ -270,7 +275,8 @@ async def lifespan(app: FastAPI):
         app.state.personal_workspace_values_ready=False
         if app.state.personal_projects_ready and os.getenv("DRAGONZPYDER_FIRST_PARTY_REQUEST_LEDGER_ENABLED")=="1":
             try:
-                from agent_platform.first_party_chat import _conversation_db, prepare_workspace_values
+                from agent_platform.personal_dependencies import _conversation_db
+                from agent_platform.workspace_state import prepare_workspace_values
                 async with asyncio.timeout(10):
                     async with _conversation_db() as db:
                         await prepare_workspace_values(db)
@@ -297,7 +303,7 @@ async def lifespan(app: FastAPI):
             await prepare_production_schema()
             if agent_runtime is not None and os.getenv("DRAGONZPYDER_FIRST_PARTY_CHAT_ENABLED")=="1":
                 from agent_platform.conversation_titles import prepare as prepare_conversation_titles
-                from agent_platform.first_party_chat import _conversation_db
+                from agent_platform.personal_dependencies import _conversation_db
                 await prepare_conversation_titles(_conversation_db)
             from agent_platform.first_party_chat import prepare_execution_progress
             await prepare_execution_progress()
@@ -612,7 +618,8 @@ async def admin_platform_activity(request: Request, days: int):
     state, tool arguments, memory contents, or encrypted payload escrow.
     Each source reports unavailability separately instead of inventing zeros.
     """
-    from agent_platform.first_party_chat import _conversation_db, status as personal_status
+    from agent_platform.personal_dependencies import _conversation_db
+    from agent_platform.first_party_chat import status as personal_status
 
     async def query_rows(sql, *args):
         try:

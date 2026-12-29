@@ -1,5 +1,9 @@
 # DragonZpyder — codebase navigation
 
+## Minimal Personal boundaries
+
+[Personal dependencies](api/agent_platform/personal_dependencies.py) own the surface gate, trusted browser owner and scoped conversation DB helpers. [Workspace state](api/agent_platform/workspace_state.py) owns projects, applications, extension manifests, layouts and revisioned dataset models/storage/tools without importing chat or registering routes. [Workspace HTTP](api/agent_platform/workspace_http.py) adapts the 39 original routes; the chat router mounts it in the original Personal namespace. Workflow providers use state directly; they need not load request execution or HTTP adapters. See [the flow](docs/codebase/IMPLEMENTATION.md#personal-workspace-boundaries).
+
 [Lean Computer startup and bounded native document dispatch](docs/codebase/IMPLEMENTATION.md#lean-computer-startup-and-bounded-native-document-dispatch) splits image package qualification from the recurring live isolation probe and makes bounded native document output available on explicit requests.
 
 The [low-cost publication and voice admission policy](docs/codebase/IMPLEMENTATION.md#low-cost-text-publication-and-voice-admission) routes explicit standalone UTF-8 file requests to the existing native artifact service without requiring a cold Computer; production voice daily starts are uncapped by default while concurrency and provider accounting remain.

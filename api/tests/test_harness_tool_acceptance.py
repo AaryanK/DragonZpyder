@@ -1271,7 +1271,7 @@ def test_reduced_native_capabilities_without_computer_or_unrelated_tools(monkeyp
     """Real single-agent graph; synthetic owner DB and metered transport only."""
     from contextlib import asynccontextmanager
     from pydantic import Field
-    from agent_platform import memory, first_party_chat as native
+    from agent_platform import memory, workspace_state
     from agent_platform.media_tools import MediaRun
     from agent_platform.harness import build_computer_harness
 
@@ -1306,8 +1306,8 @@ def test_reduced_native_capabilities_without_computer_or_unrelated_tools(monkeyp
 
     monkeypatch.setattr(memory, "search_native_memory", memory_lookup)
     monkeypatch.setattr(memory, "recheck_memory_results", memory_recheck)
-    monkeypatch.setattr(native, "_shared_app_list", app_list)
-    monkeypatch.setattr(native, "_shared_app_read", app_read)
+    monkeypatch.setattr(workspace_state, "_shared_app_list", app_list)
+    monkeypatch.setattr(workspace_state, "_shared_app_read", app_read)
 
     class FixedMedia(MediaRun):
         def __init__(self):
@@ -1335,7 +1335,7 @@ def test_reduced_native_capabilities_without_computer_or_unrelated_tools(monkeyp
         bindings = dict(
             memory_tools=memory.native_memory_tools(owner=owner, db_factory=db_factory,
                                                    authorize=authorize),
-            product_tools=[tool for tool in native.shared_application_tools(
+            product_tools=[tool for tool in workspace_state.shared_application_tools(
                 owner=owner, db_factory=db_factory, authorize=authorize)
                 if tool.name != "shared_application_update"],
             media_run=FixedMedia(), client_surface="web",

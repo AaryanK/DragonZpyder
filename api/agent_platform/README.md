@@ -1,5 +1,7 @@
 # DragonZpyder agent platform — universal harness
 
+Personal inbound dependencies live in [personal_dependencies.py](personal_dependencies.py): the existing chat surface gates, browser principal and owned conversation DB boundary. [workspace_state.py](workspace_state.py) holds project, layout, shared application, extension, named workspace and saved dataset models, storage, and tools; [workspace_http.py](workspace_http.py) is the thin HTTP adapter. Chat composes the child router and binds the same tool factories. Workflow providers import state directly. Domain state is not execution authority.
+
 The [graph builders](harness.py) construct the canonical Deep Agents graph. [Run-local middleware](harness_middleware.py) owns discovery caching, inference-only compaction, dispatch tracing and bounded recovery; the builders retain existing ordering and authorization.
 
 Reduced chat may bind the existing native document renderer for explicit PDF/DOCX/XLSX/PPTX deliverables, in addition to text. Use Computer for actual execution, workspace operations and unsupported requirements; native structural evidence is not visual acceptance.

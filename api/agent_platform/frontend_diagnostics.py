@@ -64,11 +64,11 @@ async def read_input(request, model):
         raise HTTPException(422, "Invalid diagnostic metadata") from None
 
 async def owner(request, *, changing):
-    from .first_party_chat import _owner
+    from .personal_dependencies import _owner
     return await _owner(request, changing=changing)
 
 def database():
-    from .first_party_chat import _conversation_db
+    from .personal_dependencies import _conversation_db
     return _conversation_db()
 
 def unavailable():

@@ -70,7 +70,7 @@ def test_tool_rechecks_authority_before_opening_database():
     asyncio.run(run())
 
 def test_project_inputs_and_owner_guard():
-    from agent_platform.first_party_chat import ProjectCreate, ProjectRename, _require_project, _project_name
+    from agent_platform.workspace_state import ProjectCreate, ProjectRename, _require_project, _project_name
     from uuid import uuid4
     with pytest.raises(ValidationError):
         ProjectCreate(id=uuid4(),name="test",owner_id="other")
@@ -106,7 +106,7 @@ def test_unregistered_font_rejected(font):
 
 
 def test_desk_layout_validation_revision_and_owner_scope():
-    from agent_platform.first_party_chat import DeskLayoutPatch, _write_desk, _read_desk
+    from agent_platform.workspace_state import DeskLayoutPatch, _write_desk, _read_desk
     from uuid import uuid4
     cid=uuid4()
     layout={"panels":[{"id":"chat","size":2},{"id":"work","size":3},{"id":"sources","size":1}]}
@@ -204,7 +204,7 @@ def test_explicit_account_default_request_is_distinct():
 
 
 def test_conversation_layout_revision_and_owner_isolation():
-    from agent_platform.first_party_chat import ConversationLayoutPatch,_read_conversation_desk,_write_conversation_desk
+    from agent_platform.workspace_state import ConversationLayoutPatch, _read_conversation_desk, _write_conversation_desk
     from uuid import uuid4
     class LayoutDB:
         def __init__(self):
@@ -243,7 +243,7 @@ def test_conversation_layout_revision_and_owner_isolation():
 
 
 def test_stacked_workspace_layout_contract():
-    from agent_platform.first_party_chat import DeskLayout
+    from agent_platform.workspace_state import DeskLayout
     panels=[{"id":"chat","size":2},{"id":"work","size":3},{"id":"sources","size":1}]
     assert DeskLayout(panels=panels,columns=[["work","sources"],["chat"]]).model_dump(exclude_none=True)=={"panels":panels,"columns":[["work","sources"],["chat"]]}
     for columns in [[["work"],["chat"]],[["chat","work","work"],["sources"]],[[],["chat","work","sources"]]]:
@@ -252,7 +252,7 @@ def test_stacked_workspace_layout_contract():
 
 
 def test_saved_workspace_numeric_values_are_bounded():
-    from agent_platform.first_party_chat import WorkspaceValuesPatch
+    from agent_platform.workspace_state import WorkspaceValuesPatch
     assert WorkspaceValuesPatch(expected_revision=0,values=["1.5","-2e3"]).values==["1.5","-2e3"]
     assert WorkspaceValuesPatch(expected_revision=0,values=["2"]).values==["2"]
     for bad in ["NaN","Infinity","=SUM(A1:A2)","1e999","1000000000001","abc"," "]:
@@ -261,7 +261,7 @@ def test_saved_workspace_numeric_values_are_bounded():
 
 
 def test_recursive_workspace_tree_contract():
-    from agent_platform.first_party_chat import DeskLayout
+    from agent_platform.workspace_state import DeskLayout
     panels=[{"id":"chat","size":2},{"id":"work","size":3},{"id":"sources","size":1}]
     tree={"type":"split","axis":"horizontal","children":[{"type":"tabs","children":[{"type":"panel","id":"work"},{"type":"panel","id":"sources"}]},{"type":"panel","id":"chat"}]}
     assert DeskLayout(panels=panels,tree=tree).model_dump(exclude_none=True)=={"panels":panels,"tree":tree}
@@ -271,7 +271,7 @@ def test_recursive_workspace_tree_contract():
 
 
 def test_application_layout_requires_conversation_binding():
-    from agent_platform.first_party_chat import DeskLayout, DeskLayoutPatch
+    from agent_platform.workspace_state import DeskLayout, DeskLayoutPatch
     from uuid import uuid4
     panels=[{"id":"chat","size":2},{"id":"c_grid","size":3}]
     with pytest.raises(ValidationError):
@@ -286,7 +286,7 @@ def test_application_layout_requires_conversation_binding():
 
 
 def test_typed_workspace_values():
-    from agent_platform.first_party_chat import WorkspaceValuesPatch
+    from agent_platform.workspace_state import WorkspaceValuesPatch
     assert WorkspaceValuesPatch(expected_revision=0,value_kind="text",values=["alpha",""]).values==["alpha",""]
     assert WorkspaceValuesPatch(expected_revision=0,value_kind="toggle",values=["0","1"]).values==["0","1"]
     for kind,values in [("text",["x"*501,""]),("toggle",["0","2"]),("tasks",["3","0"])]:
@@ -295,7 +295,7 @@ def test_typed_workspace_values():
 
 
 def test_nested_tab_group_layout_roundtrip():
-    from agent_platform.first_party_chat import DeskLayout
+    from agent_platform.workspace_state import DeskLayout
     panels=[{"id":"chat","size":2},{"id":"work","size":2},{"id":"sources","size":1}]
     tree={"type":"tabs","children":[{"type":"split","axis":"vertical","children":[{"type":"panel","id":"chat"},{"type":"panel","id":"work"}]},{"type":"panel","id":"sources"}]}
     assert DeskLayout(panels=panels,tree=tree).model_dump(exclude_none=True)=={"panels":panels,"tree":tree}
@@ -308,7 +308,7 @@ def test_saved_workspace_object_schema_and_identity():
     import json
     from uuid import uuid4
     from fastapi import HTTPException
-    from agent_platform.first_party_chat import _workspace_object_schema,_workspace_object_id
+    from agent_platform.workspace_state import _workspace_object_schema, _workspace_object_id
     data={"version":7,"type":"workspace_sheet","title":"Values","items":[{"label":"A","value":1},{"label":"B","value":2}]}
     raw=json.dumps(data,separators=(",",":"))
     digest=hashlib.sha256(raw.encode()).hexdigest()
@@ -325,7 +325,7 @@ def test_saved_workspace_object_schema_and_identity():
         _workspace_object_schema(bad,hashlib.sha256(bad.encode()).hexdigest(),"numeric",2)
 
 def test_mixed_source_workspace_binding_contract():
-    from agent_platform.first_party_chat import DeskLayout,DeskLayoutPatch
+    from agent_platform.workspace_state import DeskLayout, DeskLayoutPatch
     from uuid import uuid4
     first,second=uuid4(),uuid4()
     panels=[{"id":"chat","size":2},{"id":"c_a","size":3},{"id":"c_b","size":2}]
@@ -343,8 +343,7 @@ def test_mixed_source_workspace_binding_contract():
 
 
 def test_named_workspace_identity_revision_and_owner_boundary():
-    from agent_platform.first_party_chat import (NamedWorkspaceCreate,NamedWorkspacePatch,
-        _named_workspace_create,_named_workspace_patch,_named_workspace_get)
+    from agent_platform.workspace_state import NamedWorkspaceCreate, NamedWorkspacePatch, _named_workspace_create, _named_workspace_patch, _named_workspace_get
     from uuid import uuid4
     class DB:
         def __init__(self):
@@ -411,7 +410,7 @@ def test_named_workspace_identity_revision_and_owner_boundary():
 
 
 def test_durable_layout_respects_persistent_panel_locks():
-    from agent_platform.first_party_chat import DeskLayout,_layout_respects_locks
+    from agent_platform.workspace_state import DeskLayout, _layout_respects_locks
     layout={"panels":[{"id":"chat","size":2},{"id":"work","size":3,"locked":True},{"id":"sources","size":1}]}
     assert DeskLayout.model_validate(layout).model_dump(mode="json",exclude_none=True)==layout
     assert _layout_respects_locks(layout,layout)
@@ -423,9 +422,7 @@ def test_durable_layout_respects_persistent_panel_locks():
 
 def test_independent_shared_application_data_roles_and_revision():
     from uuid import uuid4
-    from agent_platform.first_party_chat import (
-        SharedTable,SharedApplicationCreate,SharedApplicationPatch,SharedJoin,
-        _shared_app_create,_shared_app_read,_shared_app_update,_shared_app_invite,_shared_app_join)
+    from agent_platform.workspace_state import SharedTable, SharedApplicationCreate, SharedApplicationPatch, SharedJoin, _shared_app_create, _shared_app_read, _shared_app_update, _shared_app_invite, _shared_app_join
     from pydantic import ValidationError
     data={"columns":[{"label":"Item","kind":"text"},{"label":"Amount","kind":"number"}],"rows":[["A","12"]]}
     with pytest.raises(ValidationError):
@@ -526,9 +523,7 @@ def test_independent_shared_application_data_roles_and_revision():
 def test_extension_manifest_integrity_and_revocation():
     import hashlib
     from pydantic import ValidationError
-    from agent_platform.first_party_chat import (
-        ExtensionManifest, ExtensionInstall, _extension_install,
-        _extension_get, _require_extension_capability)
+    from agent_platform.workspace_state import ExtensionManifest, ExtensionInstall, _extension_install, _extension_get, _require_extension_capability
     html="<p>Hello</p>"
     manifest={"sdk_version":1,"identifier":"example.table","version":"1.0.0",
               "title":"Example","description":"Test","capabilities":["shared_table_read"],"html":html}
@@ -649,3 +644,61 @@ def test_explicit_per_task_templates_preserve_owner_scope_and_reject_response_bi
         assert next_state["revision"]==2
         assert next_state["preferences"]["taskWorkspaceProfiles"]=={"analysis":profile}
     asyncio.run(run())
+
+
+@pytest.mark.parametrize(("prepare","tables","denial"),[
+    ("prepare_projects",("dz_personal_projects","dz_personal_project_chats","dz_personal_project_layouts"),"Project storage permissions missing"),
+    ("prepare_conversation_layouts",("dz_personal_conversation_layouts",),"Conversation layout storage permissions missing"),
+    ("prepare_personal_extensions",("dz_personal_extensions",),"Extension storage permissions missing"),
+    ("prepare_shared_applications",("dz_shared_applications","dz_shared_application_members","dz_shared_application_invites"),"Shared application storage permissions missing"),
+    ("prepare_named_workspaces",("dz_personal_named_workspaces",),"Named workspace storage permissions missing"),
+    ("prepare_workspace_values",("dz_personal_workspace_values",),"Workspace value storage permissions missing"),
+])
+def test_workspace_schema_permission_checks_preserve_order_and_fail_closed(prepare,tables,denial):
+    from agent_platform import workspace_state
+    expected=[(table, privilege) for table in tables for privilege in ("SELECT","INSERT","UPDATE","DELETE")]
+
+    class DB:
+        def __init__(self, deny=None):
+            self.deny=deny
+            self.checks=[]
+        @asynccontextmanager
+        async def transaction(self):
+            yield
+        async def execute(self, sql):
+            assert "pg_advisory_xact_lock" in sql
+        async def fetchval(self, sql, *args):
+            if sql.startswith("SELECT has_table_privilege"):
+                assert sql=="SELECT has_table_privilege(current_user,$1,$2)"
+                self.checks.append(args)
+                return args!=self.deny
+            return True
+
+    authorized=DB()
+    asyncio.run(getattr(workspace_state,prepare)(authorized))
+    assert authorized.checks==expected
+    missing=DB(deny=expected[-2])
+    with pytest.raises(RuntimeError,match=denial):
+        asyncio.run(getattr(workspace_state,prepare)(missing))
+    assert missing.checks==expected[:-1]
+
+
+def test_workspace_workflow_contracts_do_not_import_chat_or_register_http_routes():
+    import os
+    import subprocess
+    root=Path(__file__).resolve().parents[1]
+    code="""
+import sys
+from agent_platform.workflow_providers import workspace_value_contracts, workspace_layout_contracts, shared_application_contracts
+assert set(workspace_value_contracts(None)) == {'workspace_values_get', 'workspace_values_update'}
+assert set(workspace_layout_contracts(None)) == {'workspace_layout_get', 'workspace_layout_update'}
+assert set(shared_application_contracts(None)) == {'shared_application_get', 'shared_application_update'}
+assert 'agent_platform.workspace_state' in sys.modules
+assert 'agent_platform.workspace_http' not in sys.modules
+assert 'agent_platform.first_party_chat' not in sys.modules
+assert 'agent_platform.harness' not in sys.modules
+"""
+    result=subprocess.run([sys.executable,"-c",code],cwd=root,
+                          env={"PATH":os.environ.get("PATH",""),"PYTHONPATH":str(root)},
+                          capture_output=True,text=True,timeout=30)
+    assert result.returncode==0,result.stderr

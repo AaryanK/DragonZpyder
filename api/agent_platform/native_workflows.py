@@ -29,7 +29,7 @@ from .mcp_durable_grants import ApproveGrant
 from pydantic import BaseModel,ConfigDict,Field
 from langchain.tools import ToolRuntime
 
-from .first_party_chat import _owner,_conversation_db,_require_conversation
+from .personal_dependencies import _owner, _conversation_db, _require_conversation
 from .budget_reservations import amount
 from .workflow_chains import ToolChain,ChainRejected,ChainFailure,ChainOutcomeUnconfirmed,validate_chain,execute_chain,REFERENCE_HELP,legacy_workflow_contracts
 

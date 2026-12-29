@@ -1,5 +1,11 @@
 # Tracked file inventory
 
+## Minimal Personal workspace architecture
+
+- [`api/agent_platform/personal_dependencies.py`](../../api/agent_platform/personal_dependencies.py) — shared Personal feature/identity gate, owner-scoped conversation lookup and conversation DB connection.
+- [`api/agent_platform/workspace_state.py`](../../api/agent_platform/workspace_state.py) — canonical workspace/project models, storage initialization and permission checks, exact committed revision reads/writes, scoped tool factories; no HTTP route registration.
+- [`api/agent_platform/workspace_http.py`](../../api/agent_platform/workspace_http.py) — 39 unchanged-path authenticated workspace HTTP adapters over workspace state.
+
 ## Exact harness-to-Computer qualification
 
 - [`api/tests/test_harness_namespace_e2e.py`](../../api/tests/test_harness_namespace_e2e.py) — Credential-free actual graph, signed transport, namespace and PostgreSQL fixture qualification.
