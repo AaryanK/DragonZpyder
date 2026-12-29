@@ -8,7 +8,7 @@ Android source or build/test directory. Read `android/AGENTS.md` and root `AGENT
 - [`MediaPayloadTest.java`](MediaPayloadTest.java) — inspect source for its contract.
 - [`MobileOAuthStoreTest.java`](MobileOAuthStoreTest.java) — inspect source for its contract.
 - [`NativeChatStateTest.java`](NativeChatStateTest.java) — inspect source for its contract.
-- [`NativeNavigationDrawerTest.kt`](NativeNavigationDrawerTest.kt) — inspect source for its contract.
+- [`NativeNavigationDrawerTest.kt`](NativeNavigationDrawerTest.kt) — exercise canonical action-review navigation independently of legacy controls, Activity gating and selected-conversation search.
 - [`NavigationAccessibilityTest.kt`](NavigationAccessibilityTest.kt) — inspect source for its contract.
 - [`PendingAgentRequestStoreTest.java`](PendingAgentRequestStoreTest.java) — inspect source for its contract.
 - [`ProviderSignInUiTest.java`](ProviderSignInUiTest.java) — inspect source for its contract.

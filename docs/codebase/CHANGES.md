@@ -1,5 +1,11 @@
 # Codebase change records
 
+## Repository simplification: align Android navigation regression with existing review route
+
+- `android/app/src/androidTest/java/xyz/dragonzpyder/android/NativeNavigationDrawerTest.kt`: The old assertion expected Approvals to be absent whenever legacy actions were disabled, contradicting the existing native action review route added in 619b04b8 (December 15). Assert visibility and exactly one approval callback with no conversation selection, reopen the drawer, then retain independent Activity availability and selected-conversation search checks. No production UI, route, authorization or legacy action behavior changes.
+
+Verification: original cleanup SHA b5d26eb Android APK instrumentation failed specifically on the obsolete Approvals absence assertion (32/33 passed; API 36); existing NativeChatView and MainActivity production paths are present on both original and current develop, independent of cleanup removals. Local Android SDK unavailable; require the complete APK workflow including both emulator configurations. Integrated #523 provider-free checks: 178 API/harness passed, 12 environment-dependent skipped; 36 Node runner passed, 4 PostgreSQL skipped; 17 Python runtime unit tests passed. Documentation gate and exact tree verification passed. Earlier pre-merge baseline-matched local offline suite: 1,566 vs 1,570 passing executions, 34 environment-dependent skips on each side (not unique case counts). No paid inference or deploy.
+
 ## Repository simplification: integrate landed Computer runtime (#523)
 
 - `api/agent_platform/computer_contract.py`: Apply the incoming output-limit, launch-failure and confirmed-cancellation receipt classification to the extracted canonical implementation; preserve the fail-closed cancellation distinction when either marker is absent or false.

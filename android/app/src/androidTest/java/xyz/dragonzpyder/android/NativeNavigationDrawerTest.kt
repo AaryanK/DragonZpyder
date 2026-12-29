@@ -20,6 +20,7 @@ class NativeNavigationDrawerTest {
 
     @Test fun drawerSearchOpensOnlyTheSelectedConversation(){
         var opened=""
+        var approvalOpened=0
         lateinit var ui:NativeChatView
         compose.setContent {
             AndroidView(factory={context->
@@ -39,7 +40,7 @@ class NativeNavigationDrawerTest {
                     override fun newChat(){}
                     override fun connections(){}
                     override fun tasks(){}
-                    override fun approvals(){}
+                    override fun approvals(){approvalOpened++}
                     override fun openConversation(id:String){opened=id}
                     override fun voice(){}
                     override fun files(){}
@@ -57,7 +58,13 @@ class NativeNavigationDrawerTest {
         compose.onNodeWithText("Connections & tools").assertExists()
         compose.onNodeWithText("Library").assertExists()
         compose.onNodeWithText("Activity").assertDoesNotExist()
-        compose.onNodeWithText("Approvals").assertDoesNotExist()
+        // First-party action reviews no longer depend on legacy Actions or Activity.
+        compose.onNodeWithText("Approvals").assertExists()
+        compose.onNodeWithText("Approvals").performClick()
+        compose.waitForIdle()
+        compose.runOnIdle{assertEquals(1,approvalOpened);assertEquals("",opened)}
+        compose.onNodeWithContentDescription("Conversations").performClick()
+        compose.waitForIdle()
         compose.runOnIdle{ui.goalsAvailable=true}
         compose.onNodeWithText("Activity").assertExists()
         compose.onNodeWithContentDescription("Find conversations").performTextInput("Travel")
