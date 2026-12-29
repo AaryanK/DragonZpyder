@@ -298,11 +298,10 @@ Shared harness, runtime, capabilities, MCP, bridges, scheduling, budgets, memory
 | [`AGENT_HARNESS_V3.md`](../../api/agent_platform/AGENT_HARNESS_V3.md) | Documentation: AGENT HARNESS V3; check date and canonical status. | Indexed |
 | [`BENCHMARK_3_SCENARIOS.md`](../../api/agent_platform/BENCHMARK_3_SCENARIOS.md) | Documentation: BENCHMARK 3 SCENARIOS; check date and canonical status. | Indexed |
 | [`BUSINESS_CANARY_FIVE_MINUTE_STAGING.md`](../../api/agent_platform/BUSINESS_CANARY_FIVE_MINUTE_STAGING.md) | Documentation: BUSINESS CANARY FIVE MINUTE STAGING; check date and canonical status. | Indexed |
-| [`GOAL_CONTROLLER.md`](../../api/agent_platform/GOAL_CONTROLLER.md) | Documentation: GOAL CONTROLLER; check date and canonical status. | Indexed |
 | [`LOCAL_COMPUTER_AUTONOMY.md`](../../api/agent_platform/LOCAL_COMPUTER_AUTONOMY.md) | Documentation: LOCAL COMPUTER AUTONOMY; check date and canonical status. | Indexed |
 | [`MIGRATION_AUDIT_2026-11-19.md`](../../api/agent_platform/MIGRATION_AUDIT_2026-11-19.md) | Documentation: MIGRATION AUDIT 2026 11 19; check date and canonical status. | Indexed |
 | [`OPERLY_BUSINESS_CANARY.md`](../../api/agent_platform/OPERLY_BUSINESS_CANARY.md) | Documentation: OPERLY BUSINESS CANARY; check date and canonical status. | Indexed |
-| [`PERSONAL_GOALS.md`](../../api/agent_platform/PERSONAL_GOALS.md) | Documentation: PERSONAL GOALS; check date and canonical status. | Indexed |
+| [`PERSONAL_GOALS.md`](../../api/agent_platform/PERSONAL_GOALS.md) | Retired Personal goal, wake and execution graph migration history; retained canonical copy of the former duplicate goal-controller note. | Indexed |
 | [`README.md`](../../api/agent_platform/README.md) | Documentation: README; check date and canonical status. | Indexed |
 | [`REAL_LONG_HORIZON_STAGING.md`](../../api/agent_platform/REAL_LONG_HORIZON_STAGING.md) | Documentation: REAL LONG HORIZON STAGING; check date and canonical status. | Indexed |
 | [`SHARED_WORKFLOW_DISPATCH.md`](../../api/agent_platform/SHARED_WORKFLOW_DISPATCH.md) | Documentation: SHARED WORKFLOW DISPATCH; check date and canonical status. | Indexed |

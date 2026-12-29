@@ -1,5 +1,10 @@
 # Codebase change records
 
+## Repository simplification: duplicate retired goal documentation
+
+- `api/agent_platform/GOAL_CONTROLLER.md`: Remove the byte-identical duplicate of `api/agent_platform/PERSONAL_GOALS.md`, which retains all five lines of historical compatibility guidance. Update both maintained navigation lists; keep prior dated change records intact. Exact tracked search found only inventory and historical-record references. No scheduling, goal, graph, migration or runtime code removed.
+
+
 ## Repository simplification: committed chat history projection
 
 - `api/agent_platform/chat_history_projection.py`: Extract the four unchanged history projection helpers from first-party chat; preserve exact committed-request and answer ambiguity handling, bounded user-visible receipt data, ready-artifact allowlist and privacy filters. Inputs must already be owner-scoped; no authentication, DB access, inference, tool execution or authority added.
