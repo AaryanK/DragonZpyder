@@ -39,6 +39,8 @@ from identity.active_recovery_http import router as active_recovery_router
 from identity.relying_party_status import router as relying_party_status_router
 from agent_platform.personal_bridge import router as operly_personal_bridge_router
 from agent_platform.first_party_chat import router as first_party_chat_router
+from agent_platform.workspace_http import router as workspace_router
+from agent_platform.computer_http import router as computer_router
 from agent_platform.frontend_diagnostics import router as frontend_diagnostics_router
 from agent_platform.personal_history_http import router as personal_history_router
 from agent_platform.first_party_voice import router as first_party_voice_router, cleanup_expired_voice
@@ -356,6 +358,8 @@ from agent_platform.external_workflows import router as external_workflow_router
 app.include_router(external_workflow_router)
 app.include_router(operly_personal_bridge_router)
 app.include_router(first_party_chat_router)
+app.include_router(workspace_router)
+app.include_router(computer_router)
 app.include_router(frontend_diagnostics_router)
 from agent_platform.artifact_http import router as artifact_router
 app.include_router(artifact_router)
@@ -619,7 +623,7 @@ async def admin_platform_activity(request: Request, days: int):
     Each source reports unavailability separately instead of inventing zeros.
     """
     from agent_platform.personal_dependencies import _conversation_db
-    from agent_platform.first_party_chat import status as personal_status
+    from agent_platform.personal_status import status as personal_status
 
     async def query_rows(sql, *args):
         try:

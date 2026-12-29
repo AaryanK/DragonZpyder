@@ -483,7 +483,7 @@ def test_gateway_reports_safe_voice_failure_phase(monkeypatch,path,status,outcom
     assert failure.value.detail=={"code":code,"outcome":outcome}
 
 def test_native_voice_capability_only_advertises_canonical_transport(monkeypatch):
-    from agent_platform.first_party_chat import status
+    from agent_platform.personal_status import status
     configured(monkeypatch)
     monkeypatch.setenv("DRAGONZPYDER_NATIVE_VOICE_ENABLED","1")
     monkeypatch.setenv("DRAGONZPYDER_NATIVE_VOICE_AGENT_ENABLED","1")

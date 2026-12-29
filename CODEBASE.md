@@ -2,7 +2,7 @@
 
 ## Minimal Personal boundaries
 
-[Personal dependencies](api/agent_platform/personal_dependencies.py) own the surface gate, trusted browser owner and scoped conversation DB helpers. [Workspace state](api/agent_platform/workspace_state.py) owns projects, applications, extension manifests, layouts and revisioned dataset models/storage/tools without importing chat or registering routes. [Workspace HTTP](api/agent_platform/workspace_http.py) adapts the 39 original routes; the chat router mounts it in the original Personal namespace. Workflow providers use state directly; they need not load request execution or HTTP adapters. See [the flow](docs/codebase/IMPLEMENTATION.md#personal-workspace-boundaries).
+[Personal dependencies](api/agent_platform/personal_dependencies.py) own the surface gate, trusted browser owner and scoped conversation DB helpers. [Workspace state](api/agent_platform/workspace_state.py) owns projects, applications, extension manifests, layouts and revisioned dataset models/storage/tools without importing chat or registering routes. [Workspace HTTP](api/agent_platform/workspace_http.py) adapts the 39 original routes; the API composition root mounts it independently in the original Personal namespace. Workflow providers use state directly; they need not load request execution or HTTP adapters. See [the flow](docs/codebase/IMPLEMENTATION.md#personal-workspace-boundaries).
 
 [Lean Computer startup and bounded native document dispatch](docs/codebase/IMPLEMENTATION.md#lean-computer-startup-and-bounded-native-document-dispatch) splits image package qualification from the recurring live isolation probe and makes bounded native document output available on explicit requests.
 
@@ -13,6 +13,8 @@ See [operational telemetry and incident evidence](docs/codebase/IMPLEMENTATION.m
 The [foreground lifecycle](docs/codebase/IMPLEMENTATION.md#foreground-request-lifecycle-telemetry) adds early API and browser delivery checkpoints to the existing structured request inspector without another logging system.
 
 ## Personal Computer harness
+
+[Computer HTTP](api/agent_platform/computer_http.py) owns the six explicit Computer console/preview routes and their shared single-dispatch admission and cleanup. [Personal status](api/agent_platform/personal_status.py) projects non-authorizing rollout readiness independently of chat. The API composition root mounts the chat, workspace and Computer routers directly.
 
 The [reduced Personal text profile](docs/codebase/IMPLEMENTATION.md#reduced-first-party-text-harness) maps Deep Agents file tools to the same authorized workspace used by Python, shell, and file transfer. It is selectable independently of the existing capability-rich profile. Its unified `mcp(operation, arguments)` primitive wraps existing authorized broker operations. Its independently gated `web_search` and `web_fetch` primitives use the existing scoped source reader, without widening the Computer network or specialist tool set.
 

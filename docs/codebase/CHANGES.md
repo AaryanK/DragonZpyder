@@ -1,5 +1,20 @@
 # Codebase change records
 
+## Repository minimal architecture: separate Computer console and readiness from chat
+
+- `api/agent_platform/computer_http.py`: Relocate six explicit Personal Computer HTTP handlers and request models. Shell and offline browser preview share one existing identity-bound scope, admission grant, one-dispatch settlement and cleanup implementation; preserve operation-specific deadlines, denial/uncertainty, namespace-only preview gate, digest and artifact publication readback.
+- `api/agent_platform/personal_status.py`: Relocate existing status and readiness helpers without granting authority; Computer and admin no longer need the chat router for readiness.
+- `api/agent_platform/first_party_chat.py`: Remove console HTTP and readiness implementations; chat now imports only its state, readiness and authority dependencies; no child router mounting.
+- `api/agent_platform/workspace_http.py`: Declare the unchanged literal Personal prefix and tags; application root mounts directly.
+- `api/main.py`: Mount chat, workspace and Computer independently at the existing public prefix and call canonical Personal readiness in admin.
+- `docs/codebase/HUMAN_CAPABILITY_PARITY.json`: Move source locations for all 45 relocated handlers; preserve every reviewed method, path, classification and evidence. Intermediate CI exposed stale source inventory; corrected without weakening static coverage.
+- `api/tests/test_computer_browser_preview.py`: Patch the actual Computer boundary and add five settlement tests including one dispatch, cleanup failures, distinct admission denial, unconfirmed execution and cancellation.
+- `api/tests/test_fastapi_gateway.py`: Patch explicit Computer authority and readiness at their actual canonical modules; preserve gateway, auth and Computer regression assertions.
+- `api/tests/test_native_harness_extensions.py`: Import explicit Computer endpoint at its canonical location; existing extension assertions retained.
+- `api/tests/test_openrouter_voice.py`: Import shared status projection directly for voice availability regression.
+
+Verification: Full normalized OpenAPI matches the pre-split application byte for byte (103 paths and all schema components); corrected route parity gate and focused tests 41 passed. Broader provider-free regression: 1,129 passed, 73 skipped, nine disposable-PostgreSQL cases deselected and 10 subtests passed. No new API operation, authority or production flag. Intermediate exact-head API CI failed on stale reviewed route inventory; independent MCP egress CI also reported proxy connection errors, which require fresh exact-head qualification. No production merge or deployment.
+
 ## Repository minimal architecture: Personal authority, workspace state and HTTP adapters
 
 - `api/agent_platform/personal_dependencies.py`: New canonical Personal surface gate, authenticated browser owner, conversation DB context and owner-qualified conversation lookup. All four relocated implementations are unchanged; separate service, delegated and browser trust domains are preserved.

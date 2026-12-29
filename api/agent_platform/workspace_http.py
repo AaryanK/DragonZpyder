@@ -16,7 +16,7 @@ from . import workspace_state as state
 from .personal_dependencies import _owner, _conversation_db, _require_conversation
 from .project_planning import ProjectPlanUpdate, read_project_plan, update_project_plan, read_project_attention
 
-router = APIRouter()
+router = APIRouter(prefix="/v2/personal", tags=["first-party-personal"])
 
 
 @router.get("/projects")
