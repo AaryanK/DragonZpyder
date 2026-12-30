@@ -1,0 +1,61 @@
+import { test, expect } from "@playwright/test";
+
+
+test("Files quota recovery supports exact single and bulk deletion with confirmation",async({page})=>{
+ const id=n=>"00000000-0000-4000-8000-"+String(n).padStart(12,"0");
+ const f=(n,filename,sha256)=>({id:id(n),filename,direction:"generated",size:100,sha256,created_at:"2026-12-01T00:00:00Z"});
+ let files=[f(81,"obsolete.txt","a".repeat(64)),f(82,"draft.txt","b".repeat(64)),f(83,"keep.txt","c".repeat(64))],writes=[],fail=false;
+ const usage=()=>({files:files.length,file_limit:3,bytes:files.length*100,byte_limit:10000});
+ await page.context().addCookies([{name:"__Host-dz_csrf",value:"test",secure:true,sameSite:"Lax",url:"https://127.0.0.1:5189"}]);
+ await page.route("**/dz/status",r=>r.fulfill({json:{web_cutover_enabled:true}}));
+ await page.route("**/dz/v2/personal/status",r=>r.fulfill({json:{native_chat_enabled:true,artifacts_enabled:true}}));
+ await page.route("**/dz/v2/personal/session",r=>r.fulfill({json:{authenticated:true,native_chat_enabled:true}}));
+ await page.route("**/dz/identity/v1/me",r=>r.fulfill({json:{display_name:"Test User"}}));
+ await page.route("**/dz/v2/personal/conversations",r=>r.fulfill({json:{conversations:[]}}));
+ await page.route("**/dz/v2/personal/archive/conversations?*",r=>r.fulfill({json:{conversations:[],next_offset:null}}));
+ await page.route("**/dz/v2/personal/files",r=>r.fulfill({json:{files,usage:usage()}}));
+ await page.route("**/dz/v2/personal/files/*?*",r=>{
+   const u=new URL(r.request().url()),file=files.find(f=>u.pathname.endsWith("/"+f.id));
+   expect(r.request().method()).toBe("DELETE");expect(file).toBeTruthy();
+   expect(u.searchParams.get("confirm")).toBe("true");expect(u.searchParams.get("expected_sha256")).toBe(file.sha256);
+   writes.push(file.id);if(fail)return r.fulfill({status:503,json:{detail:"Artifact deletion unconfirmed"}});files=files.filter(f=>f.id!==file.id);
+   return r.fulfill({json:{deleted:file.id,integrity_verified:true,usage:usage()}});
+ });
+ await page.goto("/app");
+ await page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Files",exact:true}).click();
+ const library=page.locator('[aria-label="DragonZpyder file library"][role="region"],[aria-label="DragonZpyder file library"][role="dialog"]');
+ await expect(library.getByRole("alert")).toContainText("All file slots are used");
+ await library.getByRole("button",{name:"Delete obsolete.txt"}).click();
+ let review=library.getByRole("region",{name:"Review file deletion"});
+ await expect(review).toContainText("obsolete.txt");
+ expect(writes).toEqual([]);
+ await review.getByRole("button",{name:"Cancel deletion"}).click();
+ expect(writes).toEqual([]);
+ await library.getByRole("button",{name:"Select files to delete"}).click();
+ await library.getByRole("checkbox",{name:"Select obsolete.txt for deletion"}).check();
+ await library.getByRole("checkbox",{name:"Select draft.txt for deletion"}).check();
+ await library.getByRole("button",{name:"Review 2 selected for deletion"}).click();
+ await expect(review).toContainText("draft.txt");await expect(review).not.toContainText("keep.txt");
+ expect(writes).toEqual([]);
+ await review.getByRole("button",{name:"Confirm file deletion"}).click();
+ await expect(library.getByText("2 files deleted and verified.")).toBeVisible();
+ await expect(library.getByRole("region",{name:"Storage quota"})).toContainText("1 of 3 file slots used");
+ await expect(library.getByText("keep.txt",{exact:true})).toBeVisible();
+ expect(writes).toEqual([id(81),id(82)]);
+ await library.getByRole("button",{name:"Cancel selection"}).click();
+ await page.setViewportSize({width:390,height:844});
+ await expect(library.getByRole("button",{name:"Delete keep.txt"})).toBeVisible();
+ await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
+ fail=true;
+ await library.getByRole("button",{name:"Delete keep.txt"}).click();
+ await review.getByRole("button",{name:"Confirm file deletion"}).click();
+ await expect(library.getByText(/0 deletions verified. Remaining outcome unconfirmed/)).toBeVisible();
+ await expect(library.getByText("keep.txt",{exact:true})).toBeVisible();
+ expect(writes).toEqual([id(81),id(82),id(83)]);
+ fail=false;
+ await library.getByRole("button",{name:"Delete keep.txt"}).click();
+ await review.getByRole("button",{name:"Confirm file deletion"}).click();
+ await expect(library.getByText("1 file deleted and verified.")).toBeVisible();
+ await expect(library.getByRole("region",{name:"Storage quota"})).toContainText("0 of 3 file slots used");
+
+});

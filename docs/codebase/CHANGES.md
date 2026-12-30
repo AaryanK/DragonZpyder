@@ -6847,3 +6847,8 @@ Production acceptance after PR #387 showed repeated schema failures, including p
 - `docs/first-party-structured-trace.md`: Document upstream terminal accounting shape, safe diagnostic metadata and unchanged quota semantics.
 
 - `docs/codebase/HUMAN_CAPABILITY_PARITY.json`: Review the exact authenticated availability route as a human/session-protocol read, not independent capability authority.
+
+## 2026-12-30 — Files quota recovery hotfix
+- `web/frontend/src/NativeFileLibrary.jsx`: Expose digest-bound single and bulk file deletion with exact confirmation, verified deletion receipts, authoritative quota refresh and no automatic retry or new permissions.
+- `web/frontend/playwright.config.mjs`: Include the separate Files quota recovery regression in the normal browser test suite.
+- `web/frontend/tests/files-quota.spec.js`: Verify single cancellation, exact bulk selection, unconfirmed deletion recovery, mobile layout and released file slots using synthetic owner fixtures.

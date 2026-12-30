@@ -872,6 +872,7 @@ Browser-level frontend regression specs.
 | --- | --- | --- |
 | [`app-boot.spec.js`](../../web/frontend/tests/app-boot.spec.js) | Cold-render, session-aware route restoration, theme, viewport and recovery browser fixtures. | Fixture qualification |
 | [`chat-editorial.spec.js`](../../web/frontend/tests/chat-editorial.spec.js) | Test target: chat editorial.spec; inspect assertions and fixtures for the exact contract. | Indexed |
+| [`files-quota.spec.js`](../../web/frontend/tests/files-quota.spec.js) | Browser regression for exact single and bulk deletion, confirmation, failure recovery, and quota refresh. | Local Chromium passed |
 | [`native-routing.spec.js`](../../web/frontend/tests/native-routing.spec.js) | Test target: native routing.spec; inspect assertions and fixtures for the exact contract. Automatic tool request and progress contract test. | Indexed |
 | [`sso-login-entry.spec.js`](../../web/frontend/tests/sso-login-entry.spec.js) | Test target: sso login entry.spec; inspect assertions and fixtures for the exact contract. | Indexed |
 | [`ui.spec.js`](../../web/frontend/tests/ui.spec.js) | Test target: ui.spec; inspect assertions and fixtures for the exact contract. | Indexed |
