@@ -13,7 +13,6 @@ import logging
 import os
 from urllib.parse import urlsplit
 from uuid import UUID,uuid5
-import httpx
 
 from fastapi import HTTPException
 from . import artifacts
@@ -294,7 +293,7 @@ def media_tools(run):
             ext={"image/png":"png","image/jpeg":"jpg","image/webp":"webp"}[mime]
             try:
                 return await run.publish(oid,raw,"generated-image."+ext,mime,receipt)
-            except Exception as exc:
+            except Exception:
                 run.blocked=True
                 return {"status":"error","failure_code":"media_publication_failed","provider_returned":True,
                         "publication_confirmed":False,"receipt":receipt,"objective_verified":False}

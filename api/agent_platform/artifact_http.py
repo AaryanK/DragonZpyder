@@ -1,14 +1,13 @@
 """First-party HTTP adapter for shared encrypted files."""
 from urllib.parse import quote
-from uuid import UUID, uuid4
+from uuid import UUID
 import asyncio
-import asyncpg
 from pydantic import BaseModel, ConfigDict, Field
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response
 from . import artifacts
-from .first_party_chat import _owner, _conversation_db
+from .personal_dependencies import _owner, _conversation_db
 
 router=APIRouter(prefix="/v2/personal/files",tags=["agent-artifacts"])
 

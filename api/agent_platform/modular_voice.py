@@ -11,7 +11,7 @@ import re
 from urllib.parse import urlsplit
 from uuid import UUID
 from fastapi import APIRouter,HTTPException,Request
-from .first_party_chat import _owner,_conversation_db
+from .personal_dependencies import _owner, _conversation_db
 
 router=APIRouter(tags=["retired-modular-voice"])
 

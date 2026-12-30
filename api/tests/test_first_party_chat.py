@@ -7,14 +7,14 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from agent_platform import first_party_chat as native
+from agent_platform import first_party_chat as native, personal_dependencies
 from main import app
 
 
@@ -64,8 +64,8 @@ def test_user_is_resolved_from_first_party_session_not_prompt(monkeypatch):
     async def identity_db():
         yield object()
     resolve = AsyncMock(return_value="identity-owned-subject")
-    monkeypatch.setattr(native, "_identity_db", identity_db)
-    monkeypatch.setattr(native, "resolve_browser_session", resolve)
+    monkeypatch.setattr(personal_dependencies, "_identity_db", identity_db)
+    monkeypatch.setattr(personal_dependencies, "resolve_browser_session", resolve)
     request = SimpleNamespace(
         headers={"origin": "https://api.dragonzpyder.xyz", "x-dz-csrf": "csrf"},
         cookies={"__Host-dz_identity": "opaque-session"},
@@ -120,9 +120,11 @@ def test_history_filters_internal_messages_and_restores_owner_outputs(monkeypatc
             assert "a.owner_id=r.owner_id" in query and "a.storage_state='ready'" in query
             return [dict(id=aid,filename="report.pdf",content_type="application/pdf",
                          byte_count=1234,sha256="a"*64,direction="generated")]
+    opened=[]
     @asynccontextmanager
     async def db():
-        yield DB()
+        opened.append(DB())
+        yield opened[-1]
     monkeypatch.setattr(native,"_conversation_db",db)
     monkeypatch.setattr(native,"_owner",AsyncMock(return_value="owner-a"))
     monkeypatch.setattr(native,"_require_conversation",AsyncMock())
@@ -131,15 +133,24 @@ def test_history_filters_internal_messages_and_restores_owner_outputs(monkeypatc
           SimpleNamespace(type="ai",content="Working",tool_calls=[{"name":"create_document_artifact"}]),
           SimpleNamespace(type="ai",content=""),
           SimpleNamespace(type="ai",content="Report created.")]
-    agent=SimpleNamespace(aget_state=AsyncMock(return_value=SimpleNamespace(values={"messages":rows})))
-    monkeypatch.setattr(runtime,"build_agent",lambda *args:agent)
-    monkeypatch.setattr(runtime,"model_client",lambda:object())
+    checkpoint=AsyncMock(return_value={"messages":rows})
+    monkeypatch.setattr(runtime,"read_personal_checkpoint",checkpoint)
     request=SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(agent_runtime=SimpleNamespace(_checkpointer=object()))))
     result=asyncio.run(native.messages(cid,request))
     assert result["messages"]==[{"role":"user","content":"Create report"},{"role":"assistant","content":"Report created."}]
     assert result["artifacts_available"] is True
     assert result["artifacts"][0]["id"]==str(aid)
     assert result["workflow_results"] == []
+    assert len(opened)==2  # ownership, then ledger and workflow projections
+    checkpoint.assert_awaited_once_with(request.app.state.agent_runtime._checkpointer,owner="owner-a",conversation_id=cid,live=True)
+
+
+def test_history_projection_retains_first_party_compatibility_names():
+    from agent_platform import chat_history_projection
+
+    for name in ("_restore_ledger_answers", "_attach_history_progress",
+                 "_attach_history_artifacts", "_attach_history_source_evidence"):
+        assert getattr(native, name) is getattr(chat_history_projection, name)
 
 
 def test_source_evidence_history_requires_unique_answer_and_receipt():
@@ -214,6 +225,23 @@ def test_history_artifacts_require_exact_committed_request_and_ready_owner_outpu
     duplicate=[{"role":"assistant","widget_request_id":str(rid)},{"role":"assistant","widget_request_id":str(rid)}]
     native._attach_history_artifacts(duplicate,evidence,[output])
     assert all("artifacts" not in row for row in duplicate)
+
+
+def test_history_artifact_projection_preserves_order_and_exact_digest_ambiguity():
+    rid,first,second,third=map(str,(uuid4(),uuid4(),uuid4(),uuid4()))
+    outputs=[{"id":aid,"sha256":"digest"} for aid in (first,second,third)]
+    rows=[{"role":"assistant","widget_request_id":rid}]
+    evidence=[{"request_id":UUID(rid),"response_artifacts":[
+        {"id":second,"sha256":"wrong","delivery_state":"draft_or_unconfirmed"},
+        {"id":first,"sha256":"digest","delivery_state":"verified_revision"},
+        {"id":second,"sha256":"digest","delivery_state":"verified_revision"},
+        {"id":third,"sha256":"wrong","delivery_state":"verified_revision"},
+        {"id":first,"sha256":"digest","delivery_state":"verified_revision"},
+    ]}]
+    native._attach_history_artifacts(rows,evidence,outputs)
+    assert rows[0]["artifacts"]==[
+        {**outputs[1],"delivery_state":"verified_revision"},outputs[0],outputs[2],
+    ]
 
 
 def test_history_progress_is_exact_request_bound_and_does_not_expose_raw_events():
@@ -736,7 +764,6 @@ def test_native_surface_appearance_and_quota_bindings_preserve_scope(monkeypatch
     from agent_platform import platform_capabilities as p, product_appearance, artifacts
     from agent_platform.personal_inventory import inventory_intent
     from langchain_core.tools import ToolException
-    from pydantic import ValidationError
 
     assert p.surface_target("Take me to my settings")=="settings"
     assert p.surface_target("Please open my connected apps.")=="connections"
@@ -1122,3 +1149,134 @@ def test_reviewed_developer_appearance_and_delegated_design_presets():
     for prompt in ["Don't modify my appearance to a developer theme","Modify my website appearance with dark developer look","Modify my appearance in a photo to developer style","Modify my appearance and write a developer guide"]:
         assert p.appearance_preset(prompt) is None
     assert p.appearance_preset("Modify my chat theme to dark mode or light theme in a developer style") is None
+
+
+@pytest.mark.parametrize("existing,selected,expected_connections", [
+    (False, False, 1), (True, False, 2), (False, True, 2), (True, True, 2),
+])
+def test_chat_artifact_preflight_opens_storage_only_when_metadata_needed(monkeypatch, existing, selected, expected_connections):
+    from agent_platform import artifacts, foreground_recovery, native_workflows, media_tools, runtime, execution_contract
+    owner = "synthetic-owner"
+    cid = uuid4()
+    fid = uuid4()
+    connections = []
+    metadata = []
+
+    class DB:
+        async def execute(self, query, *args):
+            return "OK"
+        async def fetchval(self, query, *args):
+            return True
+        async def fetchrow(self, query, *args):
+            return {"id": cid}
+
+    @asynccontextmanager
+    async def db_factory():
+        connections.append("open")
+        yield DB()
+
+    async def describe(db, *, owner, ids):
+        metadata.append(("selected", ids))
+        return []
+
+    async def published(db, *, owner, run_id, conversation_id):
+        metadata.append(("published", conversation_id))
+        return []
+
+    class BeforeInference(Exception):
+        pass
+
+    def stop(*args, **kwargs):
+        raise BeforeInference
+
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME", "production")
+    monkeypatch.setenv("DRAGONZPYDER_FIRST_PARTY_COMPUTER_HARNESS", "1")
+    monkeypatch.delenv("DRAGONZPYDER_FIRST_PARTY_COMPUTER_ENABLED", raising=False)
+    monkeypatch.setattr(native, "_conversation_db", db_factory)
+    monkeypatch.setattr(artifacts, "enabled", lambda: True)
+    monkeypatch.setattr(artifacts, "cipher", lambda: None)
+    monkeypatch.setattr(artifacts, "describe", describe)
+    monkeypatch.setattr(artifacts, "published_conversation_artifacts", published)
+    monkeypatch.setattr(foreground_recovery, "enabled", lambda: False)
+    monkeypatch.setattr(native_workflows, "enabled", lambda: False)
+    monkeypatch.setattr(media_tools, "enabled", lambda: False)
+    monkeypatch.setattr(runtime, "model_client", lambda: object())
+    monkeypatch.setattr(runtime, "build_agent", stop)
+    request = SimpleNamespace(headers={}, app=SimpleNamespace(state=SimpleNamespace(
+        agent_runtime=SimpleNamespace(_checkpointer=object()))))
+    derive=execution_contract.objective_acceptance_contract
+    calls=[]
+    def derive_once(prompt):
+        calls.append(prompt)
+        return derive(prompt)
+    # The admission contract is server-local, and cannot be reused for a
+    # different restored objective.
+    admitted="Hello" if existing else "Other objective"
+    token=native._failure_capture.set({"acceptance":(admitted,derive(admitted))})
+    monkeypatch.setattr(execution_contract,"objective_acceptance_contract",derive_once)
+    try:
+        with pytest.raises(BeforeInference):
+            asyncio.run(native._execute_chat(native.ChatInput(message="Hello", request_id=uuid4(),
+                conversation_id=cid if existing else None, attachment_ids=[fid] if selected else []),
+                request, owner, cid))
+    finally:
+        native._failure_capture.reset(token)
+    assert calls==([] if existing else ["Hello"])
+    assert len(connections) == expected_connections
+    assert metadata == ([("selected", [fid])] if selected else []) + ([("published", cid)] if existing else [])
+
+
+@pytest.mark.parametrize("tool,status_fn,response_key,code,state,reason",[
+    ("schedule_workflow","workflow_status","workflow",404,"not_scheduled","workflow_not_scheduled"),
+    ("schedule_workflow","workflow_status","workflow",503,"unconfirmed","workflow_outcome_unconfirmed"),
+    ("schedule_cron_workflow","status","cron",404,"unconfirmed","cron_outcome_unconfirmed"),
+    ("confirm_event_workflow","status","event_subscription",404,"unconfirmed","event_subscription_unconfirmed"),
+    (None,None,None,None,None,"execution_requirements_unmet"),
+])
+def test_foreground_projection_requires_owner_scoped_receipt(monkeypatch,tool,status_fn,response_key,code,state,reason):
+    """A successful-looking model report cannot replace native persisted evidence."""
+    from agent_platform import artifacts, media_tools, native_workflows, runtime, foreground_recovery
+    from agent_platform import hatchet_cron, hatchet_library_events
+
+    owner,rid,cid="receipt-owner",uuid4(),uuid4()
+    class DB:
+        async def execute(self,*args):return "OK"
+        async def fetchval(self,query,*args):
+            assert "pg_try_advisory_lock" in query
+            return True
+    @asynccontextmanager
+    async def db_factory():yield DB()
+
+    async def turn(*args,**kwargs):
+        return {"status":"completed","answer":"Everything was successfully activated.",
+                "successful_tools":[tool] if tool else [],"objective_verified":True}
+    monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME","production")
+    monkeypatch.setenv("DRAGONZPYDER_FIRST_PARTY_COMPUTER_HARNESS","1")
+    monkeypatch.delenv("DRAGONZPYDER_FIRST_PARTY_COMPUTER_ENABLED",raising=False)
+    monkeypatch.setattr(native,"_conversation_db",db_factory)
+    monkeypatch.setattr(native,"_owner",AsyncMock(return_value=owner))
+    monkeypatch.setattr(native,"_run_checkpointed_turn",turn)
+    # Force the fallback path; no server receipt is produced by the scripted model.
+    monkeypatch.setattr(native,"_direct_checkpointed_platform_turn",AsyncMock(return_value=None))
+    for module in (artifacts,media_tools,native_workflows,foreground_recovery):
+        monkeypatch.setattr(module,"enabled",lambda:False)
+    monkeypatch.setattr(runtime,"build_agent",lambda *args,**kwargs:object())
+    monkeypatch.setattr(runtime,"model_client",lambda:object())
+    read=AsyncMock(side_effect=HTTPException(code,"fixture")) if tool else None
+    if tool:
+        module={"workflow":native_workflows,"cron":hatchet_cron,"event_subscription":hatchet_library_events}[response_key]
+        monkeypatch.setattr(module,status_fn,read)
+    request=SimpleNamespace(headers={"x-dz-client-surface":"web"},app=SimpleNamespace(
+        state=SimpleNamespace(agent_runtime=SimpleNamespace(_checkpointer=object()),http=None)))
+    events=[]
+    result=asyncio.run(native._execute_chat(native.ChatInput(
+        message="Check status" if tool else "Take me to my settings",request_id=rid),request,owner,cid,events.append))
+    assert result["status"]=="incomplete" and result["termination_reason"]==reason
+    assert result["objective_verified"] is False
+    assert "Everything was successfully activated" not in result["message"]
+    assert events.count({"type":"reset"})==1
+    if tool:
+        read.assert_awaited_once_with(owner,native_workflows.objective_id(owner,rid))
+        assert result[response_key]=={"state":state}
+    else:
+        assert "platform_receipts" not in result

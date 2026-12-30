@@ -193,3 +193,39 @@ def test_pydantic_native_schema_error_has_reviewed_field_not_input(monkeypatch):
     assert [(r["metadata"]["validation_field"],r["metadata"]["validation_rule"]) for r in rows]==[("limit","wrong_type"),("unknown","extra_field")]
     assert all(r["reason_code"]=="native_tool_schema_invalid" and r["effect_certainty"]=="not_dispatched" for r in rows)
     assert "PRIVATE" not in str(telemetry.trace.rows()) and "SECRET DYNAMIC FIELD" not in str(telemetry.trace.rows())
+
+
+def test_selected_context_and_shared_tools_construct_only_visible_schemas(monkeypatch):
+    from uuid import uuid4
+    from langchain_core import tools as lc_tools
+    from agent_platform.workspace_state import shared_application_tools
+
+    ctx=UserContext(owner="owner",authorize=AsyncMock(),identity_db=None,conversation_db=None,
+                    conversation_id=str(uuid4()),history_reader=AsyncMock(),memory_recall_ready=True)
+    full=user_context_tools(ctx)
+    shared=shared_application_tools(owner="owner",db_factory=None,authorize=ctx.authorize)
+    constructed=[]
+    original=lc_tools.tool
+    def tracked(*args,**kwargs):
+        constructed.append(args[0] if isinstance(args[0],str) else args[0].__name__)
+        return original(*args,**kwargs)
+    monkeypatch.setattr(lc_tools,"tool",tracked)
+
+    def signature(t):
+        return (t.name,t.description,t.args_schema.model_json_schema(),t.metadata,
+                t.handle_tool_error,t.handle_validation_error)
+    names={"user_chats_search","user_history_search"}
+    selected=user_context_tools(ctx,names=names)
+    assert constructed==["user_chats_search","user_history_search"]
+    assert list(map(signature,selected))==[signature(t) for t in full if t.name in names]
+    constructed.clear()
+    assert user_context_tools(ctx,names=set())==[] and constructed==[]
+    from dataclasses import replace
+    assert user_context_tools(replace(ctx,memory_recall_ready=False),names={"user_history_search"})==[] and constructed==[]
+    for durable in (False,True):
+        constructed.clear()
+        selected=shared_application_tools(owner="owner",db_factory=None,authorize=ctx.authorize,durable=durable,read_only=True)
+        expected=[t for t in shared if t.name!="shared_application_update" and (not durable or t.name!="shared_applications_list")]
+        assert list(map(signature,selected))==list(map(signature,expected))
+        assert sorted(constructed)==sorted(t.name for t in expected)
+    ctx.authorize.assert_not_awaited()

@@ -11,13 +11,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 import re
-from decimal import Decimal
 import logging
 import os
 from uuid import UUID
 
 from .budget_reservations import amount
-from .computer import ComputerScope, ScopedComputerTransport, configured_computer_backend, namespace_allocation_id
+from .computer import ComputerScope, configured_computer_backend, namespace_allocation_id
 from .computer_run import ComputerRun, ComputerRunGrant, ComputerAdmissionDenied
 
 log = logging.getLogger(__name__)
@@ -88,7 +87,7 @@ async def prepare_sandbox_capacity_schema():
     No identity, grants, or existing allocation states are changed.
     """
     import asyncio
-    from .first_party_chat import _conversation_db
+    from .personal_dependencies import _conversation_db
     try:
         async with asyncio.timeout(12):
             async with _conversation_db() as db:

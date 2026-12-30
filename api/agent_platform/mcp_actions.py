@@ -199,7 +199,7 @@ async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=Non
     if artifact_bindings is not None:
         if artifact_context is None or app_view is not None:
             raise ConnectionDenied("Artifact action outside authenticated foreground context")
-        from .first_party_chat import _conversation_db
+        from .personal_dependencies import _conversation_db
         from .mcp_artifact_binding import prepare_schema_binding,materialize_binding
         binding=await prepare_schema_binding(policy,arguments,artifact_bindings,owner=owner,
             run_id=artifact_context["run_id"],selected_ids=artifact_context["selected_ids"],
@@ -212,7 +212,7 @@ async def prepare(manager,*,owner,alias,capability,arguments,conversation_id=Non
     elif artifact_ids is not None:
         if artifact_context is None or app_view is not None:
             raise ConnectionDenied("Artifact action outside authenticated foreground context")
-        from .first_party_chat import _conversation_db
+        from .personal_dependencies import _conversation_db
         from .mcp_artifact_binding import prepare_binding,schema_preview
         binding=await prepare_binding(policy,arguments,artifact_ids,owner=owner,
             run_id=artifact_context["run_id"],selected_ids=artifact_context["selected_ids"],
@@ -576,7 +576,8 @@ async def approve(manager,*,owner,aid,approval_digest,authorize,answers=None,rou
                 WHERE owner_id=$1 AND id=$2 AND state='pending' AND expires_at>now() FOR UPDATE""",owner,aid)
             if row is None or not hmac.compare_digest(row["approval_digest"],approval_digest):
                 raise ConnectionDenied("Action approval missing, expired or already consumed")
-            view=approval_view(manager,owner,row)
+            # Validate the exact encrypted approval before dispatch; no view is returned here.
+            approval_view(manager,owner,row)
             payload=manager.cipher.open(owner,"action:"+str(aid),row["encrypted_payload"])
             if routine_request is not None:
                 if (gmail_attachment_review_required(payload["policy"],payload.get("artifact_binding"))
@@ -616,7 +617,7 @@ async def approve(manager,*,owner,aid,approval_digest,authorize,answers=None,rou
             dispatch_arguments=payload["arguments"]
             artifact_bound="artifact_binding" in payload
             if artifact_bound:
-                from .first_party_chat import _conversation_db
+                from .personal_dependencies import _conversation_db
                 from .mcp_artifact_binding import materialize_binding,wire_binding
                 dispatch_arguments=await materialize_binding(policy,dispatch_arguments,
                     payload["artifact_binding"],owner=owner,db_factory=_conversation_db)
@@ -668,7 +669,7 @@ async def approve(manager,*,owner,aid,approval_digest,authorize,answers=None,rou
                             # Exact reviewed PDF export. Persist only an opaque
                             # intermediate artifact reference, never raw base64.
                             from .workspace_pdf_preview import store
-                            from .first_party_chat import _conversation_db
+                            from .personal_dependencies import _conversation_db
                             try:
                                 summary=await store(outcome["result"],owner=owner,
                                     run_id=payload["workspace_preview_run_id"],file_id=payload["arguments"]["fileId"],

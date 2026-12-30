@@ -34,6 +34,40 @@ def test_repeat_guard_requires_full_cycle_not_single_duplicate():
     assert stop_reason(edits, stress_mode=True) is None
 
 
+def test_cycle_guard_hashes_only_the_nine_possible_suffix_calls(monkeypatch):
+    from agent_platform import progress_guard
+    calls=[]
+    original=progress_guard.hashlib.sha256
+    def count(value):
+        calls.append(len(value))
+        return original(value)
+    monkeypatch.setattr(progress_guard.hashlib,"sha256",count)
+    messages=[]
+    for i in range(40):
+        messages.extend([_model_tool("read_file",{"file_path":"same"},i),
+                         ToolMessage(content=("x"*10000)+str(i),tool_call_id="run-"+str(i),name="read_file")])
+    assert repeated_action_cycle(action_fingerprints(messages))
+    assert len(calls)==9
+    calls.clear()
+    assert not repeated_action_cycle(action_fingerprints(messages,observations=True))
+    assert len(calls)==9
+
+
+def test_history_compaction_keeps_complete_tool_groups_and_active_turn():
+    from langchain_core.messages import HumanMessage,SystemMessage
+    from agent_platform.progress_guard import compact_model_history,compact_research_messages
+    prefix=SystemMessage(content="instructions")
+    older=[HumanMessage(content="old"),_model_tool("read_file",{},1),ToolMessage(content="old receipt",tool_call_id="run-1"),AIMessage(content="old answer")]
+    incomplete=[HumanMessage(content="unfinished"),_model_tool("read_file",{},2),ToolMessage(content="pending",tool_call_id="run-2")]
+    active=[HumanMessage(content="current"),_model_tool("read_file",{},3),ToolMessage(content="current result",tool_call_id="run-3")]
+    messages=[prefix,*older,*incomplete,*active]
+    assert compact_research_messages(messages) is messages
+    assert compact_model_history(messages,target_count=100) is messages
+    assert compact_model_history(messages,target_count=9)==[prefix,older[0],older[-1],*incomplete,*active]
+    assert compact_model_history(messages,target_count=6)==[prefix,*active]
+    assert compact_model_history(messages,target_count=1)==[prefix,*active]
+
+
 def test_stress_step_budget_returns_explicit_unverified_stopping_message(monkeypatch):
     monkeypatch.setenv("DRAGONZPYDER_AGENT_STRESS_EVAL_ENABLED", "1")
     monkeypatch.setenv("DRAGONZPYDER_AGENT_EVAL_ALLOW_PAID", "1")
@@ -439,7 +473,6 @@ def test_run_telemetry_missing_or_duplicate_callback_is_not_complete():
 
 def test_finalization_repairs_only_typed_pre_dispatch_rejections():
     import asyncio
-    from types import SimpleNamespace
     from agent_platform.progress_guard import bounded_finalization
     from agent_platform.gateway_protocol import TOOL_SELECTION_CODE
     class Request:
@@ -539,3 +572,23 @@ def test_production_graph_budget_accounts_for_middleware_and_keeps_model_bound(m
     assert stop_reason(state,stress_mode=False,production=True)=="step_budget_exhausted"
     monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME","staging")
     assert graph_superstep_limit()==128
+
+
+def test_completed_and_interrupted_reports_share_exact_current_turn_receipt_counts():
+    from langchain_core.messages import HumanMessage,AIMessage,ToolMessage
+    from agent_platform.runtime import summarize_agent_result,summarize_checkpoint_evidence
+    messages=[HumanMessage(content="old"),ToolMessage(name="write_file",content="old",tool_call_id="old"),
+              HumanMessage(content="new"),
+              ToolMessage(name="inspect_workflow",content='{"status":"approval_required"}',tool_call_id="review")]
+    messages.extend(ToolMessage(name="ls",content="test",tool_call_id=f"ok{i}") for i in range(85))
+    messages.extend(ToolMessage(name="read_file",content="Permission denied",tool_call_id=f"bad{i}") for i in range(83))
+    messages.append(AIMessage(content="Current answer"))
+    state={"messages":messages,"files":{}}
+    completed=summarize_agent_result(state)
+    partial=summarize_checkpoint_evidence(state,termination_reason="execution_deadline")
+    for key in ("successful_tools","failed_tool_count","failed_tool_names","pending_approval_tool_count","pending_approval_tool_names"):
+        assert completed[key]==partial[key]
+    assert partial["successful_tools"]==["ls"]*80
+    assert partial["failed_tool_count"]==83 and partial["failed_tool_names"]==["read_file"]*80
+    assert partial["pending_approval_tool_names"]==["inspect_workflow"]
+    assert partial["status"]==completed["status"]=="incomplete"

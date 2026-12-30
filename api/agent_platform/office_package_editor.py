@@ -1,6 +1,6 @@
 """Bounded Office package edits; preserve unrelated parts and never execute content."""
 from io import BytesIO
-from zipfile import ZipFile, ZIP_DEFLATED, BadZipFile
+from zipfile import ZipFile, ZIP_DEFLATED
 from decimal import Decimal, InvalidOperation
 import re
 from lxml import etree as ET

@@ -2003,7 +2003,7 @@ async def _origin_key(connect, request_id):
 
 
 async def evidence(ledger, view, request_id=None, *, filters=None, request=None):
-    from agent_platform.first_party_chat import _conversation_db
+    from agent_platform.personal_dependencies import _conversation_db
     from identity.http_bridge import _identity_db
 
     @asynccontextmanager

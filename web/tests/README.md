@@ -1,5 +1,7 @@
 # web/tests
 
+The Mesh image generation mock test scopes its catalogue cache to the test, avoiding contamination by other mock provider catalogues while preserving the production cache.
+
 Web proxy, security, mesh and compatibility backend tests.
 
 Read [repository instructions](../../AGENTS.md) and [codebase navigation](../../CODEBASE.md). See the [implementation guide](../../docs/codebase/IMPLEMENTATION.md) and [complete baseline file inventory](../../docs/codebase/FILE_INDEX.md). This is a navigation note, not proof that a feature is enabled or deployed.

@@ -1,6 +1,6 @@
 # web/frontend — navigation
 
-React/Vite UI, prerender scripts and browser tests.
+React/Vite UI, prerender scripts and browser tests. Browser voice uses the canonical session contract; the retired LiveKit browser adapter and its orphaned npm packages are no longer included.
 
 Start at [CODEBASE.md](../../CODEBASE.md), [file inventory](../../docs/codebase/FILE_INDEX.md) and [execution flows](../../docs/codebase/IMPLEMENTATION.md). For current checkout-specific symbols, dependency candidates and tests, generate the source index. Keep this guide current with changes to this directory.
 

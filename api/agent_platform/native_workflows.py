@@ -29,7 +29,7 @@ from .mcp_durable_grants import ApproveGrant
 from pydantic import BaseModel,ConfigDict,Field
 from langchain.tools import ToolRuntime
 
-from .first_party_chat import _owner,_conversation_db,_require_conversation
+from .personal_dependencies import _owner, _conversation_db, _require_conversation
 from .budget_reservations import amount
 from .workflow_chains import ToolChain,ChainRejected,ChainFailure,ChainOutcomeUnconfirmed,validate_chain,execute_chain,REFERENCE_HELP,legacy_workflow_contracts
 
@@ -743,7 +743,6 @@ async def schedule(*,owner,session_hash,plan,http,origin_budget=None,trigger_fir
         await verify_authority(owner,session_hash)
     else:
         await verify_trigger_grant(owner,objective_id(owner,plan.request_id),session_hash,trigger_grant_kind)
-    from . import artifacts
     async with _conversation_db() as db:
         await _require_conversation(db,user=owner,conversation_id=plan.conversation_id)
         if plan.execution_mode=="dag_v1":

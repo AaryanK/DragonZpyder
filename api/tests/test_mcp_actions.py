@@ -735,7 +735,7 @@ def test_attachment_route_preflight_does_not_prepare_wrong_file_or_recipient(mon
 def test_gmail_attachment_exact_review_reuses_draft_and_only_approved_dispatch(monkeypatch):
     import asyncpg,hashlib,base64
     from uuid import UUID
-    from agent_platform import artifacts,first_party_chat
+    from agent_platform import artifacts,personal_dependencies
     from agent_platform.google_workspace_mcp import endpoint,ISSUER
     owner="mail-fixture-"+str(uuid4());alias="c"+"a"*30;fid=uuid4();run=uuid4();cid=uuid4()
     blob=b"synthetic attachment fixture"
@@ -750,7 +750,7 @@ def test_gmail_attachment_exact_review_reuses_draft_and_only_approved_dispatch(m
         assert owner==fixture_owner and ids==[fid];return [info]
     async def get(db,*,owner,file_id):
         assert owner==fixture_owner and file_id==fid;return info,blob
-    monkeypatch.setattr(first_party_chat,"_conversation_db",db_factory)
+    monkeypatch.setattr(personal_dependencies,"_conversation_db",db_factory)
     monkeypatch.setattr(artifacts,"require_run_artifact",require)
     monkeypatch.setattr(artifacts,"describe",describe)
     monkeypatch.setattr(artifacts,"get",get)

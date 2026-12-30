@@ -8,8 +8,6 @@ atomic per normalized email and is shared across API replicas.
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass
-from datetime import datetime, timezone
 
 from .grants import _secret_digest
 from .passwords import normalize_email, verify_and_update_password, EmailAddressError, hash_password

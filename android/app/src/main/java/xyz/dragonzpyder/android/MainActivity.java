@@ -191,49 +191,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
                 });
         },true);
     }
-    private void startBrowserProvider(String provider){
-        if(busy||googleSignInPending||!api.isFirstParty()||!"discord".equals(provider))return;
-        submit("Checking secure "+provider+" sign-in…",()->api.browserProviderAvailable(provider),enabled->{
-            if(!Boolean.TRUE.equals(enabled)){setStatus("Browser sign-in for "+provider+" is not configured on DragonZpyder yet.");return;}
-            try{
-                String state=MobileOAuthStore.randomToken(),verifier=MobileOAuthStore.randomToken();
-                mobileOAuth.begin(state,verifier);
-                String url="https://dragonzpyder.xyz/dz/identity/v1/mobile/"+provider+"/start?state="+android.net.Uri.encode(state)+"&code_challenge="+android.net.Uri.encode(MobileOAuthStore.challenge(verifier));
-                new androidx.browser.customtabs.CustomTabsIntent.Builder().setShowTitle(true).build().launchUrl(this,android.net.Uri.parse(url));
-                setStatus("Complete sign-in in your browser.");
-            }catch(Exception failure){mobileOAuth.clear();setStatus("Could not open secure browser sign-in.");}
-        },true);
-    }
-    private void startDiscordSignIn(){
-        if(busy||googleSignInPending)return;
-        submit("Checking identity routing…",()->{api.refreshAuthenticationMode();return api.isFirstParty();},mode->{
-            if(Boolean.TRUE.equals(mode)){startBrowserProvider("discord");return;}
-            startLegacyDiscordSignIn();
-        },true);
-    }
-    private void startLegacyDiscordSignIn(){
-        submit("Checking Discord sign-in…",()->api.discordMobileAvailable(),enabled->{
-            if(!Boolean.TRUE.equals(enabled)){
-                setStatus(api.isFirstParty()?"Discord sign-in: first-party mobile OAuth is not available yet.":"Discord sign-in: the server does not advertise the required mobile OAuth endpoint.");
-                return;
-            }
-            try{
-                String state=MobileOAuthStore.randomToken();
-                String verifier=MobileOAuthStore.randomToken();
-                mobileOAuth.begin(state,verifier);
-                String challenge=MobileOAuthStore.challenge(verifier);
-                String url="https://dragonzpyder.xyz/api/identities/discord/mobile/start"+
-                    "?state="+android.net.Uri.encode(state)+"&code_challenge="+android.net.Uri.encode(challenge);
-                androidx.browser.customtabs.CustomTabsIntent intent=
-                    new androidx.browser.customtabs.CustomTabsIntent.Builder().setShowTitle(true).build();
-                intent.launchUrl(this,android.net.Uri.parse(url));
-                setStatus("Complete Discord sign-in in your browser to return securely.");
-            }catch(Exception error){
-                mobileOAuth.clear();
-                setStatus("Could not open secure Discord sign-in on this device.");
-            }
-        },true);
-    }
     private void processOAuthIntent(Intent intent){
         if(intent==null||intent.getData()==null||signedIn||isDestroyed()||googleSignInPending||!api.isModeKnown())return;
         android.net.Uri uri=intent.getData();
@@ -387,12 +344,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
     }
     private void setStatus(String value){if(status!=null)status.setText(value);if(chatUi!=null&&signedIn&&!accountOpen)chatUi.setStatusText(value);}
     private AlertDialog.Builder alert(){return new AlertDialog.Builder(this,dark?R.style.DragonDialogDark:R.style.DragonDialogLight);}
-    private TextView navRow(String symbol,String label,boolean selected,Runnable action){
-        TextView v=text(symbol+"   "+label,14,TEXT);v.setGravity(Gravity.CENTER_VERTICAL);v.setMinHeight(dp(48));
-        v.setPadding(dp(12),dp(8),dp(12),dp(8));v.setMaxLines(2);v.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        v.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(dark?0x25ffffff:0x18000000),surface(selected?CHIP:Color.TRANSPARENT,10),surface(Color.WHITE,10)));
-        v.setOnClickListener(w->{if(!busy)action.run();});v.setFocusable(true);v.setContentDescription(label);return v;
-    }
     private void showMenu(){
         if(chatUi==null||!signedIn)return;
         final NativeChatView target=chatUi;
@@ -1111,13 +1062,6 @@ public final class MainActivity extends androidx.activity.ComponentActivity {
         // Marker only, never the prompt or credentials. Prevent implied completion or automatic replay.
         out.putBoolean("dz.request_in_flight",(busy&&!pendingPrompt.isEmpty())||!activeRequestId.isEmpty());
         super.onSaveInstanceState(out);
-    }
-    private void showHistory(){
-        submit("Loading conversations…",()->api.call("/api/personal-agent/conversations",null),r->{
-            history=(JSONArray)r;String[] labels=new String[history.length()];
-            for(int i=0;i<labels.length;i++)labels[i]=history.getJSONObject(i).optString("title","Conversation");
-            alert().setTitle("Conversations").setItems(labels,(d,i)->{JSONObject c=history.optJSONObject(i);if(c!=null)open(c.optString("id"));}).setNegativeButton("Close",null).show();
-        },true);
     }
     private void open(String id){
         if(busy||id.isEmpty())return;memorySuggestionEpoch++;if(chatUi!=null)chatUi.clearMemorySuggestion();

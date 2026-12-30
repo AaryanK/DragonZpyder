@@ -135,7 +135,7 @@ def test_foreground_read_routes_rank_service_and_object_without_network():
     assert not any(row.get("resolve_schema") for row in catalog.search("send an email"))
 
 
-def test_compound_workspace_request_canonical_unique_read_routes():
+def test_compound_workspace_request_canonical_unique_read_routes(monkeypatch):
     from datetime import datetime,timezone
     from urllib.parse import urlsplit
     from agent_platform.mcp_broker import CatalogGrant,McpGrant
@@ -160,6 +160,10 @@ def test_compound_workspace_request_canonical_unique_read_routes():
     assert catalog.workspace_read_routes("Send an email and update my calendar tomorrow")==[]
     two=ManagedMcpRunCatalog([*entries,entry("calendar",3)],owner="fixture",manager=None,scheduled=False)
     assert [(r["service"],r["tool_name"]) for r in two.workspace_read_routes(question)]==[("googlegmail","search_threads")]
+    def unnecessary_ranking(*args,**kwargs):
+        raise AssertionError("Exact routes already fill the requested limit")
+    monkeypatch.setattr("agent_platform.tool_relevance.managed_read_rank",unnecessary_ranking)
+    assert catalog.search(question,limit=2)==rows[:2]
 
 
 def test_finite_google_reads_require_exact_gate_and_scope_and_never_recurring(monkeypatch):

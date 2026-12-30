@@ -369,11 +369,15 @@ class McpRunCatalog:
                 raise ValueError("Read policy exceeds signed MCP grant")
             self._entries[grant.provider_id] = entry
 
-    def search(self, query: str, *, limit: int = 10) -> list[dict]:
+    @staticmethod
+    def _validate_search(query: str, limit: int):
         if not isinstance(query, str) or not 1 <= len(query.strip()) <= 300:
             raise ValueError("Provide a bounded MCP search query")
         if type(limit) is not int or not 1 <= limit <= 20:
             raise ValueError("Invalid MCP search limit")
+
+    def search(self, query: str, *, limit: int = 10) -> list[dict]:
+        self._validate_search(query, limit)
         from .tool_relevance import rank_candidates
         ranked = rank_candidates(query, self.relevance_entries())
         return [{"provider_id": item.provider_id, "tool_name": item.tool_name}

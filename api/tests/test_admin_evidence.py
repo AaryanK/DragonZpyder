@@ -1237,7 +1237,7 @@ def test_admin_http_revision_journal_readback(monkeypatch):
     import asyncpg
     import pytest
     import admin_records
-    from agent_platform import first_party_chat
+    from agent_platform import personal_dependencies
     dsn=os.getenv("DRAGONZPYDER_BUDGET_TEST_DSN")
     if not dsn:
         pytest.skip("Requires disposable CI PostgreSQL")
@@ -1251,7 +1251,7 @@ def test_admin_http_revision_journal_readback(monkeypatch):
             @asynccontextmanager
             async def connect():
                 yield db
-            monkeypatch.setattr(first_party_chat,"_conversation_db",connect)
+            monkeypatch.setattr(personal_dependencies,"_conversation_db",connect)
             monkeypatch.setattr(admin_records,"_write_slots",asyncio.Semaphore(8))
             api_id,web_id=uuid4(),uuid4()
             monkeypatch.setenv("RAILWAY_GIT_COMMIT_SHA","a"*40)

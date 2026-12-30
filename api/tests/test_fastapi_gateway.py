@@ -135,6 +135,46 @@ def test_parallel_inference_parent_is_reserved_and_settled_at_real_gateway_route
     assert calls[1][1]["actual_usd"]=="0.0000030000"
 
 
+def test_service_auth_contract_keeps_browser_app_admin_and_agent_authority_separate(monkeypatch):
+    import json
+    import main
+    from auth import service
+    from starlette.requests import Request
+
+    assert main.caller_identity is service.caller_identity
+    assert main.admin_authorized is service.admin_authorized
+    app_token, admin_token, agent_token, legacy_token = ("p" * 44, "a" * 44, "g" * 44, "l" * 44)
+    monkeypatch.setenv("DRAGONZPYDER_APP_KEYS_JSON", json.dumps({"ai-mesh": app_token}))
+    monkeypatch.setenv("DRAGONZPYDER_ADMIN_TOKEN", admin_token)
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_GATEWAY_SERVICE_TOKEN", agent_token)
+    monkeypatch.setenv("DRAGONZPYDER_AGENT_TOOL_CALLS_ENABLED", "1")
+    monkeypatch.setenv("DRAGONZPYDER_RUNTIME_TOKEN", legacy_token)
+
+    def req(path, bearer=None):
+        headers = [(b"cookie", b"__Host-dz_identity=browser-session"),
+                   (b"x-app-id", b"ai-mesh")]
+        if bearer is not None:
+            headers.append((b"authorization", ("Bearer " + bearer).encode()))
+        return Request({"type": "http", "method": "POST", "scheme": "http",
+                        "path": path, "server": ("localhost", 8080), "headers": headers})
+
+    generic = "/internal/provider/chat/completions"
+    private = "/internal/agent/v1/chat/completions"
+    assert service.caller_identity(req(generic)) is None
+    assert not service.admin_authorized(req(generic))
+    assert service.caller_identity(req(generic, app_token)) == "ai-mesh"
+    assert not service.admin_authorized(req(generic, app_token))
+    assert service.caller_identity(req(generic, legacy_token)) == "legacy"
+    assert not service.admin_authorized(req(generic, legacy_token))
+    assert service.caller_identity(req(private, agent_token)) == "agent-runtime"
+    assert service.caller_identity(req(generic, agent_token)) is None
+    assert not service.admin_authorized(req(private, agent_token))
+    assert service.caller_identity(req(generic, admin_token)) is None
+    assert service.admin_authorized(req(generic, admin_token))
+    monkeypatch.setenv("DRAGONZPYDER_APP_KEYS_JSON", "invalid-json")
+    assert service.caller_identity(req(generic, app_token)) is None
+
+
 def test_dedicated_agent_gateway_service_principal_is_route_scoped(monkeypatch):
     """Production agent identity must never authorize generic provider routes."""
     from starlette.requests import Request
@@ -337,7 +377,7 @@ def test_native_browser_endpoint_contract_is_mounted():
 
 def test_native_status_staging_attestation_does_not_change_production_contract(monkeypatch):
     import asyncio
-    from agent_platform.first_party_chat import status
+    from agent_platform.personal_status import status
     monkeypatch.setenv("RAILWAY_ENVIRONMENT_NAME", "staging")
     monkeypatch.setenv("RAILWAY_GIT_COMMIT_SHA", "a" * 40)
     assert asyncio.run(status())["staging_release"] == {"environment": "staging", "commit_sha": "a" * 40}
@@ -405,7 +445,7 @@ def test_personal_live_computer_probe_uses_only_owner_scoped_records(monkeypatch
     from contextlib import asynccontextmanager
     from types import SimpleNamespace
     from uuid import UUID
-    from agent_platform import first_party_chat, computer
+    from agent_platform import computer_http, computer
     calls = []
     owner = "test-owner"
     run = UUID("00000000-0000-4000-8000-000000000001")
@@ -425,10 +465,10 @@ def test_personal_live_computer_probe_uses_only_owner_scoped_records(monkeypatch
         async def status(self, sandbox_id, *, scope):
             calls.append((sandbox_id,scope.principal_id,scope.client_session_id))
             return {"id":sandbox_id,"state":"active","expires_at":"2026-12-13T12:00:00+00:00","secret":"never expose"}
-    monkeypatch.setattr(first_party_chat,"_owner",auth)
-    monkeypatch.setattr(first_party_chat,"_conversation_db",db)
+    monkeypatch.setattr(computer_http,"_owner",auth)
+    monkeypatch.setattr(computer_http,"_conversation_db",db)
     monkeypatch.setattr(computer.ScopedComputerTransport,"from_backend",classmethod(lambda cls, backend: Transport()))
-    result=asyncio.run(first_party_chat.computer_sessions(SimpleNamespace()))
+    result=asyncio.run(computer_http.computer_sessions(SimpleNamespace()))
     assert calls==[("sandbox-one",owner,str(run))]
     assert result["sessions"][0]["live_verified"] is True
     assert result["sessions"][0]["live_state"]=="active"
@@ -438,26 +478,26 @@ def test_personal_live_computer_probe_uses_only_owner_scoped_records(monkeypatch
 def test_personal_reclaim_is_owner_scoped_and_requires_mutation_auth(monkeypatch):
     import asyncio
     from types import SimpleNamespace
-    from agent_platform import first_party_chat, computer, computer_admission
+    from agent_platform import computer_http, computer, computer_admission
     async def auth(request, *, changing):
         assert changing is True
         return "test-owner"
     transport=object()
     async def reconcile(db, runner, *, owner_id, reclaim_idle):
-        assert db is first_party_chat._conversation_db and runner is transport
+        assert db is computer_http._conversation_db and runner is transport
         assert owner_id=="test-owner" and reclaim_idle is True
         return {"claimed":1,"confirmed":0}
-    monkeypatch.setattr(first_party_chat,"_owner",auth)
+    monkeypatch.setattr(computer_http,"_owner",auth)
     monkeypatch.setattr(computer.ScopedComputerTransport,"from_environment",classmethod(lambda cls:transport))
     monkeypatch.setattr(computer_admission,"reconcile_stale_allocations",reconcile)
-    assert asyncio.run(first_party_chat.computer_reclaim(SimpleNamespace()))=={"claimed":1,"confirmed":0}
+    assert asyncio.run(computer_http.computer_reclaim(SimpleNamespace()))=={"claimed":1,"confirmed":0}
 
 
 def test_personal_command_uses_admitted_owner_scope_and_bounded_runner(monkeypatch):
     import asyncio
     from types import SimpleNamespace
     from uuid import UUID
-    from agent_platform import first_party_chat, computer, computer_run, computer_admission
+    from agent_platform import computer_http, computer, computer_run, computer_admission
     calls=[]
     async def auth(request, *, changing):
         assert changing is True
@@ -478,14 +518,14 @@ def test_personal_command_uses_admitted_owner_scope_and_bounded_runner(monkeypat
         async def close(self):
             calls.append("cleanup")
             return True
-    monkeypatch.setattr(first_party_chat,"_owner",auth)
-    monkeypatch.setattr(first_party_chat,"status",status)
+    monkeypatch.setattr(computer_http,"_owner",auth)
+    monkeypatch.setattr(computer_http,"status",status)
     monkeypatch.setattr(computer.ScopedComputerTransport,"from_environment",classmethod(lambda cls:SimpleNamespace(personal_files=False)))
     monkeypatch.setattr(computer_admission.ComputerAdmissionPolicy,"from_environment",classmethod(lambda cls:object()))
     monkeypatch.setattr(computer_admission,"ComputerAdmission",Admission)
     monkeypatch.setattr(computer_run,"ComputerRun",Run)
-    command=first_party_chat.ComputerCommandInput(command_id=UUID("00000000-0000-4000-8000-000000000001"),command="printf fixture")
-    receipt=asyncio.run(first_party_chat.computer_command(command,SimpleNamespace()))
+    command=computer_http.ComputerCommandInput(command_id=UUID("00000000-0000-4000-8000-000000000001"),command="printf fixture")
+    receipt=asyncio.run(computer_http.computer_command(command,SimpleNamespace()))
     assert calls==[("terminal.exec",{"command":"printf fixture","cwd":".","timeout_seconds":30}),"cleanup"]
     assert receipt["stdout"]=="fixture" and receipt["cleanup_confirmed"] is True
     assert "sandbox_id" not in receipt
@@ -496,7 +536,7 @@ def test_personal_live_computer_status_probes_dispatched_namespace_without_recor
     from contextlib import asynccontextmanager
     from types import SimpleNamespace
     from uuid import UUID
-    from agent_platform import first_party_chat, computer
+    from agent_platform import computer_http, computer
     owner = "test-owner"
     run = UUID("00000000-0000-4000-8000-000000000004")
     backend = "namespace:" + "a"*32
@@ -516,10 +556,10 @@ def test_personal_live_computer_status_probes_dispatched_namespace_without_recor
         async def status(self, sandbox_id, *, scope):
             assert sandbox_id==expected and scope.principal_id==owner
             return {"id":sandbox_id,"state":"running"}
-    monkeypatch.setattr(first_party_chat,"_owner",auth)
-    monkeypatch.setattr(first_party_chat,"_conversation_db",db)
+    monkeypatch.setattr(computer_http,"_owner",auth)
+    monkeypatch.setattr(computer_http,"_conversation_db",db)
     monkeypatch.setattr(computer.ScopedComputerTransport,"from_backend",classmethod(lambda cls, backend:Transport()))
-    result=asyncio.run(first_party_chat.computer_sessions(SimpleNamespace()))
+    result=asyncio.run(computer_http.computer_sessions(SimpleNamespace()))
     assert result["sessions"][0]["live_state"]=="running"
     assert result["sessions"][0]["live_verified"] is True
     assert "sandbox_id" not in result["sessions"][0]
@@ -649,7 +689,7 @@ def test_personal_console_cancel_exact_owned_dispatched_scope_and_no_cold_wake_f
     from contextlib import asynccontextmanager
     from types import SimpleNamespace
     from uuid import uuid4
-    from agent_platform import first_party_chat, computer
+    from agent_platform import computer_http, computer
     command_id=uuid4()
     calls=[]
     async def auth(request,*,changing):
@@ -675,16 +715,16 @@ def test_personal_console_cancel_exact_owned_dispatched_scope_and_no_cold_wake_f
     def from_backend(cls,backend):
         assert backend=="namespace:"+"a"*32
         return Transport()
-    monkeypatch.setattr(first_party_chat,"_owner",auth)
-    monkeypatch.setattr(first_party_chat,"status",status)
-    monkeypatch.setattr(first_party_chat,"_conversation_db",connect)
+    monkeypatch.setattr(computer_http,"_owner",auth)
+    monkeypatch.setattr(computer_http,"status",status)
+    monkeypatch.setattr(computer_http,"_conversation_db",connect)
     monkeypatch.setattr(computer.ScopedComputerTransport,"from_backend",classmethod(from_backend))
-    payload=first_party_chat.ComputerCommandCancelInput(command_id=command_id)
-    assert asyncio.run(first_party_chat.computer_command_cancel(payload,SimpleNamespace()))["state"]=="not_active"
+    payload=computer_http.ComputerCommandCancelInput(command_id=command_id)
+    assert asyncio.run(computer_http.computer_command_cancel(payload,SimpleNamespace()))["state"]=="not_active"
     assert not calls
     db.row={"runtime_backend":"namespace:"+"a"*32,"client_session_id":str(command_id),"state":"reserved","dispatch_started":False}
-    assert asyncio.run(first_party_chat.computer_command_cancel(payload,SimpleNamespace()))["state"]=="not_active"
+    assert asyncio.run(computer_http.computer_command_cancel(payload,SimpleNamespace()))["state"]=="not_active"
     assert not calls
     db.row["dispatch_started"]=True
-    assert asyncio.run(first_party_chat.computer_command_cancel(payload,SimpleNamespace()))["state"]=="cancelled"
+    assert asyncio.run(computer_http.computer_command_cancel(payload,SimpleNamespace()))["state"]=="cancelled"
     assert len(calls)==1

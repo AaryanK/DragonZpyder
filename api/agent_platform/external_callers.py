@@ -246,7 +246,6 @@ async def bind_tools(profile,payload,authorize):
     from .mcp_network_boundary import enabled
     from .mcp_broker import (McpGrant,discover_granted_mcp_tools,input_schema,
                             schema_digest,tool_alias,invoke_granted_mcp_tool)
-    from .mcp_managed_catalog import _redact
     token=payload.delegated_token.get_secret_value()
     names=frozenset(payload.tool_names)
     if profile.renewal_tool in names:
@@ -325,7 +324,6 @@ async def _run_external(profile,payload,authorization,checkpointer):
     try:
         from .runtime import build_agent,model_client,summarize_agent_result
         from .execution_contract import execute_once,read_current_turn,graph_superstep_limit,execution_receipt_report
-        from .mcp_managed_catalog import _redact
         tools=await asyncio.wait_for(bind_tools(profile,payload,authorize),timeout=25)
         agent=build_agent(model_client(),checkpointer,delegated_tools=tools,product_surface="external")
         key=conversation_identity(profile,payload) if profile.conversation_checkpoints else request_identity(profile,payload)

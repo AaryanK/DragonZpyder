@@ -8,6 +8,7 @@ The canonical resolver marks an authenticated subject in the request-local nativ
 
 - [dependencies.py](dependencies.py): canonical cookie-to-principal resolver and FastAPI `CurrentUser` dependency.
 - [principal.py](principal.py): immutable, subject-only authenticated user. No credentials, roles or delegated permissions.
+- [service.py](service.py): private gateway app/agent/legacy bearer resolution and separate admin authentication, not a browser or OIDC principal. The gateway retains its route-specific policy.
 - [identity/sessions.py](../identity/sessions.py): original authoritative DB-backed session creation, revocation and validation.
 - [identity/http_bridge.py](../identity/http_bridge.py): identity gates, issuer and restricted database access.
 - [identity/login_http.py](../identity/login_http.py): existing login, logout and profile routes.

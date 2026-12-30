@@ -69,11 +69,10 @@ The reduced Personal text profile binds [workflow_primitive.py](workflow_primiti
 | [`AGENT_HARNESS_V3.md`](AGENT_HARNESS_V3.md) | Documentation: AGENT HARNESS V3; check date and canonical status. | Indexed |
 | [`BENCHMARK_3_SCENARIOS.md`](BENCHMARK_3_SCENARIOS.md) | Documentation: BENCHMARK 3 SCENARIOS; check date and canonical status. | Indexed |
 | [`BUSINESS_CANARY_FIVE_MINUTE_STAGING.md`](BUSINESS_CANARY_FIVE_MINUTE_STAGING.md) | Documentation: BUSINESS CANARY FIVE MINUTE STAGING; check date and canonical status. | Indexed |
-| [`GOAL_CONTROLLER.md`](GOAL_CONTROLLER.md) | Documentation: GOAL CONTROLLER; check date and canonical status. | Indexed |
 | [`LOCAL_COMPUTER_AUTONOMY.md`](LOCAL_COMPUTER_AUTONOMY.md) | Documentation: LOCAL COMPUTER AUTONOMY; check date and canonical status. | Indexed |
 | [`MIGRATION_AUDIT_2026-11-19.md`](MIGRATION_AUDIT_2026-11-19.md) | Documentation: MIGRATION AUDIT 2026 11 19; check date and canonical status. | Indexed |
 | [`OPERLY_BUSINESS_CANARY.md`](OPERLY_BUSINESS_CANARY.md) | Documentation: OPERLY BUSINESS CANARY; check date and canonical status. | Indexed |
-| [`PERSONAL_GOALS.md`](PERSONAL_GOALS.md) | Documentation: PERSONAL GOALS; check date and canonical status. | Indexed |
+| [`PERSONAL_GOALS.md`](PERSONAL_GOALS.md) | Retired Personal goal, wake and execution graph migration history; retained canonical copy of the former duplicate goal-controller note. | Indexed |
 | [`README.md`](README.md) | Documentation: README; check date and canonical status. | Indexed |
 | [`REAL_LONG_HORIZON_STAGING.md`](REAL_LONG_HORIZON_STAGING.md) | Documentation: REAL LONG HORIZON STAGING; check date and canonical status. | Indexed |
 | [`SHARED_WORKFLOW_DISPATCH.md`](SHARED_WORKFLOW_DISPATCH.md) | Documentation: SHARED WORKFLOW DISPATCH; check date and canonical status. | Indexed |
@@ -88,11 +87,13 @@ The reduced Personal text profile binds [workflow_primitive.py](workflow_primiti
 | [`business_canary_cli.py`](business_canary_cli.py) | Navigation hint: business canary cli; source behavior not independently reviewed. | Indexed |
 | [`capability_hub.py`](capability_hub.py) | Run-scoped provider binding and model-led schema exposure; shared gateway ceiling. | Reviewed |
 | [`computer_capabilities.py`](computer_capabilities.py) | Model-facing descriptions and declared template manifest; optional wording experiment, not authority or live verification. | Source reviewed; acceptance pending |
+| [`chat_history_projection.py`](chat_history_projection.py) | Read-only committed conversation answer and bounded receipt/artifact projection; authenticated owner and storage remain the HTTP caller responsibility. | Reviewed |
 | [`computer.py`](computer.py) | Signed transport for existing Operly sandbox runner; not itself a bound agent tool. | Reviewed |
 | [`delegation_trace.py`](delegation_trace.py) | Privacy-minimal LangChain callback measuring task invocation and overlap without prompts or outputs. | Reviewed |
 | [`eval_runner.py`](eval_runner.py) | Navigation hint: eval runner; source behavior not independently reviewed. | Indexed |
 | [`evaluation.py`](evaluation.py) | Navigation hint: evaluation; source behavior not independently reviewed. | Indexed |
-| [`first_party_chat.py`](first_party_chat.py) | First-party Personal HTTP session, conversations, chat, streaming, request ledger, goal lookup and cancellation; resolves owner before execution and binds managed MCP tools. | Reviewed |
+| [`first_party_chat.py`](first_party_chat.py) | First-party Personal HTTP session, conversations, chat, streaming, request ledger, goal lookup and cancellation; resolves owner before execution and binds managed MCP tools. Delegates history evidence projection to chat_history_projection.py and exact request/checkpoint semantics to foreground_request_contract.py. | Reviewed |
+| [`foreground_request_contract.py`](foreground_request_contract.py) | Server-owned original-objective, exact checkpoint/ledger identity and recovered artifact projections shared by router and recovery worker. | Reviewed |
 | [`first_party_voice.py`](first_party_voice.py) | Historical realtime end and expiry cleanup only. | Reviewed |
 | [`frontier_batch.py`](frontier_batch.py) | Navigation hint: frontier batch; source behavior not independently reviewed. | Indexed |
 | [`frontier_stress.py`](frontier_stress.py) | Navigation hint: frontier stress; source behavior not independently reviewed. | Indexed |
@@ -103,6 +104,7 @@ The reduced Personal text profile binds [workflow_primitive.py](workflow_primiti
 | [`voice_presentation.py`](voice_presentation.py) | Speech projection, phrase buffer and conservative conversational preview eligibility. | Implemented; verification pending |
 | [`gateway_stream.py`](gateway_stream.py) | Assemble bounded upstream SSE, deliver provisional SDK text and withhold terminal tool calls/receipt until validated accounting. | Implemented; verification pending |
 | [`harness.py`](harness.py) | Deep Agents construction, specialist prompts/specifications, virtual StateBackend and call/progress limits; accepts explicitly delegated tools. | Reviewed |
+| [`harness_middleware.py`](harness_middleware.py) | Run-local inference and tool dispatch middleware factories; graph composition and ordering remain in harness.py. | Reviewed |
 | [`jobs.py`](jobs.py) | Hatchet task factories and API delegation for bounded internal agent jobs and ping. | Reviewed |
 | [`key_budget.py`](key_budget.py) | Provider-enforced non-resetting OpenRouter per-key cap verification before paid staging tests. | Reviewed |
 | [`live_operly_mcp_smoke.py`](live_operly_mcp_smoke.py) | Navigation hint: live operly mcp smoke; source behavior not independently reviewed. | Indexed |
@@ -120,7 +122,7 @@ The reduced Personal text profile binds [workflow_primitive.py](workflow_primiti
 | [`monitor.py`](monitor.py) | Deterministic staging web monitor: normalize snapshots, compare sources, fingerprint and persist state across wakes. | Reviewed |
 | [`native_canary.py`](native_canary.py) | Finite native-only scheduled LangChain tool canary with signed Personal scope and persisted receipts. | Reviewed |
 | [`openrouter_spend_guard.py`](openrouter_spend_guard.py) | Strict provider cap preflight, rejecting missing, reset or excessive limits before model dispatch. | Reviewed |
-| [`operly_broker.py`](operly_broker.py) | Verifies Operly wrapper context and uses short-lived opaque leases for remote read-only tools. | Reviewed |
+| [`operly_broker.py`](operly_broker.py) | Uses short-lived opaque Operly leases for bounded remote read-only discovery and execution; Operly independently rechecks authority. | Reviewed |
 | [`operly_mcp_client.py`](operly_mcp_client.py) | Upstream LangChain MCP adapter loads authorized Operly tools from validated URL, token and exact allowlist. | Reviewed |
 | [`operly_readonly_tools.py`](operly_readonly_tools.py) | Scoped LangChain adapter for Operly Kernel search/execute broker; broker rechecks live authority. | Reviewed |
 | [`operly_workflow_dispatch.py`](operly_workflow_dispatch.py) | Shared Hatchet pulse dispatch to governed Operly business executor; explicit cron provisioning and dispatch gate. | Reviewed |
@@ -158,6 +160,7 @@ Reviewed entries are source-inspected summaries; indexed entries are navigation 
 - [computer_admission.py](computer_admission.py): Transactional per-owner/global VM exposure holds and unresolved cleanup fences.
 - [computer_artifacts.py](computer_artifacts.py): Import selected authorized files, publish verified VM exports and inspect same-run rendered images through authorized media.
 - [computer_run.py](computer_run.py): Lazy scoped VM allocation, bounded pre-dispatch capacity wait, per-call authority, deadlines, serialization and cleanup receipts.
+- [computer_contract.py](computer_contract.py): Shared path and receipt validators for run lifecycle, filesystem, artifact/media transfer and recovery; no filesystem access or capability grant.
 - Reviewed authoring procedures now live in [file_skills.py](file_skills.py); the experimental shadow classifier and provider transport are retired.
 - [execution_contract.py](execution_contract.py): Shared bounded execution and exact current-turn checkpoint identification.
 - [first_party_chat.py](first_party_chat.py): Bind native chat request ledger to selected MCP, artifact, computer, media and workflow capabilities, configured model and exact recovery while preserving login independence.

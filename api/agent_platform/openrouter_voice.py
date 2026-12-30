@@ -27,7 +27,8 @@ import asyncpg
 from fastapi import APIRouter,HTTPException,Request,WebSocket
 from fastapi.responses import JSONResponse,StreamingResponse
 from pydantic import BaseModel,ConfigDict,Field
-from .first_party_chat import _owner,_conversation_db,_require_conversation,_chat_owned,ChatInput
+from .personal_dependencies import _owner, _conversation_db, _require_conversation
+from .first_party_chat import _chat_owned, ChatInput
 from .native_workflows import session_reference,verify_authority
 from . import native_admin
 

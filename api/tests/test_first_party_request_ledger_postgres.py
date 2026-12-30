@@ -7,6 +7,7 @@ import asyncpg
 import pytest
 from fastapi import HTTPException
 from agent_platform import first_party_chat as native
+from agent_platform import workspace_http, workspace_state
 
 DSN=os.getenv("DRAGONZPYDER_BUDGET_TEST_DSN")
 pytestmark=pytest.mark.skipif(not DSN,reason="Requires disposable CI PostgreSQL")
@@ -93,7 +94,10 @@ def test_authenticated_recovery_worker_reserves_exactly_one_successor(monkeypatc
         messages=[HumanMessage(content=admission["message"],id=native.checkpoint_turn_id(root),
             response_metadata={"dz_recovery_objective":{k:admission[k] for k in ("root_request_id","parent_request_id","message")}}),
             AIMessage(content="Partial")]
-        checkpoint=SimpleNamespace(checkpoint={"channel_values":{"messages":messages}})
+        from langgraph.checkpoint.base import empty_checkpoint
+        from agent_platform.execution_contract import personal_thread
+        checkpoint=SimpleNamespace(checkpoint={**empty_checkpoint(),"channel_values":{"messages":messages}},
+            pending_writes=[],config={"configurable":{"thread_id":personal_thread(owner,str(cid))}})
         req=SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(agent_runtime=SimpleNamespace(
             _checkpointer=SimpleNamespace(aget_tuple=AsyncMock(return_value=checkpoint))))))
         verify=AsyncMock(); monkeypatch.setattr(native_workflows,"verify_authority",verify)
@@ -598,6 +602,7 @@ def test_native_platform_projects_chat_and_http_use_same_owner_store(monkeypatch
     async def browser_owner(request,*,changing):
         return request.fixture_owner
     monkeypatch.setattr(native,"_owner",browser_owner)
+    monkeypatch.setattr(workspace_http,"_owner",browser_owner)
 
     async def run():
         db=await asyncpg.connect(DSN)
@@ -606,7 +611,7 @@ def test_native_platform_projects_chat_and_http_use_same_owner_store(monkeypatch
         try:
             for sql in ("20261122_first_party_chat.sql","20261125_first_party_request_ledger.sql"):
                 await db.execute((migrations/sql).read_text())
-            await native.prepare_projects(db)
+            await workspace_state.prepare_projects(db)
             await db.execute("INSERT INTO dz_personal_projects(owner_id,id,name) VALUES($1,$2,'Foreign project')",other,foreign_project)
             async with AsyncPostgresSaver.from_conn_string(DSN) as saver:
                 await saver.setup()
@@ -644,16 +649,16 @@ def test_native_platform_projects_chat_and_http_use_same_owner_store(monkeypatch
                 assert (await native._chat_owned(followup,request,owner))["platform_receipts"]==[receipt]
                 assert len(selected_models)==2
                 assert await db.fetchval("SELECT count(*) FROM dz_personal_projects WHERE owner_id=$1",owner)==1
-                assert (await native.list_projects(request))["projects"]==[{
+                assert (await workspace_http.list_projects(request))["projects"]==[{
                     "id":str(ident),"name":"Temporary QA Test","conversations":[]}]
-                assert (await native.list_projects(outsider))["projects"]==[{
+                assert (await workspace_http.list_projects(outsider))["projects"]==[{
                     "id":str(foreign_project),"name":"Foreign project","conversations":[]}]
                 # HTTP create uses shared service and preserves old response shape.
-                created=await native.create_project(native.ProjectCreate(id=manual_id,name="Manual folder"),request)
+                created=await workspace_http.create_project(workspace_state.ProjectCreate(id=manual_id,name="Manual folder"),request)
                 assert created=={"id":str(manual_id),"name":"Manual folder"}
-                assert await native.create_project(native.ProjectCreate(id=manual_id,name="Manual folder"),request)==created
+                assert await workspace_http.create_project(workspace_state.ProjectCreate(id=manual_id,name="Manual folder"),request)==created
                 with pytest.raises(HTTPException) as conflict:
-                    await native.create_project(native.ProjectCreate(id=manual_id,name="Changed"),request)
+                    await workspace_http.create_project(workspace_state.ProjectCreate(id=manual_id,name="Changed"),request)
                 assert conflict.value.status_code==409
                 # Existing exact create ID is idempotent even if model repeats in a
                 # single graph. Foreign owner data never enters capability results.

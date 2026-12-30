@@ -195,7 +195,7 @@ def test_workspace_workflow_requires_exact_target_revision_and_literal_values():
 def test_workspace_dataset_update_disallowed_in_foreground():
     from uuid import uuid4
     from langchain_core.tools import ToolException
-    from agent_platform.first_party_chat import workspace_value_tools
+    from agent_platform.workspace_state import workspace_value_tools
     async def authorize():
         raise AssertionError("Must refuse before database access")
     bound=workspace_value_tools(owner="fixture",conversation_id=uuid4(),db_factory=None,authorize=authorize)
@@ -208,7 +208,7 @@ def test_saved_dataset_workflow_commits_exact_values_and_rejects_stale_and_other
     from contextlib import asynccontextmanager
     from uuid import uuid4
     from fastapi import HTTPException
-    from agent_platform import first_party_chat as chat
+    from agent_platform import workspace_state
     from agent_platform.workflow_chains import ChainOutcomeUnconfirmed
     from langchain_core.tools import ToolException
     cid,rid=uuid4(),uuid4()
@@ -232,15 +232,15 @@ def test_saved_dataset_workflow_commits_exact_values_and_rejects_stale_and_other
             raise HTTPException(409,"Conflict")
         row.update(revision=row["revision"]+1,values=list(payload.values))
         return await read(db,identity)
-    monkeypatch.setattr(chat,"_workspace_value_key",check)
-    monkeypatch.setattr(chat,"_read_workspace_values",read)
-    monkeypatch.setattr(chat,"_write_workspace_values",write)
+    monkeypatch.setattr(workspace_state,"_workspace_value_key",check)
+    monkeypatch.setattr(workspace_state,"_read_workspace_values",read)
+    monkeypatch.setattr(workspace_state,"_write_workspace_values",write)
     @asynccontextmanager
     async def database():
         yield object()
     async def auth():
         pass
-    bound=chat.workspace_value_tools(owner="fixture",conversation_id=cid,db_factory=database,authorize=auth,durable=True)
+    bound=workspace_state.workspace_value_tools(owner="fixture",conversation_id=cid,db_factory=database,authorize=auth,durable=True)
     steps=[{"id":"read","tool":"workspace_values_get","arguments":target},
         {"id":"write","tool":"workspace_values_update","arguments":{**target,"values":["9","10"]},
          "bindings":{"expected_revision":ref("read","result","revision")}}]
@@ -250,7 +250,7 @@ def test_saved_dataset_workflow_commits_exact_values_and_rejects_stale_and_other
     stale=plan([{"id":"write","tool":"workspace_values_update","arguments":{**target,"expected_revision":1,"values":["3","4"]}}],ref("write"))
     with pytest.raises(ChainOutcomeUnconfirmed):
         asyncio.run(execute_chain(stale,tools=bound,dependencies={},origin={},authorize=auth,allow_computer=False))
-    other=chat.workspace_value_tools(owner="fixture",conversation_id=uuid4(),db_factory=database,authorize=auth,durable=True)
+    other=workspace_state.workspace_value_tools(owner="fixture",conversation_id=uuid4(),db_factory=database,authorize=auth,durable=True)
     with pytest.raises(HTTPException):
         asyncio.run(next(t for t in other if t.name=="workspace_values_get").ainvoke(target))
     assert rows[key]["values"]==["9","10"] and rows[key]["revision"]==2
@@ -260,7 +260,7 @@ def test_saved_dataset_workflow_commits_exact_values_and_rejects_stale_and_other
 def test_bound_scalar_dataset_values_and_recurring_revision_policy():
     from uuid import uuid4
     from agent_platform.native_workflows import WorkflowPlan,WorkflowPlanRejected,trigger_scope,validate_plan
-    from agent_platform.first_party_chat import _workspace_scalar_values
+    from agent_platform.workspace_state import _workspace_scalar_values
     target={"request_id":str(uuid4()),"path":"0.1","digest":"a"*64}
     steps=[{"id":"read","tool":"workspace_values_get","arguments":target},
         {"id":"data","tool":"workflow_value","arguments":{"value":[12,34]}},

@@ -12,7 +12,6 @@ from datetime import datetime
 import json
 from pathlib import PurePosixPath
 from time import monotonic
-from typing import Any
 import logging
 import random
 from uuid import UUID, uuid4
@@ -66,85 +65,12 @@ class ComputerRunGrant:
             raise ValueError("Invalid computer run grant")
 
 
-_WORKSPACE_BASE = PurePosixPath("/workspace/work")
-_PROCESS_CODES = {
-    "deadline": "computer_deadline", "file_size_limit": "computer_file_size_limit",
-    "output_limit": "computer_output_limit", "launch_failed": "computer_launch_failed",
-    "cpu_limit": "computer_cpu_limit", "process_killed": "computer_process_killed",
-    "process_signal": "computer_process_signal", "nonzero_exit": "computer_nonzero_exit",
-}
-_PROCESS_HINTS = frozenset({
-    "browser_binary_missing", "headless_display", "python_module_missing",
-    "native_library_error", "workspace_capacity", "offline_network",
-    "browser_launch_failed", "permission_or_policy", "memory_allocation",
-    "syntax_error", "python_import_error", "path_missing", "command_missing",
-    "command_not_executable",
-})
-_RECEIPT_ERRORS = {
-    "FileNotFoundError": "filesystem_not_found",
-    "NotADirectoryError": "filesystem_not_found",
-    "IsADirectoryError": "invalid_arguments",
-    "PermissionError": "permission_denied",
-    "ValueError": "invalid_arguments",
-    "TimeoutError": "computer_deadline",
-    "MemoryError": "resource_exhausted",
-    "HelperDeadline": "computer_helper_deadline",
-    "HelperCancelled": "computer_shell_cancelled",
-    "HelperReceiptUnavailable": "computer_helper_receipt_unavailable",
-    "WorkspaceSnapshotRejected": "computer_snapshot_rejected",
-    "IsolationError": "policy_denied",
-}
-
-
-def computer_receipt_error_code(receipt, *, operation):
-    """Classify authenticated runner envelope fields, not arbitrary output text."""
-    if not isinstance(receipt, dict):
-        return "missing_receipt"
-    if receipt.get("ok") is not True:
-        kind = receipt.get("error_type")
-        if kind=="HelperCancelled" and (receipt.get("cancelled") is not True or receipt.get("cleanup_confirmed") is not True):
-            return "computer_operation_unconfirmed"
-        return _RECEIPT_ERRORS.get(kind, "computer_operation_unconfirmed") if isinstance(kind,str) else "computer_operation_unconfirmed"
-    if operation in {"python.exec", "terminal.exec"}:
-        reason = receipt.get("failure_reason")
-        if receipt.get("timed_out") is True:
-            return "computer_deadline"
-        if reason in {"output_limit", "launch_failed"} and receipt.get("exit_code") is None:
-            return _PROCESS_CODES[reason]
-        if type(receipt.get("exit_code", 0)) is not int:
-            return "missing_receipt"
-        if receipt.get("exit_code",0) != 0:
-            if reason == "nonzero_exit" and isinstance(receipt.get("failure_category"), str) and receipt["failure_category"] in _PROCESS_HINTS:
-                return "computer_" + receipt["failure_category"]
-            return _PROCESS_CODES.get(reason, "computer_nonzero_exit") if isinstance(reason,str) else "computer_nonzero_exit"
-    return None
-
-
-class ComputerReceiptFailure(Exception):
-    """An export/import operation returned failure, not verified artifact bytes."""
-    def __init__(self, code):
-        self.code = code
-        super().__init__("Computer transfer failed: " + code)
-
-
-def _path(value: str) -> str:
-    """Native runner paths are relative (or the exact physical workspace alias).
-
-    /workspace is a distinct virtual file-tool mount. Its root is accepted by
-    command_cwd for compatibility; nested virtual paths are not assumed to be
-    physical files. No alternative path search or retry is performed.
-    """
-    from langchain_core.tools import ToolException
-    if not isinstance(value, str) or not value or len(value) > 1024 or "\x00" in value or "\\" in value or value != value.strip():
-        raise ToolException(json.dumps({"error_code":"invalid_arguments","message":"Invalid workspace path"}))
-    path = PurePosixPath(value)
-    if ".." in path.parts:
-        raise ToolException(json.dumps({"error_code":"filesystem_namespace_mismatch","message":"Workspace-relative paths only"}))
-    if path.is_absolute():
-        if not path.is_relative_to(_WORKSPACE_BASE):
-            raise ToolException(json.dumps({"error_code":"filesystem_namespace_mismatch","message":"Use a workspace-relative path or /workspace/work/<path>"}))
-        path = path.relative_to(_WORKSPACE_BASE)
-    return str(path)
+# Compatibility imports for callers using the previous run-lifecycle module.
+from .computer_contract import (
+    computer_receipt_error_code,
+    ComputerReceiptFailure as ComputerReceiptFailure,
+    workspace_path as _path,
+)
 
 
 def _computer_failure_log(operation, args, code, receipt=None):
@@ -699,8 +625,8 @@ class ComputerRun:
             return confirmed
 
 
-def computer_tools(run: ComputerRun) -> list:
-    """Native LangChain tools; scope and VM identifiers are captured server-side."""
+def computer_tools(run: ComputerRun, *, reduced=False) -> list:
+    """Bind only the selected server-owned profile; scope and VM IDs stay server-side."""
     from langchain_core.tools import tool, ToolException
     max_deadline = getattr(run, 'command_deadline_limit', 60)
     if max_deadline not in (60,120,480):
@@ -768,17 +694,14 @@ def computer_tools(run: ComputerRun) -> list:
                                                 **({"shell_id":shell_id} if shell_id is not None else {})})
 
     if getattr(run, "parallel_personal_shells", False):
-        @tool
         async def computer_shell(command: str, cwd: str = ".", timeout_seconds: int = 30, shell_id: str | None = None) -> dict:
             """Run a bounded shell command in the isolated computer, optionally in a named independent foreground shell."""
             return await shell_impl(command,cwd,timeout_seconds,shell_id)
     else:
-        @tool
         async def computer_shell(command: str, cwd: str = ".", timeout_seconds: int = 30) -> dict:
             """Run a bounded shell command in the isolated computer. Use workspace-relative cwd (default .), python/python3 from the shared application environment, and installed utilities. External network is off."""
             return await shell_impl(command,cwd,timeout_seconds)
 
-    @tool
     async def computer_python(code: str, cwd: str = ".", timeout_seconds: int = 30) -> dict:
         """Execute Python in the isolated computer using the shared application packages. Use workspace-relative cwd (default .); inspect importlib.metadata for installed versions."""
         if not isinstance(code, str) or not 1 <= len(code) <= 32000 or not 1 <= timeout_seconds <= max_deadline:
@@ -786,24 +709,20 @@ def computer_tools(run: ComputerRun) -> list:
         return await execute("python.exec", {"code":code, "cwd":command_cwd(cwd),
                                               "timeout_seconds":timeout_seconds})
 
-    @tool
     async def computer_read_file(path: str) -> dict:
         """Read a workspace-relative file in the task VM; output is bounded."""
         return await execute("files.read", {"path":_path(path), "max_bytes":24000})
 
-    @tool
     async def computer_write_file(path: str, content: str) -> dict:
         """Write text into the task VM workspace. This does not publish a user artifact."""
         if not isinstance(content, str) or len(content.encode()) > 200000:
             raise ToolException("Computer text file exceeds bound")
         return await execute("files.write", {"path":_path(path), "content":content})
 
-    @tool
     async def computer_list_files(path: str = ".") -> dict:
         """List files in a workspace-relative directory of the task VM."""
         return await execute("files.list", {"path":_path(path), "max_entries":200})
 
-    @tool
     async def computer_search_files(query: str, path: str = ".") -> dict:
         """Search text inside the task VM workspace, with bounded results."""
         if not isinstance(query, str) or not 1 <= len(query) <= 500:
@@ -811,10 +730,10 @@ def computer_tools(run: ComputerRun) -> list:
         return await execute("files.search", {"path":_path(path), "query":query,
                                                "max_matches":100})
 
-    bound = [computer_shell, computer_python, computer_read_file, computer_write_file,
-             computer_list_files, computer_search_files]
+    bound = [computer_shell, computer_python]
+    if not reduced:
+        bound.extend((computer_read_file, computer_write_file, computer_list_files, computer_search_files))
     if getattr(run,"parallel_personal_shells",False):
-        @tool
         async def computer_cancel_shell(shell_id: str) -> dict:
             """Cancel an active named shell in this authorized run; never delete its workspace. A cancellation is not a rollback."""
             try:
@@ -827,8 +746,10 @@ def computer_tools(run: ComputerRun) -> list:
             return {**receipt,"ok":True}
         bound.append(computer_cancel_shell)
     from .computer_capabilities import enabled, TOOL_DESCRIPTIONS
+    bound = [tool(fn) for fn in bound]
+    rich = enabled()
     for item in bound:
-        if enabled():
+        if rich:
             item.description = TOOL_DESCRIPTIONS.get(item.name,item.description)
         if max_deadline > 60 and item.name in ('computer_shell','computer_python'):
             item.description += f' Extended namespace commands: up to {max_deadline} seconds, subject to remaining run budget. No detached background process.'

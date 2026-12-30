@@ -13,6 +13,9 @@ from uuid import UUID, uuid5
 from contextvars import ContextVar
 
 from .effect_reconciliation import EffectAttempt, digest, native_reconcilers
+from .foreground_request_contract import (
+    admission_recovery_fields, recoverable_checkpoint_turn, checkpoint_recovery_objective,
+)
 from .tool_outcomes import tool_outcome
 
 # These names are fixed server-owned capabilities, never provider descriptions.
@@ -292,7 +295,7 @@ WORKFLOW_READS=frozenset({"discover_events","discover_workflow_tools","inspect_w
 
 def personal_process_identity(name,args):
     """Match only directly mapped computer operations, not composite tool guesses."""
-    from .computer_run import _path
+    from .computer_contract import workspace_path as _path
     try:
         if name=="computer_shell":
             tool="terminal.exec"; value={"command":args["command"],"cwd":_path(args.get("cwd",".")),
@@ -326,10 +329,10 @@ def personal_process_state(rows,backend):
 async def reconcile_personal_write(db,*,owner,parent,row,args,authorize,transport):
     """Read exactly the previously requested file; never replay its mutation."""
     import hashlib
-    from .computer_run import _path
+    from .computer_contract import workspace_path as _path
     from .computer_admission import admitted_run,ComputerAdmissionPolicy
     from .computer_artifacts import verify_bytes
-    from .first_party_chat import _conversation_db
+    from .personal_dependencies import _conversation_db
     try:
         raw=args["content"].encode("utf-8")
         if len(raw)>200000 or row["foreground_request_id"]!=parent or row["state"]!="destroyed":
@@ -661,7 +664,7 @@ async def resume_one(request, *, db_factory=None):
         return {"state":"disabled"}
     from . import first_party_chat as chat
     from .native_workflows import verify_authority
-    from .execution_contract import personal_thread
+    from .runtime import read_personal_checkpoint
     if db_factory is None:
         db_factory=chat._conversation_db
     runtime=getattr(request.app.state,"agent_runtime",None)
@@ -693,7 +696,7 @@ async def resume_one(request, *, db_factory=None):
             return {"state":"idle"}
         owner,parent,cid=row["owner_id"],row["request_id"],row["conversation_id"]
         admission=decoded(row["objective_admission"])
-        fields=chat.admission_recovery_fields(admission,parent)
+        fields=admission_recovery_fields(admission,parent)
         if not fields:
             return {"state":"blocked"}
         original=fields["incomplete_resume"]
@@ -731,9 +734,8 @@ async def resume_one(request, *, db_factory=None):
                 await db.execute("""UPDATE dz_first_party_chat_requests SET recovery_operations=$3::jsonb
                     WHERE owner_id=$1 AND request_id=$2""",owner,parent,json.dumps({"state":"blocked","reason":"authority_revoked"}))
                 return {"state":"blocked"}
-            saved=await asyncio.wait_for(runtime._checkpointer.aget_tuple({"configurable":{
-                "thread_id":personal_thread(owner,str(cid))}}),timeout=5)
-            current=chat.recoverable_checkpoint_turn(saved.checkpoint.get("channel_values"),parent) if saved is not None else None
+            values=await asyncio.wait_for(read_personal_checkpoint(runtime._checkpointer,owner=owner,conversation_id=cid),timeout=5)
+            current=recoverable_checkpoint_turn(values,parent)
             response=decoded(row["response"]) or {}
             if scope.get("durable"):
                 scope["workflow_state"]=await workflow_recovery_state(db,owner=owner,cid=cid,root=root,origins=origins)
@@ -748,7 +750,7 @@ async def resume_one(request, *, db_factory=None):
             if (current is None and row["foreground_dispatch_started"] is False and
                     (decoded(row["response"]) or {}).get("pre_dispatch_recovered") is True):
                 proof={"state":"safe","reason":"authoritative_never_dispatched","operations":[]}
-            elif current is None or chat.checkpoint_recovery_objective(current,parent)!=fields:
+            elif current is None or checkpoint_recovery_objective(current,parent)!=fields:
                 proof={"state":"blocked","reason":"checkpoint_mismatch","operations":[]}
             else:
                 proof=await reconcile_operations(db,owner=owner,parent=parent,root=root,cid=cid,current=current,

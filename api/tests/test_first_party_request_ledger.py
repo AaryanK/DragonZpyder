@@ -538,6 +538,17 @@ def test_crash_recovery_checkpoint_is_exact_and_latest():
     assert recoverable_checkpoint_turn({"messages":[turn,turn]},rid) is None
 
 
+def test_foreground_contract_keeps_router_aliases_and_worker_imports():
+    from agent_platform import first_party_chat, foreground_recovery, foreground_request_contract
+
+    for name in ("_ledger_response", "admitted_objective", "admission_recovery_fields",
+                 "checkpoint_turn_id", "recoverable_checkpoint_turn",
+                 "checkpoint_recovery_objective", "checkpoint_video_quality"):
+        assert getattr(first_party_chat, name) is getattr(foreground_request_contract, name)
+    for name in ("admission_recovery_fields", "recoverable_checkpoint_turn", "checkpoint_recovery_objective"):
+        assert getattr(foreground_recovery, name) is getattr(foreground_request_contract, name)
+
+
 def test_incomplete_receipt_continuation_restores_exact_request():
     from uuid import uuid4
     from agent_platform.first_party_chat import _restore_ledger_answers

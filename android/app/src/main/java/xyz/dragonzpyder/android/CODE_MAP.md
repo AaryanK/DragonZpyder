@@ -6,11 +6,11 @@ Android source or build/test directory. Read `android/AGENTS.md` and root `AGENT
 - [`AgentRequestViewModel.java`](AgentRequestViewModel.java) — inspect source for its contract.
 - [`ApiRoutePolicy.java`](ApiRoutePolicy.java) — inspect source for its contract.
 - [`ChatPresentationState.kt`](ChatPresentationState.kt) — inspect source for its contract.
-- [`DragonApi.java`](DragonApi.java) — inspect source for its contract.
+- [`DragonApi.java`](DragonApi.java) — native API client, route policy and authenticated callbacks; retains historical Discord ticket redemption, not unused launch-readiness helpers.
 - [`DragonDesignTokens.kt`](DragonDesignTokens.kt) — inspect source for its contract.
 - [`DragonNavigationRow.kt`](DragonNavigationRow.kt) — inspect source for its contract.
 - [`GoogleCredentialLogin.java`](GoogleCredentialLogin.java) — inspect source for its contract.
-- [`MainActivity.java`](MainActivity.java) — inspect source for its contract.
+- [`MainActivity.java`](MainActivity.java) — Android lifecycle, visible Google sign-in and Compose chat/drawer; historical Discord callback receives previously created state-bound tickets. No retired dialog-history or Discord launch paths.
 - [`MarkdownDocument.java`](MarkdownDocument.java) — inspect source for its contract.
 - [`MarkdownRenderer.kt`](MarkdownRenderer.kt) — inspect source for its contract.
 - [`MathMarkup.kt`](MathMarkup.kt) — inspect source for its contract.

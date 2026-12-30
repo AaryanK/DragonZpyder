@@ -38,7 +38,7 @@ def test_fixed_preview_program_and_receipt():
 
 @pytest.mark.parametrize("case",["success","wrong_owner","stale","unconfirmed_cleanup","bad_png","input_invalid"])
 def test_owner_preview_path(monkeypatch,case):
-    from agent_platform import first_party_chat, artifacts, computer, computer_admission, computer_run
+    from agent_platform import computer_http, artifacts, computer, computer_admission, computer_run
     owner="test-owner"
     source=b"<h1>Fixture</h1>"
     fid=uuid4()
@@ -79,26 +79,70 @@ def test_owner_preview_path(monkeypatch,case):
         async def close(self):
             calls.append("cleanup")
             return case!="unconfirmed_cleanup"
-    monkeypatch.setattr(first_party_chat,"_owner",auth)
-    monkeypatch.setattr(first_party_chat,"_conversation_db",db)
-    monkeypatch.setattr(first_party_chat,"status",status)
+    monkeypatch.setattr(computer_http,"_owner",auth)
+    monkeypatch.setattr(computer_http,"_conversation_db",db)
+    monkeypatch.setattr(computer_http,"status",status)
     monkeypatch.setattr(artifacts,"get",get)
     monkeypatch.setattr(artifacts,"put",put)
     monkeypatch.setattr(computer.ScopedComputerTransport,"from_environment",classmethod(lambda cls:SimpleNamespace(personal_files=True,backend="namespace:"+"a"*32)))
     monkeypatch.setattr(computer_admission.ComputerAdmissionPolicy,"from_environment",classmethod(lambda cls:object()))
     monkeypatch.setattr(computer_admission,"ComputerAdmission",Admission)
     monkeypatch.setattr(computer_run,"ComputerRun",Run)
-    payload=first_party_chat.ComputerBrowserPreviewInput(command_id=uuid4(),artifact_id=fid,expected_sha256="a"*64 if case=="stale" else digest)
+    payload=computer_http.ComputerBrowserPreviewInput(command_id=uuid4(),artifact_id=fid,expected_sha256="a"*64 if case=="stale" else digest)
     if case in {"wrong_owner","stale","input_invalid"}:
         with pytest.raises(HTTPException) as exc:
-            asyncio.run(first_party_chat.computer_browser_preview(payload,SimpleNamespace()))
+            asyncio.run(computer_http.computer_browser_preview(payload,SimpleNamespace()))
         assert exc.value.status_code=={"wrong_owner":404,"stale":409,"input_invalid":422}[case]
         assert not calls
         return
-    result=asyncio.run(first_party_chat.computer_browser_preview(payload,SimpleNamespace()))
+    result=asyncio.run(computer_http.computer_browser_preview(payload,SimpleNamespace()))
     if case=="success":
         assert calls==["execute","cleanup","publish"]
         assert result["outcome"]=="rendered" and result["render_mode"]=="static_offline" and result["javascript_enabled"] is False
     else:
         assert calls==["execute","cleanup"] and "artifact" not in result
         assert result["outcome"]==("render_failed" if case=="bad_png" else "execution_unconfirmed")
+
+
+@pytest.mark.parametrize(("outcome","expected","cleanup"),[
+    ("returned",None,True),
+    ("admission","duplicate_or_capacity_rejected",True),
+    ("execution","execution_unconfirmed",True),
+    ("cleanup",None,False),
+])
+def test_explicit_computer_dispatch_settles_once(outcome,expected,cleanup):
+    from agent_platform.computer_http import _execute_explicit_run
+    from agent_platform.computer_run import ComputerAdmissionDenied
+    calls=[]
+    class Run:
+        async def execute(self, operation, args):
+            calls.append((operation,args))
+            if outcome=="admission":
+                raise ComputerAdmissionDenied("owner_concurrency_exhausted")
+            if outcome=="execution":
+                raise RuntimeError("not a verified result")
+            return {"ok":True}
+        async def close(self):
+            calls.append("cleanup")
+            if outcome=="cleanup":
+                raise RuntimeError("unknown cleanup")
+            return True
+    result,failure,settled=asyncio.run(_execute_explicit_run(Run(),"terminal.exec",{"command":"fixture"}))
+    assert failure==expected and settled is cleanup
+    assert result==({"ok":True} if outcome in {"returned","cleanup"} else None)
+    assert calls==[("terminal.exec",{"command":"fixture"}),"cleanup"]
+
+
+def test_explicit_computer_dispatch_cancellation_still_closes():
+    from agent_platform.computer_http import _execute_explicit_run
+    calls=[]
+    class Run:
+        async def execute(self, operation, args):
+            calls.append("execute")
+            raise asyncio.CancelledError
+        async def close(self):
+            calls.append("cleanup")
+            return True
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(_execute_explicit_run(Run(),"terminal.exec",{}))
+    assert calls==["execute","cleanup"]

@@ -15,7 +15,7 @@ import time
 from uuid import UUID
 from typing import Literal
 from urllib.parse import parse_qs, urlsplit
-from fastapi import APIRouter, Header, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -247,7 +247,7 @@ async def app_view_action(alias:str,payload:AppViewAction,request:Request):
                 or payload.tool_name in provider.interactive_action_tools):
             raise ConnectionDenied("App action not reviewed")
         if payload.conversation_id is not None:
-            from .first_party_chat import _conversation_db,_require_conversation
+            from .personal_dependencies import _conversation_db, _require_conversation
             async with _conversation_db() as db:
                 await _require_conversation(db,user=owner,conversation_id=payload.conversation_id)
         result=await prepare(manager,owner=owner,alias=alias,capability=payload.tool_name,
@@ -372,7 +372,7 @@ async def native_tool_submit(alias:str,payload:NativeToolSubmit,request:Request)
         if len(json.dumps(payload.arguments,allow_nan=False).encode())>16000:
             raise ValueError("Arguments exceed bound")
         if payload.conversation_id is not None:
-            from .first_party_chat import _conversation_db,_require_conversation
+            from .personal_dependencies import _conversation_db, _require_conversation
             async with _conversation_db() as db:
                 await _require_conversation(db,user=owner,conversation_id=payload.conversation_id)
         if permission in ("review","dynamic_review"):
@@ -429,7 +429,7 @@ async def workspace_card_action(payload:WorkspaceCardAction,request:Request):
     _app_gate()
     owner,_=await _session(request,changing=True)
     manager=_manager(request)
-    from .first_party_chat import _conversation_db
+    from .personal_dependencies import _conversation_db
     from .workspace_card_actions import lookup,operation
     from .google_workspace_mcp import endpoint
     from .mcp_broker import input_schema,schema_digest,validate_arguments,invoke_granted_mcp_tool

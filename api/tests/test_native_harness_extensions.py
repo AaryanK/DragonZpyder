@@ -888,7 +888,7 @@ def test_namespace_transport_requires_pinned_host_and_never_falls_back(monkeypat
 
 def test_computer_allocation_projection_is_owner_scoped_and_not_live(monkeypatch):
     from datetime import datetime, timezone
-    from agent_platform import first_party_chat as chat
+    from agent_platform import computer_http as chat
     seen = []
     async def owner(request, *, changing):
         assert changing is False

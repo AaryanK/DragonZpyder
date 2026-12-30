@@ -4,7 +4,6 @@ Pure functions only. No sessions, tokens or login routes are enabled.
 import base64
 import hashlib
 import hmac
-import os
 import re
 import secrets
 from dataclasses import dataclass

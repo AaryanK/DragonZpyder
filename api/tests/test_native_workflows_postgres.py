@@ -529,7 +529,7 @@ def test_mcp_action_wait_persists_without_running_model_and_blocks_unconfirmed_r
 
 
 def test_workspace_saved_state_real_postgres_concurrency_and_workflow_readback():
-    from agent_platform import first_party_chat as chat
+    from agent_platform import workspace_state
     from agent_platform.workflow_chains import ToolChain,execute_chain
     dsn=os.environ["DRAGONZPYDER_BUDGET_TEST_DSN"]
     schema="workspace_test_"+uuid4().hex
@@ -553,66 +553,66 @@ def test_workspace_saved_state_real_postgres_concurrency_and_workflow_readback()
             async with db_factory() as db:
                 await db.execute("""CREATE TABLE dz_first_party_conversations(id uuid PRIMARY KEY,owner_id text NOT NULL);
                     CREATE TABLE dz_first_party_chat_requests(owner_id text,conversation_id uuid,request_id uuid,status text);""")
-                await chat.prepare_conversation_layouts(db)
-                await chat.prepare_workspace_values(db)
+                await workspace_state.prepare_conversation_layouts(db)
+                await workspace_state.prepare_workspace_values(db)
                 await db.execute("INSERT INTO dz_first_party_conversations VALUES($1,$2),($3,$2)",cid,owner,other)
                 await db.execute("INSERT INTO dz_first_party_chat_requests VALUES($1,$2,$3,'completed')",owner,cid,rid)
-                initial=await chat._write_workspace_values(db,owner,cid,rid,path,digest,
-                    chat.WorkspaceValuesPatch(expected_revision=0,values=["1","2"]))
+                initial=await workspace_state._write_workspace_values(db,owner,cid,rid,path,digest,
+                    workspace_state.WorkspaceValuesPatch(expected_revision=0,values=["1","2"]))
                 assert initial=={"revision":1,"values":["1","2"]}
                 import hashlib,json
                 raw=json.dumps({"version":7,"type":"workspace_sheet","title":"Stable object","items":[{"label":"A","value":1},{"label":"B","value":2}]},separators=(",",":"))
                 object_digest=hashlib.sha256(raw.encode()).hexdigest()
-                await chat._write_workspace_values(db,owner,cid,rid,"0.2",object_digest,
-                    chat.WorkspaceValuesPatch(expected_revision=0,values=["1","2"],schema_json=raw))
-                object_key=await chat._workspace_value_key(db,owner,cid,rid,"0.2",object_digest)
-                object_id=chat._workspace_object_id(object_key)
-                saved=await chat._read_workspace_object(db,owner,cid,object_id)
+                await workspace_state._write_workspace_values(db,owner,cid,rid,"0.2",object_digest,
+                    workspace_state.WorkspaceValuesPatch(expected_revision=0,values=["1","2"],schema_json=raw))
+                object_key=await workspace_state._workspace_value_key(db,owner,cid,rid,"0.2",object_digest)
+                object_id=workspace_state._workspace_object_id(object_key)
+                saved=await workspace_state._read_workspace_object(db,owner,cid,object_id)
                 assert saved["schema_json"]==raw and saved["values"]==["1","2"]
-                await chat._write_workspace_values(db,owner,cid,rid,"0.2",object_digest,
-                    chat.WorkspaceValuesPatch(expected_revision=1,values=["3","4"]))
-                assert (await chat._read_workspace_object(db,owner,cid,object_id))["values"]==["3","4"]
+                await workspace_state._write_workspace_values(db,owner,cid,rid,"0.2",object_digest,
+                    workspace_state.WorkspaceValuesPatch(expected_revision=1,values=["3","4"]))
+                assert (await workspace_state._read_workspace_object(db,owner,cid,object_id))["values"]==["3","4"]
                 items=[{"request_id":rid,"path":path,"digest":digest,"expected_revision":1,"values":["8","9"]},
                        {"request_id":rid,"path":"0.2","digest":object_digest,"expected_revision":1,"values":["6","7"]}]
                 # The second target is stale; the first write must roll back.
                 with pytest.raises(HTTPException) as exc:
-                    await chat._write_workspace_batch(db,owner,cid,chat.WorkspaceBatchPatch(datasets=items))
+                    await workspace_state._write_workspace_batch(db,owner,cid,workspace_state.WorkspaceBatchPatch(datasets=items))
                 assert exc.value.status_code==409
-                first_key=await chat._workspace_value_key(db,owner,cid,rid,path,digest)
-                assert await chat._read_workspace_values(db,first_key)==initial
+                first_key=await workspace_state._workspace_value_key(db,owner,cid,rid,path,digest)
+                assert await workspace_state._read_workspace_values(db,first_key)==initial
                 # A successful batch updates both, including a no-op first value.
                 items[0]["values"]=["1","2"];items[1]["expected_revision"]=2
-                receipt=await chat._write_workspace_batch(db,owner,cid,chat.WorkspaceBatchPatch(datasets=items))
+                receipt=await workspace_state._write_workspace_batch(db,owner,cid,workspace_state.WorkspaceBatchPatch(datasets=items))
                 assert [x["values"] for x in receipt["datasets"]]==[["1","2"],["6","7"]]
-                assert (await chat._read_workspace_object(db,owner,cid,object_id))["revision"]==3
+                assert (await workspace_state._read_workspace_object(db,owner,cid,object_id))["revision"]==3
                 with pytest.raises(HTTPException):
-                    await chat._read_workspace_object(db,owner,other,object_id)
+                    await workspace_state._read_workspace_object(db,owner,other,object_id)
                 with pytest.raises(HTTPException):
-                    await chat._read_workspace_object(db,"other-owner",cid,object_id)
+                    await workspace_state._read_workspace_object(db,"other-owner",cid,object_id)
                 layout={"panels":[{"id":"chat","size":2},{"id":"work","size":3}]}
-                await chat._write_conversation_desk(db,owner,cid,chat.ConversationLayoutPatch(expected_revision=0,layout=layout))
+                await workspace_state._write_conversation_desk(db,owner,cid,workspace_state.ConversationLayoutPatch(expected_revision=0,layout=layout))
             async def concurrent(values):
                 async with db_factory() as db:
-                    return await chat._write_workspace_values(db,owner,cid,rid,path,digest,
-                        chat.WorkspaceValuesPatch(expected_revision=1,values=values))
+                    return await workspace_state._write_workspace_values(db,owner,cid,rid,path,digest,
+                        workspace_state.WorkspaceValuesPatch(expected_revision=1,values=values))
             outcomes=await asyncio.gather(concurrent(["3","4"]),concurrent(["5","6"]),return_exceptions=True)
             assert sum(isinstance(x,dict) for x in outcomes)==1
             assert sum(isinstance(x,HTTPException) and x.status_code==409 for x in outcomes)==1
             async with db_factory() as db:
-                key=await chat._workspace_value_key(db,owner,cid,rid,path,digest)
-                assert (await chat._read_workspace_values(db,key))["revision"]==2
-                assert (await chat._read_conversation_desk(db,owner,cid))["layout"]==layout
-                assert (await chat._read_conversation_desk(db,owner,other))["layout"] is None
+                key=await workspace_state._workspace_value_key(db,owner,cid,rid,path,digest)
+                assert (await workspace_state._read_workspace_values(db,key))["revision"]==2
+                assert (await workspace_state._read_conversation_desk(db,owner,cid))["layout"]==layout
+                assert (await workspace_state._read_conversation_desk(db,owner,other))["layout"] is None
                 mixed={"panels":[{"id":"chat","size":2},{"id":"c_first","size":2},{"id":"c_second","size":2}],
                     "bindings":[{"id":"c_first","request_id":str(rid),"widget_index":0,"component_id":"c_widget"},
                                 {"id":"c_second","request_id":str(uuid4()),"widget_index":0,"component_id":"c_widget"}]}
                 with pytest.raises(HTTPException) as exc:
-                    await chat._write_conversation_desk(db,owner,cid,chat.ConversationLayoutPatch(expected_revision=1,layout=mixed))
+                    await workspace_state._write_conversation_desk(db,owner,cid,workspace_state.ConversationLayoutPatch(expected_revision=1,layout=mixed))
                 assert exc.value.status_code==404
-                assert (await chat._read_conversation_desk(db,owner,cid))["layout"]==layout
+                assert (await workspace_state._read_conversation_desk(db,owner,cid))["layout"]==layout
                 for user,conv in (("other-owner",cid),(owner,other)):
                     with pytest.raises(HTTPException) as exc:
-                        await chat._workspace_value_key(db,user,conv,rid,path,digest)
+                        await workspace_state._workspace_value_key(db,user,conv,rid,path,digest)
                     assert exc.value.status_code==404
             target={"request_id":str(rid),"path":path,"digest":digest}
             chain=ToolChain.model_validate({"steps":[{"id":"read","tool":"workspace_values_get","arguments":target},
@@ -621,22 +621,22 @@ def test_workspace_saved_state_real_postgres_concurrency_and_workflow_readback()
                  "bindings":{"expected_revision":{"source":"read","path":["result","revision"]},
                              "values":{"source":"data","path":["result","value"]}}}],
                 "result":{"source":"write","path":["result","values"]}})
-            bound=chat.workspace_value_tools(owner=owner,conversation_id=cid,db_factory=db_factory,authorize=authorize,durable=True)
+            bound=workspace_state.workspace_value_tools(owner=owner,conversation_id=cid,db_factory=db_factory,authorize=authorize,durable=True)
             result=await execute_chain(chain,tools=bound,dependencies={},origin={},authorize=authorize,allow_computer=False)
             assert result["output"]==["12","34"]
             layout_chain=ToolChain.model_validate({"steps":[{"id":"read","tool":"workspace_layout_get","arguments":{}},
                 {"id":"write","tool":"workspace_layout_update","arguments":{"layout":{"panels":[{"id":"chat","size":1},{"id":"files","size":3}]}},
                  "bindings":{"expected_revision":{"source":"read","path":["result","revision"]}}}],
                 "result":{"source":"write","path":["result","revision"]}})
-            layout_tools=chat.workspace_layout_tools(owner=owner,conversation_id=cid,db_factory=db_factory,authorize=authorize,durable=True)
+            layout_tools=workspace_state.workspace_layout_tools(owner=owner,conversation_id=cid,db_factory=db_factory,authorize=authorize,durable=True)
             layout_result=await execute_chain(layout_chain,tools=layout_tools,dependencies={},origin={},authorize=authorize,allow_computer=False)
             assert layout_result["output"]==2
             async with db_factory() as db:
-                key=await chat._workspace_value_key(db,owner,cid,rid,path,digest)
-                assert await chat._read_workspace_values(db,key)=={"revision":3,"values":["12","34"]}
+                key=await workspace_state._workspace_value_key(db,owner,cid,rid,path,digest)
+                assert await workspace_state._read_workspace_values(db,key)=={"revision":3,"values":["12","34"]}
                 with pytest.raises(HTTPException) as exc:
-                    await chat._write_workspace_values(db,owner,cid,rid,path,digest,
-                        chat.WorkspaceValuesPatch(expected_revision=3,values=["0","1"],value_kind="toggle"))
+                    await workspace_state._write_workspace_values(db,owner,cid,rid,path,digest,
+                        workspace_state.WorkspaceValuesPatch(expected_revision=3,values=["0","1"],value_kind="toggle"))
                 assert exc.value.status_code==409
                 # The budget workbench is four exact conversation-bound scalar
                 # datasets, saved in the existing all-or-nothing CAS transaction.
@@ -654,7 +654,7 @@ def test_workspace_saved_state_real_postgres_concurrency_and_workflow_readback()
                     budget.append({"request_id":rid,"path":"1."+str(i),
                         "digest":hashlib.sha256(schema_json.encode()).hexdigest(),"expected_revision":0,
                         "values":values,"value_kind":kind,"schema_json":schema_json})
-                saved_budget=await chat._write_workspace_batch(db,owner,cid,chat.WorkspaceBatchPatch(datasets=budget))
+                saved_budget=await workspace_state._write_workspace_batch(db,owner,cid,workspace_state.WorkspaceBatchPatch(datasets=budget))
                 assert len(saved_budget["datasets"])==4
                 assert all(item["revision"]==1 for item in saved_budget["datasets"])
                 for item in budget:item["expected_revision"]=1
@@ -662,17 +662,17 @@ def test_workspace_saved_state_real_postgres_concurrency_and_workflow_readback()
                 # A stale unchanged scenario is a fence on the entire composite save.
                 budget[3]["expected_revision"]=0
                 with pytest.raises(HTTPException) as conflict:
-                    await chat._write_workspace_batch(db,owner,cid,chat.WorkspaceBatchPatch(datasets=budget))
+                    await workspace_state._write_workspace_batch(db,owner,cid,workspace_state.WorkspaceBatchPatch(datasets=budget))
                 assert conflict.value.status_code==409
-                budget_key=await chat._workspace_value_key(db,owner,cid,rid,"1.2",budget[2]["digest"])
-                assert await chat._read_workspace_values(db,budget_key)=={"revision":1,"values":planned}
+                budget_key=await workspace_state._workspace_value_key(db,owner,cid,rid,"1.2",budget[2]["digest"])
+                assert await workspace_state._read_workspace_values(db,budget_key)=={"revision":1,"values":planned}
                 budget[3]["expected_revision"]=1
-                saved_budget=await chat._write_workspace_batch(db,owner,cid,chat.WorkspaceBatchPatch(datasets=budget))
+                saved_budget=await workspace_state._write_workspace_batch(db,owner,cid,workspace_state.WorkspaceBatchPatch(datasets=budget))
                 assert [item["revision"] for item in saved_budget["datasets"]]==[1,1,2,1]
-                assert await chat._read_workspace_values(db,budget_key)=={"revision":2,"values":budget[2]["values"]}
+                assert await workspace_state._read_workspace_values(db,budget_key)=={"revision":2,"values":budget[2]["values"]}
                 for outsider,conversation in (("other-owner",cid),(owner,other)):
                     with pytest.raises(HTTPException) as denied:
-                        await chat._workspace_value_key(db,outsider,conversation,rid,"1.2",budget[2]["digest"])
+                        await workspace_state._workspace_value_key(db,outsider,conversation,rid,"1.2",budget[2]["digest"])
                     assert denied.value.status_code==404
         finally:
             await root.execute('DROP SCHEMA IF EXISTS "'+schema+'" CASCADE')

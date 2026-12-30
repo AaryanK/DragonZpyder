@@ -287,7 +287,7 @@ def test_dag_native_routes_parallel_recovery_and_cancel(monkeypatch):
                     assert (await status(budget))["phase_receipts"][-1]["report"]["chain_output"]==expected
                 # Real reviewed native platform write/read uses shared Personal
                 # Projects service rather than raw model-selected HTTP/SQL.
-                from agent_platform.first_party_chat import prepare_projects
+                from agent_platform.workspace_state import prepare_projects
                 from agent_platform.platform_capabilities import dag_platform_descriptors
                 monkeypatch.setenv("DRAGONZPYDER_NATIVE_MIXED_DAG_ENABLED","1")
                 monkeypatch.setenv("DRAGONZPYDER_NATIVE_DAG_PLATFORM_ENABLED","1")

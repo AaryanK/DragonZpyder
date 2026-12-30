@@ -96,7 +96,7 @@
     "evidence": "Surface/session/transport, notification consent or client-reported receipt; not independent model authority"
   },
   {
-    "source": "api/agent_platform/first_party_chat.py",
+    "source": "api/agent_platform/workspace_http.py",
     "handler": "assign_project",
     "method": "PUT",
     "path": "/v2/personal/projects/{project_id}/conversations/{conversation_id}",
@@ -168,7 +168,7 @@
     "evidence": "Surface/session/transport, notification consent or client-reported receipt; not independent model authority"
   },
   {
-    "source": "api/agent_platform/first_party_chat.py",
+    "source": "api/agent_platform/computer_http.py",
     "handler": "computer_allocations",
     "method": "GET",
     "path": "/v2/personal/computer/allocations",
@@ -176,7 +176,7 @@
     "evidence": "Computer scoped execution available; owner session inspection/reclaim not equivalent"
   },
   {
-    "source": "api/agent_platform/first_party_chat.py",
+    "source": "api/agent_platform/computer_http.py",
     "handler": "computer_browser_preview",
     "method": "POST",
     "path": "/v2/personal/computer/browser-preview",
@@ -184,7 +184,7 @@
     "evidence": "Explicit owner-selected static offline Chromium PNG; no interactive browser or live desktop parity"
   },
   {
-    "source": "api/agent_platform/first_party_chat.py",
+    "source": "api/agent_platform/computer_http.py",
     "handler": "computer_command",
     "method": "POST",
     "path": "/v2/personal/computer/command",
@@ -192,7 +192,7 @@
     "evidence": "Computer scoped execution available; owner session inspection/reclaim not equivalent"
   },
   {
-    "source": "api/agent_platform/first_party_chat.py",
+    "source": "api/agent_platform/computer_http.py",
     "handler": "computer_command_cancel",
     "method": "POST",
     "path": "/v2/personal/computer/command/cancel",
@@ -200,7 +200,7 @@
     "evidence": "Exact owner-scoped active console command cancellation, cleanup receipt required; no interactive PTY"
   },
   {
-    "source": "api/agent_platform/first_party_chat.py",
+    "source": "api/agent_platform/computer_http.py",
     "handler": "computer_reclaim",
     "method": "POST",
     "path": "/v2/personal/computer/reclaim",
@@ -208,7 +208,7 @@
     "evidence": "Computer scoped execution available; owner session inspection/reclaim not equivalent"
   },
   {
-    "source": "api/agent_platform/first_party_chat.py",
+    "source": "api/agent_platform/computer_http.py",
     "handler": "computer_sessions",
     "method": "GET",
     "path": "/v2/personal/computer/sessions",
@@ -240,7 +240,7 @@
     "evidence": "Owner title lookup and consented bounded history search; Web exact deep-link, no archive search"
   },
   {
-    "source": "api/agent_platform/first_party_chat.py",
+    "source": "api/agent_platform/workspace_http.py",
     "handler": "create_named_workspace",
     "method": "POST",
     "path": "/v2/personal/workspaces",
@@ -248,7 +248,7 @@
     "evidence": "Limited workspace layout/context primitives; CRUD, extensions, planning and membership parity incomplete"
   },
   {
-    "source": "api/agent_platform/first_party_chat.py",
+    "source": "api/agent_platform/workspace_http.py",
     "handler": "create_project",
     "method": "POST",
     "path": "/v2/personal/projects",
@@ -256,7 +256,7 @@
     "evidence": "Limited workspace layout/context primitives; CRUD, extensions, planning and membership parity incomplete"
   },
   {
-    "source": "api/agent_platform/first_party_chat.py",
+    "source": "api/agent_platform/workspace_http.py",
     "handler": "create_shared_application",
     "method": "POST",
     "path": "/v2/personal/applications",
@@ -264,7 +264,7 @@
     "evidence": "Authorized shared application tools read/write available selectively; membership/invitation/lifecycle not equivalent"
   },
   {
-    "source": "api/agent_platform/first_party_chat.py",
+    "source": "api/agent_platform/workspace_http.py",
     "handler": "delete_extension",
     "method": "DELETE",
     "path": "/v2/personal/extensions/{identifier}",
@@ -272,7 +272,7 @@
     "evidence": "Limited workspace layout/context primitives; CRUD, extensions, planning and membership parity incomplete"
   },
   {
-    "source": "api/agent_platform/first_party_chat.py",
+    "source": "api/agent_platform/workspace_http.py",
     "handler": "delete_project",
     "method": "DELETE",
     "path": "/v2/personal/projects/{project_id}",
@@ -280,7 +280,7 @@
     "evidence": "Human project management requires current owner-reviewed deletion impact and explicit digest-bound DELETE; native agent create/list has no deletion authority."
   },
   {
-    "source": "api/agent_platform/first_party_chat.py",
+    "source": "api/agent_platform/workspace_http.py",
     "handler": "delete_shared_application",
     "method": "DELETE",
     "path": "/v2/personal/applications/{app_id}",
@@ -288,7 +288,7 @@
     "evidence": "Authorized shared application tools read/write available selectively; membership/invitation/lifecycle not equivalent"
   },
   {
-    "source": "api/agent_platform/first_party_chat.py",
+    "source": "api/agent_platform/workspace_http.py",
     "handler": "extension_apply",
     "method": "POST",
     "path": "/v2/personal/extensions/{identifier}/apply",
@@ -296,7 +296,7 @@
     "evidence": "Limited workspace layout/context primitives; CRUD, extensions, planning and membership parity incomplete"
   },
   {
-    "source": "api/agent_platform/first_party_chat.py",
+    "source": "api/agent_platform/workspace_http.py",
     "handler": "extension_read",
     "method": "POST",
     "path": "/v2/personal/extensions/{identifier}/read",
@@ -320,7 +320,7 @@
     "evidence": "Memory management, preference confirmation, settings and explicit user consent have no full agent binding"
   },
   {
-    "source": "api/agent_platform/first_party_chat.py",
+    "source": "api/agent_platform/workspace_http.py",
     "handler": "get_project_attention",
     "method": "GET",
     "path": "/v2/personal/projects/attention",
@@ -328,7 +328,7 @@
     "evidence": "Limited workspace layout/context primitives; CRUD, extensions, planning and membership parity incomplete"
   },
   {
-    "source": "api/agent_platform/first_party_chat.py",
+    "source": "api/agent_platform/workspace_http.py",
     "handler": "get_project_planning",
     "method": "GET",
     "path": "/v2/personal/projects/{project_id}/planning",
@@ -352,7 +352,7 @@
     "evidence": "Goal management/inspection owner tools absent"
   },
   {
-    "source": "api/agent_platform/first_party_chat.py",
+    "source": "api/agent_platform/workspace_http.py",
     "handler": "install_extension",
     "method": "POST",
     "path": "/v2/personal/extensions",
@@ -360,7 +360,7 @@
     "evidence": "Limited workspace layout/context primitives; CRUD, extensions, planning and membership parity incomplete"
   },
   {
-    "source": "api/agent_platform/first_party_chat.py",
+    "source": "api/agent_platform/workspace_http.py",
     "handler": "invite_shared_application",
     "method": "POST",
     "path": "/v2/personal/applications/{app_id}/invites",
@@ -368,7 +368,7 @@
     "evidence": "Authorized shared application tools read/write available selectively; membership/invitation/lifecycle not equivalent"
   },
   {
-    "source": "api/agent_platform/first_party_chat.py",
+    "source": "api/agent_platform/workspace_http.py",
     "handler": "join_shared_application",
     "method": "POST",
     "path": "/v2/personal/applications/join",
@@ -384,7 +384,7 @@
     "evidence": "appearance_get/update in full profile; reduced admission and feedback differ"
   },
   {
-    "source": "api/agent_platform/first_party_chat.py",
+    "source": "api/agent_platform/workspace_http.py",
     "handler": "list_extensions",
     "method": "GET",
     "path": "/v2/personal/extensions",
@@ -400,7 +400,7 @@
     "evidence": "memory_search/consented memory; browse all and memory settings differ"
   },
   {
-    "source": "api/agent_platform/first_party_chat.py",
+    "source": "api/agent_platform/workspace_http.py",
     "handler": "list_named_workspaces",
     "method": "GET",
     "path": "/v2/personal/workspaces",
@@ -408,7 +408,7 @@
     "evidence": "Limited workspace layout/context primitives; CRUD, extensions, planning and membership parity incomplete"
   },
   {
-    "source": "api/agent_platform/first_party_chat.py",
+    "source": "api/agent_platform/workspace_http.py",
     "handler": "list_projects",
     "method": "GET",
     "path": "/v2/personal/projects",
@@ -416,7 +416,7 @@
     "evidence": "Limited workspace layout/context primitives; CRUD, extensions, planning and membership parity incomplete"
   },
   {
-    "source": "api/agent_platform/first_party_chat.py",
+    "source": "api/agent_platform/workspace_http.py",
     "handler": "list_shared_applications",
     "method": "GET",
     "path": "/v2/personal/applications",
@@ -456,7 +456,7 @@
     "evidence": "Surface/session/transport, notification consent or client-reported receipt; not independent model authority"
   },
   {
-    "source": "api/agent_platform/first_party_chat.py",
+    "source": "api/agent_platform/workspace_http.py",
     "handler": "open_extension",
     "method": "GET",
     "path": "/v2/personal/extensions/{identifier}",
@@ -464,7 +464,7 @@
     "evidence": "Limited workspace layout/context primitives; CRUD, extensions, planning and membership parity incomplete"
   },
   {
-    "source": "api/agent_platform/first_party_chat.py",
+    "source": "api/agent_platform/workspace_http.py",
     "handler": "patch_named_workspace",
     "method": "PATCH",
     "path": "/v2/personal/workspaces/{workspace_id}",
@@ -472,7 +472,7 @@
     "evidence": "Limited workspace layout/context primitives; CRUD, extensions, planning and membership parity incomplete"
   },
   {
-    "source": "api/agent_platform/first_party_chat.py",
+    "source": "api/agent_platform/workspace_http.py",
     "handler": "preview_project_deletion",
     "method": "GET",
     "path": "/v2/personal/projects/{project_id}/deletion-preview",
@@ -488,7 +488,7 @@
     "evidence": "Surface/session/transport, notification consent or client-reported receipt; not independent model authority"
   },
   {
-    "source": "api/agent_platform/first_party_chat.py",
+    "source": "api/agent_platform/workspace_http.py",
     "handler": "put_project_planning",
     "method": "PUT",
     "path": "/v2/personal/projects/{project_id}/planning",
@@ -504,7 +504,7 @@
     "evidence": "appearance_get/update in full profile; reduced admission and feedback differ"
   },
   {
-    "source": "api/agent_platform/first_party_chat.py",
+    "source": "api/agent_platform/workspace_http.py",
     "handler": "read_conversation_layout",
     "method": "GET",
     "path": "/v2/personal/conversations/{conversation_id}/layout",
@@ -512,7 +512,7 @@
     "evidence": "GenUI and workspace primitives are surface-aware; not equivalent general object/history CRUD"
   },
   {
-    "source": "api/agent_platform/first_party_chat.py",
+    "source": "api/agent_platform/workspace_http.py",
     "handler": "read_project_layout",
     "method": "GET",
     "path": "/v2/personal/projects/{project_id}/layout",
@@ -520,7 +520,7 @@
     "evidence": "Limited workspace layout/context primitives; CRUD, extensions, planning and membership parity incomplete"
   },
   {
-    "source": "api/agent_platform/first_party_chat.py",
+    "source": "api/agent_platform/workspace_http.py",
     "handler": "read_shared_application",
     "method": "GET",
     "path": "/v2/personal/applications/{app_id}",
@@ -528,7 +528,7 @@
     "evidence": "Authorized shared application tools read/write available selectively; membership/invitation/lifecycle not equivalent"
   },
   {
-    "source": "api/agent_platform/first_party_chat.py",
+    "source": "api/agent_platform/workspace_http.py",
     "handler": "read_workspace_object",
     "method": "GET",
     "path": "/v2/personal/conversations/{conversation_id}/objects/{object_id}",
@@ -536,7 +536,7 @@
     "evidence": "GenUI and workspace primitives are surface-aware; not equivalent general object/history CRUD"
   },
   {
-    "source": "api/agent_platform/first_party_chat.py",
+    "source": "api/agent_platform/workspace_http.py",
     "handler": "read_workspace_values",
     "method": "GET",
     "path": "/v2/personal/conversations/{conversation_id}/widgets/{request_id}/{path}/{digest}",
@@ -552,7 +552,7 @@
     "evidence": "Surface/session/transport, notification consent or client-reported receipt; not independent model authority"
   },
   {
-    "source": "api/agent_platform/first_party_chat.py",
+    "source": "api/agent_platform/workspace_http.py",
     "handler": "remove_named_workspace",
     "method": "DELETE",
     "path": "/v2/personal/workspaces/{workspace_id}",
@@ -560,7 +560,7 @@
     "evidence": "Limited workspace layout/context primitives; CRUD, extensions, planning and membership parity incomplete"
   },
   {
-    "source": "api/agent_platform/first_party_chat.py",
+    "source": "api/agent_platform/workspace_http.py",
     "handler": "rename_project",
     "method": "PATCH",
     "path": "/v2/personal/projects/{project_id}",
@@ -600,7 +600,7 @@
     "evidence": "Memory management, preference confirmation, settings and explicit user consent have no full agent binding"
   },
   {
-    "source": "api/agent_platform/first_party_chat.py",
+    "source": "api/agent_platform/workspace_http.py",
     "handler": "revoke_shared_invites",
     "method": "DELETE",
     "path": "/v2/personal/applications/{app_id}/invites",
@@ -608,7 +608,7 @@
     "evidence": "Authorized shared application tools read/write available selectively; membership/invitation/lifecycle not equivalent"
   },
   {
-    "source": "api/agent_platform/first_party_chat.py",
+    "source": "api/agent_platform/workspace_http.py",
     "handler": "revoke_shared_member",
     "method": "DELETE",
     "path": "/v2/personal/applications/{app_id}/members/{member_id}",
@@ -632,7 +632,7 @@
     "evidence": "Surface/session/transport, notification consent or client-reported receipt; not independent model authority"
   },
   {
-    "source": "api/agent_platform/first_party_chat.py",
+    "source": "api/agent_platform/workspace_http.py",
     "handler": "shared_application_members",
     "method": "GET",
     "path": "/v2/personal/applications/{app_id}/members",
@@ -648,7 +648,7 @@
     "evidence": "Memory management, preference confirmation, settings and explicit user consent have no full agent binding"
   },
   {
-    "source": "api/agent_platform/first_party_chat.py",
+    "source": "api/agent_platform/workspace_http.py",
     "handler": "toggle_extension",
     "method": "PATCH",
     "path": "/v2/personal/extensions/{identifier}",
@@ -656,7 +656,7 @@
     "evidence": "Limited workspace layout/context primitives; CRUD, extensions, planning and membership parity incomplete"
   },
   {
-    "source": "api/agent_platform/first_party_chat.py",
+    "source": "api/agent_platform/workspace_http.py",
     "handler": "unassign_project",
     "method": "DELETE",
     "path": "/v2/personal/projects/{project_id}/conversations/{conversation_id}",
@@ -672,7 +672,7 @@
     "evidence": "Surface/session/transport, notification consent or client-reported receipt; not independent model authority"
   },
   {
-    "source": "api/agent_platform/first_party_chat.py",
+    "source": "api/agent_platform/workspace_http.py",
     "handler": "update_shared_application",
     "method": "PATCH",
     "path": "/v2/personal/applications/{app_id}",
@@ -680,7 +680,7 @@
     "evidence": "Authorized shared application tools read/write available selectively; membership/invitation/lifecycle not equivalent"
   },
   {
-    "source": "api/agent_platform/first_party_chat.py",
+    "source": "api/agent_platform/workspace_http.py",
     "handler": "write_conversation_layout",
     "method": "PATCH",
     "path": "/v2/personal/conversations/{conversation_id}/layout",
@@ -688,7 +688,7 @@
     "evidence": "GenUI and workspace primitives are surface-aware; not equivalent general object/history CRUD"
   },
   {
-    "source": "api/agent_platform/first_party_chat.py",
+    "source": "api/agent_platform/workspace_http.py",
     "handler": "write_project_layout",
     "method": "PATCH",
     "path": "/v2/personal/projects/{project_id}/layout",
@@ -696,7 +696,7 @@
     "evidence": "Limited workspace layout/context primitives; CRUD, extensions, planning and membership parity incomplete"
   },
   {
-    "source": "api/agent_platform/first_party_chat.py",
+    "source": "api/agent_platform/workspace_http.py",
     "handler": "write_workspace_batch",
     "method": "PATCH",
     "path": "/v2/personal/conversations/{conversation_id}/workspace-values/batch",
@@ -704,7 +704,7 @@
     "evidence": "GenUI and workspace primitives are surface-aware; not equivalent general object/history CRUD"
   },
   {
-    "source": "api/agent_platform/first_party_chat.py",
+    "source": "api/agent_platform/workspace_http.py",
     "handler": "write_workspace_values",
     "method": "PATCH",
     "path": "/v2/personal/conversations/{conversation_id}/widgets/{request_id}/{path}/{digest}",

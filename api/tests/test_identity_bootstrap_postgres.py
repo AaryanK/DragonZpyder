@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from identity.sessions import (
     create_browser_session, resolve_browser_session, SessionDenied,
 )
-from agent_platform.first_party_chat import _require_conversation
+from agent_platform.personal_dependencies import _require_conversation
 
 BASE = Path(__file__).resolve().parents[1] / "identity"
 SQL = (BASE / "schema_bootstrap_manual.sql").read_text("utf-8")

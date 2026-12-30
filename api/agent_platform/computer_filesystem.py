@@ -11,7 +11,8 @@ from deepagents.backends.protocol import (
 )
 from deepagents.backends.utils import compile_grep_include_glob
 
-from .computer_run import ComputerRun, computer_receipt_error_code
+from .computer_run import ComputerRun
+from .computer_contract import computer_receipt_error_code
 
 
 WORKSPACE = PurePosixPath("/workspace")

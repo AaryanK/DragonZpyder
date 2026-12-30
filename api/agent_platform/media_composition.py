@@ -6,7 +6,7 @@ and only existing workspace paths. Validation is structural, not semantic.
 from __future__ import annotations
 
 import json
-from .computer_run import _path
+from .computer_contract import workspace_path as _path
 
 
 # The program is executed inside the sandbox, never in the API process.

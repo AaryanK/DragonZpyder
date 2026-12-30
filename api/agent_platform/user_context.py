@@ -52,27 +52,6 @@ async def rename_conversation(db, *, owner, conversation_id, title):
     return {"id":str(row["id"]),"title":row["title"]}
 
 
-async def materialize_history_messages(graph, *, owner: str, conversation_id: UUID):
-    """Read an existing graph snapshot; do not execute inference or reconstruct deltas manually.
-
-    Callers must first authorize owner and consent, and recheck both before
-    releasing results. Raw saver tuples can omit entire DeltaChannel values
-    between snapshots (including a fresh chat's messages).
-    """
-    from .execution_contract import personal_thread
-    snapshot = await graph.aget_state({"configurable": {
-        "thread_id": personal_thread(owner,str(conversation_id))}})
-    values=getattr(snapshot,"values",None)
-    if not isinstance(values,dict):
-        raise ValueError("History checkpoint unavailable")
-    if "messages" not in values:
-        raise ValueError("History messages unavailable")
-    messages=values["messages"]
-    if not isinstance(messages,list):
-        raise ValueError("History messages unavailable")
-    return messages
-
-
 @dataclass(frozen=True)
 class UserContext:
     owner: str = field(repr=False)
@@ -488,35 +467,34 @@ ACCOUNT_WORKFLOW_CONTRACTS = {
 }
 
 
-def user_context_tools(context: UserContext):
+def user_context_tools(context: UserContext, *, names=None):
+    """Bind only the server-selected account tools, retaining per-call authority."""
     from langchain_core.tools import tool
 
-    @tool("user_context_get")
-    async def get(section: ContextSection) -> dict:
+    async def user_context_get(section: ContextSection) -> dict:
         """Retrieve one relevant user context section, without credentials or raw location."""
         return await context.get(section)
 
-    @tool("user_chats_search")
-    async def search(query: str, limit: int = 10) -> dict:
+    async def user_chats_search(query: str, limit: int = 10) -> dict:
         """Find the current user's native conversations by title, not message contents.
         If a Web link is returned, use it verbatim for a clickable choice.
         Never invent a link or claim to have opened a conversation."""
         return await context.search_chats(query, limit)
 
-    tools = [get, search]
-    if context.conversation_id is not None:
+    tools = [user_context_get, user_chats_search]
+    if context.conversation_id is not None and (names is None or "user_chat_rename" in names):
         cid=UUID(context.conversation_id)
 
-        @tool("user_chat_rename")
-        async def rename(title: str) -> dict:
+        async def user_chat_rename(title: str) -> dict:
             """Set the current conversation title to 1–80 printable characters when explicitly requested by the user. No other chat can be targeted."""
             await context.authorize()
             async with context.conversation_db() as db:
                 return await rename_conversation(db,owner=context.owner,conversation_id=cid,title=title)
 
-        tools.append(rename)
-    bound=[with_workflow_contract(t,ACCOUNT_WORKFLOW_CONTRACTS[t.name]) for t in tools]
-    if context.history_reader is not None and context.memory_recall_ready:
+        tools.append(user_chat_rename)
+    bound=[with_workflow_contract(tool(fn),ACCOUNT_WORKFLOW_CONTRACTS[fn.__name__])
+           for fn in tools if names is None or fn.__name__ in names]
+    if context.history_reader is not None and context.memory_recall_ready and (names is None or "user_history_search" in names):
         @tool("user_history_search")
         async def history(query: Annotated[str,StringConstraints(strip_whitespace=True,min_length=1,max_length=400,strict=True)], limit: Annotated[int,Field(ge=1,le=5,strict=True)] = 5) -> dict:
             """Find relevant prior user statements when history recall is enabled.

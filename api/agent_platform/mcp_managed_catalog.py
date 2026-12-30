@@ -161,8 +161,11 @@ class ManagedMcpRunCatalog(McpRunCatalog):
         """Owner-scoped reviewed read candidates with explicit service identity."""
         if self.scheduled:
             return super().search(query, limit=limit)
-        # Retain the existing search query/limit validation.
-        super().search(query, limit=limit)
+        self._validate_search(query, limit)
+        # Exact reviewed workspace routes always precede ranked candidates.
+        values=self.workspace_read_routes(query)[:limit]
+        if len(values)==limit:
+            return values
         from .tool_relevance import managed_read_rank, terms, has_mutation_intent
         query_words=terms(query)
         # Service matches restrict discovery to that reviewed service, not
@@ -182,7 +185,6 @@ class ManagedMcpRunCatalog(McpRunCatalog):
         # Exact reviewed Google service identities outrank token overlap for
         # temporal agenda and inbox-list reads. A compound objective may have
         # two independent clear leaders; never pick among competing accounts.
-        values=self.workspace_read_routes(query)[:limit]
         canonical={(r["provider_id"],r["tool_name"]) for r in values}
         for index,candidate in enumerate(ranked):
             if len(values)>=limit:break
@@ -615,7 +617,6 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
     """Route reviewed actions through the common risk/approval service."""
     from langchain_core.tools import tool,ToolException
     from . import mcp_actions
-    from uuid import UUID
     if catalog.scheduled or (not entries and not live_aliases) or not mcp_actions.action_enabled():
         return []
 
@@ -1030,9 +1031,9 @@ def action_catalog_tools(catalog,entries,*,live_actions=None,live_aliases=()):
             This never mutates a resource. Use the exact connected account and resource ID.
             Reports structural checks and optional numeric expected-cell assertions, not visual approval.
             """
-            from .workspace_quality import IDS, inspect, requirements, read_arguments, resource
+            from .workspace_quality import inspect, requirements, read_arguments, resource
             from .workspace_cell_checks import validate_checks, compare_checks
-            from .workspace_results import result_object, failure
+            from .workspace_results import failure
             from .google_workspace_mcp import endpoint
             names={"docs":"read_doc","sheets":"get_spreadsheet","slides":"read_presentation"}
             try:
@@ -1329,11 +1330,10 @@ async def _managed_catalog_tools(
         raise ConnectionDenied("Invalid public MCP scope", code="mcp_policy_denied")
     if not selected_account_ids and not automatic and not public_entries:
         return []
-    active = {
-        x["connection_id"]: x
-        for x in await manager.list_connections(owner) if x["status"] == "active"
-    }
-    reviewed = reviewed_providers()
+    # Public-only discovery has no private account authority to refresh.
+    private_scope = bool(selected_account_ids or automatic)
+    active = {x["connection_id"]: x for x in await manager.list_connections(owner) if x["status"] == "active"} if private_scope else {}
+    reviewed = reviewed_providers() if private_scope else {}
     # The caller's automatic hint is only a ceiling; intersect it with the
     # new owner inventory, including scope/consent and unambiguous account.
     if automatic:
@@ -1440,13 +1440,13 @@ async def _managed_catalog_tools(
             search.metadata={**(search.metadata or {}),"dz_mcp_read_routes":routes}
             from .tool_relevance import primary_calendar_day,contact_email_query
             contact=contact_email_query(objective)
-            people_route=next((r for r in catalog.workspace_read_routes(objective) if r["service"]=="googlepeople" and r["tool_name"]=="search_contacts"),None)
-            if contact and people_route:
-                search.metadata["dz_mcp_contact_email_query"]={**people_route,"arguments":contact}
             day=primary_calendar_day(objective,client_timezone)
-            calendar_route=next((r for r in catalog.workspace_read_routes(objective) if r["service"]=="googlecalendar" and r["tool_name"]=="list_events"),None)
-            if day and calendar_route:
-                search.metadata["dz_mcp_primary_calendar_day"]={**calendar_route,"arguments":day}
+            if contact or day:
+                for route in catalog.workspace_read_routes(objective):
+                    if contact and (route["service"],route["tool_name"])==("googlepeople","search_contacts"):
+                        search.metadata["dz_mcp_contact_email_query"]={**route,"arguments":contact}
+                    if day and (route["service"],route["tool_name"])==("googlecalendar","list_events"):
+                        search.metadata["dz_mcp_primary_calendar_day"]={**route,"arguments":day}
     if attachment_route is not None:
         search=next((t for t in bound if t.name=="search_tools"),None)
         if search is not None:

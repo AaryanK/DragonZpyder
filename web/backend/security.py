@@ -1,7 +1,6 @@
 """Personal-session/CSRF enforcement shared by Mesh and realtime voice."""
 import hashlib
 import hmac
-import json
 import os
 from urllib.parse import unquote, urlparse
 
@@ -54,7 +53,3 @@ async def personal_session(request: Request, client: httpx.AsyncClient, mutating
     except (ValueError, TypeError, StopIteration):
         raise HTTPException(status_code=403, detail={"message": "Personal-only session is required"})
     return hashlib.sha256(str(current["id"]).encode()).hexdigest()
-
-
-def message_error(code, message):
-    return {"detail": {"message": message}}

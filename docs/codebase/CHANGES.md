@@ -1,5 +1,182 @@
 # Codebase change records
 
+## Repository minimal architecture: foreground admission and receipt reconciliation
+
+- `api/agent_platform/first_party_chat.py`: Share native relevance, readiness checks and owner/receipt binding arguments; construct common trusted graph arguments once while keeping voice read-only and distinct profile gates. Reuse exact recurring intent; keep separate workflow activation, original proposal, recovery claims and live owner/connector checks. Reconcile native responses with the first server-issued receipt per capability, common deterministic renderer and one native stream reset. Share durable status lookup and incomplete response transition; only finite 404 is definitive absence, not cron or event 404. Match required generated file metadata once without altering bounded owner-scoped readback and digest/revision checks.
+- `api/tests/test_first_party_chat.py`: Five foreground projection regressions for missing native receipts and finite/cron/event owner-scoped status failures; verify the incomplete response and a single native/workflow reset instead of crediting model assertions.
+- `api/tests/test_personal_knowledge.py`: Correct the real PostgreSQL history regression to use the reopened saver, not the closed original connection. Compare native hydrated messages to the actual graph snapshot and reject graph/model construction for settled history.
+- `api/agent_platform/README.md`: Describe shared graph admission and status/receipt boundaries.
+- `api/tests/README.md`: Describe the reopened delta checkpoint regression.
+- `docs/codebase/IMPLEMENTATION.md`: Record the foreground flow and retained authorization fences.
+- `docs/codebase/FILE_INDEX.md`: Update the existing foreground and history test inventory.
+
+Verification: 1,523 offline regressions passed (22 skipped; 10 subtests passed), five added projection cases passed, and all 253 PostgreSQL CI-suite tests passed on fresh disposable PostgreSQL 16. OpenAPI serialization matches the parent exactly; Ruff selected checks and documentation tests passed. `_execute_chat` shrank from 1,451 to 1,419 lines, its module from 3,953 to 3,921; cumulative branch production API Python delta is −93 lines vs develop. No paid inference, production latency measurement, merge or deployment.
+
+## Repository minimal architecture: model-free checkpoint reads and bounded context work
+
+- `api/agent_platform/runtime.py`: Add one owner-thread-derived, read-only checkpoint projection. Use the installed Deep Agents state schemas and the same LangGraph asynchronous channel hydration primitive as graph snapshots, but hydrate only messages and, for interrupted artifact evidence, files. No graph compilation, model clients or tool construction for a stable snapshot. Never substitute raw saver channel values or implement a custom delta reducer. Live snapshots with pending writes retain existing full graph task-aware readback (reuse an already-bound graph when available); committed recovery deliberately does not apply pending task writes. If the dependency layout cannot provide the native primitive, retain graph-aware readback or fail closed for a committed recovery with pending writes. This relies on LangGraph's internal hydration API; its import/layout compatibility is guarded, and upgrades require the real checkpoint parity regressions.
+- `api/agent_platform/first_party_chat.py`: After the existing authenticated conversation ownership check, history uses the model-free reader. Interrupted request recovery uses committed hydrated messages/files rather than raw saver values; the same exact request and advisory lock fences remain. Owner/consent-gated memory recall reuses the same projection. Reuse the server-local admission acceptance contract only if its original objective exactly matches the effective restored objective; select native output tools from its derived requirements only when the reduced profile can bind them.
+- `api/agent_platform/foreground_recovery.py`: Under the existing conversation lock and revalidated recovery grant, read committed hydrated messages before exact lineage, reconciliation and duplicate-effect checks. No replay or new capability authority.
+- `api/agent_platform/foreground_request_contract.py`: Exact server-derived normal/resume turn aliases are selected once, requiring exactly one matching human message with a string prompt and no later human turn; remove the second identical exact-position search and retain fail-closed recovery.
+- `api/agent_platform/user_context.py`: Retire the redundant graph-only history materializer. The chat closure still checks owner and consent and uses the common native checkpoint reader; unavailable checkpoints cannot become memory evidence.
+- `api/agent_platform/execution_contract.py`: Native publication family selection consumes already-derived artifact requirements, removes unused text-only predicate; no authorization or output-policy change.
+- `api/agent_platform/progress_guard.py`: One action fingerprint implementation, with optional observed receipts for supervisor loops, hashes only the nine most recent valid calls in the existing 80-message window (the longest actual cycle comparator). Preserve action-only specialist comparison, changing receipt progress, and external-control guards. Cost prior history groups at most once and retain the same complete groups/active turn; skip full-list duplicate-research copies unless a receipt changes; avoid classifying tiny tool receipts that cannot qualify for paging.
+- `api/agent_platform/harness_middleware.py`: Leave unchanged model requests untouched and avoid redundant message-list copies; skip action-step history scanning when the latest message is not a tool response. Keep exact model budget, receipt cache and middleware ordering.
+- `api/tests/test_personal_knowledge.py`: Real Deep Agents/MemorySaver multi-turn delta hydration, filesystem delta, owner isolation, legacy full-value checkpoints, live pending writes versus committed recovery, and no model/graph construction on stable reads. Existing PostgreSQL consent/recall test now exercises the same reader.
+- `api/tests/test_first_party_chat.py`: Assert history reader scope, existing database acquisition count, and exact admission-contract reuse versus recomputation for differing objectives.
+- `api/tests/test_first_party_request_ledger_postgres.py`: Use a schema-valid checkpoint fixture bound to the exact synthetic owner/thread so the PostgreSQL recovery contract exercises the new reader.
+- `api/tests/test_progress_guard.py`: Assert nine maximum hashes, distinct observed receipt progress, unchanged context identity, atomic incomplete groups and preservation of over-budget active turns.
+- `api/tests/test_authoring_skills.py`: Verify the production requirements-to-tool mapping directly instead of the unused wrapper; keep negative relevance examples.
+
+Verification: net 33 production API Python lines removed this increment (124 added, 157 deleted across eight files); whole cleanup branch net −61 versus develop e5a7d48. Matched 90-file provider-free regression parent 1,495 / candidate 1,498 passed, both 22 skipped and 10 subtests passed; changed-file unused/undefined-name lint and OpenAPI parity. Local no-provider microbenchmarks (seven batches, median): five-turn MemorySaver history read including full graph construction with a synthetic model on parent 80.9771 → 0.6985 ms; 40-call/65KB observation fingerprint cycle check 8.1470 → 2.0042 ms; 401-message history compaction 3.5606 → 0.2794 ms (same 121 retained messages). No model client creation included in parent benchmark; real database/production latency not measured. Disposable PostgreSQL tests require CI's DB fixture; no external inference, merge or deployment.
+
+## Repository minimal architecture: bounded checkpoint projection and MCP discovery
+
+- `api/agent_platform/first_party_chat.py`: Keep the initial owner check separate from checkpoint graph hydration; restore ready artifacts, exact ledger receipts and workflow results through one subsequent conversation connection (four acquisitions to two on the ledger-enabled history path, excluding unrelated identity/MCP operations). Preserve separate legacy-schema exception boundaries. Use the shared graph superstep limit.
+- `api/agent_platform/chat_history_projection.py`: Group at most 100 artifact references per receipt in one pass rather than scan the same list for each artifact ID. Preserve insertion order, exact digest/unique delivery-state evidence, duplicate-request ambiguity and owner-scoped ready metadata.
+- `api/agent_platform/execution_contract.py`: Check exact message identity before message type/content; avoid copying an extra current-turn suffix. Supersession, ambiguous IDs, unfinished tool calls and final checkpoint readback still fail closed.
+- `api/agent_platform/mcp_broker.py`: Share bounded query validation without ranking.
+- `api/agent_platform/mcp_managed_catalog.py`: Avoid executing and discarding generic ranking on managed foreground searches. Return exact workspace routes when they fill the limit; derive contact/calendar hints only when needed and in one route pass. Public-only catalog setup does not read private account inventory; selected/automatic accounts still refresh owner inventory and current consent, and live describe/invoke and approved actions retain independent current grants.
+- `api/tests/test_first_party_chat.py`: Exact connection acquisition count; digest mismatch, duplicate matching evidence and artifact ordering.
+- `api/tests/test_universal_mcp_catalog.py`: Public-only private-inventory exclusion, no discarded rank, invalid-query and limit fences.
+- `api/tests/test_google_workspace_mcp.py`: Exact workspace routes short-circuit without ranking and preserve compound objective order.
+
+Verification: 3 net production API Python lines removed (60 added, 63 deleted; whole cleanup branch net −28 versus develop e5a7d48). Provider-free 90-file regression: parent 1,493 passed / candidate 1,495 passed; both 22 skipped and 10 subtests passed. Local synthetic in-process median per call (seven batches per revision, no external I/O): exact turn selection (5,002 messages) 0.6071 → 0.5440 ms; artifact projection (200 receipts × 100 references) 144.5986 → 10.4275 ms; managed search (100 accounts × 20 reviewed names) 30.8508 → 16.5308 ms. These are stress-fixture measurements, not production end-to-end latency. Full graph snapshot hydration remains necessary for live pending writes and delta channels; no raw-checkpoint shortcut or new read-only graph introduced. No production deployment or inference.
+
+## Repository minimal architecture: reuse final evidence and build only admitted account schemas
+
+- `api/agent_platform/first_party_chat.py`: Derive the objective acceptance contract once and reuse its artifact requirements/structure in final acceptance. Use a single settled request-local research index across claim coverage, artifact and answer reviews, and aggregate disposition. Share the failure reconciliation/reset path; keep independent terminal conditions and notices. Recovery removes an overwritten pre-restoration structure calculation and reuses the same original objective criteria. Reduced account/shared-table tools are selected at construction; readiness, history consent, owner checks and full-profile order are preserved.
+- `api/agent_platform/execution_contract.py`: Share exact artifact-kind and single-revision structural predicates between structure evidence and authoritative revision selection. Use the same expected metrics for all candidates, avoid repeated per-file prompt parsing and repeated delivery matching. Preserve same-revision digest requirements, boolean/numeric type checks, ambiguity rejection and separate draft handling.
+- `api/agent_platform/runtime.py`: One current-turn tool-name/count projection for completed and interrupted reports. Full failure/approval counts remain independent of the bounded name lists; prior receipts are not current proof.
+- `api/agent_platform/user_context.py`: Bind only server-selected account context schemas; optional history is still consent/readiness gated, and rename remains exact owner/conversation scoped.
+- `api/agent_platform/workspace_state.py`: Construct no unselected shared-table write or durable list tool. Preserve exact full/selected tool contracts, principal revalidation, revision checks and readback.
+- `api/agent_platform/web_research.py`: Allow reuse of the settled claim index and avoid answer normalization when there's no claim evidence; compress equivalent-claim representative paths without changing deterministic representatives/conflict propagation.
+- `api/agent_platform/research_claim_review.py`: Reuse a trusted current synchronous claim index when validating inventories and aggregating disposition. Standalone validation derives current evidence; no cross-request cache.
+- `api/agent_platform/artifact_content_review.py`: Final research review uses the same trusted index while retaining exact artifact digest, independent content qualification and claim validation.
+- `api/tests/test_user_context.py`: Exact selected/full tool signatures, actual schema construction counts, no construction on empty or disabled history selection, read-only shared/durable parity and no authorization invocation during binding.
+- `api/tests/test_incident_claim_inventory.py`: Count one index build for many receipts; verify reusable snapshot parity and fresh contradiction rejection.
+- `api/tests/test_harness_v2.py`: One structural derivation, shared precomputed criteria, exact separate draft exclusion, digest mismatch and preferred-revision behavior.
+- `api/tests/test_progress_guard.py`: Completed/interrupted reports share bounded current-turn receipt names, untruncated failure counts and pending approvals.
+
+Verification: this increment removes 19 net production Python lines (153 added, 172 deleted across eight files); chat file 3,983 to 3,968, runtime 867 to 851. Whole branch net −25 production API Python lines vs develop e5a7d48. Matched 88-file provider-free regression: parent 1,439 passed, candidate 1,443 passed; both 22 skipped and 10 subtests passed. Normalized full OpenAPI identical (103 paths), exact full/reduced account and shared-table tool signatures identical, changed-source lint clean. Local alternating-process benchmark on actual functions (two runs per revision, median of run medians): selected account/shared-table schema setup, 13.716 to 7.546 ms (40 repetitions/process, seven schemas to four); research final coverage/validation/disposition, 30.537 to 3.009 ms (25 repetitions/process, 16 synthetic sources, 128 reviewed claims, eight inventories; 18 index builds to one); artifact criteria/delivery/structure/revision projection, 1.126 to 0.171 ms (40 repetitions/process, two explicit named deliverables, 30 synthetic candidates). All benchmark outputs, including tool schemas, identical. The initial benchmark fixture used mismatched manual requirements; corrected to derive actual obligations before reporting these numbers. These are local processing measurements, not real inference, PostgreSQL or production latency. Prior exact head e48e8e4 passed all ten workflows. Fresh exact-head CI required; no merge, deployment, metered inference or new permission.
+
+## Repository minimal architecture: construct only selected tools and reuse foreground controls
+
+- `api/agent_platform/computer_run.py`: Construct only selected Computer tool schemas for reduced chat; keep the full default, dynamic parallel shell/cancel pair, per-call admission and execution receipts. Snapshot the trusted profile once.
+- `api/agent_platform/computer_artifacts.py`: Reduced chat binds only import/publication, not the unused inspector, PDF or office tool schemas. Preserve the same scoped artifact implementation and errors.
+- `api/agent_platform/web_research.py`: Select the ordered visible research tool prefix before schema construction; reuse exact source/excerpt digest matching under the existing lock and evidence grant. Preserve both permissions and shared quotas.
+- `api/agent_platform/artifacts.py`: Bind only requested reduced native output types, with the same schemas, renderers and validation/error handlers; reject unsupported selection and delivery-role combinations.
+- `api/agent_platform/harness.py`: Use the selected factories while keeping full-profile schemas and tool order; reuse specialist middleware, trusted owner-pair checks and the supervisor/specialist limit map for enforcement and reporting.
+- `api/agent_platform/runtime.py`: Avoid constructing specialist model clients when the existing single-agent, read-only voice or admin graph excludes them. Other profiles retain existing model configuration and validation.
+- `api/agent_platform/first_party_chat.py`: Unify normal foreground predicates, live owner/authority binding, workflow readiness, exact workflow argument binding and cancellation polling. Skip artifact metadata connection only for a new conversation with no selected files; reuse one metadata connection otherwise. Evaluate explicit artifact intent and scheduling consent once. Preserve separate workflow admission, recovery boundaries, durable results, revalidation and error messages.
+- `api/tests/test_harness_tool_acceptance.py`: Verify exact selected-versus-full tool schemas, descriptions, error flags and actual construction counts, including the parallel shell pair.
+- `api/tests/test_first_party_chat.py`: Four metadata lookup cases distinguish new/existing conversations and selected/no selected files; assert exact read sets and database acquisition counts.
+- `api/tests/test_agent_stack_integration.py`: Verify unused specialist clients are not constructed for admin, read-only voice or single-agent profiles.
+
+Verification: 97 net production Python lines removed in this increment (203 added, 300 deleted). Foreground chat file 4,057 to 3,983 lines; harness 1,219 to 1,208. Full normalized application OpenAPI (103 paths) identical to the prior checkout. Provider-free regression: 1,135 passed, 73 skipped, nine disposable PostgreSQL cases deselected, 10 subtests passed; unused/undefined-name lint passed on the seven production files. Local alternating-process benchmark using the actual tool factories and reduced graph builder, synthetic model and transport, and memory checkpointer: median of two run medians for tool setup 41.77 to 12.75 ms (35 repetitions per process); graph construction 53.00 to 36.39 ms (25 per process). Representative setup builds seven visible schemas instead of 21 then discards none; all seven exposed schema/description snapshots matched. These are setup measurements, not provider inference, real database latency or production throughput. Prior head a93d3ea had nine successful workflows and a cancelled scoped-sandbox workflow; this increment needs fresh exact-head CI. No production merge, paid provider run, or deployment.
+
+## Repository minimal architecture: separate Computer console and readiness from chat
+
+- `api/agent_platform/computer_http.py`: Relocate six explicit Personal Computer HTTP handlers and request models. Shell and offline browser preview share one existing identity-bound scope, admission grant, one-dispatch settlement and cleanup implementation; preserve operation-specific deadlines, denial/uncertainty, namespace-only preview gate, digest and artifact publication readback.
+- `api/agent_platform/personal_status.py`: Relocate existing status and readiness helpers without granting authority; Computer and admin no longer need the chat router for readiness.
+- `api/agent_platform/first_party_chat.py`: Remove console HTTP and readiness implementations; chat now imports only its state, readiness and authority dependencies; no child router mounting.
+- `api/agent_platform/workspace_http.py`: Declare the unchanged literal Personal prefix and tags; application root mounts directly.
+- `api/main.py`: Mount chat, workspace and Computer independently at the existing public prefix and call canonical Personal readiness in admin.
+- `docs/codebase/HUMAN_CAPABILITY_PARITY.json`: Move source locations for all 45 relocated handlers; preserve every reviewed method, path, classification and evidence. Intermediate CI exposed stale source inventory; corrected without weakening static coverage.
+- `api/tests/test_computer_browser_preview.py`: Patch the actual Computer boundary and add five settlement tests including one dispatch, cleanup failures, distinct admission denial, unconfirmed execution and cancellation.
+- `api/tests/test_fastapi_gateway.py`: Patch explicit Computer authority and readiness at their actual canonical modules; preserve gateway, auth and Computer regression assertions.
+- `api/tests/test_native_harness_extensions.py`: Import explicit Computer endpoint at its canonical location; existing extension assertions retained.
+- `api/tests/test_openrouter_voice.py`: Import shared status projection directly for voice availability regression.
+
+Verification: Full normalized OpenAPI matches the pre-split application byte for byte (103 paths and all schema components); corrected route parity gate and focused tests 41 passed. Broader provider-free regression: 1,129 passed, 73 skipped, nine disposable-PostgreSQL cases deselected and 10 subtests passed. No new API operation, authority or production flag. Intermediate exact-head API CI failed on stale reviewed route inventory; independent MCP egress CI also reported proxy connection errors, which require fresh exact-head qualification. No production merge or deployment.
+
+## Repository minimal architecture: Personal authority, workspace state and HTTP adapters
+
+- `api/agent_platform/personal_dependencies.py`: New canonical Personal surface gate, authenticated browser owner, conversation DB context and owner-qualified conversation lookup. All four relocated implementations are unchanged; separate service, delegated and browser trust domains are preserved.
+- `api/agent_platform/workspace_state.py`: Own workspace models, six schema/readiness bootstraps, projects/layouts, named configuration, shared data, extension manifests, revisioned dataset operations and tool factories. Collapse six identical privilege-check loops into one, preserving query order, fail-closed denial and advisory locks. No route registration.
+- `api/agent_platform/workspace_http.py`: Own 39 existing workspace/project/extension/application HTTP operations with their original auth and readiness checks, and delegate to state. Router mounted at the same position and existing prefix; no new API contract.
+- `api/agent_platform/first_party_chat.py`: Remove 1,429 lines of unrelated domain definitions from chat. Import canonical Personal dependencies and three tool factories, include workspace HTTP router at the former route position. Core chat, ledger, recovery and execution definitions unchanged.
+- `api/admin_evidence.py`: Import conversation DB context directly from Personal dependencies for admin evidence; existing admin gate unchanged.
+- `api/admin_records.py`: Use shared DB context for four existing bounded admin record operations, preserving retention/authorization.
+- `api/service_telemetry.py`: Use the shared DB boundary for service-journal ingestion and readback; no telemetry contract changes.
+- `api/main.py`: Lifespan calls workspace state bootstraps and canonical DB directly; keep all readiness flags, ordering, schema checks and route registration.
+- `api/agent_platform/artifact_http.py`: Import Personal owner and DB directly; artifact route access checks unchanged.
+- `api/agent_platform/computer_admission.py`: Use canonical conversation DB context for existing admission configuration; quota, scope and cleanup unchanged.
+- `api/agent_platform/first_party_voice.py`: Historical voice teardown imports the shared auth and storage boundary; no route or provider change.
+- `api/agent_platform/foreground_recovery.py`: Recovery imports storage directly; exact-turn reconciliation remains with the original owners.
+- `api/agent_platform/frontend_diagnostics.py`: Owner and storage lookups import their actual dependency instead of chat; request diagnostics and bounds unchanged.
+- `api/agent_platform/mcp_actions.py`: Four scoped approval/artifact lookups import shared DB directly; approval validation, identity, scopes and effect fencing unchanged.
+- `api/agent_platform/mcp_connection_http.py`: Import DB and conversation-owner verification directly, retaining connection and reviewed action ownership.
+- `api/agent_platform/modular_voice.py`: Historical voice lifecycle imports common Personal dependencies; no rollout or teardown change.
+- `api/agent_platform/native_workflows.py`: Import owner, DB and conversation verification from the canonical dependency module; workflow dispatch and authorization unchanged.
+- `api/agent_platform/openrouter_voice.py`: Use Personal dependencies for auth and storage; retain only genuine ChatInput/chat execution dependence on chat.
+- `api/agent_platform/personal_history_http.py`: Import DB and principal checks directly, preserving history scope.
+- `api/agent_platform/product_appearance.py`: Read canonical DeskLayout from workspace state without importing the HTTP chat router.
+- `api/agent_platform/workflow_chains.py`: Read workspace models and reviewed workflow contracts directly from workspace state, no chat router import. Preserve typed schema and effect checks.
+- `api/agent_platform/workflow_providers.py`: Directly bind six workspace contract/factory lookups to state; no HTTP registration or graph construction at import time.
+- `api/tests/test_admin_evidence.py`: Patch actual shared DB factory in the existing admin journal PostgreSQL test.
+- `api/tests/test_first_party_chat.py`: Patch the canonical dependency in owner-session regression; retain identity-only session and all chat assertions.
+- `api/tests/test_first_party_request_ledger_postgres.py`: Use workspace state schema and workspace HTTP endpoints for native project interop, including distinct owner fixtures and duplicate create.
+- `api/tests/test_harness_tool_acceptance.py`: Bind shared application tools and fixtures directly from state; existing graph tests unchanged.
+- `api/tests/test_harness_v2.py`: Import workspace tool factories at canonical owner module; preserve names and schemas.
+- `api/tests/test_identity_bootstrap_postgres.py`: Import conversation owner check at canonical location for actual PostgreSQL identity isolation.
+- `api/tests/test_mcp_actions.py`: Patch actual DB dependency for exact reviewed attachment action.
+- `api/tests/test_mcp_interactive.py`: Patch actual DB boundary for reviewed owner-bound card action source.
+- `api/tests/test_native_dag_postgres.py`: Use workspace state project schema initializer in DAG fixture.
+- `api/tests/test_native_workflows_postgres.py`: Reference canonical workspace state schemas, storage helpers, batches and tools for unchanged PostgreSQL concurrency/readback tests.
+- `api/tests/test_product_appearance.py`: Use workspace state models and services. Add six schema privilege-order/failure tests and one cold-import dependency regression that verifies workflow contract lookup loads neither route nor chat/harness module.
+- `api/tests/test_project_deletion.py`: Route through dedicated workspace HTTP endpoints and patch actual authority, state readiness and DB adapters; exact delete preview and ownership tests retained.
+- `api/tests/test_workflow_reference_contract.py`: Bind and patch real workspace state factories/readback helpers for exact durable values tests.
+
+Verification: All 208 original top-level function/class definitions exist exactly once; normalized ASTs unchanged except six schema bootstraps' shared privilege-check helper. Full app OpenAPI (103 paths, all methods and schema components) byte-equivalent after fixed Python hash seed JSON normalization. Import-only fresh-process experiment (same Python/dependencies, three runs each): workspace workflow contracts parent 617/465/539 ms vs candidate 425/416/461 ms; loaded modules 552 to 539, now neither chat router nor workspace HTTP nor harness imported. This is isolated import latency, not an end-to-end latency claim. Focused provider-free regression 164 passed, 1 skipped, 10 subtests; all six permission failure checks and import isolation verified. Identical 85-file broader offline suite: 1,109 parent vs 1,116 candidate passed (seven new cases); 73 skipped and nine unguarded disposable-PostgreSQL tests deselected on both. Those nine fail in both without DRAGONZPYDER_BUDGET_TEST_DSN and require the real database CI job. Previous exact PR #522 head 4646d16 passed all ten official workflows. Final exact-head CI and disposable PostgreSQL qualification required; no paid calls, deployed or production gate changes.
+
+## Repository simplification: unused production API imports and bindings
+
+- `api/admin_metrics.py`: Remove unused datetime/timezone imports; metric aggregation unchanged.
+- `api/agent_platform/artifact_http.py`: Remove unused uuid4 and asyncpg imports; owner-bound artifact routes and existing database factory unchanged.
+- `api/agent_platform/computer_admission.py`: Remove unused Decimal and ScopedComputerTransport imports; trusted grant, accounting and allocation checks unchanged.
+- `api/agent_platform/external_callers.py`: Remove two unused local _redact imports; active redact_delegation behavior remains.
+- `api/agent_platform/external_workflows.py`: Remove unused hmac, CallerProfile, ChainRejected, ChainOutcomeUnconfirmed and two local _redact imports; delegated authorization, failure handling, bearer redaction and workflow persistence unchanged.
+- `api/agent_platform/file_skills.py`: Remove unused host json import; embedded sandbox skill programs remain byte-identical.
+- `api/agent_platform/first_party_chat.py`: Discard unused ComputerAdmissionDenied exception binding; same duplicate/capacity rejection response.
+- `api/agent_platform/fish_realtime_transport.py`: Remove unused asr_audio import; active ASR/TTS transport and protocol framing unchanged.
+- `api/agent_platform/fish_voice_policy.py`: Remove unused sha256 and UUID imports; voice admission, limits and policy unchanged.
+- `api/agent_platform/gateway_protocol.py`: Discard unused image-validation exception binding; same rejected-invalid-image behavior.
+- `api/agent_platform/hatchet_library_events.py`: Remove unused datetime and timezone imports; event and outbox dispatch behavior unchanged.
+- `api/agent_platform/jobs.py`: Discard unused HTTPError binding; same private API failure response.
+- `api/agent_platform/local_monitor.py`: Remove unused timedelta import; monitor timestamps, polling and evidence unchanged.
+- `api/agent_platform/mcp_actions.py`: Discard unused approval_view result, explicitly retaining the entire integrity-validation call before dispatch, including all failure boundaries.
+- `api/agent_platform/mcp_connection_http.py`: Remove unused Header import; existing owner/session resolution, callback and HTTP routes unchanged.
+- `api/agent_platform/mcp_durable_grants.py`: Remove unused UUID import; durable grant checks and scope unchanged.
+- `api/agent_platform/media_tools.py`: Remove unused httpx import and publication-exception binding; same media admission, blocked state and publication receipt.
+- `api/agent_platform/native_workflows.py`: Remove unused local artifacts import; active capture_artifact_inputs, scope enforcement and plan validation retained.
+- `api/agent_platform/office_package_editor.py`: Remove unused BadZipFile import; existing package parsing and error handling retained.
+- `api/agent_platform/personal_bridge.py`: Remove unused hashlib import; existing digest, auth and execution bridge behavior unchanged.
+- `api/agent_platform/workspace_authoring.py`: Remove unused re import; authoring validation and output unchanged.
+- `api/agent_platform/workspace_quality.py`: Remove unused re import; structural/quality validation unchanged.
+- `api/identity/browser_authorize.py`: Remove unused urlencode import; identity authorization, PKCE and consent unchanged.
+- `api/identity/password_login.py`: Remove unused dataclass, datetime and timezone imports; password checking and session issuance unchanged.
+- `api/identity/passwords.py`: Remove unused os import; password hashing, validation and verification unchanged.
+- `api/identity/tokens.py`: Remove unused json import; signing, token validation and parsing unchanged.
+- `api/provider_gateway.py`: Remove unused OpenTelemetry extract import; active trace propagation and accounting unchanged.
+
+Verification: repository-wide static unused-binding scan, cross-module qualified and imported name scan, and exact AST comparison of all 27 edited modules after removing only the 36 identified unused import names and five unused bindings. The MCP approval validation call remains executed; no external route, schema, scope, dependency version or live workflow changes. Ruff F401/F841 production API, Web backend and sandbox runner clean. Identical provider-free 97-file API suite on baseline and candidate: 1,529 passed, 34 environment-dependent skips, 10 subtests passed each. The merged Web frontend production build and 66/66 unit tests passed; existing Vite chunk-size warning remains.
+
+## Repository simplification: align Android navigation regression with existing review route
+
+- `android/app/src/androidTest/java/xyz/dragonzpyder/android/NativeNavigationDrawerTest.kt`: The old assertion expected Approvals to be absent whenever legacy actions were disabled, contradicting the existing native action review route added in 619b04b8 (December 15). Assert visibility and exactly one approval callback with no conversation selection, reopen the drawer, then retain independent Activity availability and selected-conversation search checks. No production UI, route, authorization or legacy action behavior changes.
+
+Verification: original cleanup SHA b5d26eb Android APK instrumentation failed specifically on the obsolete Approvals absence assertion (32/33 passed; API 36); existing NativeChatView and MainActivity production paths are present on both original and current develop, independent of cleanup removals. Local Android SDK unavailable; require the complete APK workflow including both emulator configurations. Integrated #523 provider-free checks: 178 API/harness passed, 12 environment-dependent skipped; 36 Node runner passed, 4 PostgreSQL skipped; 17 Python runtime unit tests passed. Documentation gate and exact tree verification passed. Earlier pre-merge baseline-matched local offline suite: 1,566 vs 1,570 passing executions, 34 environment-dependent skips on each side (not unique case counts). No paid inference or deploy.
+
+## Repository simplification: integrate landed Computer runtime (#523)
+
+- `api/agent_platform/computer_contract.py`: Apply the incoming output-limit, launch-failure and confirmed-cancellation receipt classification to the extracted canonical implementation; preserve the fail-closed cancellation distinction when either marker is absent or false.
+- `api/agent_platform/computer_run.py`: Merge the landed concurrent Personal shell, admission, cancellation, typed receipt, and tool-schema changes while preserving the shared contract compatibility aliases. No duplicate classifier or workspace path parser.
+- `api/tests/test_computer_readiness.py`: Retain incoming regression cases and assert that all directly imported classifier consumers agree on output/launch failures, confirmed cancellation and unconfirmed cleanup.
+- Both parent change histories and file inventory are retained. All remaining #523 runtime, storage, namespace, scoped admission, Web preview, and qualification changes are incorporated through the merge parent; no rollout flag or production deployment is changed.
+
+Verification: exact incoming classifier AST, shared alias regression, merged-source index and documentation gate; provider-free regression and official image qualification required. Prior cleanup candidate b5d26eb passed nine of ten official workflows; Android APK failed its existing Approvals visibility assertion. That result is not qualification of the merged candidate.
+
 ## 2026-12-29 — Exact harness to namespace qualification
 
 - `.github/workflows/cpu-workstation.yml`: Run a test-only actual signed Computer HTTP service and disposable PostgreSQL on an internal Docker network, retaining existing guest kernel and image qualification.
@@ -65,6 +242,113 @@
 - `apps/sandbox_runner/test_runtime_expansion.py`: Test exact small output, bounded output flood, launch errno, sealed descriptors, syntax diagnostics and Landlock failure behavior.
 - `apps/sandbox_runner/multishell_qualification.mjs`: Qualify ten concurrent independent namespaces, two physical UIDs, shared authorized workspaces, virtual UID, and selective timeout in disposable image CI.
 
+
+## Repository simplification: obsolete broker, speech and Web wrappers
+
+- `api/agent_platform/operly_broker.py`: Remove unreferenced verified_operly_wrapper_context (42 lines including separators). No route, call site, CLI or test imports it; the actual canary uses readonly_tools with its original trusted URL/lease validation, bounded discovery/invocation, provider-side live reauthorization and fail-closed result handling. No Operly authority or executable operation removed.
+- `api/agent_platform/voice_presentation.py`: Remove unused speech_input and its only callee speech_phrases (21 lines). Preserve spoken_text, PhraseBuffer and the tested conservative provisional speech policy; actual provider and preview bindings unchanged.
+- `web/backend/security.py`: Remove unused message_error wrapper and json import (5 lines). Shared actual same-origin, CSRF, Personal session and existing HTTPException responses unchanged.
+- `web/tests/test_mesh_image_generation.py`: Isolate the mock provider's model catalogue cache with monkeypatch. Repository-order pytest previously failed because a prior mock populated the production-shaped module cache; CI's explicit order already passed. No production cache change.
+
+Verification: repository-wide exact-name scan shows no remaining executable references to deleted helpers. All retained function/class ASTs in the three source modules identical. Ruff F401/F841 clean. API voice/Operly/harness regressions: 102 passed and one disposable-PostgreSQL case skipped both before and after. Web Python suite: original default discovery order 54 passed/1 failed (image catalogue); individual image test and CI order passed. After fixture isolation, 55/55 pass in both default discovery and exact CI order. No paid calls or production change. Explicit workflow registry compatibility projection reviewed_registry remains pending dependent-client retirement evidence.
+
+
+## Repository simplification: unreachable Android compatibility UI
+
+- `android/app/src/main/java/xyz/dragonzpyder/android/MainActivity.java`: Delete five unreferenced or transitively unreachable methods: startDiscordSignIn, startBrowserProvider, startLegacyDiscordSignIn, navRow and showHistory (56 lines). The current login/signup tests intentionally expose only Google; active conversation navigation uses NativeChatView/DragonNavigationRow and open. No manifest, OAuth intent entry, state/PKCE callback validation, redemption, account isolation, or navigation action changed.
+- `android/app/src/main/java/xyz/dragonzpyder/android/DragonApi.java`: Remove the two package-private readiness probes browserProviderAvailable and discordMobileAvailable (13 lines) whose only callers were the deleted launch paths. Keep both first-party and legacy ticket redemption and all other route/authentication behavior.
+
+Verification: repository-wide exact-name and reflection/XML callback search found no remaining executable references. Tree-sitter Java parses all tracked Android Java files; both edited classes parse before/after and every retained method/constructor/field declaration is byte-identical. Existing instrumented ProviderSignInUiTest asserts only Google visible on login/signup and only Discord callback registered; NativeNavigationDrawerTest covers the active drawer and conversation navigation. Existing two Python APK alignment fixture tests pass (not an APK build). Android SDK/Gradle and javac unavailable locally; exact-commit APK, lint, unit and both API 36/API 26 emulator tests must qualify in the existing Android APK PR workflow. No Android release, production flags or deployment.
+
+
+## Repository simplification: private gateway service authentication boundary
+
+- `api/auth/service.py`: Move exact caller_identity and admin_authorized implementations out of the composition root. Preserve route restriction and feature gate for the dedicated agent token, legacy and configured app resolution, length and constant-time checks, and independent admin secret. No browser, OIDC or delegated authority is inferred.
+- `api/main.py`: Import the existing names for gateway routes and compatibility; delete the unused authorized(request) boolean wrapper, with no tracked executable references, registered route or import. Keep worker-specific checks, route gates, inference, admin API and error behavior unchanged.
+- `api/tests/test_fastapi_gateway.py`: Add direct compatibility and trust-domain separation regression for spoofed client header/cookie, app and legacy bearers vs admin, dedicated agent route scope, separate admin bearer and malformed app configuration.
+
+Verification: the two moved functions and every remaining main.py function/class/route AST are identical; the standalone service module imports without the gateway or browser identity resolver. Parent 134 passed/10 disposable-PostgreSQL skips; after 135 passed/same 10 skipped across eight gateway, identity/session, usage and admin suites. CI-required pytest-asyncio installed in disposable local test environment only. Ruff F401/F841 clean in new module. No credential, gate, endpoint, database, deployment or production setting changed; official CI pending.
+
+
+## Repository simplification: shared Computer path and receipt contract
+
+- `api/agent_platform/computer_contract.py`: Relocate exact physical workspace path normalization, fixed receipt error/hint classifications and the transfer failure exception. Canonical workspace_path replaces the private spelling while preserving return/error behavior; the module neither allocates nor accesses files.
+- `api/agent_platform/computer_run.py`: Re-export old _path, receipt classification and failure class names, retain unchanged run/dispatch/tool definitions and diagnostic logger. Remove unused typing.Any import (no tracked consumers).
+- `api/agent_platform/computer_artifacts.py`: Import receipt and path helpers directly; ComputerRun remains the authorized transport.
+- `api/agent_platform/computer_filesystem.py`: Import receipt classifier directly; retain the admitted filesystem backend.
+- `api/agent_platform/effect_reconciliation.py`: Import the path validator directly for reconciliation; no changed effect evidence or retry.
+- `api/agent_platform/foreground_recovery.py`: Use the same validator directly in both recovery paths; owner, checkpoint and dispatch fencing remain unchanged.
+- `api/agent_platform/media_composition.py`: Import the same validator without importing the run lifecycle; sandbox media program and bounds unchanged.
+- `api/tests/test_computer_readiness.py`: Verify old imports and direct consumers share the same exact implementation/class identity.
+- `.github/workflows/scoped-sandbox-runner.yml`: Include the new Computer contract path in the existing PR runner qualification filter; no change to isolation checks or deploy behavior.
+
+Verification: parent 403 passed/12 disposable-PostgreSQL skipped; after move 404 passed/same 12 skipped (one new compatibility test), across ten Computer, artifact, media, workflow, gateway, ledger and harness suites. Three relocated definitions are AST-identical except the canonical path name; fixed maps and all other run definitions unchanged. Contract import loads neither lifecycle nor transport. Ruff F401/F841 clean in contract and run. Existing sandbox runner npm test: 32 passed/3 PostgreSQL-only skipped; Python runtime expansion: 8 passed. Preserve both configured namespace snapshot rollback and Railway-VM compatibility paths, which remain referenced and qualified by tests. No live allocation, deploy, or provider spend authorized. Exact-commit CI pending.
+
+
+## Repository simplification: graph middleware ownership
+
+- `api/agent_platform/harness_middleware.py`: Relocate seven unchanged factories for the run-local pure discovery cache, inference-only compaction, early gateway summary, correlated dispatch, adaptive output schedule, compact action step and bounded inference recovery. The module has no graph builder, checkpoint ownership or independent capability grants.
+- `api/agent_platform/harness.py`: Keep the previous import names as compatibility exports; both graph builders, specialist middleware order, capability gates, configured budgets, retry and no-replay behavior are unchanged.
+- `api/tests/test_harness_v2.py`: Verify all seven compatibility names resolve to their single implementation.
+
+Verification: all seven moved function ASTs, both graph builders and all other existing definitions remain identical. The new module imports without loading the graph builder or Deep Agents. Ruff F401/F841 clean. Parent six provider-free suites: 150 passed; after relocation, 151 passed including the new compatibility test. Two additional parent PostgreSQL restart cases could not run without DRAGONZPYDER_BUDGET_TEST_DSN; exact-commit CI qualification pending. Harness builder 1,522 to 1,206 lines; moved code is not counted as deleted.
+
+
+## Repository simplification: retire unused modular browser voice adapter
+
+- `web/frontend/src/modular-voice.js`: Delete the unused 25-line LiveKit browser adapter. No tracked executable consumers, glob discovery, explicit build input or asset-copy path exists. Keep all canonical voice client paths and historical API teardown/expiry paths.
+- `web/frontend/package.json`: Remove the direct livekit-client dependency; no remaining source imports it.
+- `web/frontend/package-lock.json`: Regenerate the lock after removal; 209 to 195 package entries, removing the 14 orphaned entries, including livekit-client. No additions, retained package version, resolution or integrity changes; only the retained jose peer marker changes.
+
+Verification: fresh npm ci, production build and 66/66 frontend tests pass; all 68 generated files have byte-identical SHA-256 manifests on the same local Node toolchain. npm ls confirms livekit-client is absent. Backend room reconciliation, historical schema/migrations and Python livekit-api remain untouched. Official browser CI and live device tests remain pending.
+
+
+## Repository simplification: shared foreground request contract
+
+- `api/agent_platform/foreground_request_contract.py`: Extract seven unchanged helpers for server-owned objective lineage, exact checkpoint turn identity, committed receipt projection and recovery quality evidence. No storage, authority or dispatch function moved; all existing validation and bounds remain.
+- `api/agent_platform/first_party_chat.py`: Import the same helpers under their prior in-process names; preserve router paths, ledger SQL, checkpoint-derived recovery and response behavior.
+- `api/agent_platform/foreground_recovery.py`: Import the shared objective/checkpoint validators directly rather than through the HTTP router. Existing advisory locking, owner checks, session revalidation, recovery proof and successor dispatch are unchanged.
+- `api/tests/test_first_party_request_ledger.py`: Verify that compatibility aliases and foreground worker imports resolve to the single implementation while preserving all existing exact-request and recovery tests.
+
+Verification: parent 187 passed / 21 disposable-PostgreSQL skipped; after relocation 188 passed / the same 21 skipped (one new alias test). All seven function ASTs are identical, and all other router nodes differ only by the shared import. The new contract imports without loading the HTTP router or recovery worker. Official exact-tree CI and PostgreSQL qualification pending.
+
+
+## Repository simplification: dependency overlay and generated directories
+
+- `.gitignore`: Ignore generated node_modules directories in all Node packages, including the 323 MB local frontend install. No tracked source or lockfile removed; dist and build remain ignored.
+- `api/requirements-agent.txt`: Remove 14 exact duplicate package declarations already inherited through -r requirements.txt. Preserve the stricter Deep Agents floor and optional Mem0 declaration, all base constraints and feature gates. The unique expanded requirement set is identical before and after; no package is removed from the effective install.
+
+Verification: normalized expanded declarations 47 to 33 with the exact same 33 unique constraints; pip dry-run resolves the overlay; git check-ignore confirms generated dependencies for frontend, web and sandbox runner. Web production build and 66 static/unit tests passed on the unchanged Web source before the ignore change (local Node 24; official CI uses its configured version).
+
+
+## Repository simplification: unused execution-local bindings
+
+- `api/agent_platform/computer_artifacts.py`: Remove five unused function-local imported names from selected-document qualification and durable repair. Keep the same module imports, renderer/repair dispatch, readbacks, authorization, storage and quality gates.
+- `api/agent_platform/harness.py`: Remove the unused local stress-mode calculation in specialist_specs and redundant web_search import (scoped_research_tools remains). The actual supervisor stress-mode flag checks, model/tool budgets, research gate and specialist limits are unchanged.
+- `api/agent_platform/mcp_managed_catalog.py`: Remove unused local UUID, IDS and result_object imports without changing the same-module imports, reviewed action schemas, approval, live account or result verification.
+
+Verification: Ruff F401/F841 clean in all three touched files; identical 251 passed / 8 PostgreSQL-only skipped across seven harness, MCP and artifact regression suites before and after. No inference spend, production flag or deployment; official integrated CI and the skipped PostgreSQL cases remain pending.
+
+
+## Repository simplification: duplicate retired goal documentation
+
+- `api/agent_platform/GOAL_CONTROLLER.md`: Remove the byte-identical duplicate of `api/agent_platform/PERSONAL_GOALS.md`, which retains all five lines of historical compatibility guidance. Update both maintained navigation lists; keep prior dated change records intact. Exact tracked search found only inventory and historical-record references. No scheduling, goal, graph, migration or runtime code removed.
+
+
+## Repository simplification: committed chat history projection
+
+- `api/agent_platform/chat_history_projection.py`: Extract the four unchanged history projection helpers from first-party chat; preserve exact committed-request and answer ambiguity handling, bounded user-visible receipt data, ready-artifact allowlist and privacy filters. Inputs must already be owner-scoped; no authentication, DB access, inference, tool execution or authority added.
+- `api/agent_platform/first_party_chat.py`: Keep the same native HTTP route, owner checks, ledger queries, calls and private compatibility names while delegating projection to the dedicated module.
+- `api/tests/test_first_party_chat.py`: Assert the old module names are aliases of the new projection functions; retain existing exact-match, privacy, ready-file, progression and recovery fixtures.
+
+Verification: 10 selected history cases passed on the parent checkout; AST equality of all four moved definitions and all other router nodes; 198 tests passed and one PostgreSQL-dependent case skipped across first-party chat, ledger, authentication dependencies and titles after the move. Full official CI and deployed qualification remain pending. No provider calls or production changes.
+
+
+
+## Repository simplification: retired title-matching helpers
+
+- `api/agent_platform/conversation_titles.py`: Remove the unreferenced private `_lexically_grounded` and its sole dependency `_topic_words`. Current title review uses the existing shape, length, normalization and privacy checks, not lexical overlap. Exact tracked-repository search found no outside callers (including tests, docs and configuration). No change to the active validation, ownership, metering or persistence fences.
+- Verification: static AST equivalence after excluding the two removed definitions; focused provider-free title behavior and syntax checks; maintained documentation gate. Full API and PostgreSQL CI remain required before merge.
 
 ## Lean Computer startup and bounded native document dispatch
 

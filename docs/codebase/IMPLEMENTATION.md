@@ -1,6 +1,10 @@
 # Implementation and execution flows
 
+Checkpoint and managed MCP simplification: owner-checked history, consented prior-conversation recall and interrupted recovery share one native checkpoint reader. Stable snapshots hydrate Deep Agents message/file channel schemas through LangGraph’s channel hydration primitive without a full agent graph or model. Live pending writes fall back to existing task-aware graph readback; committed recovery excludes pending writes. No raw tuple shortcut or custom reducer. The ledger and workflow projections share one subsequent owner-scoped database connection. Foreground acceptance criteria are reused only for an identical original objective; cycle detection hashes at most the nine relevant suffix calls and history compaction costs each candidate group once. Artifact delivery-state metadata is selected in one bounded grouping pass with the existing digest/ambiguity rules. Managed foreground search avoids discarded generic ranking, skips ranking when exact workspace routes fill the limit, and skips private inventory only for exclusively public setup. All authority and final checkpoint readback gates remain.
+
 ## Lean Computer startup and bounded native document dispatch
+
+The shared [Computer contract](../../api/agent_platform/computer_contract.py) normalizes physical workspace paths and classifies authenticated runner receipts, separate from [run admission/dispatch](../../api/agent_platform/computer_run.py). Artifact, filesystem, media and recovery callers consume it directly. Compatibility imports remain in the run module; neither this contract nor its use widens scope, grants local access, or retries uncertain effects.
 
 Explicit authenticated reduced foreground output obligations can expose `create_text_artifact`, `create_document_artifact`, or both according to requested formats. The existing bounded renderer supports PDF, DOCX, XLSX and PPTX and rechecks the owner before render and publication; readback and structural quality evidence remain authoritative. Computer stays lazy and available for real execution, unsupported formats/layouts and workspace changes. This is not a universal classifier or proof of production model choice.
 
@@ -271,6 +275,16 @@ React page / workspace request service
 
 Start at [first_party_chat.py](../../api/agent_platform/first_party_chat.py): `ChatInput`, `_owner`, `_require_conversation`, `_fingerprint`, `_chat_owned`, `_execute_chat`, `_invoke_cancellable`, `_stream_agent`. Exposed route decorators cover status/session, goals, conversation messages, request status/cancel, chat and chat/stream. Ledger enablement and checkpoint availability are distinct gates. [request ledger migration](../../api/agent_platform/migrations/20261125_first_party_request_ledger.sql) and [ledger tests](../../api/tests/test_first_party_request_ledger.py) are the next stops. [personal_history_http.py](../../api/agent_platform/personal_history_http.py) is the separate history surface; inspect it for archived history changes. Do not route new Personal work through legacy Operly authentication merely because compatibility paths remain.
 
+[foreground_request_contract.py](../../api/agent_platform/foreground_request_contract.py) is the shared server-owned request/checkpoint contract. It validates admitted objective lineage, derives exact turn IDs, projects committed receipt fields and reconciles quality evidence against already-verified bytes. Normal chat and the [foreground recovery worker](../../api/agent_platform/foreground_recovery.py) call the same functions; neither module delegates authorization or storage decisions to the contract.
+
+The conversation messages route still obtains authenticated owner-scoped checkpoints, committed ledger receipts and ready-file metadata in first_party_chat.py. [chat_history_projection.py](../../api/agent_platform/chat_history_projection.py) is the read-only presentation boundary for exact answer restoration and bounded artifact, source and progress evidence. It does not query storage or admit execution; ambiguous matches retain the existing restrictions.
+
+Before building the graph, chat skips empty artifact metadata reads for a new conversation, but preserves cipher validation, selected-file ownership and prior-conversation metadata reads. The foreground dispatcher reuses a live owner-authority check across native capability bindings and shares direct workflow argument assembly while retaining each trigger's own admission and consent conditions. It constructs common admitted harness parameters once, checks configured media readiness once during admission, projects native results from the first server receipt per capability using the direct renderer, and shares durable status lookup/error classification without merging trigger semantics. Read-only voice retains its separate capability-free binding. The definitive finite 404 differs from uncertain cron/event outcomes; owner, exact proposal, session, recovery-claim and provider authority checks remain independent. Required generated-file matching is computed once per settled metadata snapshot. Recovery/delegation polling still revalidates before execution, during wait and on completion; cancellation settles the task before returning.
+
+The harness selects allowed tool profiles before constructing the Computer, publication, research and native-output schemas. Reduced and full profiles retain their existing tool schemas and order. Runtime avoids specialist model construction for profiles that never bind them. These remove setup work, not authorization, storage or tool execution boundaries. See the current [change records](CHANGES.md) for local measured setup cost and test limits.
+
+Final foreground acceptance and interrupted-request recovery reuse the original objective contract's existing artifact criteria. The structure projection and revision selector share one same-file, digest-bound predicate, not a union of partial drafts. After graph settlement the synchronous research coverage, artifact/answer review and aggregate disposition checks use the same current claim index; no cross-turn or global caching. The account/shared-table binders similarly build only the authorized selected tool schemas. See the [change records](CHANGES.md) for controlled before/after processing benchmarks and limitations.
+
 ## Native renderer reliability
 
 PDF embeds DejaVu where installed and explicitly rejects uncovered glyphs;
@@ -386,6 +400,8 @@ reports the observed gateway subtotal and missing costs, not a settled total.
 
 ## Inference failure recovery
 
+[harness_middleware.py](../../api/agent_platform/harness_middleware.py) owns the run-local middleware factories for discovery caching, context compaction, correlated tool dispatch, output sizing and bounded provider recovery. [harness.py](../../api/agent_platform/harness.py) retains graph construction, capability gates and exact middleware ordering. Existing import names are compatibility exports.
+
 The supervisor middleware may retry a classified transient provider invocation
 once under the same gateway identity and deadline, without replaying tools.
 Exhausted first-party provider failures use exact-turn checkpoint recovery,
@@ -453,7 +469,7 @@ Once `/dz/status` establishes routing, signed-out `/app` goes directly to `/logi
 
 ## Modular streaming voice
 
-Historical modular LiveKit/Deepgram voice is retired in this review branch. Existing provider-room teardown and expiry reconciliation remain; no new modular admission or transcript dispatch. OpenRouter is the only native session path.
+Historical modular LiveKit/Deepgram voice is retired. The unused browser adapter and its npm dependency have been removed. Existing provider-room teardown, expiry reconciliation, API dependency and historical migrations remain; no new modular admission or transcript dispatch. The browser uses the canonical session contract.
 
 ## OpenRouter-only voice (preferred gated transport)
 
@@ -694,7 +710,13 @@ Operator-supplied Hatchet inspection reports 19 successful and 6 failed legacy r
 
 Remove the Personal wake/controller module and legacy schedule/execute functions from graph and goal modules. Preserve schema definitions for isolated fixture setup and existing records; status/cancellation no longer execute schema DDL or depend on retired scheduling flags. Both legacy binding modes expose only historical tools. Historical graph integrity, signed account validation and cross-owner isolation retain regression coverage. Native workflow authority and existing historical record states are unchanged. No deployment or live migration; recheck scheduler immediately before coordinated rollout.
 
+## Android compatibility cleanup
+
+The Android sign-in/signup UI exposes Google, not Discord. The unused outgoing Discord launcher chain and readiness APIs are removed; the manifest callback, single-use state/PKCE verification, ticket redemption methods and server endpoints remain for historical compatibility. Conversation browsing continues through the Compose drawer and existing open/read flow, not the former dialog or TextView navigation row.
+
 ## Canonical request authentication extraction (ported from #300)
+
+Operator-issued app, legacy, route-scoped agent and separate admin bearer checks live in [auth/service.py](../../api/auth/service.py). The gateway imports the exact existing checks; caller-specific route policies, admin routes, delegated grants, service-specific worker checks and browser principal resolution remain separate. The unused generic boolean gateway authorization wrapper is removed.
 
 Browser request authentication now shares auth.dependencies.resolve_browser_principal and immutable UserPrincipal. Existing _owner retains surface gates, response codes, trusted adapter seams and existing resource authorization. New browser endpoints may use CurrentUser with method-aware mutation protection; safe methods must not mutate. Service bearer, OIDC, delegated grants and the authoritative identity session store remain separate. No schema, cookie or endpoint change. Other independent identity HTTP routes are not migrated by this increment. The existing identity-contracts CI glob already includes the new regression. CI and rollout review pending.
 
@@ -955,3 +977,8 @@ The main app reports fixed boot/render/navigation, reviewed HTTP outcome and res
 ## Cross-service trace journal
 
 With the existing structured-trace flag explicitly enabled, Web assigns edge and proxy identities, signs the private API parent, and asynchronously batches metadata into the API-owned journal. API ASGI captures arrival, response headers, first body and terminal send/disconnect; reviewed OTel spans correlate admission, inference, voice, MCP, research, storage, durable worker wake/scheduling, DAG and Computer operations. Worker batches use existing private worker auth; Computer evidence is a verified nonce-bound response receipt. Admin can query exact trace IDs and request-linked workflow goals. The seven-day journal is bounded and best-effort, not an audit ledger: queue loss, reboot, external provider internals, pre-edge network, and unconsented client events remain unknown. Enabling the journal records reviewed OTel spans without sampling; configured external export also receives those spans. No payload capture or tool authorization expansion. CI/live verification pending.
+
+
+## Personal workspace boundaries
+
+The composition root in api/main.py independently mounts the Personal chat, workspace HTTP and Computer HTTP routers at /v2/personal: the 39 project, layout, shared application, extension, named workspace and dataset operations keep the same methods, paths, OpenAPI request/response schemas and feature checks. Both chat and workspace HTTP use personal_dependencies for existing browser-principal resolution, conversation storage and owner-qualified lookup. The workspace state module owns models, readiness, schema initialization, revisioned storage and tool factories without registering routes. Existing trusted workflow providers and chains now import workspace state, not chat; live authorization and committed readback stay at each existing execution boundary. All six schema initializers reuse one fail-closed privilege-check loop with the original SQL, order and denial messages. No new route, data store, workflow engine, permission, deployment or production setting. The six explicit Computer console/preview operations live in computer_http. Shell and preview construct the same owner-bound, single-call grant and settle exactly one dispatch in a shared cleanup path; distinct admission denial and uncertain execution remain separate, and preview still requires a namespace backend and validated artifact digest/readback. The status module supplies shared non-authorizing readiness flags without importing chat. Each literal router prefix and handler remains covered by HUMAN_CAPABILITY_PARITY.json.

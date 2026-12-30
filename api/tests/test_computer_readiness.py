@@ -7,6 +7,28 @@ import pytest
 from agent_platform.computer import ComputerScope, ScopedComputerTransport, COMPUTER_READINESS_MAX_SECONDS
 from agent_platform.computer_run import ComputerRun, ComputerRunGrant, readiness_progress_reporter
 
+def test_computer_contract_compatibility_and_direct_consumers():
+    from agent_platform import computer_contract, computer_run, computer_artifacts, computer_filesystem, media_composition
+
+    assert computer_run._path is computer_artifacts._path is media_composition._path is computer_contract.workspace_path
+    assert computer_run.computer_receipt_error_code is computer_artifacts.computer_receipt_error_code is computer_filesystem.computer_receipt_error_code is computer_contract.computer_receipt_error_code
+    assert computer_run.ComputerReceiptFailure is computer_artifacts.ComputerReceiptFailure is computer_contract.ComputerReceiptFailure
+
+    # New signed runtime outcomes must reach every consumer through one contract.
+    for classify in (computer_run.computer_receipt_error_code,
+                     computer_artifacts.computer_receipt_error_code,
+                     computer_filesystem.computer_receipt_error_code):
+        for reason in ("output_limit", "launch_failed"):
+            assert classify({"ok": True, "exit_code": None, "failure_reason": reason},
+                            operation="terminal.exec") == "computer_" + reason
+        for cancelled, cleaned in ((True, True), (True, False), (False, True), (False, False)):
+            expected = "computer_shell_cancelled" if cancelled and cleaned else "computer_operation_unconfirmed"
+            assert classify({"ok": False, "error_type": "HelperCancelled", "cancelled": cancelled,
+                             "cleanup_confirmed": cleaned}, operation="terminal.exec") == expected
+        assert classify({"ok": False, "error_type": "HelperCancelled"},
+                        operation="terminal.exec") == "computer_operation_unconfirmed"
+
+
 HOST = "a" * 32
 
 

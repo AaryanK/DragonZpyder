@@ -172,7 +172,7 @@ def native_image_pixels(raw, mime):
                 raise ValueError("Native image dimensions exceed bound")
             image.verify()
             return width * height
-    except (OSError, SyntaxError, Image.DecompressionBombError) as exc:
+    except (OSError, SyntaxError, Image.DecompressionBombError):
         raise ValueError("Invalid native image") from None
 
 

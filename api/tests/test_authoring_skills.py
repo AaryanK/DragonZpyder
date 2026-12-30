@@ -40,18 +40,18 @@ def test_inline_multi_document_obligations_and_missing_native_structure():
 
 
 def test_native_text_output_relevance_is_scope_conservative():
-    from agent_platform.execution_contract import explicit_artifact_requirements,native_text_output_requested
+    from agent_platform.execution_contract import explicit_artifact_requirements,native_output_tool_names
     for prompt in ("Create a text file containing hello", "Create a plain text file with hello", "Create a file named hello.txt", "Make a CSV file", "Make a simple file containing hello"):
-        assert native_text_output_requested(prompt)
+        assert "create_text_artifact" in native_output_tool_names(explicit_artifact_requirements(prompt))
     assert explicit_artifact_requirements("Create a text file containing hello")==[{"format":"txt"}]
     for prompt in ("Hi", "Read an existing file named hello.txt", "Create a PDF", "Create a file in the repo named hello.txt", "Create no text file"):
-        assert not native_text_output_requested(prompt)
+        assert "create_text_artifact" not in native_output_tool_names(explicit_artifact_requirements(prompt))
 
 
 def test_native_output_tool_relevance_is_bounded():
-    from agent_platform.execution_contract import native_output_tool_names
+    from agent_platform.execution_contract import native_output_tool_names,explicit_artifact_requirements
     for prompt in ("Create a PDF", "Make a Word document", "Create an Excel workbook", "Make a PowerPoint presentation"):
-        assert native_output_tool_names(prompt)=={"create_document_artifact"}
-    assert native_output_tool_names("Create a CSV file and also create a PDF")=={"create_text_artifact","create_document_artifact"}
+        assert native_output_tool_names(explicit_artifact_requirements(prompt))=={"create_document_artifact"}
+    assert native_output_tool_names(explicit_artifact_requirements("Create a CSV file and also create a PDF"))=={"create_text_artifact","create_document_artifact"}
     for prompt in ("Hi","Read an existing file named report.pdf","Create a file in the repo named report.pdf","Create a ZIP"):
-        assert not native_output_tool_names(prompt)
+        assert not native_output_tool_names(explicit_artifact_requirements(prompt))

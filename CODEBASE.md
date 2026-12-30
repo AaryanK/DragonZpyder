@@ -1,5 +1,9 @@
 # DragonZpyder — codebase navigation
 
+## Minimal Personal boundaries
+
+[Personal dependencies](api/agent_platform/personal_dependencies.py) own the surface gate, trusted browser owner and scoped conversation DB helpers. [Workspace state](api/agent_platform/workspace_state.py) owns projects, applications, extension manifests, layouts and revisioned dataset models/storage/tools without importing chat or registering routes. [Workspace HTTP](api/agent_platform/workspace_http.py) adapts the 39 original routes; the API composition root mounts it independently in the original Personal namespace. Workflow providers use state directly; they need not load request execution or HTTP adapters. See [the flow](docs/codebase/IMPLEMENTATION.md#personal-workspace-boundaries).
+
 [Lean Computer startup and bounded native document dispatch](docs/codebase/IMPLEMENTATION.md#lean-computer-startup-and-bounded-native-document-dispatch) splits image package qualification from the recurring live isolation probe and makes bounded native document output available on explicit requests.
 
 The [low-cost publication and voice admission policy](docs/codebase/IMPLEMENTATION.md#low-cost-text-publication-and-voice-admission) routes explicit standalone UTF-8 file requests to the existing native artifact service without requiring a cold Computer; production voice daily starts are uncapped by default while concurrency and provider accounting remain.
@@ -9,6 +13,8 @@ See [operational telemetry and incident evidence](docs/codebase/IMPLEMENTATION.m
 The [foreground lifecycle](docs/codebase/IMPLEMENTATION.md#foreground-request-lifecycle-telemetry) adds early API and browser delivery checkpoints to the existing structured request inspector without another logging system.
 
 ## Personal Computer harness
+
+[Computer HTTP](api/agent_platform/computer_http.py) owns the six explicit Computer console/preview routes and their shared single-dispatch admission and cleanup. [Personal status](api/agent_platform/personal_status.py) projects non-authorizing rollout readiness independently of chat. The API composition root mounts the chat, workspace and Computer routers directly.
 
 The [reduced Personal text profile](docs/codebase/IMPLEMENTATION.md#reduced-first-party-text-harness) maps Deep Agents file tools to the same authorized workspace used by Python, shell, and file transfer. It is selectable independently of the existing capability-rich profile. Its unified `mcp(operation, arguments)` primitive wraps existing authorized broker operations. Its independently gated `web_search` and `web_fetch` primitives use the existing scoped source reader, without widening the Computer network or specialist tool set.
 
@@ -45,7 +51,11 @@ See [2026-12-03 findings and capability-layer roadmap](docs/codebase/LATEST_FIND
 | Task | Entry point | Tests |
 | --- | --- | --- |
 | Personal chat, streaming, cancellation | [first_party_chat.py](api/agent_platform/first_party_chat.py) | [chat](api/tests/test_first_party_chat.py), [stream](api/tests/test_first_party_agent_stream.py), [request ledger](api/tests/test_first_party_request_ledger.py) |
-| Core agent and specialists | [harness.py](api/agent_platform/harness.py), [runtime.py](api/agent_platform/runtime.py) | [harness](api/tests/test_harness_v2.py), [tool acceptance](api/tests/test_harness_tool_acceptance.py) |
+| Foreground request lineage and exact checkpoints | [foreground_request_contract.py](api/agent_platform/foreground_request_contract.py), [foreground_recovery.py](api/agent_platform/foreground_recovery.py) | [request ledger](api/tests/test_first_party_request_ledger.py), [PostgreSQL ledger](api/tests/test_first_party_request_ledger_postgres.py) |
+| Committed chat history / receipt projection | [chat_history_projection.py](api/agent_platform/chat_history_projection.py), authenticated messages route in [first_party_chat.py](api/agent_platform/first_party_chat.py) | [chat history](api/tests/test_first_party_chat.py), [ledger](api/tests/test_first_party_request_ledger.py) |
+| Core agent and specialists | [harness.py](api/agent_platform/harness.py), [runtime.py](api/agent_platform/runtime.py), [harness_middleware.py](api/agent_platform/harness_middleware.py) | [harness](api/tests/test_harness_v2.py), [tool acceptance](api/tests/test_harness_tool_acceptance.py) |
+| Computer allocation and receipts | [computer_run.py](api/agent_platform/computer_run.py), [computer_contract.py](api/agent_platform/computer_contract.py), [sandbox runner](apps/sandbox_runner/) | [readiness/contract](api/tests/test_computer_readiness.py), [runner](apps/sandbox_runner/namespace_backend.test.mjs) |
+| Gateway service vs. browser identity | [auth/service.py](api/auth/service.py), [auth/dependencies.py](api/auth/dependencies.py), [main.py](api/main.py) | [gateway](api/tests/test_fastapi_gateway.py), [browser authentication](api/tests/test_identity_request_dependencies.py) |
 | MCP and authorization | [mcp_broker.py](api/agent_platform/mcp_broker.py), [mcp_connections.py](api/agent_platform/mcp_connections.py) | [broker](api/tests/test_mcp_broker.py), [connections](api/tests/test_mcp_connections.py) |
 | Jobs and scheduled objectives | [worker.py](api/agent_platform/worker.py), [native_workflows.py](api/agent_platform/native_workflows.py), [persistent_graph.py](api/agent_platform/persistent_graph.py) (history only) | [native workflow tests](api/tests/test_native_workflows_postgres.py), [historical graph tests](api/tests/test_persistent_graph.py) |
 | Identity and login | [api/identity/](api/identity/README.md) | [password](api/tests/test_identity_password_login.py), [mobile](api/tests/test_identity_mobile_provider.py), [sessions](api/tests/test_identity_browser_sessions.py) |

@@ -1,7 +1,6 @@
 """Privacy-minimal admin analytics; independently unavailable sources remain unknown."""
 import asyncio
 from collections import defaultdict
-from datetime import datetime, timezone
 
 TOKEN_TOTALS = """
 SELECT min(occurred_at) AS retained_since, max(occurred_at) AS latest_record,

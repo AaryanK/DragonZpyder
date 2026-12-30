@@ -23,7 +23,6 @@ import anyio
 from fastapi import Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from opentelemetry import trace
-from opentelemetry.propagate import extract
 from opentelemetry.trace import Status, StatusCode
 
 from usage_ledger import ledger, token_usage

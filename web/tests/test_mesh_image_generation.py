@@ -32,6 +32,10 @@ HEADERS = {
 
 
 def test_image_mode_disabled_by_default_and_enabled_path_sends_one_bounded_request(monkeypatch):
+    from backend import mesh
+
+    # This mock provider owns its catalogue; do not inherit prior test data.
+    monkeypatch.setattr(mesh, "_cache", {})
     requests = []
 
     def fake_services(request):

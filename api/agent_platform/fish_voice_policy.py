@@ -3,8 +3,6 @@ import json
 import os
 import re
 from decimal import Decimal, ROUND_UP
-from hashlib import sha256
-from uuid import UUID
 
 from fastapi import HTTPException
 

@@ -6,7 +6,6 @@ No user formulas or remote content are executed by this module.
 """
 from __future__ import annotations
 
-import re
 
 IDS = {"docs": "documentId", "sheets": "spreadsheetId", "slides": "presentationId"}
 LIMITS = {

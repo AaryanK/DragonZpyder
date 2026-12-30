@@ -9,7 +9,7 @@ import re
 from uuid import UUID
 import httpx
 from fastapi import APIRouter, HTTPException, Request
-from .first_party_chat import _owner, _conversation_db
+from .personal_dependencies import _owner, _conversation_db
 
 router = APIRouter(prefix="/v2/personal/voice", tags=["retired-realtime-voice"])
 _CALLS = "https://api.openai.com/v1/realtime/calls"

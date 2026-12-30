@@ -8,7 +8,7 @@ Service telemetry now exposes bounded producer health, unique terminal incident 
 
 The fixed Personal chat/stream entrypoints create an optional early semantic collector in memory, reused only after authenticated ledger admission; see the structured trace rollout document.
 
-Browser authentication uses the shared [auth dependency](auth/README.md); identity remains authoritative for sessions.
+Browser authentication uses the shared [auth dependency](auth/README.md); identity remains authoritative for sessions. Private gateway and admin bearer checks are defined independently in [auth/service.py](auth/service.py); endpoint-specific policy remains in main.py.
 
 The API lifespan initializes the bounded [native HTTP event observer](agent_platform/native_api_events.py) only with the existing native event gate and storage ready. Its ASGI middleware uses registered Personal and reviewed first-party Apps route templates, the trusted browser principal, and successful final responses. It does not observe private service identities or capture request/response content.
 
@@ -30,7 +30,7 @@ Read [repository instructions](../AGENTS.md) and [codebase navigation](../CODEBA
 | [`main.py`](main.py) | FastAPI gateway composition root, lifespan, router registration, caller auth and catch-all inference dispatch. | Reviewed |
 | [`observability.py`](observability.py) | Configures OpenTelemetry/Langfuse OTLP export and redacted inference spans; full encrypted payload storage is separate. | Reviewed |
 | [`provider_gateway.py`](provider_gateway.py) | Scoped OpenRouter transport, operation classification, provider-key selection, metering and tracing. | Reviewed |
-| [`requirements-agent.txt`](requirements-agent.txt) | Navigation hint: requirements agent; source behavior not independently reviewed. | Indexed |
+| [`requirements-agent.txt`](requirements-agent.txt) | Extends requirements.txt with the stronger Deep Agents version floor and optional Mem0 dependency; runtime gates remain independent. | Reviewed |
 | [`requirements.txt`](requirements.txt) | Navigation hint: requirements; source behavior not independently reviewed. | Indexed |
 | [`staging.css`](staging.css) | Stylesheet: staging; inspect selectors and importing page. | Indexed |
 | [`staging.js`](staging.js) | Navigation hint: staging; source behavior not independently reviewed. | Indexed |

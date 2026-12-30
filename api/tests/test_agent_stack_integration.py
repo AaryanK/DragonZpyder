@@ -172,3 +172,20 @@ def test_worker_ignores_stale_legacy_workflow_flags(monkeypatch):
         "workflows": ["ping", "agent", "native", "maintenance", "cron", "event"],
         "started": True,
     }
+
+
+def test_profiles_without_specialists_do_not_create_unused_model_clients(monkeypatch):
+    from agent_platform import runtime, harness
+    from unittest.mock import Mock
+    for role in ("ANALYST", "VERIFIER", "RESEARCHER", "BUILDER"):
+        monkeypatch.setenv("DRAGONZPYDER_AGENT_" + role + "_MODEL_ID", "test/unused")
+    create = Mock(side_effect=AssertionError("unused specialist client"))
+    graph = Mock(return_value="graph")
+    monkeypatch.setattr(runtime, "model_client", create)
+    monkeypatch.setattr(harness, "build_frontier_agent", graph)
+    for capabilities in ({"voice_readonly": True, "interaction_modality": "voice"},
+                         {"product_surface": "admin", "client_surface": "admin"},
+                         {"single_agent": True}):
+        assert runtime.build_agent("supervisor", "checkpoint", **capabilities) == "graph"
+        graph.assert_called_with("supervisor", "checkpoint", specialist_models=None, **capabilities)
+    create.assert_not_called()

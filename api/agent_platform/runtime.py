@@ -97,12 +97,14 @@ def build_agent(model, checkpointer, *, parent_job_id: str | None = None, comput
     from .harness import build_computer_harness, build_frontier_agent
     if computer_only:
         return build_computer_harness(model, checkpointer, **capabilities)
-    if single_agent:
-        return build_frontier_agent(model, checkpointer, specialist_models=None, single_agent=True, **capabilities)
+    if single_agent or capabilities.get("voice_readonly") or capabilities.get("product_surface")=="admin":
+        # These profiles never bind a specialist; do not instantiate unused clients.
+        return build_frontier_agent(model, checkpointer, specialist_models=None,
+            **({"single_agent":True} if single_agent else {}),**capabilities)
+    from .inference_telemetry import role_context,origin_context
     models = {}
     for role in ("analyst", "verifier", "researcher", "builder"):
         configured = os.getenv("DRAGONZPYDER_AGENT_" + role.upper() + "_MODEL_ID", "").strip()
-        from .inference_telemetry import role_context,origin_context
         if not configured and origin_context.get() is not None:
             configured=getattr(model,"model_name","") or ""
         if configured:
@@ -116,6 +118,40 @@ def build_agent(model, checkpointer, *, parent_job_id: str | None = None, comput
                 role_context.reset(role_token)
     return build_frontier_agent(model, checkpointer, specialist_models=models,
         **capabilities)
+
+
+async def read_personal_checkpoint(checkpointer, *, owner, conversation_id, live=False, include_files=False, graph=None):
+    """Read an owner-bound checkpoint without constructing an inference graph.
+
+    Use Deep Agents' own state schema and LangGraph's native channel hydration
+    (including delta/snapshot and legacy values). Live pending writes depend on
+    actual graph task topology, so defer those reads to the existing graph.
+    Recovery reads only committed channels and never applies pending writes.
+    Callers must independently authorize the owner and conversation.
+    """
+    from .execution_contract import personal_thread
+    config={"configurable":{"thread_id":personal_thread(owner,str(conversation_id))}}
+    saved=await checkpointer.aget_tuple(config)
+    if saved is None:
+        return {}
+    if live and saved.pending_writes:
+        return (await (graph or build_agent(model_client(),checkpointer)).aget_state(config)).values
+    try:
+        from deepagents.graph import DeepAgentState
+        from langgraph.graph import StateGraph
+        from langgraph.pregel._checkpoint import achannels_from_checkpoint
+        specs={"messages":StateGraph(DeepAgentState).channels["messages"]}
+        if include_files:
+            from deepagents.middleware.filesystem import FilesystemState
+            specs["files"]=StateGraph(FilesystemState).channels["files"]
+    except (ImportError,AttributeError,KeyError):
+        # A dependency layout change cannot justify reading incomplete raw
+        # deltas. Only use the full graph if its snapshot is safe for this read.
+        if not live and saved.pending_writes:
+            raise RuntimeError("Committed checkpoint hydration unavailable") from None
+        return (await (graph or build_agent(model_client(),checkpointer)).aget_state(config if live else saved.config)).values
+    channels,_=await achannels_from_checkpoint(specs,saved.checkpoint,saver=checkpointer,config=saved.config)
+    return {name:channel.get() for name,channel in channels.items() if channel.is_available()}
 
 
 def model_client(*, model_override: str | None = None,
@@ -210,6 +246,34 @@ def model_client(*, model_override: str | None = None,
     )
 
 
+def _tool_receipt_names(messages):
+    """Classify current-turn receipts without arguments or provider output."""
+    from .tool_outcomes import tool_outcome
+    successful, failed, approvals = [], [], []
+    for message in messages:
+        if getattr(message, "type", None) != "tool":
+            continue
+        outcome = tool_outcome(message)
+        name = getattr(message, "name", None)
+        if outcome == "approval_required":
+            approvals.append(name or "unknown")
+        elif outcome != "returned":
+            failed.append(name or "unknown")
+        elif isinstance(name, str) and name:
+            successful.append(name)
+    return successful, failed, approvals
+
+
+def _receipt_counts(successful, failed, approvals):
+    return {
+        "successful_tools": successful[:80],
+        "failed_tool_count": len(failed),
+        "failed_tool_names": failed[:80],
+        "pending_approval_tool_count": len(approvals),
+        "pending_approval_tool_names": approvals[:80],
+    }
+
+
 def summarize_checkpoint_evidence(values: Any, *, termination_reason: str) -> dict:
     """Recover observable tool receipts from LangGraph's last checkpoint.
 
@@ -227,24 +291,7 @@ def summarize_checkpoint_evidence(values: Any, *, termination_reason: str) -> di
     # stopped run must not claim those earlier operations as fresh receipts.
     from .progress_guard import current_turn_messages
     messages = current_turn_messages(messages)
-    successful: list[str] = []
-    failed_names = []
-    pending_approval_names = []
-    failed = 0
-    from .tool_outcomes import tool_outcome
-    for msg in messages:
-        if getattr(msg, "type", None) != "tool":
-            continue
-        outcome=tool_outcome(msg)
-        if outcome=="approval_required":
-            pending_approval_names.append(getattr(msg,"name","") or "unknown")
-        elif outcome != "returned":
-            failed += 1
-            failed_names.append(getattr(msg,"name","") or "unknown")
-        else:
-            name = getattr(msg, "name", "")
-            if isinstance(name, str) and name:
-                successful.append(name)
+    successful, failed_names, pending_approval_names = _tool_receipt_names(messages)
     try:
         readbacks = artifact_readback_paths(messages, files)
     except (ValueError, TypeError, KeyError):
@@ -269,11 +316,7 @@ def summarize_checkpoint_evidence(values: Any, *, termination_reason: str) -> di
         "pre_dispatch_rejected": rejected_before_dispatch,
         "status": "incomplete",
         "termination_reason": termination_reason,
-        "successful_tools": successful[:80],
-        "failed_tool_count": failed,
-        "failed_tool_names": failed_names[:80],
-        "pending_approval_tool_count":len(pending_approval_names),
-        "pending_approval_tool_names":pending_approval_names[:80],
+        **_receipt_counts(successful, failed_names, pending_approval_names),
         "virtual_artifact_paths": list(files.keys())[:30],
         "artifact_readback_paths": readbacks,
         "objective_verified": False,
@@ -500,11 +543,7 @@ def summarize_agent_result(result: dict) -> dict:
     # tool-free response appear to have executed a fresh capability.
     from .progress_guard import current_turn_messages
     turn_messages = current_turn_messages(messages)
-    successful = []
-    failed_names = []
-    pending_approval_names = []
-    failures = 0
-    from .tool_outcomes import tool_outcome, unresolved_external_control, mcp_connection_request, mcp_approval_request
+    from .tool_outcomes import unresolved_external_control, mcp_connection_request, mcp_approval_request
     external_blocker = unresolved_external_control(turn_messages)
     connection_request = mcp_connection_request(turn_messages) if external_blocker=="external_connection_required" else None
     incomplete = incomplete or external_blocker is not None
@@ -519,22 +558,7 @@ def summarize_agent_result(result: dict) -> dict:
         notice = content
         content = preserve_independent_presentation(original_content, notice)
         independent_content_retained = content != notice
-    for message in turn_messages:
-        if getattr(message, "type", None) != "tool":
-            continue
-        outcome = tool_outcome(message)
-        if outcome == "approval_required":
-            # Draft/consent is a control disposition, not a failed tool call.
-            # Never credit as successful or let an unrelated return bypass approval.
-            pending_approval_names.append(getattr(message,"name","") or "unknown")
-            continue
-        if outcome != "returned":
-            failures += 1
-            failed_names.append(getattr(message,"name","") or "unknown")
-            continue
-        name = getattr(message, "name", "")
-        if isinstance(name, str) and name:
-            successful.append(name)
+    successful, failed_names, pending_approval_names = _tool_receipt_names(turn_messages)
     # Failed delivery or scheduling is not a successful final answer. Use
     # current-turn tool evidence, not the model's confident language.
     delivery_tools={"create_text_artifact","create_document_artifact","create_document_from_workspace","create_spreadsheet_artifact","computer_publish_file"}
@@ -597,11 +621,7 @@ def summarize_agent_result(result: dict) -> dict:
         ),
         "mcp_connection_request": connection_request,
         "mcp_approval_request": mcp_approval_request(turn_messages) if external_blocker=="external_approval_required" else None,
-        "successful_tools": successful[:80],
-        "failed_tool_count": failures,
-        "failed_tool_names": failed_names[:80],
-        "pending_approval_tool_count":len(pending_approval_names),
-        "pending_approval_tool_names":pending_approval_names[:80],
+        **_receipt_counts(successful, failed_names, pending_approval_names),
         "virtual_artifact_paths": artifacts,
         "artifact_readback_paths": readback_paths,
         "todos": todos,

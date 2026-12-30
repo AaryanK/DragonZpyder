@@ -233,7 +233,7 @@ def normalize_health(item,service):
 
 async def persist_health(item,service):
     values=normalize_health(item,service)
-    from agent_platform.first_party_chat import _conversation_db
+    from agent_platform.personal_dependencies import _conversation_db
     async with asyncio.timeout(3):
         async with _conversation_db() as db:
             await db.execute("""INSERT INTO dz_service_trace_health(service,epoch,observed_at,metrics)
@@ -323,7 +323,7 @@ async def persist(items,service=None):
     if not isinstance(items,list) or not 1<=len(items)<=BATCH_LIMIT:
         raise ValueError("Invalid batch size")
     values=[normalize(x,service or x["service"]) for x in items]
-    from agent_platform.first_party_chat import _conversation_db
+    from agent_platform.personal_dependencies import _conversation_db
     async with asyncio.timeout(3):
         async with _conversation_db() as db:
             await db.executemany(INSERT,values)
@@ -352,7 +352,7 @@ async def drain():
         if monotonic()-last_prune>=60:
             last_prune=monotonic()
             try:
-                from agent_platform.first_party_chat import _conversation_db
+                from agent_platform.personal_dependencies import _conversation_db
                 async with asyncio.timeout(2):
                     async with _conversation_db() as db:
                         await db.execute("""WITH expired AS (SELECT event_id FROM dz_service_trace_events
