@@ -24,7 +24,7 @@ function EditorialHero(){
    <div className="dz-copy">
     <div className="dz-eyebrow">DRAGONZPYDER / INTELLIGENCE IN ACTION</div><div className="dz-rule"/>
     <h1 id="hero-title"><span>DRAGON</span><span>ZPYDER</span></h1>
-    <h2>Put intelligence to work.</h2>
+    <h2>Think. Create. Get things done.</h2>
     <div className="dz-tag">A workspace for you. A platform for developers.</div>
     <p className="dz-desc">Think, research, create and act with DragonZpyder Personal. Behind the workspace is a model-independent execution platform designed to connect intelligence, applications and secure computing without locking people into a single model.</p>
     <div className="dz-actions"><a className="dz-btn" href="/app">Get started <span aria-hidden="true">↗</span></a><a className="dz-btn outline" href="#ecosystem">For developers <span aria-hidden="true">↓</span></a></div>

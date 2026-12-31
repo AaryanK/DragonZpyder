@@ -7,6 +7,7 @@
 - `web/frontend/src/AccountTemplate.jsx`: Remove outbound business product promotion and neutralize the display label for imported identity; no change to authentication, grants, identity origin or API calls.
 - `web/backend/static/index.html`: Remove unrelated product naming from the legacy chat lab's scope disclaimer.
 - `web/frontend/scripts/check-build.mjs`: Extend rendered landing regression checks for Personal/Developer status and absence of cross-product marketing. Full CI and deployment qualification pending.
+- `web/frontend/tests/native-routing.spec.js`: Keep the responsive landing check, add distinct Developer roadmap and no-cross-promotion assertions, and expect a neutral imported-account label while retaining session confirmation and native CSRF checks. Initial CI found a duplicated hero heading and obsolete imported-account expectation; preserve the original hero tagline and retest. No auth or runtime changes.
 
 ## 2026-12-29 — Exact harness to namespace qualification
 
