@@ -16,6 +16,11 @@ const app = readFileSync(resolve(dist, "app.html"), "utf8");
 const account = readFileSync(resolve(dist, "account.html"), "utf8");
 assert.match(home, /Think\. Create\. Get things done\./i);
 assert.match(home, /Live in production/i);
+assert.match(home, /DragonZpyder Personal/);
+assert.match(home, /DragonZpyder Developer/);
+assert.match(home, /In development/i);
+assert.match(home, /No automatic paid conversion/i);
+assert.doesNotMatch(home, /\bOperly\b|operly\.dragonzpyder\.xyz|brand-operly\.png/i, "Public landing must not cross-promote another product");
 assert.doesNotMatch(home, /AI Mesh|Project IC|AI Credits|Early access/i, "Retired product positioning must not appear on the public homepage");
 for (const id of ["personal", "capabilities", "workflows", "ecosystem"]) {
   assert.ok(home.includes(`id="${id}"`) && home.includes(`href="#${id}"`), `Missing landing section or navigation: ${id}`);

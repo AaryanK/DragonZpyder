@@ -1,5 +1,13 @@
 # Codebase change records
 
+## 2026-12-30 — Public product positioning and brand separation
+
+- `web/frontend/src/HomeTemplate.jsx`: Present Personal as the released workspace and Developer as a distinct planned Playground; describe shared GEN_UI, executable capability search, modular APIs and durable work. Remove cross-product promotion; preserve navigation, auth/profile fetch, runtime indicators and existing application routes.
+- `web/frontend/index.html`: Align title, description, Open Graph, Twitter and WebSite structured data with product direction; retain canonical URL, existing assets and bootstrap.
+- `web/frontend/src/AccountTemplate.jsx`: Remove outbound business product promotion and neutralize the display label for imported identity; no change to authentication, grants, identity origin or API calls.
+- `web/backend/static/index.html`: Remove unrelated product naming from the legacy chat lab's scope disclaimer.
+- `web/frontend/scripts/check-build.mjs`: Extend rendered landing regression checks for Personal/Developer status and absence of cross-product marketing. Full CI and deployment qualification pending.
+
 ## 2026-12-29 — Exact harness to namespace qualification
 
 - `.github/workflows/cpu-workstation.yml`: Run a test-only actual signed Computer HTTP service and disposable PostgreSQL on an internal Docker network, retaining existing guest kernel and image qualification.
